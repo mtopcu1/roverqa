@@ -1,6 +1,6 @@
 // Browser loader for the sample dataset. Imported dynamically only when VITE_DATA=fixtures, so a production build
 // for control does not ship the fixtures.
-import { FixtureBundle } from '@roverqa/shared';
+import { FixtureBundle, HostFixtureFiles } from '@roverqa/shared';
 import account_limits from '@roverqa/shared/fixtures/taskboard/account_limits.json';
 import agents from '@roverqa/shared/fixtures/taskboard/agents.json';
 import claims from '@roverqa/shared/fixtures/taskboard/claims.json';
@@ -8,6 +8,7 @@ import corrections from '@roverqa/shared/fixtures/taskboard/corrections.json';
 import derivations from '@roverqa/shared/fixtures/taskboard/derivations.json';
 import findings from '@roverqa/shared/fixtures/taskboard/findings.json';
 import flows from '@roverqa/shared/fixtures/taskboard/flows.json';
+import hosts from '@roverqa/shared/fixtures/taskboard/hosts.json';
 import jobs from '@roverqa/shared/fixtures/taskboard/jobs.json';
 import observations from '@roverqa/shared/fixtures/taskboard/observations.json';
 import project from '@roverqa/shared/fixtures/taskboard/project.json';
@@ -46,5 +47,5 @@ export function loadFixtureApi(opts: FixtureOptions = {}): Api {
     usage_records,
     account_limits,
   });
-  return createFixtureApi(bundle, { blobUrl: (sha) => blobBySha.get(sha) ?? '', ...opts });
+  return createFixtureApi(bundle, { blobUrl: (sha) => blobBySha.get(sha) ?? '', hosts: HostFixtureFiles.hosts.parse(hosts), ...opts });
 }

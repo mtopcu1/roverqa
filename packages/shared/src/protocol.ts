@@ -62,6 +62,13 @@ const IdentifyCandidate = z.object({
   similarity: z.number(),
 });
 
+/**
+ * `memory.vocabulary` RPC (spec §22): the map's existing area and overlay names, for the describe prompt.
+ * Registered in RPC_METHODS once control serves it (control's tests require every listed method to be served).
+ */
+export const MemoryVocabularyParams = z.object({ job_id: id('job') });
+export const MemoryVocabularyResult = z.object({ areas: z.array(z.string()), overlays: z.array(z.string()) });
+
 /** RPC methods the agent calls on control, with params and results. */
 export const RPC_METHODS = {
   /** Screen identification (spec §7.3). Control embeds, then: route prediction → exact key → embedding. */
