@@ -230,6 +230,11 @@ const notYet: Handler = () => {
   throw new ControlError('unavailable', 'not implemented yet');
 };
 
+// Hosts & enrollment (W2): implemented in the hosts PR; until then these answer 503.
+const hostsNotYet: Handler = () => {
+  throw new ControlError('unavailable', 'hosts are not implemented yet');
+};
+
 export const handlers: Handlers = {
   // --- health & auth
   getHealth: () => ({ ok: true, version: VERSION, protocol_version: PROTOCOL_VERSION }),
@@ -467,6 +472,19 @@ export const handlers: Handlers = {
       }
     });
   },
+
+  // --- hosts
+  listHosts: hostsNotYet,
+  createHost: hostsNotYet,
+  getHost: hostsNotYet,
+  updateHost: hostsNotYet,
+  removeHost: hostsNotYet,
+  createHostJoinToken: hostsNotYet,
+  revokeHost: hostsNotYet,
+  runHostDoctor: hostsNotYet,
+  updateHostSoftware: hostsNotYet,
+  hostJoin: hostsNotYet,
+  hostWebSocket: hostsNotYet,
 
   // --- agent transport
   agentPutBlob: async (ctl, { c, params }) => {
