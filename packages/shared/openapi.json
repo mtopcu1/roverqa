@@ -817,6 +817,249 @@
         }
       }
     },
+    "/api/v1/settings/secrets": {
+      "get": {
+        "operationId": "listSecrets",
+        "summary": "List secrets with masked hints, usage and age (never values)",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List secrets with masked hints, usage and age (never values)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/secrets/{name}": {
+      "put": {
+        "operationId": "putSecret",
+        "summary": "Set or replace a secret (write-only; the value is never returned)",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Set or replace a secret (write-only; the value is never returned)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretMeta"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSecretRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSecret",
+        "summary": "Delete a secret. 409 while config still references it, unless force=true",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "false",
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delete a secret. 409 while config still references it, unless force=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/checks": {
+      "get": {
+        "operationId": "getHealthChecks",
+        "summary": "Latest result of every system health check (re-run every 60 s)",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Latest result of every system health check (re-run every 60 s)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/run": {
+      "post": {
+        "operationId": "runHealthChecks",
+        "summary": "Run all health checks now, or one (check_id), and return the report",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Run all health checks now, or one (check_id), and return the report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunHealthChecksRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/summary": {
+      "get": {
+        "operationId": "getHealthSummary",
+        "summary": "Worst status and problem rows for the sidebar footer",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Worst status and problem rows for the sidebar footer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthSummary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/brain/check": {
       "post": {
         "operationId": "checkBrain",
@@ -2288,6 +2531,90 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UsageSummary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usage/caps": {
+      "get": {
+        "operationId": "getUsageCaps",
+        "summary": "Usage cap state: active caps, today's and each running run's usage against the caps",
+        "tags": [
+          "usage"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Usage cap state: active caps, today's and each running run's usage against the caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageCapState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usage/cap-events": {
+      "get": {
+        "operationId": "listUsageCapEvents",
+        "summary": "Caps reached, newest first, with the recorded reason",
+        "tags": [
+          "usage"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caps reached, newest first, with the recorded reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageCapTripPage"
                 }
               }
             }
@@ -4751,7 +5078,7 @@
             "minLength": 1
           },
           "oauth_token_ref": {
-            "default": "env:CLAUDE_CODE_OAUTH_TOKEN",
+            "default": "secret:CLAUDE_CODE_OAUTH_TOKEN",
             "$ref": "#/components/schemas/SecretRef"
           },
           "context_window_tokens": {
@@ -5029,7 +5356,7 @@
             "default": {
               "kind": "claude-code-cli",
               "model": "sonnet",
-              "oauth_token_ref": "env:CLAUDE_CODE_OAUTH_TOKEN",
+              "oauth_token_ref": "secret:CLAUDE_CODE_OAUTH_TOKEN",
               "context_window_tokens": 200000,
               "session_cutoff_tokens": 170000,
               "continuation": {
@@ -5075,7 +5402,13 @@
           "usage_caps": {
             "default": {
               "pause_fleet_seven_day_pct": 60,
-              "no_new_job_five_hour_pct": 80
+              "no_new_job_five_hour_pct": 80,
+              "run_max_agent_hours": null,
+              "run_max_claude_pct": null,
+              "run_max_vision_calls": null,
+              "day_max_agent_hours": null,
+              "day_max_claude_pct": null,
+              "day_max_vision_calls": null
             },
             "$ref": "#/components/schemas/UsageCaps"
           },
@@ -7013,6 +7346,178 @@
         ],
         "additionalProperties": false
       },
+      "HealthCheck": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HealthCheckKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "metric": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "status",
+          "detail",
+          "metric",
+          "fix",
+          "checked_at",
+          "duration_ms"
+        ],
+        "additionalProperties": false
+      },
+      "HealthCheckKind": {
+        "type": "string",
+        "enum": [
+          "control",
+          "vision",
+          "agents",
+          "brain",
+          "target",
+          "github",
+          "embedder"
+        ]
+      },
+      "HealthReport": {
+        "type": "object",
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/HealthSummary"
+          },
+          "interval_ms": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checks",
+          "summary",
+          "interval_ms",
+          "running"
+        ],
+        "additionalProperties": false
+      },
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "warn",
+          "fail",
+          "unknown"
+        ]
+      },
+      "HealthSummary": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "ok": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "warn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fail": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "check_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/HealthStatus"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "check_id",
+                "name",
+                "status",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "ok",
+          "warn",
+          "fail",
+          "problems",
+          "checked_at"
+        ],
+        "additionalProperties": false
+      },
       "Host": {
         "type": "object",
         "properties": {
@@ -8605,10 +9110,32 @@
                 },
                 "value": {
                   "type": "string"
+                },
+                "mask_in_screenshots": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "$ref": "#/components/schemas/SecretRef"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
                 "value"
               ],
               "additionalProperties": false
@@ -8925,6 +9452,49 @@
             "required": [
               "type",
               "records"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "health.updated"
+              },
+              "summary": {
+                "$ref": "#/components/schemas/HealthSummary"
+              }
+            },
+            "required": [
+              "type",
+              "summary"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "usage.cap"
+              },
+              "trip": {
+                "$ref": "#/components/schemas/UsageCapTrip"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "no_new_jobs",
+                  "paused"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "trip",
+              "state"
             ],
             "additionalProperties": false
           }
@@ -9521,6 +10091,61 @@
         ],
         "additionalProperties": false
       },
+      "PutSecretRequest": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          },
+          "kind": {
+            "default": "other",
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "description": {
+            "default": "",
+            "type": "string",
+            "maxLength": 500
+          },
+          "label": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mask_in_screenshots": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "value",
+          "kind",
+          "description",
+          "label",
+          "expires_at",
+          "mask_in_screenshots"
+        ],
+        "additionalProperties": false
+      },
       "Rect": {
         "type": "object",
         "properties": {
@@ -10043,6 +10668,27 @@
           "run",
           "jobs",
           "sessions"
+        ],
+        "additionalProperties": false
+      },
+      "RunHealthChecksRequest": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "check_id"
         ],
         "additionalProperties": false
       },
@@ -10885,9 +11531,109 @@
         ],
         "additionalProperties": false
       },
+      "SecretKind": {
+        "type": "string",
+        "enum": [
+          "api_key",
+          "token",
+          "login",
+          "other"
+        ]
+      },
+      "SecretList": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/SecretMeta"
+        }
+      },
+      "SecretMeta": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/SecretName"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "description": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "type": "string"
+          },
+          "mask_in_screenshots": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretUse"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "description",
+          "label",
+          "hint",
+          "mask_in_screenshots",
+          "created_at",
+          "updated_at",
+          "expires_at",
+          "used_by"
+        ],
+        "additionalProperties": false
+      },
+      "SecretName": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+      },
       "SecretRef": {
         "type": "string",
-        "pattern": "^(env:[A-Z_][A-Z0-9_]*|secret:[a-z0-9][a-z0-9_.-]{0,63})$"
+        "pattern": "^(env:[A-Z_][A-Z0-9_]*|secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$"
+      },
+      "SecretUse": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/SecretRef"
+          },
+          "path": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "path",
+          "label"
+        ],
+        "additionalProperties": false
       },
       "SessionBriefing": {
         "type": "object",
@@ -12658,6 +13404,19 @@
         },
         "additionalProperties": false
       },
+      "UsageCapName": {
+        "type": "string",
+        "enum": [
+          "run_max_agent_hours",
+          "run_max_claude_pct",
+          "run_max_vision_calls",
+          "day_max_agent_hours",
+          "day_max_claude_pct",
+          "day_max_vision_calls",
+          "pause_fleet_seven_day_pct",
+          "no_new_job_five_hour_pct"
+        ]
+      },
       "UsageCaps": {
         "type": "object",
         "properties": {
@@ -12672,11 +13431,324 @@
             "type": "number",
             "minimum": 0,
             "maximum": 100
+          },
+          "run_max_agent_hours": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_max_claude_pct": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_max_vision_calls": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "day_max_agent_hours": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "day_max_claude_pct": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "day_max_vision_calls": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "pause_fleet_seven_day_pct",
-          "no_new_job_five_hour_pct"
+          "no_new_job_five_hour_pct",
+          "run_max_agent_hours",
+          "run_max_claude_pct",
+          "run_max_vision_calls",
+          "day_max_agent_hours",
+          "day_max_claude_pct",
+          "day_max_vision_calls"
+        ],
+        "additionalProperties": false
+      },
+      "UsageCapState": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "no_new_jobs",
+              "paused"
+            ]
+          },
+          "active": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageCapTrip"
+            }
+          },
+          "day": {
+            "type": "object",
+            "properties": {
+              "agent_hours": {
+                "type": "number",
+                "minimum": 0
+              },
+              "vision_calls": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "claude_pct": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "start": {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            },
+            "required": [
+              "agent_hours",
+              "vision_calls",
+              "claude_pct",
+              "start"
+            ],
+            "additionalProperties": false
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "five_hour_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "seven_day_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sampled_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "five_hour_pct",
+              "seven_day_pct",
+              "sampled_at"
+            ],
+            "additionalProperties": false
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "agent_hours": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "vision_calls": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "claude_pct": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "run_id": {
+                  "type": "string",
+                  "pattern": "^run_[0-9A-Za-z]{4,40}$"
+                }
+              },
+              "required": [
+                "agent_hours",
+                "vision_calls",
+                "claude_pct",
+                "run_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "evaluated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "state",
+          "active",
+          "day",
+          "account",
+          "runs",
+          "evaluated_at"
+        ],
+        "additionalProperties": false
+      },
+      "UsageCapTrip": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cap": {
+            "$ref": "#/components/schemas/UsageCapName"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "run",
+              "day",
+              "account"
+            ]
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^run_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "stop_run",
+              "pause_fleet",
+              "no_new_jobs"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "cleared_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "cap",
+          "scope",
+          "run_id",
+          "value",
+          "limit",
+          "action",
+          "reason",
+          "at",
+          "cleared_at"
+        ],
+        "additionalProperties": false
+      },
+      "UsageCapTripPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageCapTrip"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "page"
         ],
         "additionalProperties": false
       },
