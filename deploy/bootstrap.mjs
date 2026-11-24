@@ -3,7 +3,8 @@
 // you like. It
 //   1. waits for control and signs in with the admin password,
 //   2. creates or updates the vision endpoint from ROVER_VISION_* env,
-//   3. creates the project for the app under test (with one persona and the app's test credentials),
+//   3. creates the project for the app under test (control seeds the five default personas) and stores the app's
+//      test credentials,
 //   4. stores CLAUDE_CODE_OAUTH_TOKEN (when passed in) as the control secret of the same name, so it never sits in an
 //      agent's environment or in deploy/.env; control hands it to agents per job,
 //   5. creates an agent token once and writes it to ROVERQA_AGENT_TOKEN_FILE (the agent container reads it),
@@ -19,6 +20,7 @@ const PASSWORD = env.ROVERQA_ADMIN_PASSWORD;
 const TOKEN_FILE = env.ROVERQA_AGENT_TOKEN_FILE ?? '/shared/agent-token';
 const STATE_FILE = env.ROVERQA_BOOTSTRAP_STATE ?? `${dirname(TOKEN_FILE)}/bootstrap.json`;
 const ENDPOINT_ID = env.ROVER_VISION_ENDPOINT_ID ?? 'vep_compose0001';
+// Persona for the optional first run; per_curious0001 is one of control's five default personas.
 const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_curious0001';
 const PROJECT_NAME = env.ROVERQA_PROJECT_NAME ?? 'Sample app';
 const APP_URL = env.ROVERQA_APP_URL ?? 'http://taskboard:8080';
@@ -90,10 +92,11 @@ async function main() {
   await api('patch', '/settings', patch);
   log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url}`);
 
-  // 2. project + persona + credentials
+  // 2. project (+ default personas) + credentials
   const projects = await api('get', '/projects');
   let project = projects.find((p) => p.name === PROJECT_NAME);
-  const persona = {
+  // Only used when the project has no persona PERSONA_ID (an older control that does not seed defaults, or a custom id).
+  const fallbackPersona = {
     id: PERSONA_ID,
     name: 'Curious first-time user',
     system_prompt: CURIOUS_FIRST_TIME_USER,
@@ -109,15 +112,18 @@ async function main() {
     project = await api('post', '/projects', {
       name: PROJECT_NAME,
       target,
-      personas: [persona],
+      personas: [], // empty → control seeds its five default personas
       vision_roles: visionRoles,
       known_limits: [],
     });
-    log(`created project ${project.id} (${PROJECT_NAME})`);
+    log(`created project ${project.id} (${PROJECT_NAME}) with personas: ${project.personas.map((p) => p.id).join(', ') || 'none'}`);
   } else {
     project = await api('patch', `/projects/${project.id}`, { target, vision_roles: visionRoles });
-    if (!project.personas.some((p) => p.id === PERSONA_ID)) await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, persona);
     log(`project ${project.id} (${PROJECT_NAME}) exists`);
+  }
+  if (!project.personas.some((p) => p.id === PERSONA_ID)) {
+    await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, fallbackPersona);
+    log(`added persona ${PERSONA_ID}`);
   }
   // ROVERQA_CRED_<NAME>=<value> → test credential <name>, typed by the agent as {{cred:<name>}}.
   for (const [k, v] of Object.entries(env)) {
