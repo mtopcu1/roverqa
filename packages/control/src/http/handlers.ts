@@ -39,6 +39,7 @@ import {
 import { capHandlers } from '../usage/http.js';
 import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
 
 export const VERSION = '0.1.0';
@@ -273,7 +274,8 @@ export const handlers: Handlers = {
   },
   updateProject: (ctl, { params, body }) => {
     const cur = ctl.store.project(params.project_id!);
-    const p = ProjectConfig.parse({ ...cur, ...body, id: cur.id, created_at: cur.created_at });
+    // A true partial update: objects deep-merge, arrays replace only when given, omitted fields stay as stored.
+    const p = ProjectConfig.parse({ ...deepMerge(cur, body), id: cur.id, created_at: cur.created_at });
     ctl.store.putProject(p);
     return p;
   },
