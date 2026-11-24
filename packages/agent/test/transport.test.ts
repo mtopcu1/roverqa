@@ -1,0 +1,161 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { BlobUploader } from '../src/transport/blobs.js';
+import { ControlClient, type DurableControlFrame, OfflineError, wsUrlFor } from '../src/transport/client.js';
+import { DurableOutbox } from '../src/transport/outbox.js';
+import { assignment } from './helpers/fixtures.js';
+import { MockControl } from './helpers/mock-control.js';
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+});
+
+const hb = () => ({
+  status: 'idle' as const,
+  job_id: null,
+  session_id: null,
+  last_step_seq: null,
+  context_tokens: null,
+  buffered_messages: 0,
+  buffered_bytes: 0,
+  vision: null,
+});
+
+async function setup(opts: { token?: string; autoAck?: boolean } = {}) {
+  const control = await new MockControl({ autoAck: opts.autoAck ?? true }).start();
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-buf-'));
+  const outbox = new DurableOutbox(dir);
+  const client = new ControlClient({
+    controlUrl: control.url,
+    token: opts.token ?? control.token,
+    name: 'agent-1',
+    platform: 'linux-container',
+    outbox,
+    heartbeat: hb,
+    reconnect: null,
+  });
+  cleanups.push(async () => {
+    await client.close();
+    await control.stop();
+  });
+  return { control, client, outbox, dir };
+}
+
+describe('control client', () => {
+  it('maps the control URL to the agent WebSocket path', () => {
+    expect(wsUrlFor('https://control.example:8640')).toBe('wss://control.example:8640/api/v1/agent/ws');
+    expect(wsUrlFor('http://127.0.0.1:1')).toBe('ws://127.0.0.1:1/api/v1/agent/ws');
+  });
+
+  it('handshakes, sends durable frames and drops them once acked', async () => {
+    const { control, client, outbox } = await setup();
+    await client.connect();
+    expect(control.hellos).toHaveLength(1);
+    expect(control.hellos[0]!.payload.resume).toEqual({ resume_token: null, last_control_seq: 0, pending_upstream: 0 });
+    client.sendDurable('job.accepted', { job_id: 'job_test0001' });
+    client.sendDurable('job.status', { job_id: 'job_test0001', status: 'running', detail: null });
+    await control.waitFor(() => control.stored.size === 2);
+    await control.waitFor(() => control.received.filter((f) => f.type !== 'hello').length === 2);
+    // The ack is sent right after storing; one more round-trip (an RPC) guarantees it was processed.
+    control.rpc['blob.missing'] = () => ({ missing: [] });
+    await client.rpc('blob.missing', { sha256: [] });
+    expect(outbox.pendingCount).toBe(0);
+    expect(control.invalid).toEqual([]);
+    expect(outbox.snapshot.agent_id).toBe('agt_mock0001');
+  });
+
+  it('buffers while offline and resends after a reconnect, without duplicates', async () => {
+    const { control, client, outbox } = await setup({ autoAck: false });
+    await client.connect();
+    client.sendDurable('job.accepted', { job_id: 'job_test0001' });
+    await control.waitFor(() => control.stored.size === 1);
+    control.ackNow(); // control stored seq 1
+    control.dropConnection();
+    await new Promise<void>((r) => client.once('disconnected', () => r()));
+    expect(client.online).toBe(false);
+    client.sendDurable('job.status', { job_id: 'job_test0001', status: 'running', detail: null });
+    client.sendDurable('job.status', { job_id: 'job_test0001', status: 'completed', detail: 'ok' });
+    expect(outbox.pendingCount).toBeGreaterThanOrEqual(2);
+    await expect(client.rpc('blob.missing', { sha256: [] })).rejects.toBeInstanceOf(OfflineError);
+
+    await client.connect();
+    await control.waitFor(() => control.stored.size === 3);
+    expect([...control.stored.keys()].sort()).toEqual([1, 2, 3]);
+    expect(control.hellos[1]!.payload.resume.resume_token).toBe('rt-1');
+    // seq 1 was acked before the drop, so it was not resent.
+    const resent = control.received.filter((f) => 'seq' in f && f.seq === 1);
+    expect(resent).toHaveLength(1);
+  });
+
+  it('delivers durable control frames once, acks them and dedupes resends', async () => {
+    const { control, client, outbox } = await setup();
+    const got: DurableControlFrame[] = [];
+    client.on('durable', (f: DurableControlFrame) => got.push(f));
+    await client.connect();
+    control.assignJob(assignment('http://127.0.0.1:1/v1'));
+    await control.waitFor(() => control.agentAcks.includes(1));
+    expect(got.map((f) => f.type)).toEqual(['job.assign']);
+    expect(outbox.snapshot.last_control_seq).toBe(1);
+    // Reconnect: control resends everything after last_control_seq (none), and old seqs are ignored.
+    control.dropConnection();
+    await new Promise<void>((r) => client.once('disconnected', () => r()));
+    await client.connect();
+    expect(control.hellos.at(-1)!.payload.resume.last_control_seq).toBe(1);
+    control.pushDurable({ type: 'job.stop', payload: { job_id: 'job_test0001', grace_ms: 1000, reason: 'test' } });
+    await control.waitFor(() => control.agentAcks.includes(2));
+    expect(got.map((f) => f.type)).toEqual(['job.assign', 'job.stop']);
+  });
+
+  it('runs RPCs and validates results', async () => {
+    const { control, client } = await setup();
+    control.rpc['blob.missing'] = (p) => ({ missing: (p as { sha256: string[] }).sha256 });
+    await client.connect();
+    const sha = 'a'.repeat(64);
+    expect(await client.rpc('blob.missing', { sha256: [sha] })).toEqual({ missing: [sha] });
+    await expect(client.rpc('memory.find_screen', { query: 'x', limit: 5 })).rejects.toThrow(/no mock/);
+  });
+
+  it('sends heartbeats in the protocol shape', async () => {
+    const { control, client } = await setup();
+    await client.connect();
+    client.sendHeartbeat();
+    await control.waitFor(() => control.received.some((f) => f.type === 'heartbeat'));
+    expect(control.invalid).toEqual([]);
+  });
+
+  it('fails the handshake with a bad token', async () => {
+    const { client } = await setup({ token: 'wrong' });
+    await expect(client.connect()).rejects.toThrow(/4001/);
+  });
+});
+
+describe('blob uploader', () => {
+  it('uploads blobs added after a pass over an empty directory', async () => {
+    const control = await new MockControl().start();
+    cleanups.push(() => control.stop());
+    const up = new BlobUploader(mkdtempSync(path.join(tmpdir(), 'agent-blob-')), control.url, control.token);
+    await up.drain();
+    up.put('c'.repeat(64), Buffer.from('later'));
+    await up.drain();
+    expect(control.blobs.get('c'.repeat(64))?.toString()).toBe('later');
+  });
+
+  it('keeps blobs on disk while control is down and uploads them later', async () => {
+    const control = await new MockControl().start();
+    cleanups.push(() => control.stop());
+    const dir = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const sha = 'b'.repeat(64);
+    const down = new BlobUploader(dir, 'http://127.0.0.1:9', control.token);
+    down.put(sha, Buffer.from('png-bytes'));
+    await down.drain();
+    expect(down.pending).toBe(1);
+    expect(down.lastError).toBeTruthy();
+    const up = new BlobUploader(dir, control.url, control.token);
+    await up.drain();
+    expect(up.pending).toBe(0);
+    expect(control.blobs.get(sha)?.toString()).toBe('png-bytes');
+  });
+});

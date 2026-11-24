@@ -1,0 +1,49 @@
+import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { AgentMessage } from '@roverqa/shared';
+import { describe, expect, it } from 'vitest';
+import { DurableOutbox } from '../src/transport/outbox.js';
+
+const dir = () => mkdtempSync(path.join(tmpdir(), 'outbox-'));
+
+describe('durable outbox', () => {
+  it('assigns gapless seqs, validates frames and survives a restart', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    const f1 = a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    const f2 = a.enqueue('job.status', { job_id: 'job_test0001', status: 'running', detail: null });
+    expect([f1.seq, f2.seq]).toEqual([1, 2]);
+    expect(AgentMessage.parse(f2)).toEqual(f2);
+    expect(() => a.enqueue('job.accepted', { job_id: 'not-an-id' })).toThrow();
+
+    const b = new DurableOutbox(d);
+    expect(b.pending().map((f) => f.seq)).toEqual([1, 2]);
+    expect(b.enqueue('job.accepted', { job_id: 'job_test0002' }).seq).toBe(3);
+  });
+
+  it('drops acked frames, compacts the file and keeps resume state', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    for (let i = 0; i < 3; i++) a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.ack(2);
+    expect(a.pending().map((f) => f.seq)).toEqual([3]);
+    a.setControlSeq(7);
+    a.setIdentity('agt_mock0001', 'rt-1');
+    a.ack(3);
+    expect(readFileSync(path.join(d, 'outbox.jsonl'), 'utf8')).toBe('');
+    const b = new DurableOutbox(d);
+    expect(b.pendingCount).toBe(0);
+    expect(b.snapshot).toMatchObject({ next_seq: 4, acked_seq: 3, last_control_seq: 7, agent_id: 'agt_mock0001', resume_token: 'rt-1' });
+  });
+
+  it('ignores a torn last line after a crash', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    appendFileSync(path.join(d, 'outbox.jsonl'), '{"v":1,"id":"x","se');
+    const b = new DurableOutbox(d);
+    expect(b.pending().map((f) => f.seq)).toEqual([1]);
+    expect(b.enqueue('job.accepted', { job_id: 'job_test0001' }).seq).toBe(2);
+  });
+});

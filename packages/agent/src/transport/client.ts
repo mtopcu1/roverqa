@@ -1,0 +1,326 @@
+// WebSocket client to control (docs/architecture.md "Agent ↔ control protocol").
+// hello → welcome/reject, heartbeats, cumulative acks both ways, resume after a disconnect, RPC with timeouts.
+import { EventEmitter } from 'node:events';
+import {
+  AGENT_WS_PATH,
+  type AgentConfig,
+  type AgentMessage,
+  AgentMessage as AgentMessageSchema,
+  ControlMessage,
+  DURABLE_CONTROL_MESSAGES,
+  PROTOCOL_VERSION,
+  RPC_METHODS,
+  type RpcMethod,
+  type RpcParams,
+  type RpcResult,
+} from '@roverqa/shared';
+import WebSocket from 'ws';
+import { ulid } from '../util/ids.js';
+import type { DurableOutbox, DurableType, PayloadOf } from './outbox.js';
+
+export const AGENT_VERSION = '0.1.0';
+
+export type HeartbeatPayload = Extract<AgentMessage, { type: 'heartbeat' }>['payload'];
+type ControlFrame = ControlMessage;
+export type DurableControlFrame = Extract<ControlFrame, { seq: number }>;
+
+export class OfflineError extends Error {
+  constructor(message = 'control is unreachable') {
+    super(message);
+    this.name = 'OfflineError';
+  }
+}
+
+export class RpcFailure extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'RpcFailure';
+  }
+}
+
+/** Build the first frame an agent sends after the WebSocket opens (protocol handshake). */
+export function buildHello(
+  config: Pick<AgentConfig, 'name' | 'platform'>,
+  state: { agentId: string | null; resumeToken: string | null; lastControlSeq: number; pendingUpstream: number },
+  now: Date = new Date(),
+  versions: { midscene?: string; claude?: string | null } = {},
+): Extract<AgentMessage, { type: 'hello' }> {
+  const msg = {
+    v: PROTOCOL_VERSION,
+    id: `hello-${ulid(now.getTime())}`,
+    ts: now.toISOString(),
+    type: 'hello' as const,
+    payload: {
+      protocol_version: PROTOCOL_VERSION,
+      agent_id: state.agentId,
+      agent_name: config.name,
+      agent_version: AGENT_VERSION,
+      platform: config.platform,
+      capabilities: {
+        max_viewport: { width: 1920, height: 1080 },
+        midscene_version: versions.midscene ?? 'unknown',
+        claude_cli_version: versions.claude ?? null,
+      },
+      resume: {
+        resume_token: state.resumeToken,
+        last_control_seq: state.lastControlSeq,
+        pending_upstream: state.pendingUpstream,
+      },
+    },
+  };
+  return AgentMessageSchema.parse(msg) as Extract<AgentMessage, { type: 'hello' }>;
+}
+
+export function wsUrlFor(controlUrl: string): string {
+  const u = new URL(controlUrl);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  u.pathname = AGENT_WS_PATH;
+  return u.toString();
+}
+
+export interface ControlClientOptions {
+  controlUrl: string;
+  token: string;
+  name: string;
+  platform: AgentConfig['platform'];
+  outbox: DurableOutbox;
+  heartbeat: () => HeartbeatPayload;
+  versions?: { midscene?: string; claude?: string | null };
+  /** Reconnect backoff in ms (doubles up to max). Tests pass 0 to disable reconnecting. */
+  reconnect?: { initialMs: number; maxMs: number } | null;
+  rpcTimeoutMs?: number;
+  log?: (level: 'info' | 'warn' | 'error', msg: string) => void;
+}
+
+/**
+ * Events: `welcome` (payload), `rejected` (payload), `durable` (frame, already deduped by seq), `connected`,
+ * `disconnected` (code).
+ */
+export class ControlClient extends EventEmitter {
+  private ws: WebSocket | null = null;
+  private welcomed = false;
+  private stopped = false;
+  private hbTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private backoff: number;
+  private readonly rpcs = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+
+  constructor(private readonly opts: ControlClientOptions) {
+    super();
+    this.backoff = opts.reconnect?.initialMs ?? 1000;
+  }
+
+  get online(): boolean {
+    return this.welcomed && this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  private log(level: 'info' | 'warn' | 'error', msg: string): void {
+    this.opts.log?.(level, msg);
+  }
+
+  /** Open the socket. Resolves on welcome, rejects on reject/close before welcome. */
+  connect(): Promise<void> {
+    this.stopped = false;
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrlFor(this.opts.controlUrl), { headers: { authorization: `Bearer ${this.opts.token}` } });
+      this.ws = ws;
+      let settled = false;
+      ws.on('open', () => {
+        const o = this.opts.outbox.snapshot;
+        this.sendRaw(
+          buildHello(
+            { name: this.opts.name, platform: this.opts.platform },
+            {
+              agentId: o.agent_id,
+              resumeToken: o.resume_token,
+              lastControlSeq: o.last_control_seq,
+              pendingUpstream: this.opts.outbox.pendingCount,
+            },
+            new Date(),
+            this.opts.versions,
+          ),
+        );
+      });
+      ws.on('message', (data) => {
+        let frame: ControlFrame;
+        try {
+          frame = ControlMessage.parse(JSON.parse(String(data)));
+        } catch (e) {
+          this.log('warn', `dropping invalid control frame: ${(e as Error).message.slice(0, 200)}`);
+          return;
+        }
+        if (frame.type === 'welcome' && !settled) {
+          settled = true;
+          resolve();
+        }
+        if (frame.type === 'reject' && !settled) {
+          settled = true;
+          reject(new Error(`control rejected the agent: ${frame.payload.code}: ${frame.payload.message}`));
+        }
+        this.onFrame(frame);
+      });
+      ws.on('close', (code) => {
+        this.welcomed = false;
+        this.stopHeartbeat();
+        for (const [id, p] of this.rpcs) {
+          clearTimeout(p.timer);
+          p.reject(new OfflineError('connection closed'));
+          this.rpcs.delete(id);
+        }
+        this.emit('disconnected', code);
+        if (!settled) {
+          settled = true;
+          reject(new OfflineError(`connection closed (${code})`));
+        }
+        // 4001 bad token, 4002 version, 4005 revoked: reconnecting won't help.
+        if (!this.stopped && ![4001, 4002, 4005].includes(code)) this.scheduleReconnect();
+      });
+      ws.on('error', (e) => this.log('warn', `control socket: ${e.message}`));
+    });
+  }
+
+  private scheduleReconnect(): void {
+    const r = this.opts.reconnect;
+    if (r === null || this.reconnectTimer) return;
+    const delay = this.backoff;
+    this.backoff = Math.min(r?.maxMs ?? 30_000, Math.max(1, this.backoff * 2));
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect().catch((e) => this.log('warn', `reconnect failed: ${(e as Error).message}`));
+    }, delay);
+  }
+
+  private onFrame(frame: ControlFrame): void {
+    switch (frame.type) {
+      case 'welcome': {
+        this.welcomed = true;
+        this.backoff = this.opts.reconnect?.initialMs ?? 1000;
+        this.opts.outbox.setIdentity(frame.payload.agent_id, frame.payload.resume_token);
+        // Everything control already stored is acked; resend the rest in seq order.
+        this.opts.outbox.ack(frame.payload.last_agent_seq);
+        for (const f of this.opts.outbox.pending(frame.payload.last_agent_seq)) this.sendRaw(f);
+        this.startHeartbeat(frame.payload.heartbeat_interval_ms);
+        this.emit('welcome', frame.payload);
+        this.emit('connected');
+        return;
+      }
+      case 'reject':
+        this.emit('rejected', frame.payload);
+        return;
+      case 'ack':
+        this.opts.outbox.ack(frame.payload.up_to_seq);
+        return;
+      case 'heartbeat.ack':
+        return;
+      case 'rpc.response': {
+        const p = this.rpcs.get(frame.payload.request_id);
+        if (!p) return;
+        clearTimeout(p.timer);
+        this.rpcs.delete(frame.payload.request_id);
+        if (frame.payload.ok) p.resolve(frame.payload.result);
+        else p.reject(new RpcFailure(frame.payload.error.code, frame.payload.error.message));
+        return;
+      }
+      default: {
+        if (!(DURABLE_CONTROL_MESSAGES as readonly string[]).includes(frame.type)) return;
+        const d = frame as DurableControlFrame;
+        const last = this.opts.outbox.snapshot.last_control_seq;
+        if (d.seq > last) {
+          this.opts.outbox.setControlSeq(d.seq);
+          this.emit('durable', d);
+        }
+        // Ack (again) so control can drop it, even when it was a resend we had already processed.
+        this.sendRaw({
+          v: PROTOCOL_VERSION,
+          id: `ack-${ulid()}`,
+          ts: new Date().toISOString(),
+          type: 'ack',
+          payload: { up_to_seq: Math.max(d.seq, last) },
+        });
+      }
+    }
+  }
+
+  private startHeartbeat(ms: number): void {
+    this.stopHeartbeat();
+    this.hbTimer = setInterval(() => this.sendHeartbeat(), ms);
+    this.hbTimer.unref?.();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.hbTimer) clearInterval(this.hbTimer);
+    this.hbTimer = null;
+  }
+
+  sendHeartbeat(): void {
+    if (!this.online) return;
+    this.sendRaw({
+      v: PROTOCOL_VERSION,
+      id: `hb-${ulid()}`,
+      ts: new Date().toISOString(),
+      type: 'heartbeat',
+      payload: this.opts.heartbeat(),
+    });
+  }
+
+  private sendRaw(frame: AgentMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+  }
+
+  /** Buffer a durable frame on disk and send it now if online. */
+  sendDurable<T extends DurableType>(type: T, payload: PayloadOf<T>): number {
+    const frame = this.opts.outbox.enqueue(type, payload);
+    if (this.online) this.sendRaw(frame);
+    return frame.seq;
+  }
+
+  /** Best-effort log line to control (not durable). */
+  sendLog(level: 'debug' | 'info' | 'warn' | 'error', message: string, jobId: string | null): void {
+    if (!this.online) return;
+    this.sendRaw({
+      v: PROTOCOL_VERSION,
+      id: `log-${ulid()}`,
+      ts: new Date().toISOString(),
+      type: 'log',
+      payload: { level, message, job_id: jobId },
+    });
+  }
+
+  /** Live memory query. Throws OfflineError when control is unreachable (callers degrade, decision P6). */
+  async rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, timeoutMs = this.opts.rpcTimeoutMs ?? 15_000): Promise<RpcResult<M>> {
+    if (!this.online) throw new OfflineError();
+    const def = RPC_METHODS[method];
+    const checked = def.params.parse(params);
+    const requestId = `rpc-${ulid()}`;
+    const result = await new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.rpcs.delete(requestId);
+        reject(new OfflineError(`rpc ${method} timed out`));
+      }, timeoutMs);
+      this.rpcs.set(requestId, { resolve, reject, timer });
+      this.sendRaw({
+        v: PROTOCOL_VERSION,
+        id: requestId,
+        ts: new Date().toISOString(),
+        type: 'rpc.request',
+        payload: { request_id: requestId, method, params: checked },
+      });
+    });
+    return def.result.parse(result) as RpcResult<M>;
+  }
+
+  async close(): Promise<void> {
+    this.stopped = true;
+    this.stopHeartbeat();
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    const ws = this.ws;
+    if (!ws || ws.readyState === WebSocket.CLOSED) return;
+    await new Promise<void>((resolve) => {
+      ws.once('close', () => resolve());
+      ws.close(1000);
+    });
+  }
+}

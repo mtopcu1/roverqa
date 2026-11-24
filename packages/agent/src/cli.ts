@@ -1,0 +1,122 @@
+// roverqa-agent: `run` (take jobs from control), `mcp` (stdio MCP server for the brain), `doctor` (machine checks).
+import { execFileSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { runAgent } from './agent.js';
+import { loadAgentConfig, visionFromEnv } from './config.js';
+import { formatDoctorTable, runDoctor } from './doctor.js';
+import { bridgeHandler } from './mcp/bridge.js';
+import { createMcpServer } from './mcp/server.js';
+import { AGENT_VERSION } from './transport/client.js';
+
+const USAGE = `roverqa-agent ${AGENT_VERSION}
+
+Usage:
+  roverqa-agent run [--config <file>] [--once] [--max-minutes <n>]
+  roverqa-agent mcp
+  roverqa-agent doctor [--config <file>]
+
+Environment: ROVERQA_CONTROL_URL, ROVERQA_AGENT_TOKEN, ROVERQA_APP_URL (or APP_READY), ROVERQA_BUFFER_DIR,
+ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (doctor), ROVERQA_HEADFUL=1.`;
+
+const log = (msg: string) => process.stderr.write(`[roverqa-agent ${new Date().toISOString()}] ${msg}\n`);
+
+async function main(argv: string[]): Promise<number> {
+  const [cmd, ...rest] = argv;
+  const { values } = parseArgs({
+    args: rest,
+    options: {
+      config: { type: 'string' },
+      once: { type: 'boolean', default: false },
+      'max-minutes': { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+    allowPositionals: false,
+  });
+  if (!cmd || values.help || cmd === 'help') {
+    process.stdout.write(`${USAGE}\n`);
+    return cmd ? 0 : 2;
+  }
+
+  if (cmd === 'mcp') {
+    // stdout belongs to the MCP transport.
+    console.log = console.error;
+    const url = process.env.ROVERQA_BRIDGE_URL;
+    const token = process.env.ROVERQA_BRIDGE_TOKEN;
+    if (!url || !token) {
+      log('mcp: ROVERQA_BRIDGE_URL / ROVERQA_BRIDGE_TOKEN are not set. `roverqa-agent run` starts this server for the brain.');
+      return 2;
+    }
+    const server = createMcpServer(bridgeHandler(url, token));
+    await server.connect(new StdioServerTransport());
+    await new Promise<void>((resolve) => process.stdin.on('close', resolve));
+    return 0;
+  }
+
+  const cfg = loadAgentConfigSafe(values.config ?? null);
+  if (cmd === 'doctor') {
+    const rows = await runDoctor({
+      vision: visionFromEnv(),
+      claudeBin: cfg?.agent.claude_bin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude',
+      controlUrl: cfg?.agent.control_url ?? null,
+    });
+    process.stdout.write(`${formatDoctorTable(rows)}\n`);
+    return rows.some((r) => r.status === 'fail') ? 1 : 0;
+  }
+
+  if (cmd === 'run') {
+    if (!cfg) {
+      log('run: set ROVERQA_CONTROL_URL (or pass --config with control_url).');
+      return 2;
+    }
+    if (!cfg.token) {
+      log(`run: the agent token is missing (${cfg.agent.agent_token_ref}).`);
+      return 2;
+    }
+    if (!cfg.appUrl) {
+      log('run: set ROVERQA_APP_URL (or APP_READY) to the URL of the app under test.');
+      return 2;
+    }
+    let claudeVersion: string | null = null;
+    try {
+      claudeVersion = execFileSync(cfg.agent.claude_bin, ['--version'], { encoding: 'utf8', timeout: 20_000 }).trim();
+    } catch {
+      log(`warning: ${cfg.agent.claude_bin} --version failed; run \`roverqa-agent doctor\``);
+    }
+    const result = await runAgent({
+      agent: cfg.agent,
+      token: cfg.token,
+      appUrl: cfg.appUrl,
+      headless: cfg.headless,
+      // The brain starts this same program in `mcp` mode (same Node flags, so it also works from source via tsx).
+      mcpCommand: { command: process.execPath, args: [...process.execArgv, process.argv[1]!, 'mcp'] },
+      once: values.once ?? false,
+      maxMinutes: values['max-minutes'] ? Number(values['max-minutes']) : null,
+      log,
+      claudeVersion,
+    });
+    return result && result.status === 'failed' ? 1 : 0;
+  }
+
+  process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`);
+  return 2;
+}
+
+function loadAgentConfigSafe(file: string | null) {
+  try {
+    return loadAgentConfig(file);
+  } catch {
+    return null;
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+    if (process.argv[2] !== 'mcp') setTimeout(() => process.exit(code), 200).unref();
+  },
+  (e) => {
+    log(`fatal: ${(e as Error).stack ?? e}`);
+    process.exit(1);
+  },
+);

@@ -1,0 +1,110 @@
+// OpenAI-compatible vision client for Rover's own calls (describe, symptom check, grey zone, deep-locate).
+// Vision cost rule 2: every call is stateless and carries exactly ONE image. There is no conversation history.
+import type { VisionEndpoint } from '@roverqa/shared';
+import { resolveSecretRef } from '../util/secrets.js';
+
+export interface VisionCallOptions {
+  temperature?: number;
+  maxTokens?: number;
+  /** Ask the server for a JSON object (vLLM / Ollama honour `response_format`). */
+  json?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface VisionCallResult {
+  text: string;
+  /** Hidden reasoning the server returned (should be empty for an instruct model). */
+  reasoning: string | null;
+  usage: { input: number; output: number };
+  ms: number;
+  model: string;
+}
+
+export interface VisionCaller {
+  readonly endpoint: VisionEndpoint;
+  /** One stateless call with exactly one image. */
+  call(image: Buffer, prompt: string, opts?: VisionCallOptions): Promise<VisionCallResult>;
+}
+
+/** Counts the images in an OpenAI chat request body. Used to enforce the one-image rule everywhere. */
+export function countImages(body: unknown): number {
+  let n = 0;
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+    } else if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      if (o.type === 'image_url' || o.type === 'input_image' || o.type === 'image') n++;
+      else for (const x of Object.values(o)) walk(x);
+    }
+  };
+  walk((body as { messages?: unknown })?.messages ?? body);
+  return n;
+}
+
+export class VisionClient implements VisionCaller {
+  constructor(
+    readonly endpoint: VisionEndpoint,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  get apiKey(): string {
+    return resolveSecretRef(this.endpoint.api_key_ref, this.env) ?? 'none';
+  }
+
+  async call(image: Buffer, prompt: string, opts: VisionCallOptions = {}): Promise<VisionCallResult> {
+    const body = {
+      model: this.endpoint.model,
+      temperature: opts.temperature ?? 0,
+      max_tokens: opts.maxTokens ?? 600,
+      ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
+      // Instruct models ignore this; hybrid Qwen3 templates switch thinking off with it (spike S0: thinking was
+      // the main latency cost).
+      chat_template_kwargs: { enable_thinking: false },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'image_url', image_url: { url: `data:image/png;base64,${image.toString('base64')}` } },
+            { type: 'text', text: prompt },
+          ],
+        },
+      ],
+    };
+    if (countImages(body) !== 1) throw new Error('vision call must carry exactly one image');
+    const t0 = Date.now();
+    const signal = opts.signal ?? AbortSignal.timeout(this.endpoint.request_timeout_ms);
+    const res = await this.fetchImpl(`${this.endpoint.base_url.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) throw new Error(`vision endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const j = (await res.json()) as {
+      model?: string;
+      choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const msg = j.choices?.[0]?.message ?? {};
+    return {
+      text: msg.content ?? '',
+      reasoning: msg.reasoning_content ?? msg.reasoning ?? null,
+      usage: { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0 },
+      ms: Date.now() - t0,
+      model: j.model ?? this.endpoint.model,
+    };
+  }
+}
+
+/** First JSON object in a model reply (models sometimes wrap it in prose or code fences). */
+export function extractJson(text: string): unknown | null {
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    return JSON.parse(m[0]);
+  } catch {
+    return null;
+  }
+}

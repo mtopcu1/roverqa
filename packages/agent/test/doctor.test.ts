@@ -1,0 +1,82 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { formatDoctorTable, runDoctor } from '../src/doctor.js';
+import { visionEndpoint } from './helpers/fixtures.js';
+import { MockControl } from './helpers/mock-control.js';
+import { MockVision } from './helpers/mock-vision.js';
+
+let vision: MockVision;
+let control: MockControl;
+beforeAll(async () => {
+  vision = await new MockVision().start();
+  control = await new MockControl().start();
+});
+afterAll(async () => {
+  await vision.stop();
+  await control.stop();
+});
+
+const okRun = async (_cmd: string, args: string[]) =>
+  args[0] === '--version'
+    ? { code: 0, stdout: '2.1.316 (Claude Code)', stderr: '' }
+    : { code: 0, stdout: '{"loggedIn": true}', stderr: '' };
+
+describe('doctor', () => {
+  it('passes on a healthy machine', async () => {
+    const rows = await runDoctor({
+      vision: visionEndpoint(vision.url),
+      claudeBin: 'claude',
+      controlUrl: control.url,
+      run: okRun,
+      chromiumPath: () => '/x/chrome',
+      env: {},
+    });
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ['Vision endpoint reachable', 'ok'],
+      ['Vision model served', 'ok'],
+      ['Vision context ≥ 24576', 'ok'],
+      ['Vision model is instruct (no thinking)', 'ok'],
+      ['Claude CLI installed', 'ok'],
+      ['Claude CLI logged in', 'ok'],
+      ['Chromium present', 'ok'],
+      ['Control reachable', 'ok'],
+    ]);
+    expect(formatDoctorTable(rows)).toContain('OK');
+  });
+
+  it('flags a thinking model, a small context, a logged-out CLI, no browser and no control, each with a fix', async () => {
+    vision.maxModelLen = 16_384;
+    vision.responder = () => ({ content: 'OK', reasoning: 'Let me think about this...', completion: 400 });
+    const rows = await runDoctor({
+      vision: visionEndpoint(vision.url),
+      claudeBin: 'claude',
+      controlUrl: 'http://127.0.0.1:9',
+      run: async (_c, args) =>
+        args[0] === '--version' ? { code: 0, stdout: '2.1', stderr: '' } : { code: 1, stdout: '{"loggedIn": false}', stderr: '' },
+      chromiumPath: () => null,
+      env: {},
+    });
+    const failed = rows.filter((r) => r.status === 'fail');
+    expect(failed.map((r) => r.check)).toEqual([
+      'Vision context ≥ 24576',
+      'Vision model is instruct (no thinking)',
+      'Claude CLI logged in',
+      'Chromium present',
+      'Control reachable',
+    ]);
+    for (const r of failed) expect(r.fix).toBeTruthy();
+    expect(formatDoctorTable(rows)).toMatch(/FAIL\s+Chromium present/);
+  });
+
+  it('reports an unreachable vision endpoint and a missing CLI', async () => {
+    const rows = await runDoctor({
+      vision: visionEndpoint('http://127.0.0.1:9/v1'),
+      claudeBin: 'nope',
+      controlUrl: null,
+      run: async () => ({ code: 127, stdout: '', stderr: 'spawn nope ENOENT' }),
+      chromiumPath: () => '/x',
+    });
+    expect(rows.find((r) => r.check === 'Vision endpoint reachable')?.status).toBe('fail');
+    expect(rows.find((r) => r.check === 'Claude CLI installed')?.status).toBe('fail');
+    expect(rows.find((r) => r.check === 'Control reachable')?.status).toBe('skip');
+  });
+});

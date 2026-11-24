@@ -1,0 +1,120 @@
+// Single-image vision checks: symptom yes/no (findings flow), grey-zone screen pick, deep-locate inside a crop.
+import type { Rect } from '@roverqa/shared';
+import { cropPng, pngSize, rectAround } from '../image/png.js';
+import { extractJson, type VisionCaller } from './client.js';
+
+export interface SymptomAnswer {
+  answer: 'yes' | 'no' | 'unclear';
+  explanation: string;
+  usage: { input: number; output: number };
+  ms: number;
+}
+
+/** "Does the screen show X?" on one (optionally cropped) image (SPEC §20, findings). */
+export async function checkSymptom(vision: VisionCaller, png: Buffer, question: string, crop?: Rect | null): Promise<SymptomAnswer> {
+  const image = crop ? cropPng(png, crop, 24).png : png;
+  const r = await vision.call(
+    image,
+    `Answer a yes/no question about this screenshot. Judge only what is visible.
+Question: ${question}
+Return ONLY JSON: {"answer": "yes" | "no" | "unclear", "explanation": "<one short sentence>"}`,
+    { json: true, maxTokens: 200 },
+  );
+  const j = (extractJson(r.text) ?? {}) as { answer?: string; explanation?: string };
+  const a = String(j.answer ?? '').toLowerCase();
+  return {
+    answer: a === 'yes' || a === 'no' ? a : 'unclear',
+    explanation: String(j.explanation ?? r.text).slice(0, 500),
+    usage: r.usage,
+    ms: r.ms,
+  };
+}
+
+export interface GreyZoneCandidate {
+  screen_id: string;
+  name: string;
+  canonical_text: string;
+}
+
+/**
+ * Grey zone (SPEC §7.3 step 3): the model sees the screenshot plus the candidates' canonical descriptions and
+ * picks one or "none of these". "None" is always offered, against priming bias.
+ */
+export async function pickGreyZone(
+  vision: VisionCaller,
+  png: Buffer,
+  candidates: GreyZoneCandidate[],
+): Promise<{ choice: string | null; usage: { input: number; output: number }; ms: number }> {
+  const list = candidates.map((c, i) => `${i + 1}. ${c.name}: ${c.canonical_text}`).join('\n');
+  const r = await vision.call(
+    png,
+    `Which known screen is this screenshot? Compare the STRUCTURE (area, kind, title, overlay, layout), not the data.
+${list}
+0. None of these (a different screen)
+Return ONLY JSON: {"choice": <number>}`,
+    { json: true, maxTokens: 50 },
+  );
+  const j = (extractJson(r.text) ?? {}) as { choice?: number | string };
+  const n = Number(j.choice);
+  const picked = Number.isInteger(n) && n >= 1 && n <= candidates.length ? candidates[n - 1]!.screen_id : null;
+  return { choice: picked, usage: r.usage, ms: r.ms };
+}
+
+/** Targets smaller than this (px, either side) get a second, cropped locate pass (SPEC §20 decisions). */
+export const DEEP_LOCATE_MAX_PX = 50;
+/** Smallest allowed correction window (px) around the first-pass centre. */
+export const DEEP_LOCATE_MAX_NUDGE_PX = 24;
+/** Side of the square crop the second pass looks at. */
+export const DEEP_LOCATE_CROP_PX = 320;
+
+export function needsDeepLocate(rect: Rect | null | undefined): boolean {
+  return !!rect && (rect.width < DEEP_LOCATE_MAX_PX || rect.height < DEEP_LOCATE_MAX_PX);
+}
+
+/**
+ * Deep-locate: crop around the first-pass hit and ask again for the element's box inside the crop.
+ * Qwen-VL family models answer in 0-1000 normalised coordinates of the image they see; pixel answers are accepted
+ * too. Returns the refined centre in full-screenshot pixels, or null when the model can't find it.
+ */
+export async function deepLocate(
+  vision: VisionCaller,
+  png: Buffer,
+  prompt: string,
+  firstPass: { center: [number, number]; rect?: Rect | null },
+  opts: { cropPx?: number; normalised?: boolean } = {},
+): Promise<{ center: [number, number]; rect: Rect; crop: Rect; usage: { input: number; output: number }; ms: number } | null> {
+  const size = pngSize(png);
+  const crop = rectAround(firstPass.center, opts.cropPx ?? DEEP_LOCATE_CROP_PX, size);
+  const image = cropPng(png, crop).png;
+  const r = await vision.call(
+    image,
+    `Find this UI element in the image: "${prompt}".
+Return ONLY JSON: {"bbox_2d": [x1, y1, x2, y2]} for its bounding box, or {"bbox_2d": null} if it is not visible.`,
+    { json: true, maxTokens: 80 },
+  );
+  const j = (extractJson(r.text) ?? {}) as { bbox_2d?: unknown };
+  const b = j.bbox_2d;
+  if (!Array.isArray(b) || b.length !== 4 || !b.every((x) => typeof x === 'number')) return null;
+  let [x1, y1, x2, y2] = b as [number, number, number, number];
+  const normalised = opts.normalised ?? true;
+  if (normalised) {
+    x1 = (x1 / 1000) * crop.width;
+    x2 = (x2 / 1000) * crop.width;
+    y1 = (y1 / 1000) * crop.height;
+    y2 = (y2 / 1000) * crop.height;
+  }
+  if (x2 <= x1 || y2 <= y1) return null;
+  const rect: Rect = {
+    left: Math.round(crop.left + x1),
+    top: Math.round(crop.top + y1),
+    width: Math.round(x2 - x1),
+    height: Math.round(y2 - y1),
+  };
+  const center: [number, number] = [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
+  // A crop loses context (a row's label may sit outside it), so the second pass may only NUDGE the first hit,
+  // never jump to another element: reject centres further than the first-pass target's own size.
+  const maxDx = Math.max(firstPass.rect?.width ?? 0, DEEP_LOCATE_MAX_NUDGE_PX);
+  const maxDy = Math.max(firstPass.rect?.height ?? 0, DEEP_LOCATE_MAX_NUDGE_PX);
+  if (Math.abs(center[0] - firstPass.center[0]) > maxDx || Math.abs(center[1] - firstPass.center[1]) > maxDy) return null;
+  return { center, rect, crop, usage: r.usage, ms: r.ms };
+}
