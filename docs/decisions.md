@@ -102,4 +102,4 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | S4 | Claims are leases on **targets** (screen + element key) as well as areas. A pick releases the job's previous target lease. Shortlists never offer a target another job holds. | Spec §21.7; area claims stay soft (R2). |
 | S5 | A route avoids edges whose last `route.edge_broken` is newer than their last traversal, but uses them when no other path exists. | A broken route is a finding candidate, not a dead end for the map. |
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
-
+| S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
