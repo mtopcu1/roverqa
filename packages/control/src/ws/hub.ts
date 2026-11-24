@@ -153,6 +153,11 @@ export class AgentHub implements AgentLink {
     }
   }
 
+  /** A token was revoked: close its live connections with 4005 (the agent must not keep working on it). */
+  disconnectToken(tokenId: string): void {
+    for (const c of this.all) if (c.tokenId === tokenId) this.reject(c, 'revoked', 'agent token was revoked', CloseCode.revoked);
+  }
+
   isConnected(agentId: string): boolean {
     return this.conns.has(agentId);
   }
