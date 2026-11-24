@@ -249,6 +249,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     }
     return discovery;
   };
+  const healthSummary = () => ({ status: 'ok' as const, ok: 0, warn: 0, fail: 0, problems: [], checked_at: new Date(now()).toISOString() });
   const handlers: { [O in OperationId]?: (a: CallArgs<O>) => ApiResponse<O> } = {
     getHealth: () => ({ ok: true, version: 'fixtures', protocol_version: 1 }),
     login: () => ({ ok: true, expires_at: new Date(now() + 86_400_000).toISOString() }),
@@ -337,6 +338,22 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       };
       return discovery;
     },
+    // Settings section (secrets, health, usage caps): static samples until the Settings UI lands.
+    listSecrets: () => [],
+    getHealthChecks: () => ({ checks: [], summary: healthSummary(), interval_ms: 60_000, running: false }),
+    getHealthSummary: () => healthSummary(),
+    getUsageCaps: () => {
+      const t = new Date(now()).toISOString();
+      return {
+        state: 'ok' as const,
+        active: [],
+        day: { start: `${t.slice(0, 10)}T00:00:00.000Z`, agent_hours: 0, vision_calls: 0, claude_pct: null },
+        account: { five_hour_pct: null, seven_day_pct: null, sampled_at: null },
+        runs: [],
+        evaluated_at: t,
+      };
+    },
+    listUsageCapEvents: () => ({ items: [], page: { next_cursor: null } }),
     getVisionHealth: (a) => {
       const ep = settings.vision_endpoints.find((e) => e.id === a.params?.endpoint_id) ?? notFound('vision endpoint');
       return {

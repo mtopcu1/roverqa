@@ -98,8 +98,12 @@ export const BrainConfig = named(
     kind: z.literal('claude-code-cli').default('claude-code-cli'),
     /** Model alias or id passed to `claude --model`. */
     model: z.string().min(1).default('sonnet'),
-    /** The user's `claude setup-token` token (CLAUDE_CODE_OAUTH_TOKEN). Created manually; Rover never automates login. */
-    oauth_token_ref: SecretRef.default('env:CLAUDE_CODE_OAUTH_TOKEN'),
+    /**
+     * The user's `claude setup-token` token. Created manually; Rover never automates login. Default: the control
+     * secret CLAUDE_CODE_OAUTH_TOKEN, handed to the agent in memory per job (JobAssignment.secrets). When that secret
+     * is not set, agents fall back to their own CLAUDE_CODE_OAUTH_TOKEN env var.
+     */
+    oauth_token_ref: SecretRef.default('secret:CLAUDE_CODE_OAUTH_TOKEN'),
     /** Model context window in tokens. */
     context_window_tokens: z.number().int().positive().default(200_000),
     /** Hand over to a fresh session (briefed from memory) once the context reaches this. */
@@ -329,8 +333,21 @@ export const UsageCaps = named(
     pause_fleet_seven_day_pct: z.number().min(0).max(100).default(60),
     /** No new job while the 5-hour window is above this percent (ignored when the account reports none). */
     no_new_job_five_hour_pct: z.number().min(0).max(100).default(80),
+    // Per-run caps (null = off). On a cap the run stops: queued jobs are cancelled, running jobs finish their step.
+    /** Agent-hours one run may use (sum of its jobs' running time). */
+    run_max_agent_hours: z.number().positive().nullable().default(null),
+    /** Points of the account's 7-day percent one run may consume, from limit samples taken during the run. */
+    run_max_claude_pct: z.number().positive().max(100).nullable().default(null),
+    /** Vision calls one run may make. */
+    run_max_vision_calls: z.number().int().positive().nullable().default(null),
+    // Per-day caps (UTC day, null = off). On a cap the fleet pauses until the next day: no new jobs, running jobs
+    // finish their step and stop; queued jobs wait.
+    day_max_agent_hours: z.number().positive().nullable().default(null),
+    day_max_claude_pct: z.number().positive().max(100).nullable().default(null),
+    day_max_vision_calls: z.number().int().positive().nullable().default(null),
   }),
 );
+export type UsageCaps = z.infer<typeof UsageCaps>;
 
 export const FindingsPolicy = named(
   'FindingsPolicy',
