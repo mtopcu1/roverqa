@@ -1,0 +1,295 @@
+// Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
+// embedder. No network.
+import { HealthReport, HealthSummary, type LiveEvent, VisionEndpoint } from '@roverqa/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CheckDeps } from '../src/health/checks.js';
+import { checkAgents, checkBrainToken, checkControl, checkEmbedder, checkGitHub, checkTarget, checkVision } from '../src/health/checks.js';
+import { ManualClock } from '../src/util/clock.js';
+import { testControl, VISION } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+
+type Route = (init: RequestInit | undefined) => Response | Promise<Response>;
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+const refused = () => {
+  throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+};
+
+/** Fake fetch: exact URL → handler. Records requests (url + auth header). */
+function fakeFetch(routes: Record<string, Route>) {
+  const calls: { url: string; auth: string | null; body: string | null }[] = [];
+  const fn = async (url: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    calls.push({ url, auth: headers.get('authorization'), body: typeof init?.body === 'string' ? init.body : null });
+    const r = routes[url];
+    if (!r) return refused();
+    return r(init);
+  };
+  return Object.assign(fn, { calls });
+}
+
+const BASE = 'http://127.0.0.1:9/v1';
+/** A healthy vLLM: serves the model with 32k context, answers without thinking, locates the button. */
+function vllm(over: { maxLen?: number | null; reasoning?: string; models?: string[] } = {}): Record<string, Route> {
+  return {
+    [`${BASE}/models`]: () =>
+      json({
+        data: (over.models ?? ['test-vl']).map((id) => ({ id, ...(over.maxLen === null ? {} : { max_model_len: over.maxLen ?? 32768 }) })),
+      }),
+    [`${BASE}/chat/completions`]: (init) => {
+      const body = JSON.parse(String(init?.body));
+      const isLocate = Array.isArray(body.messages[0].content);
+      return json({
+        choices: [
+          {
+            message: {
+              content: isLocate ? '{"bbox":[420,240,560,288]}' : 'OK',
+              ...(over.reasoning ? { reasoning_content: over.reasoning } : {}),
+            },
+          },
+        ],
+      });
+    },
+  };
+}
+
+let t: ReturnType<typeof testControl>;
+afterEach(() => t?.close());
+
+function setup(routes: Record<string, Route>, validate: CheckDeps['validateClaudeToken'] = async () => ({ ok: true, detail: 'ok' })) {
+  const clock = new ManualClock('2026-11-24T12:00:00.000Z');
+  const f = fakeFetch(routes);
+  const validations: string[] = [];
+  t = testControl({
+    clock,
+    fetch: f,
+    githubApi: 'https://gh.test',
+    validateClaudeToken: async (token, model) => {
+      validations.push(token);
+      return validate(token, model);
+    },
+  });
+  const deps = (t.ctl.health as unknown as { d: CheckDeps }).d;
+  const put = (name: string, value: string) =>
+    t.ctl.secrets.putSecret(name, { value, kind: 'token', description: '', label: null, expires_at: null, mask_in_screenshots: true });
+  return { clock, f, deps, validations, put };
+}
+
+describe('control check', () => {
+  it('reports version, DB and blob sizes', async () => {
+    const { deps } = setup({});
+    const r = await checkControl(deps);
+    expect(r.status).toBe('ok');
+    expect(r.metric).toMatch(/^v0\.1\.0 · DB \d+ MB · blobs \d+ MB$/);
+  });
+});
+
+describe('vision check', () => {
+  it('passes a healthy instruct server with enough context and sends the key from the secret store', async () => {
+    const { deps, f, put } = setup(vllm());
+    put('VLLM_API_KEY', 'vision-key-abcdef123456');
+    const ep = VisionEndpoint.parse({ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' });
+    const r = await checkVision(deps, ep, 1);
+    expect(r).toMatchObject({ status: 'ok', fix: null });
+    expect(r.detail).toBe('test-vl · instruct ✓ · context 32768 ✓');
+    expect(r.metric).toMatch(/^locate \d+ ms · 1\/2 slots$/);
+    expect(f.calls.every((c) => c.auth === 'Bearer vision-key-abcdef123456')).toBe(true);
+    expect(JSON.stringify(r)).not.toContain('vision-key');
+  });
+
+  it('fails a thinking model with a fix', async () => {
+    const { deps } = setup(vllm({ reasoning: 'Let me think about OK...' }));
+    const r = await checkVision(deps, VISION, 0);
+    expect(r.status).toBe('fail');
+    expect(r.detail).toContain('thinking output');
+    expect(r.fix).toContain('instruct');
+  });
+
+  it('fails a context under 24k and warns when the server does not report it', async () => {
+    const exact = await checkVision(setup(vllm({ maxLen: 24000 })).deps, VISION, 0);
+    expect(exact.status).toBe('ok');
+    t.close();
+    const small = await checkVision(setup(vllm({ maxLen: 16000 })).deps, VISION, 0);
+    expect(small.status).toBe('fail');
+    expect(small.fix).toContain('--max-model-len 32768');
+    t.close();
+    const unknown = await checkVision(setup(vllm({ maxLen: null })).deps, VISION, 0);
+    expect(unknown.status).toBe('warn');
+    expect(unknown.fix).toContain('OLLAMA_CONTEXT_LENGTH');
+  });
+
+  it('fails when unreachable, when the model is not served and when the key is refused', async () => {
+    const down = await checkVision(setup({}).deps, VISION, 0);
+    expect(down).toMatchObject({ status: 'fail', detail: 'unreachable: ECONNREFUSED' });
+    expect(down.fix).toBe(`curl -s ${BASE}/models   # start the vision server, or fix the base URL`);
+    t.close();
+    const other = await checkVision(setup(vllm({ models: ['other-model'] })).deps, VISION, 0);
+    expect(other.detail).toContain('test-vl is not served here (served: other-model)');
+    t.close();
+    const refusedKey = await checkVision(setup({ [`${BASE}/models`]: () => json({}, 401) }).deps, VISION, 0);
+    expect(refusedKey.status).toBe('fail');
+    expect(refusedKey.fix).toContain('ROVERQA_TEST_VISION_KEY');
+  });
+});
+
+describe('agents check', () => {
+  it('warns with no agent, reports heartbeats, flags late ones', () => {
+    const { deps, clock } = setup({});
+    expect(checkAgents(deps)).toMatchObject({ status: 'warn', detail: 'no agent connected' });
+    const add = (id: string, name: string, hb: string, status = 'online') =>
+      t.ctl.db
+        .prepare(
+          "INSERT INTO agents (id, name, platform, version, status, last_heartbeat_at, created_at) VALUES (?, ?, 'linux-container', '0.1.0', ?, ?, ?)",
+        )
+        .run(id, name, status, hb, hb);
+    add('agt_a1', 'agent-1', '2026-11-24T11:59:59.000Z', 'busy');
+    const live = { ...deps, isConnected: () => true };
+    expect(checkAgents(live)).toMatchObject({ status: 'ok', detail: '1 connected · 1 busy', metric: 'heartbeat < 1 s' });
+    add('agt_a2', 'agent-2', '2026-11-24T11:58:00.000Z');
+    clock.advance(0);
+    const late = checkAgents(live);
+    expect(late.status).toBe('warn');
+    expect(late.detail).toContain('late heartbeat: agent-2');
+  });
+});
+
+describe('Claude token check', () => {
+  it('warns when the secret is missing, validates once and caches by token', async () => {
+    const { deps, put, validations, clock } = setup({});
+    const missing = await checkBrainToken(deps, null, 60_000);
+    expect(missing.result.status).toBe('warn');
+    expect(missing.result.fix).toContain('claude setup-token');
+
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    const first = await checkBrainToken(deps, null, 60_000);
+    expect(first.result).toMatchObject({ status: 'ok', detail: 'token valid · model sonnet' });
+    const cached = await checkBrainToken(deps, first.cache, 60_000);
+    expect(cached.result).toBe(first.result);
+    expect(validations).toHaveLength(1);
+    clock.advance(61_000);
+    await checkBrainToken(deps, first.cache, 60_000);
+    expect(validations).toHaveLength(2);
+    // A new token is validated right away.
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
+    await checkBrainToken(deps, first.cache, 60_000);
+    expect(validations).toHaveLength(3);
+    expect(JSON.stringify(first)).not.toContain('tokenvalue');
+  });
+
+  it('fails a rejected token and shows unknown when it cannot validate', async () => {
+    const { deps, put } = setup({}, async () => ({ ok: false, detail: 'OAuth token has expired' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-expired-1234');
+    const r = await checkBrainToken(deps, null, 0);
+    expect(r.result).toMatchObject({ status: 'fail', detail: 'token rejected: OAuth token has expired' });
+    const u = await checkBrainToken({ ...deps, validateClaudeToken: async () => ({ ok: null, detail: 'not validated' }) }, null, 0);
+    expect(u.result.status).toBe('unknown');
+  });
+});
+
+describe('target app check', () => {
+  const project = () => fixtures().project;
+  it('reports the health URL and the reset hook', async () => {
+    const ok = await checkTarget(setup({ 'http://localhost:3000/': () => new Response('ok') }).deps, project());
+    expect(ok).toMatchObject({ status: 'ok', detail: 'health URL 200 · reset: fresh container per job' });
+    t.close();
+    const bad = await checkTarget(setup({ 'http://localhost:3000/': () => new Response('x', { status: 502 }) }).deps, project());
+    expect(bad).toMatchObject({ status: 'fail', fix: "curl -i http://localhost:3000/   # check the app's logs" });
+    t.close();
+    const unreachable = await checkTarget(setup({}).deps, project());
+    expect(unreachable.status).toBe('warn');
+    t.close();
+    const win = await checkTarget(setup({}).deps, {
+      ...project(),
+      target: { platform: 'windows-desktop', start_command: null, ready: { kind: 'window_title', title: 'App' }, reset_command: null },
+    });
+    expect(win).toMatchObject({ status: 'warn', detail: 'ready check: window "App" (checked by agents) · reset: none configured' });
+  });
+});
+
+describe('GitHub check', () => {
+  const p = () => ({ ...fixtures().project, github: { ...fixtures().project.github!, token_ref: 'secret:GITHUB_TOKEN' } });
+  const repo = (body: unknown, headers: Record<string, string> = {}, status = 200) => ({
+    'https://gh.test/repos/example-org/taskboard': () => json(body, status, headers),
+  });
+
+  it('checks scope and expiry and records the expiry on the secret', async () => {
+    const { deps, put, f } = setup(
+      repo({ has_issues: true, permissions: { push: true } }, { 'github-authentication-token-expiration': '2027-02-06 12:00:00 UTC' }),
+    );
+    expect((await checkGitHub(deps, p())).status).toBe('fail'); // not set yet
+    put('GITHUB_TOKEN', 'github_pat_abcdef123456');
+    const r = await checkGitHub(deps, p());
+    expect(r).toMatchObject({ status: 'ok', metric: 'token scope OK · expires in 74 days' });
+    expect(f.calls.at(-1)!.auth).toBe('Bearer github_pat_abcdef123456');
+    expect(t.ctl.secrets.getSecret('GITHUB_TOKEN')!.expires_at).toBe('2027-02-06T12:00:00.000Z');
+  });
+
+  it('warns near expiry, fails without write access, a bad scope or a rejected token', async () => {
+    const soon = setup(repo({ permissions: { push: true } }, { 'github-authentication-token-expiration': '2026-11-29 12:00:00 UTC' }));
+    soon.put('GITHUB_TOKEN', 'github_pat_abcdef123456');
+    expect((await checkGitHub(soon.deps, p())).status).toBe('warn');
+    t.close();
+    const ro = setup(repo({ permissions: { push: false } }));
+    ro.put('GITHUB_TOKEN', 'github_pat_abcdef123456');
+    expect((await checkGitHub(ro.deps, p())).detail).toContain('no write access');
+    t.close();
+    const classic = setup(repo({ permissions: { push: true } }, { 'x-oauth-scopes': 'read:org, gist' }));
+    classic.put('GITHUB_TOKEN', 'ghp_abcdef123456');
+    expect((await checkGitHub(classic.deps, p())).metric).toContain('token scope missing');
+    t.close();
+    const rejected = setup(repo({ message: 'Bad credentials' }, {}, 401));
+    rejected.put('GITHUB_TOKEN', 'ghp_abcdef123456');
+    expect(await checkGitHub(rejected.deps, p())).toMatchObject({ status: 'fail', detail: 'token rejected (invalid or expired)' });
+  });
+});
+
+describe('embedder check', () => {
+  it('times one embedding and fails when the model does not load', async () => {
+    const { deps } = setup({});
+    expect(await checkEmbedder(deps)).toMatchObject({ status: 'ok', detail: 'test/hash-embedder (local)' });
+    const broken = {
+      ...deps,
+      embedder: { model: 'x/e5', dims: 384, embed: async () => Promise.reject(new Error('ENOTFOUND huggingface.co')) },
+    };
+    const r = await checkEmbedder(broken);
+    expect(r.status).toBe('fail');
+    expect(r.fix).toContain('/models');
+  });
+});
+
+describe('health service and API', () => {
+  it('runs all checks, summarises problems for the sidebar, publishes live and answers the API', async () => {
+    const { put } = setup({ ...vllm(), 'http://localhost:3000/': () => new Response('ok') });
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    const events: LiveEvent[] = [];
+    t.ctl.bus.subscribe('prj_taskboard', (e) => events.push(e));
+
+    const before = HealthReport.parse((await t.call('GET', '/api/v1/health/checks')).body);
+    expect(before.checks.every((c) => c.status === 'unknown')).toBe(true);
+    expect(before.summary.status).toBe('unknown');
+
+    const run = await t.call('POST', '/api/v1/health/run', {});
+    expect(run.status).toBe(200);
+    const report = HealthReport.parse(run.body);
+    expect(report.checks.map((c) => [c.id, c.status])).toEqual([
+      ['control', 'ok'],
+      ['vision:vep_localgpu', 'ok'],
+      ['agents', 'warn'],
+      ['brain', 'ok'],
+      ['target:prj_taskboard', 'ok'],
+      ['github:prj_taskboard', 'fail'],
+      ['embedder', 'ok'],
+    ]);
+    for (const c of report.checks) if (c.status !== 'ok') expect(c.fix, c.id).toBeTruthy();
+    expect(report.summary).toMatchObject({ status: 'fail', ok: 5, warn: 1, fail: 1 });
+    expect(report.summary.problems.map((p) => p.check_id)).toEqual(['github:prj_taskboard', 'agents']);
+    expect(events.filter((e) => e.type === 'health.updated')).toHaveLength(1);
+
+    const summary = HealthSummary.parse((await t.call('GET', '/api/v1/health/summary')).body);
+    expect(summary.problems).toHaveLength(2);
+    const one = await t.call('POST', '/api/v1/health/run', { check_id: 'embedder' });
+    expect(one.status).toBe(200);
+    expect((await t.call('POST', '/api/v1/health/run', { check_id: 'nope' })).status).toBe(404);
+    expect(JSON.stringify([report, summary, one.body])).not.toContain('tokenvalue');
+  });
+});

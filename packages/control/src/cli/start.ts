@@ -1,4 +1,5 @@
 // pnpm --filter @roverqa/control start [--config roverqa-control.json] [--data-dir ./data] [--dashboard-dir <dir>]
+import { SecretKeyError } from '../credentials/crypto.js';
 import { startControl } from '../server.js';
 import { controlOptions, parse } from './options.js';
 
@@ -9,7 +10,14 @@ if (values.help) {
 }
 const opts = controlOptions(values);
 if (values['dashboard-dir']) opts.dashboardDir = values['dashboard-dir'];
-const running = await startControl({ ...opts, ...(values.port ? { port: Number(values.port) } : {}) });
+const running = await startControl({ ...opts, ...(values.port ? { port: Number(values.port) } : {}) }).catch((e: unknown) => {
+  // No (or the wrong) secret-store key: say what to do instead of a stack trace.
+  if (e instanceof SecretKeyError) {
+    console.error(`roverqa control: ${e.message}`);
+    process.exit(1);
+  }
+  throw e;
+});
 const ctl = running.control;
 const pw = process.env.ROVERQA_ADMIN_PASSWORD;
 if (pw && ctl.auth.isFirstStart()) ctl.auth.setPassword(pw);

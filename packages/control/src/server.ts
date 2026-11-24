@@ -11,7 +11,9 @@ export interface RunningControl {
   close(): Promise<void>;
 }
 
-export async function startControl(opts: ControlOptions & { host?: string; port?: number } = {}): Promise<RunningControl> {
+export async function startControl(
+  opts: ControlOptions & { host?: string; port?: number /** default true */; healthChecks?: boolean } = {},
+): Promise<RunningControl> {
   const control = new Control(opts);
   const app = createApp(control);
   const host = opts.host ?? control.config.listen.host;
@@ -29,6 +31,8 @@ export async function startControl(opts: ControlOptions & { host?: string; port?
     setInterval(() => control.hosts.tick(), 5_000),
   ];
   for (const t of timers) t.unref();
+  // System health: all checks now and every 60 s (Settings → Health).
+  if (opts.healthChecks !== false) control.health.start();
   const addr = server.address() as AddressInfo;
   const shownHost = host === '0.0.0.0' || host === '::' ? 'localhost' : host;
   return {
@@ -38,6 +42,7 @@ export async function startControl(opts: ControlOptions & { host?: string; port?
     close: async () => {
       for (const t of timers) clearInterval(t);
       control.hostHub.closeAll();
+      control.health.stop();
       control.hub.closeAll();
       await new Promise<void>((r) => server.close(() => r()));
       control.db.close();

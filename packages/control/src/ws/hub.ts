@@ -51,6 +51,8 @@ export interface HubDeps {
   heartbeatMs: () => number;
   helloTimeoutMs?: number;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
+  outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
 
 interface Conn {
@@ -249,7 +251,13 @@ export class AgentHub implements AgentLink {
       agentId,
       h.resume.last_control_seq,
     )) {
-      if (!c.closed) c.ws.send(m.message_json);
+      if (c.closed) continue;
+      const hook = this.d.outboxSecrets;
+      if (!hook) c.ws.send(m.message_json);
+      else {
+        const f = JSON.parse(m.message_json);
+        c.ws.send(JSON.stringify({ ...f, payload: hook.resend(f.type, f.payload) }));
+      }
     }
     this.emitAgent(agentId);
     this.d.runs.tick();
@@ -297,12 +305,13 @@ export class AgentHub implements AgentLink {
       if (!r) throw new ControlError('not_found', `agent ${agentId} not found`);
       const seq = r.last_control_seq + 1;
       text = this.frame(type, payload, seq);
+      const stored = this.d.outboxSecrets ? this.frame(type, this.d.outboxSecrets.persist(type, payload), seq) : text;
       db.prepare('UPDATE agents SET last_control_seq = ? WHERE id = ?').run(seq, agentId);
       db.prepare('INSERT INTO agent_outbox (agent_id, seq, type, message_json, created_at) VALUES (?, ?, ?, ?, ?)').run(
         agentId,
         seq,
         type,
-        text,
+        stored,
         this.now(),
       );
     })();

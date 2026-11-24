@@ -1,0 +1,208 @@
+// Runs the health checks: all of them every 60 s (start()) and on demand (POST /health/run), keeps the latest
+// result per check and publishes `health.updated` to the live feed.
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary } from '@roverqa/shared';
+import type { EventBus } from '../events.js';
+import type { RawStore } from '../store/raw.js';
+import { all } from '../store/rows.js';
+import { notFound } from '../util/errors.js';
+import {
+  type CheckDeps,
+  type CheckResult,
+  checkAgents,
+  checkBrainToken,
+  checkControl,
+  checkEmbedder,
+  checkGitHub,
+  checkTarget,
+  checkVision,
+} from './checks.js';
+
+export const HEALTH_INTERVAL_MS = 60_000;
+/** Periodic runs validate the Claude token at most this often; an on-demand run at most every 10 minutes. */
+const BRAIN_CACHE_PERIODIC_MS = 6 * 3600_000;
+const BRAIN_CACHE_ON_DEMAND_MS = 10 * 60_000;
+const CHECK_TIMEOUT_MS = 90_000;
+
+interface CheckDef {
+  id: string;
+  kind: HealthCheck['kind'];
+  name: string;
+  run: (onDemand: boolean) => Promise<CheckResult> | CheckResult;
+}
+
+const RANK: Record<HealthStatus, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
+
+export class HealthService {
+  private results = new Map<string, HealthCheck>();
+  private brainCache: { hash: string; at: number; result: CheckResult } | null = null;
+  private inflight: Promise<HealthReport> | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private lastRunAt: string | null = null;
+
+  constructor(
+    private d: CheckDeps,
+    private store: RawStore,
+    private bus: EventBus,
+    private log: (msg: string) => void = () => {},
+  ) {}
+
+  /** The checks that exist for the current settings and projects. */
+  defs(): CheckDef[] {
+    const s = this.d.settings.get();
+    const projects = this.store.projects();
+    const active = (endpointId: string) =>
+      all<{ n: number }>(
+        this.d.db,
+        `SELECT COUNT(*) AS n FROM jobs j JOIN projects p ON p.id = j.project_id
+          WHERE j.status IN ('assigned', 'starting', 'running', 'paused', 'stopping')
+            AND json_extract(p.config_json, '$.vision_roles.insight_endpoint_id') = ?`,
+        endpointId,
+      )[0]!.n;
+    return [
+      { id: 'control', kind: 'control', name: 'Control', run: () => checkControl(this.d) },
+      ...s.vision_endpoints.map(
+        (ep): CheckDef => ({
+          id: `vision:${ep.id}`,
+          kind: 'vision',
+          name: `Vision · ${ep.name}`,
+          run: () => checkVision(this.d, ep, active(ep.id)),
+        }),
+      ),
+      { id: 'agents', kind: 'agents', name: 'Agents', run: () => checkAgents(this.d) },
+      {
+        id: 'brain',
+        kind: 'brain',
+        name: 'Claude token',
+        run: async (onDemand) => {
+          const r = await checkBrainToken(this.d, this.brainCache, onDemand ? BRAIN_CACHE_ON_DEMAND_MS : BRAIN_CACHE_PERIODIC_MS);
+          this.brainCache = r.cache;
+          return r.result;
+        },
+      },
+      ...projects.map(
+        (p): CheckDef => ({ id: `target:${p.id}`, kind: 'target', name: `Target app · ${p.name}`, run: () => checkTarget(this.d, p) }),
+      ),
+      ...projects
+        .filter((p) => p.github)
+        .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
+      { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
+    ];
+  }
+
+  private async runDef(def: CheckDef, onDemand: boolean): Promise<HealthCheck> {
+    const t0 = Date.now();
+    let r: CheckResult;
+    try {
+      let timer: NodeJS.Timeout | undefined;
+      r = await Promise.race([
+        Promise.resolve(def.run(onDemand)),
+        new Promise<CheckResult>((resolve) => {
+          timer = setTimeout(
+            () => resolve({ status: 'fail', detail: `check timed out after ${CHECK_TIMEOUT_MS / 1000} s` }),
+            CHECK_TIMEOUT_MS,
+          );
+          timer.unref?.();
+        }),
+      ]);
+      clearTimeout(timer);
+    } catch (e) {
+      r = { status: 'fail', detail: `check crashed: ${(e as Error).message}` };
+    }
+    const check: HealthCheck = {
+      id: def.id,
+      kind: def.kind,
+      name: def.name,
+      status: r.status,
+      detail: r.detail,
+      metric: r.metric ?? null,
+      fix: r.status === 'ok' ? null : (r.fix ?? null),
+      checked_at: this.d.clock.now().toISOString(),
+      duration_ms: Math.max(0, Date.now() - t0),
+    };
+    this.results.set(def.id, check);
+    return check;
+  }
+
+  /** Run every check (or one) now. Concurrent full runs share one execution. */
+  async run(checkId: string | null = null, onDemand = true): Promise<HealthReport> {
+    if (checkId !== null) {
+      const def = this.defs().find((x) => x.id === checkId);
+      if (!def) throw notFound('health check', checkId);
+      await this.runDef(def, onDemand);
+      return this.publish();
+    }
+    if (this.inflight) return this.inflight;
+    this.inflight = (async () => {
+      try {
+        await Promise.all(this.defs().map((def) => this.runDef(def, onDemand)));
+        this.lastRunAt = this.d.clock.now().toISOString();
+        return this.publish();
+      } finally {
+        this.inflight = null;
+      }
+    })();
+    return this.inflight;
+  }
+
+  private publish(): HealthReport {
+    const r = this.report();
+    this.bus.publish(null, { type: 'health.updated', summary: r.summary });
+    const bad = r.summary.problems.map((p) => `${p.name}: ${p.status}`);
+    if (bad.length) this.log(`health: ${bad.join('; ')}`);
+    return r;
+  }
+
+  /** Latest results; checks that haven't run yet show as `unknown`. Removed endpoints/projects drop out. */
+  report(): HealthReport {
+    const checks = this.defs().map(
+      (def): HealthCheck =>
+        this.results.get(def.id) ?? {
+          id: def.id,
+          kind: def.kind,
+          name: def.name,
+          status: 'unknown',
+          detail: 'not checked yet',
+          metric: null,
+          fix: null,
+          checked_at: this.d.clock.now().toISOString(),
+          duration_ms: 0,
+        },
+    );
+    return { checks, summary: this.summarize(checks), interval_ms: HEALTH_INTERVAL_MS, running: this.inflight !== null };
+  }
+
+  summary(): HealthSummary {
+    return this.report().summary;
+  }
+
+  private summarize(checks: HealthCheck[]): HealthSummary {
+    const count = (s: HealthStatus) => checks.filter((c) => c.status === s).length;
+    const ran = checks.filter((c) => this.results.has(c.id));
+    const worst = ran.reduce<HealthStatus>((w, c) => (RANK[c.status] > RANK[w] ? c.status : w), ran.length ? 'ok' : 'unknown');
+    return {
+      status: worst,
+      ok: count('ok'),
+      warn: count('warn'),
+      fail: count('fail'),
+      problems: checks
+        .filter((c) => c.status === 'warn' || c.status === 'fail')
+        .sort((a, b) => RANK[b.status] - RANK[a.status])
+        .map((c) => ({ check_id: c.id, name: c.name, status: c.status, detail: c.detail })),
+      checked_at: this.lastRunAt,
+    };
+  }
+
+  /** Re-run everything every 60 s (server only; tests call run()). */
+  start(intervalMs = HEALTH_INTERVAL_MS): void {
+    if (this.timer) return;
+    const tick = () => void this.run(null, false).catch((e) => this.log(`health run failed: ${(e as Error).message}`));
+    tick();
+    this.timer = setInterval(tick, intervalMs);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}

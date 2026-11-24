@@ -95,7 +95,7 @@ describe('API contract', () => {
     const cred = await op('putCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { body: { value: 's3cret' } });
     expect(cred).toMatchObject({ name: 'demo-user.password', has_value: true });
     expect(JSON.stringify(await op('listCredentials', `/api/v1/projects/${P}/credentials`))).not.toContain('s3cret');
-    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret' }]);
+    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret', mask_in_screenshots: true }]);
     await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`);
     await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { expect: 404 });
   });
@@ -104,7 +104,7 @@ describe('API contract', () => {
     const s = await op('getSettings', '/api/v1/settings');
     expect(s.embedder.match_threshold).toBe(0.985);
     const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
-    expect(u.usage_caps).toEqual({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80 });
+    expect(u.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80, run_max_agent_hours: null });
     // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
     const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
     expect(h.reachable).toBe(false);
@@ -339,6 +339,21 @@ describe('API contract', () => {
     const r = await t.call('GET', '/api/v1/nope');
     expect(r.status).toBe(404);
     ApiError.parse(r.body);
+  });
+
+  it('settings backend routes', async () => {
+    const put = await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { body: { value: 'ghp_contracttest1234', kind: 'token' } });
+    expect(put).toMatchObject({ name: 'GITHUB_TOKEN', hint: '••••1234' });
+    expect(JSON.stringify(await op('listSecrets', '/api/v1/settings/secrets'))).not.toContain('ghp_contracttest1234');
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN');
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { expect: 404 });
+    expect((await op('getHealthChecks', '/api/v1/health/checks')).summary.status).toBe('unknown');
+    // One check only: the others would reach out (fetch is real here; health.test.ts mocks it).
+    expect((await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } })).summary.status).toBe('ok');
+    await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
+    expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBe(1);
+    expect((await op('getUsageCaps', '/api/v1/usage/caps')).state).toBe('ok');
+    expect((await op('listUsageCapEvents', '/api/v1/usage/cap-events')).items).toEqual([]);
   });
 
   it('covers every route in API_ROUTES', () => {
