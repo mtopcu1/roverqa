@@ -50,7 +50,7 @@ function report(over: Partial<SuspectReport> = {}): SuspectReport {
     step_id: step.id,
     screen_id: step.screen_at_capture.screen_id,
     title: `Unit finding ${n}`,
-    severity: 'P3',
+    severity: 'S4',
     expected: 'e',
     actual: `actual ${n}`,
     reported_steps: 's',
@@ -262,7 +262,7 @@ describe('evidence and issue formatting', () => {
     expect(ev.files.map((x) => x.path)).toEqual([`rover/${f.id}/symptom.png`, `rover/${f.id}/replay.json`, `rover/${f.id}/report.md`]);
   });
   it('labels and title', () => {
-    expect(issueLabels(['rover', 'P1'], { severity: 'P1' })).toEqual(['rover', 'P1']);
+    expect(issueLabels(['rover', 'S2'], { severity: 'S2' })).toEqual(['rover', 'S2']);
     expect(issueTitle({ title: 'x'.repeat(200) })).toHaveLength(120);
   });
 });

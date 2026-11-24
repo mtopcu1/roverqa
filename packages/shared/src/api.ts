@@ -14,6 +14,7 @@ import {
   FleetEntry,
   Persona,
   ProjectConfig,
+  ProjectPatch,
   Timeouts,
   UsageCaps,
   VisionCostPolicy,
@@ -23,7 +24,7 @@ import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from 
 import { Finding, FindingStatus, Severity } from './model/findings.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
-import { Agent, AgentSession, Job, Run, RunStatus, Step } from './model/runs.js';
+import { Agent, AgentSession, Job, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
@@ -363,10 +364,10 @@ export const API_ROUTES = [
     method: 'patch',
     path: v1('/projects/{project_id}'),
     operationId: 'updateProject',
-    summary: 'Update project config (partial)',
+    summary: 'Update project config: a true partial update (objects deep-merged, arrays replaced only when given)',
     tag: 'projects',
     params: P.project,
-    body: named('UpdateProjectRequest', ProjectConfig.omit({ id: true, created_at: true }).partial()),
+    body: ProjectPatch,
     response: ProjectConfig,
   },
   {
@@ -579,6 +580,28 @@ export const API_ROUTES = [
     body: named('StopRunRequest', z.object({ reason: z.string().default('manual stop') })),
     response: Run,
   },
+  {
+    method: 'get',
+    path: v1('/runs/{run_id}/metrics'),
+    operationId: 'getRunMetrics',
+    summary: 'Stored metrics of a run (latest snapshot; computed and stored now if there is none yet)',
+    tag: 'runs',
+    params: P.run,
+    response: RunMetrics,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/run-metrics'),
+    operationId: 'listRunMetrics',
+    summary: "Stored metrics of the project's runs, newest run first; run_ids picks runs to compare",
+    tag: 'runs',
+    params: P.project,
+    query: PageQuery.extend({
+      /** Comma-separated run ids; omit for the newest runs. */
+      run_ids: z.string().optional(),
+    }),
+    response: page('RunMetricsPage', RunMetrics),
+  },
   { method: 'get', path: v1('/jobs/{job_id}'), operationId: 'getJob', summary: 'Get a job', tag: 'runs', params: P.job, response: Job },
   {
     method: 'get',
@@ -754,6 +777,25 @@ export const API_ROUTES = [
       }),
     ),
     response: Finding,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/findings/sync-issues'),
+    operationId: 'syncIssues',
+    summary: 'Read the labels and state of Rover-filed issues now (also runs periodically)',
+    tag: 'findings',
+    params: P.project,
+    response: named(
+      'IssueSyncResult',
+      z.object({
+        checked: z.number().int().nonnegative(),
+        /** Labelled `rover:intended`: now known_limit, and the title was added to the project's known limits. */
+        intended: z.number().int().nonnegative(),
+        /** Closed without the label: now finished. */
+        finished: z.number().int().nonnegative(),
+        errors: z.array(z.object({ finding_id: id('finding'), message: z.string() })),
+      }),
+    ),
   },
 
   // --- usage

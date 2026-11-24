@@ -261,6 +261,16 @@ export const handlers: Handlers = {
     return p;
   },
   getProject: (ctl, { params }) => ctl.store.project(params.project_id!),
+  // Contract stubs (W2 polish): implemented by the run-metrics and issue-sync PRs.
+  getRunMetrics: () => {
+    throw new ControlError('unavailable', 'run metrics are not stored yet');
+  },
+  listRunMetrics: () => {
+    throw new ControlError('unavailable', 'run metrics are not stored yet');
+  },
+  syncIssues: () => {
+    throw new ControlError('unavailable', 'issue sync is not available yet');
+  },
   updateProject: (ctl, { params, body }) => {
     const cur = ctl.store.project(params.project_id!);
     const p = ProjectConfig.parse({ ...cur, ...body, id: cur.id, created_at: cur.created_at });
