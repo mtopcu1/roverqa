@@ -167,7 +167,7 @@ const blankEndpoint = (): VisionEndpoint => ({
   id: 'vep_main',
   name: 'Local GPU (vLLM)',
   base_url: 'http://gpu-host:8000/v1',
-  api_key_ref: 'env:VISION_API_KEY',
+  api_key_ref: 'secret:VISION_API_KEY',
   model: 'qwen3-vl-8b-instruct',
   family: 'qwen3-vl',
   max_context_tokens: RECOMMENDED_VISION_CONTEXT_TOKENS,
@@ -229,7 +229,7 @@ function VisionForm({ initial }: { initial: VisionEndpoint }) {
           </select>
         </label>
         <label className="field">
-          API key reference (env:NAME or secret:name)
+          API key reference (secret:NAME from Settings › Secrets, or env:NAME)
           <input className="input" value={ep.api_key_ref} onChange={(e) => set('api_key_ref', e.target.value)} />
         </label>
         <label className="field">
@@ -325,7 +325,7 @@ function BrainStep() {
           On the control machine, run <code className="action-code">claude setup-token</code>.
         </li>
         <li>
-          Put the token in the environment as <code className="action-code">CLAUDE_CODE_OAUTH_TOKEN</code> and restart control.
+          Save it in <Link to="/settings/secrets">Settings › Secrets</Link> as <code className="action-code">CLAUDE_CODE_OAUTH_TOKEN</code>.
         </li>
       </ol>
       <div className="notice warn" style={{ marginBottom: 16 }}>
@@ -463,7 +463,7 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
                         repo: e.target.value,
                         evidence_branch: d.github?.evidence_branch ?? 'rover-evidence',
                         labels: d.github?.labels ?? ['rover-qa'],
-                        token_ref: d.github?.token_ref ?? 'env:GITHUB_TOKEN',
+                        token_ref: d.github?.token_ref ?? 'secret:GITHUB_TOKEN',
                       }
                     : null,
                 })
@@ -521,7 +521,7 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
   );
 }
 
-function Credentials({ projectId }: { projectId: string }) {
+export function Credentials({ projectId }: { projectId: string }) {
   const list = useQ('listCredentials', { params: { project_id: projectId } });
   const put = useM('putCredential', ['listCredentials']);
   const del = useM('deleteCredential', ['listCredentials']);

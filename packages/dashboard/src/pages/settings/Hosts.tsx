@@ -1,0 +1,281 @@
+// Settings › Agents & hosts: summary cards, the hosts table with a row menu, and the Add host dialog.
+import type { Host } from '@roverqa/shared';
+import { useEffect, useRef, useState } from 'react';
+import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
+import { fmtSpan } from '../../data/format.js';
+import { useM, useNow, useQ } from '../../data/hooks.js';
+import { hostAgents, hostBadge, hostDot, hostLoad, hostsSummary, lastSeen, platformLabel, shortImage } from '../../data/settings-view.js';
+import { AddHostDialog } from './AddHost.js';
+import { CopyButton, Dot, SettingsPage } from './common.js';
+
+const HOST_INVALIDATE = ['listHosts', 'getHost', 'listAgents', 'getHealthChecks'] as const;
+
+export function HostsSection() {
+  const [adding, setAdding] = useState(false);
+  return (
+    <SettingsPage
+      section="hosts"
+      sub="Machines that run agents. Each host connects out to control — nothing needs to reach in."
+      actions={
+        <button type="button" className="btn primary" onClick={() => setAdding(true)}>
+          + Add host
+        </button>
+      }
+    >
+      <HostsSummary />
+      <HostsTable />
+      {adding && <AddHostDialog onClose={() => setAdding(false)} />}
+    </SettingsPage>
+  );
+}
+
+function HostsSummary() {
+  const hosts = useQ('listHosts', {}, { refetchInterval: 5_000 });
+  const now = useNow(10_000);
+  const s = hostsSummary(hosts.data ?? [], now);
+  return (
+    <div className="summary-cards" data-testid="hosts-summary">
+      <SummaryCard label="Hosts" value={String(s.hosts)} />
+      <SummaryCard label="Agent slots" value={`${s.slotsUsed} / ${s.slotsMax} in use`} tone="accent" />
+      <SummaryCard label="Agent image" value={s.image ? shortImage(s.image) : '—'} title={s.image ?? undefined} />
+      <SummaryCard
+        label="Pending join tokens"
+        value={
+          s.pending ? `${s.pending}${s.pendingExpiresIn != null ? ` · expires in ${fmtSpan(s.pendingExpiresIn)}` : ' · expired'}` : '0'
+        }
+        tone={s.pending ? 'warn' : undefined}
+      />
+    </div>
+  );
+}
+
+function SummaryCard({ label, value, tone, title }: { label: string; value: string; tone?: 'accent' | 'warn'; title?: string }) {
+  return (
+    <div className="card summary-card" title={title}>
+      <div className="meta">{label}</div>
+      <div className={`summary-value ellipsis ${tone ? `c-${tone}` : ''}`}>{value}</div>
+    </div>
+  );
+}
+
+function HostsTable() {
+  const hosts = useQ('listHosts', {}, { refetchInterval: 5_000 });
+  const now = useNow(1000);
+  const list = hosts.data ?? [];
+  return (
+    <section className="card hosts-card" data-testid="hosts-table">
+      {!hosts.data && (hosts.error ? <ErrorNote error={hosts.error} /> : <Loading what="Loading hosts" />)}
+      {hosts.data && !list.length && <Empty>No hosts yet. Add one to run agents.</Empty>}
+      {list.length > 0 && (
+        <table className="table hosts">
+          <thead>
+            <tr>
+              <th>Host</th>
+              <th>Type</th>
+              <th>Agents</th>
+              <th>Resources</th>
+              <th>Version</th>
+              <th>Last seen</th>
+              <th>Status</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((h) => (
+              <HostRows key={h.id} h={h} now={now} />
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="meta hosts-legend">
+        Row menu: Set max agents · Run doctor · Update · Drain (finish jobs, accept no new ones) · Revoke & remove
+      </div>
+    </section>
+  );
+}
+
+function HostRows({ h, now }: { h: Host; now: number }) {
+  const load = hostLoad(h);
+  const badge = hostBadge(h);
+  const problem = h.problem && h.status !== 'pending' ? h.problem : null;
+  return (
+    <>
+      <tr className={problem ? 'has-fix' : ''} data-testid="host-row">
+        <td>
+          <span className="row host-name">
+            <Dot tone={hostDot(h)} />
+            <span className="mono">{h.name}</span>
+          </span>
+        </td>
+        <td className="secondary">{platformLabel(h.platform)}</td>
+        <td>{hostAgents(h)}</td>
+        <td>
+          {load ? (
+            <div className="load" title={`${h.resources?.cpu_count} CPU · ${Math.round((h.resources?.mem_total_mb ?? 0) / 1024)} GB RAM`}>
+              <div className="load-bar">
+                <span className={`load-fill ${load.tone}`} style={{ width: `${load.bar}%` }} />
+              </div>
+              <span className="meta">{load.text}</span>
+            </div>
+          ) : (
+            <span className="muted">—</span>
+          )}
+        </td>
+        <td className="secondary">{h.version ?? '—'}</td>
+        <td className="secondary">{lastSeen(h.last_seen_at, now)}</td>
+        <td>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
+        </td>
+        <td className="menu-cell">
+          <HostMenu h={h} />
+        </td>
+      </tr>
+      {problem && (
+        <tr className="fix-row" data-testid="host-fix">
+          <td colSpan={8}>
+            <span className="fix warn inline">
+              <span>
+                {problem.message}
+                {problem.fix ? ` — Fix: ${problem.fix}` : ''}
+              </span>
+              {problem.fix && <CopyButton text={problem.fix} className="btn xs" />}
+            </span>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+type MenuMode = 'menu' | 'max' | 'remove' | null;
+
+function HostMenu({ h }: { h: Host }) {
+  const [mode, setMode] = useState<MenuMode>(null);
+  const [max, setMax] = useState(h.max_agents);
+  const ref = useRef<HTMLDivElement>(null);
+  const inv = [...HOST_INVALIDATE];
+  const update = useM('updateHost', inv);
+  const doctor = useM('runHostDoctor', inv);
+  const software = useM('updateHostSoftware', inv);
+  const revoke = useM('revokeHost', inv);
+  const remove = useM('removeHost', inv);
+  const connected = h.status === 'online' || h.status === 'degraded';
+  const params = { host_id: h.id };
+  const close = () => setMode(null);
+  useEffect(() => {
+    if (!mode) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setMode(null);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMode(null);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [mode]);
+  const err = update.error ?? doctor.error ?? software.error ?? revoke.error ?? remove.error;
+  const revokeAndRemove = async () => {
+    try {
+      if (h.status !== 'revoked') await revoke.mutateAsync({ params });
+      await remove.mutateAsync({ params });
+      close();
+    } catch {
+      // shown below the menu via the mutation error
+    }
+  };
+  if (h.platform === 'manual') return null;
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button
+        type="button"
+        className="btn sm icon"
+        aria-label={`Actions for ${h.name}`}
+        aria-haspopup="menu"
+        aria-expanded={mode !== null}
+        onClick={() => {
+          setMax(h.max_agents);
+          setMode(mode ? null : 'menu');
+        }}
+      >
+        ⋯
+      </button>
+      {mode === 'menu' && (
+        <div className="menu" role="menu">
+          <button type="button" role="menuitem" onClick={() => setMode('max')}>
+            Set max agents
+          </button>
+          <button type="button" role="menuitem" disabled={!connected} onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
+            Run doctor
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!connected}
+            onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
+          >
+            Update
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={h.status === 'revoked'}
+            onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
+          >
+            {h.draining ? 'Stop draining' : 'Drain'}
+          </button>
+          <button type="button" role="menuitem" className="danger" onClick={() => setMode('remove')}>
+            Revoke & remove
+          </button>
+        </div>
+      )}
+      {mode === 'max' && (
+        <form
+          className="menu menu-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            update.mutate({ params, body: { max_agents: max } }, { onSuccess: close });
+          }}
+        >
+          <label className="field">
+            Max agents on {h.name}
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={h.platform === 'windows-native' ? 1 : 64}
+              value={max}
+              onChange={(e) => setMax(Number(e.target.value))}
+            />
+          </label>
+          <span className="meta">0 = take no jobs. Running agents finish first.</span>
+          <div className="row">
+            <button type="submit" className="btn sm primary" disabled={update.isPending}>
+              Set
+            </button>
+            <button type="button" className="btn sm" onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {mode === 'remove' && (
+        <div className="menu menu-form" role="alertdialog" aria-label={`Remove ${h.name}`}>
+          <span>
+            Revoke <b className="mono">{h.name}</b> and remove it? Its running jobs fail and it can never connect again.
+          </span>
+          <div className="row">
+            <button type="button" className="btn sm danger" disabled={revoke.isPending || remove.isPending} onClick={revokeAndRemove}>
+              Revoke & remove
+            </button>
+            <button type="button" className="btn sm" onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {err && mode && <div className="menu-error notice danger">{err instanceof Error ? err.message : String(err)}</div>}
+    </div>
+  );
+}
