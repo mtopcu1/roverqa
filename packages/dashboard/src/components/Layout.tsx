@@ -82,7 +82,7 @@ function VisionStatus() {
       </span>
       <span className="secondary">
         {h
-          ? `${h.active_agents}/${ep.max_concurrent_agents} slots busy · ${h.latency_ms != null ? `${(h.latency_ms / 1000).toFixed(1)} s p50` : 'no latency'}`
+          ? `${h.active_agents}/${ep.max_concurrent_agents} slots busy · ${h.latency_ms != null ? `ping ${h.latency_ms} ms` : 'no answer'}`
           : 'checking…'}
       </span>
     </div>
