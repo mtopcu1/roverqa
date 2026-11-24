@@ -1,11 +1,16 @@
 // Wires control's services together. One Control per process (or per test).
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ControlConfig, ControlConfig as ControlConfigSchema, HELLO_TIMEOUT_MS } from '@roverqa/shared';
+import { type ControlConfig, ControlConfig as ControlConfigSchema, HELLO_TIMEOUT_MS, type JobAssignment } from '@roverqa/shared';
 import { Auth } from './auth.js';
 import { BlobStore } from './blobs.js';
+import { loadSecretKey, parseKey } from './credentials/crypto.js';
+import { hydrateAssignmentSecrets, stripAssignmentSecrets } from './credentials/outbox.js';
+import { Redactor, redactingLog } from './credentials/redact.js';
+import { configRefs } from './credentials/refs.js';
+import { SecretStore } from './credentials/store.js';
 import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
@@ -15,12 +20,15 @@ import { FindingsPipeline } from './findings/flow.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { resolveSecretRef } from './github/token.js';
+import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
+import { HealthService } from './health/service.js';
+import { VERSION } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { Runs } from './runs/runs.js';
-import { SecretStore } from './secrets.js';
 import { SettingsStore } from './settings.js';
 import { RawStore } from './store/raw.js';
+import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
 import { AgentHub } from './ws/hub.js';
@@ -39,9 +47,19 @@ export interface ControlOptions {
   /** GitHub API transport for the findings flow (tests inject a mock; default: global fetch). */
   githubFetch?: FetchLike;
   githubApiBase?: string;
-  /** Encryption key material for the secret store; default from config encryption_key_ref or a dev key file. */
+  /**
+   * Secret-store key material (64 hex chars, base64 of 32 bytes, or a passphrase of 24+ characters). Default:
+   * ROVER_SECRET_KEY, ROVER_SECRET_KEY_FILE, then the config's encryption_key_ref; control refuses to start without
+   * one. Only an in-memory database (tests) gets a random throwaway key.
+   */
   encryptionKey?: string;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  /** HTTP client for health checks (tests inject a fake; no network in CI). */
+  fetch?: FetchFn;
+  /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
+  validateClaudeToken?: ClaudeTokenValidator;
+  /** GitHub API base for the token check. */
+  githubApi?: string;
 }
 
 export class Control {
@@ -54,6 +72,8 @@ export class Control {
   readonly auth: Auth;
   readonly settings: SettingsStore;
   readonly secrets: SecretStore;
+  /** Scrubs secret values from every log line (`log` is already wrapped with it). */
+  readonly redactor = new Redactor();
   readonly blobs: BlobStore;
   readonly map: MapEngine;
   readonly memory: Memory;
@@ -61,17 +81,19 @@ export class Control {
   readonly findingsFlow: FindingsPipeline;
   private sweepTimer: NodeJS.Timeout | null = null;
   readonly usage: Usage;
+  readonly caps: UsageCapService;
   readonly runs: Runs;
   readonly hub: AgentHub;
   readonly dashboardDir: string | null;
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
+  readonly health: HealthService;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
     this.config = ControlConfigSchema.parse({ public_url: 'http://localhost:8640', ...opts.config });
     this.clock = opts.clock ?? systemClock;
-    this.log = opts.log ?? defaultLog;
+    this.log = redactingLog(opts.log ?? defaultLog, this.redactor);
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
     if (dbPath !== ':memory:') mkdirSync(dataDir, { recursive: true });
@@ -81,7 +103,19 @@ export class Control {
     this.store = new RawStore(this.db);
     this.auth = new Auth(this.db, this.clock);
     this.settings = new SettingsStore(this.db, this.clock, this.config);
-    this.secrets = new SecretStore(this.db, this.clock, opts.encryptionKey ?? encryptionKey(this.config, dbPath === ':memory:'));
+    const key = opts.encryptionKey
+      ? parseKey(opts.encryptionKey, 'encryptionKey')
+      : dbPath === ':memory:'
+        ? randomBytes(32)
+        : loadSecretKey({ configRef: this.config.encryption_key_ref });
+    this.secrets = new SecretStore(
+      this.db,
+      this.clock,
+      key,
+      this.redactor,
+      () => configRefs(this.settings.get(), this.store.projects()),
+      (m) => this.log('warn', m),
+    );
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock);
     this.map = new MapEngine({
       db: this.db,
@@ -93,6 +127,7 @@ export class Control {
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
+    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
     this.findingsFlow = new FindingsPipeline({
       db: this.db,
@@ -115,6 +150,10 @@ export class Control {
     });
     this.findings.flow = this.findingsFlow;
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
+    this.caps.actions = this.runs;
+    this.runs.caps = this.caps;
+    // New usage → re-check caps and act now, not on the next tick.
+    this.usage.onChange = () => this.runs.tick();
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -130,10 +169,32 @@ export class Control {
       heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
       helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
       log: this.log,
+      outboxSecrets: {
+        persist: (type, payload) => (type === 'job.assign' ? stripAssignmentSecrets(payload as JobAssignment) : payload),
+        resend: (type, payload) => (type === 'job.assign' ? hydrateAssignmentSecrets(payload as JobAssignment, this.secrets) : payload),
+      },
     });
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
+    this.health = new HealthService(
+      {
+        db: this.db,
+        clock: this.clock,
+        settings: this.settings,
+        secrets: this.secrets,
+        embedder: this.embedder,
+        isConnected: (id) => this.hub.isConnected(id),
+        dataDir,
+        version: VERSION,
+        fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+        validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
+        githubApi: opts.githubApi ?? 'https://api.github.com',
+      },
+      this.store,
+      this.bus,
+      (m) => this.log('warn', m),
+    );
   }
 
   /** Retry flaky / not reproduced findings periodically (decision F3). The server calls this at start. */
@@ -149,19 +210,6 @@ export class Control {
     this.hub.closeAll();
     this.db.close();
   }
-}
-
-function encryptionKey(config: ControlConfig, inMemory: boolean): string {
-  const ref = config.encryption_key_ref;
-  if (ref.startsWith('env:')) {
-    const v = process.env[ref.slice(4)];
-    if (v) return v;
-  }
-  if (inMemory) return 'roverqa-test-key';
-  // Dev fallback: a random key file next to the database. Set the env var in production.
-  const file = join(config.data_dir, 'encryption.key');
-  if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString('base64'), { mode: 0o600 });
-  return readFileSync(file, 'utf8').trim();
 }
 
 function defaultLog(level: string, msg: string, extra?: Record<string, unknown>): void {

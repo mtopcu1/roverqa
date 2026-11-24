@@ -18,6 +18,7 @@ import {
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { CredentialFieldMasker } from '../masking/index.js';
 import { runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
@@ -50,7 +51,7 @@ export interface SessionContext {
   buildId: string | null;
   visionEndpointId: string | null;
   visionModel: string;
-  credentials: { name: string; value: string }[];
+  credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
   cost: VisionCostPolicy;
@@ -105,6 +106,13 @@ export class SessionHost {
     private readonly link: ControlLink,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
+
+  private maskerInst: CredentialFieldMasker | null = null;
+  /** Blurs credential fields in every screenshot before it is stored or described (spec §10). */
+  private get masker(): CredentialFieldMasker {
+    this.maskerInst ??= new CredentialFieldMasker(this.ctx.credentials);
+    return this.maskerInst;
+  }
 
   get lastStepSeq(): number {
     return this.stepSeq;
@@ -238,8 +246,8 @@ export class SessionHost {
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
     const t0 = Date.now();
-    const png = await this.hands.screenshot();
-    const ref = imageRefFor(png);
+    const { png, masked } = this.masker.shot(await this.hands.screenshot());
+    const ref = imageRefFor(png, { masked });
     this.link.putBlob(ref.sha256, png, ref.mime);
     return { png, ref, ms: Date.now() - t0 };
   }
@@ -495,6 +503,7 @@ export class SessionHost {
       credentials: this.ctx.credentials,
     });
     const { substeps, planShots, tokens } = outcome.mapped;
+    this.masker.beginAct(substeps, before.png);
     if (tokens.calls) this.usage(draft, 'plan', tokens, outcome.ms, tokens.calls);
 
     // Screens passed through inside a multi-step act (SPEC §20): identify each plan screenshot where navigation
@@ -503,8 +512,8 @@ export class SessionHost {
     let refHash = beforeHash;
     const planIdx = [...planShots.keys()].sort((a, b) => a - b);
     for (const idx of planIdx) {
-      const png = planShots.get(idx)!;
-      const ref = imageRefFor(png);
+      const { png, masked } = this.masker.planShot(idx, planShots.get(idx)!);
+      const ref = imageRefFor(png, { masked });
       this.link.putBlob(ref.sha256, png, ref.mime);
       const sub = substeps[idx]!;
       sub.screenshot = ref;
@@ -517,6 +526,7 @@ export class SessionHost {
       }
     }
 
+    this.masker.endAct();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
     const after = await this.capture();
     this.lastScreenshot = after;

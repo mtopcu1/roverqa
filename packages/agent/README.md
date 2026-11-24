@@ -88,6 +88,8 @@ pnpm --filter @roverqa/agent test
 | Targets under 50 px get a second, cropped locate pass that may only nudge the first hit | `src/vision/checks.ts` `deepLocate()` |
 | Plan screenshots where navigation happened are identified too (screens passed through) | `src/host/session.ts` `act()` |
 | Credentials are typed from `{{cred:name}}` and never recorded | `src/host/session.ts`, `src/runtime/dump.ts` |
+| Fields a credential was typed into are blurred in every stored screenshot (before upload and before describe) | `src/masking/` |
+| `secret:` refs (Claude token, vision key) arrive with the job, stay in memory and go only to the `claude` child's env | `src/util/secrets.ts`, `src/job.ts` |
 | Durable frames go to a disk buffer first and are resent after a reconnect | `src/transport/outbox.ts`, `src/transport/client.ts` |
 | `report_suspect` runs the gate: a yes/no symptom check (crop around the last target, then full screen) plus the last act's verification | `src/repro/gate.ts` |
 | Repro jobs replay recorded actions on a fresh app per attempt; AI-located steps from a break, then a brain-guided attempt | `src/repro/runner.ts`, `src/repro/replay.ts` |
