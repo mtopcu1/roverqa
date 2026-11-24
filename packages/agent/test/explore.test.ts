@@ -1,7 +1,7 @@
 // The exploration loop in the session host (spec §21, §22) with fake hands and a mocked vision endpoint:
 // act-outcome check + deep-locate retry, multi-goal rejection, classification reports, hover pre-check,
 // shortlist → pick → route → checklist.
-import { ElementOutcome, MCP_TOOLS, Step } from '@roverqa/shared';
+import { ElementOutcome, MCP_TOOLS, Step, type SubStep, type SuspectReport } from '@roverqa/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { verifyAct } from '../src/explore/verify.js';
 import { SessionHost } from '../src/host/session.js';
@@ -107,6 +107,101 @@ describe('act-outcome check (spec §22)', () => {
     expect(o).toMatchObject({ outcome: 'exit', element: { label: 'row title link', type: 'link' } });
     expect(o.to_screen_id).toBe(r.screen.location.screen_id);
     expect(o.to_observation_id).not.toBeNull();
+  });
+
+  const tap = (rect: SubStep['rect']): SubStep => ({
+    index: 0,
+    kind: 'action',
+    status: 'finished',
+    started_at: '2026-11-24T12:00:00.000Z',
+    duration_ms: 5,
+    thought: null,
+    output: null,
+    yaml_flow: null,
+    screenshot: null,
+    observation_id: null,
+    locate_prompt: 'Archive button',
+    center: null,
+    rect,
+    action_type: 'Tap',
+    typed_text: null,
+    key_name: null,
+    scroll: null,
+    tokens: null,
+    error: null,
+  });
+  const mapped = (rect: SubStep['rect']) => ({ substeps: [tap(rect)], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } });
+
+  it('second click: the retry on the SAME element changed the screen → note + first-try screen for the gate', async () => {
+    const { host, link } = make(SCREENS.list, [
+      { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
+      { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
+    ]);
+    await host.call('look', {});
+    const r = await host.call('act', { instruction: 'click the Archive button' });
+    expect(r.verification).toMatchObject({ verified: true, retried: true, first_try_substeps: 1 });
+    expect(r.verification?.note).toMatch(/^second click/);
+    expect(renderToolOutput('act', r)).toMatch(/second click/);
+    const firstTry = host.lastActVerification?.firstTry;
+    expect(firstTry).toBeDefined();
+    // The gate asks on the screen after the first try (where "nothing happened" shows), not the current one.
+    await host.call('report_suspect', {
+      title: 'Archive needs two clicks',
+      severity: 'S4',
+      expected: 'archived on the first click',
+      actual: 'nothing happened',
+      steps: 'click Archive',
+      symptom_check: 'Is the row still listed?',
+    });
+    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
+    expect(suspect.gate?.symptom?.answer).toBe('yes');
+    expect(suspect.gate?.symptom?.image.crop_of?.sha256 ?? suspect.gate?.symptom?.image.sha256).toBe(firstTry!.ref.sha256);
+    expect(suspect.gate?.act?.verification.first_try_substeps).toBe(1);
+  });
+
+  it('second click + before/after: first try "no", current screen "yes" but already visible before the act → unclear', async () => {
+    const { host, link } = make(SCREENS.list, [
+      { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
+      { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
+    ]);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the Archive button' });
+    const v = host.lastActVerification!;
+    expect(v.firstTry).toBeDefined();
+    expect(v.before).toBeDefined();
+    // Gate order (each on the crop around the clicked element, then the full screen while the answer is "no"):
+    // first try (no before comparison: it equals the before screen) → current screen → the same crop before the act.
+    const answers: ('yes' | 'no')[] = ['no', 'no', 'yes', 'yes'];
+    let asked = 0;
+    yesNo = () => answers[asked++] ?? 'no';
+    await host.call('report_suspect', {
+      title: 'Header shows a stale count',
+      severity: 'S4',
+      expected: 'count updated',
+      actual: 'count unchanged',
+      steps: 'click Archive',
+      symptom_check: 'Does the header show a stale count?',
+    });
+    expect(asked).toBe(4);
+    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
+    expect(suspect.gate?.symptom?.answer).toBe('unclear');
+    expect(suspect.gate?.symptom?.explanation).toMatch(/^Already visible before the trigger/);
+    const img = suspect.gate?.symptom?.image;
+    expect(img?.crop_of?.sha256).not.toBe(v.firstTry!.ref.sha256); // answered on the current screen's crop
+    const b = suspect.gate?.symptom?.before_image;
+    expect(b?.crop_of).toEqual({ sha256: v.before!.ref.sha256, rect: img!.crop_of!.rect }); // same crop, before the act
+  });
+
+  it('a retry that taps elsewhere is a corrected misclick, not a second click', async () => {
+    const { host } = make(SCREENS.list, [
+      { after: SCREENS.list, mapped: mapped({ left: 10, top: 10, width: 40, height: 16 }) },
+      { after: SCREENS.detail, mapped: mapped({ left: 200, top: 120, width: 60, height: 16 }) },
+    ]);
+    await host.call('look', {});
+    const r = await host.call('act', { instruction: 'click the Archive button' });
+    expect(r.verification).toMatchObject({ verified: true, retried: true, note: null });
+    expect(r.verification?.first_try_substeps ?? null).toBeNull();
+    expect(host.lastActVerification?.firstTry).toBeUndefined();
   });
 
   it('a press of Escape that changes nothing is not an act failure', async () => {

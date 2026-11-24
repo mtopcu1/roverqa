@@ -2,6 +2,7 @@
 // yes/no vision question on the relevant crop, and attach the last act's verification. Control decides with
 // these facts whether the report becomes a `suspect` or `rejected_at_gate`.
 import type { ActVerification, ImageRef, Rect, SuspectGate } from '@roverqa/shared';
+import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { cropPng, imageRefFor, pngSize } from '../image/png.js';
 import { checkSymptom, type SymptomAnswer } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -117,13 +118,26 @@ export interface GateInput {
     targetRect?: Rect | null;
     /** The screen right before the last act, for the before/after comparison. */
     before?: { png: Buffer; ref: ImageRef } | null;
+    /** Second click: the screen after the act's first try (the retry on the same element changed it afterwards). */
+    firstTry?: { png: Buffer; ref: ImageRef };
   } | null;
 }
 
 export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
   const size = pngSize(i.png);
   const region = i.lastAct?.targetRect ? symptomCrop(i.lastAct.targetRect, size) : null;
-  const symptom = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region, i.lastAct?.before ?? null);
+  // A "needs two clicks" symptom shows after the first try, not on the current screen (the retry was the 2nd click).
+  // Each check compares with the screen before the act (a symptom already there is not the act's doing), but only
+  // when the checked screen differs from it: the first try changed nothing by definition, so comparing it with the
+  // before screen would always answer "already visible" and hide every second-click bug.
+  const before = i.lastAct?.before ?? null;
+  const beforeFor = (png: Buffer) => (before && classifyChange(pixelDiff(before.png, png)) !== 'none' ? before : null);
+  const first = i.lastAct?.firstTry;
+  let symptom = first ? await checkSymptomOn(i.vision, first.png, first.ref, i.question, region, beforeFor(first.png)) : null;
+  if (symptom?.check.answer !== 'yes') {
+    const now = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region, beforeFor(i.png));
+    symptom = symptom ? { ...now, calls: [...symptom.calls, ...now.calls] } : now;
+  }
   return {
     gate: { act: i.lastAct ? { step_id: i.lastAct.stepId, verification: i.lastAct.verification } : null, symptom: symptom.check },
     symptom,

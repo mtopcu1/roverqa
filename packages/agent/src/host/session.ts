@@ -26,7 +26,7 @@ import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
 import { type ShortlistResult, Steering } from '../explore/steering.js';
-import { type Expectation, mayBeInvisible, verifyAct } from '../explore/verify.js';
+import { type Expectation, mayBeInvisible, SECOND_CLICK_NOTE, secondClickTarget, verifyAct } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import { CredentialFieldMasker } from '../masking/index.js';
 import { runSuspectGate } from '../repro/gate.js';
@@ -159,7 +159,10 @@ export class SessionHost {
     stepId: string;
     verification: ActVerification;
     targetRect?: Rect | null;
+    /** The screen right before the act, for the gate's before/after comparison. */
     before?: { png: Buffer; ref: ImageRef } | null;
+    /** Second click (see act()): the screen after the first try, where its symptom shows. */
+    firstTry?: { png: Buffer; ref: ImageRef };
   } | null = null;
   readonly ledger = new ExplorationLedger();
   private readonly steering: Steering;
@@ -684,10 +687,14 @@ export class SessionHost {
     let diff: PixelDiff = pixelDiff(before.png, after.png);
     let change = classifyChange(diff);
     let retried = false;
+    // Second click: the retry hit the same element and only then something changed. Keeps the screen after the
+    // first try, which is what such a symptom shows, and how many sub-steps the first try had (for the repro).
+    let firstTry: { png: Buffer; ref: ImageRef; substeps: number } | null = null;
     // Act-outcome check, part 1 (spec §22): nothing visible changed, whatever Midscene said. Retry once with
     // deep-locate (crop + re-locate every target): R1's false positives were clicks that missed small row links.
     if (change === 'none' && !mayBeInvisible(instruction)) {
       retried = true;
+      const firstAfter = after;
       const second = await this.hands.act(text, { ...actOpts, deepLocate: true });
       const offset = substeps.length;
       for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
@@ -704,6 +711,8 @@ export class SessionHost {
       after = await this.capture();
       diff = pixelDiff(before.png, after.png);
       change = classifyChange(diff);
+      if (change !== 'none' && secondClickTarget(substeps.slice(0, offset), substeps.slice(offset)))
+        firstTry = { png: firstAfter.png, ref: firstAfter.ref, substeps: offset };
     }
     this.lastScreenshot = after;
 
@@ -767,7 +776,13 @@ export class SessionHost {
           changedBox: diff.box ? padRect(diff.box, 24, this.hands.viewport) : null,
         });
     if (v.vision) this.usage(draft, 'symptom_check', v.vision.usage, v.vision.ms);
-    const verification = v.verification;
+    const verification: ActVerification = firstTry
+      ? {
+          ...v.verification,
+          note: v.verification.note ? `${SECOND_CLICK_NOTE} ${v.verification.note}` : SECOND_CLICK_NOTE,
+          first_try_substeps: firstTry.substeps,
+        }
+      : v.verification;
 
     // Classification by trying (spec §21.3): report what the element did.
     if (prevObs && tool === 'act') this.reportElementOutcome(draft.id, prevObs, instruction, substeps, outcomeClass, verification, o);
@@ -790,6 +805,7 @@ export class SessionHost {
       verification,
       targetRect: pointer?.rect ?? null,
       before: { png: before.png, ref: before.ref },
+      ...(firstTry ? { firstTry: { png: firstTry.png, ref: firstTry.ref } } : {}),
     };
     this.renewClaim();
 
@@ -1216,7 +1232,15 @@ export class SessionHost {
    */
   private lastActForGate(): Parameters<typeof runSuspectGate>[0]['lastAct'] {
     const v = this.lastActVerification;
-    return v ? { stepId: v.stepId, verification: v.verification, targetRect: v.targetRect ?? null, before: v.before ?? null } : null;
+    return v
+      ? {
+          stepId: v.stepId,
+          verification: v.verification,
+          targetRect: v.targetRect ?? null,
+          before: v.before ?? null,
+          ...(v.firstTry ? { firstTry: v.firstTry } : {}),
+        }
+      : null;
   }
 
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
