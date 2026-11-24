@@ -56,18 +56,21 @@ class FakeDriver extends FakeHands implements ReplayDriver {
       this.current = list; // a missed click: nothing happened
       return;
     }
-    if (a.action_type === 'Tap') this.current = a.center![0] === 1 ? detail : dialog;
+    // Taps only work from the screen they were recorded on: after a miss the path stays off.
+    if (a.action_type === 'Tap' && a.center![0] === 1 && this.current === list) this.current = detail;
+    else if (a.action_type === 'Tap' && a.center![0] === 3 && this.current === detail) this.current = dialog;
   }
 }
 
-function vision(answers: ('yes' | 'no')[]): VisionCaller & { prompts: string[] } {
+/** Scripted answers in order, or 'auto': "yes" exactly when the image is the dialog screen (the symptom). */
+function vision(answers: ('yes' | 'no')[] | 'auto'): VisionCaller & { prompts: string[] } {
   const prompts: string[] = [];
   return {
     prompts,
     endpoint: assignment('http://127.0.0.1:9/v1').vision.insight,
-    async call(_img, prompt) {
+    async call(img, prompt) {
       prompts.push(prompt);
-      const answer = answers.shift() ?? 'no';
+      const answer = answers === 'auto' ? (img.equals(dialog) ? 'yes' : 'no') : (answers.shift() ?? 'no');
       return {
         text: JSON.stringify({ answer, explanation: `said ${answer}` }),
         reasoning: null,
@@ -101,7 +104,7 @@ function reproAssignment(over: Partial<NonNullable<JobAssignment['repro']>> = {}
 }
 
 function setup(opts: {
-  answers: ('yes' | 'no')[];
+  answers: ('yes' | 'no')[] | 'auto';
   drivers: () => FakeDriver;
   brain?: BrainRepro;
   repro?: Partial<NonNullable<JobAssignment['repro']>>;
@@ -150,14 +153,26 @@ describe('repro runner', () => {
     expect(t.link.of('usage')).toHaveLength(3);
   });
 
+  it('goes on past a screen that differs (transient UI) when the symptom is still seen', async () => {
+    // The recorded after-shot of step 1 doesn't match (e.g. a toast was visible then), but the path still works.
+    const path = plan();
+    path[0]!.expected_phash = perceptualHash(dialog);
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    const a = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[])[0]!.attempt;
+    expect(a).toMatchObject({ mode: 'replay', outcome: 'reproduced' });
+    expect(a.note).toContain('screen after step 1 differs from the recording');
+    expect(t.resets()).toBe(1);
+  });
+
   it('falls back to AI-located steps from the break when the replay goes off the recording', async () => {
     // The recorded tap on the first task misses; the AI step (FakeHands.act) reaches the detail screen.
-    const t = setup({ answers: ['yes', 'yes', 'yes'], drivers: () => new FakeDriver(1) });
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(1) });
     const r = await t.runner.run();
     expect(r.detail).toBe('3/3 attempts reproduced');
     const [first, second] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
     expect(first).toMatchObject({ mode: 'ai_steps', outcome: 'reproduced' });
-    expect(first!.note).toContain('replay broke at step 1');
+    expect(first!.note).toContain('replay broke at step 1 (screen after step 1 differs');
     // Attempt 1 needed two fresh apps (replay, then AI); later attempts start in AI mode at the break.
     expect(t.resets()).toBe(4);
     expect(second).toMatchObject({ mode: 'ai_steps' });
@@ -188,7 +203,8 @@ describe('repro runner', () => {
       failed_at_step: 0,
       note: 'AI step failed: element not found',
     });
-    expect(t.vision.prompts).toHaveLength(0);
+    // One check after the (diverged) replay, none after the broken AI steps.
+    expect(t.vision.prompts).toHaveLength(1);
   });
 
   it('uses the brain when replay and AI steps both break', async () => {
@@ -211,7 +227,7 @@ describe('repro runner', () => {
       });
       return d;
     };
-    const t = setup({ answers: ['yes', 'yes'], drivers: broken, brain, repro: { attempts: 2 } });
+    const t = setup({ answers: 'auto', drivers: broken, brain, repro: { attempts: 2 } });
     await t.runner.run();
     expect(calls).toEqual(['fnd_test0001', 'fnd_test0001']);
     // Attempt 1: replay, AI steps, brain (3 fresh apps); attempt 2 goes straight to the brain.

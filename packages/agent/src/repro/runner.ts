@@ -57,7 +57,8 @@ export async function defaultResetApp(reset: Plan['reset']): Promise<void> {
   }
 }
 
-type StepRun = { ok: true } | { ok: false; at: number; why: string };
+/** `diverged`: the first step whose screen didn't match the recording (soft: transient toasts, focus rings). */
+type StepRun = { ok: true; diverged: { at: number; why: string } | null } | { ok: false; at: number; why: string };
 
 export class ReproRunner {
   /** Steps from this index on are AI-located (the recording broke there in an earlier attempt). */
@@ -97,9 +98,13 @@ export class ReproRunner {
     return out.status === 'failed' ? `AI step failed: ${out.error ?? 'unknown'}` : null;
   }
 
-  /** Drive the path; checks each non-trigger step against the recording. */
+  /**
+   * Drive the path. A step that can't run is a hard break. A screen that differs from the recording is only noted
+   * (the first one): the attempt goes on, and the divergence matters only if the symptom then isn't there.
+   */
   private async drive(h: ReplayDriver, aiFrom: number | null): Promise<StepRun> {
     const path = this.plan.path;
+    let diverged: { at: number; why: string } | null = null;
     for (let i = 0; i < path.length; i++) {
       if (this.d.isStopped?.()) return { ok: false, at: i, why: 'stopped' };
       const s = path[i]!;
@@ -110,13 +115,13 @@ export class ReproRunner {
         err = (e as Error).message;
       }
       if (err) return { ok: false, at: i, why: err };
-      if (!s.trigger && s.expected_phash) {
+      if (!diverged && !s.trigger && s.expected_phash) {
         const dist = hammingDistance(perceptualHash(await h.screenshot()), s.expected_phash);
         if (dist > REPLAY_BREAK_DISTANCE)
-          return { ok: false, at: i, why: `screen after step ${i + 1} differs from the recording (distance ${dist})` };
+          diverged = { at: i, why: `screen after step ${i + 1} differs from the recording (distance ${dist})` };
       }
     }
-    return { ok: true };
+    return { ok: true, diverged };
   }
 
   private usage(purpose: UsageRecord['purpose'], u: { input: number; output: number }, ms: number): UsageRecord {
@@ -191,7 +196,25 @@ export class ReproRunner {
         const r = await this.drive(h, mode === 'ai_steps' ? this.aiFrom : null);
         if (r.ok) {
           const vc = await this.check(h);
-          const note = lastBreak ? `replay broke at step ${lastBreak.at + 1} (${lastBreak.why}); AI-located from there` : null;
+          if (vc?.answer !== 'yes' && r.diverged && (mode === 'replay' || (this.d.brain && this.brainFrom === null))) {
+            // Not seen, and the path went off the recording: treat it as a break and fall back.
+            lastBreak = r.diverged;
+            this.log(`${mode} diverged at step ${r.diverged.at + 1} and the symptom wasn't seen: ${r.diverged.why}`);
+            if (mode === 'replay') {
+              this.aiFrom = r.diverged.at;
+              mode = 'ai_steps';
+              continue;
+            }
+            this.brainFrom = r.diverged.at;
+            await h.close().catch(() => {});
+            h = await this.fresh();
+            return await viaBrain(h, r.diverged.at);
+          }
+          const note = lastBreak
+            ? `replay broke at step ${lastBreak.at + 1} (${lastBreak.why}); AI-located from there`
+            : r.diverged
+              ? `${r.diverged.why}; went on`
+              : null;
           return done({
             mode,
             note,
