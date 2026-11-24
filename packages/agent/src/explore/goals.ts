@@ -42,11 +42,33 @@ export function actionClauses(instruction: string): string[] {
   return parts.filter((p, i) => i === 0 || startsWithVerb(p));
 }
 
+/** Asking for information instead of doing something: questions, counting, "tell me", "describe". */
+const QUESTION_PATTERNS: readonly RegExp[] = [
+  /\?\s*$/,
+  /^(?:how\s+(?:many|much|long|often)|what|which|who|whom|whose|why|where|when|whether|is|are|was|were|does|do|did|has|have|can|could|should|would|will)\b/i,
+  /\b(?:tell|show|give|report\s+(?:back\s+)?to|let)\s+me\b/i,
+  /\b(?:and|then)\s+(?:report|tell|say|answer|describe|summari[sz]e|note|list|count)\b/i,
+  /^(?:please\s+)?(?:count|describe|summari[sz]e|read\s+(?:out|aloud)|list\s+(?:all|every|the)|identify|determine|figure\s+out|find\s+out|look\s+at|observe|inspect|examine)\b/i,
+  /^(?:please\s+)?(?:check|verify|confirm|see)\s+(?:whether|if|how|what|which)\b/i,
+];
+
+/** True when the instruction asks a question about the screen rather than asking for an interaction. */
+export function isQuestion(instruction: string): boolean {
+  const masked = maskQuotes(instruction.trim());
+  return QUESTION_PATTERNS.some((re) => re.test(masked));
+}
+
 /**
  * Accept one interaction plus its immediate follow-up ("type X into Search and press Enter", "open the Status menu
  * and choose Done"); reject chains of goals ("open Settings, change the theme and go back to Tasks").
  */
 export function checkSingleGoal(instruction: string): GoalCheck {
+  if (isQuestion(instruction))
+    return {
+      ok: false,
+      clauses: [instruction.trim()],
+      hint: 'Rejected: act() performs one interaction; it does not answer questions or count things. To find out what the screen shows, call look() and read its description and anomalies, then decide the next act().',
+    };
   const listItems = maskQuotes(instruction).match(LIST_ITEM)?.length ?? 0;
   const clauses = actionClauses(instruction);
   const extra = clauses.slice(1);
