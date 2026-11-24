@@ -108,6 +108,23 @@ describe('single-image checks', () => {
     expect(r).toBeNull();
     vision.responder = (await import('./helpers/mock-vision.js')).defaultResponder;
   });
+
+  it('never moves a tap out of the first-pass box (a short text link stays hit)', async () => {
+    // First pass: a 244×22 box around a link; the crop answer's centre lies 10 px above the box.
+    const rect = { left: 269, top: 274, width: 244, height: 22 };
+    // Crop 320×320 around (391,285) on a 1280×720 screenshot → left 231, top 125.
+    const big = (await import('../src/image/png.js')).solidPng(1280, 720, [240, 240, 240]);
+    // Centre at crop px (178, 139) → screen (409, 264): above the box top (274).
+    vision.responder = () => JSON.stringify({ bbox_2d: [500, 400, 612, 468] });
+    expect(await deepLocate(client(), big, 'the task link', { center: [391, 285], rect }, { cropPx: 320 })).toBeNull();
+    // Inside the box: accepted.
+    vision.responder = () => JSON.stringify({ bbox_2d: [500, 450, 612, 500] });
+    const ok = await deepLocate(client(), big, 'the task link', { center: [391, 285], rect }, { cropPx: 320 });
+    expect(ok).not.toBeNull();
+    expect(ok!.center[1]).toBeGreaterThanOrEqual(274);
+    expect(ok!.center[1]).toBeLessThanOrEqual(296);
+    vision.responder = (await import('./helpers/mock-vision.js')).defaultResponder;
+  });
 });
 
 describe('describe prompt v2', () => {

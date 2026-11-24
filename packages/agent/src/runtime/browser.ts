@@ -1,7 +1,7 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Persona, Rect, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
+import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
 import { resolveSecretRef } from '../util/secrets.js';
@@ -62,6 +62,8 @@ export class BrowserHands implements Hands {
   private readonly visionStats: VisionCallStats = newVisionStats();
   /** Retry mode: deep-locate every pointer target, whatever its size. */
   private forceDeepLocate = false;
+  /** Deep-locate refinements in the current run: Midscene's dump keeps the first-pass point, Rover records the real one. */
+  private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
   readonly viewport: { width: number; height: number };
 
   constructor(private readonly opts: BrowserHandsOptions) {
@@ -153,6 +155,7 @@ export class BrowserHands implements Hands {
               const r = prompt ? await deepLocate(this.opts.visionCaller, shot, prompt, { center: loc.center, rect: loc.rect }) : null;
               if (!r) this.log(`deep-locate "${prompt}": no confident refinement, keeping the first pass`);
               if (r) {
+                this.nudges.push({ from: [loc.center[0], loc.center[1]], to: r.center, rect: r.rect });
                 this.visionStats.deepLocates++;
                 this.log(`deep-locate "${prompt}": ${loc.center.join(',')} -> ${r.center.join(',')}`);
                 loc.center = r.center;
@@ -187,6 +190,7 @@ export class BrowserHands implements Hands {
     const ac = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     this.forceDeepLocate = !!opts.deepLocate;
+    this.nudges = [];
     try {
       const r = await Promise.race([
         fn(ac.signal),
@@ -206,6 +210,7 @@ export class BrowserHands implements Hands {
       this.forceDeepLocate = false;
     }
     const mapped = mapExecutions(executions(), from, opts.credentials);
+    applyNudges(mapped.substeps, this.nudges);
     // Mask credential values in the summary/error too.
     for (const c of opts.credentials) {
       if (!c.value) continue;
@@ -280,6 +285,19 @@ export class BrowserHands implements Hands {
     await this.browser?.close().catch(() => {});
     this.browser = null;
     this.page = null;
+  }
+}
+
+/** Record where a pointer action really landed after a deep-locate refinement (in order, first match each). */
+export function applyNudges(substeps: SubStep[], nudges: { from: [number, number]; to: [number, number]; rect: Rect }[]): void {
+  const left = [...nudges];
+  for (const s of substeps) {
+    if (s.kind !== 'action' || !s.center) continue;
+    const i = left.findIndex((n) => n.from[0] === s.center![0] && n.from[1] === s.center![1]);
+    if (i < 0) continue;
+    const n = left.splice(i, 1)[0]!;
+    s.center = n.to;
+    s.rect = n.rect;
   }
 }
 
