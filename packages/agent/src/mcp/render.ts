@@ -76,7 +76,9 @@ export function renderChecklist(c: ArrivalChecklist): string {
 export function renderShortlist(r: McpToolOutput<'shortlist'>): string {
   const lines: string[] = [];
   if (r.brake)
-    lines.push(`Diversity brake: ${r.brake.area} has ${Math.round(r.brake.share * 100)}% of your steps, so these targets are elsewhere.`);
+    lines.push(
+      `Move on (diversity brake): ${r.brake.area} has ${Math.round(r.brake.share * 100)}% of your steps (limit 25%). Leave ${r.brake.area} now: pick_target one of these targets elsewhere and Rover routes you there.`,
+    );
   if (r.targets.length) {
     lines.push('Shortlist (pick one with pick_target(target_id, why), or override with your own target and reason):');
     for (const t of r.targets) {
