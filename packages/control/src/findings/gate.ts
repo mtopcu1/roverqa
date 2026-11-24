@@ -12,14 +12,14 @@ export function evaluateGate(g: SuspectGate | null | undefined): GateResult {
   const act = g.act;
   if (act) {
     const v = act.verification;
-    // A control that does nothing even after a precise (deep-locate) retry is itself the symptom.
-    const inertConfirmed = v.outcome === 'inert' && v.retried;
-    if (v.verified === false && !inertConfirmed)
+    // SPEC §22: a failed act (retried or not) never becomes a suspect by itself; dead controls are reported by the
+    // agent as element outcomes, not through report_suspect.
+    if (v.verified === false)
       return fail(
-        `the act in step ${act.step_id} was not verified (${v.outcome}, ${v.method}${v.note ? `: ${v.note}` : ''}); likely a missed click`,
+        `the act in step ${act.step_id} was not verified (${v.outcome}, ${v.method}${v.retried ? ', after a retry' : ''}${v.note ? `: ${v.note}` : ''}); likely a missed click`,
       );
-    if (v.verified === null && v.outcome === 'inert' && !inertConfirmed)
-      return fail(`the act in step ${act.step_id} changed nothing and was not retried; likely a missed click`);
+    if (v.verified === null && v.outcome === 'inert')
+      return fail(`the act in step ${act.step_id} changed nothing and could not be verified; likely a missed click`);
   }
   return { act: act ?? null, symptom: s, passed: true, reason: null };
 }

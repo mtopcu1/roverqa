@@ -112,7 +112,7 @@ describe('suspect gate', () => {
         symptom: passGate!.symptom,
       },
       false,
-      'changed nothing and was not retried',
+      'changed nothing and could not be verified',
     ],
   ])('%#: passed=%s', (gate, passed, reason) => {
     const g = evaluateGate(gate);

@@ -350,7 +350,7 @@ describe('findings flow', () => {
       expect(f.gate?.passed).toBe(false);
       expect(f.gate?.reason).toContain(reason);
     }
-    // A dead control confirmed by a precise retry passes the gate.
+    // A verified act passes; an unverified one fails even after a precise retry (SPEC §22).
     const dead = suspect(steps, {
       gate: {
         act: { step_id: last.id, verification: { outcome: 'inert', verified: false, method: 'pixel', retried: true, note: null } },
@@ -358,10 +358,15 @@ describe('findings flow', () => {
       },
     });
     agent.durable('finding.suspect', { suspect: dead });
-    expect((await waitFinding(dead.finding_id, 'rejected_at_gate', 'repro_queued')).status).toBe('repro_queued');
+    const deadF = await waitFinding(dead.finding_id, 'rejected_at_gate', 'repro_queued');
+    expect(deadF.status).toBe('rejected_at_gate');
+    expect(deadF.gate?.reason).toContain('after a retry');
+    const ok = suspect(steps);
+    agent.durable('finding.suspect', { suspect: ok });
+    expect((await waitFinding(ok.finding_id, 'rejected_at_gate', 'repro_queued')).status).toBe('repro_queued');
 
     const list = await api('GET', '/api/v1/projects/prj_taskboard/findings?status=rejected_at_gate');
-    expect(list.body.items).toHaveLength(4);
+    expect(list.body.items).toHaveLength(5);
     const override = await api('POST', `/api/v1/findings/${cases[0]![0].finding_id}/actions`, { action: 'retry_repro', note: null });
     expect(override.body.status).toBe('repro_queued');
     expect(override.body.repro_path.length).toBeGreaterThan(0);
