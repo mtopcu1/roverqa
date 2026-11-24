@@ -4,7 +4,7 @@
 import type { ReplayAction, ReproStep, Step } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Memory } from '../memory/memory.js';
-import { all, type Row, stepFromRow } from '../store/rows.js';
+import { all, one, type Row, stepFromRow } from '../store/rows.js';
 
 /** Steps replayed at most; earlier ones are replaced by the shortest known route to where the window starts. */
 export const MAX_REPRO_STEPS = 25;
@@ -28,7 +28,15 @@ export function replayActions(step: Step): ReplayAction[] {
   return out;
 }
 
-function toReproStep(step: Step, trigger: boolean): ReproStep {
+export type PhashOf = (sha256: string) => string | null;
+
+/** Perceptual hash of a stored screenshot, from any observation made of it (the agent computes them). */
+export function phashLookup(db: Db): PhashOf {
+  return (sha) =>
+    one<{ phash: string }>(db, "SELECT phash FROM observations WHERE json_extract(image_json, '$.sha256') = ? LIMIT 1", sha)?.phash ?? null;
+}
+
+function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | null): ReproStep {
   return {
     instruction: step.instruction ?? step.tool,
     transition_id: null,
@@ -37,6 +45,7 @@ function toReproStep(step: Step, trigger: boolean): ReproStep {
     source_step_id: step.id,
     actions: replayActions(step),
     expected_after: step.screenshot_after,
+    expected_phash: phashOf?.(step.screenshot_after.sha256) ?? null,
   };
 }
 
@@ -51,7 +60,7 @@ export function sessionSteps(db: Db, sessionId: string, upToStepId: string): Ste
  * Build the repro path. Only steps that changed something are replayed (act, route_to, scroll that did at least
  * one action). The last replayed step is the trigger. Returns [] when nothing replayable was recorded.
  */
-export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | null): ReproStep[] {
+export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | null, phashOf: PhashOf | null = null): ReproStep[] {
   const replayable = steps.filter((s) => REPLAYED_TOOLS.has(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll'));
   if (replayable.length === 0) return [];
   let window = replayable;
@@ -77,7 +86,7 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
       }
     }
   }
-  return [...prefix, ...window.map((s, i) => toReproStep(s, i === window.length - 1))];
+  return [...prefix, ...window.map((s, i) => toReproStep(s, i === window.length - 1, phashOf))];
 }
 
 /** Screen the app was on right before `step` (the previous step's screen). */

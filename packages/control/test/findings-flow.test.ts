@@ -194,6 +194,7 @@ describe('findings flow', () => {
     expect(r.path.map((p) => p.source_step_id)).toEqual(steps.filter((x) => x.tool !== 'look').map((x) => x.id));
     expect(r.path.at(-1)!.trigger).toBe(true);
     expect(r.path[2]!.actions![0]).toMatchObject({ action_type: 'Tap', center: expect.any(Array) });
+    expect(r.path.filter((p) => p.expected_phash).length).toBeGreaterThan(5);
     expect(r.crop_hint?.rect).toEqual({ left: 10, top: 10, width: 200, height: 80 });
     expect(plan.persona.id).toBe('per_explorer');
 

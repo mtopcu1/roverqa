@@ -20,7 +20,7 @@ import { newId } from '../util/ids.js';
 import { Dedupe } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { matchKnownLimit } from './known-limits.js';
-import { buildReproPath, sessionSteps } from './repro-plan.js';
+import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
@@ -137,7 +137,7 @@ export class FindingsPipeline implements FindingsFlow {
   private async queueRepro(finding: Finding): Promise<void> {
     let f = finding;
     if (f.repro_path.length === 0) {
-      let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory);
+      let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory, phashLookup(this.d.db));
       if (path.length === 0)
         path = [
           {
