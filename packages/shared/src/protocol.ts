@@ -106,6 +106,11 @@ export const RPC_METHODS = {
       from_start: z.boolean(),
     }),
   },
+  /** The map's naming vocabulary for the describe prompt (spec §22): existing area and overlay names. */
+  'memory.vocabulary': {
+    params: z.object({ job_id: id('job') }),
+    result: z.object({ areas: z.array(z.string()), overlays: z.array(z.string()) }),
+  },
   'claim.acquire': {
     params: z.object({ job_id: id('job'), area: z.string().min(1) }),
     result: MCP_TOOLS.claim.output,

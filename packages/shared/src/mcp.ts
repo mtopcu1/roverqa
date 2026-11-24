@@ -175,6 +175,26 @@ export const SessionBriefing = named(
     vocabulary: z.array(z.string()),
     /** Credential references the brain may use, e.g. {{cred:demo-user}}. Never values. */
     credential_refs: z.array(z.string()),
+    /** Steering brief (spec §21.10), built from memory. Optional so older control versions stay valid. */
+    known_areas: z
+      .array(
+        z.object({
+          area: z.string(),
+          screens: z.number().int().nonnegative(),
+          visits: z.number().int().nonnegative(),
+          /** Untried elements and unseen scroll regions left in the area. */
+          open_exits: z.number().int().nonnegative(),
+        }),
+      )
+      .optional(),
+    /** Where the map is thin: unvisited/seed-only screens, unscrolled regions, areas with many open exits. */
+    gaps: z.array(z.string()).optional(),
+    /** Suspects already reported (title + screen), so the brain doesn't report duplicates. */
+    open_suspects: z.array(z.string()).optional(),
+    /** What the other agents of the fleet are on right now. */
+    other_agents: z.array(z.object({ agent: z.string(), area: z.string().nullable(), target: z.string().nullable() })).optional(),
+    /** Overlay names already in the map (dialogs, menus), for the describe prompt. */
+    overlay_vocabulary: z.array(z.string()).optional(),
   }),
 );
 export type SessionBriefing = z.infer<typeof SessionBriefing>;
