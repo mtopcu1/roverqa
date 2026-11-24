@@ -1,0 +1,191 @@
+// Supervisor (`roverqa-host`) ↔ control protocol.
+//
+// Enrollment: the supervisor POSTs its single-use join token to HOST_JOIN_PATH once and gets its own host credential
+// (`rqh_...`), which it keeps in its state directory. Control stores only a hash; revoking the host invalidates it.
+//
+// Transport: the supervisor dials OUT and never listens. One WebSocket at HOST_WS_PATH with
+// `Authorization: Bearer <host credential>`. First frame `host.hello` within HELLO_TIMEOUT_MS; control answers
+// `host.welcome` or `host.reject` + a CloseCode (same codes as the agent socket).
+//
+// Not durable: the supervisor reports its full container list with every `host.status`, and control reconciles
+// against its own view (missing containers → job failed, unknown containers → stopped). Agents in the containers
+// connect to control directly with their own per-job agent token; job data never flows through the supervisor.
+// The Claude token never passes through the supervisor either: agents get it in memory with their job assignment.
+import { z } from 'zod';
+import { id, named, Timestamp } from './common.js';
+import { HostDocker, HostDoctorReport, HostPlatform, HostResources } from './model/hosts.js';
+
+export const HOST_PROTOCOL_VERSION = 1;
+export const SUPPORTED_HOST_PROTOCOL_VERSIONS = [1] as const;
+export const HOST_WS_PATH = '/api/v1/host/ws';
+export const HOST_JOIN_PATH = '/api/v1/host/join';
+
+/** Labels the supervisor puts on every agent container it creates (and filters on when it lists or cleans up). */
+export const HOST_CONTAINER_LABELS = {
+  host: 'io.roverqa.host-id',
+  job: 'io.roverqa.job-id',
+  kind: 'io.roverqa.kind',
+} as const;
+
+const base = { v: z.literal(HOST_PROTOCOL_VERSION), id: z.string().min(1), ts: Timestamp };
+function message<T extends string, P extends z.ZodType>(type: T, payload: P) {
+  return z.object({ ...base, type: z.literal(type), payload });
+}
+
+export const HostJoinRequest = named(
+  'HostJoinRequest',
+  z.object({
+    join_token: z.string().min(1),
+    hostname: z.string().min(1),
+    platform: HostPlatform.exclude(['manual']),
+    supervisor_version: z.string(),
+  }),
+);
+export type HostJoinRequest = z.infer<typeof HostJoinRequest>;
+
+export const HostJoinResponse = named(
+  'HostJoinResponse',
+  z.object({
+    host_id: id('host'),
+    host_name: z.string(),
+    /** Host credential (`rqh_...`). Returned once; store it on the host, readable by the supervisor only. */
+    credential: z.string(),
+  }),
+);
+export type HostJoinResponse = z.infer<typeof HostJoinResponse>;
+
+/** An agent container as the supervisor sees it. */
+export const AgentContainer = named(
+  'AgentContainer',
+  z.object({
+    container_id: z.string().min(1),
+    /** From the job label; null for a container without one (never started by this supervisor). */
+    job_id: id('job').nullable(),
+    image: z.string(),
+    state: z.enum(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']),
+    exit_code: z.number().int().nullable(),
+  }),
+);
+export type AgentContainer = z.infer<typeof AgentContainer>;
+
+/** Settings control pushes to a supervisor (in `host.welcome` and on change). */
+export const HostRuntimeConfig = named(
+  'HostRuntimeConfig',
+  z.object({
+    host_name: z.string(),
+    max_agents: z.number().int().nonnegative(),
+    draining: z.boolean(),
+    agent_image: z.string().nullable(),
+    heartbeat_interval_ms: z.number().int().positive(),
+  }),
+);
+export type HostRuntimeConfig = z.infer<typeof HostRuntimeConfig>;
+
+/** One agent the supervisor must start for one job. */
+export const AgentLaunch = named(
+  'AgentLaunch',
+  z.object({
+    job_id: id('job'),
+    agent_name: z.string().min(1),
+    /** Per-job agent token. Passed to the container's environment only; never logged by the supervisor. */
+    agent_token: z.string().min(1),
+    /** URL the agent dials (control's public URL). */
+    control_url: z.url(),
+    /** Extra environment for the container (non-secret). */
+    env: z.record(z.string(), z.string()),
+  }),
+);
+export type AgentLaunch = z.infer<typeof AgentLaunch>;
+
+const HostStatusPayload = z.object({
+  resources: HostResources,
+  docker: HostDocker,
+  containers: z.array(AgentContainer),
+});
+
+export const HostMessage = named(
+  'HostMessage',
+  z.discriminatedUnion('type', [
+    message(
+      'host.hello',
+      HostStatusPayload.extend({
+        protocol_version: z.number().int().positive(),
+        host_id: id('host'),
+        supervisor_version: z.string(),
+        platform: HostPlatform.exclude(['manual']),
+        hostname: z.string(),
+      }),
+    ),
+    /** Heartbeat with the full current state, every heartbeat_interval_ms (and right after a change). */
+    message('host.status', HostStatusPayload),
+    message(
+      'agents.started',
+      z.object({
+        request_id: z.string().min(1),
+        results: z.array(z.object({ job_id: id('job'), container_id: z.string().nullable(), error: z.string().nullable() })),
+      }),
+    ),
+    /** A job's container stopped on its own (crash, OOM, agent exit). The supervisor removes it afterwards. */
+    message(
+      'agent.exited',
+      z.object({ job_id: id('job'), container_id: z.string(), exit_code: z.number().int().nullable(), detail: z.string().nullable() }),
+    ),
+    message('doctor.result', z.object({ request_id: z.string().min(1), report: HostDoctorReport })),
+    message(
+      'update.result',
+      z.object({
+        request_id: z.string().min(1),
+        state: z.enum(['pulling', 'restarting', 'done', 'failed']),
+        detail: z.string().nullable(),
+      }),
+    ),
+    message('log', z.object({ level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string() })),
+  ]),
+  'Any frame a supervisor sends to control.',
+);
+export type HostMessage = z.infer<typeof HostMessage>;
+
+export const HostControlMessage = named(
+  'HostControlMessage',
+  z.discriminatedUnion('type', [
+    message(
+      'host.welcome',
+      z.object({
+        protocol_version: z.number().int().positive(),
+        host_id: id('host'),
+        config: HostRuntimeConfig,
+        /** Jobs control still expects on this host. The supervisor stops and removes every other agent container. */
+        keep_job_ids: z.array(id('job')),
+        server_time: Timestamp,
+      }),
+    ),
+    message(
+      'host.reject',
+      z.object({
+        code: z.enum(['bad_token', 'version_unsupported', 'revoked', 'protocol_error']),
+        message: z.string(),
+        supported_versions: z.array(z.number().int()),
+      }),
+    ),
+    message('host.config', z.object({ config: HostRuntimeConfig })),
+    /** Create and start one fresh container per entry from `image`. */
+    message('agents.start', z.object({ request_id: z.string().min(1), image: z.string().min(1), agents: z.array(AgentLaunch).min(1) })),
+    /** Stop (SIGTERM, then SIGKILL after grace_ms) and remove the containers of these jobs. */
+    message('agents.stop', z.object({ job_ids: z.array(id('job')).min(1), grace_ms: z.number().int().nonnegative() })),
+    /** Run the host checks plus `roverqa-agent doctor` in a throwaway container of `image`. */
+    message('doctor.run', z.object({ request_id: z.string().min(1), image: z.string().nullable() })),
+    /**
+     * Best-effort update: pull `agent_image` again; if `supervisor_image` is set, pull it and replace the supervisor
+     * container with one from the new image (same settings and state volume).
+     */
+    message(
+      'host.update',
+      z.object({ request_id: z.string().min(1), agent_image: z.string().nullable(), supervisor_image: z.string().nullable() }),
+    ),
+  ]),
+  'Any frame control sends to a supervisor.',
+);
+export type HostControlMessage = z.infer<typeof HostControlMessage>;
+
+export type HostMessageType = HostMessage['type'];
+export type HostControlMessageType = HostControlMessage['type'];

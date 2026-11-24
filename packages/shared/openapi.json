@@ -1413,6 +1413,388 @@
         }
       }
     },
+    "/api/v1/hosts": {
+      "get": {
+        "operationId": "listHosts",
+        "summary": "Agent hosts, including the `manual` pseudo-host for agents started by hand",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Agent hosts, including the `manual` pseudo-host for agents started by hand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createHost",
+        "summary": "Add a host: returns a single-use join token (60 min) and the copy-paste command",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Add a host: returns a single-use join token (60 min) and the copy-paste command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostEnrollment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHostRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}": {
+      "get": {
+        "operationId": "getHost",
+        "summary": "One host (the Add host checklist polls this)",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One host (the Add host checklist polls this)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateHost",
+        "summary": "Rename, set max agents, drain or undrain, set the agent image",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rename, set max agents, drain or undrain, set the agent image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHostRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHost",
+        "summary": "Revoke and remove a host; its running jobs fail",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke and remove a host; its running jobs fail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/join-token": {
+      "post": {
+        "operationId": "createHostJoinToken",
+        "summary": "Issue a new join token for a host that has not enrolled yet (the old one stops working)",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Issue a new join token for a host that has not enrolled yet (the old one stops working)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostEnrollment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/revoke": {
+      "post": {
+        "operationId": "revokeHost",
+        "summary": "Revoke the host credential; closes the host's connection and its agents' connections",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke the host credential; closes the host's connection and its agents' connections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/doctor": {
+      "post": {
+        "operationId": "runHostDoctor",
+        "summary": "Ask the supervisor to run doctor; the report lands on the host",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ask the supervisor to run doctor; the report lands on the host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostCommandResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/update": {
+      "post": {
+        "operationId": "updateHostSoftware",
+        "summary": "Pull the agent image again and, if a version is given, update the supervisor (best effort)",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pull the agent image again and, if a version is given, update the supervisor (best effort)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostCommandResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHostSoftwareRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agents": {
       "get": {
         "operationId": "listAgents",
@@ -2464,6 +2846,74 @@
           }
         }
       }
+    },
+    "/api/v1/host/join": {
+      "post": {
+        "operationId": "hostJoin",
+        "summary": "Supervisor exchanges its single-use join token for a host credential (once)",
+        "tags": [
+          "host-transport"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Supervisor exchanges its single-use join token for a host credential (once)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostJoinResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostJoinRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/host/ws": {
+      "get": {
+        "operationId": "hostWebSocket",
+        "summary": "WebSocket upgrade for the supervisor protocol (see HostMessage / HostControlMessage)",
+        "tags": [
+          "host-transport"
+        ],
+        "parameters": [],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade for the supervisor protocol (see HostMessage / HostControlMessage)"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2693,6 +3143,99 @@
           "max_buffer_mb",
           "display",
           "claude_bin"
+        ],
+        "additionalProperties": false
+      },
+      "AgentContainer": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^job_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "created",
+              "running",
+              "paused",
+              "restarting",
+              "removing",
+              "exited",
+              "dead"
+            ]
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "container_id",
+          "job_id",
+          "image",
+          "state",
+          "exit_code"
+        ],
+        "additionalProperties": false
+      },
+      "AgentLaunch": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "agent_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agent_token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "control_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "env": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "job_id",
+          "agent_name",
+          "agent_token",
+          "control_url",
+          "env"
         ],
         "additionalProperties": false
       },
@@ -4952,6 +5495,49 @@
           }
         ]
       },
+      "CreateHostRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "docker",
+              "windows-native",
+              "linux-native"
+            ]
+          },
+          "max_agents": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64
+          },
+          "agent_image": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "platform",
+          "max_agents",
+          "agent_image"
+        ],
+        "additionalProperties": false
+      },
       "CreateProjectRequest": {
         "type": "object",
         "properties": {
@@ -5236,6 +5822,39 @@
           "kind",
           "end",
           "randomness"
+        ],
+        "additionalProperties": false
+      },
+      "DoctorCheck": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "fail"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "fix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check",
+          "status",
+          "detail",
+          "fix"
         ],
         "additionalProperties": false
       },
@@ -5907,6 +6526,1286 @@
           "ok",
           "version",
           "protocol_version"
+        ],
+        "additionalProperties": false
+      },
+      "Host": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform": {
+            "$ref": "#/components/schemas/HostPlatform"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HostStatus"
+          },
+          "max_agents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "agents_running": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "agent_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          "draining": {
+            "type": "boolean"
+          },
+          "agent_image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostResources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "docker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostDocker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "doctor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostDoctorReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "message",
+                  "fix"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostUpdateState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "enrolled_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "status",
+          "max_agents",
+          "agents_running",
+          "agent_ids",
+          "draining",
+          "agent_image",
+          "version",
+          "hostname",
+          "last_seen_at",
+          "resources",
+          "docker",
+          "doctor",
+          "problem",
+          "update",
+          "created_at",
+          "enrolled_at",
+          "revoked_at"
+        ],
+        "additionalProperties": false
+      },
+      "HostCommandResponse": {
+        "type": "object",
+        "properties": {
+          "queued": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "additionalProperties": false
+      },
+      "HostControlMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "host.welcome"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "protocol_version": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "host_id": {
+                    "type": "string",
+                    "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+                  },
+                  "config": {
+                    "$ref": "#/components/schemas/HostRuntimeConfig"
+                  },
+                  "keep_job_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                    }
+                  },
+                  "server_time": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  }
+                },
+                "required": [
+                  "protocol_version",
+                  "host_id",
+                  "config",
+                  "keep_job_ids",
+                  "server_time"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "host.reject"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "bad_token",
+                      "version_unsupported",
+                      "revoked",
+                      "protocol_error"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "supported_versions": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "message",
+                  "supported_versions"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "host.config"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "$ref": "#/components/schemas/HostRuntimeConfig"
+                  }
+                },
+                "required": [
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "agents.start"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "image": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "agents": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentLaunch"
+                    }
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "image",
+                  "agents"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "agents.stop"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "job_ids": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                    }
+                  },
+                  "grace_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "job_ids",
+                  "grace_ms"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "doctor.run"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "image": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "image"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "host.update"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "agent_image": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "supervisor_image": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "agent_image",
+                  "supervisor_image"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "HostDocker": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image_present": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reachable",
+          "version",
+          "image_present",
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "HostDoctorReport": {
+        "type": "object",
+        "properties": {
+          "ran_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "fail"
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheck"
+            }
+          }
+        },
+        "required": [
+          "ran_at",
+          "status",
+          "checks"
+        ],
+        "additionalProperties": false
+      },
+      "HostEnrollment": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "$ref": "#/components/schemas/Host"
+          },
+          "join_token": {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              },
+              "expires_at": {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            },
+            "required": [
+              "secret",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "join_token",
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "HostJoinRequest": {
+        "type": "object",
+        "properties": {
+          "join_token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hostname": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "docker",
+              "windows-native",
+              "linux-native"
+            ]
+          },
+          "supervisor_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "join_token",
+          "hostname",
+          "platform",
+          "supervisor_version"
+        ],
+        "additionalProperties": false
+      },
+      "HostJoinResponse": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "credential": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_id",
+          "host_name",
+          "credential"
+        ],
+        "additionalProperties": false
+      },
+      "HostList": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Host"
+        }
+      },
+      "HostMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "host.hello"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "resources": {
+                    "$ref": "#/components/schemas/HostResources"
+                  },
+                  "docker": {
+                    "$ref": "#/components/schemas/HostDocker"
+                  },
+                  "containers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentContainer"
+                    }
+                  },
+                  "protocol_version": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "host_id": {
+                    "type": "string",
+                    "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+                  },
+                  "supervisor_version": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "docker",
+                      "windows-native",
+                      "linux-native"
+                    ]
+                  },
+                  "hostname": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "resources",
+                  "docker",
+                  "containers",
+                  "protocol_version",
+                  "host_id",
+                  "supervisor_version",
+                  "platform",
+                  "hostname"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "host.status"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "resources": {
+                    "$ref": "#/components/schemas/HostResources"
+                  },
+                  "docker": {
+                    "$ref": "#/components/schemas/HostDocker"
+                  },
+                  "containers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentContainer"
+                    }
+                  }
+                },
+                "required": [
+                  "resources",
+                  "docker",
+                  "containers"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "agents.started"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "results": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "job_id": {
+                          "type": "string",
+                          "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                        },
+                        "container_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "job_id",
+                        "container_id",
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "results"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "agent.exited"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  },
+                  "container_id": {
+                    "type": "string"
+                  },
+                  "exit_code": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "detail": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "container_id",
+                  "exit_code",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "doctor.result"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "report": {
+                    "$ref": "#/components/schemas/HostDoctorReport"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "report"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "update.result"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pulling",
+                      "restarting",
+                      "done",
+                      "failed"
+                    ]
+                  },
+                  "detail": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "state",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "log"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "debug",
+                      "info",
+                      "warn",
+                      "error"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "level",
+                  "message"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "HostPlatform": {
+        "type": "string",
+        "enum": [
+          "docker",
+          "windows-native",
+          "linux-native",
+          "manual"
+        ]
+      },
+      "HostResources": {
+        "type": "object",
+        "properties": {
+          "cpu_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cpu_load_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "mem_total_mb": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mem_used_mb": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "disk_total_mb": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "disk_free_mb": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "measured_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "cpu_count",
+          "cpu_load_pct",
+          "mem_total_mb",
+          "mem_used_mb",
+          "disk_total_mb",
+          "disk_free_mb",
+          "measured_at"
+        ],
+        "additionalProperties": false
+      },
+      "HostRuntimeConfig": {
+        "type": "object",
+        "properties": {
+          "host_name": {
+            "type": "string"
+          },
+          "max_agents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "draining": {
+            "type": "boolean"
+          },
+          "agent_image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heartbeat_interval_ms": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "host_name",
+          "max_agents",
+          "draining",
+          "agent_image",
+          "heartbeat_interval_ms"
+        ],
+        "additionalProperties": false
+      },
+      "HostStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "online",
+          "degraded",
+          "offline",
+          "revoked"
+        ]
+      },
+      "HostUpdateState": {
+        "type": "object",
+        "properties": {
+          "requested_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "requested_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "pulling",
+              "restarting",
+              "done",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "requested_at",
+          "requested_version",
+          "state",
+          "detail"
         ],
         "additionalProperties": false
       },
@@ -9254,6 +11153,57 @@
         "items": {
           "$ref": "#/components/schemas/UncertainPair"
         }
+      },
+      "UpdateHostRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "max_agents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64
+          },
+          "draining": {
+            "type": "boolean"
+          },
+          "agent_image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateHostSoftwareRequest": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
       },
       "UpdateProjectRequest": {
         "type": "object",
