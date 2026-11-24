@@ -321,7 +321,7 @@ describe('session brief, vocabulary and metrics', () => {
 
   it('run metrics: coverage, area shares, picks and findings per pick type, via GET /runs/{id}', async () => {
     const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    steering().pick({
+    const own = steering().pick({
       job_id: 'job_run3a',
       shortlist_id: list.shortlist_id,
       target_id: null,
@@ -329,6 +329,7 @@ describe('session brief, vocabulary and metrics', () => {
       free: false,
       why: 'x',
     });
+    expect(own).toMatchObject({ kind: 'override', claim_id: null, granted: true, route_needed: false });
     const res = await t.call('GET', '/api/v1/runs/run_tb0003');
     expect(res.status).toBe(200);
     const m = res.body.run.steering;

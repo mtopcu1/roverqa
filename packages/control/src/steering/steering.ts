@@ -466,7 +466,8 @@ export class Steering {
     const pickId = newId('pick', this.clock.now().getTime());
     let claim: { claim_id: string | null; granted: boolean; held_by_other: boolean; expires_at: string | null } = {
       claim_id: null,
-      granted: kind === 'free',
+      // Nothing to lease (free exploration, or an override without a known screen): nothing can be refused.
+      granted: true,
       held_by_other: false,
       expires_at: null,
     };
