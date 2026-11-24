@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/migrate.js';
 import { normalise, TableEmbedder } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
+import { deriveCanonicalText, deriveIdentityKey } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 
 const DIMS = 384;
@@ -32,7 +33,16 @@ function setup() {
   let n = 0;
   const obs = (key: IdentityKey, v: Float32Array): ScreenObservation => {
     n++;
-    const text = `obs text ${n}`;
+    // Control derives key and canonical text from the description, so the description carries the key and a
+    // title unique to this observation (letters only: digits are normalised away).
+    const description = {
+      ...base.description,
+      app_area: key.area,
+      screen_kind: key.kind,
+      overlay: key.overlay,
+      title: `obs ${String.fromCharCode(96 + (n % 26 || 26))}${String.fromCharCode(96 + Math.ceil(n / 26))}`,
+    };
+    const text = deriveCanonicalText(description, deriveIdentityKey(description));
     table.set(text, v);
     return {
       ...base,
@@ -40,6 +50,7 @@ function setup() {
       session_id: 'ses_run1a1',
       step_id: `stp_m${n}`,
       captured_at: `2026-11-24T10:00:${String(n).padStart(2, '0')}.000Z`,
+      description,
       identity_key: key,
       canonical_text: text,
     };
@@ -78,7 +89,7 @@ describe('screen identification', () => {
     expect(g.outcome).toBe('grey_zone');
     expect(g.screen).toBeNull();
     expect(g.candidates.map((c) => c.screen_id)).toEqual([A]);
-    expect(g.candidates[0]!.canonical_text).toBe('obs text 1');
+    expect(g.candidates[0]!.canonical_text).toContain('title: obs aa;');
     // Vision said "none of these": a new screen (replayed from raw).
     const r = await engine.resolveGreyZone('obs_m3', null);
     expect(r.is_new).toBe(true);
