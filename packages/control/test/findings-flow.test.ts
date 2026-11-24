@@ -1,0 +1,354 @@
+// Findings flow end to end against a scripted fake agent over the real protocol, with a mocked GitHub API:
+// gate → known limit → repro job (plan from the recorded steps) → verdict → dedupe → evidence branch + issue.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  AgentSession,
+  ControlMessage,
+  Finding,
+  FindingStatus,
+  ImageRef,
+  ScreenObservation,
+  Step,
+  SuspectReport,
+} from '@roverqa/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sharedFixturesDir } from '../src/fixtures.js';
+import { FakeAgent } from './fake-agent.js';
+import { serverControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+import { GitHubMock } from './helpers/github-mock.js';
+
+type Srv = Awaited<ReturnType<typeof serverControl>>;
+type Assign = Extract<ControlMessage, { type: 'job.assign' }>;
+let srv: Srv;
+let gh: GitHubMock;
+let agent: FakeAgent;
+
+const SESSION = 'ses_findflow1';
+const blob = (sha: string) => readFileSync(join(sharedFixturesDir(), 'blobs', `${sha}.png`));
+
+beforeEach(async () => {
+  vi.stubEnv('GITHUB_TOKEN', 'test-token');
+  gh = new GitHubMock();
+  srv = await serverControl({ githubFetch: gh.fetch });
+});
+afterEach(async () => {
+  await agent?.close();
+  await srv.cleanup();
+  vi.unstubAllEnvs();
+});
+
+const api = async (method: string, path: string, body?: unknown) => {
+  const res = await fetch(srv.url + path, {
+    method,
+    headers: { authorization: `Bearer ${srv.apiToken}`, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  // biome-ignore lint/suspicious/noExplicitAny: shapes are validated by the contract tests.
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+/** Resolves when the finding reaches one of `statuses` (event-driven, no polling). */
+function waitFinding(id: string, ...statuses: FindingStatus[]): Promise<Finding> {
+  const ctl = srv.control;
+  return new Promise((resolve) => {
+    const check = () => {
+      try {
+        const f = ctl.findings.get(id);
+        if (statuses.includes(f.status)) {
+          off();
+          resolve(f);
+        }
+      } catch {
+        // not stored yet
+      }
+    };
+    const off = ctl.bus.subscribe('prj_taskboard', (e) => {
+      if (e.type === 'finding.updated' && e.finding.id === id) check();
+    });
+    check();
+  });
+}
+
+/** Discovery job with 10 recorded steps (observations + screenshots uploaded). Returns the steps sent. */
+async function exploreSteps(): Promise<{ jobId: string; steps: Step[] }> {
+  const run = await api('POST', '/api/v1/projects/prj_taskboard/runs', {
+    fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+  });
+  agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
+  await agent.connect();
+  const assign = (await agent.waitFor((m) => m.type === 'job.assign', { includePast: true })) as Assign;
+  const job = assign.payload.job;
+  agent.durable('job.accepted', { job_id: job.id });
+  const session: AgentSession = {
+    ...fixtures().sessions.find((s) => s.id === 'ses_run1a1')!,
+    id: SESSION,
+    job_id: job.id,
+    agent_id: agent.agentId!,
+    ended_at: null,
+    end_reason: null,
+  };
+  agent.durable('session.started', { session });
+  const b = fixtures();
+  const steps = b.steps
+    .filter((s) => s.session_id === 'ses_run1a1')
+    .sort((a, c) => a.seq - c.seq)
+    .slice(0, 10)
+    .map((s) => ({ ...s, job_id: job.id, run_id: run.body.id, session_id: SESSION }));
+  let last = 0;
+  for (const s of steps) {
+    const obs: ScreenObservation[] = b.observations.filter((o) => o.step_id === s.id).map((o) => ({ ...o, session_id: SESSION }));
+    for (const sha of new Set([...obs.map((o) => o.image.sha256), s.screenshot_after.sha256])) await agent.putBlob(sha, blob(sha));
+    for (const o of obs) agent.durable('observation', { observation: o });
+    last = agent.durable('step', { step: s });
+  }
+  await agent.acked(last);
+  return { jobId: job.id, steps };
+}
+
+let fn = 0;
+function suspect(steps: Step[], over: Partial<SuspectReport> & { gate?: SuspectReport['gate'] } = {}): SuspectReport {
+  const last = steps.at(-1)!;
+  const image: ImageRef = {
+    ...last.screenshot_after,
+    crop_of: { sha256: last.screenshot_after.sha256, rect: { left: 10, top: 10, width: 200, height: 80 } },
+  };
+  return {
+    finding_id: `fnd_flow${String(++fn).padStart(4, '0')}`,
+    project_id: 'prj_taskboard',
+    job_id: last.job_id,
+    session_id: SESSION,
+    step_id: last.id,
+    screen_id: last.screen_at_capture.screen_id,
+    title: 'Task counter in the footer is off by one',
+    severity: 'P2',
+    expected: 'The footer shows the number of tasks in the list.',
+    actual: 'The footer counter shows one task more than the list contains.',
+    reported_steps: 'Opened the board and counted the tasks.',
+    symptom_check: 'Does the footer counter show a number one higher than the visible task rows?',
+    evidence: [{ kind: 'screenshot', image: last.screenshot_after, step_id: last.id, caption: 'board' }],
+    reported_at: new Date().toISOString(),
+    gate: {
+      act: { step_id: last.id, verification: { outcome: 'local', verified: true, method: 'pixel', retried: false, note: null } },
+      symptom: {
+        question: 'Does the footer counter show a number one higher?',
+        answer: 'yes',
+        explanation: 'It reads 41 for 40 rows.',
+        image,
+      },
+    },
+    ...over,
+  };
+}
+
+async function finishJob(jobId: string): Promise<void> {
+  await agent.acked(agent.durable('job.status', { job_id: jobId, status: 'completed', detail: 'done' }));
+}
+
+/** Play a repro job: accept, send one attempt per outcome, complete. */
+async function playRepro(outcomes: ('reproduced' | 'not_reproduced' | 'path_failed')[]): Promise<Assign['payload']> {
+  const a = (await agent.waitFor((m) => m.type === 'job.assign' && m.payload.job.kind === 'repro', { includePast: true })) as Assign;
+  agent.received = agent.received.filter((m) => m !== a);
+  const p = a.payload;
+  agent.durable('job.accepted', { job_id: p.job.id });
+  agent.durable('job.status', { job_id: p.job.id, status: 'running', detail: null });
+  const image = p.repro!.path.at(-1)!.expected_after!;
+  outcomes.forEach((outcome, index) => {
+    const at = new Date().toISOString();
+    agent.durable('repro.result', {
+      finding_id: p.repro!.finding_id,
+      attempt: {
+        id: `rep_${p.job.id.slice(4, 16)}${index}`,
+        job_id: p.job.id,
+        index,
+        mode: 'replay',
+        note: null,
+        started_at: at,
+        ended_at: at,
+        outcome,
+        failed_at_step: outcome === 'path_failed' ? 2 : null,
+        vision_check:
+          outcome === 'path_failed'
+            ? null
+            : { question: p.repro!.symptom_check, answer: outcome === 'reproduced' ? 'yes' : 'no', explanation: 'checked', image },
+      },
+    });
+  });
+  await finishJob(p.job.id);
+  return p;
+}
+
+describe('findings flow', () => {
+  it('suspect → repro job with the recorded steps → confirmed → filed with evidence branch and issue', async () => {
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+
+    const plan = await playRepro(['reproduced', 'not_reproduced', 'reproduced']);
+    // The plan replays the recorded act steps (exact actions) from the fresh start; the last is the trigger.
+    const r = plan.repro!;
+    expect(r.attempts).toBe(3);
+    expect(r.path.map((p) => p.source_step_id)).toEqual(steps.filter((x) => x.tool !== 'look').map((x) => x.id));
+    expect(r.path.at(-1)!.trigger).toBe(true);
+    expect(r.path[2]!.actions![0]).toMatchObject({ action_type: 'Tap', center: expect.any(Array) });
+    expect(r.crop_hint?.rect).toEqual({ left: 10, top: 10, width: 200, height: 80 });
+    expect(plan.persona.id).toBe('per_explorer');
+
+    const confirmed = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced', 'duplicate');
+    expect(confirmed.status).toBe('confirmed');
+    expect(confirmed.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
+    expect(confirmed.history.find((h) => h.to === 'reproduced')!.note).toBe('2/3 attempts reproduced');
+    expect(gh.calls).toHaveLength(0); // auto_file is off
+
+    const filed = await api('POST', `/api/v1/findings/${s.finding_id}/actions`, { action: 'file_issue', note: null });
+    expect(filed.status).toBe(200);
+    expect(filed.body.status).toBe('filed');
+    const issue = filed.body.issue;
+    expect(issue.number).toBe(1);
+    // Evidence: an orphan evidence branch with screenshots, the symptom crop, replay and report.
+    expect(gh.refs.get('rover-evidence')).toBe(issue.evidence_commit_sha);
+    const files = gh.filesAt(issue.evidence_commit_sha);
+    const dir = `rover/${s.finding_id}`;
+    expect([...files.keys()]).toEqual(
+      expect.arrayContaining([`${dir}/symptom.png`, `${dir}/repro-1.png`, `${dir}/replay.json`, `${dir}/report.md`]),
+    );
+    expect([...files.keys()].filter((k) => k.startsWith(`${dir}/steps/`)).length).toBeGreaterThan(3);
+    const replay = JSON.parse(files.get(`${dir}/replay.json`)!.toString());
+    expect(replay.format).toBe('roverqa-replay/1');
+    expect(replay.steps).toHaveLength(r.path.length);
+    // Issue: steps, expected/actual, raw/<sha>/ image links, labels rover + severity.
+    const body = gh.issues[0]!.body;
+    expect(gh.issues[0]!.labels).toEqual(['rover', 'P2']);
+    expect(body).toContain('## Steps to reproduce');
+    expect(body).toContain('## Expected');
+    expect(body).toContain(s.actual);
+    expect(body).toContain(`https://github.com/example-org/taskboard/raw/${issue.evidence_commit_sha}/rover/${s.finding_id}/symptom.png`);
+    expect(body).toContain('2/3 attempts');
+    expect([...gh.labels]).toEqual(['rover', 'P2']);
+
+    // The same bug reported again on the same screen: duplicate of the filed one, seen-again comment, count 2.
+    const again = suspect(steps, {
+      title: 'Footer task counter off by one',
+      actual: 'The footer counter shows one more task than the list.',
+    });
+    agent.durable('finding.suspect', { suspect: again });
+    const dup = await waitFinding(again.finding_id, 'duplicate', 'repro_queued');
+    expect(dup.status).toBe('duplicate');
+    expect(dup.duplicate_of).toBe(s.finding_id);
+    const orig = srv.control.findings.get(s.finding_id);
+    expect(orig.occurrences).toBe(2);
+    expect(orig.issue!.seen_again_count).toBe(1);
+    expect(gh.comments).toHaveLength(1);
+    // A third report inside the throttle window counts but doesn't comment again.
+    const third = suspect(steps);
+    agent.durable('finding.suspect', { suspect: third });
+    await waitFinding(third.finding_id, 'duplicate');
+    expect(srv.control.findings.get(s.finding_id).occurrences).toBe(3);
+    expect(gh.comments).toHaveLength(1);
+  });
+
+  it.each([
+    [['reproduced', 'not_reproduced', 'not_reproduced'], 'flaky', '1/3 attempts reproduced'],
+    [['not_reproduced', 'path_failed', 'not_reproduced'], 'not_reproduced', '0/3 attempts reproduced, 1 with a broken path'],
+    [['reproduced', 'reproduced', 'reproduced'], 'confirmed', '3/3 attempts reproduced'],
+  ] as const)('repro outcomes %j → %s', async (outcomes, status, note) => {
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    await playRepro([...outcomes]);
+    const f = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced');
+    expect(f.status).toBe(status);
+    expect(f.repro_attempts).toHaveLength(3);
+    expect(f.history.find((h) => ['reproduced', 'flaky', 'not_reproduced'].includes(h.to))!.note).toBe(note);
+  });
+
+  it('auto-files when the project says so, and a GitHub failure leaves the finding confirmed', async () => {
+    const p = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: true } });
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    gh.failOn.set('/issues', 502);
+    await playRepro(['reproduced', 'reproduced', 'reproduced']);
+    const f = await waitFinding(s.finding_id, 'confirmed', 'filed');
+    expect(f.status).toBe('confirmed');
+    expect(f.issue).toBeNull();
+    gh.failOn.clear();
+    // The user retries filing from the dashboard; the evidence branch is updated, not recreated.
+    const firstHead = gh.refs.get('rover-evidence');
+    const filed = await api('POST', `/api/v1/findings/${s.finding_id}/actions`, { action: 'file_issue', note: 'filed by hand' });
+    expect(filed.body.status).toBe('filed');
+    expect(gh.commits.get(gh.refs.get('rover-evidence')!)!.parents).toEqual([firstHead]);
+    expect(gh.issues[0]!.body).toContain('> filed by hand');
+  });
+
+  it('closes suspects matching a known limit without a repro job', async () => {
+    const { steps } = await exploreSteps();
+    const s = suspect(steps, {
+      title: 'Password reset email never arrives',
+      actual: 'After requesting a password reset no email is sent in demo mode.',
+    });
+    agent.durable('finding.suspect', { suspect: s });
+    const f = await waitFinding(s.finding_id, 'known_limit', 'repro_queued');
+    expect(f.status).toBe('known_limit');
+    expect(f.history.at(-1)!.note).toContain('Password reset emails are not sent in demo mode.');
+    expect(srv.control.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get()).toEqual({ n: 0 });
+  });
+
+  it('stores gate failures as rejected_at_gate with the reason, and the user can override', async () => {
+    const { steps } = await exploreSteps();
+    const last = steps.at(-1)!;
+    const base = suspect(steps);
+    const cases: [SuspectReport, string][] = [
+      [{ ...suspect(steps), gate: undefined }, 'no gate evidence'],
+      [suspect(steps, { gate: { act: base.gate!.act, symptom: null } }), 'no symptom check'],
+      [
+        suspect(steps, {
+          gate: { act: base.gate!.act, symptom: { ...base.gate!.symptom!, answer: 'no', explanation: 'counter matches' } },
+        }),
+        'answered "no": counter matches',
+      ],
+      [
+        suspect(steps, {
+          gate: {
+            act: {
+              step_id: last.id,
+              verification: { outcome: 'inert', verified: false, method: 'pixel', retried: false, note: 'nothing changed' },
+            },
+            symptom: base.gate!.symptom,
+          },
+        }),
+        'was not verified (inert, pixel: nothing changed); likely a missed click',
+      ],
+    ];
+    for (const [s, reason] of cases) {
+      agent.durable('finding.suspect', { suspect: s });
+      const f = await waitFinding(s.finding_id, 'rejected_at_gate', 'suspect', 'repro_queued');
+      expect(f.status).toBe('rejected_at_gate');
+      expect(f.gate?.passed).toBe(false);
+      expect(f.gate?.reason).toContain(reason);
+    }
+    // A dead control confirmed by a precise retry passes the gate.
+    const dead = suspect(steps, {
+      gate: {
+        act: { step_id: last.id, verification: { outcome: 'inert', verified: false, method: 'pixel', retried: true, note: null } },
+        symptom: base.gate!.symptom,
+      },
+    });
+    agent.durable('finding.suspect', { suspect: dead });
+    expect((await waitFinding(dead.finding_id, 'rejected_at_gate', 'repro_queued')).status).toBe('repro_queued');
+
+    const list = await api('GET', '/api/v1/projects/prj_taskboard/findings?status=rejected_at_gate');
+    expect(list.body.items).toHaveLength(4);
+    const override = await api('POST', `/api/v1/findings/${cases[0]![0].finding_id}/actions`, { action: 'retry_repro', note: null });
+    expect(override.body.status).toBe('repro_queued');
+    expect(override.body.repro_path.length).toBeGreaterThan(0);
+  });
+});

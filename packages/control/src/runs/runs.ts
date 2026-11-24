@@ -45,6 +45,8 @@ export class Runs {
   private rejectedBy = new Map<string, Set<string>>();
   private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
   link: AgentLink | null = null;
+  /** Repro plan for repro jobs (findings flow). */
+  reproPlan: ((job: Job) => JobAssignment['repro']) | null = null;
 
   constructor(
     private db: Db,
@@ -238,7 +240,7 @@ export class Runs {
       briefing: this.briefing(job, persona),
       credentials: this.secrets.values(job.project_id),
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
-      repro: null,
+      repro: job.kind === 'repro' ? (this.reproPlan?.(job) ?? null) : null,
     };
   }
 

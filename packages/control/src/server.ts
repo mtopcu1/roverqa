@@ -27,6 +27,7 @@ export async function startControl(opts: ControlOptions & { host?: string; port?
     setInterval(() => control.hub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
   ];
   for (const t of timers) t.unref();
+  control.startFindingsSweep();
   const addr = server.address() as AddressInfo;
   const shownHost = host === '0.0.0.0' || host === '::' ? 'localhost' : host;
   return {

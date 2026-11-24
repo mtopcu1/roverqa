@@ -11,6 +11,10 @@ import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
 import { Findings } from './findings/findings.js';
+import { FindingsPipeline } from './findings/flow.js';
+import type { FetchLike } from './github/client.js';
+import { IssueFiler } from './github/filer.js';
+import { resolveSecretRef } from './github/token.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { Runs } from './runs/runs.js';
@@ -32,6 +36,9 @@ export interface ControlOptions {
   helloTimeoutMs?: number;
   /** claude CLI used by the brain check. Default: ROVERQA_CLAUDE_BIN or `claude`. */
   claudeBin?: string;
+  /** GitHub API transport for the findings flow (tests inject a mock; default: global fetch). */
+  githubFetch?: FetchLike;
+  githubApiBase?: string;
   /** Encryption key material for the secret store; default from config encryption_key_ref or a dev key file. */
   encryptionKey?: string;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
@@ -51,6 +58,8 @@ export class Control {
   readonly map: MapEngine;
   readonly memory: Memory;
   readonly findings: Findings;
+  readonly findingsFlow: FindingsPipeline;
+  private sweepTimer: NodeJS.Timeout | null = null;
   readonly usage: Usage;
   readonly runs: Runs;
   readonly hub: AgentHub;
@@ -85,6 +94,27 @@ export class Control {
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
+    this.findingsFlow = new FindingsPipeline({
+      db: this.db,
+      clock: this.clock,
+      bus: this.bus,
+      store: this.store,
+      findings: this.findings,
+      memory: this.memory,
+      embedder: this.embedder,
+      policy: () => this.settings.get().findings,
+      filer: new IssueFiler({
+        resolveSecret: (ref) => resolveSecretRef(ref, this.secrets),
+        readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+        now: () => this.clock.now(),
+        ...(opts.githubFetch ? { fetch: opts.githubFetch } : {}),
+        ...(opts.githubApiBase ? { apiBase: opts.githubApiBase } : {}),
+      }),
+      tick: () => this.runs.tick(),
+      log: this.log,
+    });
+    this.findings.flow = this.findingsFlow;
+    this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -106,7 +136,16 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
   }
 
+  /** Retry flaky / not reproduced findings periodically (decision F3). The server calls this at start. */
+  startFindingsSweep(everyMs = 10 * 60_000): void {
+    this.sweepTimer ??= setInterval(() => {
+      this.findingsFlow.sweep().catch((e) => this.log('error', 'findings sweep failed', { error: String(e) }));
+    }, everyMs);
+    this.sweepTimer.unref?.();
+  }
+
   close(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.hub.closeAll();
     this.db.close();
   }
