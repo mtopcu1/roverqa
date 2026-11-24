@@ -16,6 +16,9 @@ import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
 import { Findings } from './findings/findings.js';
+import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
+import { HealthService } from './health/service.js';
+import { VERSION } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { Runs } from './runs/runs.js';
@@ -43,6 +46,12 @@ export interface ControlOptions {
    */
   encryptionKey?: string;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  /** HTTP client for health checks (tests inject a fake; no network in CI). */
+  fetch?: FetchFn;
+  /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
+  validateClaudeToken?: ClaudeTokenValidator;
+  /** GitHub API base for the token check. */
+  githubApi?: string;
 }
 
 export class Control {
@@ -67,6 +76,7 @@ export class Control {
   readonly dashboardDir: string | null;
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
+  readonly health: HealthService;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
@@ -130,6 +140,24 @@ export class Control {
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
+    this.health = new HealthService(
+      {
+        db: this.db,
+        clock: this.clock,
+        settings: this.settings,
+        secrets: this.secrets,
+        embedder: this.embedder,
+        isConnected: (id) => this.hub.isConnected(id),
+        dataDir,
+        version: VERSION,
+        fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+        validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
+        githubApi: opts.githubApi ?? 'https://api.github.com',
+      },
+      this.store,
+      this.bus,
+      (m) => this.log('warn', m),
+    );
   }
 
   close(): void {

@@ -328,9 +328,11 @@ describe('API contract', () => {
     expect(JSON.stringify(await op('listSecrets', '/api/v1/settings/secrets'))).not.toContain('ghp_contracttest1234');
     await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN');
     await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { expect: 404 });
-    await op('getHealthChecks', '/api/v1/health/checks', { expect: 503 });
-    await op('runHealthChecks', '/api/v1/health/run', { body: {}, expect: 503 });
-    await op('getHealthSummary', '/api/v1/health/summary', { expect: 503 });
+    expect((await op('getHealthChecks', '/api/v1/health/checks')).summary.status).toBe('unknown');
+    // One check only: the others would reach out (fetch is real here; health.test.ts mocks it).
+    expect((await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } })).summary.status).toBe('ok');
+    await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
+    expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBe(1);
     await op('getUsageCaps', '/api/v1/usage/caps', { expect: 503 });
     await op('listUsageCapEvents', '/api/v1/usage/cap-events', { expect: 503 });
   });
