@@ -1,6 +1,8 @@
-// App shell: sidebar (brand, project switcher, nav, vision endpoint status) + routed content.
-import { NavLink, Outlet } from 'react-router';
+// App shell: sidebar (brand, project switcher, nav, system health) + routed content.
+import type { ReactNode } from 'react';
+import { Link, Navigate, NavLink, Outlet } from 'react-router';
 import { useApiCtx, useQ } from '../data/hooks.js';
+import { healthHeadline, healthTone } from '../data/settings-view.js';
 
 const NAV = [
   ['/', 'Overview'],
@@ -10,7 +12,7 @@ const NAV = [
   ['/runs', 'Runs'],
   ['/personas', 'Personas'],
   ['/usage', 'Usage'],
-  ['/setup', 'Setup'],
+  ['/settings', 'Settings'],
 ] as const;
 
 export function Layout() {
@@ -31,7 +33,7 @@ export function Layout() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <VisionStatus />
+          <SystemHealth />
         </div>
       </aside>
       <main className="main">
@@ -56,35 +58,35 @@ function ProjectSwitcher() {
   );
 }
 
-function VisionStatus() {
-  const settings = useQ('getSettings', {});
-  const ep = settings.data?.vision_endpoints[0];
-  const health = useQ('getVisionHealth', ep ? { params: { endpoint_id: ep.id } } : null, { refetchInterval: 30_000 });
-  if (!ep) {
-    return (
-      <div className="endpoint-card">
-        <span className="muted">Vision endpoint</span>
-        <span className="secondary">Not configured</span>
-      </div>
-    );
-  }
-  const h = health.data;
-  const ok = h?.reachable && !h.busy && !h.problems.length;
-  const server = ep.name.match(/vllm|ollama|llama\.cpp|lm studio/i)?.[0] ?? ep.name;
+/** Sidebar footer: the health summary of Settings › Health, refreshed every minute. */
+function SystemHealth() {
+  const q = useQ('getHealthSummary', {}, { refetchInterval: 60_000 });
+  const s = q.data;
+  const tone = s ? healthTone(s.status) : 'neutral';
   return (
-    <div className="endpoint-card" data-testid="vision-status">
-      <span className="muted">Vision endpoint</span>
+    <Link to="/settings/health" className="endpoint-card system-card" data-testid="system-health">
+      <span className="muted">System</span>
       <span className="row">
-        <span className={`dot ${!h ? 'muted' : ok ? '' : h.reachable ? 'warn' : 'danger'}`} />
-        <span className="ellipsis">
-          {server} · {ep.model}
+        <span className={`dot ${!s || tone === 'neutral' ? 'muted' : tone === 'accent' ? '' : tone}`} />
+        <span className={`ellipsis ${s && (tone === 'warn' || tone === 'danger') ? `c-${tone}` : ''}`}>
+          {s ? healthHeadline(s) : q.error ? 'Control unreachable' : 'checking…'}
         </span>
       </span>
-      <span className="secondary">
-        {h
-          ? `${h.active_agents}/${ep.max_concurrent_agents} slots busy · ${h.latency_ms != null ? `ping ${h.latency_ms} ms` : 'no answer'}`
-          : 'checking…'}
-      </span>
-    </div>
+      {s?.problems[0] && (
+        <span className="secondary ellipsis" title={s.problems[0].detail}>
+          {s.problems[0].name}: {s.problems[0].detail}
+        </span>
+      )}
+    </Link>
   );
+}
+
+/** Sends a fresh install (no project or no vision endpoint) to the setup wizard instead of an empty overview. */
+export function FirstRun({ children }: { children: ReactNode }) {
+  const projects = useQ('listProjects', {});
+  const settings = useQ('getSettings', {});
+  if (projects.data && settings.data && (!projects.data.length || !settings.data.vision_endpoints.length)) {
+    return <Navigate to="/setup" replace />;
+  }
+  return <>{children}</>;
 }

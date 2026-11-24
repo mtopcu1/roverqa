@@ -25,11 +25,9 @@ const ARGS: Record<McpToolName, unknown> = {
   release_claim: { claim_id: 'clm_test0001' },
   done: { outcome: 'completed', summary: 'ok' },
   shortlist: {},
-  pick_target: { target_id: 'tgt_1', why: 'untried' },
+  pick_target: { free: true, why: 'explore freely' },
   checklist: {},
 };
-/** Contract added these before the agent implements them (contract/exploration); the W2 agent PR removes this. */
-const PENDING = new Set<McpToolName>(['shortlist', 'pick_target', 'checklist']);
 
 let vision: MockVision;
 let bridge: ToolBridge;
@@ -78,7 +76,7 @@ describe('MCP tool contract', () => {
   });
 
   it('every tool answers with text content only: no images, no base64, no blob hashes', async () => {
-    for (const name of MCP_TOOL_NAMES.filter((n) => !PENDING.has(n))) {
+    for (const name of MCP_TOOL_NAMES) {
       const r = await client.callTool({ name, arguments: ARGS[name] as Record<string, unknown> });
       const content = r.content as { type: string; text?: string }[];
       expect(content.length, name).toBeGreaterThan(0);

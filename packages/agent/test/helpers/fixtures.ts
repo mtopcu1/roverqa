@@ -3,6 +3,7 @@ import {
   BrainConfig,
   JobAssignment,
   Persona,
+  type Rect,
   type RpcMethod,
   type RpcParams,
   type RpcResult,
@@ -15,7 +16,7 @@ import type { ControlLink } from '../../src/host/link.js';
 import type { SessionContext } from '../../src/host/session.js';
 import { solidPng } from '../../src/image/png.js';
 import type { MappedSubSteps } from '../../src/runtime/dump.js';
-import type { ActOutcome, Hands } from '../../src/runtime/hands.js';
+import type { ActOptions, ActOutcome, Hands } from '../../src/runtime/hands.js';
 import { newVisionStats } from '../../src/runtime/vision-guard.js';
 import { OfflineError } from '../../src/transport/client.js';
 import type { DurableType, PayloadOf } from '../../src/transport/outbox.js';
@@ -143,7 +144,16 @@ export class FakeHands implements Hands {
   readonly viewport = { width: 320, height: 180 };
   current: Buffer;
   readonly acts: string[] = [];
+  /** Act options per call (deepLocate on retries). */
+  readonly actOpts: ActOptions[] = [];
+  readonly replays: Record<string, unknown>[][] = [];
   readonly scrolls: string[] = [];
+  readonly hovers: [number, number][] = [];
+  /** locate() answers by prompt substring. */
+  locations: { match: string; rect: Rect }[] = [];
+  /** hoverAt() shows this screenshot while the pointer is on a rect containing the point. */
+  hoverShots: { rect: Rect; shot: Buffer }[] = [];
+  private resting: Buffer | null = null;
   closed = false;
   constructor(
     start: Buffer,
@@ -154,8 +164,35 @@ export class FakeHands implements Hands {
   async screenshot(): Promise<Buffer> {
     return this.current;
   }
-  async act(instruction: string): Promise<ActOutcome> {
+  async act(instruction: string, opts?: ActOptions): Promise<ActOutcome> {
     this.acts.push(instruction);
+    if (opts) this.actOpts.push(opts);
+    return this.next();
+  }
+  async replay(entries: Record<string, unknown>[]): Promise<ActOutcome> {
+    this.replays.push(entries);
+    return this.next();
+  }
+  async locate(prompt: string): Promise<{ center: [number, number]; rect: Rect } | null> {
+    const l = this.locations.find((x) => prompt.toLowerCase().includes(x.match.toLowerCase()));
+    return l ? { rect: l.rect, center: [l.rect.left + Math.floor(l.rect.width / 2), l.rect.top + Math.floor(l.rect.height / 2)] } : null;
+  }
+  async hoverAt(point: [number, number]): Promise<void> {
+    this.hovers.push(point);
+    const h = this.hoverShots.find(
+      (x) =>
+        point[0] >= x.rect.left && point[0] < x.rect.left + x.rect.width && point[1] >= x.rect.top && point[1] < x.rect.top + x.rect.height,
+    );
+    if (h) {
+      this.resting = this.current;
+      this.current = h.shot;
+    }
+  }
+  async parkPointer(): Promise<void> {
+    if (this.resting) this.current = this.resting;
+    this.resting = null;
+  }
+  private next(): ActOutcome {
     const next = this.script.shift();
     if (next) this.current = next.after;
     return {
