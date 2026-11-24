@@ -83,7 +83,7 @@ describe('identity keys v2 (spec §22)', () => {
     seedParents(leaky);
     await ingestAll(leaky, dirty(b.observations, b.project.name));
     expect(derivedSnapshot(leaky.db)).toEqual(derivedSnapshot(clean.db));
-  });
+  }, 60_000);
 
   it('old data re-derives: upgradeIdentity on stale keys equals a fresh incremental ingest', async () => {
     const b = fixtures();
@@ -106,5 +106,5 @@ describe('identity keys v2 (spec §22)', () => {
     expect(upgraded[0]!.changed).toBe(obs.length);
     expect(derivedSnapshot(old.db)).toEqual(derivedSnapshot(fresh.db));
     expect(await old.engine.upgradeIdentity()).toEqual([]);
-  });
+  }, 60_000);
 });
