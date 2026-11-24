@@ -136,3 +136,8 @@ vision:
 - Costs money per call (each step sends at least one screenshot). _TODO: measured cost per agent-hour._
 - Screenshots of the app under test leave your network. Use test data only.
 - Other families Midscene supports (Gemini, GPT, Doubao, GLM-V, UI-TARS) work the same way; set `family` accordingly.
+
+| Error | Fix |
+|---|---|
+| `402 … requires more credits, or fewer max_tokens` | top up the account. Rover caps every vision call's output (2048 tokens at most), so this means the balance is (nearly) empty |
+| `429 … temporarily rate-limited upstream` | shared provider pool is busy; Rover retries. For fleets, add your own provider key on OpenRouter (BYOK) |

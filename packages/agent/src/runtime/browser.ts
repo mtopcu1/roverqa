@@ -24,6 +24,13 @@ export interface BrowserHandsOptions {
   log?: (msg: string) => void;
 }
 
+/**
+ * Output cap for Midscene's own calls (locate, act planning). Midscene sends no max_tokens, so hosted endpoints
+ * (OpenRouter and the like) reserve the model's full output window per call and reject it when the account balance
+ * can't cover that. Locate/plan answers are a few hundred tokens; 2048 leaves room.
+ */
+export const MIDSCENE_MAX_TOKENS = 2048;
+
 /** Midscene model config for one endpoint (keys as in Midscene's env vars). */
 export function midsceneModelConfig(
   insight: VisionEndpoint,
@@ -38,6 +45,7 @@ export function midsceneModelConfig(
     // Instruct model, thinking off explicitly (SPEC §20).
     MIDSCENE_MODEL_REASONING_ENABLED: 'false',
     MIDSCENE_MODEL_TIMEOUT: String(insight.request_timeout_ms),
+    MIDSCENE_MODEL_EXTRA_BODY_JSON: JSON.stringify({ max_tokens: MIDSCENE_MAX_TOKENS }),
   };
   if (locate) {
     cfg.MIDSCENE_LOCATE_MODEL_NAME = locate.model;
@@ -45,6 +53,7 @@ export function midsceneModelConfig(
     cfg.MIDSCENE_LOCATE_MODEL_API_KEY = resolveSecretRef(locate.api_key_ref, env) ?? 'none';
     cfg.MIDSCENE_LOCATE_MODEL_FAMILY = locate.family;
     cfg.MIDSCENE_LOCATE_MODEL_REASONING_ENABLED = 'false';
+    cfg.MIDSCENE_LOCATE_MODEL_EXTRA_BODY_JSON = JSON.stringify({ max_tokens: MIDSCENE_MAX_TOKENS });
   }
   return cfg;
 }
