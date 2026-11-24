@@ -10,6 +10,8 @@ services:
       context: ..
       dockerfile: deploy/control.Dockerfile
     image: roverqa/control
+    # Built here, never pulled: a same-named image on a registry must not replace it.
+    pull_policy: build
     restart: unless-stopped
     environment:
       ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD:?set ROVERQA_ADMIN_PASSWORD in deploy/.env}
@@ -26,6 +28,7 @@ services:
     build:
       context: ../examples/sample-app
     image: roverqa/taskboard-sample
+    pull_policy: build
     restart: unless-stopped
     environment:
       RESET_ENABLED: "1"
@@ -35,6 +38,7 @@ services:
   # One-shot: vision endpoint, project + persona, agent token (written to the shared volume), optional run.
   bootstrap:
     image: roverqa/control
+    pull_policy: never
     depends_on:
       control:
         condition: service_healthy
@@ -66,6 +70,7 @@ services:
       context: ..
       dockerfile: deploy/agent.Dockerfile
     image: roverqa/agent
+    pull_policy: build
 
   agent:
     build:
@@ -75,6 +80,7 @@ services:
         # FROM roverqa/agent resolves to the agent-base service build, so one `up --build` builds both.
         roverqa/agent: service:agent-base
     image: roverqa/agent-sample
+    pull_policy: build
     restart: unless-stopped
     depends_on:
       bootstrap:
