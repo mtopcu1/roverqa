@@ -13,10 +13,11 @@ import type {
   SessionBriefing,
 } from '@roverqa/shared';
 import type { z } from 'zod';
+import { assignmentRefs } from '../credentials/outbox.js';
+import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
-import type { SecretStore } from '../secrets.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
 import { agentFromRow, all, one, type Row } from '../store/rows.js';
@@ -229,11 +230,15 @@ export class Runs {
     const insight = endpoint(project.vision_roles.insight_endpoint_id);
     if (!insight) throw badRequest(`vision endpoint ${project.vision_roles.insight_endpoint_id} is not configured`);
     const run = job.run_id ? this.store.run(job.run_id) : null;
+    const brain = { ...settings.brain, model: persona.brain_model ?? settings.brain.model };
+    const vision = { insight, locate: endpoint(project.vision_roles.locate_endpoint_id), cost: settings.vision_cost };
     return {
       job,
       persona,
-      brain: { ...settings.brain, model: persona.brain_model ?? settings.brain.model },
-      vision: { insight, locate: endpoint(project.vision_roles.locate_endpoint_id), cost: settings.vision_cost },
+      brain,
+      vision,
+      // Resolved here, at the point of use; the outbox copy has them stripped (credentials/outbox.ts).
+      secrets: this.secrets.jobSecrets(assignmentRefs({ brain, vision })),
       timeouts: settings.timeouts,
       briefing: this.briefing(job, persona),
       credentials: this.secrets.values(job.project_id),
