@@ -82,6 +82,12 @@ describe('claude invocation', () => {
     expect(p).toContain('{{cred:demo-user}}');
     expect(p).not.toContain('s3cret-pass');
   });
+  it('lists persona behaviour hints as habits', () => {
+    const a = assignment('http://127.0.0.1:1/v1');
+    const p = buildSystemPrompt({ ...a.persona, hints: ['Double-clicks buttons', 'Presses Escape'] }, a.briefing, null);
+    expect(p).toContain('Your habits:\n- Double-clicks buttons\n- Presses Escape');
+    expect(buildSystemPrompt({ ...a.persona, hints: [] }, a.briefing, null)).not.toContain('Your habits');
+  });
 });
 
 describe('continuation loop (fake claude binary)', () => {

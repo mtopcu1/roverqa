@@ -1,4 +1,5 @@
 // Route handlers, keyed by operationId. Input is already validated; output is validated by app.ts.
+
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -19,6 +20,7 @@ import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
+import { defaultPersonas } from '../projects/default-personas.js';
 import {
   all,
   correctionFromRow,
@@ -257,7 +259,14 @@ export const handlers: Handlers = {
   // --- projects
   listProjects: (ctl) => ctl.store.projects(),
   createProject: (ctl, { body }) => {
-    const p = ProjectConfig.parse({ ...body, id: newId('project', ctl.clock.now().getTime()), created_at: ctl.clock.now().toISOString() });
+    // New projects without personas get the five defaults (docs/settings.md); they stay editable.
+    const personas = body.personas?.length ? body.personas : defaultPersonas();
+    const p = ProjectConfig.parse({
+      ...body,
+      personas,
+      id: newId('project', ctl.clock.now().getTime()),
+      created_at: ctl.clock.now().toISOString(),
+    });
     ctl.store.putProject(p);
     return p;
   },
