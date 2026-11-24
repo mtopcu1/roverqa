@@ -33,16 +33,19 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   rejected: { label: 'Rejected', tone: 'neutral' },
   duplicate: { label: 'Duplicate', tone: 'neutral' },
   known_limit: { label: 'Known limit', tone: 'neutral' },
+  rejected_at_gate: { label: 'Rejected at gate', tone: 'neutral' },
+  flaky: { label: 'Flaky', tone: 'warn' },
+  not_reproduced: { label: 'Not reproduced', tone: 'neutral' },
 };
 
 /** Filter chips on the findings page, in display order. */
 export const FINDING_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
-  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed'] },
+  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced'] },
   { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
   { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
   { key: 'filed', label: 'Filed', statuses: ['filed'] },
-  { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit'] },
+  { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit', 'rejected_at_gate'] },
 ] as const satisfies readonly { key: string; label: string; statuses: readonly FindingStatus[] | null }[];
 export type FindingGroupKey = (typeof FINDING_GROUPS)[number]['key'];
 
@@ -91,7 +94,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
   let reproState: StageState = 'pending';
   if (reproduced > 0) reproState = 'done';
   else if (reached('repro_queued', 'repro_running')) reproState = 'current';
-  else if (reached('unconfirmed', 'dropped')) reproState = 'failed';
+  else if (reached('unconfirmed', 'not_reproduced', 'flaky', 'dropped')) reproState = 'failed';
   stages.push({ key: 'repro', label: s === 'dropped' ? 'Dropped' : reproLabel, state: reproState, tone: 'violet' });
 
   let visionState: StageState = 'pending';
@@ -123,8 +126,10 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
 
 /** Actions a user may take on a finding, from the contract's allowed transitions. */
 export function findingActions(status: FindingStatus): { retry: boolean; reject: boolean; knownLimit: boolean; file: boolean } {
-  const retry = ['suspect', 'unconfirmed', 'dropped', 'rejected', 'known_limit'].includes(status);
-  const reject = ['suspect', 'repro_queued', 'unconfirmed', 'reproduced'].includes(status);
+  const retry = ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'dropped', 'rejected', 'known_limit', 'rejected_at_gate'].includes(
+    status,
+  );
+  const reject = ['suspect', 'repro_queued', 'unconfirmed', 'flaky', 'not_reproduced', 'reproduced', 'rejected_at_gate'].includes(status);
   return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed' };
 }
 
