@@ -11,7 +11,7 @@ flowchart LR
     App["TaskBoard sample app<br/>:8080"]
   end
   Vision["Vision model<br/>(your GPU host)"]
-  Boot -- "API: project, persona, agent token" --> Control
+  Boot -- "API: project, personas, agent token" --> Control
   Agent -- "WebSocket: steps, screens" --> Control
   Agent -- "clicks and screenshots" --> App
   Agent -- "one screenshot per call" --> Vision
@@ -90,6 +90,7 @@ docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docke
 You should see `control`, `taskboard` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
 
 ```text
+bootstrap-1  | [bootstrap] created project prj_… (Sample app) with personas: per_curious0001, per_impatient01, per_keyboard001, per_chaosmonkey, per_carefuladmn
 bootstrap-1  | [bootstrap] secret CLAUDE_CODE_OAUTH_TOKEN stored (Settings → Secrets)
 bootstrap-1  | [bootstrap] started discovery run run_… for 15 min
 agent-1      | [roverqa-agent …] connected to control as agt_…
@@ -115,7 +116,7 @@ Measured on a 4-core VPS with 15 GB RAM:
 |---|---|---|---|
 | `control` | `roverqa/control` (`deploy/control.Dockerfile`) | 8640 | API, agent WebSocket, map, dashboard |
 | `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app under test, reset on every start |
-| `bootstrap` | `roverqa/control` | none | Runs once: vision endpoint, project, persona, credentials, Claude token secret, agent token |
+| `bootstrap` | `roverqa/control` | none | Runs once: vision endpoint, project (control seeds the five default personas), credentials, Claude token secret, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
 To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile` (or run it as its own service) and point `ROVERQA_APP_URL` at it.
