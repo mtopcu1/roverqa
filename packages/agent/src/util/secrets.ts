@@ -14,6 +14,18 @@ export function clearJobSecrets(): void {
   jobSecrets = new Map();
 }
 
+/**
+ * Hold a job's secrets and return the function that puts back what was held before. A JobRunner nested in another
+ * job (the brain attempt of a repro job) must restore the outer job's secrets when it ends, not clear them.
+ */
+export function holdJobSecrets(secrets: { ref: string; value: string }[] | undefined): () => void {
+  const before = jobSecrets;
+  setJobSecrets(secrets);
+  return () => {
+    jobSecrets = before;
+  };
+}
+
 export function resolveSecretRef(ref: string, env: NodeJS.ProcessEnv = process.env): string | null {
   if (ref.startsWith('env:')) return env[ref.slice(4)] ?? null;
   if (ref.startsWith('secret:')) return jobSecrets.get(ref) ?? null;
