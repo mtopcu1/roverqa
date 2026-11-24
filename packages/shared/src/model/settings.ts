@@ -1,0 +1,171 @@
+// Settings section (spec "Settings section"): the write-only secret store, system health checks and usage caps.
+import { z } from 'zod';
+import { id, named, SecretName, SecretRef, Timestamp } from '../common.js';
+
+// ------------------------------------------------------------------ secrets
+
+export const SecretKind = named('SecretKind', z.enum(['api_key', 'token', 'login', 'other']));
+
+/** Where a secret is referenced from, e.g. `{ ref: 'secret:GITHUB_TOKEN', where: 'GitHub · project TaskBoard' }`. */
+export const SecretUse = named(
+  'SecretUse',
+  z.object({
+    ref: SecretRef,
+    /** Config path that holds the ref, e.g. `settings.vision_endpoints[vep_x].api_key_ref`. */
+    path: z.string(),
+    /** Human label for the dashboard, e.g. `Vision · vLLM`. */
+    label: z.string(),
+  }),
+);
+
+export const SecretMeta = named(
+  'SecretMeta',
+  z.object({
+    name: SecretName,
+    kind: SecretKind,
+    description: z.string(),
+    /** Non-secret text shown with the secret (e.g. a test account's user name). Never the value. */
+    label: z.string().nullable(),
+    /** Masked hint: `••••9f2c` (last 4 characters) or `local` for values too short to show any part of. */
+    hint: z.string(),
+    /** Blur fields this value is typed into in stored screenshots. */
+    mask_in_screenshots: z.boolean(),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    /** Set by the user (or a health check that learns it, e.g. GitHub token expiry). */
+    expires_at: Timestamp.nullable(),
+    used_by: z.array(SecretUse),
+  }),
+  'A control secret, referenced from config as secret:NAME. Write-only: the API never returns the value.',
+);
+export type SecretMeta = z.infer<typeof SecretMeta>;
+
+export const PutSecretRequest = named(
+  'PutSecretRequest',
+  z.object({
+    value: z.string().min(1).max(16_384),
+    kind: SecretKind.default('other'),
+    description: z.string().max(500).default(''),
+    label: z.string().max(200).nullable().default(null),
+    expires_at: Timestamp.nullable().default(null),
+    mask_in_screenshots: z.boolean().default(true),
+  }),
+);
+
+// ------------------------------------------------------------------ health
+
+export const HealthStatus = named('HealthStatus', z.enum(['ok', 'warn', 'fail', 'unknown']));
+export type HealthStatus = z.infer<typeof HealthStatus>;
+
+export const HealthCheckKind = named('HealthCheckKind', z.enum(['control', 'vision', 'agents', 'brain', 'target', 'github', 'embedder']));
+
+export const HealthCheck = named(
+  'HealthCheck',
+  z.object({
+    /** Stable id: `control`, `agents`, `brain`, `embedder`, `vision:<endpoint id>`, `target:<project id>`, `github:<project id>`. */
+    id: z.string().min(1),
+    kind: HealthCheckKind,
+    /** Row title, e.g. `Vision · vLLM`. */
+    name: z.string(),
+    status: HealthStatus,
+    /** One line: what was found. */
+    detail: z.string(),
+    /** Short numbers for the right-hand side, e.g. `4.1 s locate · context 24000`. */
+    metric: z.string().nullable(),
+    /** Copy-pasteable fix when status is warn/fail. */
+    fix: z.string().nullable(),
+    checked_at: Timestamp,
+    duration_ms: z.number().int().nonnegative(),
+  }),
+);
+export type HealthCheck = z.infer<typeof HealthCheck>;
+
+export const HealthSummary = named(
+  'HealthSummary',
+  z.object({
+    /** Worst status over all checks (`unknown` before the first run). */
+    status: HealthStatus,
+    ok: z.number().int().nonnegative(),
+    warn: z.number().int().nonnegative(),
+    fail: z.number().int().nonnegative(),
+    /** Warn and fail rows, for the sidebar footer. */
+    problems: z.array(z.object({ check_id: z.string(), name: z.string(), status: HealthStatus, detail: z.string() })),
+    checked_at: Timestamp.nullable(),
+  }),
+  'Sidebar footer: worst status and the rows that need attention.',
+);
+export type HealthSummary = z.infer<typeof HealthSummary>;
+
+export const HealthReport = named(
+  'HealthReport',
+  z.object({
+    checks: z.array(HealthCheck),
+    summary: HealthSummary,
+    /** Automatic re-run interval. */
+    interval_ms: z.number().int().positive(),
+    /** A run is in progress right now. */
+    running: z.boolean(),
+  }),
+);
+export type HealthReport = z.infer<typeof HealthReport>;
+
+// ------------------------------------------------------------------ usage caps
+
+export const UsageCapName = named(
+  'UsageCapName',
+  z.enum([
+    'run_max_agent_hours',
+    'run_max_claude_pct',
+    'run_max_vision_calls',
+    'day_max_agent_hours',
+    'day_max_claude_pct',
+    'day_max_vision_calls',
+    'pause_fleet_seven_day_pct',
+    'no_new_job_five_hour_pct',
+  ]),
+);
+
+/** One cap that was reached, with what control did about it. */
+export const UsageCapTrip = named(
+  'UsageCapTrip',
+  z.object({
+    id: z.string().min(1),
+    cap: UsageCapName,
+    scope: z.enum(['run', 'day', 'account']),
+    run_id: id('run').nullable(),
+    value: z.number(),
+    limit: z.number(),
+    /** stop_run: that run's queued jobs are cancelled and running jobs finish their step. pause_fleet: no new jobs and running jobs finish their step and stop. no_new_jobs: queued jobs wait. */
+    action: z.enum(['stop_run', 'pause_fleet', 'no_new_jobs']),
+    reason: z.string(),
+    at: Timestamp,
+    /** When the cap stopped applying (new day, window reset, cap raised). null while active. */
+    cleared_at: Timestamp.nullable(),
+  }),
+);
+export type UsageCapTrip = z.infer<typeof UsageCapTrip>;
+
+const CapUsage = z.object({
+  agent_hours: z.number().nonnegative(),
+  vision_calls: z.number().int().nonnegative(),
+  /** Points of the account's 7-day percent consumed, from limit samples (null without samples). */
+  claude_pct: z.number().nonnegative().nullable(),
+});
+
+export const UsageCapState = named(
+  'UsageCapState',
+  z.object({
+    /** ok: jobs flow. no_new_jobs: queued jobs wait. paused: no new jobs, running jobs were told to stop. */
+    state: z.enum(['ok', 'no_new_jobs', 'paused']),
+    active: z.array(UsageCapTrip),
+    day: CapUsage.extend({ start: Timestamp }),
+    account: z.object({
+      five_hour_pct: z.number().nullable(),
+      seven_day_pct: z.number().nullable(),
+      sampled_at: Timestamp.nullable(),
+    }),
+    runs: z.array(CapUsage.extend({ run_id: id('run') })),
+    evaluated_at: Timestamp,
+  }),
+);
+export type UsageCapState = z.infer<typeof UsageCapState>;
