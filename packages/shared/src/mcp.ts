@@ -3,8 +3,9 @@
 // output contains an ImageRef, Sha256 or blob field.
 import { z } from 'zod';
 import { id, named, Timestamp } from './common.js';
-import { FindingStatus, Severity } from './model/findings.js';
+import { ActVerification, FindingStatus, Severity } from './model/findings.js';
 import { ScreenDescription, ScreenKind } from './model/map.js';
+import { ArrivalChecklist, ShortlistTarget } from './model/steering.js';
 
 /** Where the agent is, as the brain sees it: "you're on Tasks › List (known, visited 14×)". */
 export const Location = named(
@@ -42,6 +43,13 @@ const ScreenSummary = z.object({
   claimed_by_other: z.boolean(),
 });
 
+/** Where memory suggests going next (spec §21.2). */
+const ShortlistView = z.object({
+  targets: z.array(ShortlistTarget),
+  brake: z.object({ area: z.string(), share: z.number() }).nullable(),
+  free_exploration: z.object({ offered: z.boolean(), reason: z.string() }),
+});
+
 /** Tool definitions. `input` is a z.object so its `.shape` can be passed to the MCP SDK's registerTool. */
 export const MCP_TOOLS = {
   look: {
@@ -52,7 +60,7 @@ export const MCP_TOOLS = {
   },
   act: {
     description:
-      'Do one action or a short multi-step goal on screen like a user would ("click Settings", "type hello into the search box and press Enter"). Include exact text to type. Use {{cred:name}} for credentials. Returns the outcome and the resulting screen.',
+      'Do ONE interaction plus its immediate follow-up, like a user would ("click Settings", "type hello into the search box and press Enter"). Never chain goals ("open X, then edit Y"): such instructions are rejected; send them as separate act() calls. Include exact text to type. Use {{cred:name}} for credentials. Rover checks whether the action had an effect; "act_failed" means the action did not land, which is not an app bug by itself.',
     input: z.object({
       instruction: z.string().min(1).describe('What to do, in plain language. Include exact text to type.'),
     }),
@@ -65,6 +73,14 @@ export const MCP_TOOLS = {
       /** Screens passed through inside a multi-step act (identified from Midscene's plan screenshots). */
       passed_through: z.array(Location),
       screen: BrainScreenView,
+      /** Act-outcome check (spec §22). Null when the act was rejected before running. */
+      verification: ActVerification.nullable().optional(),
+      /** Set when the instruction was rejected (e.g. several goals in one act); nothing was done. */
+      rejected: z.string().nullable().optional(),
+      /** Arrival checklist (spec §21.6), set when the act arrived on a screen not worked on yet in this session. */
+      checklist: ArrivalChecklist.nullable().optional(),
+      /** Shortlist pushed by the agent when the brain hasn't picked a target for a while or the screen is done. */
+      shortlist: ShortlistView.nullable().optional(),
     }),
   },
   scroll: {
@@ -106,6 +122,50 @@ export const MCP_TOOLS = {
     description: 'Find known screens by name or description, e.g. "task edit dialog". Returns the closest matches.',
     input: z.object({ query: z.string().min(1), limit: z.number().int().min(1).max(10).default(5) }),
     output: z.object({ matches: z.array(ScreenSummary.extend({ score: z.number() })) }),
+  },
+  shortlist: {
+    description:
+      'Where to explore next: ~5 scored targets (screen + element or region) from memory, each with a one-line reason. Pick one with pick_target(), or override with your own target and reason.',
+    input: z.object({}),
+    output: ShortlistView,
+  },
+  pick_target: {
+    description:
+      'Commit to a target: a shortlist target_id with a short why, or an override (your own target and reason), or free exploration. Rover claims it, routes there and returns the arrival checklist.',
+    input: z.object({
+      target_id: z.string().optional(),
+      override: z
+        .object({
+          screen_id: id('screen').optional(),
+          element: z.string().optional().describe('Visible label of the element you want to try.'),
+          description: z.string().min(1),
+        })
+        .optional(),
+      free: z.boolean().optional().describe('Explore freely for a while instead of a target.'),
+      why: z.string().min(1).describe('One short sentence: why this target.'),
+    }),
+    output: z.object({
+      kind: z.enum(['shortlist', 'random', 'override', 'free']),
+      granted: z.boolean(),
+      held_by_other: z.boolean(),
+      /** Target element to try first, if any. */
+      element: z.string().nullable(),
+      route: z
+        .object({
+          outcome: z.enum(['arrived', 'failed', 'no_path', 'already_there']),
+          steps_total: z.number().int().nonnegative(),
+          failed_at_step: z.number().int().nonnegative().nullable(),
+        })
+        .nullable(),
+      screen: BrainScreenView,
+      checklist: ArrivalChecklist,
+    }),
+  },
+  checklist: {
+    description:
+      'The arrival checklist for the current screen: untried elements, untried input classes (empty/long/special/invalid), Escape/Back and double-click. The screen is done when it is empty.',
+    input: z.object({}),
+    output: ArrivalChecklist,
   },
   report_suspect: {
     description:
