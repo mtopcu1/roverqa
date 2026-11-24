@@ -330,6 +330,22 @@ describe('shortlist flow (spec §21.2)', () => {
     expect((await host.call('act', { instruction: 'press Escape' })).shortlist).toBeFalsy();
   });
 
+  it('records implicit picks when the brain acts on a shown shortlist without pick_target()', async () => {
+    const calls: unknown[] = [];
+    const { host } = make(SCREENS.list, [], rpcs(calls));
+    await host.call('look', {});
+    await host.call('shortlist', {});
+    await host.call('act', { instruction: 'click the Invite button' });
+    expect(calls[0]).toMatchObject({ target_id: 't1', override: null, why: '(implicit, from the act) click the Invite button' });
+    // Answered once: the next act records nothing.
+    await host.call('act', { instruction: 'press Escape' });
+    expect(calls.filter((c) => (c as { why?: string }).why)).toHaveLength(1);
+    // A new shortlist ignored by the brain is an override with the act as the reason.
+    await host.call('shortlist', {});
+    await host.call('act', { instruction: 'click the Archive button' });
+    expect(calls.at(-1)).toMatchObject({ target_id: null, override: { description: 'click the Archive button' } });
+  });
+
   it('override with own target and reason is passed through', async () => {
     const calls: unknown[] = [];
     const { host } = make(SCREENS.list, [], rpcs(calls));

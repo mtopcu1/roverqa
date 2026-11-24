@@ -164,6 +164,8 @@ export class SessionHost {
   /** Screens the brain already got an arrival checklist for in this session. */
   private readonly arrivals = new Set<string>();
   private actsSincePick = 0;
+  /** A shortlist the brain was shown (asked for or pushed) and hasn't answered with pick_target() yet. */
+  private unansweredShortlist: ShortlistTarget[] | null = null;
 
   constructor(
     readonly ctx: SessionContext,
@@ -643,6 +645,7 @@ export class SessionHost {
       const g = checkSingleGoal(instruction);
       if (!g.ok) return this.rejectAct(g.hint!);
     }
+    if (tool === 'act' && this.unansweredShortlist) await this.implicitPick(instruction);
     const expect = run.expect !== undefined ? run.expect : this.nextExpect;
     this.nextExpect = null;
     const prevObs = this.lastObs;
@@ -828,6 +831,40 @@ export class SessionHost {
       rejected: null,
       checklist,
       shortlist,
+    };
+  }
+
+  /**
+   * The brain acted after seeing a shortlist without calling pick_target(): record its choice anyway, so steering
+   * can compare shortlist picks with overrides (spec §21.2). An act naming a target's element, screen or area counts
+   * as that shortlist pick; anything else is an override with the instruction as its reason.
+   */
+  private async implicitPick(instruction: string): Promise<void> {
+    const targets = this.unansweredShortlist!;
+    this.unansweredShortlist = null;
+    const text = instruction.toLowerCase();
+    const has = (v: string | null | undefined) => !!v && v.length > 1 && text.includes(v.toLowerCase());
+    const hit =
+      targets.find((t) => has(t.element?.label)) ??
+      targets.find((t) => t.screen_id !== this.currentScreenId() && (has(t.area) || has(t.screen_name.split(' › ')[0])));
+    const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
+    const pick = await this.steering
+      .pick({
+        job_id: this.ctx.jobId,
+        shortlist_id: this.shortlistState?.id ?? null,
+        target_id: hit?.target_id ?? null,
+        override: hit ? null : { screen_id: this.currentScreenId(), element_label: null, description: instruction.slice(0, 300) },
+        free: false,
+        why,
+      })
+      .catch(() => null);
+    this.actsSincePick = 0;
+    this.picked = {
+      targetId: hit?.target_id ?? null,
+      screenId: hit?.screen_id ?? this.currentScreenId(),
+      element: hit?.element?.label ?? null,
+      claimId: pick?.claim_id ?? null,
+      stepsSinceRenew: 0,
     };
   }
 
@@ -1030,6 +1067,7 @@ export class SessionHost {
       };
     }
     this.shortlistState = { id: r.shortlist_id, targets: r.targets };
+    this.unansweredShortlist = r.targets.length ? r.targets : null;
     return { targets: r.targets, brake: r.brake, free_exploration: r.free_exploration };
   }
 
@@ -1058,6 +1096,7 @@ export class SessionHost {
     const screenId = target?.screen_id ?? a.override?.screen_id ?? null;
     const element = target?.element?.label ?? a.override?.element ?? null;
     this.actsSincePick = 0;
+    this.unansweredShortlist = null;
     this.picked = { targetId: target?.target_id ?? null, screenId, element, claimId: pick?.claim_id ?? null, stepsSinceRenew: 0 };
 
     let route: McpToolOutput<'pick_target'>['route'] = null;
