@@ -179,6 +179,14 @@ describe('continuation loop (fake claude binary)', () => {
     expect(r).toMatchObject({ endReason: 'idle', parts: 3, lastText: 'I am done exploring.' });
   });
 
+  it('keeps the error of turns that end in an error result (no tool calls, no usage)', async () => {
+    const { runner } = setup([{ resultError: 'API Error: 429 rate limited' }, { resultError: 'API Error: 429 rate limited' }], {
+      maxIdle: 2,
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'idle', toolCalls: 0, error: 'API Error: 429 rate limited' });
+  });
+
   it('hands over at the context cutoff', async () => {
     const { runner } = setup([{ tools: [{ name: 'look' }], context: 180_000 }], { cutoff: 170_000 });
     const r = await runner.run();
