@@ -48,7 +48,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -431,7 +432,14 @@
   "result": {
    "status": "ok",
    "summary": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 10906,
@@ -620,7 +628,14 @@
   "result": {
    "status": "ok",
    "summary": "open Projects: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6213,
@@ -809,7 +824,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6198,
@@ -1155,7 +1177,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first result: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11167,
@@ -1344,7 +1373,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5977,
@@ -1533,7 +1569,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5742,
@@ -1722,7 +1765,14 @@
   "result": {
    "status": "ok",
    "summary": "click Tasks in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5604,
@@ -1911,7 +1961,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5873,
@@ -2100,7 +2157,14 @@
   "result": {
    "status": "ok",
    "summary": "click Tasks in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6037,
@@ -2385,7 +2449,14 @@
   "result": {
    "status": "ok",
    "summary": "filter the task list by label \"urgent\": done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8250,
@@ -2574,7 +2645,14 @@
   "result": {
    "status": "ok",
    "summary": "click Clear filters: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5636,
@@ -2859,7 +2937,14 @@
   "result": {
    "status": "ok",
    "summary": "filter the task list by label \"urgent\": done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8356,
@@ -3048,7 +3133,14 @@
   "result": {
    "status": "ok",
    "summary": "click Clear filters: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6088,
@@ -3237,7 +3329,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5975,
@@ -3523,7 +3622,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"Write release notes\" into Title and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8523,
@@ -3712,7 +3818,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5808,
@@ -3901,7 +4014,14 @@
   "result": {
    "status": "ok",
    "summary": "open Members: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6114,
@@ -4090,7 +4210,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6318,
@@ -4279,7 +4406,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6019,
@@ -4468,7 +4602,14 @@
   "result": {
    "status": "ok",
    "summary": "click Save with an empty title: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6012,
@@ -4851,7 +4992,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 10945,
@@ -5040,7 +5188,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5893,
@@ -5422,7 +5577,14 @@
   "result": {
    "status": "ok",
    "summary": "filter the task list by label \"urgent\": done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11141,
@@ -5708,7 +5870,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8248,
@@ -5767,7 +5936,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -5826,7 +5996,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -6112,7 +6283,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8283,
@@ -6301,7 +6479,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6022,
@@ -6490,7 +6675,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6068,
@@ -6549,7 +6741,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -6738,7 +6931,14 @@
   "result": {
    "status": "ok",
    "summary": "open Settings: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6195,
@@ -6927,7 +7127,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5762,
@@ -7176,7 +7383,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"report\" into the search box and press Enter: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8510,
@@ -7462,7 +7676,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8734,
@@ -7748,7 +7969,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"Write release notes\" into Title and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8321,
@@ -7937,7 +8165,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5818,
@@ -8126,7 +8361,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6060,
@@ -8210,7 +8452,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -8399,7 +8642,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5773,
@@ -8588,7 +8838,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6168,
@@ -8970,7 +9227,14 @@
   "result": {
    "status": "ok",
    "summary": "click Clear filters: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 10924,
@@ -9159,7 +9423,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first task in the list: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6361,
@@ -9348,7 +9619,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6140,
@@ -9537,7 +9815,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5890,
@@ -9726,7 +10011,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5767,
@@ -9785,7 +10077,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -9974,7 +10267,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5939,
@@ -10163,7 +10463,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6198,
@@ -10449,7 +10756,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"Write release notes\" into Title and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8238,
@@ -10734,7 +11048,14 @@
   "result": {
    "status": "ok",
    "summary": "filter the task list by label \"urgent\": done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8424,
@@ -10923,7 +11244,14 @@
   "result": {
    "status": "ok",
    "summary": "click Clear filters: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5688,
@@ -11007,7 +11335,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -11066,7 +11395,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -11255,7 +11585,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6256,
@@ -11444,7 +11781,14 @@
   "result": {
    "status": "ok",
    "summary": "open Settings: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6017,
@@ -11633,7 +11977,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6182,
@@ -11822,7 +12173,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6321,
@@ -12011,7 +12369,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5927,
@@ -12200,7 +12565,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5924,
@@ -12389,7 +12761,14 @@
   "result": {
    "status": "ok",
    "summary": "open Settings: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5656,
@@ -12448,7 +12827,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -12637,7 +13017,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5824,
@@ -12826,7 +13213,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5831,
@@ -13015,7 +13409,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5940,
@@ -13204,7 +13605,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6076,
@@ -13490,7 +13898,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8734,
@@ -13679,7 +14094,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5775,
@@ -13868,7 +14290,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6248,
@@ -14057,7 +14486,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6352,
@@ -14246,7 +14682,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6022,
@@ -14435,7 +14878,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Labels tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5954,
@@ -14624,7 +15074,14 @@
   "result": {
    "status": "ok",
    "summary": "click the Profile tab: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5693,
@@ -14813,7 +15270,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6209,
@@ -15062,7 +15526,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"report\" into the search box and press Enter: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8545,
@@ -15251,7 +15722,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first result: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6075,
@@ -15310,7 +15788,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -15693,7 +16172,14 @@
   "result": {
    "status": "ok",
    "summary": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 10875,
@@ -15882,7 +16368,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5986,
@@ -16071,7 +16564,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6251,
@@ -16357,7 +16857,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8605,
@@ -16546,7 +17053,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete to confirm: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6246,
@@ -16735,7 +17249,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6244,
@@ -17021,7 +17542,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8511,
@@ -17210,7 +17738,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6098,
@@ -17496,7 +18031,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"Write release notes\" into Title and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8612,
@@ -17781,7 +18323,14 @@
   "result": {
    "status": "ok",
    "summary": "filter the task list by label \"urgent\": done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8782,
@@ -17970,7 +18519,14 @@
   "result": {
    "status": "ok",
    "summary": "click Clear filters: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6278,
@@ -18159,7 +18715,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first task in the list: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6097,
@@ -18348,7 +18911,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5669,
@@ -18537,7 +19107,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete to confirm: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5857,
@@ -18596,7 +19173,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -18785,7 +19363,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first task in the list: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5579,
@@ -18974,7 +19559,14 @@
   "result": {
    "status": "ok",
    "summary": "click Edit: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5963,
@@ -19260,7 +19852,14 @@
   "result": {
    "status": "ok",
    "summary": "change the title to \"Write release notes v2\" and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8785,
@@ -19643,7 +20242,14 @@
   "result": {
    "status": "ok",
    "summary": "change the title to \"Write release notes v2\" and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11131,
@@ -19832,7 +20438,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6113,
@@ -20021,7 +20634,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5700,
@@ -20404,7 +21024,14 @@
   "result": {
    "status": "ok",
    "summary": "change the title to \"Write release notes v2\" and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11294,
@@ -20593,7 +21220,14 @@
   "result": {
    "status": "ok",
    "summary": "click Edit: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5907,
@@ -20879,7 +21513,14 @@
   "result": {
    "status": "ok",
    "summary": "change the title to \"Write release notes v2\" and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8419,
@@ -21068,7 +21709,14 @@
   "result": {
    "status": "ok",
    "summary": "click Delete: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5948,
@@ -21257,7 +21905,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5630,
@@ -21543,7 +22198,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8817,
@@ -21602,7 +22264,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -21791,7 +22454,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6060,
@@ -22077,7 +22747,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"Write release notes\" into Title and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8462,
@@ -22459,7 +23136,14 @@
   "result": {
    "status": "ok",
    "summary": "click Clear filters: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 10713,
@@ -22648,7 +23332,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5782,
@@ -22934,7 +23625,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"Write release notes\" into Title and click Save: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8572,
@@ -22993,7 +23691,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -23376,7 +24075,14 @@
   "result": {
    "status": "ok",
    "summary": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11289,
@@ -23565,7 +24271,14 @@
   "result": {
    "status": "ok",
    "summary": "click New task: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6244,
@@ -23754,7 +24467,14 @@
   "result": {
    "status": "ok",
    "summary": "click Save with an empty title: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6217,
@@ -23813,7 +24533,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -24196,7 +24917,14 @@
   "result": {
    "status": "ok",
    "summary": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 10851,
@@ -24385,7 +25113,14 @@
   "result": {
    "status": "ok",
    "summary": "click Tasks in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5724,
@@ -24670,7 +25405,14 @@
   "result": {
    "status": "ok",
    "summary": "filter the task list by label \"urgent\": done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8432,
@@ -24729,7 +25471,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -25112,7 +25855,14 @@
   "result": {
    "status": "ok",
    "summary": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11128,
@@ -25398,7 +26148,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8613,
@@ -25587,7 +26344,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5908,
@@ -25776,7 +26540,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6178,
@@ -25965,7 +26736,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5614,
@@ -26154,7 +26932,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5834,
@@ -26343,7 +27128,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5840,
@@ -26532,7 +27324,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5980,
@@ -26591,7 +27390,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -26780,7 +27580,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6248,
@@ -26969,7 +27776,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5856,
@@ -27158,7 +27972,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5669,
@@ -27347,7 +28168,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5839,
@@ -27536,7 +28364,14 @@
   "result": {
    "status": "ok",
    "summary": "click Back: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5657,
@@ -27725,7 +28560,14 @@
   "result": {
    "status": "ok",
    "summary": "open the first project: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5786,
@@ -28011,7 +28853,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8425,
@@ -28200,7 +29049,14 @@
   "result": {
    "status": "ok",
    "summary": "open Projects: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5769,
@@ -28284,7 +29140,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -28473,7 +29330,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6096,
@@ -28532,7 +29396,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -28591,7 +29456,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -28650,7 +29516,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 1050,
@@ -29033,7 +29900,14 @@
   "result": {
    "status": "ok",
    "summary": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 11140,
@@ -29222,7 +30096,14 @@
   "result": {
    "status": "ok",
    "summary": "click Tasks in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5733,
@@ -29411,7 +30292,14 @@
   "result": {
    "status": "ok",
    "summary": "click Board in the sidebar: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6096,
@@ -29600,7 +30488,14 @@
   "result": {
    "status": "ok",
    "summary": "open Members: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5619,
@@ -29789,7 +30684,14 @@
   "result": {
    "status": "ok",
    "summary": "click Invite: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6100,
@@ -29978,7 +30880,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5808,
@@ -30167,7 +31076,14 @@
   "result": {
    "status": "ok",
    "summary": "click Invite: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5803,
@@ -30356,7 +31272,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5784,
@@ -30545,7 +31468,14 @@
   "result": {
    "status": "ok",
    "summary": "click Invite: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5827,
@@ -30734,7 +31664,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5895,
@@ -30923,7 +31860,14 @@
   "result": {
    "status": "ok",
    "summary": "click Invite: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6316,
@@ -31209,7 +32153,14 @@
   "result": {
    "status": "ok",
    "summary": "type \"not-an-email\" into Email and click Send: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8313,
@@ -31398,7 +32349,14 @@
   "result": {
    "status": "ok",
    "summary": "click Invite: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6026,
@@ -31587,7 +32545,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 6010,
@@ -31646,7 +32611,8 @@
   "result": {
    "status": "ok",
    "summary": null,
-   "error": null
+   "error": null,
+   "verification": null
   },
   "vision_tokens": {
    "input": 0,
@@ -31932,7 +32898,14 @@
   "result": {
    "status": "ok",
    "summary": "click Cancel: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 8395,
@@ -32121,7 +33094,14 @@
   "result": {
    "status": "ok",
    "summary": "click Invite: done",
-   "error": null
+   "error": null,
+   "verification": {
+    "outcome": "exit",
+    "verified": true,
+    "method": "pixel",
+    "retried": false,
+    "note": null
+   }
   },
   "vision_tokens": {
    "input": 5805,
