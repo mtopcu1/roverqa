@@ -13,7 +13,7 @@
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 
 /** Bump when the rules below change; observations with an older version are re-derived on start. */
-export const IDENTITY_VERSION = 2;
+export const IDENTITY_VERSION = 3;
 
 const THEME_WORDS = /\b(dark|light|night|day|high[- ]contrast|dimmed|theme[ds]?|mode|appearance variant)\b/g;
 const GENERIC_AREAS = new Set(['', 'app', 'application', 'main', 'page', 'screen', 'unknown', 'none', 'web app', 'website']);
