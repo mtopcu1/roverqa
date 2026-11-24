@@ -126,7 +126,7 @@ export function issueLabels(base: readonly string[], f: Pick<Finding, 'severity'
   return [...new Set([...base, f.severity])];
 }
 
-export const SEVERITY_COLORS: Record<string, string> = { P0: 'b60205', P1: 'd93f0b', P2: 'fbca04', P3: 'c5def5' };
+export const SEVERITY_COLORS: Record<string, string> = { S1: 'b60205', S2: 'd93f0b', S3: 'fbca04', S4: 'c5def5' };
 
 export function seenAgainComment(dup: Finding, count: number): string {
   return `Seen again by Rover QA (finding \`${dup.id}\`, ${count} occurrences so far): ${dup.title}`;
