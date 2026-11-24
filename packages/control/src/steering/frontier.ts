@@ -27,6 +27,32 @@ export interface FrontierElement {
   status: ElementStatus;
   /** Hover pre-check result (spec §21.4); null = not hovered. */
   hover: 'feedback' | 'none' | null;
+  /**
+   * What the same control (same key) did on other screens: nav bars repeat, and so do filters and row links.
+   * `to` names the screen an exit led to.
+   */
+  elsewhere?: { outcome: 'exit' | 'local' | 'inert'; to: string | null } | null;
+}
+
+/** Control types that navigate the same way wherever they appear (nav bars, tabs, menus). */
+const NAV_TYPES = new Set(['link', 'tab', 'menu_item', 'icon']);
+
+/** Aggregate what each control key did on any screen (first exit wins over local/inert). */
+export function elsewhereOutcomes(elements: FrontierElement[], screenName: (id: string) => string | null = () => null) {
+  const byKey = new Map<string, { screen_id: string; outcome: 'exit' | 'local' | 'inert'; to: string | null }[]>();
+  for (const e of elements) {
+    if (e.status !== 'exit' && e.status !== 'local' && e.status !== 'inert') continue;
+    byKey.set(e.key, [
+      ...(byKey.get(e.key) ?? []),
+      { screen_id: e.screen_id, outcome: e.status, to: e.status === 'exit' ? screenName(e.screen_id) : null },
+    ]);
+  }
+  return (e: FrontierElement): FrontierElement['elsewhere'] => {
+    const others = (byKey.get(e.key) ?? []).filter((o) => o.screen_id !== e.screen_id);
+    if (others.length === 0) return null;
+    const exit = others.find((o) => o.outcome === 'exit');
+    return exit ? { outcome: 'exit', to: exit.to } : { outcome: others[0]!.outcome, to: null };
+  };
 }
 
 export interface FrontierConfig {
@@ -41,7 +67,7 @@ export interface FrontierConfig {
   per_screen: number;
 }
 
-export const DEFAULT_FRONTIER: FrontierConfig = { limit: 5, brake_share: 0.25, brake_min_steps: 8, random_share: 0.2, per_screen: 2 };
+export const DEFAULT_FRONTIER: FrontierConfig = { limit: 5, brake_share: 0.25, brake_min_steps: 20, random_share: 0.2, per_screen: 2 };
 
 export interface FrontierInput {
   screens: FrontierScreen[];
@@ -91,7 +117,27 @@ export function elementKey(e: { label: string; type: string; region: string | nu
   return `${e.type}|${stripContent(e.label) || e.label.trim().toLowerCase()}`;
 }
 
-const CONF_BONUS: Record<Confidence, number> = { high: 0.5, medium: 0.25, low: 0 };
+const CONF_BONUS: Record<Confidence, number> = { high: 0.3, medium: 0.15, low: 0 };
+
+/**
+ * How likely a control type leads somewhere (an exit) rather than changing the screen in place. Inputs, toggles and
+ * selects are worked through by the arrival checklist on the screen; as frontier targets they rank last.
+ */
+const TYPE_PRIOR: Record<string, number> = {
+  link: 0.5,
+  tab: 0.45,
+  row: 0.45,
+  card: 0.45,
+  menu_item: 0.4,
+  button: 0.1,
+  icon: 0.1,
+  other: 0,
+  text: -0.3,
+  select: -0.4,
+  checkbox: -0.5,
+  toggle: -0.5,
+  input: -0.5,
+};
 
 function tokens(s: string): Set<string> {
   return new Set(
@@ -109,7 +155,7 @@ export function scoreOpenExits(input: FrontierInput): FrontierTarget[] {
   const out: FrontierTarget[] = [];
   const common = (s: FrontierScreen, reasons: string[]): number => {
     let score = 0;
-    const fewVisits = 0.8 / (1 + s.visits);
+    const fewVisits = 0.6 / (1 + s.visits);
     score += fewVisits;
     if (s.visits <= 1) reasons.push(s.visits === 0 ? 'screen never visited' : 'screen visited once');
     if (input.build_id && s.changed_in_build === input.build_id) {
@@ -117,11 +163,12 @@ export function scoreOpenExits(input: FrontierInput): FrontierTarget[] {
       reasons.push('changed in this build');
     }
     const d = s.id === input.current_screen_id ? 0 : input.distance.get(s.id);
+    // Getting there costs a step per hop (route_to), so nearby open exits win over equal ones far away.
     if (d === 0) {
-      score += 0.2;
+      score += 0.3;
       reasons.push('on this screen');
-    } else if (d === undefined) score -= 0.4;
-    else score -= Math.min(0.5, 0.1 * d);
+    } else if (d === undefined) score -= 1;
+    else score -= Math.min(1, 0.2 * d);
     if (input.claimed_areas.has(s.area)) {
       score -= 0.8;
       reasons.push('area claimed by another agent');
@@ -142,9 +189,21 @@ export function scoreOpenExits(input: FrontierInput): FrontierTarget[] {
     const hover = e.confidence !== 'high' && e.hover === null;
     const kind: FrontierTarget['kind'] = hover ? 'hover' : 'element';
     const reasons = [hover ? `untried ${e.type} "${e.label}" (check hover first)` : `untried ${e.type} "${e.label}"`];
-    let score = hover ? 0.8 : 1;
+    let score = hover ? 0.9 : 1;
     score += CONF_BONUS[e.confidence];
     if (e.confidence === 'high') reasons.push('looks clickable');
+    score += TYPE_PRIOR[e.type] ?? 0;
+
+    if (e.elsewhere?.outcome === 'exit' && NAV_TYPES.has(e.type)) {
+      score -= 1;
+      reasons.push(e.elsewhere.to ? `same control leads to ${e.elsewhere.to} elsewhere` : 'same control is a known exit elsewhere');
+    } else if (e.elsewhere?.outcome === 'exit') {
+      score += 0.3;
+      reasons.push('same control opened a screen elsewhere');
+    } else if (e.elsewhere) {
+      score -= 0.6;
+      reasons.push('same control changed nothing new elsewhere');
+    }
     if (e.hover === 'feedback') {
       score += 0.3;
       reasons.push('reacts to hover');

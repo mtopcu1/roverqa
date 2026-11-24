@@ -17,11 +17,11 @@ import type {
 import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
+import { deriveCanonicalText, deriveIdentityKey, IDENTITY_VERSION } from '../memory/identity.js';
 import { all, derivationFromRow, json, observationFromRow, observationToRow, one, type Row, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
-import { deriveCanonicalText, deriveIdentityKey, IDENTITY_VERSION } from '../memory/identity.js';
 import { type Decision, type Hint, MATCHER_VERSION, MatchState, type ScreenState, sameKey } from './state.js';
 
 export interface MapEngineDeps {

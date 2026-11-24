@@ -30,6 +30,7 @@ import {
   DEFAULT_FRONTIER,
   type ElementStatus,
   elementKey,
+  elsewhereOutcomes,
   type FrontierConfig,
   type FrontierElement,
   type FrontierInput,
@@ -159,10 +160,10 @@ export class Steering {
   elements(projectId: string): Map<string, FrontierElement[]> {
     const byScreen = new Map<string, Map<string, FrontierElement>>();
     const slot = (screenId: string, key: string, init: () => FrontierElement): FrontierElement => {
-      let m = byScreen.get(screenId);
-      if (!m) byScreen.set(screenId, (m = new Map()));
-      let e = m.get(key);
-      if (!e) m.set(key, (e = init()));
+      const m = byScreen.get(screenId) ?? new Map<string, FrontierElement>();
+      byScreen.set(screenId, m);
+      const e = m.get(key) ?? init();
+      m.set(key, e);
       return e;
     };
     const rows = all<{ screen_id: string; description_json: string }>(
@@ -172,7 +173,9 @@ export class Steering {
       projectId,
     );
     for (const r of rows) {
-      const d = JSON.parse(r.description_json) as { elements?: { label: string; type: string; region: string | null; confidence: Confidence }[] };
+      const d = JSON.parse(r.description_json) as {
+        elements?: { label: string; type: string; region: string | null; confidence: Confidence }[];
+      };
       for (const el of d.elements ?? []) {
         if (!el.label?.trim()) continue;
         const e = slot(r.screen_id, elementKey(el), () => ({
@@ -212,8 +215,32 @@ export class Steering {
         e.status = (o.outcome === 'dead_control_candidate' ? 'dead_candidate' : o.outcome) as ElementStatus;
       }
     }
+    // Where each exit led (by screen name), for "same control leads to X elsewhere".
+    const exitTo = new Map<string, string>();
+    for (const o of outcomes) {
+      if (o.probe !== 'act' || o.outcome !== 'exit' || !o.to_observation_id) continue;
+      const to = one<{ name: string }>(
+        this.db,
+        'SELECT s.name FROM screen_members m JOIN screens s ON s.id = m.screen_id WHERE m.observation_id = ?',
+        o.to_observation_id,
+      );
+      if (to) exitTo.set(`${o.screen_id}#${o.element_key}`, to.name);
+    }
+    const flat = [...byScreen.values()].flatMap((m) => [...m.values()]);
+    const elsewhere = elsewhereOutcomes(flat);
     const out = new Map<string, FrontierElement[]>();
-    for (const [sid, m] of byScreen) out.set(sid, [...m.values()].sort((a, b) => (a.key < b.key ? -1 : 1)));
+    for (const [sid, m] of byScreen) {
+      const list = [...m.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
+      for (const e of list) {
+        const x = elsewhere(e);
+        if (x?.outcome === 'exit') {
+          const src = flat.find((f) => f.key === e.key && f.screen_id !== e.screen_id && f.status === 'exit');
+          x.to = src ? (exitTo.get(`${src.screen_id}#${src.key}`) ?? null) : null;
+        }
+        e.elsewhere = x;
+      }
+      out.set(sid, list);
+    }
     return out;
   }
 
@@ -286,7 +313,9 @@ export class Steering {
   private frontierInput(job: Job, currentScreenId: string | null, rng: () => number, limit: number): FrontierInput {
     const projectId = job.project_id;
     const project = one<{ config_json: string }>(this.db, 'SELECT config_json FROM projects WHERE id = ?', projectId);
-    const personas = project ? ((JSON.parse(project.config_json).personas ?? []) as { id: string; system_prompt: string; name: string }[]) : [];
+    const personas = project
+      ? ((JSON.parse(project.config_json).personas ?? []) as { id: string; system_prompt: string; name: string }[])
+      : [];
     const persona = personas.find((p) => p.id === job.persona_id);
     const run = job.run_id ? one<{ build_id: string | null }>(this.db, 'SELECT build_id FROM runs WHERE id = ?', job.run_id) : undefined;
     const claims = this.activeTargetClaims(projectId).filter((c) => c.job_id !== job.id);
@@ -324,7 +353,17 @@ export class Steering {
         `INSERT INTO shortlists (id, project_id, job_id, screen_id, created_at, targets_json, brake_area, brake_share, random_share)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, job.project_id, job.id, p.screen_id, this.now(), json(res.targets), res.brake?.area ?? null, res.brake?.share ?? null, input.cfg.random_share);
+      .run(
+        id,
+        job.project_id,
+        job.id,
+        p.screen_id,
+        this.now(),
+        json(res.targets),
+        res.brake?.area ?? null,
+        res.brake?.share ?? null,
+        input.cfg.random_share,
+      );
     const free =
       res.targets.length === 0
         ? { offered: true, reason: 'No open exits left in memory: explore freely and report what you find.' }
@@ -355,7 +394,9 @@ export class Steering {
   pick(p: PickParams): PickResult {
     const job = this.job(p.job_id);
     if (!job.agent_id) throw new ControlError('conflict', `job ${p.job_id} has no agent`);
-    const list = p.shortlist_id ? one<Row>(this.db, 'SELECT * FROM shortlists WHERE id = ? AND job_id = ?', p.shortlist_id, job.id) : undefined;
+    const list = p.shortlist_id
+      ? one<Row>(this.db, 'SELECT * FROM shortlists WHERE id = ? AND job_id = ?', p.shortlist_id, job.id)
+      : undefined;
     if (p.shortlist_id && !list) throw notFound('shortlist', p.shortlist_id);
     let kind: PickResult['kind'];
     let screenId: string | null = null;
@@ -393,7 +434,9 @@ export class Steering {
     };
     this.db.transaction(() => {
       // One target at a time: picking a new one releases this job's previous target lease.
-      this.db.prepare('UPDATE claims SET released_at = ? WHERE job_id = ? AND screen_id IS NOT NULL AND released_at IS NULL').run(now, job.id);
+      this.db
+        .prepare('UPDATE claims SET released_at = ? WHERE job_id = ? AND screen_id IS NOT NULL AND released_at IS NULL')
+        .run(now, job.id);
       if (screenId && area) {
         const held = this.activeTargetClaims(job.project_id).find(
           (c) => c.job_id !== job.id && c.screen_id === screenId && (key === null || c.element_key === null || c.element_key === key),
@@ -525,7 +568,11 @@ export class Steering {
                JOIN screen_members m ON m.observation_id = o.id WHERE s.job_id IN (${ids.map(() => '?').join(',')})`,
             ...ids,
           )!.n;
-    const known = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0', run.project_id)!.n;
+    const known = one<{ n: number }>(
+      this.db,
+      'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0',
+      run.project_id,
+    )!.n;
     const visited = visitedIn(jobIds);
     const shares = (m: Map<string, number>) => {
       const total = [...m.values()].reduce((a, b) => a + b, 0);

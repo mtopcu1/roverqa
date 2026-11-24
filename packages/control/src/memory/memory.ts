@@ -4,11 +4,11 @@ import type { Db } from '../db/migrate.js';
 import { cosine, type Embedder } from '../embedder/index.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
+import { Steering } from '../steering/steering.js';
 import { all, claimFromRow, json, one, type Row, screenFromRow, transitionFromRow } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
-import { Steering } from '../steering/steering.js';
 
 /** Findings the brain should know about (not closed as false/duplicate/limit). */
 const OPEN_FINDING_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
