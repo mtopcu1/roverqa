@@ -122,7 +122,7 @@ function suspect(steps: Step[], over: Partial<SuspectReport> & { gate?: SuspectR
     step_id: last.id,
     screen_id: last.screen_at_capture.screen_id,
     title: 'Task counter in the footer is off by one',
-    severity: 'P2',
+    severity: 'S3',
     expected: 'The footer shows the number of tasks in the list.',
     actual: 'The footer counter shows one task more than the list contains.',
     reported_steps: 'Opened the board and counted the tasks.',
@@ -222,13 +222,13 @@ describe('findings flow', () => {
     expect(replay.steps).toHaveLength(r.path.length);
     // Issue: steps, expected/actual, raw/<sha>/ image links, labels rover + severity.
     const body = gh.issues[0]!.body;
-    expect(gh.issues[0]!.labels).toEqual(['rover', 'P2']);
+    expect(gh.issues[0]!.labels).toEqual(['rover', 'S3']);
     expect(body).toContain('## Steps to reproduce');
     expect(body).toContain('## Expected');
     expect(body).toContain(s.actual);
     expect(body).toContain(`https://github.com/example-org/taskboard/raw/${issue.evidence_commit_sha}/rover/${s.finding_id}/symptom.png`);
     expect(body).toContain('2/3 attempts');
-    expect([...gh.labels]).toEqual(['rover', 'P2']);
+    expect([...gh.labels]).toEqual(['rover', 'S3']);
 
     // The same bug reported again on the same screen: duplicate of the filed one, seen-again comment, count 2.
     const again = suspect(steps, {
