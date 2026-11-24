@@ -74,6 +74,8 @@ describe('identity keys v2 (spec §22)', () => {
     expect(normaliseArea({ app_area: 'Sample App', nav_selected: 'Board', title: null }, { appNames: ['SampleApp demo'] })).toBe('board');
     expect(normaliseArea({ app_area: 'Auth Screen', nav_selected: null, title: null })).toBe('auth');
     expect(normaliseArea({ app_area: 'Members Section', nav_selected: null, title: null })).toBe('members');
+    expect(normaliseArea({ app_area: 'Tasks List', nav_selected: null, title: null })).toBe('tasks');
+    expect(normaliseArea({ app_area: 'Dashboard', nav_selected: null, title: null })).toBe('dashboard');
   });
 
   it('scroll position is not part of the key', () => {
