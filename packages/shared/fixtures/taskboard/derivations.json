@@ -1,0 +1,13 @@
+[
+ {
+  "id": "drv_taskboard0007",
+  "project_id": "prj_taskboard",
+  "reason": "correction",
+  "matcher_version": "m1-key+e5-canonical",
+  "embedder_model": "Xenova/multilingual-e5-small",
+  "match_threshold": 0.985,
+  "started_at": "2026-11-24T10:20:00.000Z",
+  "finished_at": "2026-11-24T10:20:01.200Z",
+  "map_version": 7
+ }
+]

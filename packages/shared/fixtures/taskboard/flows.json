@@ -1,0 +1,169 @@
+[
+ {
+  "id": "flw_tb0001",
+  "project_id": "prj_taskboard",
+  "intent": "Sign in and reach the board",
+  "intent_embedding": {
+   "table": "vec_flow_intents",
+   "rowid": 1,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "screen_ids": [
+   "scr_signin",
+   "scr_board"
+  ],
+  "action_kinds": [
+   "input",
+   "input",
+   "tap"
+  ],
+  "times_covered": 6,
+  "last_covered_at": "2026-11-24T10:00:16.000Z",
+  "session_ids": [
+   "ses_run1a1",
+   "ses_run2a1",
+   "ses_repro1",
+   "ses_repro2",
+   "ses_run3a1",
+   "ses_run3b1"
+  ],
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "flw_tb0002",
+  "project_id": "prj_taskboard",
+  "intent": "Create a task from the task list",
+  "intent_embedding": {
+   "table": "vec_flow_intents",
+   "rowid": 2,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "screen_ids": [
+   "scr_tasks",
+   "scr_tasknew",
+   "scr_tasks"
+  ],
+  "action_kinds": [
+   "tap",
+   "input",
+   "tap"
+  ],
+  "times_covered": 5,
+  "last_covered_at": "2026-11-21T14:09:59.982Z",
+  "session_ids": [
+   "ses_run1a1",
+   "ses_run2a1"
+  ],
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "flw_tb0003",
+  "project_id": "prj_taskboard",
+  "intent": "Edit an existing task",
+  "intent_embedding": {
+   "table": "vec_flow_intents",
+   "rowid": 3,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "screen_ids": [
+   "scr_taskdetail",
+   "scr_taskedit",
+   "scr_taskdetail"
+  ],
+  "action_kinds": [
+   "tap",
+   "input",
+   "tap"
+  ],
+  "times_covered": 4,
+  "last_covered_at": "2026-11-21T14:09:59.982Z",
+  "session_ids": [
+   "ses_run2a1"
+  ],
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "flw_tb0004",
+  "project_id": "prj_taskboard",
+  "intent": "Filter tasks by label",
+  "intent_embedding": {
+   "table": "vec_flow_intents",
+   "rowid": 4,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "screen_ids": [
+   "scr_tasks",
+   "scr_tasksempty"
+  ],
+  "action_kinds": [
+   "tap",
+   "tap"
+  ],
+  "times_covered": 8,
+  "last_covered_at": "2026-11-21T16:11:10.681Z",
+  "session_ids": [
+   "ses_run1a1",
+   "ses_run1a2",
+   "ses_run2a1",
+   "ses_repro2"
+  ],
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "flw_tb0005",
+  "project_id": "prj_taskboard",
+  "intent": "Invite a team member",
+  "intent_embedding": {
+   "table": "vec_flow_intents",
+   "rowid": 5,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "screen_ids": [
+   "scr_members",
+   "scr_memberinvite",
+   "scr_members"
+  ],
+  "action_kinds": [
+   "tap",
+   "input",
+   "tap"
+  ],
+  "times_covered": 6,
+  "last_covered_at": "2026-11-24T10:00:16.000Z",
+  "session_ids": [
+   "ses_run3b1"
+  ],
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "flw_tb0006",
+  "project_id": "prj_taskboard",
+  "intent": "Browse a project",
+  "intent_embedding": {
+   "table": "vec_flow_intents",
+   "rowid": 6,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "screen_ids": [
+   "scr_projects",
+   "scr_projectdetail",
+   "scr_projects"
+  ],
+  "action_kinds": [
+   "tap",
+   "back"
+  ],
+  "times_covered": 7,
+  "last_covered_at": "2026-11-24T10:00:14.000Z",
+  "session_ids": [
+   "ses_run3a1"
+  ],
+  "derivation_id": "drv_taskboard0007"
+ }
+]

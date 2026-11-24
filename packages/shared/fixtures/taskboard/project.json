@@ -1,0 +1,80 @@
+{
+ "id": "prj_taskboard",
+ "name": "TaskBoard (sample)",
+ "target": {
+  "platform": "web",
+  "start_command": "npm start",
+  "ready": {
+   "kind": "url",
+   "url": "http://localhost:3000/"
+  },
+  "reset_command": null
+ },
+ "pinning": {
+  "frozen_clock": "2026-01-15T09:00:00.000Z",
+  "data_seed": "seed-42",
+  "expected_to_vary": [
+   "relative timestamps in comments"
+  ]
+ },
+ "github": {
+  "repo": "example-org/taskboard",
+  "evidence_branch": "rover-evidence",
+  "labels": [
+   "rover-qa"
+  ],
+  "token_ref": "env:GITHUB_TOKEN"
+ },
+ "known_limits": [
+  "Password reset emails are not sent in demo mode."
+ ],
+ "personas": [
+  {
+   "id": "per_explorer",
+   "name": "Curious first-time user",
+   "system_prompt": "You are a curious first-time user of this app. Explore everything, try the obvious things a new user would try, and report anything that looks broken.",
+   "viewport": {
+    "width": 1280,
+    "height": 720,
+    "device_scale_factor": 1
+   },
+   "act_granularity": "coarse",
+   "locale": "en-US",
+   "timezone": "UTC",
+   "brain_model": null
+  },
+  {
+   "id": "per_breaker",
+   "name": "Adversarial tester",
+   "system_prompt": "You try to break things: empty inputs, very long text, odd characters, double submits, back and forward at bad moments. One action at a time.",
+   "viewport": {
+    "width": 1280,
+    "height": 720,
+    "device_scale_factor": 1
+   },
+   "act_granularity": "fine",
+   "locale": "en-US",
+   "timezone": "UTC",
+   "brain_model": null
+  },
+  {
+   "id": "per_bigscreen",
+   "name": "Large-monitor user",
+   "system_prompt": "You use the app on a large monitor. Explore normally and watch for layout problems at this size.",
+   "viewport": {
+    "width": 1920,
+    "height": 1080,
+    "device_scale_factor": 1
+   },
+   "act_granularity": "coarse",
+   "locale": "en-GB",
+   "timezone": "Europe/London",
+   "brain_model": null
+  }
+ ],
+ "vision_roles": {
+  "insight_endpoint_id": "vep_localgpu",
+  "locate_endpoint_id": null
+ },
+ "created_at": "2026-11-19T08:00:00.000Z"
+}

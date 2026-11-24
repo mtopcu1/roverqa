@@ -1,6 +1,6 @@
 # Rover QA: M1 specification
 
-Status: M1 specification, draft v1 (2026-11-24). Nothing is built yet.
+Status: M1 specification, draft v2 (2026-11-24): includes the results of the first spike (§20). Where §20 conflicts with earlier sections, §20 wins. Contract and scaffold: see [docs/architecture.md](docs/architecture.md) and [docs/decisions.md](docs/decisions.md).
 Licence: Apache-2.0. CLI: `roverqa`.
 
 ## 1. What Rover QA is
@@ -74,7 +74,17 @@ Clicks and screenshots stay local. Only three things leave the machine: Claude's
 - One OpenAI-compatible connector: base URL, key, model name and **model family** (a dropdown; Midscene needs it for coordinate handling). It works with a local server (Ollama, vLLM, LM Studio) or the cloud (Gemini, Qwen, OpenRouter, ...).
 - Midscene roles: **locate** (find the element), **insight** (describe the screen and run the visual check). These can use different models.
 - Suggested local models: UI-TARS 1.5 7B or Qwen-VL 4-8B on a GPU. CPU is too slow.
+- **Context size of the vision server matters.** Ollama defaults to a small context (4k). A screenshot plus prompt plus the model's reasoning overflows it, and the oldest input is cut off silently. Setup and `roverqa doctor` check the server's context length (≥ 24k required, 32k recommended, see §20). Ollama: `OLLAMA_CONTEXT_LENGTH` or the app's slider; the OpenAI-compatible endpoint can't set it per request.
+- **Keep the model warm:** a cold load can take over a minute, so the supervisor keeps it loaded during runs.
+- Use a **non-thinking (instruct) vision model**. Thinking variants generate hidden reasoning on every call and were the main latency cost in the spike.
 - One shared model server per fleet, not one per agent.
+- **Fleet topology:** agents call the vision endpoint **directly** (Midscene runs inside each agent; images never go through control). Control:
+  - hands each job its vision config (URL, model, family), so switching models or servers is one dashboard setting;
+  - **health-checks** each endpoint and pauses the fleet when it's down or busy (e.g. the GPU is used for something else);
+  - enforces a **max concurrent agents per endpoint**, with excess agents waiting in the queue;
+  - collects per-call vision timings and tokens reported by agents, for the dashboard.
+- Later: a list of endpoints with simple per-agent assignment (load balancing). The agent interface is unchanged.
+- **Server recommendation in setup:** Ollama for a single agent and quick starts; **vLLM for fleets** (continuous batching across concurrent agents); llama.cpp server as a middle ground. All expose the same OpenAI-compatible API.
 - If the GPU is busy with something else, agents pause, or fall back to a cloud endpoint if one is configured.
 
 ## 6. Agent loop and tools
@@ -265,9 +275,14 @@ Control and dashboard ship as one container. Code and docs must be readable by p
 4. Findings flow, credentials, usage caps.
 5. Native Windows install.
 6. Docs, samples, README (ToS note, test-credentials warning), GHCR images, first public release.
+   - The setup docs show two worked examples (draft: `docs/vision-model-setup.md`):
+     - **A)** the maintainers' self-hosted reference: RTX 5080, Qwen3-VL-8B-Instruct on vLLM (Ollama alternative), with config, hardware and measured numbers;
+     - **B)** a hosted provider (OpenRouter) with config and cost per agent-hour.
 
 ## 17. Left to the builder
 Issue layout, labels, severity, dedupe and match thresholds, throttling, retry/drop policy, endpoint names and payloads, WebSocket vs long-poll, exact table schema, claim semantics, the randomness share in discovery, persona defaults, and the default mission timeout.
+
+The choices made so far are recorded in [docs/decisions.md](docs/decisions.md), one line each with the reason.
 
 ## 18. Deferred / later milestones
 - OpenAI-compatible brain loop.
@@ -288,3 +303,43 @@ Issue layout, labels, severity, dedupe and match thresholds, throttling, retry/d
 3. ~~macOS~~ **Decided: out of M1**, deferred to a later milestone.
 
 All §19 questions are resolved. The spec is complete for M1.
+
+## 20. Spike S0 results (2026-11-24): binding changes
+Context: one agent, one hour of discovery on a private web app (the maintainers' own product) in demo mode with seeded data. Sonnet as the brain on `claude -p`; Midscene + `qwen3-vl:8b` (a THINKING variant) via Ollama on an RTX 5080. Result: 81 steps, 12-17 screens, 4 findings (2 plausible, 2 false positives). Diversity was low (about a third of the steps in one setup wizard), as expected without memory steering.
+- **§5.1 Brain: GO.** <1% of the weekly limit per agent-hour (Sonnet); ~$0.62/h list-equivalent; ~280 fresh input + ~60 output tokens per step; 13.7k context after an hour, so the cutoff rarely triggers. **CHANGE:** a built-in **continuation loop** (resume the same session, or a Stop hook that re-prompts) is a first-class part of the agent. Headless sessions end their turn every 2-15 tool calls despite instructions.
+- **§5.2 Vision: CHANGE.**
+  - The vision model is the bottleneck: per step p50/p95, Claude 1.4/2.8 s, describe 9.6/19 s, Midscene action 13.5/137 s; ~80 steps/h.
+  - Use an instruct (non-thinking) VL model and disable thinking explicitly.
+  - Context ≥ 24k (32k recommended). One re-planning call overflowed 16k.
+  - `doctor` checks the thinking mode and context size.
+  - Tap accuracy was 93% (107/115) with one model, so no separate locate model is needed in M1.
+- **§6.2/6.3 act + logging: GO + CHANGE.** Midscene exposes every atomic sub-step programmatically (coordinates, typed text, replayable step, its screenshot). **CHANGE:** run screen identification on **each Midscene plan screenshot where navigation happened**, not only after the `act()`. Otherwise screens passed through inside a multi-step act never reach the map.
+- **§7.3 Screen identity: CHANGE.**
+  - Embed the **structural JSON fields** (area, kind, title, overlay, regions, controls), from a structured description at temperature 0.
+  - Compare against each screen's canonical description, not single-link over all members (single-link merged the whole hour into 4 screens).
+  - **Calibrate the threshold per embedder** (~0.985 for multilingual-e5-small, not ~0.9).
+  - Use identity fields (area + overlay) as a cheap pre-filter.
+  - Known weak spot: titles pick up content (record names, the current month), so normalise or exclude volatile title parts.
+- **§7.2 Recomputable derived layer: GO.** Proven: after the match rule changed, the map was re-derived from the stored embeddings.
+- **§9 Findings: CHANGE.** 2 of 4 suspects were false positives from Claude judging text descriptions. The repro step must include a **vision check of the claimed symptom** ("does the screen show X?") before dedupe. Evidence branch + `raw/<sha>/` links: **GO** (images in a private repo's issue render for members; use `raw/<commit-sha>/<path>` image links).
+- **§11 Usage: CHANGE (small).** Account figures are integer percents, and `five_hour` can be null. Compute Rover's own share from per-call tokens/cost; use the account % only for caps.
+- **§12.1 Docker: GO.** The target ran in a container as-is, with a fresh deterministic start in ~10 s. Chromium as root needs `--no-sandbox --test-type` (or a non-root user) so infobars don't pollute screenshots. Target containers should block egress in CI, because demo builds may fetch assets from the internet.
+- **M1 acceptance target (new):** discovery with memory steering must show diversity. Within one agent-hour on the reference app, ≥ 60% of known screens visited and no area > 25% of steps. Measured against this spike as the baseline.
+- **Known limits:** some dead ends in a target are by design (e.g. features disabled in a demo build). They belong in the project's known-limits list, so they aren't filed.
+- **Public/private boundary:** target-specific setup (Dockerfiles, configs, run data, reports that name a target) lives outside this repository. The repo and its fixtures stay generic.
+
+### Vision cost rules: send pixels only when needed, and never keep them around
+1. **Skip the call** when the screenshot after an action is (near-)identical to the one before (pixel diff or perceptual hash). Reuse the last description. Also skip it when the route predicts the screen and a cheap check confirms it.
+2. **No image history.** Every vision call is stateless with exactly one image. Verify that Midscene's multi-step re-planning doesn't resend earlier screenshots; this is the likely cause of the 16k overflow in the spike. If it does, limit the history to the latest screenshot or keep `act()` goals short, so re-planning chains stay short.
+3. **Crop when the region is known:** checking a finding (the element's rect comes from Midscene's sub-step), describing a newly opened dialog, and a precise second-pass locate for tiny elements (Midscene "deep locate").
+4. **Downscale full screenshots** only if click accuracy holds (Midscene shrink factor). Measure full vs reduced resolution in the model comparison. Smaller images mainly buy **more parallel agents** (less KV memory per request); the speed gain is minor once the vision model doesn't "think".
+5. Claude never receives images (already §5.1).
+
+### Viewport
+Configurable per persona; default **1280×720** at device scale 1, so the app renders natively at that size and isn't downscaled. A "large monitor" persona can use 1536×864 or 1920×1080. Image tokens ≈ (w/32)·(h/32): about 900, 1,300 and 2,000. The reference vision server is configured for up to 1920×1080 (`--limit-mm-per-prompt '{"image":{"count":1,"width":1920,"height":1080}}'`, `max_pixels` 2073600). Compare 720p and 1440×900 for click accuracy and text reading in the model comparison.
+
+### Content outside the viewport (scrolling)
+Screenshots are viewport-only (no full-page captures, which are tall, token-heavy and unlike what a user sees). The screen description includes `scrollable: {vertical, horizontal}` and "more content below/right". The agent scrolls like a human, and the screen map treats the scroll position as part of the same screen (it doesn't create new screens). Long screens get a `regions_seen` coverage mark, so steering can send an agent back to unscrolled parts. Overlays (dialogs, menus) are captured as they appear. Hover-only content needs explicit hover actions.
+
+### vLLM reference measurements
+RTX 5080 16 GB, WSL2, Qwen3-VL-8B-Instruct-FP8, fp8 KV cache, `--kv-cache-memory` 2.53 GiB, max model length 24,000, max 8 concurrent sequences. One describe call (1280×800 screenshot, 1,053 prompt tokens, 300 output tokens) took **4.1 s**, versus 9.6 s p50 for Ollama with the thinking variant. With 4 and 8 parallel requests, each still took 4.0-4.2 s, so batching scales cleanly; at 12 parallel, the requests above 8 queue (8.0 s). Caveat: these were identical images, so prefix caching helped; real fleets send different screenshots, but prefill is cheap. The serve recipe and pitfalls (build tools for Triton, CUDA toolkit for fp8 KV in WSL, image-size hints in `--limit-mm-per-prompt`, `--kv-cache-memory`, keeping `--gpu-memory-utilization` within the free share) go into `docs/vision-model-setup.md`.

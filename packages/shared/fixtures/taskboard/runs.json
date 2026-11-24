@@ -1,0 +1,132 @@
+[
+ {
+  "id": "run_tb0001",
+  "project_id": "prj_taskboard",
+  "status": "completed",
+  "fleet": [
+   {
+    "persona_id": "per_explorer",
+    "mode": {
+     "kind": "discovery",
+     "end": {
+      "kind": "duration",
+      "minutes": 60
+     },
+     "randomness": 0.15
+    },
+    "count": 1
+   }
+  ],
+  "build_id": "demo-1.4.0",
+  "changelog": null,
+  "created_at": "2026-11-20T09:00:00.000Z",
+  "started_at": "2026-11-20T09:00:10.000Z",
+  "ended_at": "2026-11-20T09:20:12.070Z",
+  "end_reason": "timeout",
+  "report": {
+   "screens_discovered": 10,
+   "screens_visited": 12,
+   "flows_covered": 3,
+   "steps": 76,
+   "findings_reported": 1,
+   "brain_tokens": {
+    "input": 21303,
+    "output": 5004,
+    "cache_read": 1147200,
+    "cache_write": 13593,
+    "calls": 76
+   },
+   "vision_tokens": {
+    "input": 447099,
+    "output": 22602,
+    "cache_read": 0,
+    "cache_write": 0,
+    "calls": 227
+   },
+   "mission_outcome": null
+  }
+ },
+ {
+  "id": "run_tb0002",
+  "project_id": "prj_taskboard",
+  "status": "completed",
+  "fleet": [
+   {
+    "persona_id": "per_breaker",
+    "mode": {
+     "kind": "mission",
+     "goal": "Try to break filtering and sorting on the task list.",
+     "timeout_minutes": 30,
+     "no_timeout_acknowledged": false
+    },
+    "count": 1
+   }
+  ],
+  "build_id": "demo-1.4.0",
+  "changelog": null,
+  "created_at": "2026-11-21T14:00:00.000Z",
+  "started_at": "2026-11-21T14:00:08.000Z",
+  "ended_at": "2026-11-21T14:09:59.982Z",
+  "end_reason": "done",
+  "report": {
+   "screens_discovered": 1,
+   "screens_visited": 8,
+   "flows_covered": 4,
+   "steps": 34,
+   "findings_reported": 1,
+   "brain_tokens": {
+    "input": 9408,
+    "output": 2166,
+    "cache_read": 497760,
+    "cache_write": 6630,
+    "calls": 34
+   },
+   "vision_tokens": {
+    "input": 222920,
+    "output": 11681,
+    "cache_read": 0,
+    "cache_write": 0,
+    "calls": 111
+   },
+   "mission_outcome": "Filtering by label returns no results for labels that exist on the board; sorting works."
+  }
+ },
+ {
+  "id": "run_tb0003",
+  "project_id": "prj_taskboard",
+  "status": "running",
+  "fleet": [
+   {
+    "persona_id": "per_explorer",
+    "mode": {
+     "kind": "discovery",
+     "end": {
+      "kind": "duration",
+      "minutes": 120
+     },
+     "randomness": 0.15
+    },
+    "count": 1
+   },
+   {
+    "persona_id": "per_bigscreen",
+    "mode": {
+     "kind": "discovery",
+     "end": {
+      "kind": "duration",
+      "minutes": 120
+     },
+     "randomness": 0.15
+    },
+    "count": 1
+   }
+  ],
+  "build_id": "demo-1.5.0",
+  "changelog": "Members: new invite dialog with role picker.\nProjects: archive button on project detail.",
+  "created_at": "2026-11-24T10:00:00.000Z",
+  "started_at": "2026-11-24T10:00:09.000Z",
+  "ended_at": null,
+  "end_reason": null,
+  "report": null
+ }
+]
