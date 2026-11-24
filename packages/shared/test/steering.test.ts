@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRpcParams, RPC_METHODS, Run, RunSteeringMetrics, SessionBriefing } from '../src/index.js';
+import { MemoryVocabularyParams, MemoryVocabularyResult, Run, RunSteeringMetrics, SessionBriefing } from '../src/index.js';
 
 const ts = '2026-11-24T10:00:00.000Z';
 
@@ -48,7 +48,7 @@ describe('steering contract (W2)', () => {
   });
 
   it('memory.vocabulary rpc', () => {
-    expect(parseRpcParams('memory.vocabulary', { job_id: 'job_abc123' })).toEqual({ job_id: 'job_abc123' });
-    expect(RPC_METHODS['memory.vocabulary'].result.parse({ areas: ['tasks'], overlays: [] }).areas).toEqual(['tasks']);
+    expect(MemoryVocabularyParams.parse({ job_id: 'job_abc123' })).toEqual({ job_id: 'job_abc123' });
+    expect(MemoryVocabularyResult.parse({ areas: ['tasks'], overlays: [] }).areas).toEqual(['tasks']);
   });
 });
