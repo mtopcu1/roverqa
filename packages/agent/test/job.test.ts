@@ -122,7 +122,10 @@ describe('job runner against a mock control', () => {
     for (const s of steps) expect(control.blobs.has(s.screenshot_after.sha256)).toBe(true);
     const usage = control.durable('usage').flatMap((f) => f.payload.records);
     expect(usage.filter((u) => u.source === 'brain')).toHaveLength(2);
-    expect(usage.find((u) => u.source === 'brain')).toMatchObject({ purpose: 'brain_turn', cost_usd: 0.01, model: 'fake-sonnet' });
+    const brain = usage.filter((u) => u.source === 'brain');
+    expect(brain[0]).toMatchObject({ purpose: 'brain_turn', cost_usd: 0.01, model: 'fake-sonnet' });
+    // The CLI's cost is cumulative per session (0.01 then 0.02); each record carries only its part's share.
+    expect(brain.map((u) => u.cost_usd)).toEqual([0.01, 0.01]);
     expect(control.durable('session.ended')[0]!.payload).toMatchObject({ end_reason: 'job_end', continuations: 1 });
     const seqs = [...control.stored.keys()].sort((x, y) => x - y);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));

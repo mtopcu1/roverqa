@@ -226,10 +226,18 @@ export class JobRunner {
     const briefing = { ...a.briefing, handover_summary: handover };
     const oauth = resolveSecretRef(a.brain.oauth_token_ref, env);
 
+    // claude reports total_cost_usd cumulatively for the whole (resumed) session; usage tokens are per part.
+    const costSoFar = new Map<string, number>();
     const onEvent = (e: StreamEvent) => {
       if (e.kind === 'text') host.setBrainThought(e.text);
       if (e.kind === 'message_usage') this.contextTokens = e.context;
       if (e.kind === 'result') {
+        let cost = e.costUsd;
+        if (cost !== null && e.sessionId) {
+          const prev = costSoFar.get(e.sessionId) ?? 0;
+          costSoFar.set(e.sessionId, Math.max(prev, cost));
+          cost = Math.max(0, cost - prev);
+        }
         const rec: UsageRecord = {
           id: newId('usage'),
           project_id: a.job.project_id,
@@ -249,7 +257,7 @@ export class JobRunner {
           cache_write_tokens: e.usage.cacheWrite,
           image_count: 0,
           duration_ms: Math.max(0, Math.round(e.durationMs)),
-          cost_usd: e.costUsd,
+          cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
         };
         link.sendDurable('usage', { records: [rec] });
       }
