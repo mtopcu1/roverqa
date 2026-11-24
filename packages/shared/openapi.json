@@ -1257,6 +1257,48 @@
         }
       }
     },
+    "/api/v1/jobs/{job_id}/sessions": {
+      "get": {
+        "operationId": "listJobSessions",
+        "summary": "Sessions of a job in index order (repro jobs have no run, so this is their only way in)",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sessions of a job in index order (repro jobs have no run, so this is their only way in)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/{session_id}/steps": {
       "get": {
         "operationId": "listSessionSteps",
@@ -5565,7 +5607,8 @@
             "enum": [
               "retry_repro",
               "reject",
-              "mark_known_limit"
+              "mark_known_limit",
+              "file_issue"
             ]
           },
           "note": {
@@ -8130,6 +8173,12 @@
           "roverqa_version"
         ],
         "additionalProperties": false
+      },
+      "SessionList": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AgentSession"
+        }
       },
       "Settings": {
         "type": "object",
