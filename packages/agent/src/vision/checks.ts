@@ -113,8 +113,17 @@ Return ONLY JSON: {"bbox_2d": [x1, y1, x2, y2]} for its bounding box, or {"bbox_
   const center: [number, number] = [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
   // A crop loses context (a row's label may sit outside it), so the second pass may only NUDGE the first hit,
   // never jump to another element: reject centres further than the first-pass target's own size.
-  const maxDx = Math.max(firstPass.rect?.width ?? 0, DEEP_LOCATE_MAX_NUDGE_PX);
-  const maxDy = Math.max(firstPass.rect?.height ?? 0, DEEP_LOCATE_MAX_NUDGE_PX);
-  if (Math.abs(center[0] - firstPass.center[0]) > maxDx || Math.abs(center[1] - firstPass.center[1]) > maxDy) return null;
+  const fr = firstPass.rect;
+  if (fr) {
+    // Live check (W2): free nudges of up to the target's own size moved taps off 16-px text links (and onto a
+    // floating button next to "Next"). A refinement must stay inside the first-pass box.
+    const inside = center[0] >= fr.left && center[0] <= fr.left + fr.width && center[1] >= fr.top && center[1] <= fr.top + fr.height;
+    if (!inside) return null;
+  } else if (
+    Math.abs(center[0] - firstPass.center[0]) > DEEP_LOCATE_MAX_NUDGE_PX ||
+    Math.abs(center[1] - firstPass.center[1]) > DEEP_LOCATE_MAX_NUDGE_PX
+  ) {
+    return null;
+  }
   return { center, rect, crop, usage: r.usage, ms: r.ms };
 }

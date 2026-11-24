@@ -106,3 +106,21 @@ describe('Midscene dump → SubSteps', () => {
     expect(describeActions(m.substeps)).toEqual(["Input '{{cred:demo-user}}' into 'the password field'", 'Press Enter', 'Scroll down']);
   });
 });
+
+describe('deep-locate nudges', () => {
+  it('records the refined tap point on the action sub-step', async () => {
+    const { applyNudges } = await import('../src/runtime/browser.js');
+    const base = mapExecutions([]).substeps;
+    expect(base).toEqual([]);
+    const subs = [
+      { kind: 'locate', center: [391, 285], rect: null },
+      { kind: 'action', center: [391, 285], rect: { left: 269, top: 274, width: 244, height: 22 } },
+      { kind: 'action', center: [10, 10], rect: null },
+    ] as unknown as Parameters<typeof applyNudges>[0];
+    applyNudges(subs, [{ from: [391, 285], to: [400, 288], rect: { left: 330, top: 280, width: 140, height: 16 } }]);
+    expect(subs[1]!.center).toEqual([400, 288]);
+    expect(subs[1]!.rect).toEqual({ left: 330, top: 280, width: 140, height: 16 });
+    expect(subs[0]!.center).toEqual([391, 285]);
+    expect(subs[2]!.center).toEqual([10, 10]);
+  });
+});
