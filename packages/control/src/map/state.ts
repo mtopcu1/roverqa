@@ -7,7 +7,7 @@ import type { EmbedderConfig, IdentityKey, MapCorrection, ScreenMember } from '@
 import { cosine } from '../embedder/index.js';
 import { hashId } from '../util/ids.js';
 
-export const MATCHER_VERSION = 'm1-route+key+e5-canonical';
+export const MATCHER_VERSION = 'm2-identity-v2+route-bucket+key+e5-canonical';
 
 export type MatchConfig = Pick<EmbedderConfig, 'match_threshold' | 'grey_zone_floor' | 'grey_zone_candidates'>;
 
@@ -108,8 +108,10 @@ export class MatchState {
       unexpected: predicted !== undefined && d.screen_id !== predicted.id,
     });
 
-    // 1. Route prediction: the known edge says where we should be; accept when the description fits.
-    if (predicted && sameKey(predicted.key, obs.key)) {
+    // 1. Route prediction: the known edge (or a scroll on the same screen) says where we should be; accept when the
+    // description fits. Same area and overlay is enough: the describer wavers on the kind (list vs dashboard), most
+    // often after a scroll (spec §22).
+    if (predicted && this.inBucket(predicted, obs.key)) {
       const s = this.similarity(predicted, obs.vec);
       if (s >= cfg.grey_zone_floor)
         return finish({ ...base, screen_id: predicted.id, method: 'route_prediction', similarity: s, outcome: 'matched' });
