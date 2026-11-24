@@ -67,6 +67,9 @@ describe('identity keys v2 (spec §22)', () => {
     expect(normaliseArea(d, { appNames: ['Sample App'] })).toBe('members');
     expect(normaliseArea({ ...d, nav_selected: null }, { appNames: ['sample app'] })).toBe('members');
     expect(normaliseArea({ app_area: 'App', nav_selected: null, title: null })).toBe('app');
+    // The app's brand without the project name's suffix still counts as the app name.
+    expect(normaliseArea({ app_area: 'Sample', nav_selected: 'Board', title: null }, { appNames: ['Sample App staging'] })).toBe('board');
+    expect(normaliseArea({ app_area: 'Board', nav_selected: null, title: null }, { appNames: ['Sample App staging'] })).toBe('board');
   });
 
   it('scroll position is not part of the key', () => {

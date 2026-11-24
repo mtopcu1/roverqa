@@ -45,14 +45,16 @@ export function normaliseOverlay(overlay: string | null | undefined): string | n
 }
 
 export interface KeyContext {
-  /** Normalised names of the app itself (project name); used as an area they say nothing. */
+  /** Names of the app itself (the project name). An area made only of their words says nothing. */
   appNames?: readonly string[];
 }
 
 /** Area name: stripped, and never the app's own name or a generic word when a better field exists. */
 export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selected' | 'title'>, ctx: KeyContext = {}): string {
-  const apps = new Set((ctx.appNames ?? []).map((a) => stripContent(a)).filter(Boolean));
-  const weak = (s: string) => GENERIC_AREAS.has(s) || apps.has(s);
+  // "Acme" for a project named "Acme staging": an area made only of words from the app's name is the app's name.
+  const appWords = (ctx.appNames ?? []).map((a) => new Set(stripContent(a).split(' ').filter(Boolean)));
+  const isAppName = (s: string) => appWords.some((w) => s.split(' ').every((t) => w.has(t)));
+  const weak = (s: string) => GENERIC_AREAS.has(s) || isAppName(s);
   for (const candidate of [d.app_area, d.nav_selected, d.title]) {
     const s = stripContent(candidate);
     if (!weak(s)) return s;
