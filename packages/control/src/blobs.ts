@@ -1,0 +1,86 @@
+// Content-addressed blob store (decision D9/P5): files under <data_dir>/blobs/<aa>/<sha256>, indexed in `blobs`.
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ImageRef } from '@roverqa/shared';
+import type { Db } from './db/migrate.js';
+import { one, type Row } from './store/rows.js';
+import type { Clock } from './util/clock.js';
+import { badRequest } from './util/errors.js';
+import { sha256Hex } from './util/ids.js';
+
+const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+export class BlobStore {
+  constructor(
+    private db: Db,
+    private dir: string,
+    private clock: Clock,
+  ) {}
+
+  path(sha: string): string {
+    return join(this.dir, sha.slice(0, 2), sha);
+  }
+
+  has(sha: string): boolean {
+    return !!one(this.db, 'SELECT 1 FROM blobs WHERE sha256 = ?', sha) && existsSync(this.path(sha));
+  }
+
+  missing(shas: string[]): string[] {
+    return [...new Set(shas)].filter((s) => !this.has(s));
+  }
+
+  meta(sha: string): { mime: string; bytes: number } | null {
+    const r = one<Row>(this.db, 'SELECT mime, bytes FROM blobs WHERE sha256 = ?', sha);
+    return r && existsSync(this.path(sha)) ? { mime: r.mime, bytes: r.bytes } : null;
+  }
+
+  /** Store bytes under their hash. Idempotent; rejects a body whose hash doesn't match. */
+  put(sha: string, data: Buffer, mime: string): { stored: boolean; image: ImageRef | null } {
+    if (sha256Hex(data) !== sha) throw badRequest('body does not match the sha256 in the path');
+    const dims = imageSize(data);
+    const kind = dims?.mime ?? (IMAGE_MIMES.has(mime) ? mime : mime || 'application/octet-stream');
+    const image: ImageRef | null =
+      dims && IMAGE_MIMES.has(dims.mime)
+        ? { sha256: sha, mime: dims.mime as ImageRef['mime'], width: dims.width, height: dims.height, masked: false }
+        : null;
+    if (this.has(sha)) return { stored: false, image };
+    const p = this.path(sha);
+    mkdirSync(join(this.dir, sha.slice(0, 2)), { recursive: true });
+    const tmp = `${p}.${process.pid}.tmp`;
+    writeFileSync(tmp, data);
+    renameSync(tmp, p);
+    this.db
+      .prepare('INSERT OR REPLACE INTO blobs (sha256, mime, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(sha, kind, data.length, dims?.width ?? null, dims?.height ?? null, this.clock.now().toISOString());
+    return { stored: true, image };
+  }
+}
+
+/** Width/height from PNG, JPEG or WebP headers; null for anything else. */
+export function imageSize(b: Buffer): { mime: string; width: number; height: number } | null {
+  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47)
+    return { mime: 'image/png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1]!;
+      const len = b.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { mime: 'image/jpeg', height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+      }
+      i += 2 + len;
+    }
+    return null;
+  }
+  if (b.length >= 30 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+    const chunk = b.toString('ascii', 12, 16);
+    if (chunk === 'VP8X') return { mime: 'image/webp', width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+    if (chunk === 'VP8L') {
+      const bits = b.readUInt32LE(21);
+      return { mime: 'image/webp', width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === 'VP8 ') return { mime: 'image/webp', width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+  }
+  return null;
+}

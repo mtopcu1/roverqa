@@ -1,0 +1,152 @@
+import type { IdentityKey, ScreenObservation } from '@roverqa/shared';
+import { describe, expect, it } from 'vitest';
+import type { Db } from '../src/db/migrate.js';
+import { normalise, TableEmbedder } from '../src/embedder/index.js';
+import { MapEngine } from '../src/map/engine.js';
+import { fixtures, mapEnv, seedParents } from './helpers/env.js';
+
+const DIMS = 384;
+/** Unit vector with cosine `c` to e0, the rest along axis `axis`. */
+function vec(c: number, axis = 1): Float32Array {
+  const v = new Float32Array(DIMS);
+  v[0] = c;
+  v[axis] = Math.sqrt(1 - c * c);
+  return normalise(v);
+}
+
+const K1: IdentityKey = { area: 'tasks', kind: 'list', overlay: null };
+const K2: IdentityKey = { area: 'tasks', kind: 'dialog', overlay: 'new task' };
+
+function setup() {
+  const env = mapEnv();
+  seedParents(env);
+  const table = new Map<string, Float32Array>();
+  const engine = new MapEngine({
+    db: env.db,
+    embedder: new TableEmbedder(table),
+    clock: env.clock,
+    bus: env.bus,
+    embedderConfig: () => env.cfg,
+  });
+  const base = fixtures().observations[0]!;
+  let n = 0;
+  const obs = (key: IdentityKey, v: Float32Array): ScreenObservation => {
+    n++;
+    const text = `obs text ${n}`;
+    table.set(text, v);
+    return {
+      ...base,
+      id: `obs_m${n}`,
+      session_id: 'ses_run1a1',
+      step_id: `stp_m${n}`,
+      captured_at: `2026-11-24T10:00:${String(n).padStart(2, '0')}.000Z`,
+      identity_key: key,
+      canonical_text: text,
+    };
+  };
+  return { env, engine, obs };
+}
+
+function derived(db: Db) {
+  const q = (sql: string) => db.prepare(sql).all() as Record<string, unknown>[];
+  const strip = (rows: Record<string, unknown>[]) => rows.map(({ derivation_id: _d, ...rest }) => rest);
+  return {
+    screens: strip(q('SELECT * FROM screens ORDER BY id')),
+    canonicals: strip(q('SELECT * FROM screen_canonicals ORDER BY observation_id')),
+    members: strip(q('SELECT * FROM screen_members ORDER BY observation_id')),
+    pairs: strip(q('SELECT * FROM uncertain_pairs ORDER BY id')),
+  };
+}
+
+describe('screen identification', () => {
+  it('route prediction → key → canonical cosine → grey zone, with corrections; rebuild equals incremental', async () => {
+    const { env, engine, obs } = setup();
+    const e0 = vec(1);
+
+    const a = await engine.ingestObservation(obs(K1, e0));
+    expect(a.outcome).toBe('new');
+    const A = a.screen!.screen_id;
+    expect(a.screen!.name).toBe('Tasks › List');
+
+    // Same text, same key → matched by key.
+    const same = await engine.ingestObservation(obs(K1, e0));
+    expect(same).toMatchObject({ outcome: 'matched', similarity: expect.closeTo(1, 5) });
+    expect(env.db.prepare('SELECT method FROM screen_members WHERE observation_id = ?').get('obs_m2')).toEqual({ method: 'exact_key' });
+
+    // 0.978 is in the grey zone (0.97-0.985): candidates for the vision check, nothing decided yet.
+    const g = await engine.ingestObservation(obs(K1, vec(0.978, 2)));
+    expect(g.outcome).toBe('grey_zone');
+    expect(g.screen).toBeNull();
+    expect(g.candidates.map((c) => c.screen_id)).toEqual([A]);
+    expect(g.candidates[0]!.canonical_text).toBe('obs text 1');
+    // Vision said "none of these": a new screen (replayed from raw).
+    const r = await engine.resolveGreyZone('obs_m3', null);
+    expect(r.is_new).toBe(true);
+    const B = r.screen_id;
+    expect(B).not.toBe(A);
+    expect(engine.identifyResult('obs_m3')).toMatchObject({ outcome: 'new', screen: { screen_id: B } });
+
+    // Grey zone again; vision picks the candidate: same screen, pair records the choice.
+    await engine.ingestObservation(obs(K1, vec(0.976, 3)));
+    expect((await engine.resolveGreyZone('obs_m4', A)).screen_id).toBe(A);
+    expect(env.db.prepare('SELECT grey_zone_choice, status FROM uncertain_pairs WHERE observation_id = ?').get('obs_m4')).toEqual({
+      grey_zone_choice: 'candidate',
+      status: 'open',
+    });
+
+    // Route prediction accepts a fit down to the grey-zone floor.
+    const p = await engine.ingestObservation(obs(K1, vec(0.975, 4)), A);
+    expect(p).toMatchObject({ outcome: 'matched', screen: { screen_id: A }, unexpected: false });
+    // The route predicted A, but a different screen showed up: unexpected (a finding candidate).
+    const u = await engine.ingestObservation(obs(K2, vec(0.2, 5)), A);
+    expect(u).toMatchObject({ outcome: 'new', unexpected: true });
+    const C = u.screen!.screen_id;
+
+    // Merge A + C: C's canonical keeps attracting its look-alikes, now into A.
+    await engine.createCorrection(
+      'prj_taskboard',
+      { kind: 'merge', anchor_observation_ids: ['obs_m1', 'obs_m6'], name: 'Tasks', screen_ids_at_time: [A, C] },
+      'test',
+    );
+    const merged = await engine.ingestObservation(obs(K2, vec(0.2, 5)));
+    expect(merged.screen).toMatchObject({ screen_id: A, name: 'Tasks' });
+
+    // Split obs_m5 out of A.
+    await engine.createCorrection(
+      'prj_taskboard',
+      { kind: 'split', groups: [['obs_m1'], ['obs_m5']], names: null, screen_id_at_time: A },
+      'test',
+    );
+    const split = engine.identifyResult('obs_m5');
+    expect(split.screen!.screen_id).not.toBe(A);
+
+    // User review: obs_m3 (B) is "the same" as its candidate A → merge correction, pair resolved.
+    const pair = env.db.prepare('SELECT id FROM uncertain_pairs WHERE observation_id = ?').get('obs_m3') as { id: string };
+    const resolved = await engine.resolvePair(pair.id, true, 'test');
+    expect(resolved.status).toBe('resolved_same');
+    expect(resolved.resolution_correction_id).toMatch(/^cor_/);
+    expect(engine.identifyResult('obs_m3').screen!.screen_id).toBe(A);
+
+    // And after all that, a rebuild from raw reproduces the incremental state exactly.
+    const incremental = derived(env.db);
+    await engine.rebuild('prj_taskboard');
+    expect(derived(env.db)).toEqual(incremental);
+
+    // Undo the merge: C comes back as its own screen.
+    const mergeId = (env.db.prepare("SELECT id FROM corrections WHERE kind = 'merge' ORDER BY created_at LIMIT 1").get() as { id: string })
+      .id;
+    await engine.undoCorrection(mergeId);
+    expect(engine.identifyResult('obs_m6').screen!.screen_id).toBe(C);
+  });
+
+  it('matches against the canonical, not single-link over members', async () => {
+    const { engine, obs } = setup();
+    const first = await engine.ingestObservation(obs(K1, vec(1)));
+    // Each next observation is close to the previous one but drifts away from the canonical.
+    const drift = [0.999, 0.996, 0.99, 0.98, 0.96].map((c) => vec(c, 7));
+    const outcomes = [];
+    for (const v of drift) outcomes.push((await engine.ingestObservation(obs(K1, v))).outcome);
+    expect(outcomes).toEqual(['matched', 'matched', 'matched', 'grey_zone', 'new']);
+    expect(first.outcome).toBe('new');
+  });
+});
