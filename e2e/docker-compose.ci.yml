@@ -1,0 +1,16 @@
+# CI only: reuse Docker layers between runs through the GitHub Actions cache (needs docker/setup-buildx-action and
+# the Actions runtime token, see the e2e job in .github/workflows/ci.yml). e2e/run.sh adds this file when
+# E2E_COMPOSE_EXTRA points to it.
+services:
+  control:
+    build:
+      cache_from: [type=gha,scope=e2e-control]
+      cache_to: [type=gha,scope=e2e-control,mode=max]
+  taskboard:
+    build:
+      cache_from: [type=gha,scope=e2e-taskboard]
+      cache_to: [type=gha,scope=e2e-taskboard,mode=max]
+  agent-base:
+    build:
+      cache_from: [type=gha,scope=e2e-agent]
+      cache_to: [type=gha,scope=e2e-agent,mode=max]

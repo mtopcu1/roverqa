@@ -1,0 +1,372 @@
+{
+  "$comment": "Deterministic e2e script on the sample app. The fake brain calls `steps` in order; the mock vision answers describe calls with `screens[current]` and planning calls with the `acts` actions. Boxes are Qwen-VL 0-1000 coordinates at `viewport`; regenerate them with e2e/scripts/measure-targets.mjs.",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "start_screen": "signin",
+  "screens": {
+    "signin": {
+      "app_area": "Sign in",
+      "screen_kind": "auth",
+      "title": "Sign in to TaskBoard",
+      "nav_selected": null,
+      "overlay": null,
+      "regions": ["centered card"],
+      "primary_controls": ["Sign in"],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": false,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": false,
+        "right": false
+      }
+    },
+    "board": {
+      "app_area": "Board",
+      "screen_kind": "dashboard",
+      "title": "Website redesign",
+      "nav_selected": "Board",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "board columns"],
+      "primary_controls": ["New task"],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": true,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": true,
+        "right": false
+      }
+    },
+    "tasks": {
+      "app_area": "Tasks",
+      "screen_kind": "list",
+      "title": "Tasks",
+      "nav_selected": "Tasks",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "filter bar", "main list"],
+      "primary_controls": ["New task", "Filter"],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": true,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": true,
+        "right": false
+      }
+    },
+    "task": {
+      "app_area": "Tasks",
+      "screen_kind": "detail",
+      "title": "Set up design tokens",
+      "nav_selected": "Tasks",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "breadcrumb", "detail pane", "comments"],
+      "primary_controls": ["Edit", "Delete"],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": true,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": true,
+        "right": false
+      }
+    },
+    "projects": {
+      "app_area": "Projects",
+      "screen_kind": "list",
+      "title": "Projects",
+      "nav_selected": "Projects",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "card grid"],
+      "primary_controls": [],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": false,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": false,
+        "right": false
+      }
+    },
+    "members": {
+      "app_area": "Members",
+      "screen_kind": "list",
+      "title": "Members",
+      "nav_selected": "Members",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "members table"],
+      "primary_controls": ["Invite member"],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": false,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": false,
+        "right": false
+      }
+    },
+    "reports": {
+      "app_area": "Reports",
+      "screen_kind": "dashboard",
+      "title": "Reports",
+      "nav_selected": "Reports",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "charts"],
+      "primary_controls": [],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": true,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": true,
+        "right": false
+      }
+    },
+    "settings": {
+      "app_area": "Settings",
+      "screen_kind": "settings",
+      "title": "Settings",
+      "nav_selected": "Settings",
+      "overlay": null,
+      "regions": ["header", "left sidebar", "tabs", "form"],
+      "primary_controls": ["Profile", "Labels", "Appearance", "Save"],
+      "anomalies": [],
+      "scrollable": {
+        "vertical": false,
+        "horizontal": false
+      },
+      "more_content": {
+        "below": false,
+        "right": false
+      }
+    }
+  },
+  "acts": [
+    {
+      "id": "signin",
+      "match": "sign in",
+      "to": "board",
+      "actions": [
+        {
+          "type": "Input",
+          "value": "alex@taskboard.test",
+          "target": {
+            "prompt": "the Email field",
+            "selector": "input[type=email]",
+            "bbox": [374, 436, 626, 486]
+          }
+        },
+        {
+          "type": "Input",
+          "value": "demo1234",
+          "target": {
+            "prompt": "the Password field",
+            "selector": "input[type=password]",
+            "bbox": [374, 545, 626, 596]
+          }
+        },
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the Sign in button",
+            "selector": "button[type=submit]",
+            "bbox": [374, 615, 626, 666]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "match": "open tasks",
+      "to": "tasks",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "Tasks in the sidebar",
+            "selector": "nav.sidebar a[href='/tasks']",
+            "bbox": [9, 153, 162, 204]
+          }
+        }
+      ]
+    },
+    {
+      "id": "task",
+      "match": "open the first task",
+      "to": "task",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the first task title in the list",
+            "selector": "table tbody tr a",
+            "bbox": [256, 389, 412, 411]
+          }
+        }
+      ]
+    },
+    {
+      "id": "projects",
+      "match": "open projects",
+      "to": "projects",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "Projects in the sidebar",
+            "selector": "nav.sidebar a[href='/projects']",
+            "bbox": [9, 206, 162, 257]
+          }
+        }
+      ]
+    },
+    {
+      "id": "members",
+      "match": "open members",
+      "to": "members",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "Members in the sidebar",
+            "selector": "nav.sidebar a[href='/members']",
+            "bbox": [9, 260, 162, 310]
+          }
+        }
+      ]
+    },
+    {
+      "id": "reports",
+      "match": "open reports",
+      "to": "reports",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "Reports in the sidebar",
+            "selector": "nav.sidebar a[href='/reports']",
+            "bbox": [9, 313, 162, 363]
+          }
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "match": "open settings",
+      "to": "settings",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "Settings in the sidebar",
+            "selector": "nav.sidebar a[href='/settings']",
+            "bbox": [9, 366, 162, 416]
+          }
+        }
+      ]
+    },
+    {
+      "id": "board",
+      "match": "open board",
+      "to": "board",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "Board in the sidebar",
+            "selector": "nav.sidebar a[href='/board']",
+            "bbox": [9, 100, 162, 150]
+          }
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "tool": "look"
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Sign in with {{cred:email}} and {{cred:password}}"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open Tasks in the sidebar"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open the first task in the list"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open Projects in the sidebar"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open Members in the sidebar"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open Reports in the sidebar"
+      }
+    },
+    {
+      "tool": "scroll",
+      "args": {
+        "direction": "down",
+        "amount": "page"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open Settings in the sidebar"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open Board in the sidebar"
+      }
+    },
+    {
+      "tool": "recall",
+      "args": {}
+    },
+    {
+      "tool": "look"
+    },
+    {
+      "tool": "report_suspect",
+      "args": {
+        "title": "E2E scripted suspect",
+        "severity": "P3",
+        "expected": "Nothing wrong; this suspect is scripted by the e2e test.",
+        "actual": "Scripted suspect.",
+        "steps": "Open Board.",
+        "symptom_check": "Is the board visible?"
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@roverqa/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "End-to-end test: control + sample app + one agent with a fake brain and a mock vision endpoint, in Docker Compose.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "e2e": "bash run.sh",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@roverqa/shared": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

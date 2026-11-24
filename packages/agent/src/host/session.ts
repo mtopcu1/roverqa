@@ -533,13 +533,22 @@ export class SessionHost {
       o.atCapture,
       { status: outcome.status, summary: outcome.summary, error: outcome.error },
     );
+    // The after-shot usually equals this act's last plan screenshot, so observe() reused that description. For the
+    // brain, "unchanged" means unchanged since the step began, and a screen first seen inside this act is still new.
+    const screen = this.view(o, draft.seq);
+    if (o.unchanged && hammingDistance(beforeHash, perceptualHash(after.png)) > this.ctx.cost.identical_phash_distance) {
+      screen.unchanged = false;
+      const lastPassed = passedThrough[passedThrough.length - 1];
+      if (lastPassed?.status === 'new' && lastPassed.screen_id === o.location.screen_id)
+        screen.location = { ...screen.location, status: 'new' };
+    }
     return {
       status: outcome.status,
       summary: outcome.summary,
       error: outcome.error,
       actions: describeActions(substeps),
       passed_through: passed,
-      screen: this.view(o, draft.seq),
+      screen,
     };
   }
 

@@ -1,0 +1,41 @@
+# E2E override for deploy/docker-compose.yml: no network, no model, no Claude.
+# - control uses the deterministic hash embedder (no model download),
+# - a mock vision endpoint answers from e2e/scenario.json,
+# - the agent's brain is e2e/fake-brain/claude.mjs (a scripted MCP caller),
+# - the test starts the run itself (after subscribing to the live feed).
+# Paths are relative to deploy/ (the first compose file). Used by e2e/run.sh: docker compose -f deploy/docker-compose.yml -f e2e/docker-compose.e2e.yml ...
+services:
+  control:
+    environment:
+      ROVERQA_EMBEDDER: hash
+
+  mock-vision:
+    image: node:22-bookworm-slim
+    command: ["node", "/e2e/mock-vision/server.mjs", "8000"]
+    environment:
+      MOCK_VISION_LOG: "1"
+    volumes:
+      - ../e2e:/e2e:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  bootstrap:
+    environment:
+      ROVER_VISION_BASE_URL: http://mock-vision:8000/v1
+      ROVER_VISION_MODEL: mock-vl-instruct
+      ROVERQA_START_RUN_MINUTES: "0"
+
+  agent:
+    depends_on:
+      mock-vision:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      ROVERQA_CLAUDE_BIN: /e2e/fake-brain/claude.mjs
+      FAKE_BRAIN_HOLD_S: "600"
+      CLAUDE_CODE_OAUTH_TOKEN: ""
+    volumes:
+      - ../e2e:/e2e:ro
