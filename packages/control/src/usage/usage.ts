@@ -1,4 +1,4 @@
-// Usage ingest (UsageRecord, AccountLimitSample) and the four-chart summary (spec §11). Caps are W2.
+// Usage ingest (UsageRecord, AccountLimitSample) and the four-chart summary (spec §11). Caps: caps.ts.
 import type { AccountLimitSample, ApiResponse, UsageRecord } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -11,6 +11,9 @@ type Summary = ApiResponse<'getUsageSummary'>;
 const HOUR = 3600_000;
 
 export class Usage {
+  /** Called after new records or limit samples are stored (usage caps re-evaluate). */
+  onChange: (() => void) | null = null;
+
   constructor(
     private db: Db,
     private store: RawStore,
@@ -23,11 +26,13 @@ export class Usage {
     const byProject = new Map<string, UsageRecord[]>();
     for (const r of fresh) byProject.set(r.project_id, [...(byProject.get(r.project_id) ?? []), r]);
     for (const [p, rs] of byProject) this.bus.publish(p, { type: 'usage.recorded', records: rs });
+    if (fresh.length > 0) this.onChange?.();
     return fresh;
   }
 
   ingestLimitSample(s: AccountLimitSample): void {
     upsert(this.db, 'account_limit_samples', { ...s }, 'IGNORE');
+    this.onChange?.();
   }
 
   summary(q: { from: string; to: string; bucket: 'hour' | 'day'; project_id?: string | undefined }): Summary {

@@ -95,7 +95,7 @@ describe('API contract', () => {
     const cred = await op('putCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { body: { value: 's3cret' } });
     expect(cred).toMatchObject({ name: 'demo-user.password', has_value: true });
     expect(JSON.stringify(await op('listCredentials', `/api/v1/projects/${P}/credentials`))).not.toContain('s3cret');
-    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret' }]);
+    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret', mask_in_screenshots: true }]);
     await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`);
     await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { expect: 404 });
   });
@@ -316,20 +316,23 @@ describe('API contract', () => {
     await op('streamEvents', '/api/v1/projects/prj_missing1/events', { expect: 404 });
   });
 
-  it('host routes answer (503 until the hosts PR implements them)', async () => {
-    const H = '/api/v1/hosts/hst_abc123';
-    await op('listHosts', '/api/v1/hosts', { expect: 503 });
-    await op('createHost', '/api/v1/hosts', { method: 'POST', body: { name: 'box', platform: 'docker' }, expect: 503 });
-    await op('getHost', H, { expect: 503 });
-    await op('updateHost', H, { method: 'PATCH', body: { max_agents: 2 }, expect: 503 });
-    await op('removeHost', H, { method: 'DELETE', expect: 503 });
-    await op('createHostJoinToken', `${H}/join-token`, { method: 'POST', expect: 503 });
-    await op('revokeHost', `${H}/revoke`, { method: 'POST', expect: 503 });
-    await op('runHostDoctor', `${H}/doctor`, { method: 'POST', expect: 503 });
-    await op('updateHostSoftware', `${H}/update`, { method: 'POST', body: {}, expect: 503 });
-    const join = { join_token: 'rqj_x', hostname: 'box', platform: 'docker', supervisor_version: '0.1.0' };
-    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' }, expect: 503 });
-    await op('hostWebSocket', '/api/v1/host/ws', { expect: 503 });
+  it('host routes', async () => {
+    expect(Array.isArray(await op('listHosts', '/api/v1/hosts'))).toBe(true);
+    const created = await op('createHost', '/api/v1/hosts', { method: 'POST', body: { name: 'box', platform: 'docker' } });
+    const H = `/api/v1/hosts/${created.host.id}`;
+    await op('getHost', H);
+    await op('updateHost', H, { method: 'PATCH', body: { max_agents: 2 } });
+    await op('createHostJoinToken', `${H}/join-token`, { method: 'POST' });
+    await op('runHostDoctor', `${H}/doctor`, { method: 'POST', expect: 409 });
+    await op('updateHostSoftware', `${H}/update`, { method: 'POST', body: {}, expect: 409 });
+    const fresh = await op('createHostJoinToken', `${H}/join-token`, { method: 'POST' });
+    const join = { join_token: fresh.join_token.secret, hostname: 'box', platform: 'docker', supervisor_version: '0.1.0' };
+    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' } });
+    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' }, expect: 401 });
+    await op('revokeHost', `${H}/revoke`, { method: 'POST' });
+    await op('removeHost', H, { method: 'DELETE' });
+    await op('getHost', H, { expect: 404 });
+    await op('hostWebSocket', '/api/v1/host/ws', { expect: 400 });
   });
 
   it('unknown API paths are ApiError 404s', async () => {
@@ -338,15 +341,19 @@ describe('API contract', () => {
     ApiError.parse(r.body);
   });
 
-  it('settings backend routes answer (503 until the settings PR implements them)', async () => {
-    await op('listSecrets', '/api/v1/settings/secrets', { expect: 503 });
-    await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'PUT', body: { value: 'x' }, expect: 503 });
-    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'DELETE', expect: 503 });
-    await op('getHealthChecks', '/api/v1/health/checks', { expect: 503 });
-    await op('runHealthChecks', '/api/v1/health/run', { body: {}, expect: 503 });
-    await op('getHealthSummary', '/api/v1/health/summary', { expect: 503 });
-    await op('getUsageCaps', '/api/v1/usage/caps', { expect: 503 });
-    await op('listUsageCapEvents', '/api/v1/usage/cap-events', { expect: 503 });
+  it('settings backend routes', async () => {
+    const put = await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { body: { value: 'ghp_contracttest1234', kind: 'token' } });
+    expect(put).toMatchObject({ name: 'GITHUB_TOKEN', hint: '••••1234' });
+    expect(JSON.stringify(await op('listSecrets', '/api/v1/settings/secrets'))).not.toContain('ghp_contracttest1234');
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN');
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { expect: 404 });
+    expect((await op('getHealthChecks', '/api/v1/health/checks')).summary.status).toBe('unknown');
+    // One check only: the others would reach out (fetch is real here; health.test.ts mocks it).
+    expect((await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } })).summary.status).toBe('ok');
+    await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
+    expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBe(1);
+    expect((await op('getUsageCaps', '/api/v1/usage/caps')).state).toBe('ok');
+    expect((await op('listUsageCapEvents', '/api/v1/usage/cap-events')).items).toEqual([]);
   });
 
   it('covers every route in API_ROUTES', () => {
