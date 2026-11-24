@@ -1,0 +1,380 @@
+// The supervisor against a mocked Docker Engine API and a fake control socket. No network, no real Docker, no sleeps:
+// every step awaits the supervisor's own frame queue (`idle()`).
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CloseCode, type HostResources, HOST_CONTAINER_LABELS as L } from '@roverqa/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Docker, demuxLogs, splitImage } from '../src/docker.js';
+import { parseDoctorTable } from '../src/doctor.js';
+import { FatalError, Supervisor } from '../src/supervisor.js';
+import { FakeDocker, FakeSocket, muxed } from './fakes.js';
+
+const HOST = 'hst_01JHOSTAAAAAAAAAAAAAAAAAAA';
+const JOB_A = 'job_01JJOBAAAAAAAAAAAAAAAAAAAA';
+const JOB_B = 'job_01JJOBBBBBBBBBBBBBBBBBBBBB';
+const IMAGE = 'registry.example.com/sample-app-rover:1.0.0';
+const NOW = new Date('2026-11-24T10:00:00.000Z');
+const resources: HostResources = {
+  cpu_count: 4,
+  cpu_load_pct: 5,
+  mem_total_mb: 8000,
+  mem_used_mb: 2000,
+  disk_total_mb: 100_000,
+  disk_free_mb: 50_000,
+  measured_at: NOW.toISOString(),
+};
+const config = { host_name: 'buildbox', max_agents: 2, draining: false, agent_image: IMAGE, heartbeat_interval_ms: 15_000 };
+
+let dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  dirs = [];
+});
+
+function setup(opts: { joinStatus?: number; selfContainerId?: string | null } = {}) {
+  const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
+  dirs.push(stateDir);
+  const docker = new FakeDocker();
+  const sockets: FakeSocket[] = [];
+  const logs: string[] = [];
+  const joins: unknown[] = [];
+  const fakeFetch = (async (_url: string, init: { body: string }) => {
+    joins.push(JSON.parse(init.body));
+    const status = opts.joinStatus ?? 200;
+    const body =
+      status === 200
+        ? { host_id: HOST, host_name: 'buildbox', credential: 'rqh_secretcredential' }
+        : { error: { code: 'unauthorized', message: 'unknown or already used join token' } };
+    return new Response(JSON.stringify(body), { status });
+  }) as unknown as typeof fetch;
+  const make = (joinToken: string | null = 'rqj_jointoken') =>
+    new Supervisor({
+      controlUrl: 'http://control.example:8640',
+      joinToken,
+      stateDir,
+      docker: new Docker(docker.transport),
+      version: '0.1.0',
+      agentNetwork: 'roverqa',
+      selfContainerId: opts.selfContainerId ?? null,
+      fetch: fakeFetch,
+      openSocket: (url, headers) => {
+        const s = new FakeSocket(url, headers);
+        sockets.push(s);
+        return s;
+      },
+      resources: () => resources,
+      now: () => NOW,
+      log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
+    });
+  const sup = make();
+
+  /** connect() + open + welcome; returns the socket and the pending connect promise. */
+  const connect = async (s: Supervisor = sup, keep: string[] = []) => {
+    const done = s.connect();
+    await until(() => sockets.length > 0 && !sockets.at(-1)!.closed);
+    const ws = sockets.at(-1)!;
+    ws.open();
+    await s.idle();
+    ws.deliver('host.welcome', { protocol_version: 1, host_id: HOST, config, keep_job_ids: keep, server_time: NOW.toISOString() });
+    await s.idle();
+    return { ws, done };
+  };
+  return { stateDir, docker, sockets, logs, joins, sup, make, connect };
+}
+
+/** Wait for a condition that becomes true after pending promises settle (no timers). */
+async function until(pred: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !pred(); i++) await new Promise((r) => setImmediate(r));
+  if (!pred()) throw new Error('condition never became true');
+}
+
+const agentLabels = (job: string) => ({ [L.kind]: 'agent', [L.host]: HOST, [L.job]: job });
+
+describe('enrollment', () => {
+  it('exchanges the join token once and keeps the credential (0600) for later starts', async () => {
+    const { sup, make, joins, stateDir } = setup();
+    const c = await sup.credential();
+    expect(c.host_id).toBe(HOST);
+    expect(joins).toEqual([{ join_token: 'rqj_jointoken', hostname: 'buildbox', platform: 'docker', supervisor_version: '0.1.0' }]);
+    const file = join(stateDir, 'credential.json');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(file, 'utf8')).credential).toBe('rqh_secretcredential');
+
+    const again = make(null); // restart without a join token
+    expect((await again.credential()).credential).toBe('rqh_secretcredential');
+    expect(joins).toHaveLength(1);
+  });
+
+  it('a used or expired join token is fatal (no retry loop)', async () => {
+    const { sup } = setup({ joinStatus: 401 });
+    await expect(sup.credential()).rejects.toThrow(FatalError);
+    await expect(sup.credential()).rejects.toThrow(/already used/);
+  });
+
+  it('dials out with the credential and says hello with resources, docker state and containers', async () => {
+    const { sup, sockets, docker } = setup();
+    docker.images.add(IMAGE);
+    docker.add({ Labels: agentLabels(JOB_A), State: 'running', Image: IMAGE });
+    const done = sup.connect();
+    await until(() => sockets.length === 1);
+    const ws = sockets[0]!;
+    expect(ws.url).toBe('ws://control.example:8640/api/v1/host/ws');
+    expect(ws.headers.authorization).toBe('Bearer rqh_secretcredential');
+    ws.open();
+    await sup.idle();
+    const hello = ws.of('host.hello')[0]!.payload;
+    expect(hello).toMatchObject({ host_id: HOST, platform: 'docker', hostname: 'buildbox', supervisor_version: '0.1.0', resources });
+    expect(hello.docker).toEqual({ reachable: true, version: '27.3.1', image_present: null, error: null });
+    expect(hello.containers).toEqual([expect.objectContaining({ job_id: JOB_A, state: 'running' })]);
+    ws.serverClose(1000);
+    await expect(done).resolves.toBe(1000);
+  });
+
+  it('revoked (4005) and bad credential (4001) stop the supervisor', async () => {
+    const { sup, sockets } = setup();
+    const done = sup.connect();
+    await until(() => sockets.length === 1);
+    sockets[0]!.serverClose(CloseCode.revoked);
+    await expect(done).rejects.toThrow(/revoked/);
+    const again = sup.connect();
+    await until(() => sockets.length === 2);
+    sockets[1]!.serverClose(CloseCode.badToken);
+    await expect(again).rejects.toThrow(FatalError);
+  });
+});
+
+describe('agent containers', () => {
+  it('welcome removes orphans (jobs control no longer expects, leftover doctor containers) and keeps the rest', async () => {
+    const { docker, connect } = setup();
+    const keep = docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    docker.add({ Labels: { [L.kind]: 'agent', [L.host]: HOST } }); // no job label
+    docker.add({ Labels: { [L.kind]: 'doctor', [L.host]: HOST } });
+    const other = docker.add({ Labels: { [L.kind]: 'agent', [L.host]: 'hst_someoneelse', [L.job]: JOB_B } });
+    const unrelated = docker.add({ Labels: {} });
+    const { ws } = await connect(undefined, [JOB_A]);
+    expect([...docker.containers.keys()].sort()).toEqual([keep.Id, other.Id, unrelated.Id].sort());
+    expect(ws.of('host.status')).toHaveLength(1);
+    expect(ws.of('host.status')[0]!.payload.containers.map((c) => c.job_id)).toEqual([JOB_A]);
+  });
+
+  it('agents.start pulls a missing image and starts one fresh container per job with the agent token and control URL', async () => {
+    const { docker, connect, logs, sup } = setup();
+    const { ws } = await connect();
+    ws.deliver('agents.start', {
+      request_id: 'r1',
+      image: IMAGE,
+      agents: [
+        {
+          job_id: JOB_A,
+          agent_name: 'buildbox-1',
+          agent_token: 'rqa_tokenA',
+          control_url: 'http://control.example:8640',
+          env: { EXTRA: '1' },
+        },
+        { job_id: JOB_B, agent_name: 'buildbox-2', agent_token: 'rqa_tokenB', control_url: 'http://control.example:8640', env: {} },
+      ],
+    });
+    await sup.idle();
+    expect(docker.calls).toContain('POST /images/create');
+    const a = docker.byJob(JOB_A)!;
+    expect(a.State).toBe('running');
+    expect(a.Name).toBe(`/roverqa-agent-${JOB_A}`);
+    expect(a.Image).toBe(IMAGE);
+    expect(a.Cmd).toEqual(['run', '--once']);
+    expect(a.Env).toEqual([
+      'EXTRA=1',
+      'ROVERQA_CONTROL_URL=http://control.example:8640',
+      'ROVERQA_AGENT_TOKEN=rqa_tokenA',
+      'ROVERQA_AGENT_NAME=buildbox-1',
+    ]);
+    expect(a.Env.some((e) => e.startsWith('CLAUDE_CODE_OAUTH_TOKEN'))).toBe(false);
+    expect(a.Labels).toEqual(agentLabels(JOB_A));
+    expect(a.HostConfig).toMatchObject({ NetworkMode: 'roverqa', ShmSize: 1024 * 1048576 });
+    const started = ws.of('agents.started')[0]!.payload;
+    expect(started.request_id).toBe('r1');
+    expect(started.results).toEqual([
+      { job_id: JOB_A, container_id: a.Id, error: null },
+      { job_id: JOB_B, container_id: docker.byJob(JOB_B)!.Id, error: null },
+    ]);
+    // Agent tokens never reach the logs.
+    expect(logs.join('\n')).not.toContain('rqa_token');
+  });
+
+  it('reports a pull or start failure per job instead of crashing', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect();
+    docker.pullError = 'pull access denied for registry.example.com/sample-app-rover';
+    const launch = { job_id: JOB_A, agent_name: 'a', agent_token: 'rqa_x', control_url: 'http://control.example:8640', env: {} };
+    ws.deliver('agents.start', { request_id: 'r1', image: IMAGE, agents: [launch] });
+    await sup.idle();
+    expect(ws.of('agents.started')[0]!.payload.results[0]!.error).toContain('pull access denied');
+
+    docker.pullError = null;
+    docker.startError = 'OCI runtime create failed';
+    ws.deliver('agents.start', { request_id: 'r2', image: IMAGE, agents: [launch] });
+    await sup.idle();
+    expect(ws.of('agents.started')[1]!.payload.results[0]).toEqual({
+      job_id: JOB_A,
+      container_id: null,
+      error: expect.stringContaining('OCI runtime'),
+    });
+    expect(docker.byJob(JOB_A)).toBeUndefined(); // the failed container was removed
+  });
+
+  it('an exited job container is reported (agent.exited) and removed on the next status', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 137, OOMKilled: true });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    await sup.sendStatus();
+    expect(ws.of('agent.exited')).toEqual([
+      expect.objectContaining({ payload: expect.objectContaining({ job_id: JOB_A, exit_code: 137, detail: 'out of memory' }) }),
+    ]);
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+    const status = ws.of('host.status').at(-1)!.payload;
+    expect(status.containers.map((c) => c.job_id)).toEqual([JOB_B]);
+    expect(status.docker.image_present).toBe(true);
+  });
+
+  it('agents.stop stops and removes the containers of those jobs only', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 10_000 });
+    await sup.idle();
+    expect(docker.calls.filter((c) => c.endsWith('/stop'))).toHaveLength(1);
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+    expect(docker.byJob(JOB_B)).toBeDefined();
+  });
+});
+
+const DOCTOR_TABLE = [
+  '       Check       Detail                      Fix',
+  '       ----------  --------------------------  ---',
+  'OK     node        v22.12.0                    ',
+  'FAIL   claude cli  claude not found on PATH    Install the claude CLI in the image.',
+  'WARN   memory      1.5 GB free                 Give the container 2 GB or more.',
+  'SKIP   vision      no endpoint configured      ',
+].join('\n');
+
+describe('doctor', () => {
+  it('parses the agent doctor table', () => {
+    expect(parseDoctorTable(DOCTOR_TABLE)).toEqual([
+      { check: 'node', status: 'ok', detail: 'v22.12.0', fix: null },
+      { check: 'claude cli', status: 'fail', detail: 'claude not found on PATH', fix: 'Install the claude CLI in the image.' },
+      { check: 'memory', status: 'warn', detail: '1.5 GB free', fix: 'Give the container 2 GB or more.' },
+      { check: 'vision', status: 'ok', detail: 'skipped: no endpoint configured', fix: null },
+    ]);
+    expect(parseDoctorTable('sh: roverqa-agent: not found')).toEqual([]);
+  });
+
+  it('runs host checks plus the agent doctor in a throwaway container, then removes it', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    docker.doctorOutput = DOCTOR_TABLE;
+    docker.doctorExit = 1;
+    const { ws } = await connect();
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    const report = ws.of('doctor.result')[0]!.payload;
+    expect(report.request_id).toBe('d1');
+    expect(report.report.status).toBe('fail');
+    expect(report.report.checks.map((c) => `${c.status} ${c.check}`)).toEqual([
+      'ok docker',
+      'ok disk',
+      'ok agent image',
+      'ok agent: node',
+      'fail agent: claude cli',
+      'warn agent: memory',
+      'ok agent: vision',
+    ]);
+    expect([...docker.containers.values()].filter((c) => c.Labels[L.kind] === 'doctor')).toHaveLength(0);
+  });
+
+  it('docker unreachable and a missing image come back as failing checks with fixes', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect();
+    docker.pullError = 'manifest unknown';
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    const img = ws.of('doctor.result')[0]!.payload.report.checks.find((c) => c.check === 'agent image')!;
+    expect(img.status).toBe('fail');
+    expect(img.fix).toContain('registry');
+
+    docker.down = true;
+    ws.deliver('doctor.run', { request_id: 'd2', image: IMAGE });
+    await sup.idle();
+    const d = ws.of('doctor.result')[1]!.payload.report;
+    expect(d.checks).toEqual([expect.objectContaining({ check: 'docker', status: 'fail', fix: expect.stringContaining('docker.sock') })]);
+  });
+});
+
+describe('update', () => {
+  it('re-pulls the agent image', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect();
+    ws.deliver('host.update', { request_id: 'u1', agent_image: IMAGE, supervisor_image: null });
+    await sup.idle();
+    expect(ws.of('update.result').map((m) => m.payload.state)).toEqual(['pulling', 'done']);
+    expect(docker.images.has(IMAGE)).toBe(true);
+  });
+
+  it('replaces its own container from the new image (same settings) and the next one cleans up the old one', async () => {
+    const SELF = 'self'.padEnd(64, 'f');
+    const { docker, connect, sup, make } = setup({ selfContainerId: SELF });
+    const self = docker.add({
+      Id: SELF,
+      Name: 'roverqa-host',
+      Image: 'roverqa/host:0.1.0',
+      Env: ['ROVERQA_CONTROL_URL=http://control.example:8640'],
+      Labels: {},
+      HostConfig: {
+        Binds: ['/var/run/docker.sock:/var/run/docker.sock', 'roverqa-host:/var/lib/roverqa-host'],
+        RestartPolicy: { Name: 'unless-stopped' },
+      },
+    });
+    const { ws } = await connect();
+    ws.deliver('host.update', { request_id: 'u1', agent_image: null, supervisor_image: 'roverqa/host:0.2.0' });
+    await sup.idle();
+    expect(ws.of('update.result').map((m) => m.payload.state)).toEqual(['pulling', 'restarting']);
+    expect(sup.replaced).toBe(true);
+    expect(self.Name).toMatch(/^\/roverqa-host-old-\d+$/);
+    const next = docker.find('roverqa-host')!;
+    expect(next.Id).not.toBe(SELF);
+    expect(next).toMatchObject({ Image: 'roverqa/host:0.2.0', State: 'running', Env: self.Env, HostConfig: self.HostConfig });
+
+    // The new supervisor removes the old container on start.
+    const nextSup = make(null);
+    (nextSup as unknown as { o: { selfContainerId: string } }).o.selfContainerId = next.Id;
+    await nextSup.cleanupOldSelf();
+    expect(docker.containers.has(SELF)).toBe(false);
+    expect(docker.containers.has(next.Id)).toBe(true);
+  });
+
+  it('fails cleanly when not running in a visible container', async () => {
+    const { connect, sup } = setup();
+    const { ws } = await connect();
+    ws.deliver('host.update', { request_id: 'u1', agent_image: null, supervisor_image: 'roverqa/host:0.2.0' });
+    await sup.idle();
+    expect(ws.of('update.result').at(-1)!.payload).toMatchObject({ state: 'failed', detail: expect.stringContaining('by hand') });
+    expect(sup.replaced).toBe(false);
+  });
+});
+
+describe('docker client helpers', () => {
+  it('splits image references', () => {
+    expect(splitImage('roverqa/agent')).toEqual({ fromImage: 'roverqa/agent', tag: 'latest' });
+    expect(splitImage('registry.example.com:5000/app/rover:1.2')).toEqual({ fromImage: 'registry.example.com:5000/app/rover', tag: '1.2' });
+    expect(splitImage('registry.example.com:5000/app/rover')).toEqual({ fromImage: 'registry.example.com:5000/app/rover', tag: 'latest' });
+    expect(splitImage('app@sha256:abc')).toEqual({ fromImage: 'app@sha256:abc', tag: '' });
+  });
+
+  it('demuxes multiplexed logs and passes plain text through', () => {
+    expect(demuxLogs(Buffer.concat([muxed('one\n'), muxed('two\n')]))).toBe('one\ntwo\n');
+    expect(demuxLogs(Buffer.from('plain'))).toBe('plain');
+  });
+});
