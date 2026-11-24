@@ -81,6 +81,25 @@ describe('API contract', () => {
       },
     });
     expect(created.id).toMatch(/^prj_/);
+    // No personas given: the five defaults are seeded, each with behaviour hints.
+    expect(created.personas.map((p: { name: string }) => p.name)).toEqual([
+      'Curious first-time user',
+      'Impatient power user',
+      'Keyboard-only user',
+      'Chaos monkey',
+      'Careful admin',
+    ]);
+    expect(created.personas.every((p: { hints: string[] }) => p.hints.length > 0)).toBe(true);
+    // Given personas are kept as they are.
+    const own = await op('createProject', '/api/v1/projects', {
+      body: {
+        name: 'Own personas',
+        target: { platform: 'web', ready: { kind: 'url', url: 'http://localhost:5173/' } },
+        vision_roles: { insight_endpoint_id: 'vep_localgpu' },
+        personas: [{ id: 'per_mine0001', name: 'Mine', system_prompt: 'Just me.' }],
+      },
+    });
+    expect(own.personas.map((p: { id: string }) => p.id)).toEqual(['per_mine0001']);
     expect((await op('getProject', `/api/v1/projects/${created.id}`)).name).toBe('Sample app');
     expect((await op('updateProject', `/api/v1/projects/${created.id}`, { body: { known_limits: ['x'] } })).known_limits).toEqual(['x']);
     await op('getProject', '/api/v1/projects/prj_missing1', { expect: 404 });
