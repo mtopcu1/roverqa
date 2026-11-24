@@ -325,7 +325,9 @@ export class JobRunner {
       peak_context_tokens: brain.peakContextTokens,
     });
     this.log(
-      `session ${index} ended: ${brain.endReason}, ${brain.parts} parts, ${brain.toolCalls} tool calls, ${host.lastStepSeq} steps, peak context ${brain.peakContextTokens}`,
+      `session ${index} ended: ${brain.endReason}, ${brain.parts} parts, ${brain.toolCalls} tool calls, ${host.lastStepSeq} steps, peak context ${brain.peakContextTokens}` +
+        // Without tool calls the log is otherwise silent on why: say what claude answered.
+        (brain.toolCalls === 0 && (brain.error || brain.lastText) ? `; claude: ${(brain.error ?? brain.lastText)!.slice(0, 300)}` : ''),
     );
     return { brain, steps: host.lastStepSeq };
   }
