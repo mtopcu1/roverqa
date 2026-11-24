@@ -7450,6 +7450,15 @@
         ],
         "additionalProperties": false
       },
+      "PickKind": {
+        "type": "string",
+        "enum": [
+          "shortlist",
+          "random",
+          "override",
+          "free"
+        ]
+      },
       "Pinning": {
         "type": "object",
         "properties": {
@@ -7941,6 +7950,9 @@
                 "type": "null"
               }
             ]
+          },
+          "steering": {
+            "$ref": "#/components/schemas/RunSteeringMetrics"
           }
         },
         "required": [
@@ -8088,6 +8100,179 @@
           "failed",
           "cancelled"
         ]
+      },
+      "RunSteeringMetrics": {
+        "type": "object",
+        "properties": {
+          "computed_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "coverage": {
+            "type": "object",
+            "properties": {
+              "screens_known": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "screens_visited": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ratio": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "screens_known",
+              "screens_visited",
+              "ratio"
+            ],
+            "additionalProperties": false
+          },
+          "area_shares": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "share": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "area",
+                "steps",
+                "share"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "largest_area_share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "$ref": "#/components/schemas/PickKind"
+                },
+                "picks": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "findings": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "findings_per_pick": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "picks",
+                "findings",
+                "findings_per_pick"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "brake_activations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "per_agent": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "type": "string",
+                  "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "screens_visited": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "largest_area": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "area": {
+                          "type": "string"
+                        },
+                        "share": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "area",
+                        "share"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "job_id",
+                "steps",
+                "screens_visited",
+                "largest_area"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "computed_at",
+          "steps",
+          "coverage",
+          "area_shares",
+          "largest_area_share",
+          "picks",
+          "brake_activations",
+          "per_agent"
+        ],
+        "additionalProperties": false
       },
       "Screen": {
         "type": "object",
@@ -8829,6 +9014,86 @@
             }
           },
           "credential_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "known_areas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "screens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "visits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "open_exits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "area",
+                "screens",
+                "visits",
+                "open_exits"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "open_suspects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "other_agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "area": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "target": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "agent",
+                "area",
+                "target"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "overlay_vocabulary": {
             "type": "array",
             "items": {
               "type": "string"
