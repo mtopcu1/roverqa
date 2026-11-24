@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
-import { EvidenceItem, ReproAttempt, ReproStep, Severity } from './model/findings.js';
+import { EvidenceItem, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import { ElementOutcome, RouteEdgeBroken } from './model/steering.js';
@@ -169,6 +169,8 @@ export const SuspectReport = named(
     symptom_check: z.string(),
     evidence: z.array(EvidenceItem).min(1),
     reported_at: Timestamp,
+    /** What the agent verified before reporting (spec §22). Missing or failed → control stores rejected_at_gate. */
+    gate: SuspectGate.nullable().optional(),
   }),
 );
 export type SuspectReport = z.infer<typeof SuspectReport>;
@@ -279,6 +281,15 @@ export const JobAssignment = named(
         symptom_check: z.string(),
         /** Crop the check to this region when known (vision cost rule 3). */
         crop_hint: ImageRef.shape.crop_of.unwrap().nullable(),
+        /** Attempts in this job, each on a fresh app (reset in between). */
+        attempts: z.number().int().positive().default(3),
+        /** How to get a fresh app between attempts (from the project's target config). */
+        reset: z.object({ url: z.url().nullable(), command: z.string().nullable() }).default({ url: null, command: null }),
+        /** For the brain-guided fallback when deterministic replay breaks. */
+        title: z.string().default(''),
+        expected: z.string().default(''),
+        actual: z.string().default(''),
+        reported_steps: z.string().default(''),
       })
       .nullable(),
   }),

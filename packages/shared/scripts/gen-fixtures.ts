@@ -2074,7 +2074,7 @@ function main() {
     name: 'TaskBoard (sample)',
     target: { platform: 'web', start_command: 'npm start', ready: { kind: 'url', url: 'http://localhost:3000/' }, reset_command: null },
     pinning: { frozen_clock: '2026-01-15T09:00:00.000Z', data_seed: 'seed-42', expected_to_vary: ['relative timestamps in comments'] },
-    github: { repo: 'example-org/taskboard', evidence_branch: 'rover-evidence', labels: ['rover-qa'], token_ref: 'env:GITHUB_TOKEN' },
+    github: { repo: 'example-org/taskboard', evidence_branch: 'rover-evidence', labels: ['rover'], token_ref: 'env:GITHUB_TOKEN' },
     known_limits: ['Password reset emails are not sent in demo mode.'],
     personas,
     vision_roles: { insight_endpoint_id: VEP, locate_endpoint_id: null },
