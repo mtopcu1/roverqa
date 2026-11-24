@@ -88,7 +88,7 @@ You should see the issue URLs. The issue body shows the steps, expected vs actua
 |---|---|---|---|
 | `github.repo` | project | none | `owner/name` for issues and evidence |
 | `github.evidence_branch` | project | `rover-evidence` | Branch with `rover/<finding_id>/…` evidence (created as an orphan branch) |
-| `github.labels` | project | `["rover"]` | Labels on every issue; the severity (`P0`-`P3`) is added |
+| `github.labels` | project | `["rover"]` | Labels on every issue; `severity:Sx`, `area:<area>` and `rover:flaky` are added (see [issue-format.md](issue-format.md)) |
 | `github.token_ref` | project | `env:GITHUB_TOKEN` | `env:NAME` or `secret:NAME` |
 | `github.auto_file` | project | `false` | File confirmed findings without the dashboard action |
 | `target.reset_url` / `target.reset_command` | project | none | Fresh app between repro attempts |
@@ -105,8 +105,10 @@ Evidence layout on the branch:
 
 | Path | Content |
 |---|---|
-| `rover/<finding_id>/report.md` | Steps, expected vs actual, vision check, screenshots |
-| `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`) |
-| `rover/<finding_id>/symptom.png` | What the gate's symptom check looked at (often a crop) |
+| `rover/<finding_id>/report.md` | The issue body ([issue-format.md](issue-format.md)) with relative image links |
+| `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`), exact actions |
+| `rover/<finding_id>/replay.yaml` | The short replay shown in the issue's "For agents" section |
+| `rover/<finding_id>/symptom.png` | What the symptom check looked at (often a crop) |
+| `rover/<finding_id>/symptom-before.png` | The same crop before the trigger, for before/after checks |
 | `rover/<finding_id>/repro-<n>.png` | The check image of each reproduced attempt |
 | `rover/<finding_id>/steps/<nn>.png` | The recorded screen after each repro step |
