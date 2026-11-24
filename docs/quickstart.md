@@ -94,15 +94,18 @@ agent-1      | [roverqa-agent …] connected to control as agt_…
 agent-1      | [roverqa-agent …] job job_… (discovery) started
 ```
 
-The first step shows up in **Live feed** about 40 seconds after `up` (measured on a 4-core VPS with the images already built).
+The first step shows up in **Live feed** about 40 seconds after `up` once the images are built.
 
 ## How long it takes
 
-| Phase (4-core VPS, 15 GB RAM) | Time |
+Measured on a 4-core VPS with 15 GB RAM:
+
+| Phase | Time |
 |---|---|
-| First `up --build` (no Docker cache) | ~6 min |
-| `up` with built images → first live step | ~40 s |
-| First screen identification on a fresh volume | +20 s once (control downloads the embedder, ~470 MB) |
+| First `up --build` (no Docker cache) | 4 min 20 s |
+| `up` with built images → first live step | 40 s |
+| From `git clone` to the first live step | about 5 min |
+| First start on a fresh volume | control downloads the embedder (~470 MB) in the background right after start |
 
 ## What runs
 
@@ -125,7 +128,7 @@ To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile`
 | Live feed: `claude exited with code 1`, no steps | `CLAUDE_CODE_OAUTH_TOKEN` is missing or expired. Run `claude setup-token` again, update `deploy/.env`, then `docker compose -f deploy/docker-compose.yml up -d agent`. |
 | Vision card in the sidebar is orange: `context … below the 24576 minimum` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts can overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
-| The first step says "Unknown screen" | Control was still downloading the embedder. It is cached in the `control-data` volume afterwards. |
+| The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish. Check `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
 | Start over with empty data | `docker compose -f deploy/docker-compose.yml down -v` removes the volumes (map, steps, token). |
 

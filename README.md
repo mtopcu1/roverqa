@@ -18,6 +18,9 @@ A vision-only AI tester with memory. Rover uses your app the way a user does, by
 - **Claude subscription mode** runs the official `claude` CLI with *your* login token, which you create yourself. You are responsible for using it within Anthropic's terms.
 - **Use test credentials only.** Never give Rover real accounts. Evidence (screenshots, steps) may end up in issues, and issues can be public.
 
+## Try it
+One command starts control + dashboard, the TaskBoard sample app and one agent: see [docs/quickstart.md](docs/quickstart.md).
+
 ## Development
 Requires Node 22 and pnpm (version pinned in `package.json`).
 
@@ -34,6 +37,8 @@ pnpm gen        # regenerate packages/shared/openapi.json and the sample fixture
 | [`packages/control`](packages/control) | Control server (stub) and the SQLite schema (`migrations/`) |
 | [`packages/agent`](packages/agent) | Supervisor, agent and MCP server (stub) |
 | [`packages/dashboard`](packages/dashboard) | React + Vite dashboard (stub) |
+| [`deploy`](deploy) | Docker Compose stack, images, first-start bootstrap |
+| [`e2e`](e2e) | End-to-end test of the whole stack (fake brain, mock vision) |
 
 See [docs/architecture.md](docs/architecture.md) for the data flow and protocol, and [docs/decisions.md](docs/decisions.md) for builder decisions.
 
