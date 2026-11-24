@@ -25,13 +25,22 @@ flowchart LR
 | `checklist()` | agent | Untried elements, untried input classes, Escape/Back, double-click, unscrolled parts. |
 | `act()` | Claude, checked by the agent | One interaction plus its immediate follow-up. The agent checks the effect (see [Act-outcome check](#act-outcome-check)). |
 
+Headless brains rarely ask for the shortlist or the checklist themselves, so the agent pushes both:
+
+| Pushed into the `act()` result | When |
+|---|---|
+| Arrival checklist | First arrival at a screen in this session |
+| Shortlist ("Memory suggests where to go next") | After 6 acts without a pick, or when the current screen's checklist is done |
+
+If the brain acts after seeing a shortlist without calling `pick_target()`, the agent records an **implicit pick**: the shortlist target its instruction names, or an override with the instruction as the reason.
+
 ## Act-outcome check
 
 Midscene's own "ok" is never trusted alone. After every act the agent compares the before and after screenshots with a pixel diff. No vision call is needed for that.
 
 | Pixel diff | Outcome | Brain is told |
 |---|---|---|
-| Nothing changed | the act is retried once with deep-locate (crop + re-locate every target) | still nothing: `act_failed`, "not an app bug by itself" |
+| Nothing changed (fewer than 24 pixels, or a ≤ 3 px line such as a caret) | the act is retried once with deep-locate (crop + re-locate every target) | still nothing: `act_failed`, "not an app bug by itself" |
 | Changed in place | `local` | "changed this screen in place" |
 | Another screen or overlay | `exit` | "went to another screen" |
 
@@ -84,6 +93,13 @@ The screen description adds three lists, so details that hid bugs in earlier run
 | `occlusions` | `floating help button covers the Next link` |
 
 Area and overlay names reuse the map's vocabulary and never carry content (record titles, ids, counts, theme words).
+
+## Deep-locate
+
+Targets under ~50 px get a second, cropped locate pass. The refined point must stay inside the first pass's box; otherwise the first pass is kept. Steps record the point that was actually tapped.
+
+> [!WARNING]
+> Unbounded refinements moved taps on short text links off the link (onto the table row) and produced "clicking X does nothing" false positives. Keep the inside-the-box rule.
 
 ## Troubleshooting
 
