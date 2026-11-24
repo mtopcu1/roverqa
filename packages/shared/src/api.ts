@@ -19,7 +19,9 @@ import {
   VisionCostPolicy,
   VisionEndpoint,
 } from './config.js';
+import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
 import { Finding, FindingStatus, Severity } from './model/findings.js';
+import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, Run, RunStatus, Step } from './model/runs.js';
 import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
@@ -41,6 +43,7 @@ export const ApiError = named(
 export type ApiError = z.infer<typeof ApiError>;
 
 const Ok = named('Ok', z.object({ ok: z.literal(true) }));
+const HostCommandResponse = named('HostCommandResponse', z.object({ queued: z.boolean() }));
 
 function page<T extends z.ZodType>(name: string, item: T) {
   return named(name, z.object({ items: z.array(item), page: Pagination }));
@@ -228,7 +231,20 @@ export interface RouteDef {
   path: string;
   operationId: string;
   summary: string;
-  tag: 'auth' | 'projects' | 'settings' | 'runs' | 'agents' | 'map' | 'findings' | 'usage' | 'blobs' | 'events' | 'agent-transport';
+  tag:
+    | 'auth'
+    | 'projects'
+    | 'settings'
+    | 'runs'
+    | 'agents'
+    | 'map'
+    | 'findings'
+    | 'usage'
+    | 'blobs'
+    | 'events'
+    | 'hosts'
+    | 'agent-transport'
+    | 'host-transport';
   params?: z.ZodObject;
   query?: z.ZodObject;
   body?: z.ZodType;
@@ -251,6 +267,7 @@ const P = {
   screen: z.object({ screen_id: id('screen') }),
   finding: z.object({ finding_id: id('finding') }),
   agent: z.object({ agent_id: id('agent') }),
+  host: z.object({ host_id: id('host') }),
   blob: z.object({ sha256: Sha256 }),
 };
 
@@ -809,6 +826,91 @@ export const API_ROUTES = [
     responseContentType: 'text/event-stream',
   },
 
+  // --- hosts (machines that run agents)
+  {
+    method: 'get',
+    path: v1('/hosts'),
+    operationId: 'listHosts',
+    summary: 'Agent hosts, including the `manual` pseudo-host for agents started by hand',
+    tag: 'hosts',
+    response: named('HostList', z.array(Host)),
+  },
+  {
+    method: 'post',
+    path: v1('/hosts'),
+    operationId: 'createHost',
+    summary: 'Add a host: returns a single-use join token (60 min) and the copy-paste command',
+    tag: 'hosts',
+    body: CreateHostRequest,
+    response: HostEnrollment,
+    status: 201,
+  },
+  {
+    method: 'get',
+    path: v1('/hosts/{host_id}'),
+    operationId: 'getHost',
+    summary: 'One host (the Add host checklist polls this)',
+    tag: 'hosts',
+    params: P.host,
+    response: Host,
+  },
+  {
+    method: 'patch',
+    path: v1('/hosts/{host_id}'),
+    operationId: 'updateHost',
+    summary: 'Rename, set max agents, drain or undrain, set the agent image',
+    tag: 'hosts',
+    params: P.host,
+    body: UpdateHostRequest,
+    response: Host,
+  },
+  {
+    method: 'delete',
+    path: v1('/hosts/{host_id}'),
+    operationId: 'removeHost',
+    summary: 'Revoke and remove a host; its running jobs fail',
+    tag: 'hosts',
+    params: P.host,
+    response: Ok,
+  },
+  {
+    method: 'post',
+    path: v1('/hosts/{host_id}/join-token'),
+    operationId: 'createHostJoinToken',
+    summary: 'Issue a new join token for a host that has not enrolled yet (the old one stops working)',
+    tag: 'hosts',
+    params: P.host,
+    response: HostEnrollment,
+  },
+  {
+    method: 'post',
+    path: v1('/hosts/{host_id}/revoke'),
+    operationId: 'revokeHost',
+    summary: "Revoke the host credential; closes the host's connection and its agents' connections",
+    tag: 'hosts',
+    params: P.host,
+    response: Host,
+  },
+  {
+    method: 'post',
+    path: v1('/hosts/{host_id}/doctor'),
+    operationId: 'runHostDoctor',
+    summary: 'Ask the supervisor to run doctor; the report lands on the host',
+    tag: 'hosts',
+    params: P.host,
+    response: HostCommandResponse,
+  },
+  {
+    method: 'post',
+    path: v1('/hosts/{host_id}/update'),
+    operationId: 'updateHostSoftware',
+    summary: 'Pull the agent image again and, if a version is given, update the supervisor (best effort)',
+    tag: 'hosts',
+    params: P.host,
+    body: named('UpdateHostSoftwareRequest', z.object({ version: z.string().min(1).nullable().default(null) })),
+    response: HostCommandResponse,
+  },
+
   // --- agent transport (agent token)
   {
     method: 'put',
@@ -826,6 +928,26 @@ export const API_ROUTES = [
     operationId: 'agentWebSocket',
     summary: 'WebSocket upgrade for the agent protocol (see AgentMessage / ControlMessage)',
     tag: 'agent-transport',
+    response: null,
+    status: 101,
+  },
+  // --- host transport (supervisor)
+  {
+    method: 'post',
+    path: HOST_JOIN_PATH,
+    operationId: 'hostJoin',
+    summary: 'Supervisor exchanges its single-use join token for a host credential (once)',
+    tag: 'host-transport',
+    public: true,
+    body: HostJoinRequest,
+    response: HostJoinResponse,
+  },
+  {
+    method: 'get',
+    path: HOST_WS_PATH,
+    operationId: 'hostWebSocket',
+    summary: 'WebSocket upgrade for the supervisor protocol (see HostMessage / HostControlMessage)',
+    tag: 'host-transport',
     response: null,
     status: 101,
   },

@@ -260,6 +260,8 @@ export const TargetApp = named(
     ]),
     /** Native installs: script that wipes app data between jobs. */
     reset_command: z.string().nullable().default(null),
+    /** URL that resets the app to its seeded state (POST, then GET on 405). Used between repro attempts. */
+    reset_url: z.url().nullable().optional(),
   }),
 );
 
@@ -279,8 +281,11 @@ export const GitHubTarget = named(
     /** owner/name */
     repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
     evidence_branch: z.string().min(1).default('rover-evidence'),
-    labels: z.array(z.string()).default(['rover-qa']),
+    /** Added to every issue, plus the severity (P0-P3). */
+    labels: z.array(z.string()).default(['rover']),
     token_ref: SecretRef.default('env:GITHUB_TOKEN'),
+    /** File confirmed findings automatically (missing = false); otherwise the dashboard's "File issue" action does it. */
+    auto_file: z.boolean().optional(),
   }),
 );
 
@@ -347,7 +352,10 @@ export type UsageCaps = z.infer<typeof UsageCaps>;
 export const FindingsPolicy = named(
   'FindingsPolicy',
   z.object({
-    repro_attempts: z.number().int().positive().default(2),
+    /** Attempts per repro job, each on a fresh app. */
+    repro_attempts: z.number().int().positive().default(3),
+    /** Reproduced attempts needed for `reproduced`; at least one but fewer is `flaky`, none `not_reproduced`. */
+    repro_confirm_min: z.number().int().positive().default(2),
     retry_unconfirmed_after_hours: z.number().positive().default(24),
     drop_after_unconfirmed_attempts: z.number().int().positive().default(4),
     /** Cosine on the finding embedding above which two findings are the same bug. */
@@ -356,6 +364,8 @@ export const FindingsPolicy = named(
     seen_again_throttle_hours: z.number().positive().default(24),
     /** Look back this far for recent closed issues when deduping. */
     dedupe_recent_closed_days: z.number().int().positive().default(30),
+    /** Cosine between a suspect and a known-limit text above which the suspect is closed as known_limit. */
+    known_limit_threshold: z.number().min(0).max(1).default(0.9),
   }),
 );
 export type FindingsPolicy = z.infer<typeof FindingsPolicy>;
