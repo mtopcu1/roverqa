@@ -1413,388 +1413,6 @@
         }
       }
     },
-    "/api/v1/hosts": {
-      "get": {
-        "operationId": "listHosts",
-        "summary": "Agent hosts, including the `manual` pseudo-host for agents started by hand",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Agent hosts, including the `manual` pseudo-host for agents started by hand",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "createHost",
-        "summary": "Add a host: returns a single-use join token (60 min) and the copy-paste command",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": "Add a host: returns a single-use join token (60 min) and the copy-paste command",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostEnrollment"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateHostRequest"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/hosts/{host_id}": {
-      "get": {
-        "operationId": "getHost",
-        "summary": "One host (the Add host checklist polls this)",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "One host (the Add host checklist polls this)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Host"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "operationId": "updateHost",
-        "summary": "Rename, set max agents, drain or undrain, set the agent image",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Rename, set max agents, drain or undrain, set the agent image",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Host"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateHostRequest"
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "operationId": "removeHost",
-        "summary": "Revoke and remove a host; its running jobs fail",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Revoke and remove a host; its running jobs fail",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ok"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/hosts/{host_id}/join-token": {
-      "post": {
-        "operationId": "createHostJoinToken",
-        "summary": "Issue a new join token for a host that has not enrolled yet (the old one stops working)",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Issue a new join token for a host that has not enrolled yet (the old one stops working)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostEnrollment"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/hosts/{host_id}/revoke": {
-      "post": {
-        "operationId": "revokeHost",
-        "summary": "Revoke the host credential; closes the host's connection and its agents' connections",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Revoke the host credential; closes the host's connection and its agents' connections",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Host"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/hosts/{host_id}/doctor": {
-      "post": {
-        "operationId": "runHostDoctor",
-        "summary": "Ask the supervisor to run doctor; the report lands on the host",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Ask the supervisor to run doctor; the report lands on the host",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostCommandResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/hosts/{host_id}/update": {
-      "post": {
-        "operationId": "updateHostSoftware",
-        "summary": "Pull the agent image again and, if a version is given, update the supervisor (best effort)",
-        "tags": [
-          "hosts"
-        ],
-        "parameters": [
-          {
-            "name": "host_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Pull the agent image again and, if a version is given, update the supervisor (best effort)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostCommandResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateHostSoftwareRequest"
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/agents": {
       "get": {
         "operationId": "listAgents",
@@ -2763,6 +2381,388 @@
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts": {
+      "get": {
+        "operationId": "listHosts",
+        "summary": "Agent hosts, including the `manual` pseudo-host for agents started by hand",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Agent hosts, including the `manual` pseudo-host for agents started by hand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createHost",
+        "summary": "Add a host: returns a single-use join token (60 min) and the copy-paste command",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Add a host: returns a single-use join token (60 min) and the copy-paste command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostEnrollment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHostRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}": {
+      "get": {
+        "operationId": "getHost",
+        "summary": "One host (the Add host checklist polls this)",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One host (the Add host checklist polls this)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateHost",
+        "summary": "Rename, set max agents, drain or undrain, set the agent image",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rename, set max agents, drain or undrain, set the agent image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHostRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHost",
+        "summary": "Revoke and remove a host; its running jobs fail",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke and remove a host; its running jobs fail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/join-token": {
+      "post": {
+        "operationId": "createHostJoinToken",
+        "summary": "Issue a new join token for a host that has not enrolled yet (the old one stops working)",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Issue a new join token for a host that has not enrolled yet (the old one stops working)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostEnrollment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/revoke": {
+      "post": {
+        "operationId": "revokeHost",
+        "summary": "Revoke the host credential; closes the host's connection and its agents' connections",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke the host credential; closes the host's connection and its agents' connections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/doctor": {
+      "post": {
+        "operationId": "runHostDoctor",
+        "summary": "Ask the supervisor to run doctor; the report lands on the host",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ask the supervisor to run doctor; the report lands on the host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostCommandResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{host_id}/update": {
+      "post": {
+        "operationId": "updateHostSoftware",
+        "summary": "Pull the agent image again and, if a version is given, update the supervisor (best effort)",
+        "tags": [
+          "hosts"
+        ],
+        "parameters": [
+          {
+            "name": "host_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^hst_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pull the agent image again and, if a version is given, update the supervisor (best effort)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostCommandResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHostSoftwareRequest"
               }
             }
           }
