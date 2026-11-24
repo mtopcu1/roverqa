@@ -2,7 +2,9 @@
 // Rover QA first-start bootstrap, through the public API only (no database access). Idempotent: run it as often as
 // you like. It
 //   1. waits for control and signs in with the admin password,
-//   2. creates or updates the vision endpoint from ROVER_VISION_* env,
+//   2. stores ROVERQA_VISION_API_KEY (when passed in) as the control secret of the same name and creates or updates
+//      the vision endpoint from ROVER_VISION_* env, its key ref pointing at that secret (so host-started agents,
+//      which only get what control sends, can use it too),
 //   3. creates the project for the app under test (control seeds the five default personas) and stores the app's
 //      test credentials,
 //   4. stores CLAUDE_CODE_OAUTH_TOKEN (when passed in) as the control secret of the same name, so it never sits in an
@@ -61,7 +63,9 @@ async function waitForControl() {
   }
 }
 
-function visionEndpoint() {
+const VISION_SECRET = 'ROVERQA_VISION_API_KEY';
+
+function visionEndpoint(keyRef) {
   const base = env.ROVER_VISION_BASE_URL;
   const model = env.ROVER_VISION_MODEL;
   if (!base || !model) fail('set ROVER_VISION_BASE_URL and ROVER_VISION_MODEL');
@@ -69,8 +73,8 @@ function visionEndpoint() {
     id: ENDPOINT_ID,
     name: env.ROVER_VISION_NAME ?? 'Vision model',
     base_url: base,
-    // A ref, never the key: the agent resolves it from its own environment.
-    api_key_ref: env.ROVER_VISION_API_KEY_REF || 'env:ROVERQA_VISION_API_KEY',
+    // A ref, never the key: secret:… is handed to agents per job by control, env:… is read from the agent's own env.
+    api_key_ref: keyRef,
     model,
     family: env.ROVER_VISION_FAMILY ?? 'qwen3-vl',
     ...(env.ROVER_VISION_CONTEXT ? { max_context_tokens: Number(env.ROVER_VISION_CONTEXT) } : {}),
@@ -83,14 +87,25 @@ async function main() {
   log(`control ${health.version} is up at ${CONTROL}`);
   await api('post', '/auth/login', { password: PASSWORD });
 
-  // 1. vision endpoint (+ brain model)
+  // 1. vision key → Settings → Secrets, vision endpoint (+ brain model)
+  if (env.ROVERQA_VISION_API_KEY) {
+    await api('put', `/settings/secrets/${VISION_SECRET}`, {
+      value: env.ROVERQA_VISION_API_KEY.trim(),
+      kind: 'api_key',
+      description: 'Vision endpoint key, set by bootstrap',
+      mask_in_screenshots: true,
+    });
+    log(`secret ${VISION_SECRET} stored (Settings → Secrets)`);
+  }
+  const hasVisionKey = (await api('get', '/settings/secrets')).some((x) => x.name === VISION_SECRET);
+  const keyRef = env.ROVER_VISION_API_KEY_REF || (hasVisionKey ? `secret:${VISION_SECRET}` : `env:${VISION_SECRET}`);
   const settings = await api('get', '/settings');
-  const ep = visionEndpoint();
+  const ep = visionEndpoint(keyRef);
   const others = settings.vision_endpoints.filter((e) => e.id !== ep.id);
   const patch = { vision_endpoints: [...others, { ...(settings.vision_endpoints.find((e) => e.id === ep.id) ?? {}), ...ep }] };
   if (env.ROVERQA_BRAIN_MODEL) patch.brain = { ...settings.brain, model: env.ROVERQA_BRAIN_MODEL };
   await api('patch', '/settings', patch);
-  log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url}`);
+  log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url} (key ${keyRef})`);
 
   // 2. project (+ default personas) + credentials
   const projects = await api('get', '/projects');
