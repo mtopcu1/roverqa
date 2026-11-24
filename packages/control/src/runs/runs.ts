@@ -190,7 +190,19 @@ export class Runs {
       const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
       if (!agentId) continue;
       idle = idle.filter((a) => a !== agentId);
-      this.assign(job, agentId);
+      try {
+        this.assign(job, agentId);
+      } catch (e) {
+        // A job that can't be assigned (e.g. its persona was removed) fails on its own; it must not break the
+        // agent frame that triggered this tick.
+        this.saveJob({
+          ...job,
+          status: 'failed',
+          ended_at: this.now(),
+          outcome_summary: `cannot assign: ${(e as Error).message}`.slice(0, 500),
+        });
+        idle.push(agentId);
+      }
     }
   }
 

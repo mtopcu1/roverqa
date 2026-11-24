@@ -290,6 +290,20 @@ describe('findings flow', () => {
     expect(gh.issues[0]!.body).toContain('> filed by hand');
   });
 
+  it('a repro job that cannot be assigned fails on its own; the agent stays connected', async () => {
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    const p = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...p, personas: [] });
+    await finishJob(jobId);
+    const f = await waitFinding(s.finding_id, 'not_reproduced');
+    expect(f.history.at(-1)!.note).toContain('cannot assign');
+    expect(agent.connected).toBe(true);
+    expect(agent.closeCode).toBeNull();
+  });
+
   it('closes suspects matching a known limit without a repro job', async () => {
     const { steps } = await exploreSteps();
     const s = suspect(steps, {

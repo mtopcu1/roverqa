@@ -154,13 +154,18 @@ export class FindingsPipeline implements FindingsFlow {
     }
     if (f.status !== 'repro_queued') f = this.f.transition(f.id, 'repro_queued', 'control', null);
     const reporting = this.d.store.job(this.d.store.session(f.reported_session_id).job_id);
+    // Same persona (viewport, locale) as the report; fall back to the project's first one if it was removed.
+    const personas = this.d.store.project(f.project_id).personas;
+    const personaId = personas.some((p) => p.id === reporting.persona_id)
+      ? reporting.persona_id
+      : (personas[0]?.id ?? reporting.persona_id);
     const now = this.d.clock.now();
     const job: Job = {
       id: newId('job', now.getTime()),
       project_id: f.project_id,
       run_id: null,
       kind: 'repro',
-      persona_id: reporting.persona_id,
+      persona_id: personaId,
       mode: null,
       finding_id: f.id,
       agent_id: null,
