@@ -19,6 +19,7 @@ import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import { Dedupe } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
+import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 
@@ -285,7 +286,7 @@ export class FindingsPipeline implements FindingsFlow {
     const f = this.f.get(id);
     if (f.status !== 'confirmed') throw new ControlError('conflict', `finding ${id} is ${f.status}; only confirmed findings can be filed`);
     const project: ProjectConfig = this.d.store.project(f.project_id);
-    const link = await this.d.filer.file(project, f, note);
+    const link = await this.d.filer.file(project, f, note, issueContext(this.d.db, project, f));
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
   }

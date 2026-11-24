@@ -15,7 +15,16 @@ import { noopFindingsFlow } from '../src/findings/findings.js';
 import { evaluateGate } from '../src/findings/gate.js';
 import { matchKnownLimit } from '../src/findings/known-limits.js';
 import { buildReproPath, MAX_REPRO_STEPS, replayActions } from '../src/findings/repro-plan.js';
-import { buildEvidence, issueLabels, issueTitle, reportMarkdown } from '../src/github/evidence.js';
+import {
+  buildEvidence,
+  emptyContext,
+  type IssueContext,
+  issueBody,
+  issueLabels,
+  issueTitle,
+  maskSecrets,
+  replayYaml,
+} from '../src/github/evidence.js';
 import { resolveSecretRef } from '../src/github/token.js';
 import { ManualClock } from '../src/util/clock.js';
 import { ControlError } from '../src/util/errors.js';
@@ -228,23 +237,145 @@ describe('evidence and issue formatting', () => {
     gate: { ...passGate!, passed: true, reason: null },
     occurrences: 3,
   };
-  it('report has steps, expected vs actual, the vision check and image links', () => {
-    const md = reportMarkdown(f, [{ url: 'https://x.test/a.png', caption: 'After step 2' }], { replay: 'https://x.test/replay.json' });
-    expect(md).toContain('## Steps to reproduce\nStart from a fresh app (seeded data), then:\n\n1. ');
-    expect(md).toContain('← symptom appears');
-    expect(md).toContain(`## Expected\n${f.expected}`);
-    expect(md).toContain(`## Actual\n${f.actual}`);
-    expect(md).toContain('**Seen:** 3×');
-    expect(md).toContain('![After step 2](https://x.test/a.png)');
-    expect(md).toContain('[replay.json](https://x.test/replay.json)');
+  const ctx: IssueContext = {
+    screen: 'Tasks › New task',
+    area: 'Tasks',
+    run: { id: 'run_tb0014', number: 14 },
+    persona: 'Impatient power user',
+    job_id: 'job_tb0014a',
+    environment: {
+      build_id: 'sample-app 1.4.2',
+      data_seed: 'seed-1',
+      fresh_app: true,
+      app_clock: '2026-01-15T09:00:00.000Z',
+      viewport: { width: 1280, height: 720, device_scale_factor: 1 },
+      locale: 'en-US',
+      timezone: 'UTC',
+      platform: 'web',
+      vision_model: 'Qwen/Qwen3-VL-8B-Instruct-FP8',
+      vision_family: 'qwen3-vl',
+      brain_model: 'sonnet',
+      roverqa_version: '0.1.0',
+    },
+    screen_names: new Map(),
+    closest: { number: 7, similarity: 0.41 },
+  };
+  // The sample finding with recorded actions, as a real filing has them.
+  const sample: Finding = {
+    ...f,
+    repro_path: f.repro_path.map((s, i) => ({
+      ...s,
+      instruction: ['sign in with "{{cred:admin_email}}"', 'click "New task"', 'click "Save" with an empty title'][i] ?? s.instruction,
+      expected_screen_id: i === 0 ? 'scr_tasks' : 'scr_newtask',
+      expected_after: image,
+      actions: [
+        i === 0
+          ? {
+              action_type: 'Input',
+              center: [640, 300],
+              text: '{{cred:admin_email}}',
+              key: null,
+              scroll: null,
+              locate_prompt: 'Email field',
+            }
+          : {
+              action_type: 'Tap',
+              center: [100 + i * 200, 80 + i * 10],
+              text: null,
+              key: null,
+              scroll: null,
+              locate_prompt: i === 1 ? 'New task button' : 'Save button',
+            },
+      ],
+    })),
+  };
+  const ctxNames: IssueContext = {
+    ...ctx,
+    screen_names: new Map([
+      ['scr_tasks', 'Tasks'],
+      ['scr_newtask', 'Tasks › New task'],
+    ]),
+  };
+  const images = buildEvidence(sample, () => Buffer.from('png'), ctxNames).images;
+  const body = issueBody(
+    sample,
+    ctxNames,
+    images,
+    (p) => `https://github.com/example-org/sample-app/raw/0123abcd/${p}`,
+    'rover-evidence@0123abcd',
+  );
+
+  it('issue body matches the approved format (snapshot)', async () => {
+    await expect(body).toMatchFileSnapshot('__snapshots__/issue-body.md');
+  });
+  it('attention order: summary, facts, steps, expected, actual, one screenshot, then collapsed sections', () => {
+    const at = (s: string) => body.indexOf(s);
+    expect(body.startsWith('**')).toBe(true);
+    const order = [
+      '| Severity | S',
+      '### Steps to reproduce',
+      '### Expected',
+      '### Actual',
+      '![',
+      '<summary><b>Evidence</b>',
+      '<summary><b>For agents</b>',
+      '<sub>Filed by Rover QA',
+    ];
+    for (let i = 1; i < order.length; i++) expect(at(order[i]!)).toBeGreaterThan(at(order[i - 1]!));
+    const top = body.slice(0, at('<details>'));
+    expect(top).not.toMatch(/\(\d+, \d+\)|finding_|run_tb|job_/); // no coordinates or ids above the fold
+    expect(top.match(/!\[/g)).toHaveLength(1);
+    expect(body).toContain('| Reproduced | ');
+    expect(body).toContain('| Found | run #14 · persona "Impatient power user" · ');
+    expect(body).toContain('rover-evidence@0123abcd');
+    expect(body).toContain("Add the label `rover:intended` and Rover won't report it again.");
+  });
+  it('secrets are masked everywhere', () => {
+    expect(maskSecrets('type {{cred:admin_password}} into "Password"')).toBe('type ‹secret› into "Password"');
+    const g: Finding = {
+      ...f,
+      repro_path: [
+        {
+          ...f.repro_path[0]!,
+          instruction: 'type {{cred:admin_password}} into the "Password" field',
+          actions: [
+            {
+              ...(f.repro_path[0]!.actions?.[0] ?? { action_type: 'Input', locate_prompt: 'Password field' }),
+              action_type: 'Input',
+              text: '{{cred:admin_password}}',
+            },
+          ],
+        },
+      ],
+    } as Finding;
+    const out = issueBody(g, ctx, [], (p) => p) + replayYaml(g, ctx);
+    expect(out).not.toContain('admin_password');
+    expect(out).toContain('‹secret›');
+    expect(out).toContain('the **Password** field');
   });
   it('bundle skips missing blobs and always has replay + report', () => {
-    const ev = buildEvidence(f, (sha) => (sha === image.sha256 ? Buffer.from('png') : null));
-    expect(ev.files.map((x) => x.path)).toEqual([`rover/${f.id}/symptom.png`, `rover/${f.id}/replay.json`, `rover/${f.id}/report.md`]);
+    const key = f.repro_attempts.find((a) => a.vision_check)?.vision_check?.image.sha256 ?? image.sha256;
+    const ev = buildEvidence(f, (sha) => (sha === key ? Buffer.from('png') : null));
+    expect(ev.files.map((x) => x.path)).toEqual([
+      `rover/${f.id}/symptom.png`,
+      `rover/${f.id}/replay.json`,
+      `rover/${f.id}/replay.yaml`,
+      `rover/${f.id}/report.md`,
+    ]);
   });
   it('labels and title', () => {
-    expect(issueLabels(['rover', 'S2'], { severity: 'S2' })).toEqual(['rover', 'S2']);
-    expect(issueTitle({ title: 'x'.repeat(200) })).toHaveLength(120);
+    expect(issueLabels(['rover'], { severity: 'S2' }, 'Tasks › Board')).toEqual(['rover', 'severity:S2', 'area:tasks-board']);
+    const flaky = {
+      ...f,
+      repro_attempts: f.repro_attempts.map((a, i) => ({ ...a, outcome: i === 0 ? ('reproduced' as const) : ('not_reproduced' as const) })),
+    };
+    expect(issueLabels(['rover'], flaky)).toContain('rover:flaky');
+    expect(issueTitle({ title: 'x'.repeat(200), severity: 'S3' })).toHaveLength(90);
+    expect(issueTitle({ title: 'Save does nothing when clicking Save.', severity: 'S2' }, 'Settings')).toBe(
+      '[S2] Settings: save does nothing when clicking Save',
+    );
+    expect(issueTitle({ title: 'Settings: the toggle resets', severity: 'S4' }, 'Settings')).toBe('[S4] Settings: the toggle resets');
+    expect(emptyContext().screen).toBeNull();
   });
 });
 
