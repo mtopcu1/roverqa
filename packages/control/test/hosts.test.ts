@@ -1,0 +1,505 @@
+// Hosts & enrollment: join tokens, revoke, scheduling onto hosts (max / drain / health), container reconcile.
+// The service tests drive Hosts directly with a recording HostLink and a ManualClock; the socket test at the end runs
+// a scripted supervisor and a FakeAgent against a real server. No sleeps: every wait is on a frame or a close.
+import {
+  type AgentContainer,
+  CloseCode,
+  HOST_JOIN_PATH,
+  HOST_PROTOCOL_VERSION,
+  HOST_WS_PATH,
+  type HostControlMessage,
+  type HostDocker,
+  type HostMessage,
+  type HostResources,
+  JOIN_TOKEN_TTL_MS,
+  MANUAL_HOST_ID,
+} from '@roverqa/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+import type { HostLink } from '../src/hosts/hosts.js';
+import { START_TIMEOUT_MS } from '../src/hosts/hosts.js';
+import { ManualClock } from '../src/util/clock.js';
+import { FakeAgent } from './fake-agent.js';
+import { serverControl, testControl } from './helpers/control.js';
+
+// biome-ignore lint/suspicious/noExplicitAny: tests read recorded payloads loosely; the hub validates real frames.
+type Sent = { hostId: string; type: HostControlMessage['type']; payload: any };
+
+const IMAGE = 'registry.example.com/sample-app-rover:1.0.0';
+const resources = (t: string): HostResources => ({
+  cpu_count: 8,
+  cpu_load_pct: 12,
+  mem_total_mb: 16_000,
+  mem_used_mb: 4_000,
+  disk_total_mb: 200_000,
+  disk_free_mb: 120_000,
+  measured_at: t,
+});
+const dockerOk: HostDocker = { reachable: true, version: '27.3.1', image_present: true, error: null };
+
+/** A HostLink that records frames instead of sending them. */
+class RecordingLink implements HostLink {
+  connected = new Set<string>();
+  sent: Sent[] = [];
+  disconnected: string[] = [];
+  isConnected(hostId: string) {
+    return this.connected.has(hostId);
+  }
+  send: HostLink['send'] = (hostId, type, payload) => {
+    if (!this.connected.has(hostId)) return false;
+    this.sent.push({ hostId, type, payload });
+    return true;
+  };
+  disconnect(hostId: string) {
+    this.disconnected.push(hostId);
+    this.connected.delete(hostId);
+  }
+  of(type: Sent['type']) {
+    return this.sent.filter((s) => s.type === type);
+  }
+}
+
+let cleanup: (() => unknown) | null = null;
+afterEach(async () => {
+  await cleanup?.();
+  cleanup = null;
+});
+
+function setup() {
+  const clock = new ManualClock();
+  const t = testControl({ clock });
+  cleanup = t.close;
+  const link = new RecordingLink();
+  t.ctl.hosts.link = link;
+  const now = () => clock.now().toISOString();
+
+  /** Create via the API, join, connect, hello + a clean doctor report. */
+  const enroll = async (name: string, max: number, opts: { image?: string | null; docker?: HostDocker } = {}) => {
+    clock.advance(1); // distinct created_at: ties on free slots go to the older host
+    const created = await t.call('POST', '/api/v1/hosts', { name, platform: 'docker', max_agents: max, agent_image: opts.image ?? IMAGE });
+    expect(created.status).toBe(201);
+    const id = created.body.host.id as string;
+    t.ctl.hosts.join({
+      join_token: created.body.join_token.secret,
+      hostname: `${name}.local`,
+      platform: 'docker',
+      supervisor_version: '0.1.0',
+    });
+    link.connected.add(id);
+    t.ctl.hosts.onHello(id, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: id,
+      supervisor_version: '0.1.0',
+      platform: 'docker',
+      hostname: `${name}.local`,
+      resources: resources(now()),
+      docker: opts.docker ?? dockerOk,
+      containers: [],
+    });
+    t.ctl.hosts.onDoctorResult(id, link.of('doctor.run').at(-1)?.payload.request_id ?? 'x', {
+      ran_at: now(),
+      status: 'ok',
+      checks: [{ check: 'docker', status: 'ok', detail: 'reachable', fix: null }],
+    });
+    return id;
+  };
+
+  const startRun = (n: number) =>
+    t.call('POST', '/api/v1/projects/prj_taskboard/runs', {
+      fleet: Array.from({ length: n }, () => ({ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } })),
+    });
+
+  const starts = (hostId?: string) => link.of('agents.start').filter((s) => !hostId || s.hostId === hostId);
+  const job = (id: string) => t.ctl.store.job(id);
+  const tokenOf = (agentId: string) =>
+    (t.ctl.db.prepare('SELECT token_id FROM agents WHERE id = ?').get(agentId) as { token_id: string }).token_id;
+  const revoked = (agentId: string) => t.ctl.auth.token(tokenOf(agentId))!.revoked_at !== null;
+  return { t, clock, link, enroll, startRun, starts, job, now, tokenOf, revoked };
+}
+
+describe('join tokens', () => {
+  it('create returns a pending host, a 60-minute token and a docker command with both filled in', async () => {
+    const { t, clock } = setup();
+    const r = await t.call('POST', '/api/v1/hosts', { name: 'buildbox', platform: 'docker', max_agents: 2 });
+    expect(r.status).toBe(201);
+    expect(r.body.host.status).toBe('pending');
+    expect(r.body.join_token.secret).toMatch(/^rqj_/);
+    expect(Date.parse(r.body.join_token.expires_at) - clock.now().getTime()).toBe(JOIN_TOKEN_TTL_MS);
+    expect(r.body.command).toContain('-v /var/run/docker.sock:/var/run/docker.sock');
+    expect(r.body.command).toContain(`ROVERQA_JOIN_TOKEN='${r.body.join_token.secret}'`);
+    expect(r.body.command).toContain(`ROVERQA_CONTROL_URL='http://localhost:8640'`);
+  });
+
+  it('is single use and exchanged for a revocable host credential', async () => {
+    const { t } = setup();
+    const r = await t.call('POST', '/api/v1/hosts', { name: 'buildbox', platform: 'docker' });
+    const join = { join_token: r.body.join_token.secret, hostname: 'buildbox.local', platform: 'docker', supervisor_version: '0.1.0' };
+    const first = await t.call('POST', HOST_JOIN_PATH, join, { authorization: '' });
+    expect(first.status).toBe(200);
+    expect(first.body.host_id).toBe(r.body.host.id);
+    expect(first.body.credential).toMatch(/^rqh_/);
+    expect(t.ctl.hosts.verifyCredential(first.body.credential)).toEqual({ status: 'ok', hostId: r.body.host.id });
+
+    const again = await t.call('POST', HOST_JOIN_PATH, join, { authorization: '' });
+    expect(again.status).toBe(401);
+    const host = (await t.call('GET', `/api/v1/hosts/${r.body.host.id}`)).body;
+    expect(host.enrolled_at).not.toBeNull();
+    expect(host.hostname).toBe('buildbox.local');
+    // An enrolled host gets no new join token.
+    expect((await t.call('POST', `/api/v1/hosts/${r.body.host.id}/join-token`)).status).toBe(409);
+  });
+
+  it('expires after 60 minutes; a new token replaces the old one', async () => {
+    const { t, clock } = setup();
+    const r = await t.call('POST', '/api/v1/hosts', { name: 'buildbox', platform: 'docker' });
+    const id = r.body.host.id;
+    const join = (token: string) =>
+      t.call(
+        'POST',
+        HOST_JOIN_PATH,
+        { join_token: token, hostname: 'h', platform: 'docker', supervisor_version: '0.1.0' },
+        { authorization: '' },
+      );
+    clock.advance(JOIN_TOKEN_TTL_MS);
+    expect((await join(r.body.join_token.secret)).status).toBe(401);
+    expect((await t.call('GET', `/api/v1/hosts/${id}`)).body.problem.message).toBe('the join token expired');
+
+    const fresh = await t.call('POST', `/api/v1/hosts/${id}/join-token`);
+    expect(fresh.status).toBe(200);
+    expect((await join(r.body.join_token.secret)).status).toBe(401);
+    clock.advance(JOIN_TOKEN_TTL_MS - 1);
+    expect((await join(fresh.body.join_token.secret)).status).toBe(200);
+  });
+
+  it('rejects a token used from another platform', async () => {
+    const { t } = setup();
+    const r = await t.call('POST', '/api/v1/hosts', { name: 'win', platform: 'windows-native', max_agents: 1 });
+    const res = await t.call(
+      'POST',
+      HOST_JOIN_PATH,
+      { join_token: r.body.join_token.secret, hostname: 'h', platform: 'docker', supervisor_version: '0.1.0' },
+      { authorization: '' },
+    );
+    expect(res.status).toBe(400);
+    expect((await t.call('POST', '/api/v1/hosts', { name: 'win2', platform: 'windows-native', max_agents: 2 })).status).toBe(400);
+  });
+});
+
+describe('scheduling onto hosts', () => {
+  it('never starts more agents than max_agents; a finished job frees its slot once the container is gone', async () => {
+    const { t, link, enroll, startRun, starts, job, clock, revoked } = setup();
+    const hostId = await enroll('buildbox', 2);
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.status).toBe('online');
+    expect((await startRun(3)).status).toBe(201);
+
+    expect(starts()).toHaveLength(2);
+    const s0 = starts()[0]!.payload;
+    expect(s0.image).toBe(IMAGE);
+    expect(s0.agents[0].control_url).toBe('http://localhost:8640');
+    expect(s0.agents[0].agent_token).toMatch(/^rqa_/);
+    const placed = starts().map((s) => s.payload.agents[0].job_id as string);
+    for (const j of placed) expect(job(j).status).toBe('assigned');
+    const host = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body;
+    expect(host.agents_running).toBe(2);
+    expect(host.agent_ids).toEqual(placed.map((j) => job(j).agent_id));
+
+    // Containers came up; the first job finishes.
+    t.ctl.hosts.onAgentsStarted(hostId, [
+      { job_id: placed[0]!, container_id: 'c1', error: null },
+      { job_id: placed[1]!, container_id: 'c2', error: null },
+    ]);
+    const a0 = job(placed[0]!).agent_id!;
+    t.ctl.runs.onJobStatus(a0, placed[0]!, 'completed', 'done');
+    // The slot is `stopping` until the container exits: it still holds capacity.
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.agents_running).toBe(1);
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(2);
+    expect(revoked(a0)).toBe(false); // the agent may still flush its last frames
+
+    // The finished container exits on its own: its agent token is revoked and the third job starts.
+    t.ctl.hosts.onAgentExited(hostId, placed[0]!, 0, null);
+    expect(revoked(a0)).toBe(true);
+    expect(job(placed[0]!).status).toBe('completed');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(3);
+    expect(link.of('agents.stop')).toHaveLength(0);
+
+    // A finished container that doesn't exit is stopped after the stop grace (+ slack).
+    const a1 = job(placed[1]!).agent_id!;
+    t.ctl.runs.onJobStatus(a1, placed[1]!, 'completed', 'done');
+    t.ctl.hosts.tick();
+    expect(link.of('agents.stop')).toHaveLength(0);
+    clock.advance(t.ctl.settings.get().timeouts.stop_grace_ms + 30_000);
+    t.ctl.hosts.tick();
+    expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([placed[1]]);
+  });
+
+  it('a draining host finishes running jobs but takes no new ones', async () => {
+    const { t, enroll, startRun, starts } = setup();
+    const hostId = await enroll('buildbox', 1);
+    await t.call('PATCH', `/api/v1/hosts/${hostId}`, { draining: true });
+    await startRun(1);
+    expect(starts()).toHaveLength(0);
+    const patched = await t.call('PATCH', `/api/v1/hosts/${hostId}`, { draining: false });
+    expect(patched.body.draining).toBe(false);
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('skips unhealthy hosts (image missing, docker unreachable, doctor failing, max 0) and picks the one with most free slots', async () => {
+    const { t, link, enroll, startRun, starts, now } = setup();
+    const noImage = await enroll('noimage', 4, { docker: { ...dockerOk, image_present: false } });
+    const noDocker = await enroll('nodocker', 4, {
+      docker: { reachable: false, version: null, image_present: null, error: 'connect ENOENT' },
+    });
+    const zero = await enroll('zero', 0);
+    const small = await enroll('small', 1);
+    const big = await enroll('big', 3);
+    const doctorFail = await enroll('doctorfail', 8);
+    t.ctl.hosts.onDoctorResult(doctorFail, 'later', {
+      ran_at: now(),
+      status: 'fail',
+      checks: [{ check: 'claude cli', status: 'fail', detail: 'not found', fix: 'Install the Claude CLI in the agent image.' }],
+    });
+
+    const list = (await t.call('GET', '/api/v1/hosts')).body as { id: string; status: string; problem: { fix: string } | null }[];
+    const byId = new Map(list.map((h) => [h.id, h]));
+    expect(byId.get(noImage)!.status).toBe('degraded');
+    expect(byId.get(noImage)!.problem!.fix).toContain('docker pull');
+    expect(byId.get(noDocker)!.problem!.fix).toContain('/var/run/docker.sock');
+    expect(byId.get(doctorFail)!.problem!.fix).toBe('Install the Claude CLI in the agent image.');
+
+    await startRun(4);
+    expect(starts().map((s) => s.hostId)).toEqual([big, big, small, big]);
+    expect(starts(zero)).toHaveLength(0);
+    // Unplaced jobs stay queued.
+    expect(link.of('agents.start')).toHaveLength(4);
+  });
+
+  it('a container that fails to start sends the job back to the queue and holds the host', async () => {
+    const { t, enroll, startRun, starts, job, revoked } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id;
+    const agentId = job(jobId).agent_id!;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: null, error: 'pull access denied' }]);
+    expect(job(jobId).status).toBe('queued');
+    const host = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body;
+    expect(host.status).toBe('degraded');
+    expect(host.problem.message).toContain('pull access denied');
+    expect(revoked(agentId)).toBe(true);
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('reconciles: an exited or vanished container fails its job; unknown containers are stopped; a start that never shows up times out', async () => {
+    const { t, link, clock, enroll, startRun, starts, job, now } = setup();
+    const hostId = await enroll('buildbox', 3);
+    await startRun(3);
+    const [j1, j2, j3] = starts().map((s) => s.payload.agents[0].job_id as string);
+    t.ctl.hosts.onAgentsStarted(hostId, [
+      { job_id: j1!, container_id: 'c1', error: null },
+      { job_id: j2!, container_id: 'c2', error: null },
+    ]);
+    const status = (containers: AgentContainer[]) =>
+      t.ctl.hosts.onStatus(hostId, { resources: resources(now()), docker: dockerOk, containers });
+    status([
+      { container_id: 'c1', job_id: j1!, image: IMAGE, state: 'exited', exit_code: 137 },
+      { container_id: 'cx', job_id: 'job_01JZZZZZZZZZZZZZZZZZZZZZZZ', image: IMAGE, state: 'running', exit_code: null },
+    ]);
+    expect(job(j1!).status).toBe('failed');
+    expect(job(j1!).outcome_summary).toContain('code 137');
+    expect(job(j2!).status).toBe('failed'); // c2 was seen before and is gone now
+    expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual(['job_01JZZZZZZZZZZZZZZZZZZZZZZZ']);
+    expect(job(j3!).status).toBe('assigned');
+
+    clock.advance(START_TIMEOUT_MS + 1);
+    status([]);
+    expect(job(j3!).status).toBe('queued');
+  });
+});
+
+describe('revoke and remove', () => {
+  it('revoke closes the supervisor and its agents, fails their jobs, and blocks the credential', async () => {
+    const { t, link, enroll, startRun, starts, job, tokenOf } = setup();
+    const hostId = await enroll('buildbox', 1);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id;
+    const agentId = job(jobId).agent_id!;
+    const tokenId = tokenOf(agentId);
+    const spy = vi.spyOn(t.ctl.hub, 'disconnectToken');
+
+    const r = await t.call('POST', `/api/v1/hosts/${hostId}/revoke`);
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('revoked');
+    expect(r.body.agents_running).toBe(0);
+    expect(link.disconnected).toEqual([hostId]);
+    expect(spy).toHaveBeenCalledWith(tokenId);
+    expect(t.ctl.auth.token(tokenId)!.revoked_at).not.toBeNull();
+    expect(job(jobId).status).toBe('failed');
+    expect(t.ctl.hosts.verifyCredential('rqh_unknown')).toEqual({ status: 'unknown' });
+
+    expect((await t.call('DELETE', `/api/v1/hosts/${hostId}`)).status).toBe(200);
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).status).toBe(404);
+  });
+
+  it('doctor and update need a connected host', async () => {
+    const { t, link, enroll } = setup();
+    const hostId = await enroll('buildbox', 1);
+    const doctor = await t.call('POST', `/api/v1/hosts/${hostId}/doctor`);
+    expect(doctor.body).toEqual({ queued: true });
+    expect(link.of('doctor.run').at(-1)!.payload.image).toBe(IMAGE);
+    const upd = await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: '0.2.0' });
+    expect(upd.body).toEqual({ queued: true });
+    expect(link.of('host.update').at(-1)!.payload.supervisor_image).toBe('roverqa/host:0.2.0');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.update.state).toBe('requested');
+    link.connected.delete(hostId);
+    expect((await t.call('POST', `/api/v1/hosts/${hostId}/doctor`)).status).toBe(409);
+  });
+});
+
+describe('manual pseudo-host', () => {
+  it('groups agents started by hand; hidden while there are none', async () => {
+    const { t } = setup();
+    expect((await t.call('GET', '/api/v1/hosts')).body).toEqual([]);
+    t.ctl.db
+      .prepare(
+        "INSERT INTO agents (id, name, platform, version, status, token_id, created_at) VALUES ('agt_manual1', 'laptop', 'linux-container', '0.1.0', 'online', NULL, ?)",
+      )
+      .run('2026-11-24T09:00:00.000Z');
+    const list = (await t.call('GET', '/api/v1/hosts')).body;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: MANUAL_HOST_ID, platform: 'manual', status: 'online', max_agents: 1 });
+    expect((await t.call('GET', `/api/v1/hosts/${MANUAL_HOST_ID}`)).status).toBe(200);
+    expect((await t.call('POST', `/api/v1/hosts/${MANUAL_HOST_ID}/revoke`)).status).toBe(400);
+  });
+});
+
+/** Scripted supervisor over a real socket. */
+class FakeSupervisor {
+  ws!: WebSocket;
+  received: HostControlMessage[] = [];
+  closeCode: number | null = null;
+  private waiters: { pred: (m: HostControlMessage) => boolean; resolve: (m: HostControlMessage) => void }[] = [];
+  private closeWaiters: ((c: number) => void)[] = [];
+  constructor(
+    private url: string,
+    private credential: string,
+    private hostId: string,
+  ) {}
+  async connect(): Promise<HostControlMessage> {
+    this.ws = new WebSocket(this.url.replace(/^http/, 'ws') + HOST_WS_PATH, { headers: { authorization: `Bearer ${this.credential}` } });
+    this.ws.on('message', (d) => {
+      const m = JSON.parse(d.toString()) as HostControlMessage;
+      this.received.push(m);
+      for (const w of [...this.waiters]) {
+        if (!w.pred(m)) continue;
+        this.waiters.splice(this.waiters.indexOf(w), 1);
+        w.resolve(m);
+      }
+    });
+    this.ws.on('close', (code) => {
+      this.closeCode = code;
+      for (const w of this.closeWaiters.splice(0)) w(code);
+    });
+    this.ws.on('error', () => {});
+    await new Promise<void>((res, rej) => {
+      this.ws.once('open', () => res());
+      this.ws.once('close', (c) => rej(new Error(`closed ${c}`)));
+    });
+    const reply = this.waitFor((m) => m.type === 'host.welcome' || m.type === 'host.reject', true);
+    const t = new Date().toISOString();
+    this.send('host.hello', {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: this.hostId,
+      supervisor_version: '0.1.0',
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(t),
+      docker: dockerOk,
+      containers: [],
+    });
+    return reply;
+  }
+  send(type: HostMessage['type'], payload: unknown) {
+    this.ws.send(JSON.stringify({ v: HOST_PROTOCOL_VERSION, id: `s${Math.random()}`, ts: new Date().toISOString(), type, payload }));
+  }
+  waitFor(pred: (m: HostControlMessage) => boolean, past = false): Promise<HostControlMessage> {
+    const hit = past ? this.received.find(pred) : undefined;
+    if (hit) return Promise.resolve(hit);
+    return new Promise((resolve) => this.waiters.push({ pred, resolve }));
+  }
+  waitClose(): Promise<number> {
+    return this.closeCode !== null ? Promise.resolve(this.closeCode) : new Promise((r) => this.closeWaiters.push(r));
+  }
+}
+
+describe('host WebSocket (real server)', () => {
+  it('join → hello/welcome → doctor → agents.start → agent gets its job → revoke closes both sockets', async () => {
+    const srv = await serverControl({ helloTimeoutMs: 500 });
+    cleanup = srv.cleanup;
+    const api = async (method: string, path: string, body?: unknown, auth = true) => {
+      const res = await fetch(srv.url + path, {
+        method,
+        headers: { ...(auth ? { authorization: `Bearer ${srv.apiToken}` } : {}), 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      // biome-ignore lint/suspicious/noExplicitAny: test reads loosely; contract tests validate shapes.
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const created = await api('POST', '/api/v1/hosts', { name: 'buildbox', platform: 'docker', max_agents: 1, agent_image: IMAGE });
+    const joined = await api(
+      'POST',
+      HOST_JOIN_PATH,
+      { join_token: created.body.join_token.secret, hostname: 'buildbox.local', platform: 'docker', supervisor_version: '0.1.0' },
+      false,
+    );
+    expect(joined.status).toBe(200);
+    const hostId = joined.body.host_id;
+
+    // A wrong credential is rejected with 4001.
+    const bad = new FakeSupervisor(srv.url, 'rqh_nope', hostId);
+    await expect(bad.connect().then(() => bad.waitClose())).resolves.toBe(CloseCode.badToken);
+
+    const sup = new FakeSupervisor(srv.url, joined.body.credential, hostId);
+    const welcome = await sup.connect();
+    expect(welcome.type).toBe('host.welcome');
+    if (welcome.type !== 'host.welcome') throw new Error('unreachable');
+    expect(welcome.payload.config).toMatchObject({ max_agents: 1, agent_image: IMAGE, draining: false });
+    expect(welcome.payload.keep_job_ids).toEqual([]);
+
+    const doctor = await sup.waitFor((m) => m.type === 'doctor.run', true);
+    const startWait = sup.waitFor((m) => m.type === 'agents.start');
+    sup.send('doctor.result', {
+      request_id: (doctor.payload as { request_id: string }).request_id,
+      report: { ran_at: new Date().toISOString(), status: 'ok', checks: [] },
+    });
+    const run = await api('POST', '/api/v1/projects/prj_taskboard/runs', {
+      fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    expect(run.status).toBe(201);
+    const start = (await startWait) as Extract<HostControlMessage, { type: 'agents.start' }>;
+    const launch = start.payload.agents[0]!;
+    sup.send('agents.started', {
+      request_id: start.payload.request_id,
+      results: [{ job_id: launch.job_id, container_id: 'c1', error: null }],
+    });
+
+    // The "container": an agent with the per-job token, no agent id of its own.
+    const agent = new FakeAgent({ url: srv.url, token: launch.agent_token, name: launch.agent_name });
+    expect((await agent.connect()).type).toBe('welcome');
+    const assign = await agent.waitFor((m) => m.type === 'job.assign', { includePast: true });
+    expect((assign.payload as { job: { id: string } }).job.id).toBe(launch.job_id);
+    expect(agent.agentId).toBe((assign.payload as { job: { agent_id: string } }).job.agent_id);
+
+    const hostView = (await api('GET', `/api/v1/hosts/${hostId}`)).body;
+    expect(hostView).toMatchObject({ status: 'online', agents_running: 1, agent_ids: [agent.agentId] });
+
+    const supClosed = sup.waitClose();
+    const agentClosed = agent.waitClose();
+    expect((await api('POST', `/api/v1/hosts/${hostId}/revoke`)).status).toBe(200);
+    expect(await supClosed).toBe(CloseCode.revoked);
+    expect(await agentClosed).toBe(CloseCode.revoked);
+
+    const again = new FakeSupervisor(srv.url, joined.body.credential, hostId);
+    await expect(again.connect().then(() => again.waitClose())).resolves.toBe(CloseCode.revoked);
+  });
+});
