@@ -245,6 +245,7 @@ export const handlers: Handlers = {
   createToken: (ctl, { body }) => ctl.auth.createToken(body.name, body.scope),
   revokeToken: (ctl, { params }) => {
     ctl.auth.revoke(params.token_id!);
+    ctl.hub.disconnectToken(params.token_id!);
     return { ok: true };
   },
 

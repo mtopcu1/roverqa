@@ -64,6 +64,33 @@ curl -s http://localhost:8640/api/v1/health
 
 You should see `{"ok":true,"version":"0.1.0","protocol_version":1}`. Then sign in at `http://localhost:8640/` with the seed password.
 
+## Run it in Docker
+
+1. Build the image with control and the dashboard (bash, repo root):
+
+   ```bash
+   docker build -f deploy/control.Dockerfile -t roverqa-control .
+   ```
+
+2. Start it (bash):
+
+   ```bash
+   docker run -d --name roverqa-control -p 8640:8640 -v roverqa-data:/data -e ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> -e ROVERQA_ENCRYPTION_KEY=<ENCRYPTION_KEY> roverqa-control
+   ```
+   - `<ADMIN_PASSWORD>`: the dashboard login.
+   - `<ENCRYPTION_KEY>`: any long random string; it encrypts test credentials. Keep it: losing it makes stored credentials unreadable.
+
+3. Optional: load the sample data into the volume first (bash):
+
+   ```bash
+   docker run --rm -v roverqa-data:/data roverqa-control node packages/control/dist/cli/seed.js
+   ```
+
+Check it works: `curl -s http://localhost:8640/api/v1/health`. The container also has a Docker `HEALTHCHECK` on that URL.
+
+> [!NOTE]
+> The first screen identification downloads the e5 model (~470 MB) into `/data/models`. Give the container network access once, or copy a filled `models` folder into the volume.
+
 ## Recompute the map
 
 The derived map (screens, transitions, flows, uncertain pairs) can always be rebuilt from raw data:
