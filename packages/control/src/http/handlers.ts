@@ -268,8 +268,10 @@ export const handlers: Handlers = {
   listRunMetrics: () => {
     throw new ControlError('unavailable', 'run metrics are not stored yet');
   },
-  syncIssues: () => {
-    throw new ControlError('unavailable', 'issue sync is not available yet');
+  syncIssues: async (ctl, { params }) => {
+    const p = ctl.store.project(params.project_id!);
+    if (!p.github) throw new ControlError('unavailable', `project ${p.id} has no GitHub target configured`);
+    return ctl.findingsFlow.syncIssues(p.id); // 503 when the token is not set
   },
   updateProject: (ctl, { params, body }) => {
     const cur = ctl.store.project(params.project_id!);
