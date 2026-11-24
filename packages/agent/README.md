@@ -91,6 +91,8 @@ pnpm --filter @roverqa/agent test
 | Fields a credential was typed into are blurred in every stored screenshot (before upload and before describe) | `src/masking/` |
 | `secret:` refs (Claude token, vision key) arrive with the job, stay in memory and go only to the `claude` child's env | `src/util/secrets.ts`, `src/job.ts` |
 | Durable frames go to a disk buffer first and are resent after a reconnect | `src/transport/outbox.ts`, `src/transport/client.ts` |
+| `report_suspect` runs the gate: a yes/no symptom check (crop around the last target, then full screen) plus the last act's verification | `src/repro/gate.ts` |
+| Repro jobs replay recorded actions on a fresh app per attempt; AI-located steps from a break, then a brain-guided attempt | `src/repro/runner.ts`, `src/repro/replay.ts` |
 | Every act's effect is checked by pixel diff; no effect → one deep-locate retry → `act_failed` | `src/explore/diff.ts`, `src/explore/verify.ts` |
 | Acts with several goals are rejected with a hint | `src/explore/goals.ts` |
 | Tried elements are reported as exit / local / inert / dead-control candidate | `src/host/session.ts` `reportElementOutcome()` |
@@ -125,4 +127,4 @@ How the exploration loop works (shortlist → pick → route → checklist): [do
 | `ROVERQA_HEADFUL` | unset | `1` shows the browser window |
 | `ROVERQA_VISION_*` | none | `BASE_URL`, `MODEL`, `API_KEY`, `FAMILY` for `doctor` and the smoke run |
 
-Known gaps in this version: repro jobs are rejected (findings flow, next wave) and the `stop_hook` continuation mode runs as `resume`.
+Known gaps in this version: the `stop_hook` continuation mode runs as `resume`.
