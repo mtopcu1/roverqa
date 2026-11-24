@@ -65,7 +65,7 @@ export async function serverControl(
   extra: ControlOptions = {},
 ): Promise<RunningControl & { agentToken: string; apiToken: string; cleanup(): Promise<void> }> {
   const { dir, ...opts } = baseOpts(extra);
-  const running = await startControl({ ...opts, host: '127.0.0.1', port: 0 });
+  const running = await startControl({ healthChecks: false, ...opts, host: '127.0.0.1', port: 0 });
   running.control.store.putProject(fixtures().project);
   const agentToken = running.control.auth.createToken('agent', 'agent').secret;
   const apiToken = running.control.auth.createToken('api', 'api').secret;
