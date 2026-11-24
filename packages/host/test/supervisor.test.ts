@@ -170,7 +170,8 @@ describe('agent containers', () => {
           job_id: JOB_A,
           agent_name: 'buildbox-1',
           agent_token: 'rqa_tokenA',
-          control_url: 'http://control.example:8640',
+          // control's advertised public URL; the container gets the URL this supervisor reaches control on instead
+          control_url: 'http://localhost:8640',
           env: { EXTRA: '1' },
         },
         { job_id: JOB_B, agent_name: 'buildbox-2', agent_token: 'rqa_tokenB', control_url: 'http://control.example:8640', env: {} },
