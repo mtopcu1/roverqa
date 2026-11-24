@@ -1,0 +1,201 @@
+import { type FormEvent, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { ApiRequestError, api } from '../api.ts';
+import { Avatar } from '../components/Avatar.tsx';
+import { LabelChip } from '../components/LabelChip.tsx';
+import { Modal } from '../components/Modal.tsx';
+import { TaskFormDialog } from '../components/TaskFormDialog.tsx';
+import { useData } from '../data.tsx';
+import type { Task } from '../shared/types.ts';
+import { useToast } from '../toast.tsx';
+import { formatDate, isOverdue, priorityName, statusName } from '../util.ts';
+
+export function TaskDetail({ editing = false }: { editing?: boolean }) {
+  const { id = '' } = useParams();
+  const { data } = useData();
+  const task = data.tasks.find((t) => t.id === id);
+
+  if (!task) {
+    return (
+      <div className="page">
+        <h1>Task not found</h1>
+        <p className="muted">It may have been deleted or moved.</p>
+        <Link to="/tasks" className="btn">
+          Back to tasks
+        </Link>
+      </div>
+    );
+  }
+  return <TaskView key={task.id} task={task} editing={editing} />;
+}
+
+function TaskView({ task, editing }: { task: Task; editing: boolean }) {
+  const { data, upsertTask, addComment } = useData();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [status, setStatus] = useState(task.status);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [comment, setComment] = useState('');
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const project = data.projects.find((p) => p.id === task.projectId);
+  const assignee = data.members.find((m) => m.id === task.assigneeId);
+
+  useEffect(() => setStatus(task.status), [task.status]);
+
+  async function markDone() {
+    setStatus('done');
+    try {
+      const updated = await api.updateTask(task.id, { status });
+      upsertTask(updated);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update the task.', 'error');
+    }
+  }
+
+  async function remove() {
+    try {
+      await api.deleteTask(task.id);
+      toast(`Deleted ${task.key}`);
+      navigate('/tasks');
+    } catch (err) {
+      setConfirmDelete(false);
+      toast(err instanceof Error ? err.message : 'Could not delete the task.', 'error');
+    }
+  }
+
+  async function postComment(e: FormEvent) {
+    e.preventDefault();
+    setCommentError(null);
+    try {
+      const created = await api.addComment(task.id, comment);
+      addComment(task.id, created);
+      setComment('');
+    } catch (err) {
+      setCommentError(err instanceof ApiRequestError ? err.message : 'Could not post the comment.');
+    }
+  }
+
+  return (
+    <div className="page task-page">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
+        <Link to="/tasks">Tasks</Link> <span>›</span> <span>{task.key}</span>
+      </nav>
+      <div className="page-header">
+        <h1>{task.title}</h1>
+        <div className="toolbar">
+          {task.status !== 'done' && (
+            <button type="button" className="btn" onClick={markDone}>
+              Mark as done
+            </button>
+          )}
+          <Link to={`/tasks/${task.id}/edit`} className="btn">
+            Edit
+          </Link>
+          <button type="button" className="btn danger" onClick={() => setConfirmDelete(true)}>
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div className="detail-grid">
+        <div className="detail-main">
+          <section className="card">
+            <h2>Description</h2>
+            <p className="description">{task.description || <span className="muted">No description.</span>}</p>
+          </section>
+          <section className="card">
+            <h2>Comments ({task.comments.length})</h2>
+            {task.comments.length === 0 && <p className="muted">No comments yet.</p>}
+            <ul className="comments">
+              {task.comments.map((c) => {
+                const author = data.members.find((m) => m.id === c.authorId);
+                return (
+                  <li key={c.id} className="comment">
+                    <Avatar member={author} />
+                    <div>
+                      <div className="comment-meta">
+                        <strong>{author?.name ?? 'Former member'}</strong> <span className="muted">{formatDate(c.createdAt)}</span>
+                      </div>
+                      <p className="comment-body">{c.body}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <form className="comment-form" onSubmit={postComment}>
+              <textarea
+                aria-label="Add a comment"
+                placeholder="Add a comment…"
+                rows={2}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+              />
+              {commentError && <small className="field-error">{commentError}</small>}
+              <button type="submit" className="btn primary small">
+                Comment
+              </button>
+            </form>
+          </section>
+        </div>
+        <aside className="card detail-side">
+          <dl>
+            <dt>Status</dt>
+            <dd>
+              <span className={`badge status-${task.status}`}>{statusName(task.status)}</span>
+            </dd>
+            <dt>Priority</dt>
+            <dd>
+              <span className={`priority priority-${task.priority}`}>{priorityName(task.priority)}</span>
+            </dd>
+            <dt>Assignee</dt>
+            <dd className="assignee">
+              <Avatar member={assignee} size={22} /> {assignee?.name ?? 'Unassigned'}
+            </dd>
+            <dt>Project</dt>
+            <dd>{project ? <Link to={`/projects/${project.id}`}>{project.name}</Link> : '—'}</dd>
+            <dt>Due date</dt>
+            <dd className={isOverdue(task, data.today) ? 'overdue' : ''}>{formatDate(task.dueDate)}</dd>
+            <dt>Labels</dt>
+            <dd className="chips">
+              {task.labelIds.length === 0 && <span className="muted">None</span>}
+              {task.labelIds.map((lid) => {
+                const label = data.labels.find((l) => l.id === lid);
+                return label ? <LabelChip key={lid} label={label} /> : null;
+              })}
+            </dd>
+          </dl>
+        </aside>
+      </div>
+
+      {editing && (
+        <TaskFormDialog
+          task={task}
+          onClose={() => navigate(`/tasks/${task.id}`, { replace: true })}
+          onSaved={() => {
+            toast('Changes saved');
+            navigate(`/tasks/${task.id}`);
+          }}
+        />
+      )}
+      {confirmDelete && (
+        <Modal
+          title={`Delete ${task.key}?`}
+          size="small"
+          onClose={() => setConfirmDelete(false)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn danger" onClick={remove}>
+                Delete task
+              </button>
+            </>
+          }
+        >
+          <p>“{task.title}” and its comments will be removed. You can’t undo this.</p>
+        </Modal>
+      )}
+    </div>
+  );
+}

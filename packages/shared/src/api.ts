@@ -91,6 +91,41 @@ export const VisionHealth = named(
   }),
 );
 
+/** Result of checking the brain on control: the claude CLI and the user's setup token (spec §5.1, §13 setup). */
+export const BrainCheck = named(
+  'BrainCheck',
+  z.object({
+    ok: z.boolean(),
+    /** `claude` CLI found on control's PATH (or the configured path). */
+    cli_found: z.boolean(),
+    cli_version: z.string().nullable(),
+    /** The oauth_token_ref resolves to a value. The value itself is never returned. */
+    token_present: z.boolean(),
+    /** A one-turn headless call succeeded with the configured model. */
+    auth_ok: z.boolean().nullable(),
+    model: z.string(),
+    checked_at: Timestamp,
+    problems: z.array(z.string()),
+  }),
+);
+
+/** Code discovery (spec §7.7): Claude reads the target repo once and writes a seed map (screens with seed_only). */
+export const CodeDiscovery = named(
+  'CodeDiscovery',
+  z.object({
+    project_id: id('project'),
+    status: z.enum(['idle', 'queued', 'running', 'completed', 'failed']),
+    /** Repo the discovery reads: a git URL or a path on control. */
+    source: z.string().nullable(),
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+    /** Seed screens written so far. */
+    screens_found: z.number().int().nonnegative(),
+    routes_found: z.number().int().nonnegative(),
+    error: z.string().nullable(),
+  }),
+);
+
 export const RunDetail = named('RunDetail', z.object({ run: Run, jobs: z.array(Job), sessions: z.array(AgentSession) }));
 
 export const MapSnapshot = named(
@@ -382,6 +417,35 @@ export const API_ROUTES = [
     response: VisionHealth,
   },
 
+  {
+    method: 'post',
+    path: v1('/settings/brain/check'),
+    operationId: 'checkBrain',
+    summary: 'Check the claude CLI and setup token on control (setup wizard)',
+    tag: 'settings',
+    response: BrainCheck,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/code-discovery'),
+    operationId: 'getCodeDiscovery',
+    summary: 'Status of the code discovery that builds the seed map',
+    tag: 'map',
+    params: P.project,
+    response: CodeDiscovery,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/code-discovery'),
+    operationId: 'startCodeDiscovery',
+    summary: 'Start code discovery on the target repo; seed screens appear in the map',
+    tag: 'map',
+    params: P.project,
+    body: named('StartCodeDiscoveryRequest', z.object({ source: z.string().min(1), notes: z.string().nullable().default(null) })),
+    response: CodeDiscovery,
+    status: 202,
+  },
+
   // --- runs, jobs, sessions, steps
   {
     method: 'get',
@@ -441,6 +505,15 @@ export const API_ROUTES = [
     response: Run,
   },
   { method: 'get', path: v1('/jobs/{job_id}'), operationId: 'getJob', summary: 'Get a job', tag: 'runs', params: P.job, response: Job },
+  {
+    method: 'get',
+    path: v1('/jobs/{job_id}/sessions'),
+    operationId: 'listJobSessions',
+    summary: 'Sessions of a job in index order (repro jobs have no run, so this is their only way in)',
+    tag: 'runs',
+    params: P.job,
+    response: named('SessionList', z.array(AgentSession)),
+  },
   {
     method: 'get',
     path: v1('/sessions/{session_id}/steps'),
@@ -599,7 +672,11 @@ export const API_ROUTES = [
     params: P.finding,
     body: named(
       'FindingActionRequest',
-      z.object({ action: z.enum(['retry_repro', 'reject', 'mark_known_limit']), note: z.string().nullable().default(null) }),
+      z.object({
+        /** file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed. */
+        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue']),
+        note: z.string().nullable().default(null),
+      }),
     ),
     response: Finding,
   },

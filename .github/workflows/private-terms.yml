@@ -35,4 +35,5 @@ jobs:
             fi
           done
           if git log --format=%B "$BASE"..HEAD | grep -qiE -- "$TERMS"; then echo "::error::Private term in a commit message"; fail=1; fi
+          if git log --format='%an %ae %cn %ce' "$BASE"..HEAD | grep -qiE -- "$TERMS"; then echo "::error::Private term in a commit author/committer (set a neutral git identity)"; fail=1; fi
           exit $fail

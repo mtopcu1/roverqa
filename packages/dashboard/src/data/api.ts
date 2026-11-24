@@ -1,0 +1,136 @@
+// Typed API client built from the contract's route table (`API_ROUTES`). Both the HTTP client (real control) and the
+// fixture adapter implement the same `Api` interface, so views never know which one they talk to.
+import { type ApiBody, ApiError, type ApiResponse, type ApiRoute, getRoute, LiveEvent, type OperationId } from '@roverqa/shared';
+import type { z } from 'zod';
+
+type RouteOf<O extends OperationId> = Extract<ApiRoute, { operationId: O }>;
+export type ApiParams<O extends OperationId> = RouteOf<O> extends { params: infer P extends z.ZodType } ? z.input<P> : never;
+export type ApiQuery<O extends OperationId> = RouteOf<O> extends { query: infer Q extends z.ZodType } ? Partial<z.output<Q>> : never;
+
+export interface CallArgs<O extends OperationId> {
+  params?: ApiParams<O>;
+  query?: ApiQuery<O>;
+  body?: ApiBody<O>;
+}
+
+export type Unsubscribe = () => void;
+
+export interface Api {
+  readonly mode: 'api' | 'fixtures';
+  call<O extends OperationId>(op: O, args?: CallArgs<O>): Promise<ApiResponse<O>>;
+  /** URL of a blob (screenshot, crop) by its sha256. */
+  blobUrl(sha256: string): string;
+  /** Live feed: one subscription per project. */
+  subscribe(projectId: string, onEvent: (e: LiveEvent) => void): Unsubscribe;
+  /** Current time in ms. Real time against control; the replay clock in fixture mode. */
+  now(): number;
+}
+
+export class ApiRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: ApiError['error']['code'] | 'network',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
+/** Fill `{name}` placeholders of an OpenAPI-style path. Throws on a missing parameter. */
+export function buildPath(path: string, params: Record<string, unknown> | undefined): string {
+  return path.replace(/\{(\w+)\}/g, (_, k: string) => {
+    const v = params?.[k];
+    if (v === undefined || v === null || v === '') throw new Error(`missing path parameter ${k} for ${path}`);
+    return encodeURIComponent(String(v));
+  });
+}
+
+/** Query string from defined values only, in a stable (sorted) order. Empty string when nothing is set. */
+export function buildQuery(query: Record<string, unknown> | undefined): string {
+  if (!query) return '';
+  const entries = Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (!entries.length) return '';
+  return `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)])).toString()}`;
+}
+
+export const LIVE_EVENT_TYPES = [
+  'step.created',
+  'run.updated',
+  'job.updated',
+  'finding.updated',
+  'agent.updated',
+  'map.updated',
+  'usage.recorded',
+] as const satisfies readonly LiveEvent['type'][];
+
+export interface HttpApiOptions {
+  /** Origin of control, '' for same origin (served by control, or the Vite dev proxy). */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /** Validate every JSON response with the contract's zod schema (default true). */
+  validate?: boolean;
+  eventSource?: (url: string) => EventSource;
+}
+
+export function createHttpApi(opts: HttpApiOptions = {}): Api {
+  const base = opts.baseUrl ?? '';
+  const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const validate = opts.validate ?? true;
+
+  return {
+    mode: 'api',
+    async call(op, args = {}) {
+      const route = getRoute(op);
+      const url = base + buildPath(route.path, args.params as Record<string, unknown>) + buildQuery(args.query as Record<string, unknown>);
+      let res: Response;
+      try {
+        res = await doFetch(url, {
+          method: route.method.toUpperCase(),
+          credentials: 'same-origin',
+          headers:
+            args.body !== undefined ? { 'content-type': 'application/json', accept: 'application/json' } : { accept: 'application/json' },
+          body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
+        });
+      } catch (e) {
+        throw new ApiRequestError(0, 'network', `Cannot reach control: ${(e as Error).message}`);
+      }
+      const text = await res.text();
+      const json: unknown = text ? safeJson(text) : null;
+      if (!res.ok) {
+        const parsed = ApiError.safeParse(json);
+        if (parsed.success) throw new ApiRequestError(res.status, parsed.data.error.code, parsed.data.error.message);
+        throw new ApiRequestError(res.status, res.status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${res.status}`);
+      }
+      const schema = route.response as z.ZodType | null;
+      if (!schema || !validate) return json as ApiResponse<typeof op>;
+      const parsed = schema.safeParse(json);
+      if (!parsed.success)
+        throw new ApiRequestError(res.status, 'internal', `${op}: response does not match the contract: ${parsed.error.message}`);
+      return parsed.data as ApiResponse<typeof op>;
+    },
+    blobUrl: (sha256) => `${base}/api/v1/blobs/${sha256}`,
+    subscribe(projectId, onEvent) {
+      const url = base + buildPath(getRoute('streamEvents').path, { project_id: projectId });
+      const es = opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true });
+      const handler = (m: MessageEvent) => {
+        const parsed = LiveEvent.safeParse(safeJson(m.data));
+        if (parsed.success) onEvent(parsed.data);
+      };
+      for (const t of LIVE_EVENT_TYPES) es.addEventListener(t, handler as EventListener);
+      es.onmessage = handler;
+      return () => es.close();
+    },
+    now: () => Date.now(),
+  };
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}

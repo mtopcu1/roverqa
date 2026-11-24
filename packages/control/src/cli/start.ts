@@ -1,0 +1,28 @@
+// pnpm --filter @roverqa/control start [--config roverqa-control.json] [--data-dir ./data] [--dashboard-dir <dir>]
+import { startControl } from '../server.js';
+import { controlOptions, parse } from './options.js';
+
+const { values } = parse({ 'dashboard-dir': { type: 'string' }, port: { type: 'string' } });
+if (values.help) {
+  console.log('Usage: control start [--config FILE] [--data-dir DIR] [--dashboard-dir DIR] [--port N] [--embedder e5|hash]');
+  process.exit(0);
+}
+const opts = controlOptions(values);
+if (values['dashboard-dir']) opts.dashboardDir = values['dashboard-dir'];
+const running = await startControl({ ...opts, ...(values.port ? { port: Number(values.port) } : {}) });
+const ctl = running.control;
+const pw = process.env.ROVERQA_ADMIN_PASSWORD;
+if (pw && ctl.auth.isFirstStart()) ctl.auth.setPassword(pw);
+ctl.log('info', 'control started', {
+  url: running.url,
+  data_dir: ctl.config.data_dir,
+  dashboard: ctl.dashboardDir ?? '(not served)',
+  embedder: ctl.embedder.model,
+  first_start: ctl.auth.isFirstStart(),
+});
+const stop = async () => {
+  await running.close();
+  process.exit(0);
+};
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);
