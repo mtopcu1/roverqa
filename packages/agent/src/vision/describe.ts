@@ -6,7 +6,7 @@ type ScreenKind = (typeof SCREEN_KINDS)[number];
 import { extractJson, type VisionCaller } from './client.js';
 
 /** Elements the prompt asks for: enough for the frontier, few enough to keep the reply short (R1: describe ≈ 2 s). */
-export const MAX_PROMPT_ELEMENTS = 15;
+export const MAX_PROMPT_ELEMENTS = 12;
 const CONTROL_TYPES = ELEMENT_TYPES.filter((t) => t !== 'text').join(', ');
 
 export interface DescribeVocabulary {
@@ -304,7 +304,7 @@ export async function describeScreen(
   png: Buffer,
   opts: { temperature?: number; vocabulary?: string[] | DescribeVocabulary } = {},
 ): Promise<DescribeResult> {
-  const r = await vision.call(png, describePrompt(opts.vocabulary), { temperature: opts.temperature ?? 0, json: true, maxTokens: 900 });
+  const r = await vision.call(png, describePrompt(opts.vocabulary), { temperature: opts.temperature ?? 0, json: true, maxTokens: 700 });
   const { description, parsed } = parseDescription(r.text);
   return { description, parsed, ms: r.ms, usage: r.usage, model: r.model };
 }

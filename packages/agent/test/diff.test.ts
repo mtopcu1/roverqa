@@ -41,8 +41,15 @@ describe('pixel-diff classification (fixture screenshots)', () => {
   });
 
   it('a caret blink or a 1-px focus ring is noise, not a change', () => {
-    const caret = paint(before, { left: 600, top: 300, width: 2, height: 4 }, [0, 0, 0]);
+    const caret = paint(before, { left: 600, top: 300, width: 2, height: 18 }, [0, 0, 0]);
     expect(classifyChange(pixelDiff(before, caret))).toBe('none');
+  });
+
+  it('small real effects count: a ticked checkbox, a few typed letters', () => {
+    const tick = paint(before, { left: 400, top: 300, width: 12, height: 12 }, [37, 99, 235]);
+    expect(classifyChange(pixelDiff(before, tick))).toBe('local');
+    const typed = paint(before, { left: 420, top: 340, width: 44, height: 10 }, [20, 20, 20]);
+    expect(classifyChange(pixelDiff(before, typed))).toBe('local');
   });
 
   it('a dropdown opening in place is a local action, with the changed box', () => {

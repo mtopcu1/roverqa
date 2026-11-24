@@ -5,10 +5,13 @@ import { type DecodedImage, decodePng, hammingDistance, padRect, perceptualHash 
 
 /** A pixel counts as changed when any channel moved more than this (absorbs anti-aliasing and JPEG-ish noise). */
 export const CHANNEL_DELTA = 24;
-/** Below this share of changed pixels nothing happened (a caret blink, a cursor, a 1-px focus ring). */
-export const INERT_MAX_SHARE = 0.0015;
-/** Changed-pixel boxes smaller than this (px, both sides) count as noise too. */
-export const INERT_MAX_BOX_PX = 6;
+/**
+ * Fewer changed pixels than this is noise. An absolute count, not a share: a ticked checkbox or six typed letters
+ * change only ~0.02 % of a 1280×720 screenshot, and they are real effects (live check, W2).
+ */
+export const INERT_MAX_PIXELS = 24;
+/** A change box this thin (px) is a caret or a 1-px line: noise. */
+export const INERT_MAX_THIN_PX = 3;
 /** dHash distance at or above which the screen counts as replaced, even before identification. */
 export const EXIT_PHASH_DISTANCE = 12;
 /** Share of changed pixels at or above which the screen counts as replaced. */
@@ -81,8 +84,7 @@ export function pixelDiff(before: Buffer | DecodedImage, after: Buffer | Decoded
 /** none = nothing visible happened; local = changed in place; major = the screen was (probably) replaced. */
 export function classifyChange(d: PixelDiff): ChangeClass {
   if (d.sizeMismatch) return 'major';
-  if (!d.box || d.share < INERT_MAX_SHARE || (d.box.width < INERT_MAX_BOX_PX && d.box.height < INERT_MAX_BOX_PX)) {
-    // A large perceptual change with few pixels is impossible; trust the pixel count.
+  if (!d.box || d.changedPixels < INERT_MAX_PIXELS || d.box.width <= INERT_MAX_THIN_PX || d.box.height <= INERT_MAX_THIN_PX) {
     return 'none';
   }
   if (d.phashDistance >= EXIT_PHASH_DISTANCE || d.share >= EXIT_MIN_SHARE) return 'major';
