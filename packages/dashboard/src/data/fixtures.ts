@@ -6,6 +6,7 @@ import {
   type ApiBody,
   type ApiResponse,
   type FixtureBundle,
+  type Host,
   type LiveEvent,
   type MapCorrection,
   type OperationId,
@@ -23,6 +24,8 @@ export interface FixtureOptions {
   speed?: number;
   /** How far before the last step of the running sessions the replay starts, in virtual ms. Default 2 min. */
   leadMs?: number;
+  /** Agent hosts (hosts.json); served by listHosts / getHost. Default: none. */
+  hosts?: Host[];
   /** URL for a blob hash. */
   blobUrl?: (sha256: string) => string;
   /** Simulated latency per call in ms. Default 0. */
@@ -56,6 +59,7 @@ const ulidish = (n: number) => `fx${n.toString(36).padStart(6, '0')}`;
 
 export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {}): Api & { readonly data: FixtureBundle } {
   const data = clone(source);
+  const hosts = clone(opts.hosts ?? []);
   const realNow = opts.clock ?? (() => Date.now());
   const speed = opts.speed ?? 3;
   const t0 = realNow();
@@ -427,6 +431,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     getStep: (a) => visibleSteps().find((s) => s.id === a.params?.step_id) ?? notFound('step'),
     listAgents: () => data.agents,
+    listHosts: () => hosts,
+    getHost: (a) => find(hosts, a.params?.host_id, 'host'),
     commandAgent: (a) => {
       const ag = find(data.agents, a.params?.agent_id, 'agent');
       const cmd = a.body!.command;
