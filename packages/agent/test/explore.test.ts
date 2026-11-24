@@ -75,7 +75,12 @@ describe('act-outcome check (spec §22)', () => {
     expect(text).toMatch(/NOT an app bug/);
     const step = steps(link).at(-1)!;
     expect(step.result.verification).toMatchObject({ verified: false, retried: true });
-    expect(host.lastActVerification).toEqual({ stepId: step.id, verification: r.verification, targetRect: null });
+    expect(host.lastActVerification).toEqual({
+      stepId: step.id,
+      verification: r.verification,
+      targetRect: null,
+      before: { png: expect.any(Buffer), ref: step.screenshot_before },
+    });
     expect(link.of('finding.suspect')).toHaveLength(0);
     // A high-confidence element that did nothing is a dead-control CANDIDATE for the findings checks.
     expect(outcomes(link).at(-1)).toMatchObject({ probe: 'act', outcome: 'dead_control_candidate', element: { label: 'Archive' } });

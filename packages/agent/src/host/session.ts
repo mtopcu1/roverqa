@@ -155,7 +155,12 @@ export class SessionHost {
   /** Screen confirmed by a cheap route check (no description yet). */
   private currentScreen: { id: string; name: string } | null = null;
   /** The last act's outcome check (read by the findings gate). */
-  lastActVerification: { stepId: string; verification: ActVerification; targetRect?: Rect | null } | null = null;
+  lastActVerification: {
+    stepId: string;
+    verification: ActVerification;
+    targetRect?: Rect | null;
+    before?: { png: Buffer; ref: ImageRef } | null;
+  } | null = null;
   readonly ledger = new ExplorationLedger();
   private readonly steering: Steering;
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
@@ -780,7 +785,12 @@ export class SessionHost {
       result,
     );
     const pointer = [...substeps].reverse().find((s) => s.kind === 'action' && s.rect);
-    this.lastActVerification = { stepId: draft.id, verification, targetRect: pointer?.rect ?? null };
+    this.lastActVerification = {
+      stepId: draft.id,
+      verification,
+      targetRect: pointer?.rect ?? null,
+      before: { png: before.png, ref: before.ref },
+    };
     this.renewClaim();
 
     const screen: ScreenView = o
@@ -1206,7 +1216,7 @@ export class SessionHost {
    */
   private lastActForGate(): Parameters<typeof runSuspectGate>[0]['lastAct'] {
     const v = this.lastActVerification;
-    return v ? { stepId: v.stepId, verification: v.verification, targetRect: v.targetRect ?? null } : null;
+    return v ? { stepId: v.stepId, verification: v.verification, targetRect: v.targetRect ?? null, before: v.before ?? null } : null;
   }
 
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
@@ -1224,6 +1234,8 @@ export class SessionHost {
     });
     if (g.symptom.check.image.sha256 !== shot.ref.sha256)
       this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
+    const beforeRef = g.symptom.check.before_image;
+    if (beforeRef && g.symptom.beforePng) this.link.putBlob(beforeRef.sha256, g.symptom.beforePng, beforeRef.mime);
     this.link.sendDurable('finding.suspect', {
       suspect: {
         finding_id: findingId,

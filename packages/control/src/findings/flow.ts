@@ -10,6 +10,7 @@ import type { Finding, FindingsPolicy, Job, JobAssignment, LiveEvent, ProjectCon
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
+import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
 import type { RawStore } from '../store/raw.js';
@@ -21,10 +22,16 @@ import { Dedupe } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
-import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
+import { buildReproPath, phashLookup, sessionSteps, trimToStateChanges } from './repro-plan.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
+export interface IssueSyncResult {
+  checked: number;
+  intended: number;
+  finished: number;
+  errors: { finding_id: string; message: string }[];
+}
 
 export interface FlowDeps {
   db: Db;
@@ -286,9 +293,64 @@ export class FindingsPipeline implements FindingsFlow {
     const f = this.f.get(id);
     if (f.status !== 'confirmed') throw new ControlError('conflict', `finding ${id} is ${f.status}; only confirmed findings can be filed`);
     const project: ProjectConfig = this.d.store.project(f.project_id);
-    const link = await this.d.filer.file(project, f, note, issueContext(this.d.db, project, f));
+    // The issue shows only steps that changed something (decision F16).
+    const shown: Finding = { ...f, repro_path: trimToStateChanges(f.repro_path) };
+    const link = await this.d.filer.file(project, shown, note, issueContext(this.d.db, project, shown));
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
+  }
+
+  /**
+   * Read the issues of filed findings (docs/issue-format.md): `rover:intended` → `known_limit` and the title joins
+   * the project's known limits; closed without it → `finished`. Runs periodically and when the dashboard refreshes.
+   */
+  async syncIssues(projectId: string): Promise<IssueSyncResult> {
+    const out: IssueSyncResult = { checked: 0, intended: 0, finished: 0, errors: [] };
+    const project = this.d.store.project(projectId);
+    if (!project.github) return out;
+    this.d.filer.assertReady(project);
+    const rows = all<Row>(
+      this.d.db,
+      "SELECT id FROM findings WHERE project_id = ? AND status = 'filed' AND issue_json IS NOT NULL ORDER BY updated_at",
+      projectId,
+    );
+    for (const r of rows) {
+      await this.serial(r.id, async () => {
+        const f = this.f.get(r.id);
+        if (f.status !== 'filed' || !f.issue) return;
+        try {
+          const gh = await this.d.filer.issueState(this.d.store.project(projectId), f.issue.number);
+          out.checked++;
+          this.f.patch(f.id, { issue: { ...f.issue, state: gh.state, labels: gh.labels, synced_at: this.d.clock.now().toISOString() } });
+          if (gh.labels.includes(INTENDED_LABEL)) {
+            const cur = this.d.store.project(projectId);
+            if (!cur.known_limits.some((k) => k.trim().toLowerCase() === f.title.trim().toLowerCase()))
+              this.d.store.putProject({ ...cur, known_limits: [...cur.known_limits, f.title.trim()] });
+            this.f.transition(f.id, 'known_limit', 'user', `issue #${f.issue.number} labelled ${INTENDED_LABEL}`);
+            out.intended++;
+          } else if (gh.state === 'closed') {
+            this.f.transition(f.id, 'finished', 'user', `issue #${f.issue.number} closed`);
+            out.finished++;
+          }
+        } catch (e) {
+          out.errors.push({ finding_id: f.id, message: e instanceof Error ? e.message : String(e) });
+        }
+      });
+    }
+    if (out.errors.length) this.log('warn', 'issue sync had errors', { project_id: projectId, errors: out.errors.length });
+    return out;
+  }
+
+  /** syncIssues for every project with a GitHub target. */
+  async syncAllIssues(): Promise<void> {
+    for (const p of this.d.store.projects()) {
+      if (!p.github) continue;
+      try {
+        await this.syncIssues(p.id);
+      } catch (e) {
+        this.log('warn', 'issue sync skipped', { project_id: p.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
   }
 
   /** Retry policy (decision F3): retry flaky/not_reproduced after the wait, drop after the policy's rounds. */

@@ -61,6 +61,16 @@ export class IssueFiler {
     };
   }
 
+  /** Throws `unavailable` when the project has no GitHub target or its token is not set. */
+  assertReady(project: ProjectConfig): void {
+    this.client(project);
+  }
+
+  /** Current state and labels of the finding's issue. */
+  async issueState(project: ProjectConfig, issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
+    return this.client(project).getIssue(issue);
+  }
+
   /**
    * A duplicate of a filed finding: count it, and comment on the issue at most once per throttle window.
    * Returns the updated issue link.
