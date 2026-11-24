@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { perceptualHash } from '../src/image/png.js';
 import { symptomCrop } from '../src/repro/gate.js';
+import { quietLink } from '../src/repro/index.js';
 import { parseScrollInstruction, type ReplayDriver, substituteCredentials } from '../src/repro/replay.js';
 import { type BrainRepro, ReproRunner } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
@@ -245,5 +246,19 @@ describe('repro helpers', () => {
       width: 640,
       height: 360,
     });
+  });
+});
+
+describe('brain repro link', () => {
+  it('drops job frames and numbers sessions across brain attempts', () => {
+    const link = new FakeLink();
+    const counter = { next: 1 };
+    const session = { id: 'ses_a0000001', index: 1 } as never;
+    for (const l of [quietLink(link, counter), quietLink(link, counter)]) {
+      l.sendDurable('job.status', { job_id: 'job_test0001', status: 'running', detail: null });
+      l.sendDurable('session.started', { session });
+    }
+    expect(link.durable.map((d) => d.type)).toEqual(['session.started', 'session.started']);
+    expect((link.of('session.started') as { session: { index: number } }[]).map((p) => p.session.index)).toEqual([1, 2]);
   });
 });

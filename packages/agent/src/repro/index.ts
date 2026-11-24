@@ -5,6 +5,7 @@ import type { ControlLink } from '../host/link.js';
 import type { JobResult, JobRunnerDeps } from '../job.js';
 import { JobRunner } from '../job.js';
 import type { Hands } from '../runtime/hands.js';
+import type { PayloadOf } from '../transport/outbox.js';
 import { type BrainRepro, ReproRunner } from './runner.js';
 
 export { runSuspectGate } from './gate.js';
@@ -24,11 +25,20 @@ export function brainReproGoal(r: NonNullable<JobAssignment['repro']>): string {
   ].join('\n');
 }
 
-/** The brain's job frames belong to the repro job: drop them, keep steps/sessions/usage. */
-function quietLink(link: ControlLink): ControlLink {
+/**
+ * The brain's job frames belong to the repro job: drop them, keep steps/sessions/usage. Every brain attempt is a new
+ * JobRunner whose sessions count from 1, so sessions are renumbered across the whole repro job (control keeps
+ * (job, index) unique).
+ */
+export function quietLink(link: ControlLink, sessionIndex: { next: number }): ControlLink {
   return {
     sendDurable: (type, payload) => {
       if (type === 'job.accepted' || type === 'job.status' || type === 'job.rejected' || type === 'finding.suspect') return;
+      if (type === 'session.started') {
+        const p = payload as PayloadOf<'session.started'>;
+        link.sendDurable('session.started', { ...p, session: { ...p.session, index: sessionIndex.next++ } });
+        return;
+      }
       link.sendDurable(type, payload);
     },
     rpc: (m, p) => link.rpc(m, p),
@@ -37,6 +47,7 @@ function quietLink(link: ControlLink): ControlLink {
 }
 
 export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): BrainRepro {
+  const sessionIndex = { next: 1 };
   return {
     async run(hands: Hands, plan) {
       const a = deps.assignment;
@@ -54,7 +65,7 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): Brain
       const runner = new JobRunner({
         ...deps,
         assignment,
-        link: quietLink(deps.link),
+        link: quietLink(deps.link, sessionIndex),
         makeHands: async () => kept,
         maxMinutes: BRAIN_REPRO_MINUTES,
       });
