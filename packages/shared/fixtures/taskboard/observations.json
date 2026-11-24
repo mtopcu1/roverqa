@@ -38,7 +38,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Sign in",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Forgot password",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "sign in",
@@ -100,7 +118,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -159,7 +195,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -221,7 +270,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -280,7 +347,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "search",
@@ -342,7 +422,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -404,7 +509,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -466,7 +598,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -528,7 +678,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -590,7 +767,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -652,7 +847,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -712,7 +934,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -774,7 +1007,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -834,7 +1094,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -896,7 +1167,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -954,7 +1252,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1016,7 +1332,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1078,7 +1421,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -1137,7 +1498,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -1199,7 +1573,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -1257,7 +1649,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1317,7 +1727,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1379,7 +1807,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1441,7 +1896,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -1499,7 +1972,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1561,7 +2052,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1621,7 +2139,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1683,7 +2212,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -1745,7 +2301,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -1807,7 +2381,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -1869,7 +2461,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -1931,7 +2541,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -1993,7 +2628,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -2055,7 +2715,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -2117,7 +2802,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -2179,7 +2882,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -2241,7 +2962,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -2303,7 +3049,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -2362,7 +3126,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "search",
@@ -2424,7 +3201,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -2482,7 +3277,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2544,7 +3357,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2602,7 +3442,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2664,7 +3522,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2726,7 +3611,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2784,7 +3696,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2846,7 +3776,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2906,7 +3863,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -2968,7 +3936,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3030,7 +4025,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3088,7 +4108,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3150,7 +4188,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3212,7 +4275,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3274,7 +4364,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3336,7 +4453,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -3394,7 +4529,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3456,7 +4609,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3516,7 +4696,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3578,7 +4769,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3640,7 +4858,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3702,7 +4947,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -3764,7 +5036,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -3826,7 +5116,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -3888,7 +5203,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -3950,7 +5290,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4012,7 +5377,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4074,7 +5464,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -4136,7 +5544,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4198,7 +5631,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4260,7 +5718,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4322,7 +5805,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4384,7 +5892,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4446,7 +5979,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4508,7 +6066,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4570,7 +6153,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4632,7 +6240,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4694,7 +6327,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4756,7 +6414,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4818,7 +6501,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4880,7 +6588,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Add label",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -4942,7 +6675,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Profile",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Labels",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "settings",
@@ -5004,7 +6762,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -5063,7 +6839,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "search",
@@ -5125,7 +6914,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5184,7 +6998,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Sign in",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Forgot password",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "sign in",
@@ -5246,7 +7078,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -5304,7 +7154,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5366,7 +7234,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5428,7 +7323,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5486,7 +7406,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5548,7 +7486,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5606,7 +7571,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5668,7 +7651,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5730,7 +7740,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -5788,7 +7816,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5850,7 +7896,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5910,7 +7983,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -5972,7 +8056,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6034,7 +8145,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6092,7 +8228,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6154,7 +8308,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6216,7 +8397,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6278,7 +8486,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6336,7 +8569,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6398,7 +8649,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6456,7 +8732,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6518,7 +8812,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6576,7 +8895,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6638,7 +8975,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6696,7 +9058,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6758,7 +9138,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6816,7 +9221,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6878,7 +9301,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6936,7 +9384,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -6998,7 +9464,32 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Edit",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Delete",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7060,7 +9551,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7122,7 +9640,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -7184,7 +9720,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -7242,7 +9796,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7304,7 +9876,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7364,7 +9963,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7426,7 +10036,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7484,7 +10121,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7546,7 +10201,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7605,7 +10287,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Sign in",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Forgot password",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "sign in",
@@ -7667,7 +10367,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -7725,7 +10443,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7785,7 +10521,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Save",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -7844,7 +10598,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Sign in",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Forgot password",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "sign in",
@@ -7906,7 +10678,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -7968,7 +10758,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -8028,7 +10845,18 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Clear filters",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -8087,7 +10915,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Sign in",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Forgot password",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "sign in",
@@ -8149,7 +10995,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -8208,7 +11072,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8269,7 +11146,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8328,7 +11223,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8389,7 +11297,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8448,7 +11374,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8509,7 +11448,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8568,7 +11525,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8629,7 +11599,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8690,7 +11678,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8749,7 +11755,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8810,7 +11829,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8869,7 +11906,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8930,7 +11980,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -8989,7 +12057,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -9050,7 +12131,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Back",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Archive",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -9109,7 +12208,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -9171,7 +12283,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -9230,7 +12360,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -9289,7 +12432,20 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New project",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "projects",
@@ -9351,7 +12507,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -9413,7 +12587,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -9475,7 +12667,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -9534,7 +12744,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Sign in",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Forgot password",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "sign in",
@@ -9596,7 +12824,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -9658,7 +12904,34 @@
    "more_content": {
     "below": true,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Sort",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "tasks",
@@ -9720,7 +12993,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "New task",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Filter",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "board",
@@ -9779,7 +13070,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -9837,7 +13141,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -9896,7 +13218,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -9954,7 +13289,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10013,7 +13366,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10071,7 +13437,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10130,7 +13514,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10188,7 +13585,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10247,7 +13662,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10305,7 +13733,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10364,7 +13810,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10423,7 +13882,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10481,7 +13953,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10540,7 +14030,20 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Invite",
+     "type": "button",
+     "region": "header",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [
+    "Showing 1-10 of 24"
+   ],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
@@ -10598,7 +14101,25 @@
    "more_content": {
     "below": false,
     "right": false
-   }
+   },
+   "elements": [
+    {
+     "label": "Send",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    },
+    {
+     "label": "Cancel",
+     "type": "button",
+     "region": "dialog",
+     "confidence": "high",
+     "occluded": false
+    }
+   ],
+   "counters": [],
+   "occlusions": []
   },
   "identity_key": {
    "area": "members",
