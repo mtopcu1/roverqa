@@ -31,10 +31,18 @@ ctl.log('info', 'control started', {
 // Load (and on a fresh data dir, download) the embedder now, not on the first screen.identify: that call would
 // otherwise take longer than the agent's RPC timeout, and the agent's first screen would stay unidentified.
 const warm = Date.now();
-ctl.embedder.embed(['warm-up']).then(
-  () => ctl.log('info', 'embedder ready', { model: ctl.embedder.model, ms: Date.now() - warm }),
-  (e: unknown) => ctl.log('warn', 'embedder warm-up failed; it retries on first use', { error: String(e) }),
-);
+ctl.embedder
+  .embed(['warm-up'])
+  .then(
+    () => ctl.log('info', 'embedder ready', { model: ctl.embedder.model, ms: Date.now() - warm }),
+    (e: unknown) => ctl.log('warn', 'embedder warm-up failed; it retries on first use', { error: String(e) }),
+  )
+  // Identity keys from an older control version are re-derived from the raw descriptions (spec §22).
+  .then(() => ctl.map.upgradeIdentity())
+  .then(
+    (r) => r.length > 0 && ctl.log('info', 'identity keys re-derived', { projects: r }),
+    (e: unknown) => ctl.log('error', 'identity upgrade failed', { error: String(e) }),
+  );
 const stop = async () => {
   await running.close();
   process.exit(0);

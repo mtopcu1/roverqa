@@ -42,6 +42,8 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | M7 | Steps keep `screen_at_capture` (what the brain was told then) separately from the current derived assignment. | The raw log must stay true to what happened even after the map changes. |
 | M8 | Vectors live in sqlite-vec `vec0` tables partitioned by project, cosine distance, with the owning table's INTEGER rowid. A different embedder (dims) means a new migration and table. | Keeps vector search per project; avoids silent dimension mismatches. |
 | M9 | Flows match when the screen sequence is equal and the intent embedding is ≥ 0.95 cosine. | SPEC §7.4: approximate is fine, flows only feed coverage. |
+| M10 | **Control derives identity keys** from the raw description (`IDENTITY_VERSION`); the agent's key is a hint. Keys drop theme words, ids, quoted titles, text after `:`/` - `, and never use the app's name as the area. Older rows are re-keyed on start, then the map is rebuilt. [`control/src/memory/identity.ts`] | Spec §22: R1's map split screens by theme, scroll and content values. |
+| M11 | A **scrolled observation's route prediction** is the session's previous observation, derived on every replay (not stored). Route predictions are accepted when area and overlay match (the kind may waver). [`map/engine.ts withScrollPrediction`] | Scrolling never creates a screen (M6); old data gets the fix on rebuild. |
 
 ## Findings
 
@@ -95,3 +97,15 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | C12 | A manually stopped run ends `completed` with `end_reason: manual_stop` (`cancelled` if no job ever started). | The run still has a report worth reading. |
 | C13 | Tests use a deterministic hash embedder; e5 runs only in the real server (cached in `<data_dir>/models`). | CI has no network and stays fast. |
 | C14 | The dev seed loads a fixture's derived map as-is; `rebuild-map` re-derives it. | The dashboard sees exactly the fixture ids it was built against. |
+
+## Steering (M1 W2)
+
+| # | Decision | Reason |
+|---|---|---|
+| S1 | **Element candidates are derived, not stored**: every element any observation of a screen described, keyed by type + stripped label (rows and cards: type + region). Outcomes are raw `element_outcomes` anchored on observation ids. [`control/src/steering/steering.ts`] | Survives map recomputes (M5); one row stands for all rows of a list. |
+| S2 | Frontier score = type prior + confidence + few visits + build change + persona fit + seed hint + "same control elsewhere" − distance − claimed area. Weights were tuned on the synthetic-app simulation, where steering reached 61 % of 57 screens in 150 steps vs 40 % for random clicks. [`steering/frontier.ts`] | The simulation is the regression guard for the weights (`test/steering-sim.test.ts`). |
+| S3 | Diversity brake waits for **20 steps** before judging shares. | With 8 steps, three steps in a freshly found area already exceeded 25 % and the brake pulled the agent out of it (seen in the simulation). |
+| S4 | Claims are leases on **targets** (screen + element key) as well as areas. A pick releases the job's previous target lease. Shortlists never offer a target another job holds. | Spec §21.7; area claims stay soft (R2). |
+| S5 | A route avoids edges whose last `route.edge_broken` is newer than their last traversal, but uses them when no other path exists. | A broken route is a finding candidate, not a dead end for the map. |
+| S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
+| S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
