@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApiRequestError, buildPath, buildQuery, createHttpApi, LIVE_EVENT_TYPES } from '../src/data/api.js';
+import { loadBundle } from './load.js';
+
+const bundle = loadBundle();
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+describe('path and query building', () => {
+  it('fills parameters and encodes them', () => {
+    expect(buildPath('/api/v1/runs/{run_id}', { run_id: 'run_a b' })).toBe('/api/v1/runs/run_a%20b');
+    expect(() => buildPath('/api/v1/runs/{run_id}', {})).toThrow(/run_id/);
+  });
+  it('drops empty values and sorts keys', () => {
+    expect(buildQuery({ limit: 10, cursor: undefined, after_seq: 0, status: '' })).toBe('?after_seq=0&limit=10');
+    expect(buildQuery(undefined)).toBe('');
+  });
+});
+
+describe('HTTP client', () => {
+  it('calls the route from API_ROUTES and validates the response', async () => {
+    const fetch = vi.fn(async () => json(200, bundle.findings[0]));
+    const api = createHttpApi({ fetch: fetch as never, baseUrl: 'http://control:8640' });
+    const f = await api.call('getFinding', { params: { finding_id: 'fnd_tb0001' } });
+    expect(f.id).toBe('fnd_tb0001');
+    expect(fetch).toHaveBeenCalledWith('http://control:8640/api/v1/findings/fnd_tb0001', expect.objectContaining({ method: 'GET' }));
+  });
+  it('sends JSON bodies with the route method', async () => {
+    const fetch = vi.fn(async () => json(200, { queued: true }));
+    const api = createHttpApi({ fetch: fetch as never });
+    await api.call('commandAgent', { params: { agent_id: 'agt_container1' }, body: { command: 'pause' } });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/v1/agents/agt_container1/commands');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ command: 'pause' });
+  });
+  it('maps ApiError bodies to ApiRequestError', async () => {
+    const api = createHttpApi({ fetch: (async () => json(404, { error: { code: 'not_found', message: 'no such run' } })) as never });
+    await expect(api.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({
+      status: 404,
+      code: 'not_found',
+      message: 'no such run',
+    });
+  });
+  it('rejects responses that break the contract', async () => {
+    const api = createHttpApi({ fetch: (async () => json(200, { id: 'nope' })) as never });
+    await expect(api.call('getFinding', { params: { finding_id: 'fnd_tb0001' } })).rejects.toBeInstanceOf(ApiRequestError);
+  });
+  it('reports network failures', async () => {
+    const api = createHttpApi({
+      fetch: (async () => {
+        throw new TypeError('fetch failed');
+      }) as never,
+    });
+    await expect(api.call('getHealth')).rejects.toMatchObject({ code: 'network' });
+  });
+  it('builds blob URLs from the sha256', () => {
+    expect(createHttpApi().blobUrl('ab'.repeat(32))).toBe(`/api/v1/blobs/${'ab'.repeat(32)}`);
+  });
+  it('subscribes to every LiveEvent type over SSE and validates payloads', () => {
+    const listeners = new Map<string, (m: MessageEvent) => void>();
+    const es = { addEventListener: (t: string, h: (m: MessageEvent) => void) => listeners.set(t, h), close: vi.fn(), onmessage: null };
+    const api = createHttpApi({ eventSource: () => es as never });
+    const got: unknown[] = [];
+    const stop = api.subscribe('prj_taskboard', (e) => got.push(e));
+    expect([...listeners.keys()].sort()).toEqual([...LIVE_EVENT_TYPES].sort());
+    listeners.get('step.created')!({ data: JSON.stringify({ type: 'step.created', step: bundle.steps[0] }) } as MessageEvent);
+    listeners.get('map.updated')!({ data: JSON.stringify({ type: 'map.updated', map_version: 'bad' }) } as MessageEvent);
+    expect(got).toHaveLength(1);
+    stop();
+    expect(es.close).toHaveBeenCalled();
+  });
+});
