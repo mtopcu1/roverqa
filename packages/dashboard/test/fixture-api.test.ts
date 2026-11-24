@@ -26,6 +26,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listCredentials: { params: { project_id: P } },
   getSettings: {},
   getVisionHealth: { params: { endpoint_id: 'vep_localgpu' } },
+  getCodeDiscovery: { params: { project_id: P } },
   listRuns: { params: { project_id: P } },
   getRun: { params: { run_id: 'run_tb0003' } },
   getJob: { params: { job_id: 'job_run3a' } },
@@ -94,6 +95,10 @@ describe('fixture adapter: contract', () => {
     check('commandAgent', await api.call('commandAgent', { params: { agent_id: 'agt_container1' }, body: { command: 'pause' } }));
     expect((await api.call('listAgents')).find((a) => a.id === 'agt_container1')!.status).toBe('paused');
     check('createToken', await api.call('createToken', { body: { name: 'ci', scope: 'api' } }));
+    check('checkBrain', await api.call('checkBrain'));
+    const disc = await api.call('startCodeDiscovery', { params: { project_id: P }, body: { source: '/srv/app', notes: null } });
+    check('startCodeDiscovery', disc);
+    expect(disc.status).toBe('running');
   });
 
   it('paginates with an opaque cursor', async () => {

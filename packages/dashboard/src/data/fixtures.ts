@@ -15,7 +15,6 @@ import {
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
-import type { BrainCheck, CodeDiscovery, PendingOp } from './pending-routes.js';
 
 export interface FixtureOptions {
   /** Real-time clock (injected in tests). */
@@ -223,6 +222,29 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     }
   }
 
+  // Setup wizard: brain check and code discovery (discovery completes 20 s of replay time after it starts).
+  let discovery: ApiResponse<'getCodeDiscovery'> = {
+    project_id: data.project.id,
+    status: 'idle',
+    source: null,
+    started_at: null,
+    ended_at: null,
+    screens_found: 0,
+    routes_found: 0,
+    error: null,
+  };
+  const discoveryNow = (): ApiResponse<'getCodeDiscovery'> => {
+    if (discovery.status === 'running' && discovery.started_at && now() - Date.parse(discovery.started_at) > 20_000) {
+      discovery = {
+        ...discovery,
+        status: 'completed',
+        ended_at: new Date(now()).toISOString(),
+        screens_found: data.screens.length,
+        routes_found: data.transitions.length,
+      };
+    }
+    return discovery;
+  };
   const handlers: { [O in OperationId]?: (a: CallArgs<O>) => ApiResponse<O> } = {
     getHealth: () => ({ ok: true, version: 'fixtures', protocol_version: 1 }),
     login: () => ({ ok: true, expires_at: new Date(now() + 86_400_000).toISOString() }),
@@ -288,6 +310,28 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     updateSettings: (a) => {
       settings = Settings.parse({ ...settings, ...a.body });
       return settings;
+    },
+    checkBrain: () => ({
+      ok: true,
+      cli_found: true,
+      cli_version: '2.1.0 (Claude Code)',
+      token_present: true,
+      auth_ok: true,
+      model: settings.brain.model,
+      checked_at: new Date(now()).toISOString(),
+      problems: [],
+    }),
+    getCodeDiscovery: () => discoveryNow(),
+    startCodeDiscovery: (a) => {
+      discovery = {
+        ...discovery,
+        status: 'running',
+        source: a.body!.source,
+        started_at: new Date(now()).toISOString(),
+        ended_at: null,
+        error: null,
+      };
+      return discovery;
     },
     getVisionHealth: (a) => {
       const ep = settings.vision_endpoints.find((e) => e.id === a.params?.endpoint_id) ?? notFound('vision endpoint');
@@ -464,60 +508,10 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       }),
   };
 
-  // Routes from the pending setup-wizard contract PR (see pending-routes.ts).
-  let discovery: CodeDiscovery = {
-    project_id: data.project.id,
-    status: 'idle',
-    source: null,
-    started_at: null,
-    ended_at: null,
-    screens_found: 0,
-    routes_found: 0,
-    error: null,
-  };
-  const discoveryNow = (): CodeDiscovery => {
-    if (discovery.status === 'running' && discovery.started_at && now() - Date.parse(discovery.started_at) > 20_000) {
-      discovery = {
-        ...discovery,
-        status: 'completed',
-        ended_at: new Date(now()).toISOString(),
-        screens_found: data.screens.length,
-        routes_found: data.transitions.length,
-      };
-    }
-    return discovery;
-  };
-  const pending: Record<PendingOp, (a: { body?: unknown }) => unknown> = {
-    checkBrain: (): BrainCheck => ({
-      ok: true,
-      cli_found: true,
-      cli_version: '2.1.0 (Claude Code)',
-      token_present: true,
-      auth_ok: true,
-      model: settings.brain.model,
-      checked_at: new Date(now()).toISOString(),
-      problems: [],
-    }),
-    getCodeDiscovery: () => discoveryNow(),
-    startCodeDiscovery: (a) => {
-      const body = a.body as { source: string };
-      discovery = {
-        ...discovery,
-        status: 'running',
-        source: body.source,
-        started_at: new Date(now()).toISOString(),
-        ended_at: null,
-        error: null,
-      };
-      return discovery;
-    },
-  };
-
   return {
     mode: 'fixtures',
     data,
     async call(op, args = {}) {
-      if (op in pending) return clone(pending[op as unknown as PendingOp](args as { body?: unknown })) as never;
       const h = handlers[op] as ((a: typeof args) => ApiResponse<typeof op>) | undefined;
       if (!h) throw new ApiRequestError(501, 'unavailable', `${op} is not available in fixture mode`);
       if (opts.latencyMs) await new Promise((r) => setTimeout(r, opts.latencyMs));

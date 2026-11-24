@@ -12,7 +12,6 @@ import { Link, useSearchParams } from 'react-router';
 import { Card, ErrorNote, PageHead } from '../components/ui.js';
 import { fmtDateTime, relTime } from '../data/format.js';
 import { useApi, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
-import { type BrainCheck, type CodeDiscovery, callPending } from '../data/pending-routes.js';
 
 const STEPS = [
   ['control', 'Control & agents'],
@@ -311,7 +310,7 @@ function BrainStep() {
   const [cutoff, setCutoff] = useState<number | null>(null);
   const check = useQuery({
     queryKey: ['checkBrain'],
-    queryFn: () => callPending<BrainCheck>(api, 'checkBrain'),
+    queryFn: () => api.call('checkBrain'),
     enabled: false,
     retry: false,
   });
@@ -582,7 +581,7 @@ function DiscoveryStep() {
   const [source, setSource] = useState('');
   const status = useQuery({
     queryKey: ['getCodeDiscovery', projectId],
-    queryFn: () => callPending<CodeDiscovery>(api, 'getCodeDiscovery', { params: { project_id: projectId! } }),
+    queryFn: () => api.call('getCodeDiscovery', { params: { project_id: projectId! } }),
     enabled: !!projectId,
     retry: false,
     refetchInterval: (q) => (q.state.data?.status === 'running' || q.state.data?.status === 'queued' ? 2000 : false),
@@ -592,7 +591,7 @@ function DiscoveryStep() {
   const start = async () => {
     setStartError(null);
     try {
-      await callPending<CodeDiscovery>(api, 'startCodeDiscovery', { params: { project_id: projectId! }, body: { source, notes: null } });
+      await api.call('startCodeDiscovery', { params: { project_id: projectId! }, body: { source, notes: null } });
       await qc.invalidateQueries({ queryKey: ['getCodeDiscovery'] });
     } catch (e) {
       setStartError(e);
