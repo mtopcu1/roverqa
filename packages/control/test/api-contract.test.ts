@@ -83,6 +83,31 @@ describe('API contract', () => {
     expect(created.id).toMatch(/^prj_/);
     expect((await op('getProject', `/api/v1/projects/${created.id}`)).name).toBe('Sample app');
     expect((await op('updateProject', `/api/v1/projects/${created.id}`, { body: { known_limits: ['x'] } })).known_limits).toEqual(['x']);
+    // Regression: a partial PATCH must not reset omitted fields (personas, GitHub target, reset URL) to defaults.
+    const full = await op('updateProject', `/api/v1/projects/${created.id}`, {
+      body: {
+        github: { repo: 'acme/sample-app', auto_file: true },
+        target: { reset_url: 'http://localhost:5173/__reset' },
+        personas: [{ id: 'per_keep', name: 'Keeper', system_prompt: 'Stay.' }],
+        pinning: { data_seed: 'default' },
+      },
+    });
+    expect(full.github).toMatchObject({ repo: 'acme/sample-app', auto_file: true, labels: ['rover'], evidence_branch: 'rover-evidence' });
+    const patched = await op('updateProject', `/api/v1/projects/${created.id}`, {
+      body: { name: 'Renamed', github: { auto_file: false }, pinning: { frozen_clock: '2026-11-20T00:00:00.000Z' } },
+    });
+    expect(patched.name).toBe('Renamed');
+    expect(patched.personas.map((p: { id: string }) => p.id)).toEqual(['per_keep']);
+    expect(patched.github).toMatchObject({ repo: 'acme/sample-app', auto_file: false });
+    expect(patched.target).toMatchObject({ reset_url: 'http://localhost:5173/__reset', ready: { kind: 'url' } });
+    expect(patched.pinning).toMatchObject({ data_seed: 'default', frozen_clock: '2026-11-20T00:00:00.000Z' });
+    expect(patched.known_limits).toEqual(['x']);
+    // Arrays replace when given; null clears a nullable field.
+    const cleared = await op('updateProject', `/api/v1/projects/${created.id}`, { body: { known_limits: [], github: null } });
+    expect(cleared.known_limits).toEqual([]);
+    expect(cleared.github).toBeNull();
+    expect(cleared.personas).toHaveLength(1);
+    await op('updateProject', `/api/v1/projects/${created.id}`, { body: { github: { repo: 'bad repo' } }, expect: 400 });
     await op('getProject', '/api/v1/projects/prj_missing1', { expect: 404 });
     await op('getProject', '/api/v1/projects/not-an-id', { expect: 400 });
     const persona = { id: 'per_tester', name: 'Tester', system_prompt: 'Test things.' };
