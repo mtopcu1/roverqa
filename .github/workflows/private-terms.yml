@@ -1,0 +1,38 @@
+name: Private-term guard
+
+# Blocks PRs that add private names (target apps, accounts, hosts) to this public repo.
+# The term list lives in the repo secret PRIVATE_TERMS_REGEX, so it isn't published here.
+# Matches are never printed, only the file names.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  private-terms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Scan diff, file names and commit messages
+        env:
+          TERMS: ${{ secrets.PRIVATE_TERMS_REGEX }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          if [ -z "$TERMS" ]; then
+            echo "::error::PRIVATE_TERMS_REGEX is not available (fork PR?). A maintainer must check this PR."
+            exit 1
+          fi
+          fail=0
+          for f in $(git diff --name-only "$BASE"...HEAD); do
+            if echo "$f" | grep -qiE -- "$TERMS"; then echo "::error::Private term in a file name"; fail=1; fi
+            if [ -f "$f" ] && git diff -U0 "$BASE"...HEAD -- "$f" | grep '^+' | grep -qiE -- "$TERMS"; then
+              echo "::error file=$f::Private term added in this file"; fail=1
+            fi
+          done
+          if git log --format=%B "$BASE"..HEAD | grep -qiE -- "$TERMS"; then echo "::error::Private term in a commit message"; fail=1; fi
+          exit $fail
