@@ -16,6 +16,8 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
+import { secretHandlers } from '../credentials/http.js';
+import { healthHandlers } from '../health/http.js';
 import {
   all,
   correctionFromRow,
@@ -33,6 +35,7 @@ import {
   transitionFromRow,
   usageFromRow,
 } from '../store/rows.js';
+import { capHandlers } from '../usage/http.js';
 import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { Handler, Req } from './app.js';
@@ -226,10 +229,6 @@ function splitChangelog(text: string) {
 
 type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
 
-const notYet: Handler = () => {
-  throw new ControlError('unavailable', 'not implemented yet');
-};
-
 // Hosts & enrollment (W2): implemented in the hosts PR; until then these answer 503.
 const hostsNotYet: Handler = () => {
   throw new ControlError('unavailable', 'hosts are not implemented yet');
@@ -304,12 +303,8 @@ export const handlers: Handlers = {
   getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
   checkBrain: (ctl) => checkBrain(ctl),
   // Settings backend (W2): implemented in the settings PR; until then these answer 503.
-  listSecrets: notYet,
-  putSecret: notYet,
-  deleteSecret: notYet,
-  getHealthChecks: notYet,
-  runHealthChecks: notYet,
-  getHealthSummary: notYet,
+  ...secretHandlers,
+  ...healthHandlers,
   getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),
   startCodeDiscovery: (ctl, { params, body }) => ctl.codeDiscovery.start(params.project_id!, body.source, body.notes),
 
@@ -423,8 +418,7 @@ export const handlers: Handlers = {
     ]);
     return paginate(ctl, `SELECT * FROM usage_records${w.sql} ORDER BY at, id`, w.args, query, usageFromRow);
   },
-  getUsageCaps: notYet,
-  listUsageCapEvents: notYet,
+  ...capHandlers,
   getUsageSummary: (ctl, { query }) => {
     if (Date.parse(query.to) <= Date.parse(query.from)) throw badRequest('`to` must be after `from`');
     const size = query.bucket === 'hour' ? 3600_000 : 86400_000;

@@ -25,7 +25,9 @@ flowchart LR
 | Memory | `src/memory/` | `recall`, `find_screen`, shortest `route`, claims. |
 | Runs | `src/runs/` | Runs, jobs, `JobAssignment`, timeouts, graceful stop. |
 | Findings | `src/findings/` | Suspects and `FINDING_TRANSITIONS`. The repro/issue flow plugs in via `FindingsFlow`. |
-| Usage | `src/usage/` | `UsageRecord` ingest and the four-chart summary. |
+| Usage | `src/usage/` | `UsageRecord` ingest, the four-chart summary and usage caps (per run, per day, account). See [docs/settings.md](../../docs/settings.md#usage-caps). |
+| Health | `src/health/` | One check per dependency with fix hints, every 60 s and on demand. See [docs/settings.md](../../docs/settings.md#system-health). |
+| Secrets | `src/credentials/` | Write-only secret store (AES-256-GCM), `secret:NAME` resolution at the point of use, log redaction. See [docs/settings.md](../../docs/settings.md). |
 
 ## Before you start
 
@@ -40,7 +42,15 @@ flowchart LR
    pnpm install
    ```
 
-2. Load the sample data into a dev database (bash, repo root):
+2. Create the secret-store key once and keep it outside the data dir (bash):
+
+   ```bash
+   export ROVER_SECRET_KEY="$(openssl rand -base64 32)"
+   ```
+
+   Control refuses to start without it. Store it somewhere safe: without it the stored secrets can't be read.
+
+3. Load the sample data into a dev database (bash, repo root, same shell):
 
    ```bash
    ROVERQA_DATA_DIR=<DATA_DIR> pnpm --filter @roverqa/control seed
@@ -49,7 +59,7 @@ flowchart LR
 
    It prints the admin password (`roverqa-dev` unless you pass `--password`), an API token and an agent token.
 
-3. Start control (bash, repo root):
+4. Start control (bash, repo root, same shell):
 
    ```bash
    ROVERQA_DATA_DIR=<DATA_DIR> ROVERQA_DASHBOARD_DIR=<DASHBOARD_DIST> pnpm --filter @roverqa/control start
@@ -75,10 +85,10 @@ You should see `{"ok":true,"version":"0.1.0","protocol_version":1}`. Then sign i
 2. Start it (bash):
 
    ```bash
-   docker run -d --name roverqa-control -p 8640:8640 -v roverqa-data:/data -e ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> -e ROVERQA_ENCRYPTION_KEY=<ENCRYPTION_KEY> roverqa-control
+   docker run -d --name roverqa-control -p 8640:8640 -v roverqa-data:/data -e ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> -e ROVER_SECRET_KEY=<SECRET_KEY> roverqa-control
    ```
    - `<ADMIN_PASSWORD>`: the dashboard login.
-   - `<ENCRYPTION_KEY>`: any long random string; it encrypts test credentials. Keep it: losing it makes stored credentials unreadable.
+   - `<SECRET_KEY>`: output of `openssl rand -base64 32`; it encrypts secrets and test credentials. Keep it: losing it makes them unreadable.
 
 3. Optional: load the sample data into the volume first (bash):
 
@@ -114,6 +124,9 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 
 | Error | Fix |
 |---|---|
+| `No secret-store key: control won't start without one.` | Set `ROVER_SECRET_KEY` (`openssl rand -base64 32`) or `ROVER_SECRET_KEY_FILE`. |
+| `The secret-store key does not match the key this database was created with.` | Start with the original key. A new key can't read the stored secrets. |
+| `409 secret … is still used by …` on delete | Point that config at another secret first, or delete with `?force=true`. |
 | `ERR_DLOPEN_FAILED` for `better_sqlite3.node` | Run `pnpm rebuild better-sqlite3` (Node version changed since install). |
 | First identify takes ~20 s, then is fast | The e5 model is downloading/loading. It is cached in `<DATA_DIR>/models` afterwards. |
 | No network on the control host | Copy a filled `<DATA_DIR>/models` from another machine, or use `--embedder hash` for dev only (matching quality drops). |
@@ -133,7 +146,7 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | Public URL | `ROVERQA_PUBLIC_URL` | `http://localhost:<port>` |
 | Dashboard build dir | `ROVERQA_DASHBOARD_DIR` / `--dashboard-dir` | not served |
 | Admin password at first start | `ROVERQA_ADMIN_PASSWORD` | set by the first login |
-| Credential encryption key | `ROVERQA_ENCRYPTION_KEY` (via `encryption_key_ref`) | dev key file in the data dir |
+| Secret-store key (32 bytes, hex or base64) | `ROVER_SECRET_KEY`, or a file via `ROVER_SECRET_KEY_FILE`; older setups: `ROVERQA_ENCRYPTION_KEY` (via `encryption_key_ref`) | none: control refuses to start |
 | Embedder | `ROVERQA_EMBEDDER` / `--embedder` (`e5`, `hash`) | `e5` |
 | claude CLI for the brain check | `ROVERQA_CLAUDE_BIN` | `claude` |
 

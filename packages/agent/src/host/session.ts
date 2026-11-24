@@ -28,6 +28,7 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { type ShortlistResult, Steering } from '../explore/steering.js';
 import { type Expectation, mayBeInvisible, verifyAct } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
+import { CredentialFieldMasker } from '../masking/index.js';
 import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
@@ -103,7 +104,7 @@ export interface SessionContext {
   buildId: string | null;
   visionEndpointId: string | null;
   visionModel: string;
-  credentials: { name: string; value: string }[];
+  credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
   cost: VisionCostPolicy;
@@ -175,6 +176,13 @@ export class SessionHost {
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {
     this.steering = new Steering(link);
+  }
+
+  private maskerInst: CredentialFieldMasker | null = null;
+  /** Blurs credential fields in every screenshot before it is stored or described (spec §10). */
+  private get masker(): CredentialFieldMasker {
+    this.maskerInst ??= new CredentialFieldMasker(this.ctx.credentials);
+    return this.maskerInst;
   }
 
   get lastStepSeq(): number {
@@ -317,8 +325,8 @@ export class SessionHost {
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
     const t0 = Date.now();
-    const png = await this.hands.screenshot();
-    const ref = imageRefFor(png);
+    const { png, masked } = this.masker.shot(await this.hands.screenshot());
+    const ref = imageRefFor(png, { masked });
     this.link.putBlob(ref.sha256, png, ref.mime);
     return { png, ref, ms: Date.now() - t0 };
   }
@@ -606,8 +614,8 @@ export class SessionHost {
     const passed: Location[] = [];
     const planIdx = [...mapped.planShots.keys()].sort((a, b) => a - b);
     for (const idx of planIdx) {
-      const png = mapped.planShots.get(idx)!;
-      const ref = imageRefFor(png);
+      const { png, masked } = this.masker.planShot(idx + offset, mapped.planShots.get(idx)!);
+      const ref = imageRefFor(png, { masked });
       this.link.putBlob(ref.sha256, png, ref.mime);
       const sub = mapped.substeps[idx]!;
       sub.screenshot = ref;
@@ -659,10 +667,12 @@ export class SessionHost {
     // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
     if (run.replay?.length && outcome.status === 'failed') outcome = await this.hands.act(text, actOpts);
     const substeps = [...outcome.mapped.substeps];
+    this.masker.beginAct(outcome.mapped.substeps, before.png);
     let actMs = outcome.ms;
     if (outcome.mapped.tokens.calls) this.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
     let { passed: passedThrough, refHash } = await this.planShots(draft, outcome.mapped, beforeHash, 0);
 
+    this.masker.endAct();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
     let after = await this.capture();
     let diff: PixelDiff = pixelDiff(before.png, after.png);
@@ -678,7 +688,9 @@ export class SessionHost {
       actMs += second.ms;
       if (second.mapped.tokens.calls) this.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
       const shifted = { ...second.mapped, substeps: substeps.slice(offset) };
+      this.masker.beginAct(shifted.substeps, before.png);
       const more = await this.planShots(draft, shifted, refHash, offset);
+      this.masker.endAct();
       passedThrough = [...passedThrough, ...more.passed];
       refHash = more.refHash;
       outcome = { ...second, mapped: { ...second.mapped, substeps } };
