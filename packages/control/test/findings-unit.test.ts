@@ -245,6 +245,39 @@ describe('repro plan', () => {
   });
 });
 
+describe('repro plan preamble', () => {
+  it('keeps the recorded sign-in (typed inputs) in front of a cut window and routes on from where it ends', () => {
+    const at = (i: number, screen: string, instruction: string): Step => ({
+      ...fixtureSteps[1]!,
+      id: `stp_pre${String(i).padStart(5, '0')}`,
+      seq: i + 1,
+      instruction,
+      screen_at_capture: { ...fixtureSteps[1]!.screen_at_capture, screen_id: screen },
+    });
+    const signIn = [at(0, 'scr_auth0001', 'type email'), at(1, 'scr_auth0001', 'type password'), at(2, 'scr_board001', 'click Sign in')];
+    const rest = Array.from({ length: 30 }, (_, i) => at(i + 3, 'scr_tasks001', `step ${i}`));
+    const calls: unknown[] = [];
+    const memory = {
+      route: (q: unknown) => {
+        calls.push(q);
+        return {
+          path: [
+            { transition_id: 'trn_b0001', from_screen_id: 'scr_board001', to_screen_id: 'scr_tasks001', action: 'open Tasks', replay: [] },
+          ],
+          from_start: false,
+        };
+      },
+    };
+    const path = buildReproPath([...signIn, ...rest], memory as never);
+    expect(path.slice(0, 3).map((p) => p.instruction)).toEqual(['type email', 'type password', 'click Sign in']);
+    expect(path[0]!.actions).toEqual(replayActions(signIn[0]!));
+    expect(calls).toEqual([{ from_screen_id: 'scr_board001', to_screen_id: 'scr_tasks001' }]);
+    expect(path[3]).toMatchObject({ instruction: 'open Tasks', transition_id: 'trn_b0001' });
+    expect(path).toHaveLength(3 + 1 + MAX_REPRO_STEPS);
+    expect(path.filter((p) => p.trigger)).toHaveLength(1);
+  });
+});
+
 describe('known limits', () => {
   const e = new HashEmbedder();
   it('matches by words or embedding and ignores unrelated suspects', async () => {
