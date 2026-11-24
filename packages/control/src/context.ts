@@ -222,6 +222,10 @@ export class Control {
         secrets: this.secrets,
         embedder: this.embedder,
         isConnected: (id) => this.hub.isConnected(id),
+        hostSlots: () => {
+          const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
+          return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
+        },
         dataDir,
         version: VERSION,
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),

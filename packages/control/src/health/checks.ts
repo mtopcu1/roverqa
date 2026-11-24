@@ -30,6 +30,8 @@ export interface CheckDeps {
   secrets: SecretStore;
   embedder: Embedder;
   isConnected: (agentId: string) => boolean;
+  /** Agent hosts that are online and take jobs: free slots start agents on demand. */
+  hostSlots?: () => { hosts: number; free: number };
   dataDir: string;
   version: string;
   fetch: FetchFn;
@@ -94,11 +96,19 @@ async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, conten
     body: JSON.stringify({ model: ep.model, temperature: 0, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
     signal: AbortSignal.timeout(Math.min(ep.request_timeout_ms, 60_000)),
   });
+  if (res.status === 402) throw new Error('402: the provider wants more credit for this call (account balance)');
   if (!res.ok) throw new Error(`chat/completions answered ${res.status}`);
   const body = (await res.json()) as { choices?: { message?: { content?: string; reasoning_content?: string; reasoning?: string } }[] };
   const m = body.choices?.[0]?.message ?? {};
   return { text: m.content ?? '', reasoning: m.reasoning_content ?? m.reasoning ?? '', ms: Date.now() - t0 };
 }
+
+/**
+ * Output cap of the agents' real vision calls (Midscene locate/plan, see the agent's MIDSCENE_MAX_TOKENS). The locate
+ * probe asks for the same, so a hosted endpoint that reserves credit per call by max_tokens fails here too when the
+ * balance can't cover real calls (a 32-token probe would still pass).
+ */
+export const VISION_CALL_MAX_TOKENS = 2048;
 
 /** Reachable, model served, instruct (no thinking output), context ≥ 24k, locate latency. */
 export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents: number): Promise<CheckResult> {
@@ -180,7 +190,7 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
             text: `This screenshot is ${PROBE_SIZE.width}x${PROBE_SIZE.height}. Return ONLY JSON {"bbox":[x1,y1,x2,y2]} for the green button.`,
           },
         ],
-        64,
+        VISION_CALL_MAX_TOKENS,
       );
       locate = `locate ${fmtS(a.ms)}`;
       const nums = (a.text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
@@ -196,6 +206,8 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
     } catch (e) {
       status = 'fail';
       problems.push(`locate call failed: ${errText(e)}`);
+      if (/^402/.test(errText(e)))
+        fix = `Top up the vision provider account: real calls reserve up to ${VISION_CALL_MAX_TOKENS} output tokens each`;
     }
   }
 
@@ -210,6 +222,13 @@ export function checkAgents(d: CheckDeps): CheckResult {
   const now = d.clock.now().getTime();
   const rows = all<Row>(d.db, "SELECT id, name, status, last_heartbeat_at FROM agents WHERE status != 'offline'");
   const connected = rows.filter((r) => d.isConnected(r.id));
+  const hosts = d.hostSlots?.() ?? { hosts: 0, free: 0 };
+  if (connected.length === 0 && hosts.free > 0)
+    return {
+      status: 'ok',
+      detail: `no agent connected · ${hosts.free} free slot${hosts.free === 1 ? '' : 's'} on ${hosts.hosts} host${hosts.hosts === 1 ? '' : 's'} (agents start per job)`,
+      metric: null,
+    };
   if (connected.length === 0)
     return {
       status: 'warn',
