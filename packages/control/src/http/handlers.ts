@@ -191,7 +191,11 @@ async function visionHealth(ctl: Control, endpointId: string): Promise<ApiRespon
   };
 }
 
-/** Brain check (setup wizard): is the claude CLI on control and does the token ref resolve? Never returns the token. */
+/**
+ * Brain check (setup wizard, Settings → Brain): does the token ref resolve (a control secret, or an env var on
+ * control)? The brain runs on the agents, so a missing claude CLI on control is reported but doesn't fail the check.
+ * Never returns the token.
+ */
 async function checkBrain(ctl: Control): Promise<ApiResponse<'checkBrain'>> {
   const brain = ctl.settings.get().brain;
   const problems: string[] = [];
@@ -200,13 +204,18 @@ async function checkBrain(ctl: Control): Promise<ApiResponse<'checkBrain'>> {
     const { stdout } = await execFileP(ctl.claudeBin, ['--version'], { timeout: 10_000 });
     version = stdout.trim().split('\n')[0] ?? null;
   } catch {
-    problems.push(`claude CLI not found or not runnable (${ctl.claudeBin})`);
+    problems.push(`claude CLI not on control (${ctl.claudeBin}): fine, agents run the brain and check the token at job start`);
   }
   const ref = brain.oauth_token_ref;
-  const tokenPresent = ref.startsWith('env:') ? !!process.env[ref.slice(4)] : false;
-  if (!tokenPresent) problems.push(ref.startsWith('env:') ? `${ref.slice(4)} is not set on control` : `${ref} is not readable on control`);
+  const tokenPresent = !!ctl.secrets.resolve(ref);
+  if (!tokenPresent)
+    problems.push(
+      ref.startsWith('secret:')
+        ? `${ref.slice(7)} is not set in Settings → Secrets`
+        : `${ref.slice(ref.indexOf(':') + 1)} is not set on control`,
+    );
   return {
-    ok: version !== null && tokenPresent,
+    ok: tokenPresent,
     cli_found: version !== null,
     cli_version: version,
     token_present: tokenPresent,
