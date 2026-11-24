@@ -159,6 +159,8 @@ export class SessionHost {
     stepId: string;
     verification: ActVerification;
     targetRect?: Rect | null;
+    /** The screen right before the act, for the gate's before/after comparison. */
+    before?: { png: Buffer; ref: ImageRef } | null;
     /** Second click (see act()): the screen after the first try, where its symptom shows. */
     firstTry?: { png: Buffer; ref: ImageRef };
   } | null = null;
@@ -802,6 +804,7 @@ export class SessionHost {
       stepId: draft.id,
       verification,
       targetRect: pointer?.rect ?? null,
+      before: { png: before.png, ref: before.ref },
       ...(firstTry ? { firstTry: { png: firstTry.png, ref: firstTry.ref } } : {}),
     };
     this.renewClaim();
@@ -1234,6 +1237,7 @@ export class SessionHost {
           stepId: v.stepId,
           verification: v.verification,
           targetRect: v.targetRect ?? null,
+          before: v.before ?? null,
           ...(v.firstTry ? { firstTry: v.firstTry } : {}),
         }
       : null;
@@ -1254,6 +1258,8 @@ export class SessionHost {
     });
     if (g.symptom.check.image.sha256 !== shot.ref.sha256)
       this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
+    const beforeRef = g.symptom.check.before_image;
+    if (beforeRef && g.symptom.beforePng) this.link.putBlob(beforeRef.sha256, g.symptom.beforePng, beforeRef.mime);
     this.link.sendDurable('finding.suspect', {
       suspect: {
         finding_id: findingId,
