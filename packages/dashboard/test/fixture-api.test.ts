@@ -46,6 +46,11 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   getFinding: { params: { finding_id: 'fnd_tb0001' } },
   listUsageRecords: { params: { project_id: P }, query: { limit: 50 } },
   getUsageSummary: { query: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-25T00:00:00.000Z', bucket: 'day' } },
+  listSecrets: {},
+  getHealthChecks: {},
+  getHealthSummary: {},
+  getUsageCaps: {},
+  listUsageCapEvents: {},
 };
 
 const schemaOf = (op: OperationId) => API_ROUTES.find((r) => r.operationId === op)!.response as z.ZodType;

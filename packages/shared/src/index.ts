@@ -9,6 +9,7 @@ export * from './model/findings.js';
 export * from './model/hosts.js';
 export * from './model/map.js';
 export * from './model/runs.js';
+export * from './model/settings.js';
 export * from './model/usage.js';
 export * from './openapi.js';
 export * from './protocol.js';
