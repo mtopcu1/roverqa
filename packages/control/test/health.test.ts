@@ -3,7 +3,16 @@
 import { HealthReport, HealthSummary, type LiveEvent, VisionEndpoint } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CheckDeps } from '../src/health/checks.js';
-import { checkAgents, checkBrainToken, checkControl, checkEmbedder, checkGitHub, checkTarget, checkVision } from '../src/health/checks.js';
+import {
+  checkAgents,
+  checkBrainToken,
+  checkControl,
+  checkEmbedder,
+  checkGitHub,
+  checkTarget,
+  checkVision,
+  VISION_CALL_MAX_TOKENS,
+} from '../src/health/checks.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl, VISION } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -130,6 +139,22 @@ describe('vision check', () => {
     expect(refusedKey.status).toBe('fail');
     expect(refusedKey.fix).toContain('ROVERQA_TEST_VISION_KEY');
   });
+
+  it('fails when the account cannot cover a real call (402 on the locate probe, which asks for the real max_tokens)', async () => {
+    const routes = vllm();
+    const chat = routes[`${BASE}/chat/completions`]!;
+    const asked: number[] = [];
+    routes[`${BASE}/chat/completions`] = (init) => {
+      const body = JSON.parse(String(init?.body));
+      asked.push(body.max_tokens);
+      return body.max_tokens > 1500 ? json({ error: { message: 'requires more credits' } }, 402) : chat(init);
+    };
+    const r = await checkVision(setup(routes).deps, VISION, 0);
+    expect(asked).toEqual([32, VISION_CALL_MAX_TOKENS]);
+    expect(r.status).toBe('fail');
+    expect(r.detail).toContain('locate call failed: 402');
+    expect(r.fix).toMatch(/^Top up the vision provider account/);
+  });
 });
 
 describe('agents check', () => {
@@ -150,6 +175,15 @@ describe('agents check', () => {
     const late = checkAgents(live);
     expect(late.status).toBe('warn');
     expect(late.detail).toContain('late heartbeat: agent-2');
+  });
+
+  it('is ok without connected agents when an online host has free slots (agents start per job)', () => {
+    const { deps } = setup({});
+    expect(checkAgents({ ...deps, hostSlots: () => ({ hosts: 1, free: 2 }) })).toMatchObject({
+      status: 'ok',
+      detail: 'no agent connected · 2 free slots on 1 host (agents start per job)',
+    });
+    expect(checkAgents({ ...deps, hostSlots: () => ({ hosts: 1, free: 0 }) })).toMatchObject({ status: 'warn' });
   });
 });
 
