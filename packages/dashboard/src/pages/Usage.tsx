@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { RunUsageChart } from '../components/RunMetrics.js';
 import { Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import { fmtDateTime, fmtTokens, fmtUsd } from '../data/format.js';
 import { useNow, useProjectId, useQ } from '../data/hooks.js';
@@ -7,9 +8,9 @@ import { useNow, useProjectId, useQ } from '../data/hooks.js';
 // Two-series charts use accent + info (validated: CVD ΔE 18, normal ΔE 21 on the surface colour). Text stays in ink.
 const C1 = 'var(--accent-default)';
 const C2 = 'var(--status-info)';
-const AXIS = { stroke: 'var(--text-muted)', fontSize: 11, tickLine: false, axisLine: false } as const;
+export const AXIS = { stroke: 'var(--text-muted)', fontSize: 11, tickLine: false, axisLine: false } as const;
 const GRID = <CartesianGrid stroke="var(--border-default)" strokeDasharray="2 4" vertical={false} />;
-const TIP = {
+export const TIP = {
   contentStyle: {
     background: 'var(--bg-raised)',
     border: '1px solid var(--border-strong)',
@@ -21,7 +22,7 @@ const TIP = {
   itemStyle: { color: 'var(--text-primary)' },
   cursor: { stroke: 'var(--border-strong)', fill: 'var(--bg-hover)' },
 } as const;
-const LEGEND = {
+export const LEGEND = {
   wrapperStyle: { fontSize: 12 },
   iconType: 'plainline' as const,
   iconSize: 14,
@@ -44,6 +45,7 @@ const tickTime = (bucket: 'hour' | 'day') => (t: number) => {
 
 export function Usage() {
   const projectId = useProjectId();
+  const runList = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
   const now = useNow(60_000);
   const [range, setRange] = useState<(typeof RANGES)[number]['key']>('7d');
   const r = RANGES.find((x) => x.key === range)!;
@@ -245,16 +247,19 @@ export function Usage() {
           )}
         </Card>
       </div>
-      <Card title="Tokens per confirmed finding" testId="chart-per-finding" style={{ maxWidth: 'calc(50% - 8px)' }}>
-        <div style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 6px' }}>
-          {s?.tokens_per_confirmed_finding != null ? fmtTokens(s.tokens_per_confirmed_finding) : '—'}
-        </div>
-        <div className="meta">
-          {s?.tokens_per_confirmed_finding != null
-            ? 'Brain + vision tokens in this range, divided by confirmed or filed findings.'
-            : 'No finding is confirmed yet.'}
-        </div>
-      </Card>
+      <div className="two-col" style={{ marginBottom: 16 }}>
+        <RunUsageChart projectId={projectId} runs={runList.data?.items ?? []} />
+        <Card title="Tokens per confirmed finding" testId="chart-per-finding">
+          <div style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 6px' }}>
+            {s?.tokens_per_confirmed_finding != null ? fmtTokens(s.tokens_per_confirmed_finding) : '—'}
+          </div>
+          <div className="meta">
+            {s?.tokens_per_confirmed_finding != null
+              ? 'Brain + vision tokens in this range, divided by confirmed or filed findings.'
+              : 'No finding is confirmed yet.'}
+          </div>
+        </Card>
+      </div>
     </>
   );
 }
