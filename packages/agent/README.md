@@ -89,6 +89,12 @@ pnpm --filter @roverqa/agent test
 | Plan screenshots where navigation happened are identified too (screens passed through) | `src/host/session.ts` `act()` |
 | Credentials are typed from `{{cred:name}}` and never recorded | `src/host/session.ts`, `src/runtime/dump.ts` |
 | Durable frames go to a disk buffer first and are resent after a reconnect | `src/transport/outbox.ts`, `src/transport/client.ts` |
+| Every act's effect is checked by pixel diff; no effect → one deep-locate retry → `act_failed` | `src/explore/diff.ts`, `src/explore/verify.ts` |
+| Acts with several goals are rejected with a hint | `src/explore/goals.ts` |
+| Tried elements are reported as exit / local / inert / dead-control candidate | `src/host/session.ts` `reportElementOutcome()` |
+| Routes replay recorded flows; intermediate stops get one yes/no check instead of a describe | `src/host/session.ts` `routeTo()` |
+
+How the exploration loop works (shortlist → pick → route → checklist): [docs/exploration.md](../../docs/exploration.md).
 
 ## Troubleshooting
 
@@ -99,6 +105,8 @@ pnpm --filter @roverqa/agent test
 | `control disconnected (...); buffering locally` | Control is unreachable. The agent keeps working and resends from `ROVERQA_BUFFER_DIR` once it is back. |
 | `Vision model is instruct (no thinking)` fails in doctor | Serve an Instruct VL model; thinking variants cost seconds per call. |
 | `Vision context` fails in doctor | Raise the server context to 32k (vLLM `--max-model-len`, Ollama `OLLAMA_CONTEXT_LENGTH`). |
+| Brain text shows `act_failed` often | The clicks miss: check locate accuracy in `doctor`, keep `crop_when_region_known` on. See [docs/exploration.md](../../docs/exploration.md). |
+| `Rejected: this act() has N goals` | Expected for chained instructions; the brain retries with one goal. |
 | `Cannot find package '@playwright/test'` | Import Midscene from `@midscene/web/playwright/agent`, not `@midscene/web/playwright`. |
 | Infobar visible in screenshots | Chromium runs with `--no-sandbox --test-type`; don't remove `--test-type`. |
 
@@ -115,4 +123,4 @@ pnpm --filter @roverqa/agent test
 | `ROVERQA_HEADFUL` | unset | `1` shows the browser window |
 | `ROVERQA_VISION_*` | none | `BASE_URL`, `MODEL`, `API_KEY`, `FAMILY` for `doctor` and the smoke run |
 
-Known gaps in this version: repro jobs are rejected (findings flow, next wave), the `stop_hook` continuation mode runs as `resume`, and skipping the describe call on a confirmed route prediction is not implemented yet.
+Known gaps in this version: repro jobs are rejected (findings flow, next wave) and the `stop_hook` continuation mode runs as `resume`.

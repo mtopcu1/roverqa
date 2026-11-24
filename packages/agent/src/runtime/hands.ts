@@ -1,4 +1,5 @@
 // "Hands and eyes" behind one interface, so the step recorder can be tested without a browser.
+import type { Rect } from '@roverqa/shared';
 import type { MappedSubSteps } from './dump.js';
 
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
@@ -10,6 +11,13 @@ export interface ActOutcome {
   error: string | null;
   mapped: MappedSubSteps;
   ms: number;
+}
+
+export interface ActOptions {
+  timeoutMs: number;
+  credentials: { name: string; value: string }[];
+  /** Retry mode: force Midscene's deep-locate (crop + re-locate) for every target, not only small ones. */
+  deepLocate?: boolean;
 }
 
 export interface VisionCallStats {
@@ -28,7 +36,18 @@ export interface Hands {
   /** Viewport-only PNG (no full-page captures, SPEC §20). */
   screenshot(): Promise<Buffer>;
   /** One Midscene aiAct; `instruction` already has credential values substituted. */
-  act(instruction: string, opts: { timeoutMs: number; credentials: { name: string; value: string }[] }): Promise<ActOutcome>;
+  act(instruction: string, opts: ActOptions): Promise<ActOutcome>;
+  /**
+   * Replay recorded Midscene flow entries (route_to, spec §21.5) without planning: each entry is one locate + action.
+   * Falls back to nothing; the caller decides what to do when it fails.
+   */
+  replay(entries: Record<string, unknown>[], opts: ActOptions): Promise<ActOutcome>;
+  /** Locate one element by description (one vision call). Null when not found. */
+  locate(prompt: string): Promise<{ center: [number, number]; rect: Rect } | null>;
+  /** Move the pointer onto a point (hover pre-check, spec §21.4). */
+  hoverAt(point: [number, number]): Promise<void>;
+  /** Move the pointer to a neutral spot, so hover effects don't pollute screenshots. */
+  parkPointer(): Promise<void>;
   scroll(direction: ScrollDirection, amount: ScrollAmount): Promise<void>;
   stats(): VisionCallStats;
   close(): Promise<void>;

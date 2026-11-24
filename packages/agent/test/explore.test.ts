@@ -1,0 +1,339 @@
+// The exploration loop in the session host (spec §21, §22) with fake hands and a mocked vision endpoint:
+// act-outcome check + deep-locate retry, multi-goal rejection, classification reports, hover pre-check,
+// shortlist → pick → route → checklist.
+import { ElementOutcome, MCP_TOOLS, Step } from '@roverqa/shared';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { verifyAct } from '../src/explore/verify.js';
+import { SessionHost } from '../src/host/session.js';
+import { solidPng } from '../src/image/png.js';
+import { renderToolOutput } from '../src/mcp/render.js';
+import { VisionClient } from '../src/vision/client.js';
+import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { memoryMatcher } from './helpers/mock-control.js';
+import { CANNED_DESCRIPTION, MockVision, type VisionRequest } from './helpers/mock-vision.js';
+
+const ELEMENTS = [
+  'New task|button|header|high',
+  'Archive|button|main list|high',
+  'row title link|link|main list|high',
+  'Title|input|main list|high',
+  'sort arrow|icon|main list|low',
+  'help|icon|footer bar|medium',
+];
+let yesNo: (req: VisionRequest) => 'yes' | 'no' = () => 'yes';
+let area = 0;
+function responder(req: VisionRequest): string {
+  if (req.prompt.includes('STRUCTURE')) {
+    area++;
+    return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${area}`, elements: ELEMENTS, counters: ['Showing 1-16 of 41'] });
+  }
+  if (req.prompt.includes('yes/no question')) {
+    const a = yesNo(req);
+    return JSON.stringify({ answer: a, explanation: a === 'yes' ? 'it is' : 'it is not' });
+  }
+  return 'OK';
+}
+
+let vision: MockVision;
+beforeAll(async () => {
+  vision = await new MockVision(responder).start();
+});
+afterAll(() => vision.stop());
+beforeEach(() => {
+  yesNo = () => 'yes';
+});
+
+function make(
+  start: Buffer,
+  script: ConstructorParameters<typeof FakeHands>[1] = [],
+  rpcs: ConstructorParameters<typeof FakeLink>[0] = {},
+) {
+  const hands = new FakeHands(start, script);
+  const link = new FakeLink({ 'screen.identify': memoryMatcher().identify, ...rpcs });
+  const host = new SessionHost(
+    sessionContext({ mode: 'discovery' }),
+    hands,
+    new VisionClient(visionEndpoint(vision.url)),
+    link,
+    async () => {},
+  );
+  return { host, hands, link };
+}
+const outcomes = (link: FakeLink) => (link.of('element.outcome') as { outcome: unknown }[]).map((p) => ElementOutcome.parse(p.outcome));
+const steps = (link: FakeLink) => (link.of('step') as { step: unknown }[]).map((p) => Step.parse(p.step));
+
+describe('act-outcome check (spec §22)', () => {
+  it('nothing changed: retries once with deep-locate, then reports act_failed (never a suspect)', async () => {
+    const { host, hands, link } = make(SCREENS.list);
+    await host.call('look', {});
+    const r = await host.call('act', { instruction: 'click the Archive button' });
+    expect(hands.acts).toHaveLength(2);
+    expect(hands.actOpts.map((o) => !!o.deepLocate)).toEqual([false, true]);
+    expect(r.verification).toMatchObject({ outcome: 'inert', verified: false, method: 'pixel', retried: true });
+    const text = renderToolOutput('act', r);
+    expect(text).toMatch(/act_failed/);
+    expect(text).toMatch(/NOT an app bug/);
+    const step = steps(link).at(-1)!;
+    expect(step.result.verification).toMatchObject({ verified: false, retried: true });
+    expect(host.lastActVerification).toEqual({ stepId: step.id, verification: r.verification, targetRect: null });
+    expect(link.of('finding.suspect')).toHaveLength(0);
+    // A high-confidence element that did nothing is a dead-control CANDIDATE for the findings checks.
+    expect(outcomes(link).at(-1)).toMatchObject({ probe: 'act', outcome: 'dead_control_candidate', element: { label: 'Archive' } });
+  });
+
+  it('Midscene "ok" is not trusted alone: a missed click on a low-confidence element is just inert', async () => {
+    const { host, link } = make(SCREENS.list);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the sort arrow' });
+    expect(outcomes(link).at(-1)).toMatchObject({ outcome: 'inert', element: { label: 'sort arrow' } });
+  });
+
+  it('a screen change is an exit, verified by pixels, and reported with the destination', async () => {
+    const { host, hands, link } = make(SCREENS.list, [{ after: SCREENS.detail }]);
+    await host.call('look', {});
+    const r = await host.call('act', { instruction: 'click the row title link' });
+    expect(hands.acts).toHaveLength(1);
+    expect(r.verification).toMatchObject({ outcome: 'exit', verified: true, method: 'pixel', retried: false });
+    expect(renderToolOutput('act', r)).toMatch(/Effect: went to another screen/);
+    const o = outcomes(link).at(-1)!;
+    expect(o).toMatchObject({ outcome: 'exit', element: { label: 'row title link', type: 'link' } });
+    expect(o.to_screen_id).toBe(r.screen.location.screen_id);
+    expect(o.to_observation_id).not.toBeNull();
+  });
+
+  it('a press of Escape that changes nothing is not an act failure', async () => {
+    const { host, hands } = make(SCREENS.list);
+    await host.call('look', {});
+    const r = await host.call('act', { instruction: 'press Escape' });
+    expect(hands.acts).toHaveLength(1);
+    expect(r.verification).toMatchObject({ outcome: 'inert', verified: null });
+  });
+
+  it('expected screen known: a one-question vision check settles it', async () => {
+    const client = new VisionClient(visionEndpoint(vision.url));
+    yesNo = () => 'no';
+    const before = vision.requests.length;
+    const r = await verifyAct(client, {
+      instruction: 'click Settings',
+      outcome: 'exit',
+      retried: false,
+      expect: { kind: 'screen', screenId: 'scr_settings1', name: 'Settings › Form' },
+      afterScreenId: 'scr_other0001',
+      afterPng: SCREENS.detail,
+      changedBox: null,
+    });
+    expect(r.verification).toMatchObject({ verified: false, method: 'vision' });
+    const q = vision.requests.slice(before);
+    expect(q).toHaveLength(1);
+    expect(q[0]!.images).toBe(1);
+    expect(q[0]!.prompt).toContain('"Settings › Form"');
+    yesNo = () => 'yes';
+    const ok = await verifyAct(client, {
+      instruction: 'open the menu',
+      outcome: 'exit',
+      retried: false,
+      expect: { kind: 'local', what: 'a menu opens' },
+      afterScreenId: null,
+      afterPng: SCREENS.detail,
+      changedBox: { left: 10, top: 10, width: 50, height: 40 },
+    });
+    expect(ok.verification).toMatchObject({ verified: true, method: 'vision' });
+    // The local check runs on a crop, not the full screenshot.
+    expect(vision.requests.length).toBe(before + 2);
+  });
+
+  it('matching expectation needs no vision call', async () => {
+    const before = vision.requests.length;
+    const r = await verifyAct(new VisionClient(visionEndpoint(vision.url)), {
+      instruction: 'click Settings',
+      outcome: 'exit',
+      retried: false,
+      expect: { kind: 'screen', screenId: 'scr_settings1', name: 'Settings' },
+      afterScreenId: 'scr_settings1',
+      afterPng: SCREENS.detail,
+      changedBox: null,
+    });
+    expect(r.verification.verified).toBe(true);
+    expect(vision.requests.length).toBe(before);
+  });
+});
+
+describe('single-goal acts', () => {
+  it('rejects a multi-goal instruction with a hint, without touching the screen', async () => {
+    const { host, hands, link } = make(SCREENS.list);
+    await host.call('look', {});
+    const n = steps(link).length;
+    const r = await host.call('act', { instruction: 'open Settings, then switch to dark mode and go back to Tasks' });
+    expect(r.rejected).toMatch(/goals/);
+    expect(hands.acts).toHaveLength(0);
+    expect(steps(link)).toHaveLength(n);
+    expect(renderToolOutput('act', r)).toMatch(/^Rejected: .*\nNothing was done\./s);
+  });
+});
+
+describe('describe v2 in the brain text', () => {
+  it('lists elements with confidence, visible numbers and overlaps', async () => {
+    const { host } = make(SCREENS.list);
+    const v = await host.call('look', {});
+    const text = renderToolOutput('look', v);
+    expect(text).toMatch(/Elements: New task \[button\]; .*sort arrow \[icon, low\]/);
+    expect(text).toMatch(/Numbers shown: Showing 1-16 of 41/);
+  });
+});
+
+describe('hover pre-check and arrival checklist (spec §21.4, §21.6)', () => {
+  it('hovers only medium/low candidates and raises confidence on visible feedback', async () => {
+    const { host, hands, link } = make(SCREENS.list);
+    const sortRect = { left: 200, top: 60, width: 16, height: 16 };
+    hands.locations = [
+      { match: 'sort arrow', rect: sortRect },
+      { match: 'help', rect: { left: 290, top: 150, width: 20, height: 20 } },
+    ];
+    hands.hoverShots = [
+      {
+        rect: sortRect,
+        shot: solidPng(
+          320,
+          180,
+          [240, 240, 240],
+          [
+            { rect: { left: 0, top: 0, width: 80, height: 180 }, rgb: [30, 30, 60] },
+            { rect: { left: 190, top: 50, width: 40, height: 36 }, rgb: [0, 0, 255] },
+          ],
+        ),
+      },
+    ];
+    await host.call('look', {});
+    const c = await host.call('checklist', {});
+    const hovers = outcomes(link).filter((o) => o.probe === 'hover');
+    expect(hovers.map((h) => h.element.label).sort()).toEqual(['help', 'sort arrow']);
+    expect(hovers.find((h) => h.element.label === 'sort arrow')).toMatchObject({ outcome: 'hover_feedback', confidence_after: 'medium' });
+    expect(hovers.find((h) => h.element.label === 'help')).toMatchObject({ outcome: 'no_hover_feedback', confidence_after: 'medium' });
+    expect(c.untried_elements.find((e) => e.label === 'sort arrow')?.confidence).toBe('medium');
+    // Second checklist: no repeated hovers.
+    await host.call('checklist', {});
+    expect(outcomes(link).filter((o) => o.probe === 'hover')).toHaveLength(2);
+  });
+
+  it('tracks tried elements, input classes, Escape and double-click', async () => {
+    const { host } = make(SCREENS.list, [{ after: SCREENS.listNoise }]);
+    await host.call('look', {});
+    let c = await host.call('checklist', {});
+    expect(c.untried_elements.map((e) => e.label)).toContain('Archive');
+    expect(c.untried_inputs).toEqual([{ field: 'Title', classes: ['empty', 'long', 'special', 'invalid'] }]);
+    expect(c).toMatchObject({ escape_back_tried: false, double_click_tried: false, unscrolled: true, done: false });
+    await host.call('act', { instruction: 'click the Archive button' });
+    await host.call('act', { instruction: 'press Escape' });
+    c = await host.call('checklist', {});
+    expect(c.untried_elements.map((e) => e.label)).not.toContain('Archive');
+    expect(c.escape_back_tried).toBe(true);
+    const text = renderToolOutput('checklist', c);
+    expect(text).toMatch(/Field "Title": try empty, long, special, invalid input/);
+    expect(text).toMatch(/Double-click/);
+  });
+});
+
+describe('shortlist flow (spec §21.2)', () => {
+  const target = {
+    target_id: 't1',
+    screen_id: 'scr_target001',
+    screen_name: 'Members › List',
+    area: 'Members',
+    kind: 'element',
+    element: { label: 'Invite', type: 'button', region: 'header' },
+    region_band: null,
+    score: 0.9,
+    reason: 'untried, high confidence, visited once',
+    random: false,
+  };
+  const rpcs = (calls: unknown[]) =>
+    ({
+      'steer.shortlist': () => ({
+        shortlist_id: 'shl_test0001',
+        targets: [target],
+        brake: { area: 'Tasks', share: 0.31 },
+        random_share: 0.2,
+        free_exploration: { offered: false, reason: 'n/a' },
+      }),
+      'steer.pick': (p: unknown) => {
+        calls.push(p);
+        return {
+          pick_id: 'pck_test0001',
+          kind: 'shortlist',
+          claim_id: 'clm_test0001',
+          granted: true,
+          held_by_other: false,
+          expires_at: null,
+          route_needed: true,
+        };
+      },
+      'claim.renew': (p: unknown) => {
+        calls.push({ renew: p });
+        return { renewed: true, expires_at: null };
+      },
+      'memory.route': () => ({
+        from_start: false,
+        path: [
+          {
+            transition_id: 'trn_test0001',
+            from_screen_id: 'scr_x0000001',
+            to_screen_id: 'scr_target001',
+            action: 'click Members',
+            replay: [{ aiTap: 'Members' }],
+          },
+        ],
+      }),
+    }) as unknown as ConstructorParameters<typeof FakeLink>[0];
+
+  it('shortlist → pick_target routes there automatically and returns the checklist', async () => {
+    const calls: unknown[] = [];
+    const { host, hands } = make(SCREENS.list, [{ after: SCREENS.detail }], rpcs(calls));
+    await host.call('look', {});
+    const s = await host.call('shortlist', {});
+    expect(renderToolOutput('shortlist', s)).toMatch(
+      /Diversity brake: Tasks has 31%[\s\S]*- t1: "Invite" \(button\) on Members › List — untried/,
+    );
+    const p = await host.call('pick_target', { target_id: 't1', why: 'members are barely explored' });
+    expect(calls[0]).toMatchObject({
+      job_id: 'job_test0001',
+      shortlist_id: 'shl_test0001',
+      target_id: 't1',
+      override: null,
+      free: false,
+      why: 'members are barely explored',
+    });
+    expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
+    expect(p).toMatchObject({ kind: 'shortlist', granted: true, element: 'Invite', route: { outcome: 'arrived', steps_total: 1 } });
+    const text = renderToolOutput('pick_target', p);
+    expect(text).toMatch(/Picked \(shortlist\): try "Invite" first/);
+    expect(text).toMatch(/Checklist for/);
+    // Claims are renewed automatically while working on the target.
+    for (let i = 0; i < 3; i++) await host.call('act', { instruction: 'press Escape' });
+    expect(calls.some((c) => (c as { renew?: unknown }).renew)).toBe(true);
+  });
+
+  it('override with own target and reason is passed through', async () => {
+    const calls: unknown[] = [];
+    const { host } = make(SCREENS.list, [], rpcs(calls));
+    await host.call('look', {});
+    await host.call('shortlist', {});
+    const p = await host.call('pick_target', {
+      override: { element: 'Archive', description: 'archive a done task' },
+      why: 'archiving looks risky',
+    });
+    expect(calls[0]).toMatchObject({
+      target_id: null,
+      override: { screen_id: null, element_label: 'Archive', description: 'archive a done task' },
+    });
+    expect(p.route).toBeNull();
+  });
+
+  it('degrades when steering is offline: empty shortlist, free exploration', async () => {
+    const { host } = make(SCREENS.list);
+    const s = await host.call('shortlist', {});
+    expect(s).toMatchObject({ targets: [], free_exploration: { offered: true } });
+    const p = await host.call('pick_target', { free: true, why: 'nothing to pick' });
+    expect(p.kind).toBe('free');
+    expect(MCP_TOOLS.pick_target.output.parse(p)).toBeTruthy();
+  });
+});
