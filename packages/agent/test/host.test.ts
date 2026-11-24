@@ -114,6 +114,15 @@ describe('session host: automatic recording', () => {
     expect(Step.parse(step)).toEqual(step);
   });
 
+  it('reports a screen reached inside the act as changed and new, even though the after-shot reuses the plan shot', async () => {
+    const mapped = planMapped([SCREENS.list, SCREENS.detail]);
+    const { host } = make(SCREENS.list, [{ after: SCREENS.detail, mapped }]);
+    const out = await host.call('act', { instruction: 'open the first task' });
+    expect(out.screen.unchanged).toBe(false);
+    expect(out.screen.location.status).toBe('new');
+    expect(out.passed_through).toEqual([]);
+  });
+
   it('substitutes credentials only at typing time and never records values', async () => {
     const { host, hands, link } = make(SCREENS.list, [{ after: SCREENS.detail }]);
     await host.call('act', { instruction: 'type {{cred:demo-user}} into Password' });

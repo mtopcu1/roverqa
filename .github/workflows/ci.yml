@@ -31,3 +31,36 @@ jobs:
         run: pnpm lint
       - name: Test
         run: pnpm test
+
+  e2e:
+    # The whole stack in Docker Compose: control + dashboard, the sample app, one agent with a fake brain and a mock
+    # vision endpoint. No network calls to models, no Claude. See e2e/README.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium for Playwright
+        run: pnpm --filter @roverqa/e2e exec playwright install --with-deps chromium
+      - uses: docker/setup-buildx-action@v4
+      # Exposes the Actions cache to `docker compose build` (cache_from/cache_to type=gha).
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - name: Run the e2e suite
+        env:
+          E2E_COMPOSE_EXTRA: e2e/docker-compose.ci.yml
+        run: bash e2e/run.sh
+      - name: Upload logs and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: |
+            e2e/test-results/
+            e2e/playwright-report/
+          retention-days: 7
