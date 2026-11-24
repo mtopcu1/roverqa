@@ -1,14 +1,14 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
+import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
 import { resolveSecretRef } from '../util/secrets.js';
 import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
-import type { ActOutcome, Hands, ScrollAmount, ScrollDirection, VisionCallStats } from './hands.js';
+import type { ActOptions, ActOutcome, Hands, ScrollAmount, ScrollDirection, VisionCallStats } from './hands.js';
 import { guardOpenAIClient, newVisionStats } from './vision-guard.js';
 
 export interface BrowserHandsOptions {
@@ -60,6 +60,10 @@ export class BrowserHands implements Hands {
   // biome-ignore lint/suspicious/noExplicitAny: Midscene's agent type is large and version-specific.
   private agent: any = null;
   private readonly visionStats: VisionCallStats = newVisionStats();
+  /** Retry mode: deep-locate every pointer target, whatever its size. */
+  private forceDeepLocate = false;
+  /** Deep-locate refinements in the current run: Midscene's dump keeps the first-pass point, Rover records the real one. */
+  private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
   readonly viewport: { width: number; height: number };
 
   constructor(private readonly opts: BrowserHandsOptions) {
@@ -144,13 +148,14 @@ export class BrowserHands implements Hands {
                 prompt?: unknown;
               }
             | undefined;
-          if (this.opts.vision.cost.crop_when_region_known && loc?.center && needsDeepLocate(loc.rect)) {
+          if (this.opts.vision.cost.crop_when_region_known && loc?.center && (this.forceDeepLocate || needsDeepLocate(loc.rect))) {
             const prompt = typeof loc.prompt === 'string' ? loc.prompt : (loc.description ?? '');
             try {
               const shot = await this.screenshot();
               const r = prompt ? await deepLocate(this.opts.visionCaller, shot, prompt, { center: loc.center, rect: loc.rect }) : null;
               if (!r) this.log(`deep-locate "${prompt}": no confident refinement, keeping the first pass`);
               if (r) {
+                this.nudges.push({ from: [loc.center[0], loc.center[1]], to: r.center, rect: r.rect });
                 this.visionStats.deepLocates++;
                 this.log(`deep-locate "${prompt}": ${loc.center.join(',')} -> ${r.center.join(',')}`);
                 loc.center = r.center;
@@ -174,7 +179,8 @@ export class BrowserHands implements Hands {
     return this.page.screenshot({ type: 'png', fullPage: false });
   }
 
-  async act(instruction: string, opts: { timeoutMs: number; credentials: { name: string; value: string }[] }): Promise<ActOutcome> {
+  /** Run one Midscene call with a timeout and map everything it recorded into sub-steps. */
+  private async run(label: string, fn: (signal: AbortSignal) => Promise<unknown>, opts: ActOptions): Promise<ActOutcome> {
     const executions = (): MidsceneExecutionLike[] => (this.agent?.dump?.executions ?? []) as MidsceneExecutionLike[];
     const from = executions().length;
     const t0 = Date.now();
@@ -183,13 +189,15 @@ export class BrowserHands implements Hands {
     let error: string | null = null;
     const ac = new AbortController();
     let timer: NodeJS.Timeout | undefined;
+    this.forceDeepLocate = !!opts.deepLocate;
+    this.nudges = [];
     try {
       const r = await Promise.race([
-        this.agent.aiAct(instruction, { abortSignal: ac.signal }),
+        fn(ac.signal),
         new Promise((_, reject) => {
           timer = setTimeout(() => {
             ac.abort();
-            reject(new Error(`act timed out after ${opts.timeoutMs} ms`));
+            reject(new Error(`${label} timed out after ${opts.timeoutMs} ms`));
           }, opts.timeoutMs);
         }),
       ]);
@@ -199,8 +207,10 @@ export class BrowserHands implements Hands {
       error = String((e as Error)?.message ?? e).slice(0, 500);
     } finally {
       if (timer) clearTimeout(timer);
+      this.forceDeepLocate = false;
     }
     const mapped = mapExecutions(executions(), from, opts.credentials);
+    applyNudges(mapped.substeps, this.nudges);
     // Mask credential values in the summary/error too.
     for (const c of opts.credentials) {
       if (!c.value) continue;
@@ -211,6 +221,47 @@ export class BrowserHands implements Hands {
     const lastPlan = [...mapped.substeps].reverse().find((s) => s.kind === 'plan' && s.output);
     if (!summary && lastPlan?.output) summary = lastPlan.output;
     return { status, summary, error, mapped, ms: Date.now() - t0 };
+  }
+
+  act(instruction: string, opts: ActOptions): Promise<ActOutcome> {
+    return this.run(
+      'act',
+      (signal) => this.agent.aiAct(instruction, { abortSignal: signal, ...(opts.deepLocate ? { deepLocate: true } : {}) }),
+      opts,
+    );
+  }
+
+  replay(entries: Record<string, unknown>[], opts: ActOptions): Promise<ActOutcome> {
+    return this.run(
+      'replay',
+      async () => {
+        for (const e of entries) await replayEntry(this.agent, e, opts.credentials);
+        return null;
+      },
+      opts,
+    );
+  }
+
+  async locate(prompt: string): Promise<{ center: [number, number]; rect: Rect } | null> {
+    try {
+      const r = (await this.agent.aiLocate(prompt)) as { center?: [number, number]; rect?: Rect } | undefined;
+      if (!r?.center || !r.rect) return null;
+      return { center: [Math.round(r.center[0]), Math.round(r.center[1])], rect: r.rect };
+    } catch {
+      return null;
+    }
+  }
+
+  async hoverAt(point: [number, number]): Promise<void> {
+    if (!this.page) throw new Error('browser not started');
+    await this.page.mouse.move(point[0], point[1]);
+    await this.page.waitForTimeout(Math.max(150, this.opts.timeouts.settle_ms));
+  }
+
+  async parkPointer(): Promise<void> {
+    if (!this.page) return;
+    // Bottom-right corner: rarely interactive, and the viewport edge never shows a tooltip.
+    await this.page.mouse.move(this.viewport.width - 1, this.viewport.height - 1);
   }
 
   async scroll(direction: ScrollDirection, amount: ScrollAmount): Promise<void> {
@@ -235,6 +286,52 @@ export class BrowserHands implements Hands {
     this.browser = null;
     this.page = null;
   }
+}
+
+/** Record where a pointer action really landed after a deep-locate refinement (in order, first match each). */
+export function applyNudges(substeps: SubStep[], nudges: { from: [number, number]; to: [number, number]; rect: Rect }[]): void {
+  const left = [...nudges];
+  for (const s of substeps) {
+    if (s.kind !== 'action' || !s.center) continue;
+    const i = left.findIndex((n) => n.from[0] === s.center![0] && n.from[1] === s.center![1]);
+    if (i < 0) continue;
+    const n = left.splice(i, 1)[0]!;
+    s.center = n.to;
+    s.rect = n.rect;
+  }
+}
+
+/**
+ * One recorded Midscene flow entry (`{aiTap: 'Settings'}`, `{aiInput: '', value, locate}`, `{aiKeyboardPress: '',
+ * keyName}`) replayed as a direct action: one locate call, no planning. {{cred:name}} values are substituted here.
+ */
+export async function replayEntry(
+  // biome-ignore lint/suspicious/noExplicitAny: Midscene's agent type is large and version-specific.
+  agent: any,
+  e: Record<string, unknown>,
+  credentials: { name: string; value: string }[] = [],
+): Promise<void> {
+  const sub = (v: unknown): string =>
+    String(v ?? '').replace(
+      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
+      (m, n: string) => credentials.find((c) => c.name === n)?.value ?? m,
+    );
+  const target = (key: string): string | undefined => {
+    const v = (typeof e[key] === 'string' && e[key]) || e.locate;
+    return typeof v === 'string' && v ? v : undefined;
+  };
+  if ('aiTap' in e) return agent.aiTap(target('aiTap'));
+  if ('aiDoubleClick' in e) return agent.aiDoubleClick(target('aiDoubleClick'));
+  if ('aiRightClick' in e) return agent.aiRightClick(target('aiRightClick'));
+  if ('aiHover' in e) return agent.aiHover(target('aiHover'));
+  if ('aiInput' in e) return agent.aiInput(target('aiInput'), { value: sub(e.value) });
+  if ('aiKeyboardPress' in e) return agent.aiKeyboardPress(target('aiKeyboardPress'), { keyName: String(e.keyName ?? 'Enter') });
+  if ('aiScroll' in e) {
+    const { aiScroll: _s, locate: _l, ...param } = e;
+    return agent.aiScroll(target('aiScroll'), param);
+  }
+  if ('sleep' in e) return new Promise((r) => setTimeout(r, Math.min(5000, Number(e.sleep) || 0)));
+  throw new Error(`cannot replay flow entry ${Object.keys(e).join(',')}`);
 }
 
 /** Size of a PNG, re-exported for callers that only have the hands. */

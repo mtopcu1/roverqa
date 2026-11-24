@@ -6,12 +6,19 @@ import {
   type ApiBody,
   type ApiResponse,
   type FixtureBundle,
+  type HealthCheck,
+  type HealthReport,
+  type HealthSummary,
   type Host,
+  JOIN_TOKEN_TTL_MS,
   type LiveEvent,
   type MapCorrection,
   type OperationId,
+  type SecretMeta,
   Settings,
   type Step,
+  type UsageCapState,
+  type UsageCapTrip,
 } from '@roverqa/shared';
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
@@ -26,6 +33,10 @@ export interface FixtureOptions {
   leadMs?: number;
   /** Agent hosts (hosts.json); served by listHosts / getHost. Default: none. */
   hosts?: Host[];
+  /** Settings-section samples (secrets, health, usage caps). Default: empty. */
+  settings?: SettingsFixtures;
+  /** Control URL used in the Add host command. */
+  controlUrl?: string;
   /** URL for a blob hash. */
   blobUrl?: (sha256: string) => string;
   /** Simulated latency per call in ms. Default 0. */
@@ -34,6 +45,16 @@ export interface FixtureOptions {
   tickMs?: number;
 }
 
+export interface SettingsFixtures {
+  secrets: SecretMeta[];
+  health: HealthReport;
+  usage_caps: UsageCapState;
+  usage_cap_events: UsageCapTrip[];
+}
+
+/** A new host "connects" this long (virtual ms) after it is created, then reports docker, resources and doctor. */
+export const ENROLL_STEPS_MS = { connected: 6_000, docker: 9_000, resources: 12_000, doctor: 18_000 } as const;
+
 const DEFAULT_SETTINGS = {
   brain: { model: 'sonnet' },
   vision_endpoints: [
@@ -41,7 +62,7 @@ const DEFAULT_SETTINGS = {
       id: 'vep_localgpu',
       name: 'Local GPU (vLLM)',
       base_url: 'http://gpu-host:8000/v1',
-      api_key_ref: 'env:VISION_API_KEY',
+      api_key_ref: 'secret:VLLM_API_KEY',
       model: 'qwen3-vl-8b-instruct',
       family: 'qwen3-vl',
       max_concurrent_agents: 8,
@@ -73,6 +94,20 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     : Math.max(0, ...data.steps.map((s) => Date.parse(s.ended_at)));
   const replayStart = lastRunningStart - (opts.leadMs ?? 120_000);
   const now = () => replayStart + (realNow() - t0) * speed;
+  // Host timestamps in the sample are newer than the replay start: shift them so the newest sits at "now".
+  {
+    const stamps = hosts.flatMap((h) => [h.created_at, h.last_seen_at].filter((x): x is string => !!x)).map(Date.parse);
+    const shift = stamps.length ? now() - Math.max(...stamps) : 0;
+    const mv = (v: string | null) => (v ? new Date(Date.parse(v) + shift).toISOString() : v);
+    for (const h of hosts) {
+      h.created_at = mv(h.created_at)!;
+      h.last_seen_at = mv(h.last_seen_at);
+      h.enrolled_at = mv(h.enrolled_at);
+      if (h.join_expires_at) h.join_expires_at = mv(h.join_expires_at);
+      if (h.resources) h.resources.measured_at = mv(h.resources.measured_at)!;
+      if (h.doctor) h.doctor.ran_at = mv(h.doctor.ran_at)!;
+    }
+  }
 
   let settings = Settings.parse(DEFAULT_SETTINGS);
   const tokens: ApiResponse<'listTokens'> = [
@@ -249,7 +284,142 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     }
     return discovery;
   };
-  const healthSummary = () => ({ status: 'ok' as const, ok: 0, warn: 0, fail: 0, problems: [], checked_at: new Date(now()).toISOString() });
+
+  // ---------------------------------------------------------------- settings section: secrets, health, caps
+  const iso = (t = now()) => new Date(t).toISOString();
+  const sx = opts.settings;
+  const brainRef = () => settings.brain.oauth_token_ref;
+  const refName = (ref: string) => ref.match(/^secret:(.+)$/)?.[1] ?? null;
+  // The sample health report says the Claude token is missing: keep the secret list consistent with it.
+  const brainMissing = sx?.health.checks.some((c) => c.kind === 'brain' && c.status !== 'ok') ?? false;
+  const secrets: SecretMeta[] = clone(sx?.secrets ?? []).filter((x) => !(brainMissing && x.name === refName(brainRef())));
+  if (data.project.github && secrets.some((x) => x.name === 'GITHUB_TOKEN')) data.project.github.token_ref = 'secret:GITHUB_TOKEN';
+
+  /** Where each secret is referenced from, recomputed from the current config (vision keys, Claude token, GitHub). */
+  function secretUses(name: string): SecretMeta['used_by'] {
+    const ref = `secret:${name}` as const;
+    const uses: SecretMeta['used_by'] = [];
+    for (const ep of settings.vision_endpoints)
+      if (ep.api_key_ref === ref) uses.push({ ref, path: `settings.vision_endpoints[${ep.id}].api_key_ref`, label: `Vision · ${ep.name}` });
+    if (brainRef() === ref) uses.push({ ref, path: 'settings.brain.oauth_token_ref', label: 'Brain (Claude)' });
+    if (data.project.github?.token_ref === ref)
+      uses.push({ ref, path: `projects[${data.project.id}].github.token_ref`, label: `GitHub · ${data.project.name}` });
+    return uses;
+  }
+  const secretView = (x: SecretMeta): SecretMeta => ({ ...x, used_by: secretUses(x.name) });
+
+  // Health rows keep the sample's results; checked_at follows the replay clock. The brain row follows the secrets.
+  let checks: HealthCheck[] = (sx?.health.checks ?? []).map((c) => ({ ...c, checked_at: iso() }));
+  function evaluate(c: HealthCheck): HealthCheck {
+    if (c.kind !== 'brain') return c;
+    const name = refName(brainRef());
+    if (!name || secrets.some((x) => x.name === name))
+      return { ...c, status: 'ok', detail: `${brainRef()} is set · handed to agents per job`, fix: null, metric: null };
+    return {
+      ...c,
+      status: 'warn',
+      detail: `${brainRef()} is not set; agents fall back to their own env`,
+      fix: `claude setup-token   # then paste the token in Settings → Secrets as ${name}`,
+    };
+  }
+  checks = checks.map(evaluate);
+  function healthSummary(): HealthSummary {
+    const count = (st: HealthCheck['status']) => checks.filter((c) => c.status === st).length;
+    const order = ['ok', 'unknown', 'warn', 'fail'] as const;
+    const worst = checks.reduce<HealthCheck['status']>((w, c) => (order.indexOf(c.status) > order.indexOf(w) ? c.status : w), 'ok');
+    return {
+      status: checks.length ? worst : 'unknown',
+      ok: count('ok'),
+      warn: count('warn'),
+      fail: count('fail'),
+      problems: checks
+        .filter((c) => c.status === 'warn' || c.status === 'fail')
+        .map((c) => ({ check_id: c.id, name: c.name, status: c.status, detail: c.detail })),
+      checked_at: checks.length
+        ? (checks
+            .map((c) => c.checked_at)
+            .sort()
+            .at(-1) ?? null)
+        : null,
+    };
+  }
+  const healthReport = (): HealthReport => ({
+    checks,
+    summary: healthSummary(),
+    interval_ms: sx?.health.interval_ms ?? 60_000,
+    running: false,
+  });
+  const capEvents: UsageCapTrip[] = clone(sx?.usage_cap_events ?? []);
+
+  // ---------------------------------------------------------------- hosts: created hosts enroll on the replay clock
+  const controlUrl = opts.controlUrl ?? 'http://localhost:8640';
+  const enrolling = new Map<string, number>();
+  function hostView(h: Host): Host {
+    const start = enrolling.get(h.id);
+    if (start == null || h.status === 'revoked') return h;
+    const dt = now() - start;
+    const at = (ms: number) => iso(start + ms);
+    if (dt < ENROLL_STEPS_MS.connected) return h;
+    const image = h.agent_image ?? hosts.find((x) => x.agent_image)?.agent_image ?? null;
+    const view: Host = {
+      ...h,
+      status: 'online',
+      problem: null,
+      version: '0.1.0',
+      hostname: h.name,
+      enrolled_at: at(ENROLL_STEPS_MS.connected),
+      join_expires_at: null,
+      last_seen_at: iso(),
+      agent_image: image,
+    };
+    if (h.platform === 'docker' && dt >= ENROLL_STEPS_MS.docker)
+      view.docker = { reachable: true, version: '28.3.1', image_present: image ? true : null, error: null };
+    if (dt >= ENROLL_STEPS_MS.resources)
+      view.resources = {
+        cpu_count: 12,
+        cpu_load_pct: 6,
+        mem_total_mb: 32_768,
+        mem_used_mb: 2_900,
+        disk_total_mb: 476_000,
+        disk_free_mb: 390_000,
+        measured_at: iso(),
+      };
+    if (dt >= ENROLL_STEPS_MS.doctor)
+      view.doctor = {
+        ran_at: at(ENROLL_STEPS_MS.doctor),
+        status: 'ok',
+        checks: [
+          { check: 'Display + browser', status: 'ok', detail: 'Chromium started on a virtual display in a test container', fix: null },
+        ],
+      };
+    return view;
+  }
+  const findHost = (hid: string | undefined) => find(hosts, hid, 'host');
+  function enrollment(h: Host) {
+    const secret = `rqj_${ulidish(++seq)}${'k'.repeat(16)}`;
+    const q = (v: string) => `'${v}'`;
+    const command =
+      h.platform === 'docker'
+        ? [
+            'docker run -d --name roverqa-host --restart unless-stopped \\',
+            '  -v /var/run/docker.sock:/var/run/docker.sock \\',
+            '  -v roverqa-host:/var/lib/roverqa-host \\',
+            `  -e ROVERQA_CONTROL_URL=${q(controlUrl)} \\`,
+            `  -e ROVERQA_JOIN_TOKEN=${q(secret)} \\`,
+            '  roverqa/host:latest',
+          ].join('\n')
+        : `roverqa-host join --url ${q(controlUrl)} --token ${q(secret)}`;
+    return { host: hostView(h), join_token: { secret, expires_at: iso(now() + JOIN_TOKEN_TTL_MS) }, command };
+  }
+  /** Fold a simulated enrollment into the stored host once it is complete, so later edits keep it. */
+  function settle(h: Host): Host {
+    const v = hostView(h);
+    if (v.doctor && enrolling.has(h.id)) {
+      enrolling.delete(h.id);
+      Object.assign(h, v);
+    }
+    return v;
+  }
   const handlers: { [O in OperationId]?: (a: CallArgs<O>) => ApiResponse<O> } = {
     getHealth: () => ({ ok: true, version: 'fixtures', protocol_version: 1 }),
     login: () => ({ ok: true, expires_at: new Date(now() + 86_400_000).toISOString() }),
@@ -338,22 +508,68 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       };
       return discovery;
     },
-    // Settings section (secrets, health, usage caps): static samples until the Settings UI lands.
-    listSecrets: () => [],
-    getHealthChecks: () => ({ checks: [], summary: healthSummary(), interval_ms: 60_000, running: false }),
+    // Settings section: write-only secrets, health checks, usage caps.
+    listSecrets: () => secrets.map(secretView),
+    putSecret: (a) => {
+      const name = a.params!.name;
+      const b = a.body!;
+      const value = b.value;
+      const old = secrets.find((x) => x.name === name);
+      const meta: SecretMeta = {
+        name,
+        kind: b.kind ?? 'other',
+        description: b.description ?? '',
+        label: b.label ?? null,
+        // Only the hint is kept: the fixture adapter, like control, never stores or returns the value.
+        hint: value.length >= 12 ? `••••${value.slice(-4)}` : 'local',
+        mask_in_screenshots: b.mask_in_screenshots ?? true,
+        created_at: old?.created_at ?? iso(),
+        updated_at: iso(),
+        expires_at: b.expires_at ?? null,
+        used_by: [],
+      };
+      if (old) Object.assign(old, meta);
+      else secrets.push(meta);
+      return secretView(meta);
+    },
+    deleteSecret: (a) => {
+      const name = a.params!.name;
+      const i = secrets.findIndex((x) => x.name === name);
+      if (i < 0) notFound('secret');
+      const uses = secretUses(name);
+      if (uses.length && a.query?.force !== 'true')
+        throw new ApiRequestError(409, 'conflict', `${name} is still used by ${uses.map((u) => u.label).join(', ')}`);
+      secrets.splice(i, 1);
+      return { ok: true };
+    },
+    getHealthChecks: () => healthReport(),
+    runHealthChecks: (a) => {
+      const only = a.body?.check_id ?? null;
+      if (only && !checks.some((c) => c.id === only)) notFound('health check');
+      checks = checks.map((c) => (only && c.id !== only ? c : evaluate({ ...c, checked_at: iso() })));
+      emit({ type: 'health.updated', summary: healthSummary() });
+      return healthReport();
+    },
     getHealthSummary: () => healthSummary(),
     getUsageCaps: () => {
-      const t = new Date(now()).toISOString();
-      return {
-        state: 'ok' as const,
-        active: [],
-        day: { start: `${t.slice(0, 10)}T00:00:00.000Z`, agent_hours: 0, vision_calls: 0, claude_pct: null },
-        account: { five_hour_pct: null, seven_day_pct: null, sampled_at: null },
-        runs: [],
-        evaluated_at: t,
-      };
+      const base = sx?.usage_caps;
+      const t = iso();
+      return base
+        ? { ...base, evaluated_at: t }
+        : {
+            state: 'ok' as const,
+            active: [],
+            day: { start: `${t.slice(0, 10)}T00:00:00.000Z`, agent_hours: 0, vision_calls: 0, claude_pct: null },
+            account: { five_hour_pct: null, seven_day_pct: null, sampled_at: null },
+            runs: [],
+            evaluated_at: t,
+          };
     },
-    listUsageCapEvents: () => ({ items: [], page: { next_cursor: null } }),
+    listUsageCapEvents: (a) =>
+      paginate(
+        [...capEvents].sort((x, y) => y.at.localeCompare(x.at)),
+        a.query,
+      ),
     getVisionHealth: (a) => {
       const ep = settings.vision_endpoints.find((e) => e.id === a.params?.endpoint_id) ?? notFound('vision endpoint');
       return {
@@ -431,8 +647,78 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     getStep: (a) => visibleSteps().find((s) => s.id === a.params?.step_id) ?? notFound('step'),
     listAgents: () => data.agents,
-    listHosts: () => hosts,
-    getHost: (a) => find(hosts, a.params?.host_id, 'host'),
+    listHosts: () => hosts.map(settle),
+    getHost: (a) => settle(findHost(a.params?.host_id)),
+    createHost: (a) => {
+      const b = a.body!;
+      const t = iso();
+      const h: Host = {
+        id: nextId('hst'),
+        name: b.name,
+        platform: b.platform,
+        status: 'pending',
+        max_agents: b.platform === 'windows-native' ? Math.min(1, b.max_agents ?? 1) : (b.max_agents ?? 1),
+        agents_running: 0,
+        agent_ids: [],
+        draining: false,
+        agent_image: b.agent_image ?? null,
+        version: null,
+        hostname: null,
+        last_seen_at: null,
+        resources: null,
+        docker: null,
+        doctor: null,
+        problem: { message: 'waiting for the host to connect with its join token', fix: 'Run the command from "Add host" on the machine.' },
+        update: null,
+        created_at: t,
+        join_expires_at: iso(now() + JOIN_TOKEN_TTL_MS),
+        enrolled_at: null,
+        revoked_at: null,
+      };
+      hosts.push(h);
+      enrolling.set(h.id, now());
+      return enrollment(h);
+    },
+    updateHost: (a) => {
+      const h = findHost(a.params?.host_id);
+      settle(h);
+      const b = a.body!;
+      if (h.platform === 'windows-native' && (b.max_agents ?? 0) > 1)
+        throw new ApiRequestError(400, 'bad_request', 'windows-native hosts run one agent per machine');
+      for (const k of ['name', 'max_agents', 'draining', 'agent_image'] as const) if (b[k] !== undefined) Object.assign(h, { [k]: b[k] });
+      return settle(h);
+    },
+    removeHost: (a) => {
+      const h = findHost(a.params?.host_id);
+      hosts.splice(hosts.indexOf(h), 1);
+      enrolling.delete(h.id);
+      return { ok: true };
+    },
+    createHostJoinToken: (a) => {
+      const h = findHost(a.params?.host_id);
+      if (h.status !== 'pending') throw new ApiRequestError(409, 'conflict', 'the host has already joined');
+      enrolling.set(h.id, now());
+      h.join_expires_at = iso(now() + JOIN_TOKEN_TTL_MS);
+      return enrollment(h);
+    },
+    revokeHost: (a) => {
+      const h = findHost(a.params?.host_id);
+      settle(h);
+      enrolling.delete(h.id);
+      Object.assign(h, { status: 'revoked', revoked_at: iso(), join_expires_at: null, agents_running: 0, agent_ids: [] });
+      return h;
+    },
+    runHostDoctor: (a) => {
+      const h = findHost(a.params?.host_id);
+      if (h.status !== 'online' && h.status !== 'degraded') throw new ApiRequestError(409, 'conflict', 'the host is not connected');
+      return { queued: true };
+    },
+    updateHostSoftware: (a) => {
+      const h = findHost(a.params?.host_id);
+      if (h.status !== 'online' && h.status !== 'degraded') throw new ApiRequestError(409, 'conflict', 'the host is not connected');
+      h.update = { requested_at: iso(), requested_version: a.body?.version ?? null, state: 'requested', detail: null };
+      return { queued: true };
+    },
     commandAgent: (a) => {
       const ag = find(data.agents, a.params?.agent_id, 'agent');
       const cmd = a.body!.command;

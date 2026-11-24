@@ -4,7 +4,8 @@
 # change packages/shared and go first, so parallel sessions can pick them up quickly.
 
 merge_queue:
-  max_parallel_checks: 2
+  # CI runs on GitHub-hosted runners (free for public repos), so several speculative checks can run at once.
+  max_parallel_checks: 4
 
 queue_rules:
   - name: contract
