@@ -95,8 +95,9 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
     id = await d.docker.create(`roverqa-doctor-${d.now().getTime()}`, {
       Image: image,
       Cmd: ['doctor'],
-      // The agent needs a token to load its config; doctor never connects with it.
-      Env: [`ROVERQA_CONTROL_URL=${d.agentControlUrl}`, 'ROVERQA_AGENT_TOKEN=doctor-only'],
+      // The agent needs a token to load its config; doctor never connects with it. PER_JOB: the vision endpoint and
+      // the Claude token come from control with each job, so the doctor skips them instead of failing the host.
+      Env: [`ROVERQA_CONTROL_URL=${d.agentControlUrl}`, 'ROVERQA_AGENT_TOKEN=doctor-only', 'ROVERQA_DOCTOR_PER_JOB=1'],
       Labels: { [HOST_CONTAINER_LABELS.kind]: 'doctor', [HOST_CONTAINER_LABELS.host]: d.hostId },
       HostConfig: d.agentNetwork ? { NetworkMode: d.agentNetwork } : {},
     });
