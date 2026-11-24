@@ -27,6 +27,7 @@ import { HostHub } from './hosts/hub.js';
 import { VERSION } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
+import { RunMetricsStore } from './metrics/run-metrics.js';
 import { Runs } from './runs/runs.js';
 import { SettingsStore } from './settings.js';
 import { RawStore } from './store/raw.js';
@@ -87,6 +88,7 @@ export class Control {
   readonly usage: Usage;
   readonly caps: UsageCapService;
   readonly runs: Runs;
+  readonly runMetrics: RunMetricsStore;
   readonly hub: AgentHub;
   readonly hosts: Hosts;
   readonly hostHub: HostHub;
@@ -158,6 +160,14 @@ export class Control {
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
+    this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store);
+    this.runs.onRunEnded = (id) => {
+      try {
+        this.runMetrics.snapshot(id, true);
+      } catch (e) {
+        this.log('warn', 'run metrics snapshot failed', { run_id: id, error: String(e) });
+      }
+    };
     // New usage → re-check caps and act now, not on the next tick.
     this.usage.onChange = () => this.runs.tick();
     this.hub = new AgentHub({

@@ -157,8 +157,15 @@ describe('API contract', () => {
     expect(stopped.status).toBe('cancelled');
     expect((await op('getRun', `/api/v1/runs/${run.id}`)).jobs.every((j: { status: string }) => j.status === 'cancelled')).toBe(true);
     await op('getRun', '/api/v1/runs/run_nothere1', { expect: 404 });
-    await op('getRunMetrics', `/api/v1/runs/${run.id}/metrics`, { expect: 503 });
-    await op('listRunMetrics', `/api/v1/projects/${P}/run-metrics`, { expect: 503 });
+    const m = await op('getRunMetrics', `/api/v1/runs/${run.id}/metrics`);
+    expect(m).toMatchObject({ run_id: run.id, final: true, steps: 0 }); // cancelled above
+    const ms = await op('listRunMetrics', `/api/v1/projects/${P}/run-metrics?limit=2`);
+    expect(ms.items).toHaveLength(2);
+    expect(ms.items[0].run_id).toBe(run.id); // newest first
+    const cmp = await op('listRunMetrics', `/api/v1/projects/${P}/run-metrics?run_ids=run_tb0001,run_tb0002`);
+    expect(cmp.items.map((x: { run_id: string }) => x.run_id)).toEqual(['run_tb0001', 'run_tb0002']);
+    expect(cmp.items[0].steps).toBeGreaterThan(0);
+    expect(cmp.items[0].final).toBe(true);
 
     const split = await op('splitChangelog', `/api/v1/projects/${P}/missions/split`, {
       body: { changelog: '- New filter bar\n- Faster board' },

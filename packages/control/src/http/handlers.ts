@@ -10,6 +10,7 @@ import {
   type OperationId,
   PROTOCOL_VERSION,
   ProjectConfig,
+  type Run,
   type Screen,
 } from '@roverqa/shared';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -262,11 +263,20 @@ export const handlers: Handlers = {
   },
   getProject: (ctl, { params }) => ctl.store.project(params.project_id!),
   // Contract stubs (W2 polish): implemented by the run-metrics and issue-sync PRs.
-  getRunMetrics: () => {
-    throw new ControlError('unavailable', 'run metrics are not stored yet');
-  },
-  listRunMetrics: () => {
-    throw new ControlError('unavailable', 'run metrics are not stored yet');
+  getRunMetrics: (ctl, { params }) => ctl.runMetrics.get(params.run_id!),
+  listRunMetrics: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const ids = query.run_ids
+      ?.split(',')
+      .map((x: string) => x.trim())
+      .filter(Boolean);
+    if (ids?.length) {
+      const runs = ids.map((id: string) => ctl.store.run(id)).filter((r: Run) => r.project_id === params.project_id);
+      return { items: runs.map((r: Run) => ctl.runMetrics.get(r.id)), page: { next_cursor: null, total: runs.length } };
+    }
+    return paginate(ctl, 'SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC, id DESC', [params.project_id], query, (r) =>
+      ctl.runMetrics.get(r.id),
+    );
   },
   syncIssues: () => {
     throw new ControlError('unavailable', 'issue sync is not available yet');
