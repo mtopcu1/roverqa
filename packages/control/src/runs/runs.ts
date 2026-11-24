@@ -52,6 +52,8 @@ export class Runs {
   /** Agents that rejected a job: don't offer it to them again (in memory; resets on restart). */
   private rejectedBy = new Map<string, Set<string>>();
   private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
+  /** Called once when a run ends (final metrics snapshot). */
+  onRunEnded?: (runId: string) => void;
   link: AgentLink | null = null;
   /** Repro plan for repro jobs (findings flow). */
   reproPlan: ((job: Job) => JobAssignment['repro']) | null = null;
@@ -444,6 +446,7 @@ export class Runs {
       report: this.report(runId),
     };
     this.store.putRun(done);
+    this.onRunEnded?.(runId);
     this.emitRun(done);
   }
 

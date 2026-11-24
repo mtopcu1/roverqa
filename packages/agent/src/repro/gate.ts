@@ -68,13 +68,25 @@ export interface GateInput {
   shot: ImageRef;
   question: string;
   /** The last act of the session with its verification, if any. */
-  lastAct: { stepId: string; verification: ActVerification; targetRect?: Rect | null } | null;
+  lastAct: {
+    stepId: string;
+    verification: ActVerification;
+    targetRect?: Rect | null;
+    /** Second click: the screen after the act's first try (the retry on the same element changed it afterwards). */
+    firstTry?: { png: Buffer; ref: ImageRef };
+  } | null;
 }
 
 export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
   const size = pngSize(i.png);
   const region = i.lastAct?.targetRect ? symptomCrop(i.lastAct.targetRect, size) : null;
-  const symptom = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region);
+  // A "needs two clicks" symptom shows after the first try, not on the current screen (the retry was the 2nd click).
+  const first = i.lastAct?.firstTry;
+  let symptom = first ? await checkSymptomOn(i.vision, first.png, first.ref, i.question, region) : null;
+  if (symptom?.check.answer !== 'yes') {
+    const now = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region);
+    symptom = symptom ? { ...now, calls: [...symptom.calls, ...now.calls] } : now;
+  }
   return {
     gate: { act: i.lastAct ? { step_id: i.lastAct.stepId, verification: i.lastAct.verification } : null, symptom: symptom.check },
     symptom,

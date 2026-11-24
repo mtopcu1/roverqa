@@ -827,6 +827,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         a.query,
       ),
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
+    syncIssues: () => ({ checked: data.findings.filter((f) => f.status === 'filed').length, intended: 0, finished: 0, errors: [] }),
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
       const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const)[

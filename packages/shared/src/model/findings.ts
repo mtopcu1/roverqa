@@ -197,6 +197,11 @@ export const ActVerification = named(
     /** The act was retried (deep-locate) after a first unverified try. */
     retried: z.boolean(),
     note: z.string().nullable(),
+    /**
+     * Second click: the first try changed nothing, and only the retry on the SAME target did (not a corrected
+     * misclick). The number of sub-steps of the first try; a repro of this step as the trigger replays only those.
+     */
+    first_try_substeps: z.number().int().nonnegative().nullable().optional(),
   }),
 );
 export type ActVerification = z.infer<typeof ActVerification>;
