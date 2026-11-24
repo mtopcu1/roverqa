@@ -22,6 +22,7 @@ flowchart LR
 | HTTP API | `src/http/` | Every route in `API_ROUTES`, validated in and out with the shared zod schemas. Serves the dashboard build. |
 | Agent hub | `src/ws/hub.ts` | Handshake, heartbeats, durable seq/ack with resume, all `RPC_METHODS`. |
 | Map engine | `src/map/` | Screen identity (route prediction → key → e5 cosine → grey zone), transitions, flows, corrections, full rebuild. |
+| Identity keys | `src/memory/identity.ts` | Area/overlay normalisation (no theme, ids, titles or app name), canonical text. |
 | Memory | `src/memory/` | `recall`, `find_screen`, shortest `route`, claims. |
 | Runs | `src/runs/` | Runs, jobs, `JobAssignment`, timeouts, graceful stop. |
 | Findings | `src/findings/` | Suspects and `FINDING_TRANSITIONS`. The repro/issue flow plugs in via `FindingsFlow`. |
@@ -102,6 +103,27 @@ ROVERQA_DATA_DIR=<DATA_DIR> pnpm --filter @roverqa/control rebuild-map
 > [!NOTE]
 > The seed loads the fixture's map as-is (same screen ids as the fixture files). `rebuild-map` replaces it with the map control's own matcher derives.
 
+## Screen identity keys
+
+Control derives each observation's identity key `(area, kind, overlay)` and canonical text from the stored description. The agent's own key is only a hint. This keeps the map from splitting one screen into several:
+
+| What leaked into names | Example | What control does |
+|---|---|---|
+| Theme | `Tasks (dark mode)` | Drops theme words (dark, light, theme, mode, ...) |
+| Record ids and titles | `Edit WEB-1`, `Edit task: Write copy` | Drops tokens with digits, quoted text, and everything after `:` or ` - ` |
+| The app's own name as the area | `Sample App` | Falls back to the selected nav item, then the title |
+| Scroll position | a scrolled list described as a dashboard | A scrolled observation is predicted to stay on the previous screen; area and overlay must agree |
+
+When these rules change, `IDENTITY_VERSION` in `src/memory/identity.ts` goes up. On start, control re-derives the keys of older observations and rebuilds the affected maps. Nothing raw is lost: the derived map is recomputable.
+
+Check it worked after an upgrade:
+
+```bash
+ROVERQA_DATA_DIR=<DATA_DIR> pnpm --filter @roverqa/control rebuild-map
+```
+
+The printed `screens` count drops when the old map had theme, id or scroll splits.
+
 ## Run the tests
 
 ```bash
@@ -117,6 +139,7 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | `ERR_DLOPEN_FAILED` for `better_sqlite3.node` | Run `pnpm rebuild better-sqlite3` (Node version changed since install). |
 | First identify takes ~20 s, then is fast | The e5 model is downloading/loading. It is cached in `<DATA_DIR>/models` afterwards. |
 | No network on the control host | Copy a filled `<DATA_DIR>/models` from another machine, or use `--embedder hash` for dev only (matching quality drops). |
+| Log line `identity keys re-derived` on start | Expected once after an upgrade that changed `IDENTITY_VERSION`; the map was rebuilt. |
 | `401 login required` with `first_start: true` | No admin password yet: the first `POST /api/v1/auth/login` sets it, or start with `ROVERQA_ADMIN_PASSWORD`. |
 | `400 vision endpoint vep_… is not configured` on start run | Add the endpoint in settings (`PATCH /api/v1/settings`) with the id the project's `vision_roles` uses. |
 | Agent closes with 4006 `seq gap` | The agent lost part of its buffer. Its next connect resends from `welcome.last_agent_seq`; if it keeps happening, the agent's outbox is corrupt. |

@@ -17,6 +17,7 @@ import type {
 import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
+import { deriveCanonicalText, deriveIdentityKey, IDENTITY_VERSION } from '../memory/identity.js';
 import { all, derivationFromRow, json, observationFromRow, observationToRow, one, type Row, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
@@ -182,8 +183,9 @@ export class MapEngine {
    * Store an observation (idempotent by id), embed it and assign it to a screen. Used by the `observation` durable
    * message and by `screen.identify`; whichever arrives first decides, the other gets the same answer.
    */
-  async ingestObservation(obs: ScreenObservation, predictedScreenId: string | null = null): Promise<IdentifyResult> {
-    if (!this.exists(obs.id)) {
+  async ingestObservation(raw: ScreenObservation, predictedScreenId: string | null = null): Promise<IdentifyResult> {
+    if (!this.exists(raw.id)) {
+      const obs = this.withDerivedIdentity(raw);
       const [vec] = await this.d.embedder.embed([obs.canonical_text]);
       this.guard(obs.project_id, () => {
         if (this.exists(obs.id)) return;
@@ -196,6 +198,7 @@ export class MapEngine {
             .join(', ')})`,
         );
         const res = info.run(observationToRow(obs, this.d.embedder.model));
+        this.db.prepare('UPDATE observations SET key_version = ? WHERE rowid = ?').run(IDENTITY_VERSION, res.lastInsertRowid);
         this.db
           .prepare('INSERT INTO vec_observations (rowid, project_id, embedding) VALUES (?, ?, ?)')
           .run(BigInt(res.lastInsertRowid), obs.project_id, vec!);
@@ -205,7 +208,13 @@ export class MapEngine {
           : null;
         if (hint) upsert(this.db, 'observation_hints', { observation_id: obs.id, ...hint, resolved_at: null });
         const input = { id: obs.id, project_id: obs.project_id, key: obs.identity_key, vec: vec! };
-        const decision = st.decide(input, hint, this.d.embedderConfig());
+        const prev = one<{ id: string }>(
+          this.db,
+          'SELECT id FROM observations WHERE session_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 1',
+          obs.session_id,
+          res.lastInsertRowid,
+        );
+        const decision = st.decide(input, withScrollPrediction(hint, obs.scroll, prev?.id ?? null), this.d.embedderConfig());
         const { screen_id, created } = st.applyDecision(input, decision, hint);
         const drv = this.newDerivation(obs.project_id, 'incremental');
         if (created) this.writeScreen(st, st.screens.get(screen_id)!, drv.id);
@@ -219,7 +228,69 @@ export class MapEngine {
       const step = one<Row>(this.db, "SELECT instruction FROM steps WHERE id = ? AND tool = 'act'", obs.step_id);
       if (step) await this.refreshFlowsAsync(obs.project_id, [normaliseAction(step.instruction)]);
     }
-    return this.identifyResult(obs.id);
+    return this.identifyResult(raw.id);
+  }
+
+  // ------------------------------------------------------------------------------------------- identity (§22)
+
+  private appNames(projectId: string): string[] {
+    const p = one<{ name: string }>(this.db, 'SELECT name FROM projects WHERE id = ?', projectId);
+    return p ? [p.name] : [];
+  }
+
+  /** Control derives the identity key and canonical text from the description; the agent's copies are hints. */
+  withDerivedIdentity(obs: ScreenObservation): ScreenObservation {
+    const identity_key = deriveIdentityKey(obs.description, { appNames: this.appNames(obs.project_id) });
+    return { ...obs, identity_key, canonical_text: deriveCanonicalText(obs.description, identity_key) };
+  }
+
+  /**
+   * Re-derive identity keys of observations stored under an older IDENTITY_VERSION (or by another agent version).
+   * Changed canonical texts are re-embedded by the next rebuild. Returns the number of observations whose key or
+   * text changed.
+   */
+  rekey(projectId: string): number {
+    const rows = all<Row>(
+      this.db,
+      'SELECT rowid, id, description_json, key_area, key_kind, key_overlay, canonical_text FROM observations WHERE project_id = ? AND key_version < ?',
+      projectId,
+      IDENTITY_VERSION,
+    );
+    const ctx = { appNames: this.appNames(projectId) };
+    let changed = 0;
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const d = JSON.parse(r.description_json);
+        const key = deriveIdentityKey(d, ctx);
+        const text = deriveCanonicalText(d, key);
+        const textChanged = text !== r.canonical_text;
+        if (textChanged || key.area !== r.key_area || key.kind !== r.key_kind || key.overlay !== r.key_overlay) changed++;
+        this.db
+          .prepare(
+            `UPDATE observations SET key_area = ?, key_kind = ?, key_overlay = ?, canonical_text = ?, key_version = ?,
+               embedding_model = CASE WHEN ? THEN NULL ELSE embedding_model END WHERE rowid = ?`,
+          )
+          .run(key.area, key.kind, key.overlay, text, IDENTITY_VERSION, textChanged ? 1 : 0, r.rowid);
+      }
+    })();
+    if (rows.length > 0) this.invalidate(projectId);
+    return changed;
+  }
+
+  /** On start: re-derive stale identity keys and rebuild the projects whose keys changed. */
+  async upgradeIdentity(): Promise<{ project_id: string; changed: number }[]> {
+    const projects = all<{ project_id: string }>(
+      this.db,
+      'SELECT DISTINCT project_id FROM observations WHERE key_version < ?',
+      IDENTITY_VERSION,
+    );
+    const out: { project_id: string; changed: number }[] = [];
+    for (const { project_id } of projects) {
+      const changed = this.rekey(project_id);
+      if (changed > 0) await this.rebuild(project_id, 'matcher_change');
+      out.push({ project_id, changed });
+    }
+    return out;
   }
 
   /** Store raw observations with their vectors without deriving anything (dev seed; follow with a rebuild or derived import). */
@@ -482,6 +553,7 @@ export class MapEngine {
 
   /** Delete the derived layer and replay all raw data. Embeds anything not yet embedded with the current model. */
   async rebuild(projectId: string, reason: Derivation['reason'] = 'manual'): Promise<Derivation> {
+    this.rekey(projectId);
     const model = this.d.embedder.model;
     const stale = all<Row>(
       this.db,
@@ -510,7 +582,7 @@ export class MapEngine {
       const st = new MatchState(projectId);
       const obsRows = all<Row>(
         this.db,
-        `SELECT o.rowid AS rowid, o.id, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
+        `SELECT o.rowid AS rowid, o.id, o.session_id, o.scroll_json, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
                 h.grey_choice, h.grey_choice_anchor_observation_id
            FROM observations o JOIN vec_observations v ON v.rowid = o.rowid
            LEFT JOIN observation_hints h ON h.observation_id = o.id
@@ -523,6 +595,7 @@ export class MapEngine {
         projectId,
       ).map((r) => ({ after: r.after_observation_rowid as number, c: { ...r, change: JSON.parse(r.change_json) } as MapCorrection }));
       let ci = 0;
+      const lastObsOfSession = new Map<string, string>();
       for (const r of obsRows) {
         while (ci < corrections.length && corrections[ci]!.after < r.rowid) st.applyCorrection(corrections[ci++]!.c);
         const key: IdentityKey = { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay };
@@ -535,7 +608,9 @@ export class MapEngine {
                 grey_choice_anchor_observation_id: r.grey_choice_anchor_observation_id,
               }
             : null;
-        const decision: Decision = st.decide(input, hint, cfg);
+        const prev = lastObsOfSession.get(r.session_id) ?? null;
+        lastObsOfSession.set(r.session_id, r.id);
+        const decision: Decision = st.decide(input, withScrollPrediction(hint, JSON.parse(r.scroll_json), prev), cfg);
         st.applyDecision(input, decision, hint);
       }
       while (ci < corrections.length) st.applyCorrection(corrections[ci++]!.c);
@@ -966,5 +1041,21 @@ function pairFromRowStrict(r: Row): UncertainPair {
     resolution_correction_id: r.resolution_correction_id,
     created_at: r.created_at,
     derivation_id: r.derivation_id,
+  };
+}
+
+/**
+ * A scrolled view stays the screen it was scrolled on (decision M6, spec §22): an observation captured scrolled
+ * gets the session's previous observation as its route prediction, unless the agent predicted something. Derived
+ * from raw data on every replay (not stored), so old data gets it on rebuild too. `decide` accepts it only when
+ * area and overlay agree.
+ */
+function withScrollPrediction(hint: Hint | null, scroll: ScreenObservation['scroll'], prevObservationId: string | null): Hint | null {
+  const scrolled = (scroll.vertical ?? 0) > 0 || (scroll.horizontal ?? 0) > 0;
+  if (!scrolled || !prevObservationId || hint?.predicted_anchor_observation_id) return hint;
+  return {
+    predicted_anchor_observation_id: prevObservationId,
+    grey_choice: hint?.grey_choice ?? null,
+    grey_choice_anchor_observation_id: hint?.grey_choice_anchor_observation_id ?? null,
   };
 }

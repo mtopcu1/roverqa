@@ -1,0 +1,91 @@
+// Screen identity keys, derived by control from the raw description (spec §22 map fixes).
+//
+// The agent sends an identity key and canonical text with every observation, but control re-derives both from the
+// stored description, so a better normaliser fixes old data too: bump IDENTITY_VERSION, and `rekey` + a map rebuild
+// re-derive everything (the derived layer is recomputable, spec §7.2).
+//
+// Keys exclude what made R1's map over-split:
+// - theme words ("dark", "light mode") in area and overlay names;
+// - content values: ids ("web-1", "#42"), quoted titles, anything after a ":" or " - " separator, numbers;
+// - the app's own name used as the area (it shows when nothing in the nav is highlighted): fall back to the
+//   selected nav item, then the normalised title.
+// Scroll position never reaches the key (it lives in `observations.scroll_json`, decision M6).
+import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
+
+/** Bump when the rules below change; observations with an older version are re-derived on start. */
+export const IDENTITY_VERSION = 2;
+
+const THEME_WORDS = /\b(dark|light|night|day|high[- ]contrast|dimmed|theme[ds]?|mode|appearance variant)\b/g;
+const GENERIC_AREAS = new Set(['', 'app', 'application', 'main', 'page', 'screen', 'unknown', 'none', 'web app', 'website']);
+
+const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** Lowercase, drop content values and theme words, collapse whitespace. */
+export function stripContent(raw: string | null | undefined): string {
+  if (raw == null) return '';
+  let s = raw.toLowerCase();
+  // Quoted titles and bracketed details are content.
+  s = s.replace(/["'“”‘’«»][^"'“”‘’«»]*["'“”‘’«»]/g, ' ');
+  s = s.replace(/[([{][^)\]}]*[)\]}]/g, ' ');
+  // "Edit task: Write launch copy", "Task — WEB-1": the part after a separator names the record.
+  s = s.split(/\s*(?::|\s[-–—|·]\s|\s›\s|\s>\s)\s*/)[0] ?? '';
+  // Ids and numbers: any token with a digit ("web-1", "#42", "2026", "v2").
+  s = s.replace(/[#@]?[\p{L}_-]*\d[\p{L}\d_.\-/]*/gu, ' ');
+  s = s.replace(THEME_WORDS, ' ');
+  s = s.replace(/[^\p{L}\s&/-]/gu, ' ');
+  s = s.replace(/(^|\s)[-/&]+(?=\s|$)/g, ' ');
+  return collapse(s);
+}
+
+/** Overlay names without ids or titles: "Edit WEB-1" → "edit", "Delete task 'Foo'?" → "delete task". */
+export function normaliseOverlay(overlay: string | null | undefined): string | null {
+  if (overlay == null) return null;
+  const s = stripContent(overlay).replace(/^(the|a|an)\s+/, '');
+  return s === '' ? 'overlay' : s;
+}
+
+export interface KeyContext {
+  /** Normalised names of the app itself (project name); used as an area they say nothing. */
+  appNames?: readonly string[];
+}
+
+/** Area name: stripped, and never the app's own name or a generic word when a better field exists. */
+export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selected' | 'title'>, ctx: KeyContext = {}): string {
+  const apps = new Set((ctx.appNames ?? []).map((a) => stripContent(a)).filter(Boolean));
+  const weak = (s: string) => GENERIC_AREAS.has(s) || apps.has(s);
+  for (const candidate of [d.app_area, d.nav_selected, d.title]) {
+    const s = stripContent(candidate);
+    if (!weak(s)) return s;
+  }
+  return stripContent(d.app_area) || 'unknown';
+}
+
+export function deriveIdentityKey(d: ScreenDescription, ctx: KeyContext = {}): IdentityKey {
+  return { area: normaliseArea(d, ctx), kind: d.screen_kind, overlay: normaliseOverlay(d.overlay) };
+}
+
+const norm = (v: string | null): string => (v == null || v === '' ? 'none' : collapse(v.toLowerCase()));
+
+/** Titles pick up content (spike S0 §4): quoted text and numbers become placeholders, months are dropped. */
+export function normaliseTitle(title: string | null): string | null {
+  if (title == null) return null;
+  return collapse(
+    title
+      .replace(/["'“”‘’][^"'“”‘’]*["'“”‘’]/g, '"…"')
+      .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/gi, '')
+      .replace(/\d+([.,:/-]\d+)*/g, '#')
+      .replace(THEME_WORDS, ''),
+  );
+}
+
+/** The string control embeds: the key plus the other structural fields (same layout as the agent's, spike S0). */
+export function deriveCanonicalText(d: ScreenDescription, key: IdentityKey): string {
+  return [
+    `area: ${norm(key.area)}`,
+    `kind: ${key.kind}`,
+    `title: ${norm(normaliseTitle(d.title))}`,
+    `nav: ${norm(d.nav_selected)}`,
+    `overlay: ${norm(key.overlay)}`,
+    `regions: ${d.regions.map((r) => norm(r)).join(', ')}`,
+  ].join('; ');
+}

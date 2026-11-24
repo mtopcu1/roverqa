@@ -42,6 +42,8 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | M7 | Steps keep `screen_at_capture` (what the brain was told then) separately from the current derived assignment. | The raw log must stay true to what happened even after the map changes. |
 | M8 | Vectors live in sqlite-vec `vec0` tables partitioned by project, cosine distance, with the owning table's INTEGER rowid. A different embedder (dims) means a new migration and table. | Keeps vector search per project; avoids silent dimension mismatches. |
 | M9 | Flows match when the screen sequence is equal and the intent embedding is ≥ 0.95 cosine. | SPEC §7.4: approximate is fine, flows only feed coverage. |
+| M10 | **Control derives identity keys** from the raw description (`IDENTITY_VERSION`); the agent's key is a hint. Keys drop theme words, ids, quoted titles, text after `:`/` - `, and never use the app's name as the area. Older rows are re-keyed on start, then the map is rebuilt. [`control/src/memory/identity.ts`] | Spec §22: R1's map split screens by theme, scroll and content values. |
+| M11 | A **scrolled observation's route prediction** is the session's previous observation, derived on every replay (not stored). Route predictions are accepted when area and overlay match (the kind may waver). [`map/engine.ts withScrollPrediction`] | Scrolling never creates a screen (M6); old data gets the fix on rebuild. |
 
 ## Findings
 
