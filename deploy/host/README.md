@@ -91,6 +91,7 @@ Agents you start by hand (`docker run ... roverqa-agent run` with an agent token
 | Host shows **degraded**: "agent image … is not on this host" | Run `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | Agent containers start but jobs never begin | The agents can't reach control. Set `ROVERQA_AGENT_CONTROL_URL` (and `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host). |
 | Host stays **offline** | Check `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
+| `client version 1.43 is too old. Minimum supported API version is 1.44` | The supervisor image predates Docker 29 support. Rebuild or pull a current `roverqa/host` (it asks the engine for its API version). |
 
 ## Reference
 
