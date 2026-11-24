@@ -261,7 +261,9 @@ describe('repro plan preamble', () => {
       route: (q: unknown) => {
         calls.push(q);
         return {
-          path: [{ transition_id: 'trn_b0001', from_screen_id: 'scr_board001', to_screen_id: 'scr_tasks001', action: 'open Tasks', replay: [] }],
+          path: [
+            { transition_id: 'trn_b0001', from_screen_id: 'scr_board001', to_screen_id: 'scr_tasks001', action: 'open Tasks', replay: [] },
+          ],
           from_start: false,
         };
       },
