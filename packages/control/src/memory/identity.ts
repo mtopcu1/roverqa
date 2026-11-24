@@ -13,7 +13,7 @@
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 
 /** Bump when the rules below change; observations with an older version are re-derived on start. */
-export const IDENTITY_VERSION = 4;
+export const IDENTITY_VERSION = 5;
 
 const THEME_WORDS = /\b(dark|light|night|day|high[- ]contrast|dimmed|theme[ds]?|mode|appearance variant)\b/g;
 const GENERIC_AREAS = new Set(['', 'app', 'application', 'main', 'page', 'screen', 'unknown', 'none', 'web app', 'website']);
@@ -39,6 +39,9 @@ export function stripContent(raw: string | null | undefined): string {
 
 /** Generic words a describer appends to names: "Auth screen", "New task dialog". */
 const GENERIC_SUFFIX = /(\s+(screen|page|section|area|view|dialog|modal|popup|pop-up|panel|window|overlay|form))+$/;
+
+/** Screen-kind words a describer appends to an area ("Tasks List"): the kind is its own key field. */
+const AREA_KIND_SUFFIX = /(\s+(list|lists|detail|details|dashboard|overview|table|grid))+$/;
 
 /** Drop a generic trailing word unless that is all there is. */
 function dropGenericSuffix(s: string): string {
@@ -67,7 +70,8 @@ export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selec
     appWords.some((w) => s.split(' ').every((t) => w.includes(t)) || w.includes(s.replace(/ /g, '')) || w.join('') === s.replace(/ /g, ''));
   const weak = (s: string) => GENERIC_AREAS.has(s) || isAppName(s);
   for (const candidate of [d.app_area, d.nav_selected, d.title]) {
-    const s = dropGenericSuffix(stripContent(candidate));
+    const stripped = dropGenericSuffix(stripContent(candidate));
+    const s = stripped.replace(AREA_KIND_SUFFIX, '') || stripped;
     if (!weak(s)) return s;
   }
   return stripContent(d.app_area) || 'unknown';
