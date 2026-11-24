@@ -13,7 +13,7 @@
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 
 /** Bump when the rules below change; observations with an older version are re-derived on start. */
-export const IDENTITY_VERSION = 3;
+export const IDENTITY_VERSION = 4;
 
 const THEME_WORDS = /\b(dark|light|night|day|high[- ]contrast|dimmed|theme[ds]?|mode|appearance variant)\b/g;
 const GENERIC_AREAS = new Set(['', 'app', 'application', 'main', 'page', 'screen', 'unknown', 'none', 'web app', 'website']);
@@ -38,7 +38,7 @@ export function stripContent(raw: string | null | undefined): string {
 }
 
 /** Generic words a describer appends to names: "Auth screen", "New task dialog". */
-const GENERIC_SUFFIX = /(\s+(screen|page|view|dialog|modal|popup|pop-up|panel|window|overlay|form))+$/;
+const GENERIC_SUFFIX = /(\s+(screen|page|section|area|view|dialog|modal|popup|pop-up|panel|window|overlay|form))+$/;
 
 /** Drop a generic trailing word unless that is all there is. */
 function dropGenericSuffix(s: string): string {
