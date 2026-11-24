@@ -58,6 +58,11 @@ export async function performOnPage(
       if (a.text) await page.keyboard.type(substituteCredentials(a.text, credentials));
       break;
     }
+    case 'ClearInput':
+      if (at) await page.mouse.click(at[0], at[1]);
+      await page.keyboard.press('ControlOrMeta+A');
+      await page.keyboard.press('Backspace');
+      break;
     case 'KeyboardPress': {
       if (!a.key) throw new Error('KeyboardPress without a key');
       const key = a.key
@@ -81,6 +86,7 @@ export async function performOnPage(
     case 'Sleep':
       break;
     default:
+      // DragAndDrop records only one point; anything unknown falls back to an AI-located step.
       throw new Error(`cannot replay action type ${a.action_type}`);
   }
   if (settleMs > 0) await page.waitForTimeout(settleMs);

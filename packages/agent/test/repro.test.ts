@@ -210,9 +210,11 @@ describe('repro runner', () => {
       });
       return d;
     };
-    const t = setup({ answers: ['yes'], drivers: broken, brain, repro: { attempts: 1 } });
+    const t = setup({ answers: ['yes', 'yes'], drivers: broken, brain, repro: { attempts: 2 } });
     await t.runner.run();
-    expect(calls).toEqual(['fnd_test0001']);
+    expect(calls).toEqual(['fnd_test0001', 'fnd_test0001']);
+    // Attempt 1: replay, AI steps, brain (3 fresh apps); attempt 2 goes straight to the brain.
+    expect(t.resets()).toBe(4);
     expect((t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[])[0]!.attempt).toMatchObject({
       mode: 'brain',
       outcome: 'reproduced',

@@ -62,6 +62,8 @@ type StepRun = { ok: true } | { ok: false; at: number; why: string };
 export class ReproRunner {
   /** Steps from this index on are AI-located (the recording broke there in an earlier attempt). */
   private aiFrom: number | null = null;
+  /** Set once replay and AI steps both broke: later attempts go straight to the brain (no point re-trying). */
+  private brainFrom: number | null = null;
   private plan: Plan;
 
   constructor(private readonly d: ReproDeps) {
@@ -169,10 +171,23 @@ export class ReproRunner {
     });
     let mode: 'replay' | 'ai_steps' = this.aiFrom === null ? 'replay' : 'ai_steps';
     let lastBreak: { at: number; why: string } | null = null;
+    const viaBrain = async (h: ReplayDriver, at: number): Promise<Attempt> => {
+      const b = await this.d.brain!.run(h, this.plan);
+      if (!b.ok) return done({ mode: 'brain', note: b.note, outcome: 'path_failed', failed_at_step: at, vision_check: null });
+      const vc = await this.check(h);
+      return done({
+        mode: 'brain',
+        note: `replay and AI steps broke at step ${at + 1}; brain-guided`,
+        outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced',
+        failed_at_step: null,
+        vision_check: vc,
+      });
+    };
     for (;;) {
       let h: ReplayDriver | null = null;
       try {
         h = await this.fresh();
+        if (this.brainFrom !== null && this.d.brain) return await viaBrain(h, this.brainFrom);
         const r = await this.drive(h, mode === 'ai_steps' ? this.aiFrom : null);
         if (r.ok) {
           const vc = await this.check(h);
@@ -195,18 +210,10 @@ export class ReproRunner {
           continue;
         }
         if (this.d.brain) {
+          this.brainFrom = r.at;
           await h.close().catch(() => {});
           h = await this.fresh();
-          const b = await this.d.brain.run(h, this.plan);
-          if (!b.ok) return done({ mode: 'brain', note: b.note, outcome: 'path_failed', failed_at_step: r.at, vision_check: null });
-          const vc = await this.check(h);
-          return done({
-            mode: 'brain',
-            note: `replay and AI steps broke at step ${r.at + 1}; brain-guided`,
-            outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced',
-            failed_at_step: null,
-            vision_check: vc,
-          });
+          return await viaBrain(h, r.at);
         }
         return done({ mode, note: r.why, outcome: 'path_failed', failed_at_step: r.at, vision_check: null });
       } catch (e) {
