@@ -1,0 +1,103 @@
+// Settings › Health: one row per dependency with a status dot, detail, metric, Test button and a copyable fix.
+// Control re-runs the checks every 60 s; "Run all checks" re-runs them now.
+import type { HealthCheck } from '@roverqa/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { Empty, ErrorNote, Loading } from '../../components/ui.js';
+import { useM, useNow, useQ } from '../../data/hooks.js';
+import { checkedAgo, healthTone } from '../../data/settings-view.js';
+import { CopyButton, Dot, Section, SettingsPage } from './common.js';
+import { SecretsCard } from './Secrets.js';
+import { VisionEndpointCard } from './Vision.js';
+
+/** Re-runs all checks (or one) and puts the fresh report in the cache. */
+export function useRunChecks() {
+  const qc = useQueryClient();
+  const run = useM('runHealthChecks', ['getHealthSummary']);
+  return {
+    run: (check_id: string | null) =>
+      run.mutate({ body: { check_id } }, { onSuccess: (report) => qc.setQueryData(['getHealthChecks', {}], report) }),
+    pending: run.isPending,
+    target: run.isPending ? (run.variables?.body?.check_id ?? 'all') : null,
+    error: run.error,
+  };
+}
+
+export function HealthSection() {
+  const checks = useRunChecks();
+  const settings = useQ('getSettings', {});
+  const ep = settings.data?.vision_endpoints[0];
+  return (
+    <SettingsPage
+      section="health"
+      actions={
+        <button type="button" className="btn primary" disabled={checks.pending} onClick={() => checks.run(null)}>
+          {checks.target === 'all' ? 'Checking…' : 'Run all checks'}
+        </button>
+      }
+    >
+      <SystemHealth checks={checks} />
+      <div className="two-col settings-pair">
+        <SecretsCard compact />
+        {ep ? (
+          <VisionEndpointCard key={ep.id} endpointId={ep.id} compact />
+        ) : (
+          <Section title="Vision endpoint">
+            <Empty>No vision endpoint yet. Add one under Vision models.</Empty>
+          </Section>
+        )}
+      </div>
+    </SettingsPage>
+  );
+}
+
+function SystemHealth({ checks }: { checks: ReturnType<typeof useRunChecks> }) {
+  const report = useQ('getHealthChecks', {}, { refetchInterval: 60_000 });
+  const now = useNow(1000);
+  const r = report.data;
+  return (
+    <Section
+      title="System health"
+      testId="health-checks"
+      right={
+        r && (
+          <span className="meta">
+            {checkedAgo(r.summary.checked_at, now)} · auto every {Math.round(r.interval_ms / 1000)} s
+          </span>
+        )
+      }
+    >
+      {!r && (report.error ? <ErrorNote error={report.error} /> : <Loading what="Checking" />)}
+      {r && !r.checks.length && <Empty>No checks have run yet. Press “Run all checks”.</Empty>}
+      <div className="health-list">
+        {r?.checks.map((c) => (
+          <HealthRow key={c.id} c={c} testing={checks.target === c.id || checks.target === 'all'} onTest={() => checks.run(c.id)} />
+        ))}
+      </div>
+      <ErrorNote error={checks.error} />
+    </Section>
+  );
+}
+
+function HealthRow({ c, testing, onTest }: { c: HealthCheck; testing: boolean; onTest: () => void }) {
+  const tone = healthTone(c.status);
+  const bad = c.status === 'warn' || c.status === 'fail';
+  return (
+    <div className="health-row" data-testid="health-row" data-status={c.status}>
+      <Dot tone={tone} />
+      <div className="health-main">
+        <div className="health-name">{c.name}</div>
+        <div className={`health-detail ${bad ? `c-${tone}` : 'secondary'}`}>{c.detail}</div>
+        {bad && c.fix && (
+          <div className={`fix ${tone}`}>
+            <code>Fix: {c.fix}</code>
+            <CopyButton text={c.fix} className="btn xs" />
+          </div>
+        )}
+      </div>
+      <span className="health-metric meta">{c.metric ?? ''}</span>
+      <button type="button" className="btn sm" disabled={testing} onClick={onTest} aria-label={`Test ${c.name}`}>
+        {testing ? 'Testing…' : 'Test'}
+      </button>
+    </div>
+  );
+}
