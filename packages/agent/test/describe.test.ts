@@ -2,7 +2,18 @@ import { ScreenDescription } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkSymptom, deepLocate, needsDeepLocate, pickGreyZone } from '../src/vision/checks.js';
 import { VisionClient } from '../src/vision/client.js';
-import { canonicalText, describeScreen, identityKey, normaliseTitle, parseDescription } from '../src/vision/describe.js';
+import {
+  canonicalText,
+  cleanElements,
+  describePrompt,
+  describeScreen,
+  identityKey,
+  normaliseOverlay,
+  normaliseTitle,
+  parseDescription,
+  parseElements,
+  repairTruncatedJson,
+} from '../src/vision/describe.js';
 import { SCREENS, visionEndpoint } from './helpers/fixtures.js';
 import { CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
 
@@ -96,5 +107,63 @@ describe('single-image checks', () => {
     );
     expect(r).toBeNull();
     vision.responder = (await import('./helpers/mock-vision.js')).defaultResponder;
+  });
+});
+
+describe('describe prompt v2', () => {
+  it('asks for elements with confidence, counters and occlusions, and uses the map vocabulary', () => {
+    const p = describePrompt({ areas: ['Tasks'], overlays: ['edit task dialog'] });
+    expect(p).toContain('Known app areas (reuse these exact names when one fits): Tasks.');
+    expect(p).toContain('Known overlay names (reuse when one fits): edit task dialog.');
+    expect(p).toMatch(/"counters"/);
+    expect(p).toMatch(/"occlusions"/);
+    expect(p).toMatch(/label\|type\|region\|confidence/);
+    expect(p).toMatch(/never put content in them/);
+    // Elements come last, so a reply cut by the token limit keeps everything else.
+    expect(p.indexOf('"elements"')).toBeGreaterThan(p.indexOf('"more_content"'));
+  });
+
+  it('parses compact and object elements, keeps controls only and collapses per-record links', () => {
+    const els = cleanElements(
+      parseElements([
+        'New task|button|header|high',
+        'Any status|dropdown|main list|0.9',
+        { label: 'sort arrow', type: 'icon', region: 'main list', confidence: 'low' },
+        'WEB-5|text|main list|high',
+        '28 Nov 2026|text|main list|high',
+        'Audit site navigation|link|main list|high',
+        'Fix footer links|link|main list|high',
+        'Design hero|link|main list|high',
+        'Write pricing copy|link|main list|high',
+        'AM|icon|main list|high',
+        'Help|icon|footer bar|medium|occluded',
+      ]),
+    );
+    expect(els.map((e) => `${e.label}:${e.type}:${e.confidence}`)).toEqual([
+      'New task:button:high',
+      'Any status:select:high',
+      'sort arrow:icon:low',
+      'row link:link:high',
+      'Help:icon:medium',
+    ]);
+    expect(els.at(-1)!.occluded).toBe(true);
+  });
+
+  it('repairs a reply cut off inside the elements list', () => {
+    const cut =
+      '{"app_area":"Tasks","screen_kind":"list","counters":["Showing 1-16 of 41"],"elements":["New task|button|header|high","Next|button|footer bar|hi';
+    const j = repairTruncatedJson(cut) as { counters: string[]; elements: string[] };
+    expect(j.counters).toEqual(['Showing 1-16 of 41']);
+    expect(j.elements).toEqual(['New task|button|header|high']);
+    const { description, parsed } = parseDescription(cut);
+    expect(parsed).toBe(true);
+    expect(description.counters).toEqual(['Showing 1-16 of 41']);
+    expect(description.primary_controls).toEqual(['New task']);
+  });
+
+  it('keeps content out of overlay names', () => {
+    expect(normaliseOverlay('Edit WEB-1')).toBe('Edit');
+    expect(normaliseOverlay('Delete "Launch copy" confirmation')).toBe('Delete confirmation');
+    expect(normaliseOverlay('New task dialog')).toBe('New task dialog');
   });
 });

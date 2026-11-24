@@ -5,6 +5,10 @@ type ScreenKind = (typeof SCREEN_KINDS)[number];
 
 import { extractJson, type VisionCaller } from './client.js';
 
+/** Elements the prompt asks for: enough for the frontier, few enough to keep the reply short (R1: describe ≈ 2 s). */
+export const MAX_PROMPT_ELEMENTS = 15;
+const CONTROL_TYPES = ELEMENT_TYPES.filter((t) => t !== 'text').join(', ');
+
 export interface DescribeVocabulary {
   /** Area names already in the map (reuse when one fits). */
   areas?: string[];
@@ -25,12 +29,12 @@ Return ONLY a JSON object, no prose:
  "nav_selected": "<text of the highlighted navigation item, or null>",
  "overlay": "<generic name of an open dialog, menu, popover or drawer, e.g. 'edit task dialog', or null. A banner or toast is not an overlay>",
  "regions": ["<up to 6 layout regions, top-left to bottom-right, generic names like 'left sidebar', 'header', 'main list', 'detail pane', 'footer bar'>"],
- "elements": ["<up to 25 visible elements a user could click, type into or toggle, as 'label|type|region|confidence'. label = the visible label or a short generic description for icons; type = one of ${ELEMENT_TYPES.join(', ')}; region = one of your regions; confidence that it reacts to a click = high (clearly a button, link, tab or field), medium, low. For repeated rows or cards list ONE generic entry per kind of control, e.g. 'row title link|link|main list|high', never each record>"],
- "counters": ["<every visible number display verbatim: counters, badges, totals, pagination and footer text like 'Showing 1-16 of 41', 'Page 2 of 5', '3 selected'>"],
- "occlusions": ["<elements that overlap, cover or cut off other elements, e.g. 'floating help button covers the Next link', 'last table column cut off at the right edge'. Empty list if none>"],
  "anomalies": ["<visible defects only: error messages, broken layout, overlapping or cut-off text, raw placeholders like {name} or undefined/NaN, numbers that contradict each other, blank areas that should have content. Empty list if none>"],
  "scrollable": {"vertical": <true if a scrollbar or cut-off content shows the page scrolls vertically>, "horizontal": <true|false>},
- "more_content": {"below": <true if content continues below the visible area>, "right": <true if content continues to the right>}}`;
+ "more_content": {"below": <true if content continues below the visible area>, "right": <true if content continues to the right>},
+ "counters": ["<up to 6 visible count or total displays verbatim, e.g. pagination or footer text like 'Showing 1-16 of 41', 'Page 2 of 5', '3 selected', a badge count>"],
+ "occlusions": ["<elements that overlap, cover or cut off other elements, e.g. 'floating help button covers the Next link', 'last table column cut off at the right edge'. Empty list if none>"],
+ "elements": ["<up to ${MAX_PROMPT_ELEMENTS} CONTROLS a user could click, type into or toggle, as 'label|type|region|confidence'. Include the navigation items. Controls only: no plain text, no data values, no dates, no ids, no names. label = the control's own visible label (or a short generic description for icons); type = one of ${CONTROL_TYPES}; region = one of your regions; confidence that it reacts to a click = high, medium or low. Repeated rows or cards count ONCE with a generic label, e.g. 'task title link|link|main list|high', never one entry per record>"]}`;
 }
 
 const str = (v: unknown): string | null => {
@@ -89,6 +93,85 @@ function toConfidence(v: unknown): ScreenElement['confidence'] {
   return 'medium';
 }
 
+/** Labels that are data, not controls: dates, record keys, bare numbers, avatar initials. */
+const CONTENT_LABEL =
+  /^(?:\d+([.,:/-]\d+)*|[A-Z]{2,6}-\d+|[A-Z]{1,3}|\d{1,2}\s+\w{3,9}\.?\s+\d{4}|\w{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})$/;
+/** Regions that hold repeated records (rows, cards, columns). */
+const RECORD_REGION = /list|table|board|grid|card|column|result|feed|main/i;
+/** Same-type controls in one record region from this many on are one repeated control, not separate exits. */
+const REPEAT_COLLAPSE_AT = 4;
+
+/**
+ * Controls only, no content (spec §22): drop plain text and data-like labels, and collapse per-record controls
+ * ("Audit site navigation", "Fix footer links", ... in the main list) into one generic entry ("row link").
+ */
+export function cleanElements(elements: ScreenElement[]): ScreenElement[] {
+  const kept = elements.filter((e) => e.type !== 'text' && !CONTENT_LABEL.test(e.label.trim()));
+  const groups = new Map<string, ScreenElement[]>();
+  for (const e of kept) {
+    if (!e.region || !RECORD_REGION.test(e.region) || !['link', 'row', 'card', 'button', 'icon', 'checkbox'].includes(e.type)) continue;
+    const k = `${e.region}|${e.type}`;
+    groups.set(k, [...(groups.get(k) ?? []), e]);
+  }
+  const out: ScreenElement[] = [];
+  const emitted = new Set<string>();
+  for (const e of kept) {
+    const k = `${e.region}|${e.type}`;
+    const g = groups.get(k);
+    if (!g || g.length < REPEAT_COLLAPSE_AT) {
+      out.push(e);
+      continue;
+    }
+    if (emitted.has(k)) continue;
+    emitted.add(k);
+    out.push({
+      label: `row ${e.type.replace('_', ' ')}`,
+      type: e.type,
+      region: e.region,
+      confidence: e.confidence,
+      occluded: g.some((x) => x.occluded),
+    });
+  }
+  return out;
+}
+
+/**
+ * A reply cut off by the token limit: close the open string/arrays/object at the last complete list item, so the
+ * fields before the cut survive (elements come last in the prompt for this reason).
+ */
+export function repairTruncatedJson(text: string): unknown | null {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  const body = text.slice(start);
+  for (let cut = body.length; cut > 0; ) {
+    cut = Math.max(body.lastIndexOf('",', cut - 1), body.lastIndexOf('"]', cut - 1));
+    if (cut < 0) break;
+    const head = body.slice(0, cut + 1);
+    const opens: string[] = [];
+    let inStr = false;
+    for (let i = 0; i < head.length; i++) {
+      const ch = head[i]!;
+      if (inStr) {
+        if (ch === '\\') i++;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') inStr = true;
+      else if (ch === '{' || ch === '[') opens.push(ch);
+      else if (ch === '}' || ch === ']') opens.pop();
+    }
+    if (inStr) continue;
+    const closing = opens
+      .reverse()
+      .map((o) => (o === '{' ? '}' : ']'))
+      .join('');
+    try {
+      return JSON.parse(head + closing);
+    } catch {
+      // try an earlier cut
+    }
+  }
+  return null;
+}
+
 /** Elements come as compact 'label|type|region|confidence' strings (fewer output tokens) or as objects. */
 export function parseElements(v: unknown, max = 40): ScreenElement[] {
   const out: ScreenElement[] = [];
@@ -139,11 +222,11 @@ export function normaliseOverlay(overlay: string | null): string | null {
 
 /** Coerce a model reply into a valid ScreenDescription. Missing or malformed fields get safe defaults. */
 export function parseDescription(raw: string): { description: ScreenDescription; parsed: boolean } {
-  const j = extractJson(raw) as Record<string, unknown> | null;
+  const j = (extractJson(raw) ?? repairTruncatedJson(raw)) as Record<string, unknown> | null;
   const o = j ?? {};
   const scroll = (o.scrollable ?? {}) as Record<string, unknown>;
   const more = (o.more_content ?? {}) as Record<string, unknown>;
-  const elements = parseElements(o.elements);
+  const elements = cleanElements(parseElements(o.elements));
   const description = ScreenDescription.parse({
     app_area: str(o.app_area) ?? 'unknown',
     screen_kind: toKind(o.screen_kind),
@@ -221,7 +304,7 @@ export async function describeScreen(
   png: Buffer,
   opts: { temperature?: number; vocabulary?: string[] | DescribeVocabulary } = {},
 ): Promise<DescribeResult> {
-  const r = await vision.call(png, describePrompt(opts.vocabulary), { temperature: opts.temperature ?? 0, json: true, maxTokens: 1400 });
+  const r = await vision.call(png, describePrompt(opts.vocabulary), { temperature: opts.temperature ?? 0, json: true, maxTokens: 900 });
   const { description, parsed } = parseDescription(r.text);
   return { description, parsed, ms: r.ms, usage: r.usage, model: r.model };
 }
