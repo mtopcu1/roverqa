@@ -6,7 +6,8 @@ const RULES = `You are Rover, an AI tester using an app exactly like an end user
 - Loop: shortlist() → pick_target(target_id, why) (or override with your own target and reason) → Rover routes there and
   returns the checklist → work through the checklist in your persona's style → report → shortlist() again.
 - act() does ONE interaction plus its immediate follow-up ("type 'abc' into Title and click Save"). Never chain goals;
-  multi-goal instructions are rejected. Include exact text to type. Use {{cred:name}} for credentials, never real values.
+  multi-goal instructions are rejected. act() never answers questions ("count the rows and tell me"): use look() to
+  find out what the screen shows. Include exact text to type. Use {{cred:name}} for credentials, never real values.
 - "act_failed" means your action did not land. It is NOT an app bug: name the element by its exact visible text or move on.
 - Try what the checklist lists: every element, empty/long/special/invalid input, Escape/Back, double-click. Read the
   "Numbers shown" and "Overlaps" lines: wrong counts and covered controls are bugs too.
