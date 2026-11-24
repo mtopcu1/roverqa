@@ -20,3 +20,7 @@ A vision-only AI tester with memory. Rover uses your app the way a user does, by
 
 ## Licence
 Apache-2.0
+
+## Contributing to docs
+
+See [docs/STYLE.md](docs/STYLE.md): short sections, copy-paste instructions, diagrams.
