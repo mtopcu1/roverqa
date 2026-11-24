@@ -1,0 +1,111 @@
+# Exploration (agent side)
+
+How a Rover agent explores an app: it asks memory where to go, routes there without thinking per step, works through a checklist on arrival, and checks every action's effect itself. For people running or tuning agents.
+
+## The loop
+
+```mermaid
+flowchart LR
+  S[shortlist] --> P[pick_target<br/>target + why, or override]
+  P --> R[route_to<br/>replay, no brain per step]
+  R --> C[checklist<br/>hover pre-check first]
+  C --> A[act<br/>one goal each]
+  A --> V{effect?}
+  V -- yes --> C
+  V -- no, after a deep-locate retry --> F[act_failed<br/>not a bug]
+  F --> C
+  C -- done --> S
+```
+
+| Step | Who decides | What happens |
+|---|---|---|
+| `shortlist()` | control | ~5 scored targets (screen + element or region), each with a one-line reason. The diversity brake and claims are applied in control. |
+| `pick_target()` | Claude | A target with a short why, an override with its own target and reason, or free exploration. The agent records the pick, holds the claim and renews it while working. |
+| route | agent | The known path is replayed from memory (see [Routes](#routes)). |
+| `checklist()` | agent | Untried elements, untried input classes, Escape/Back, double-click, unscrolled parts. |
+| `act()` | Claude, checked by the agent | One interaction plus its immediate follow-up. The agent checks the effect (see [Act-outcome check](#act-outcome-check)). |
+
+Headless brains rarely ask for the shortlist or the checklist themselves, so the agent pushes both:
+
+| Pushed into the `act()` result | When |
+|---|---|
+| Arrival checklist | First arrival at a screen in this session |
+| Shortlist ("Memory suggests where to go next") | After 6 acts without a pick, or when the current screen's checklist is done |
+
+If the brain acts after seeing a shortlist without calling `pick_target()`, the agent records an **implicit pick**: the shortlist target its instruction names, or an override with the instruction as the reason.
+
+## Act-outcome check
+
+Midscene's own "ok" is never trusted alone. After every act the agent compares the before and after screenshots with a pixel diff. No vision call is needed for that.
+
+| Pixel diff | Outcome | Brain is told |
+|---|---|---|
+| Nothing changed (fewer than 24 pixels, or a ≤ 3 px line such as a caret) | the act is retried once with deep-locate (crop + re-locate every target) | still nothing: `act_failed`, "not an app bug by itself" |
+| Changed in place | `local` | "changed this screen in place" |
+| Another screen or overlay | `exit` | "went to another screen" |
+
+When the expected screen or state is known (a route edge, or an element whose outcome memory knows), one yes/no vision question settles a disagreement. For an expected screen the question runs on the after-shot; for an expected change in place it runs on a crop around the changed area.
+
+> [!NOTE]
+> A failed act is never a suspect. The step's `result.verification` records the check, and the findings gate reads it before any suspect is accepted.
+
+## Classification by trying
+
+Every act that matches an element of the screen description sends an `element.outcome` to control:
+
+| Outcome | Meaning |
+|---|---|
+| `exit` | leads to another screen (with the destination observation) |
+| `local` | changes the screen in place |
+| `inert` | nothing happened; not retried on that screen |
+| `dead_control_candidate` | a high-confidence element that did nothing, even after the retry. Goes through the findings checks, never straight to a suspect |
+| `hover_feedback` / `no_hover_feedback` | result of the hover pre-check |
+
+The hover pre-check runs only on medium/low-confidence candidates, at most 3 per screen. It hovers the element and pixel-diffs its surroundings. Visible feedback raises the confidence one level.
+
+## Single-goal acts
+
+Chains like "open Settings, change the theme and go back" are rejected before anything runs. The brain gets a hint with the first goal to send instead.
+
+| Accepted | Rejected |
+|---|---|
+| `type 'abc' into Title and click Save` | `open Settings, then switch to dark mode` |
+| `open the Status menu and choose Done` | `go to Members then invite a new member` |
+| `press Escape` | `1. open Settings 2. click Labels` |
+
+## Routes
+
+`route_to(screen)` and every `pick_target` on another screen replay the known shortest path from control's memory:
+
+1. Each hop replays its recorded Midscene flow: one locate per action, no planning call.
+2. Intermediate stops are confirmed with one yes/no vision question instead of a full describe.
+3. The final stop is described and identified as usual.
+4. A hop that lands elsewhere is sent as `route.edge_broken` and the replay stops there.
+
+## Describe prompt v2
+
+The screen description adds three lists, so details that hid bugs in earlier runs reach the brain:
+
+| Field | Example |
+|---|---|
+| `elements` | `New task [button]; row title link [link]; sort arrow [icon, low]` (type + interactivity confidence) |
+| `counters` | `Showing 1-16 of 41` |
+| `occlusions` | `floating help button covers the Next link` |
+
+Area and overlay names reuse the map's vocabulary and never carry content (record titles, ids, counts, theme words).
+
+## Deep-locate
+
+Targets under ~50 px get a second, cropped locate pass. The refined point must stay inside the first pass's box; otherwise the first pass is kept. Steps record the point that was actually tapped.
+
+> [!WARNING]
+> Unbounded refinements moved taps on short text links off the link (onto the table row) and produced "clicking X does nothing" false positives. Keep the inside-the-box rule.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Many `act_failed` on small links | Check the vision model's locate accuracy (`doctor`); keep `crop_when_region_known` on so deep-locate runs. |
+| Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
+| `shortlist()` is always empty | Control doesn't serve `steer.shortlist` yet, or is offline; the agent falls back to free exploration. |
+| Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |
