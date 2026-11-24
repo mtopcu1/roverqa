@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CloseCode, type HostResources, HOST_CONTAINER_LABELS as L } from '@roverqa/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Docker, demuxLogs, splitImage } from '../src/docker.js';
 import { parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
@@ -170,7 +170,8 @@ describe('agent containers', () => {
           job_id: JOB_A,
           agent_name: 'buildbox-1',
           agent_token: 'rqa_tokenA',
-          control_url: 'http://control.example:8640',
+          // control's advertised public URL; the container gets the URL this supervisor reaches control on instead
+          control_url: 'http://localhost:8640',
           env: { EXTRA: '1' },
         },
         { job_id: JOB_B, agent_name: 'buildbox-2', agent_token: 'rqa_tokenB', control_url: 'http://control.example:8640', env: {} },
@@ -277,6 +278,7 @@ describe('doctor', () => {
     docker.images.add(IMAGE);
     docker.doctorOutput = DOCTOR_TABLE;
     docker.doctorExit = 1;
+    const add = vi.spyOn(docker, 'add');
     const { ws } = await connect();
     ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
     await sup.idle();
@@ -293,6 +295,10 @@ describe('doctor', () => {
       'ok agent: vision',
     ]);
     expect([...docker.containers.values()].filter((c) => c.Labels[L.kind] === 'doctor')).toHaveLength(0);
+    // Vision endpoint and Claude token come per job: the doctor container is told so.
+    expect(add.mock.calls.map(([c]) => c.Env).find((e) => e?.includes('ROVERQA_AGENT_TOKEN=doctor-only'))).toContain(
+      'ROVERQA_DOCTOR_PER_JOB=1',
+    );
   });
 
   it('docker unreachable and a missing image come back as failing checks with fixes', async () => {

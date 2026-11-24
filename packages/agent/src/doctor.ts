@@ -21,6 +21,11 @@ export interface DoctorInput {
   fetchImpl?: typeof fetch;
   run?: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
   chromiumPath?: () => string | null;
+  /**
+   * Run by a host supervisor before any job (ROVERQA_DOCTOR_PER_JOB=1): the vision endpoint and the Claude token come
+   * from control with each job, so their absence here is skipped, not a failure.
+   */
+  perJob?: boolean;
 }
 
 function defaultRun(cmd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -74,7 +79,9 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
   const rows: CheckRow[] = [];
 
   // --- vision endpoint
-  if (!i.vision) {
+  if (!i.vision && i.perJob) {
+    rows.push({ check: 'Vision endpoint configured', status: 'skip', detail: 'control hands it out with each job', fix: null });
+  } else if (!i.vision) {
     rows.push({
       check: 'Vision endpoint configured',
       status: 'fail',
@@ -172,6 +179,13 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
     const env = i.env ?? process.env;
     if (env.CLAUDE_CODE_OAUTH_TOKEN) {
       rows.push({ check: 'Claude CLI logged in', status: 'ok', detail: 'CLAUDE_CODE_OAUTH_TOKEN is set', fix: null });
+    } else if (i.perJob) {
+      rows.push({
+        check: 'Claude CLI logged in',
+        status: 'skip',
+        detail: 'control hands the token out with each job (Settings → Secrets)',
+        fix: null,
+      });
     } else {
       const st = await run(i.claudeBin, ['auth', 'status']);
       let logged = false;

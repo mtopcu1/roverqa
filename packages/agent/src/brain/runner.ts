@@ -134,6 +134,8 @@ export class BrainRunner {
         if (failures >= maxFail) return finish('error');
       } else {
         failures = 0;
+        // Keep the reason of a turn that ended in an error result (shown when the session ends without progress).
+        if (part.toolUses === 0 && part.error && part.sawResult) error = part.error;
       }
       if (this.o.isDone()) return finish('done');
       if (this.o.isStopped() || this.killed) return finish('stopped');
@@ -163,6 +165,7 @@ export class BrainRunner {
       let peakContext = 0;
       let lastText: string | null = null;
       let sawResult = false;
+      let resultError: string | null = null;
       let stderr = '';
       const child = spawn(this.o.claudeBin, claudeArgs(this.o, resumeId), {
         cwd: this.o.cwd,
@@ -183,6 +186,8 @@ export class BrainRunner {
           if (e.kind === 'message_usage') peakContext = Math.max(peakContext, e.context);
           if (e.kind === 'result') {
             sawResult = true;
+            // e.g. an API or usage-limit error: claude ends the turn without tool calls or usage.
+            if (e.isError) resultError = (e.text ?? 'error result').slice(0, 500);
             if (e.sessionId) sessionId = e.sessionId;
           }
           this.o.onEvent?.(e);
@@ -202,7 +207,15 @@ export class BrainRunner {
         if (deadlineTimer) clearTimeout(deadlineTimer);
         handle(parser.flush());
         this.child = null;
-        resolve({ exitCode: code ?? 1, sessionId, toolUses, peakContext, lastText, sawResult, error: stderr.trim().slice(-500) || null });
+        resolve({
+          exitCode: code ?? 1,
+          sessionId,
+          toolUses,
+          peakContext,
+          lastText,
+          sawResult,
+          error: resultError ?? (stderr.trim().slice(-500) || null),
+        });
       });
       child.stdin?.end(prompt);
     });

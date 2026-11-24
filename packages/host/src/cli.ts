@@ -15,7 +15,7 @@ environment:
   ROVERQA_JOIN_TOKEN         single-use join token from "Add host" (first start only)
   ROVERQA_STATE_DIR          where the host credential is kept (default ${DEFAULT_STATE_DIR})
   ROVERQA_DOCKER_SOCKET      Docker Engine socket (default ${DEFAULT_DOCKER_SOCKET})
-  ROVERQA_AGENT_CONTROL_URL  control URL for agent containers, if different
+  ROVERQA_AGENT_CONTROL_URL  control URL for agent containers, if not ROVERQA_CONTROL_URL
   ROVERQA_AGENT_NETWORK      Docker network for agent containers
   ROVERQA_AGENT_SHM_MB       /dev/shm size of agent containers (default 1024)`;
 

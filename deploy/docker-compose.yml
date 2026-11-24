@@ -54,7 +54,9 @@ services:
       ROVERQA_CRED_PASSWORD: ${ROVERQA_CRED_PASSWORD:-demo1234}
       ROVER_VISION_BASE_URL: ${ROVER_VISION_BASE_URL:?set ROVER_VISION_BASE_URL in deploy/.env}
       ROVER_VISION_MODEL: ${ROVER_VISION_MODEL:?set ROVER_VISION_MODEL in deploy/.env}
-      ROVER_VISION_API_KEY_REF: ${ROVER_VISION_API_KEY_REF:-env:ROVERQA_VISION_API_KEY}
+      # Empty: bootstrap stores ROVERQA_VISION_API_KEY in Settings → Secrets and points the endpoint at it.
+      ROVER_VISION_API_KEY_REF: ${ROVER_VISION_API_KEY_REF:-}
+      ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
       ROVER_VISION_FAMILY: ${ROVER_VISION_FAMILY:-qwen3-vl}
       ROVER_VISION_CONTEXT: ${ROVER_VISION_CONTEXT:-}
       ROVERQA_BRAIN_MODEL: ${ROVERQA_BRAIN_MODEL:-}
@@ -96,7 +98,7 @@ services:
       ROVERQA_APP_URL: http://taskboard:8080
       ROVERQA_AGENT_NAME: ${ROVERQA_AGENT_NAME:-compose-agent-1}
       # No Claude token here: control hands it to the agent per job from Settings → Secrets (CLAUDE_CODE_OAUTH_TOKEN).
-      # The vision key the endpoint's api_key_ref points to (any non-empty value for local servers).
+      # Only read with ROVER_VISION_API_KEY_REF=env:ROVERQA_VISION_API_KEY; by default control hands the key out per job.
       ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
     volumes:
       - shared:/shared:ro

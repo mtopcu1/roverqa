@@ -79,4 +79,31 @@ describe('doctor', () => {
     expect(rows.find((r) => r.check === 'Claude CLI installed')?.status).toBe('fail');
     expect(rows.find((r) => r.check === 'Control reachable')?.status).toBe('skip');
   });
+
+  it('on an agent host (per job): no vision env and no Claude token are skipped, not failures', async () => {
+    const rows = await runDoctor({
+      vision: null,
+      claudeBin: 'claude',
+      controlUrl: control.url,
+      run: async (_c, args) =>
+        args[0] === '--version' ? { code: 0, stdout: '2.1', stderr: '' } : { code: 1, stdout: '{"loggedIn": false}', stderr: '' },
+      chromiumPath: () => '/x/chrome',
+      env: {},
+      perJob: true,
+    });
+    expect(rows.filter((r) => r.status === 'fail')).toEqual([]);
+    expect(rows.find((r) => r.check === 'Vision endpoint configured')?.status).toBe('skip');
+    expect(rows.find((r) => r.check === 'Claude CLI logged in')?.status).toBe('skip');
+    // Without perJob the same machine fails both.
+    const plain = await runDoctor({
+      vision: null,
+      claudeBin: 'claude',
+      controlUrl: control.url,
+      run: async (_c, args) =>
+        args[0] === '--version' ? { code: 0, stdout: '2.1', stderr: '' } : { code: 1, stdout: '{"loggedIn": false}', stderr: '' },
+      chromiumPath: () => '/x/chrome',
+      env: {},
+    });
+    expect(plain.filter((r) => r.status === 'fail').map((r) => r.check)).toEqual(['Vision endpoint configured', 'Claude CLI logged in']);
+  });
 });

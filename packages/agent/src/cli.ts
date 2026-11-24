@@ -17,7 +17,8 @@ Usage:
   roverqa-agent doctor [--config <file>]
 
 Environment: ROVERQA_CONTROL_URL, ROVERQA_AGENT_TOKEN, ROVERQA_APP_URL (or APP_READY), ROVERQA_BUFFER_DIR,
-ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (doctor), ROVERQA_HEADFUL=1.`;
+ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (doctor), ROVERQA_DOCTOR_PER_JOB=1
+(doctor on an agent host: skip what control hands out per job), ROVERQA_HEADFUL=1.`;
 
 const log = (msg: string) => process.stderr.write(`[roverqa-agent ${new Date().toISOString()}] ${msg}\n`);
 
@@ -59,6 +60,7 @@ async function main(argv: string[]): Promise<number> {
       vision: visionFromEnv(),
       claudeBin: cfg?.agent.claude_bin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude',
       controlUrl: cfg?.agent.control_url ?? null,
+      perJob: process.env.ROVERQA_DOCTOR_PER_JOB === '1',
     });
     process.stdout.write(`${formatDoctorTable(rows)}\n`);
     return rows.some((r) => r.status === 'fail') ? 1 : 0;
