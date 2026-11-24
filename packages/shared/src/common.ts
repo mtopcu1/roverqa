@@ -39,6 +39,7 @@ export const ID_PREFIX = {
   apiToken: 'tok',
   derivation: 'drv',
   reproAttempt: 'rep',
+  host: 'hst',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 

@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { ProjectConfig } from './config.js';
 import { Finding } from './model/findings.js';
+import { Host } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, Run, Step } from './model/runs.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
@@ -31,3 +32,9 @@ export type FixtureKey = keyof typeof FixtureFiles;
 
 export const FixtureBundle = z.object(FixtureFiles);
 export type FixtureBundle = z.infer<typeof FixtureBundle>;
+
+/** Hosts-section fixtures (agent hosts), same folder, kept out of FixtureBundle so it stays stable. */
+export const HostFixtureFiles = {
+  hosts: z.array(Host),
+} as const;
+export type HostFixtureKey = keyof typeof HostFixtureFiles;
