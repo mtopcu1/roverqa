@@ -1,6 +1,7 @@
 // Repro plan: the suspect's recorded steps (actions + exact inputs) from the session's fresh start up to the
 // reporting step, so the agent can replay them deterministically on a fresh app (spec §9.2, brief W2).
-// Long sessions are cut to the last MAX_REPRO_STEPS steps, with the shortest known route from app start in front.
+// Long sessions are cut to the last MAX_REPRO_STEPS steps; in front: the session's recorded preamble (e.g. sign-in
+// with its inputs) and the shortest known route from where it ends.
 import type { ReplayAction, ReproStep, Step } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Memory } from '../memory/memory.js';
@@ -68,9 +69,15 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
   if (replayable.length > MAX_REPRO_STEPS) {
     window = replayable.slice(-MAX_REPRO_STEPS);
     const startScreen = previousScreen(steps, window[0]!);
-    if (memory && startScreen) {
+    // Routes know only transitions, not the inputs typed on a screen before leaving it: a route from app start
+    // would click "Sign in" with empty fields. Replay the session's recorded preamble (up to its first exit from
+    // the start screen, e.g. the sign-in with its inputs) and route on from where it ends.
+    const preamble = preambleSteps(steps, replayable.length - MAX_REPRO_STEPS);
+    for (const s of preamble) prefix.push(toReproStep(s, false, phashOf));
+    const from = preamble.at(-1)?.screen_at_capture.screen_id ?? null;
+    if (memory && startScreen && startScreen !== from) {
       try {
-        const route = memory.route({ from_screen_id: null, to_screen_id: startScreen });
+        const route = memory.route({ from_screen_id: from, to_screen_id: startScreen });
         for (const hop of route.path)
           prefix.push({
             instruction: hop.action,
@@ -87,6 +94,27 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
     }
   }
   return [...prefix, ...window.map((s, i) => toReproStep(s, i === window.length - 1, phashOf))];
+}
+
+/** Longest preamble replayed in front of a cut window. */
+export const MAX_PREAMBLE_STEPS = 8;
+
+/**
+ * The session's first replayable steps up to and including the first one that left the start screen, if that happens
+ * within `before` replayable steps and MAX_PREAMBLE_STEPS. [] when the session never left its start screen in time.
+ */
+function preambleSteps(steps: Step[], before: number): Step[] {
+  const start = steps[0]?.screen_at_capture.screen_id ?? null;
+  if (!start) return [];
+  const out: Step[] = [];
+  for (const s of steps) {
+    if (!(REPLAYED_TOOLS.has(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll'))) continue;
+    if (out.length >= Math.min(before, MAX_PREAMBLE_STEPS)) return [];
+    out.push(s);
+    const at = s.screen_at_capture.screen_id;
+    if (at && at !== start) return out;
+  }
+  return [];
 }
 
 /** Screen the app was on right before `step` (the previous step's screen). */
