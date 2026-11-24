@@ -1,0 +1,98 @@
+{
+ "checks": [
+  {
+   "id": "control",
+   "kind": "control",
+   "name": "Control",
+   "status": "ok",
+   "detail": "API, database, blob storage",
+   "metric": "v0.1.0 · DB 42 MB · blobs 1.3 GB",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 40
+  },
+  {
+   "id": "vision:vep_localgpu",
+   "kind": "vision",
+   "name": "Vision · local GPU",
+   "status": "ok",
+   "detail": "qwen3-vl-8b-instruct · instruct ✓ · context 24000 ✓",
+   "metric": "locate 1.9 s",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 2100
+  },
+  {
+   "id": "agents",
+   "kind": "agents",
+   "name": "Agents",
+   "status": "ok",
+   "detail": "2 connected",
+   "metric": "heartbeat < 2 s",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 40
+  },
+  {
+   "id": "brain",
+   "kind": "brain",
+   "name": "Claude token",
+   "status": "warn",
+   "detail": "secret:CLAUDE_CODE_OAUTH_TOKEN is not set; agents fall back to their own env",
+   "metric": null,
+   "fix": "claude setup-token   # then paste the token in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN",
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 40
+  },
+  {
+   "id": "target:prj_taskboard",
+   "kind": "target",
+   "name": "Target app · TaskBoard",
+   "status": "ok",
+   "detail": "health URL 200 · reset: fresh container per job",
+   "metric": "35 ms",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 40
+  },
+  {
+   "id": "github:prj_taskboard",
+   "kind": "github",
+   "name": "GitHub",
+   "status": "ok",
+   "detail": "issues + evidence branch on example-org/taskboard",
+   "metric": "token scope OK · expires in 74 days",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 40
+  },
+  {
+   "id": "embedder",
+   "kind": "embedder",
+   "name": "Embedder",
+   "status": "ok",
+   "detail": "Xenova/multilingual-e5-small (local)",
+   "metric": "12 ms / screen",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 40
+  }
+ ],
+ "summary": {
+  "status": "warn",
+  "ok": 6,
+  "warn": 1,
+  "fail": 0,
+  "problems": [
+   {
+    "check_id": "brain",
+    "name": "Claude token",
+    "status": "warn",
+    "detail": "secret:CLAUDE_CODE_OAUTH_TOKEN is not set; agents fall back to their own env"
+   }
+  ],
+  "checked_at": "2026-11-24T12:00:00.000Z"
+ },
+ "interval_ms": 60000,
+ "running": false
+}

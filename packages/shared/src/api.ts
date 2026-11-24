@@ -5,7 +5,7 @@
 // automation uses `Authorization: Bearer <api token>`. Agents use their own agent tokens on /agent/* only.
 // Errors: non-2xx responses carry ApiError. Lists are cursor-paginated: `?cursor=&limit=` → `{ items, page }`.
 import { z } from 'zod';
-import { ImageRef, id, named, Pagination, Sha256, Timestamp } from './common.js';
+import { ImageRef, id, named, Pagination, SecretName, Sha256, Timestamp } from './common.js';
 import {
   BrainConfig,
   CredentialMeta,
@@ -24,6 +24,7 @@ import { Finding, FindingStatus, Severity } from './model/findings.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, Run, RunStatus, Step } from './model/runs.js';
+import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 
@@ -211,6 +212,10 @@ export const LiveEvent = named(
     z.object({ type: z.literal('agent.updated'), agent: Agent, status: AgentStatus }),
     z.object({ type: z.literal('map.updated'), map_version: z.number().int() }),
     z.object({ type: z.literal('usage.recorded'), records: z.array(UsageRecord) }),
+    /** Health checks re-ran (every 60 s or on demand). Global: sent to every project's feed. */
+    z.object({ type: z.literal('health.updated'), summary: HealthSummary }),
+    /** A usage cap was reached or cleared. Global: sent to every project's feed. */
+    z.object({ type: z.literal('usage.cap'), trip: UsageCapTrip, state: UsageCapState.shape.state }),
   ]),
   'Server-sent event payload on the live feed (event name = type).',
 );
@@ -434,6 +439,59 @@ export const API_ROUTES = [
     response: VisionHealth,
   },
 
+  {
+    method: 'get',
+    path: v1('/settings/secrets'),
+    operationId: 'listSecrets',
+    summary: 'List secrets with masked hints, usage and age (never values)',
+    tag: 'settings',
+    response: named('SecretList', z.array(SecretMeta)),
+  },
+  {
+    method: 'put',
+    path: v1('/settings/secrets/{name}'),
+    operationId: 'putSecret',
+    summary: 'Set or replace a secret (write-only; the value is never returned)',
+    tag: 'settings',
+    params: z.object({ name: SecretName }),
+    body: PutSecretRequest,
+    response: SecretMeta,
+  },
+  {
+    method: 'delete',
+    path: v1('/settings/secrets/{name}'),
+    operationId: 'deleteSecret',
+    summary: 'Delete a secret. 409 while config still references it, unless force=true',
+    tag: 'settings',
+    params: z.object({ name: SecretName }),
+    query: z.object({ force: z.enum(['true', 'false']).default('false') }),
+    response: Ok,
+  },
+  {
+    method: 'get',
+    path: v1('/health/checks'),
+    operationId: 'getHealthChecks',
+    summary: 'Latest result of every system health check (re-run every 60 s)',
+    tag: 'settings',
+    response: HealthReport,
+  },
+  {
+    method: 'post',
+    path: v1('/health/run'),
+    operationId: 'runHealthChecks',
+    summary: 'Run all health checks now, or one (check_id), and return the report',
+    tag: 'settings',
+    body: named('RunHealthChecksRequest', z.object({ check_id: z.string().min(1).nullable().default(null) })),
+    response: HealthReport,
+  },
+  {
+    method: 'get',
+    path: v1('/health/summary'),
+    operationId: 'getHealthSummary',
+    summary: 'Worst status and problem rows for the sidebar footer',
+    tag: 'settings',
+    response: HealthSummary,
+  },
   {
     method: 'post',
     path: v1('/settings/brain/check'),
@@ -726,6 +784,24 @@ export const API_ROUTES = [
       project_id: id('project').optional(),
     }),
     response: UsageSummary,
+  },
+
+  {
+    method: 'get',
+    path: v1('/usage/caps'),
+    operationId: 'getUsageCaps',
+    summary: "Usage cap state: active caps, today's and each running run's usage against the caps",
+    tag: 'usage',
+    response: UsageCapState,
+  },
+  {
+    method: 'get',
+    path: v1('/usage/cap-events'),
+    operationId: 'listUsageCapEvents',
+    summary: 'Caps reached, newest first, with the recorded reason',
+    tag: 'usage',
+    query: PageQuery,
+    response: page('UsageCapTripPage', UsageCapTrip),
   },
 
   // --- blobs, events
