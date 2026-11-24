@@ -224,10 +224,12 @@ export class Control {
     );
   }
 
-  /** Retry flaky / not reproduced findings periodically (decision F3). The server calls this at start. */
+  /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
   startFindingsSweep(everyMs = 10 * 60_000): void {
     this.sweepTimer ??= setInterval(() => {
       this.findingsFlow.sweep().catch((e) => this.log('error', 'findings sweep failed', { error: String(e) }));
+      // rover:intended / closed issues (docs/issue-format.md).
+      this.findingsFlow.syncAllIssues().catch((e) => this.log('error', 'issue sync failed', { error: String(e) }));
     }, everyMs);
     this.sweepTimer.unref?.();
   }

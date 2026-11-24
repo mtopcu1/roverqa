@@ -14,7 +14,7 @@ import { HashEmbedder } from '../src/embedder/index.js';
 import { noopFindingsFlow } from '../src/findings/findings.js';
 import { evaluateGate } from '../src/findings/gate.js';
 import { matchKnownLimit } from '../src/findings/known-limits.js';
-import { buildReproPath, MAX_REPRO_STEPS, replayActions } from '../src/findings/repro-plan.js';
+import { buildReproPath, MAX_REPRO_STEPS, replayActions, trimToStateChanges } from '../src/findings/repro-plan.js';
 import {
   buildEvidence,
   emptyContext,
@@ -187,6 +187,42 @@ describe('repro plan', () => {
     expect(path).toHaveLength(MAX_REPRO_STEPS + 1);
     expect(path[0]).toMatchObject({ instruction: 'open the board', transition_id: 'trn_a0001', actions: [] });
     expect(path[1]!.source_step_id).toBe('stp_many0015');
+  });
+
+  it('trims the issue path to steps that changed something', () => {
+    const act = (type: string) => ({
+      action_type: type,
+      center: [1, 1] as [number, number],
+      text: null,
+      key: null,
+      scroll: null,
+      locate_prompt: 'x',
+    });
+    const step = (n: number, phash: string, actions: ReturnType<typeof act>[], trigger = false) => ({
+      instruction: `step ${n}`,
+      transition_id: null,
+      expected_screen_id: 'scr_a0001',
+      trigger,
+      source_step_id: `stp_trim000${n}`,
+      actions,
+      expected_after: null,
+      expected_phash: phash,
+    });
+    const path = [
+      step(1, 'aaaaaaaaaaaaaaaa', [act('Tap')]),
+      step(2, 'aaaaaaaaaaaaaaaa', [act('Tap')]), // clicked, nothing changed → dropped
+      step(3, 'bbbbbbbbbbbbbbbb', [act('Hover')]), // hover only → dropped
+      step(4, 'aaaaaaaaaaaaaaaa', [act('Input')]), // typed: kept even with the same screen
+      step(5, 'aaaaaaaaaaaaaaaa', [act('Tap')], true), // the trigger always stays
+    ];
+    expect(trimToStateChanges(path).map((s) => s.instruction)).toEqual(['step 1', 'step 4', 'step 5']);
+    // Route-prefix steps (no source step) are never dropped.
+    expect(
+      trimToStateChanges([
+        { ...path[0]!, source_step_id: null },
+        { ...path[1]!, source_step_id: null },
+      ]),
+    ).toHaveLength(2);
   });
 });
 

@@ -183,8 +183,11 @@ export function mapExecutions(
           yaml_flow: yaml ? (JSON.parse(mask(JSON.stringify(yaml))) as Record<string, unknown>[]) : null,
         });
       } else if (t.type === 'Action Space' || t.type === 'Action') {
-        const loc = locateOf(t.param);
         const param = (t.param ?? {}) as Record<string, unknown>;
+        // DragAndDrop carries `from` / `to` locates instead of `locate`.
+        const drag = t.subType === 'DragAndDrop' && (param.from || param.to);
+        const loc = drag ? locateOf({ locate: param.from }) : locateOf(t.param);
+        const end = drag ? locateOf({ locate: param.to }) : null;
         const dir = param.direction;
         substeps.push({
           ...base,
@@ -193,6 +196,7 @@ export function mapExecutions(
           locate_prompt: loc.prompt,
           center: loc.center,
           rect: loc.rect,
+          ...(end ? { to: end.center, to_locate_prompt: end.prompt } : {}),
           typed_text: typeof param.value === 'string' ? mask(param.value) : null,
           key_name: typeof param.keyName === 'string' ? param.keyName : null,
           scroll:
@@ -219,6 +223,7 @@ export function describeActions(substeps: SubStep[]): string[] {
       const target = s.locate_prompt ? ` '${s.locate_prompt}'` : '';
       if (s.action_type === 'Input') return `Input '${s.typed_text ?? ''}' into${target || ' the focused field'}`;
       if (s.action_type === 'KeyboardPress') return `Press ${s.key_name ?? 'a key'}`;
+      if (s.action_type === 'DragAndDrop') return `Drag${target} to '${s.to_locate_prompt ?? 'the drop target'}'`;
       if (s.action_type === 'Scroll') return `Scroll ${s.scroll?.direction ?? ''}${target ? ` in${target}` : ''}`;
       return `${s.action_type ?? 'Action'}${target}${s.status === 'failed' ? ' (failed)' : ''}`;
     });
