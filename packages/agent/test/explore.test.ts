@@ -142,7 +142,7 @@ describe('act-outcome check (spec §22)', () => {
     // The gate asks on the screen after the first try (where "nothing happened" shows), not the current one.
     await host.call('report_suspect', {
       title: 'Archive needs two clicks',
-      severity: 'P3',
+      severity: 'S4',
       expected: 'archived on the first click',
       actual: 'nothing happened',
       steps: 'click Archive',
