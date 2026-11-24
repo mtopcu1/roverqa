@@ -12,10 +12,14 @@ export const MAX_REPRO_STEPS = 25;
 
 const REPLAYED_TOOLS = new Set<Step['tool']>(['act', 'route_to', 'scroll']);
 
-/** The finished atomic actions of one step, in order. */
-export function replayActions(step: Step): ReplayAction[] {
+/**
+ * The finished atomic actions of one step, in order. `firstTryOnly`: for a "second click" act (the first try did
+ * nothing, the same-target retry worked) only the first try's actions, so the replay shows the ignored first click.
+ */
+export function replayActions(step: Step, firstTryOnly = false): ReplayAction[] {
   const out: ReplayAction[] = [];
-  for (const s of step.substeps) {
+  const n = firstTryOnly ? step.result.verification?.first_try_substeps : null;
+  for (const s of n != null ? step.substeps.slice(0, n) : step.substeps) {
     if (s.kind !== 'action' || s.status !== 'finished' || !s.action_type) continue;
     out.push({
       action_type: s.action_type,
@@ -24,6 +28,7 @@ export function replayActions(step: Step): ReplayAction[] {
       key: s.key_name,
       scroll: s.scroll,
       locate_prompt: s.locate_prompt,
+      ...(s.action_type === 'DragAndDrop' ? { to: s.to ? [s.to[0], s.to[1]] : null, to_locate_prompt: s.to_locate_prompt ?? null } : {}),
     });
   }
   return out;
@@ -44,7 +49,8 @@ function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | null): Rep
     expected_screen_id: step.screen_at_capture.screen_id,
     trigger,
     source_step_id: step.id,
-    actions: replayActions(step),
+    // The trigger of a "second click" suspect replays the first click only (its symptom is the ignored click).
+    actions: replayActions(step, trigger),
     expected_after: step.screenshot_after,
     expected_phash: phashOf?.(step.screenshot_after.sha256) ?? null,
   };
@@ -125,4 +131,31 @@ function previousScreen(steps: Step[], step: Step): string | null {
     if (id) return id;
   }
   return null;
+}
+
+/** Action types that change app state even when the screen looks the same (typed text, keys, drags). */
+const STATEFUL_ACTIONS = new Set(['Input', 'ClearInput', 'KeyboardPress', 'DragAndDrop']);
+
+/**
+ * The repro path as shown in an issue: only steps that changed something. A non-trigger step is dropped when it
+ * did nothing visible (its screenshot hash and screen equal the previous kept step's) and typed, pressed or dragged
+ * nothing; pure hovers are dropped too. The trigger and route-prefix steps always stay.
+ */
+export function trimToStateChanges(path: readonly ReproStep[]): ReproStep[] {
+  const out: ReproStep[] = [];
+  for (const s of path) {
+    const acts = s.actions ?? [];
+    const prev = out.at(-1);
+    const stateful = acts.some((a) => STATEFUL_ACTIONS.has(a.action_type));
+    const onlyHover = acts.length > 0 && acts.every((a) => a.action_type === 'Hover');
+    const unchanged =
+      !!prev &&
+      !!s.expected_phash &&
+      s.expected_phash === prev.expected_phash &&
+      s.expected_screen_id === prev.expected_screen_id &&
+      acts.length > 0;
+    if (!s.trigger && s.source_step_id && !stateful && (onlyHover || unchanged)) continue;
+    out.push(s);
+  }
+  return out;
 }

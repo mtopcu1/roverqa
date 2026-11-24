@@ -33,6 +33,7 @@
    "id": "per_explorer",
    "name": "Curious first-time user",
    "system_prompt": "You are a curious first-time user of this app. Explore everything, try the obvious things a new user would try, and report anything that looks broken.",
+   "hints": [],
    "viewport": {
     "width": 1280,
     "height": 720,
@@ -47,6 +48,7 @@
    "id": "per_breaker",
    "name": "Adversarial tester",
    "system_prompt": "You try to break things: empty inputs, very long text, odd characters, double submits, back and forward at bad moments. One action at a time.",
+   "hints": [],
    "viewport": {
     "width": 1280,
     "height": 720,
@@ -61,6 +63,7 @@
    "id": "per_bigscreen",
    "name": "Large-monitor user",
    "system_prompt": "You use the app on a large monitor. Explore normally and watch for layout problems at this size.",
+   "hints": [],
    "viewport": {
     "width": 1920,
     "height": 1080,

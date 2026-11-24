@@ -5,6 +5,7 @@
 import {
   type ApiBody,
   type ApiResponse,
+  computeRunMetrics,
   type FixtureBundle,
   type HealthCheck,
   type HealthReport,
@@ -157,6 +158,34 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     const limit = q?.limit ?? 100;
     const slice = items.slice(offset, offset + limit);
     return { items: slice, page: { next_cursor: offset + limit < items.length ? String(offset + limit) : null, total: items.length } };
+  }
+
+  /** Run metrics as control would store them, computed from the fixture's raw data at the replay clock. */
+  function runMetrics(run: FixtureBundle['runs'][number]) {
+    const t = now();
+    const iso = new Date(t).toISOString();
+    const jobIds = new Set(data.jobs.filter((j) => j.run_id === run.id).map((j) => j.id));
+    const steps = visibleSteps(t).filter((s) => jobIds.has(s.job_id));
+    const screenArea = new Map(data.screens.map((s) => [s.id, s.identity_key.area]));
+    const visited = new Set(steps.map((s) => s.screen_at_capture.screen_id).filter((x): x is string => !!x));
+    const area_steps = new Map<string, number>();
+    for (const s of steps) {
+      const area = s.screen_at_capture.screen_id ? screenArea.get(s.screen_at_capture.screen_id) : undefined;
+      if (area) area_steps.set(area, (area_steps.get(area) ?? 0) + 1);
+    }
+    const sessions = new Set(data.sessions.filter((s) => jobIds.has(s.job_id)).map((s) => s.id));
+    return computeRunMetrics({
+      run,
+      now: iso,
+      final: run.ended_at !== null,
+      steps: steps.map((s) => ({ tool: s.tool, verified: s.result.verification?.verified, failed: s.result.status === 'failed' })),
+      screens_known: data.screens.filter((s) => !s.seed_only).length,
+      screens_visited: visited.size,
+      area_steps,
+      picks: [],
+      findings: data.findings.filter((f) => sessions.has(f.reported_session_id) && f.reported_at <= iso),
+      usage: data.usage_records.filter((u) => u.job_id !== null && jobIds.has(u.job_id) && u.at <= iso),
+    });
   }
 
   function mapSnapshot(): ApiResponse<'getMap'> {
@@ -623,6 +652,17 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       const jobIds = new Set(jobs.map((j) => j.id));
       return { run, jobs, sessions: data.sessions.filter((s) => jobIds.has(s.job_id)) };
     },
+    getRunMetrics: (a) => runMetrics(find(data.runs, a.params?.run_id, 'run')),
+    listRunMetrics: (a) => {
+      const ids = a.query?.run_ids?.split(',').filter(Boolean);
+      return paginate(
+        [...data.runs]
+          .filter((r) => !ids || ids.includes(r.id))
+          .sort((x, y) => y.created_at.localeCompare(x.created_at))
+          .map(runMetrics),
+        a.query,
+      );
+    },
     stopRun: (a) => {
       const run = find(data.runs, a.params?.run_id, 'run');
       if (run.status === 'running' || run.status === 'queued' || run.status === 'paused') run.status = 'stopping';
@@ -787,6 +827,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         a.query,
       ),
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
+    syncIssues: () => ({ checked: data.findings.filter((f) => f.status === 'filed').length, intended: 0, finished: 0, errors: [] }),
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
       const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const)[

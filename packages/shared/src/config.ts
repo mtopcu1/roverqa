@@ -141,8 +141,10 @@ export const Persona = named(
   z.object({
     id: id('persona'),
     name: z.string().min(1),
-    /** Editable system prompt. */
+    /** Editable system prompt: a short description of who this user is. */
     system_prompt: z.string().min(1),
+    /** Behaviour hints the brain gets with the prompt, one habit each (e.g. "double-clicks buttons"). */
+    hints: z.array(z.string()).default([]),
     /** Rendering size for this persona. Default 1280x720 at scale 1. */
     viewport: Viewport.default(DEFAULT_VIEWPORT),
     /** Hint for act() granularity: adversarial personas go fine-grained. */
@@ -185,7 +187,7 @@ export const DiscoveryMode = named(
     kind: z.literal('discovery'),
     end: DiscoveryEnd,
     /** Share of steering decisions that pick a random target instead of least-visited first. */
-    randomness: z.number().min(0).max(1).default(0.15),
+    randomness: z.number().min(0).max(1).default(0.2),
   }),
 );
 
@@ -281,7 +283,7 @@ export const GitHubTarget = named(
     /** owner/name */
     repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
     evidence_branch: z.string().min(1).default('rover-evidence'),
-    /** Added to every issue, plus the severity (P0-P3). */
+    /** Added to every issue, plus `severity:S1`…`severity:S4` and `area:<area>` (docs/issue-format.md). */
     labels: z.array(z.string()).default(['rover']),
     token_ref: SecretRef.default('env:GITHUB_TOKEN'),
     /** File confirmed findings automatically (missing = false); otherwise the dashboard's "File issue" action does it. */
@@ -305,6 +307,38 @@ export const ProjectConfig = named(
   }),
 );
 export type ProjectConfig = z.infer<typeof ProjectConfig>;
+
+/** A partial update: every object field optional (recursively), arrays and unions whole, no defaults. */
+export type DeepPatch<T> = T extends readonly unknown[]
+  ? T
+  : T extends object
+    ? { [K in keyof T]?: DeepPatch<T[K]> | (null extends T[K] ? null : never) }
+    : T;
+
+/**
+ * Patch schema for an object schema: object fields become optional at every level and defaults are dropped, so an
+ * omitted field never turns into a default. Arrays, unions and scalars are taken whole.
+ */
+export function patchSchema(s: z.ZodType): z.ZodType {
+  if (s instanceof z.ZodDefault) return patchSchema(s.unwrap() as z.ZodType);
+  if (s instanceof z.ZodOptional) return patchSchema(s.unwrap() as z.ZodType).optional();
+  if (s instanceof z.ZodNullable) return patchSchema(s.unwrap() as z.ZodType).nullable();
+  if (s instanceof z.ZodObject)
+    return z.object(Object.fromEntries(Object.entries(s.shape).map(([k, v]) => [k, patchSchema(v as z.ZodType).optional()])));
+  return s;
+}
+
+type ProjectFields = Omit<z.input<typeof ProjectConfig>, 'id' | 'created_at'>;
+export type ProjectPatch = DeepPatch<ProjectFields>;
+
+/**
+ * `PATCH /projects/{id}` body: a true partial update. Objects are deep-merged into the stored project, arrays
+ * (personas, known limits, labels) replace the stored ones only when given, `null` clears a nullable field.
+ */
+export const ProjectPatch = named(
+  'ProjectPatch',
+  patchSchema(ProjectConfig.omit({ id: true, created_at: true })) as unknown as z.ZodType<ProjectPatch, ProjectPatch>,
+);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Control and agent process config

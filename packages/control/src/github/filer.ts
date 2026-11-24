@@ -3,7 +3,17 @@
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
 import { ControlError } from '../util/errors.js';
 import { type FetchLike, GitHubClient } from './client.js';
-import { buildEvidence, issueLabels, issueTitle, reportMarkdown, SEVERITY_COLORS, seenAgainComment } from './evidence.js';
+import {
+  buildEvidence,
+  emptyContext,
+  type IssueContext,
+  issueBody,
+  issueLabels,
+  issueTitle,
+  labelColor,
+  labelDescription,
+  seenAgainComment,
+} from './evidence.js';
 
 type IssueLink = NonNullable<Finding['issue']>;
 
@@ -27,28 +37,17 @@ export class IssueFiler {
     return new GitHubClient(token, gh.repo, this.d.fetch, this.d.apiBase);
   }
 
-  async file(project: ProjectConfig, f: Finding, note: string | null): Promise<IssueLink> {
+  async file(project: ProjectConfig, f: Finding, note: string | null, ctx: IssueContext = emptyContext()): Promise<IssueLink> {
     const gh = project.github!;
     const client = this.client(project);
-    const ev = buildEvidence(f, this.d.readBlob);
+    const ev = buildEvidence(f, this.d.readBlob, ctx);
     const sha = await client.commitFiles(gh.evidence_branch, ev.files, `rover: evidence for ${f.id}\n\n${f.title}`);
-    const dir = `rover/${f.id}`;
-    const body = reportMarkdown(
-      f,
-      ev.images.map((im) => ({ caption: im.caption, url: client.rawUrl(sha, im.path) })),
-      { replay: client.blobUrl(sha, `${dir}/replay.json`) },
-    );
-    const labels = issueLabels(gh.labels, f);
-    await client.ensureLabels(
-      labels.map((name) => ({
-        name,
-        color: SEVERITY_COLORS[name] ?? '4ade9b',
-        description: SEVERITY_COLORS[name] ? `Severity ${name}` : 'Found by Rover QA',
-      })),
-    );
+    const body = issueBody(f, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`);
+    const labels = issueLabels(gh.labels, f, ctx.area);
+    await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
     const issue = await client.createIssue({
-      title: issueTitle(f),
-      body: note ? `${body}\n> ${note.replace(/\n/g, '\n> ')}\n` : body,
+      title: issueTitle(f, ctx.screen),
+      body: note ? body.replace('\n<details>', `\n> ${note.replace(/\n/g, '\n> ')}\n\n<details>`) : body,
       labels,
     });
     return {
@@ -60,6 +59,16 @@ export class IssueFiler {
       seen_again_count: 0,
       last_seen_again_comment_at: null,
     };
+  }
+
+  /** Throws `unavailable` when the project has no GitHub target or its token is not set. */
+  assertReady(project: ProjectConfig): void {
+    this.client(project);
+  }
+
+  /** Current state and labels of the finding's issue. */
+  async issueState(project: ProjectConfig, issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
+    return this.client(project).getIssue(issue);
   }
 
   /**

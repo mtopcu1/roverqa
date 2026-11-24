@@ -3,9 +3,12 @@
 // you like. It
 //   1. waits for control and signs in with the admin password,
 //   2. creates or updates the vision endpoint from ROVER_VISION_* env,
-//   3. creates the project for the app under test (with one persona and the app's test credentials),
-//   4. creates an agent token once and writes it to ROVERQA_AGENT_TOKEN_FILE (the agent container reads it),
-//   5. optionally starts a discovery run (ROVERQA_START_RUN_MINUTES).
+//   3. creates the project for the app under test (control seeds the five default personas) and stores the app's
+//      test credentials,
+//   4. stores CLAUDE_CODE_OAUTH_TOKEN (when passed in) as the control secret of the same name, so it never sits in an
+//      agent's environment or in deploy/.env; control hands it to agents per job,
+//   5. creates an agent token once and writes it to ROVERQA_AGENT_TOKEN_FILE (the agent container reads it),
+//   6. optionally starts a discovery run (ROVERQA_START_RUN_MINUTES), once the Claude token secret exists.
 // Runs in the control image (`docker compose` service `bootstrap`) or on any machine with Node 22:
 //   ROVERQA_CONTROL_URL=http://localhost:8640 ROVERQA_ADMIN_PASSWORD=... node deploy/bootstrap.mjs
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,6 +20,7 @@ const PASSWORD = env.ROVERQA_ADMIN_PASSWORD;
 const TOKEN_FILE = env.ROVERQA_AGENT_TOKEN_FILE ?? '/shared/agent-token';
 const STATE_FILE = env.ROVERQA_BOOTSTRAP_STATE ?? `${dirname(TOKEN_FILE)}/bootstrap.json`;
 const ENDPOINT_ID = env.ROVER_VISION_ENDPOINT_ID ?? 'vep_compose0001';
+// Persona for the optional first run; per_curious0001 is one of control's five default personas.
 const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_curious0001';
 const PROJECT_NAME = env.ROVERQA_PROJECT_NAME ?? 'Sample app';
 const APP_URL = env.ROVERQA_APP_URL ?? 'http://taskboard:8080';
@@ -88,10 +92,11 @@ async function main() {
   await api('patch', '/settings', patch);
   log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url}`);
 
-  // 2. project + persona + credentials
+  // 2. project (+ default personas) + credentials
   const projects = await api('get', '/projects');
   let project = projects.find((p) => p.name === PROJECT_NAME);
-  const persona = {
+  // Only used when the project has no persona PERSONA_ID (an older control that does not seed defaults, or a custom id).
+  const fallbackPersona = {
     id: PERSONA_ID,
     name: 'Curious first-time user',
     system_prompt: CURIOUS_FIRST_TIME_USER,
@@ -107,15 +112,18 @@ async function main() {
     project = await api('post', '/projects', {
       name: PROJECT_NAME,
       target,
-      personas: [persona],
+      personas: [], // empty → control seeds its five default personas
       vision_roles: visionRoles,
       known_limits: [],
     });
-    log(`created project ${project.id} (${PROJECT_NAME})`);
+    log(`created project ${project.id} (${PROJECT_NAME}) with personas: ${project.personas.map((p) => p.id).join(', ') || 'none'}`);
   } else {
     project = await api('patch', `/projects/${project.id}`, { target, vision_roles: visionRoles });
-    if (!project.personas.some((p) => p.id === PERSONA_ID)) await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, persona);
     log(`project ${project.id} (${PROJECT_NAME}) exists`);
+  }
+  if (!project.personas.some((p) => p.id === PERSONA_ID)) {
+    await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, fallbackPersona);
+    log(`added persona ${PERSONA_ID}`);
   }
   // ROVERQA_CRED_<NAME>=<value> → test credential <name>, typed by the agent as {{cred:<name>}}.
   for (const [k, v] of Object.entries(env)) {
@@ -129,7 +137,21 @@ async function main() {
     log(`credential {{cred:${name}}} set`);
   }
 
-  // 3. agent token, once
+  // 3. Claude token → Settings → Secrets (only when passed in; an existing secret is kept otherwise)
+  const CLAUDE_SECRET = 'CLAUDE_CODE_OAUTH_TOKEN';
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) {
+    await api('put', `/settings/secrets/${CLAUDE_SECRET}`, {
+      value: env.CLAUDE_CODE_OAUTH_TOKEN.trim(),
+      kind: 'api_key',
+      description: 'Claude token for the brain (claude setup-token), set by bootstrap',
+      mask_in_screenshots: true,
+    });
+    log(`secret ${CLAUDE_SECRET} stored (Settings → Secrets)`);
+  }
+  const hasClaudeToken = (await api('get', '/settings/secrets')).some((x) => x.name === CLAUDE_SECRET);
+  if (!hasClaudeToken) log(`no ${CLAUDE_SECRET} secret yet: add it in Settings → Secrets (docs/quickstart.md step 5)`);
+
+  // 4. agent token, once
   if (existsSync(TOKEN_FILE) && readFileSync(TOKEN_FILE, 'utf8').trim()) {
     log(`agent token already in ${TOKEN_FILE}`);
   } else {
@@ -140,10 +162,12 @@ async function main() {
     log(`agent token ${t.token.id} written to ${TOKEN_FILE}`);
   }
 
-  // 4. optional run
+  // 5. optional run
   let runId = null;
   const minutes = Number(env.ROVERQA_START_RUN_MINUTES ?? 0);
-  if (minutes > 0) {
+  if (minutes > 0 && !hasClaudeToken) {
+    log(`not starting a run: the brain has no Claude token yet`);
+  } else if (minutes > 0) {
     const active = (await api('get', `/projects/${project.id}/runs?limit=20`)).items.filter((r) =>
       ['queued', 'running', 'paused', 'stopping'].includes(r.status),
     );

@@ -1,4 +1,5 @@
 // Route handlers, keyed by operationId. Input is already validated; output is validated by app.ts.
+
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -10,6 +11,7 @@ import {
   type OperationId,
   PROTOCOL_VERSION,
   ProjectConfig,
+  type Run,
   type Screen,
 } from '@roverqa/shared';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -19,6 +21,7 @@ import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
+import { defaultPersonas } from '../projects/default-personas.js';
 import {
   all,
   correctionFromRow,
@@ -39,6 +42,7 @@ import {
 import { capHandlers } from '../usage/http.js';
 import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
 
 export const VERSION = '0.1.0';
@@ -256,14 +260,43 @@ export const handlers: Handlers = {
   // --- projects
   listProjects: (ctl) => ctl.store.projects(),
   createProject: (ctl, { body }) => {
-    const p = ProjectConfig.parse({ ...body, id: newId('project', ctl.clock.now().getTime()), created_at: ctl.clock.now().toISOString() });
+    // New projects without personas get the five defaults (docs/settings.md); they stay editable.
+    const personas = body.personas?.length ? body.personas : defaultPersonas();
+    const p = ProjectConfig.parse({
+      ...body,
+      personas,
+      id: newId('project', ctl.clock.now().getTime()),
+      created_at: ctl.clock.now().toISOString(),
+    });
     ctl.store.putProject(p);
     return p;
   },
   getProject: (ctl, { params }) => ctl.store.project(params.project_id!),
+  // Contract stubs (W2 polish): implemented by the run-metrics and issue-sync PRs.
+  getRunMetrics: (ctl, { params }) => ctl.runMetrics.get(params.run_id!),
+  listRunMetrics: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const ids = query.run_ids
+      ?.split(',')
+      .map((x: string) => x.trim())
+      .filter(Boolean);
+    if (ids?.length) {
+      const runs = ids.map((id: string) => ctl.store.run(id)).filter((r: Run) => r.project_id === params.project_id);
+      return { items: runs.map((r: Run) => ctl.runMetrics.get(r.id)), page: { next_cursor: null, total: runs.length } };
+    }
+    return paginate(ctl, 'SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC, id DESC', [params.project_id], query, (r) =>
+      ctl.runMetrics.get(r.id),
+    );
+  },
+  syncIssues: async (ctl, { params }) => {
+    const p = ctl.store.project(params.project_id!);
+    if (!p.github) throw new ControlError('unavailable', `project ${p.id} has no GitHub target configured`);
+    return ctl.findingsFlow.syncIssues(p.id); // 503 when the token is not set
+  },
   updateProject: (ctl, { params, body }) => {
     const cur = ctl.store.project(params.project_id!);
-    const p = ProjectConfig.parse({ ...cur, ...body, id: cur.id, created_at: cur.created_at });
+    // A true partial update: objects deep-merge, arrays replace only when given, omitted fields stay as stored.
+    const p = ProjectConfig.parse({ ...deepMerge(cur, body), id: cur.id, created_at: cur.created_at });
     ctl.store.putProject(p);
     return p;
   },

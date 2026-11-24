@@ -1,7 +1,7 @@
 // Act-outcome check (spec §22): after every act, did the intended effect happen? Midscene's own "ok" is never
 // trusted alone. A pixel diff decides first; when the expected screen or state is known (a route edge, an element
 // whose outcome memory knows), a one-question vision check on the after-shot (or a crop) settles disagreements.
-import type { ActVerification, Rect } from '@roverqa/shared';
+import type { ActVerification, Rect, SubStep } from '@roverqa/shared';
 import { checkSymptom } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 
@@ -96,4 +96,35 @@ export async function verifyAct(vision: VisionCaller | null, v: VerifyInput): Pr
     },
     vision: { usage: a.usage, ms: a.ms },
   };
+}
+
+/** Note on an act whose first click did nothing and whose same-target retry worked (see `secondClickTarget`). */
+export const SECOND_CLICK_NOTE =
+  'second click: the first click on this element changed nothing; the retry on the SAME element worked. The app may ' +
+  'ignore first clicks: if so, report_suspect about the first click (the gate checks the screen after it).';
+
+/** The element the last finished pointer action of these sub-steps hit. */
+function lastTapRect(substeps: readonly SubStep[]): Rect | null {
+  for (let i = substeps.length - 1; i >= 0; i--) {
+    const s = substeps[i]!;
+    if (s.kind === 'action' && s.status === 'finished' && s.rect) return s.rect;
+  }
+  return null;
+}
+
+const centreIn = (a: Rect, b: Rect, pad: number) => {
+  const x = a.left + a.width / 2;
+  const y = a.top + a.height / 2;
+  return x >= b.left - pad && x <= b.left + b.width + pad && y >= b.top - pad && y <= b.top + b.height + pad;
+};
+
+/**
+ * Did the deep-locate retry hit the same element as the first try? Then a first try with no visible effect was a real
+ * click the app ignored (a "needs two clicks" bug), not a missed small target (R1's false positives), whose retry
+ * lands somewhere else.
+ */
+export function secondClickTarget(firstTry: readonly SubStep[], retry: readonly SubStep[]): boolean {
+  const a = lastTapRect(firstTry);
+  const b = lastTapRect(retry);
+  return !!a && !!b && (centreIn(b, a, 4) || centreIn(a, b, 4));
 }

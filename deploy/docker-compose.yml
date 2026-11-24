@@ -59,6 +59,8 @@ services:
       ROVER_VISION_CONTEXT: ${ROVER_VISION_CONTEXT:-}
       ROVERQA_BRAIN_MODEL: ${ROVERQA_BRAIN_MODEL:-}
       ROVERQA_START_RUN_MINUTES: ${ROVERQA_START_RUN_MINUTES:-0}
+      # Optional, from your shell only (not deploy/.env): stored once in Settings → Secrets, then not needed again.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
     volumes:
       - ./bootstrap.mjs:/deploy/bootstrap.mjs:ro
       - shared:/shared
@@ -93,8 +95,7 @@ services:
       ROVERQA_CONTROL_URL: http://control:8640
       ROVERQA_APP_URL: http://taskboard:8080
       ROVERQA_AGENT_NAME: ${ROVERQA_AGENT_NAME:-compose-agent-1}
-      # Your Claude subscription token (`claude setup-token`). Passed at run time, never baked into the image.
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # No Claude token here: control hands it to the agent per job from Settings → Secrets (CLAUDE_CODE_OAUTH_TOKEN).
       # The vision key the endpoint's api_key_ref points to (any non-empty value for local servers).
       ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
     volumes:

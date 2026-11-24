@@ -166,12 +166,36 @@ stateDiagram-v2
 
    You should see `"state":"ok"`, today's usage and each running run's usage. `GET /api/v1/usage/cap-events` lists every cap reached, with the reason.
 
+## Run metrics
+
+Each run has one metrics row in SQLite (`run_metrics`). It is written every 3 minutes while the run is active, and once more (`final: true`) when it ends. The dashboard shows it under **Runs → Run metrics** and **Usage → Usage per run**.
+
+| Field | Meaning |
+|---|---|
+| `coverage` | Screens visited in this run / screens the map knows |
+| `area_shares` | Steps per map area, largest first |
+| `steps_per_hour` | Steps divided by run time |
+| `acts` | Acts verified, failed, unknown; `success_ratio` = verified / acts |
+| `picks` | Steering picks: shortlist, random, override (Claude chose its own), free; `override_ratio` |
+| `findings` | Reported, suspects, rejected at gate, confirmed, filed, flaky, not reproduced, duplicates, known limits |
+| `vision_calls`, `brain`, `vision` | Calls and tokens; cost when known |
+
+1. Compare two runs.
+
+   ```bash
+   curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/run-metrics?run_ids=<RUN_A>,<RUN_B>" \
+     -H "authorization: Bearer <API_TOKEN>" | jq '.items[] | {run_id, steps_per_hour, coverage: .coverage.ratio, acts: .acts.success_ratio}'
+   ```
+   - `<RUN_A>`, `<RUN_B>`: run ids (`run_…`) from **Runs**.
+
 ## API
 
 | Method | Path | What |
 |---|---|---|
 | `GET` | `/api/v1/usage/caps` | Cap state, active caps, today's and each running run's usage |
 | `GET` | `/api/v1/usage/cap-events` | Caps reached, newest first |
+| `GET` | `/api/v1/runs/{run_id}/metrics` | One run's metrics (computed now if missing or stale) |
+| `GET` | `/api/v1/projects/{project_id}/run-metrics` | Metrics of the newest runs; `?run_ids=a,b` to compare |
 | `GET` | `/api/v1/health/checks` | Latest result of every check |
 | `POST` | `/api/v1/health/run` | Run all checks now, or one (`{"check_id": …}`) |
 | `GET` | `/api/v1/health/summary` | Worst status and problem rows (sidebar) |

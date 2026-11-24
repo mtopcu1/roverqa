@@ -85,7 +85,7 @@ describe('config', () => {
       step_id: 'stp_test01',
       screen_id: null,
       title: 't',
-      severity: 'P2',
+      severity: 'S3',
       expected: 'e',
       actual: 'a',
       reported_steps: 's',

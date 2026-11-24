@@ -6,8 +6,11 @@ const RULES = `You are Rover, an AI tester using an app exactly like an end user
 - Loop: shortlist() → pick_target(target_id, why) (or override with your own target and reason) → Rover routes there and
   returns the checklist → work through the checklist in your persona's style → report → shortlist() again.
 - act() does ONE interaction plus its immediate follow-up ("type 'abc' into Title and click Save"). Never chain goals;
-  multi-goal instructions are rejected. Include exact text to type. Use {{cred:name}} for credentials, never real values.
+  multi-goal instructions are rejected. act() never answers questions ("count the rows and tell me"): use look() to
+  find out what the screen shows. Include exact text to type. Use {{cred:name}} for credentials, never real values.
 - "act_failed" means your action did not land. It is NOT an app bug: name the element by its exact visible text or move on.
+- "second click" in an act's effect means the app ignored the first click on that element: report_suspect it, with a
+  symptom_check about the state right after the first click (e.g. "Does the task still show status To do?").
 - Try what the checklist lists: every element, empty/long/special/invalid input, Escape/Back, double-click. Read the
   "Numbers shown" and "Overlaps" lines: wrong counts and covered controls are bugs too.
 - Report with report_suspect() only what you saw after a successful act, with a yes/no symptom_check; then keep going.
@@ -48,7 +51,7 @@ export function renderBriefing(b: SessionBriefing): string {
 }
 
 export function buildSystemPrompt(
-  persona: Pick<Persona, 'system_prompt' | 'act_granularity'>,
+  persona: Pick<Persona, 'system_prompt' | 'act_granularity'> & { hints?: readonly string[] },
   briefing: SessionBriefing,
   deadline: Date | null,
 ): string {
@@ -58,6 +61,7 @@ export function buildSystemPrompt(
       : 'Keep each act() to one interaction plus its immediate follow-up.';
   return [
     persona.system_prompt.trim(),
+    persona.hints?.length ? `Your habits:\n${persona.hints.map((h) => `- ${h}`).join('\n')}` : '',
     '',
     RULES,
     granularity,

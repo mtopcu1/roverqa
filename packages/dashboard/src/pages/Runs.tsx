@@ -1,6 +1,7 @@
 import type { Run } from '@roverqa/shared';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
 import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
@@ -99,6 +100,7 @@ function RunList() {
           </tbody>
         </table>
       </Card>
+      <RunMetricsTable projectId={projectId} runs={items} />
     </>
   );
 }

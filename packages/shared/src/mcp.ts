@@ -171,8 +171,10 @@ export const MCP_TOOLS = {
     description:
       'Report something that looks broken, as a user would see it. Evidence is attached automatically. Rover re-checks it on a fresh app before anything is filed. Keep exploring afterwards.',
     input: z.object({
-      title: z.string().min(1),
-      severity: Severity,
+      title: z.string().min(1).describe('What happens, in the user\'s words, e.g. "Board goes blank when saving with an empty title".'),
+      severity: Severity.describe(
+        'S1 data loss, crash, security or a core flow impossible; S2 a feature broken; S3 wrong but usable (misleading UI, wrong counter, layout); S4 cosmetic or wording.',
+      ),
       expected: z.string().min(1),
       actual: z.string().min(1),
       steps: z.string().min(1).describe('How you got there, as user steps.'),

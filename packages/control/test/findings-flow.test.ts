@@ -122,7 +122,7 @@ function suspect(steps: Step[], over: Partial<SuspectReport> & { gate?: SuspectR
     step_id: last.id,
     screen_id: last.screen_at_capture.screen_id,
     title: 'Task counter in the footer is off by one',
-    severity: 'P2',
+    severity: 'S3',
     expected: 'The footer shows the number of tasks in the list.',
     actual: 'The footer counter shows one task more than the list contains.',
     reported_steps: 'Opened the board and counted the tasks.',
@@ -222,13 +222,15 @@ describe('findings flow', () => {
     expect(replay.steps).toHaveLength(r.path.length);
     // Issue: steps, expected/actual, raw/<sha>/ image links, labels rover + severity.
     const body = gh.issues[0]!.body;
-    expect(gh.issues[0]!.labels).toEqual(['rover', 'P2']);
-    expect(body).toContain('## Steps to reproduce');
-    expect(body).toContain('## Expected');
-    expect(body).toContain(s.actual);
+    expect(gh.issues[0]!.labels.slice(0, 2)).toEqual(['rover', 'severity:S3']);
+    expect(gh.issues[0]!.title).toMatch(/^\[S3\] /);
+    expect(body).toContain('### Steps to reproduce');
+    expect(body).toContain('### Expected');
+    expect(body).toContain(s.actual.replace(/\.$/, ''));
     expect(body).toContain(`https://github.com/example-org/taskboard/raw/${issue.evidence_commit_sha}/rover/${s.finding_id}/symptom.png`);
-    expect(body).toContain('2/3 attempts');
-    expect([...gh.labels]).toEqual(['rover', 'P2']);
+    expect(body).toContain('| Reproduced | 2 / 3 on a fresh app');
+    expect(body).toContain('**Ids**: finding');
+    expect([...gh.labels].slice(0, 2)).toEqual(['rover', 'severity:S3']);
 
     // The same bug reported again on the same screen: duplicate of the filed one, seen-again comment, count 2.
     const again = suspect(steps, {
@@ -289,6 +291,49 @@ describe('findings flow', () => {
     expect(filed.body.status).toBe('filed');
     expect(gh.commits.get(gh.refs.get('rover-evidence')!)!.parents).toEqual([firstHead]);
     expect(gh.issues[0]!.body).toContain('> filed by hand');
+  });
+
+  async function autoFiled(): Promise<Finding> {
+    const p = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: true } });
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    await playRepro(['reproduced', 'reproduced', 'reproduced']);
+    return waitFinding(s.finding_id, 'filed');
+  }
+
+  it('issue sync: rover:intended → known_limit and a known limit; an open issue stays filed', async () => {
+    const f = await autoFiled();
+    const sync = () => api('POST', '/api/v1/projects/prj_taskboard/findings/sync-issues');
+    expect((await sync()).body).toEqual({ checked: 1, intended: 0, finished: 0, errors: [] });
+    expect(srv.control.findings.get(f.id).status).toBe('filed');
+    expect(srv.control.findings.get(f.id).issue).toMatchObject({ state: 'open', labels: expect.arrayContaining(['rover']) });
+
+    gh.issues[0]!.labels.push('rover:intended');
+    gh.issues[0]!.state = 'closed';
+    expect((await sync()).body).toEqual({ checked: 1, intended: 1, finished: 0, errors: [] });
+    const after = srv.control.findings.get(f.id);
+    expect(after.status).toBe('known_limit');
+    expect(after.history.at(-1)!.note).toBe('issue #1 labelled rover:intended');
+    expect(srv.control.store.project('prj_taskboard').known_limits).toContain(f.title);
+    // Nothing left to check; a second sync is a no-op.
+    expect((await sync()).body).toEqual({ checked: 0, intended: 0, finished: 0, errors: [] });
+  });
+
+  it('issue sync: closed without the label → finished; GitHub errors are reported per finding', async () => {
+    const f = await autoFiled();
+    gh.failOn.set('/issues/1', 502);
+    const failed = await api('POST', '/api/v1/projects/prj_taskboard/findings/sync-issues');
+    expect(failed.body.errors).toHaveLength(1);
+    expect(srv.control.findings.get(f.id).status).toBe('filed');
+    gh.failOn.clear();
+    gh.issues[0]!.state = 'closed';
+    await srv.control.findingsFlow.syncAllIssues();
+    expect(srv.control.findings.get(f.id).status).toBe('finished');
+    expect(srv.control.store.project('prj_taskboard').known_limits).not.toContain(f.title);
   });
 
   it('a repro job that cannot be assigned fails on its own; the agent stays connected', async () => {

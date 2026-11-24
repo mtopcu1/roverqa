@@ -24,6 +24,7 @@ export const FINDING_STATUSES = [
   'rejected_at_gate',
   'flaky',
   'not_reproduced',
+  'finished',
 ] as const;
 export const FindingStatus = named('FindingStatus', z.enum(FINDING_STATUSES));
 export type FindingStatus = z.infer<typeof FindingStatus>;
@@ -36,7 +37,10 @@ export const FINDING_TRANSITIONS: Record<FindingStatus, readonly FindingStatus[]
   repro_running: ['reproduced', 'flaky', 'not_reproduced', 'unconfirmed', 'repro_queued'],
   reproduced: ['confirmed', 'duplicate', 'rejected'],
   confirmed: ['filed', 'duplicate'],
-  filed: [],
+  /** Issue sync: closed without `rover:intended` → finished; labelled `rover:intended` → known_limit. */
+  filed: ['finished', 'known_limit'],
+  /** The filed issue was closed (fixed or dismissed by a human). */
+  finished: [],
   duplicate: [],
   flaky: ['repro_queued', 'dropped', 'rejected'],
   not_reproduced: ['repro_queued', 'dropped', 'rejected'],
@@ -52,7 +56,29 @@ export function canTransition(from: FindingStatus, to: FindingStatus): boolean {
   return FINDING_TRANSITIONS[from].includes(to);
 }
 
-export const Severity = named('Severity', z.enum(['P0', 'P1', 'P2', 'P3']));
+/**
+ * Issue severity (docs/issue-format.md): S1 data loss, crash, security or a core flow impossible; S2 a feature broken
+ * (workaround exists or not core); S3 wrong but usable (misleading UI, wrong counter, broken layout); S4 cosmetic or
+ * wording. Replaces the W1 scale P0-P3 (P0 → S1 … P3 → S4); `severityFromLegacy` maps stored values.
+ */
+export const SEVERITIES = ['S1', 'S2', 'S3', 'S4'] as const;
+export const Severity = named('Severity', z.enum(SEVERITIES));
+export type Severity = z.infer<typeof Severity>;
+
+/** Short meaning of each severity, for issue facts tables and the brain's tool description. */
+export const SEVERITY_MEANING: Record<Severity, string> = {
+  S1: 'data loss, crash, security, or a core flow is impossible',
+  S2: 'feature broken',
+  S3: 'wrong but usable',
+  S4: 'cosmetic or wording',
+};
+
+/** P0-P3 (W1) → S1-S4; S values pass through. */
+export function severityFromLegacy(v: string): Severity | null {
+  const m = /^P([0-3])$/.exec(v);
+  if (m) return SEVERITIES[Number(m[1])]!;
+  return (SEVERITIES as readonly string[]).includes(v) ? (v as Severity) : null;
+}
 
 export const EvidenceItem = named(
   'EvidenceItem',
@@ -84,6 +110,10 @@ export const ReplayAction = named(
     key: z.string().nullable(),
     scroll: z.object({ direction: z.enum(['up', 'down', 'left', 'right']), distance_px: z.number().nullable() }).nullable(),
     locate_prompt: z.string().nullable(),
+    /** DragAndDrop: where the drag ended (`center` is where it started). Replayed as mouse down → move → up. */
+    to: z.tuple([z.number(), z.number()]).nullable().optional(),
+    /** DragAndDrop: re-locate prompt for the drop target when replay breaks. */
+    to_locate_prompt: z.string().nullable().optional(),
   }),
 );
 export type ReplayAction = z.infer<typeof ReplayAction>;
@@ -113,14 +143,21 @@ export const ReproStep = named(
 );
 export type ReproStep = z.infer<typeof ReproStep>;
 
-/** The vision check of the claimed symptom (spec §20): "does the screen show X?" on one (cropped) image. */
+/**
+ * The vision check of the claimed symptom (spec §20). With `before_image` it is a comparison ("did X change?") of the
+ * same crop before and after the trigger, so a missed trigger click can't confirm a symptom that was already there.
+ * Without it (W2 data, or no trigger act) it is a state check on one (cropped) image.
+ */
 export const VisionCheck = named(
   'VisionCheck',
   z.object({
     question: z.string(),
     answer: z.enum(['yes', 'no', 'unclear']),
     explanation: z.string(),
+    /** The image after the trigger. */
     image: ImageRef,
+    /** The same region before the trigger; set when the check compared before vs after. */
+    before_image: ImageRef.nullable().optional(),
   }),
 );
 
@@ -160,6 +197,11 @@ export const ActVerification = named(
     /** The act was retried (deep-locate) after a first unverified try. */
     retried: z.boolean(),
     note: z.string().nullable(),
+    /**
+     * Second click: the first try changed nothing, and only the retry on the SAME target did (not a corrected
+     * misclick). The number of sub-steps of the first try; a repro of this step as the trigger replays only those.
+     */
+    first_try_substeps: z.number().int().nonnegative().nullable().optional(),
   }),
 );
 export type ActVerification = z.infer<typeof ActVerification>;
@@ -206,6 +248,11 @@ export const IssueLink = named(
     evidence_paths: z.array(z.string()),
     seen_again_count: z.number().int().nonnegative(),
     last_seen_again_comment_at: Timestamp.nullable(),
+    /** Last state read by the issue sync; missing = never synced. */
+    state: z.enum(['open', 'closed']).optional(),
+    /** Labels at the last sync (a human may add `rover:intended`). */
+    labels: z.array(z.string()).optional(),
+    synced_at: Timestamp.nullable().optional(),
   }),
 );
 

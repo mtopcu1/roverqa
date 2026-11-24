@@ -19,12 +19,15 @@ flowchart LR
   D2 -- yes --> Dup
   D2 -- no --> C[confirmed]
   C -- "File issue / auto-file" --> Filed[filed:<br/>evidence branch + issue]
+  Filed -- "label rover:intended" --> K
+  Filed -- "closed without the label" --> Fin[finished]
 ```
 
 1. **Gate.** The agent asks the vision model one yes/no question about the symptom (on a crop around the element it acted on), and attaches whether its last action really did what it meant to. A missed click never becomes a suspect.
-2. **Repro job.** Control queues a job that replays the recorded steps (exact clicks and typed text) on a fresh app, resetting the app before each attempt. The symptom question is asked again at the end of every attempt.
+2. **Repro job.** Control queues a job that replays the recorded steps (exact clicks and typed text) on a fresh app, resetting the app before each attempt. The symptom question is asked again at the end of every attempt, and once more on the same crop of the screen before the trigger: a symptom that was already there counts as `unclear`, not reproduced. Drags replay as mouse down → move → up between the recorded points.
 3. **Dedupe.** Same screen and same symptom, or a close embedding of screen + symptom + intent, means the same bug: the report links to the original and its occurrence count goes up.
-4. **Issue.** Evidence goes to an evidence branch in your repo; the issue links to it with `raw/<commit-sha>/<path>` image links, which render in private repos for members.
+4. **Issue.** Evidence goes to an evidence branch in your repo; the issue links to it with `raw/<commit-sha>/<path>` image links, which render in private repos for members. The steps in the issue are trimmed to the ones that change state (typing, keys, drags, clicks that changed the screen, and the trigger); `replay.json` keeps every step. The layout is in [issue-format.md](issue-format.md).
+5. **Issue sync.** Every 10 minutes, and when you open **Findings** in the dashboard, Rover reads the labels and state of its open issues. A human adds `rover:intended` → the finding becomes `known_limit` and its title joins the project's `known_limits`, so Rover stops reporting it. Closed without the label → `finished`.
 
 > [!NOTE]
 > Replay runs without the brain. If the screen after a step no longer matches the recording, the attempt is redone with AI-located steps from that point; if that breaks too, a short brain-guided attempt follows the reported steps.
@@ -44,24 +47,22 @@ flowchart LR
    ```
    - `<GITHUB_TOKEN>`: the fine-grained token above. Use `secret:<NAME>` in the project config instead once the token is in the secret store.
 
-2. Add the GitHub target, reset hook and known limits to the project (bash with `jq`, any machine that can reach control). Read the project, change it and write it back whole:
+2. Add the GitHub target, reset hook and known limits to the project (bash, any machine that can reach control). `PATCH` is a partial update: send only what changes.
 
    ```bash
-   curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" -H "authorization: Bearer <API_TOKEN>" \
-     | jq 'del(.id, .created_at)
-           | .github = {repo: "<OWNER>/<REPO>", evidence_branch: "rover-evidence", labels: ["rover"], token_ref: "env:GITHUB_TOKEN", auto_file: false}
-           | .target.reset_url = "<RESET_URL>"
-           | .known_limits = ["<KNOWN_LIMIT>"]' \
-     | curl -s -X PATCH "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" \
-         -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d @- | jq '.github, .target.reset_url'
+   curl -s -X PATCH "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" \
+     -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
+     -d '{"github": {"repo": "<OWNER>/<REPO>", "token_ref": "env:GITHUB_TOKEN", "auto_file": false},
+          "target": {"reset_url": "<RESET_URL>"},
+          "known_limits": ["<KNOWN_LIMIT>"]}' | jq '.github, .target.reset_url'
    ```
    - `<CONTROL_URL>`, `<API_TOKEN>`, `<PROJECT_ID>`: your control, an API token, the project.
    - `<OWNER>/<REPO>`: where issues and the evidence branch go.
    - `<RESET_URL>`: called with POST (GET if POST gives 405) before each repro attempt; drop that line if every agent container starts the app fresh anyway.
    - `<KNOWN_LIMIT>`: a by-design limit in plain words, e.g. "Exports are disabled in the demo build". Matching suspects close as `known_limit`.
 
-   > [!WARNING]
-   > Send the whole project back. A partial PATCH body resets fields it leaves out (personas, pinning) to their defaults.
+   > [!NOTE]
+   > Objects (`github`, `target`, `pinning`) are merged into the stored project. Arrays (`known_limits`, `personas`, `github.labels`) replace the stored list when you send them. `null` clears a field (`"github": null`).
 
 3. File a confirmed finding from the dashboard (**Findings → File issue**), or set `"auto_file": true` to file every confirmed finding automatically.
 
@@ -81,7 +82,9 @@ You should see the issue URLs. The issue body shows the steps, expected vs actua
 | `503 GitHub token env:GITHUB_TOKEN is not set` | Set the variable in control's environment and restart control. |
 | `GitHub 403` / `404 on /git/ref/...` | The token lacks **Contents** write access or can't see the repo. |
 | Every attempt is `path_failed` | The app didn't start from the same state. Set `reset_url` (or `reset_command` for native apps) and pin the data seed and clock. |
+| Repro attempts end `unclear` with "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. Check the earlier steps or the seed data. |
 | Many `flaky` findings | The app isn't deterministic: check `pinning` (frozen clock, data seed) in the project config. |
+| Labelled `rover:intended` but still `filed` | Sync runs every 10 min. Run it now: `POST /api/v1/projects/<PROJECT_ID>/findings/sync-issues`. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` in settings (default 0.92). |
 
 ## Reference
@@ -90,7 +93,7 @@ You should see the issue URLs. The issue body shows the steps, expected vs actua
 |---|---|---|---|
 | `github.repo` | project | none | `owner/name` for issues and evidence |
 | `github.evidence_branch` | project | `rover-evidence` | Branch with `rover/<finding_id>/…` evidence (created as an orphan branch) |
-| `github.labels` | project | `["rover"]` | Labels on every issue; the severity (`P0`-`P3`) is added |
+| `github.labels` | project | `["rover"]` | Labels on every issue; `severity:Sx`, `area:<area>` and `rover:flaky` are added (see [issue-format.md](issue-format.md)) |
 | `github.token_ref` | project | `env:GITHUB_TOKEN` | `env:NAME` or `secret:NAME` |
 | `github.auto_file` | project | `false` | File confirmed findings without the dashboard action |
 | `target.reset_url` / `target.reset_command` | project | none | Fresh app between repro attempts |
@@ -107,8 +110,10 @@ Evidence layout on the branch:
 
 | Path | Content |
 |---|---|
-| `rover/<finding_id>/report.md` | Steps, expected vs actual, vision check, screenshots |
-| `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`) |
-| `rover/<finding_id>/symptom.png` | What the gate's symptom check looked at (often a crop) |
+| `rover/<finding_id>/report.md` | The issue body ([issue-format.md](issue-format.md)) with relative image links |
+| `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`), exact actions |
+| `rover/<finding_id>/replay.yaml` | The short replay shown in the issue's "For agents" section |
+| `rover/<finding_id>/symptom.png` | What the symptom check looked at (often a crop) |
+| `rover/<finding_id>/symptom-before.png` | The same crop before the trigger, for before/after checks |
 | `rover/<finding_id>/repro-<n>.png` | The check image of each reproduced attempt |
 | `rover/<finding_id>/steps/<nn>.png` | The recorded screen after each repro step |

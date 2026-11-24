@@ -11,7 +11,7 @@ flowchart LR
     App["TaskBoard sample app<br/>:8080"]
   end
   Vision["Vision model<br/>(your GPU host)"]
-  Boot -- "API: project, persona, agent token" --> Control
+  Boot -- "API: project, personas, agent token" --> Control
   Agent -- "WebSocket: steps, screens" --> Control
   Agent -- "clicks and screenshots" --> App
   Agent -- "one screenshot per call" --> Vision
@@ -41,7 +41,7 @@ flowchart LR
    claude setup-token
    ```
 
-   Copy the printed token. Rover never logs in for you; the token only goes into the agent container's environment.
+   Copy the printed token. Rover never logs in for you. The token is stored encrypted in control (**Settings → Secrets**) and handed to an agent only for the length of a job. It never goes into `deploy/.env` or an agent's environment.
 
 3. Create your settings file (bash, in the repo):
 
@@ -56,7 +56,6 @@ flowchart LR
    ROVERQA_ENCRYPTION_KEY=<ENCRYPTION_KEY>
    ROVER_VISION_BASE_URL=http://<GPU_HOST>:8000/v1
    ROVER_VISION_MODEL=<VISION_MODEL>
-   CLAUDE_CODE_OAUTH_TOKEN=<CLAUDE_TOKEN>
    ROVERQA_START_RUN_MINUTES=15
    ```
 
@@ -64,21 +63,23 @@ flowchart LR
    - `<ENCRYPTION_KEY>`: any long random string, e.g. from `openssl rand -hex 32`. Keep it.
    - `<GPU_HOST>`: IP or name of the vision server **as the containers see it** (not `localhost`; see Troubleshooting).
    - `<VISION_MODEL>`: the model name exactly as `/v1/models` lists it, e.g. `Qwen/Qwen3-VL-8B-Instruct-FP8`.
-   - `<CLAUDE_TOKEN>`: the token from step 2.
    - `ROVERQA_START_RUN_MINUTES`: starts a 15-minute discovery run right away. Use `0` to start runs from the dashboard.
 
-5. Build and start everything (bash, in the repo):
+5. Build and start everything, handing the Claude token to bootstrap once (bash, in the repo). `read -s` keeps the token out of your shell history and off the screen; paste it when asked:
 
    ```bash
-   docker compose -f deploy/docker-compose.yml up -d --build
+   read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/docker-compose.yml up -d --build
    ```
 
-   The first build takes a few minutes. Later starts take seconds.
+   Bootstrap saves it as the secret `CLAUDE_CODE_OAUTH_TOKEN` in control. Later starts don't need it: run `docker compose -f deploy/docker-compose.yml up -d`. The first build takes a few minutes. Later starts take seconds.
+
+   > [!TIP]
+   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start the run from **Runs**.
 
 6. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
 
 > [!WARNING]
-> `deploy/.env` holds your Claude token. It is git-ignored; never commit it or bake it into an image.
+> Never put the Claude token in `deploy/.env`, a compose file or an image. It belongs in **Settings → Secrets** only. `deploy/.env` still holds the admin password and encryption key: it is git-ignored, so never commit it.
 
 ## Check it works
 
@@ -89,6 +90,8 @@ docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docke
 You should see `control`, `taskboard` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
 
 ```text
+bootstrap-1  | [bootstrap] created project prj_… (Sample app) with personas: per_curious0001, per_impatient01, per_keyboard001, per_chaosmonkey, per_carefuladmn
+bootstrap-1  | [bootstrap] secret CLAUDE_CODE_OAUTH_TOKEN stored (Settings → Secrets)
 bootstrap-1  | [bootstrap] started discovery run run_… for 15 min
 agent-1      | [roverqa-agent …] connected to control as agt_…
 agent-1      | [roverqa-agent …] job job_… (discovery) started
@@ -113,7 +116,7 @@ Measured on a 4-core VPS with 15 GB RAM:
 |---|---|---|---|
 | `control` | `roverqa/control` (`deploy/control.Dockerfile`) | 8640 | API, agent WebSocket, map, dashboard |
 | `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app under test, reset on every start |
-| `bootstrap` | `roverqa/control` | none | Runs once: vision endpoint, project, persona, credentials, agent token |
+| `bootstrap` | `roverqa/control` | none | Runs once: vision endpoint, project (control seeds the five default personas), credentials, Claude token secret, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
 To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile` (or run it as its own service) and point `ROVERQA_APP_URL` at it.
@@ -125,7 +128,8 @@ To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile`
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | You skipped step 3/4: create `deploy/.env` from `deploy/.env.example`. |
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
-| Live feed: `claude exited with code 1`, no steps | `CLAUDE_CODE_OAUTH_TOKEN` is missing or expired. Run `claude setup-token` again, update `deploy/.env`, then `docker compose -f deploy/docker-compose.yml up -d agent`. |
+| Live feed: `claude exited with code 1`, no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
+| `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then start the run from **Runs** (or repeat step 5). |
 | Vision card in the sidebar is orange: `context … below the 24576 minimum` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts can overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
@@ -142,7 +146,6 @@ To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile`
 | `ROVER_VISION_API_KEY_REF` | `env:ROVERQA_VISION_API_KEY` | Where the agent finds the vision key |
 | `ROVERQA_VISION_API_KEY` | `none` | The key itself (local servers accept anything) |
 | `ROVER_VISION_FAMILY` | `qwen3-vl` | Midscene model family |
-| `CLAUDE_CODE_OAUTH_TOKEN` | empty | Claude token for the brain |
 | `ROVERQA_BRAIN_MODEL` | `sonnet` | `claude --model` value |
 | `ROVERQA_START_RUN_MINUTES` | `0` | Start a discovery run of this length after bootstrap |
 | `ROVERQA_CRED_EMAIL`, `ROVERQA_CRED_PASSWORD` | TaskBoard demo account | Test credentials, typed by the agent as `{{cred:email}}` / `{{cred:password}}` |
