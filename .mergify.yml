@@ -1,0 +1,43 @@
+# Mergify merge queue for Rover QA.
+# Boss adds the `queue` label once a PR passes its gates; Mergify then tests it on top of
+# the latest main plus the PRs ahead of it, and merges it. Contract PRs (label `contract`)
+# change packages/shared and go first, so parallel sessions can pick them up quickly.
+
+merge_queue:
+  max_parallel_checks: 2
+
+queue_rules:
+  - name: contract
+    queue_conditions:
+      - base=main
+      - label=queue
+      - label=contract
+      - -label=hold
+      - -draft
+      - check-success=check
+      - check-success=private-terms
+    merge_conditions:
+      - check-success=check
+    merge_method: squash
+
+  - name: default
+    queue_conditions:
+      - base=main
+      - label=queue
+      - -label=hold
+      - -draft
+      - check-success=check
+      - check-success=private-terms
+    merge_conditions:
+      - check-success=check
+    merge_method: squash
+    batch_size: 2
+    batch_max_wait_time: 2 min
+
+pull_request_rules:
+  - name: never queue held PRs
+    conditions:
+      - label=hold
+    actions:
+      comment:
+        message: "On hold: not queued."
