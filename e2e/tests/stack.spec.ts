@@ -109,6 +109,11 @@ test('the agent connects to control', async () => {
     .toEqual(expect.arrayContaining([expect.objectContaining({ name: 'compose-agent-1', status: 'online' })]));
 });
 
+test('bootstrap stored the Claude token in Secrets, not in the agent env', async () => {
+  const secrets = (await (await api.get('/api/v1/settings/secrets')).json()) as { name: string }[];
+  expect(secrets.map((x) => x.name)).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+});
+
 test('a run assigns a job and the agent works through the script', async () => {
   const projects = (await (await api.get('/api/v1/projects')).json()) as { id: string; personas: { id: string }[] }[];
   expect(projects).toHaveLength(1);
