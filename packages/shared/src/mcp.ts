@@ -3,9 +3,8 @@
 // output contains an ImageRef, Sha256 or blob field.
 import { z } from 'zod';
 import { id, named, Timestamp } from './common.js';
-import { FindingStatus, Severity } from './model/findings.js';
+import { ActVerification, FindingStatus, Severity } from './model/findings.js';
 import { ScreenDescription, ScreenKind } from './model/map.js';
-import { ActVerification } from './model/runs.js';
 import { ArrivalChecklist, ShortlistTarget } from './model/steering.js';
 
 /** Where the agent is, as the brain sees it: "you're on Tasks › List (known, visited 14×)". */
@@ -71,6 +70,8 @@ export const MCP_TOOLS = {
       verification: ActVerification.nullable().optional(),
       /** Set when the instruction was rejected (e.g. several goals in one act); nothing was done. */
       rejected: z.string().nullable().optional(),
+      /** Arrival checklist (spec §21.6), set when the act arrived on a screen not worked on yet in this session. */
+      checklist: ArrivalChecklist.nullable().optional(),
     }),
   },
   scroll: {

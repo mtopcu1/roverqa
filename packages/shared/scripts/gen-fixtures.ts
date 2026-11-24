@@ -29,7 +29,7 @@ import type {
   UncertainPair,
   UsageRecord,
 } from '../src/index.js';
-import { FixtureBundle as FixtureBundleSchema, FixtureFiles } from '../src/index.js';
+import { FixtureBundle as FixtureBundleSchema, FixtureFiles, HostFixtureFiles } from '../src/index.js';
 import { C, Canvas } from './placeholder-png.js';
 
 const ROOT = fileURLToPath(new URL('../fixtures/', import.meta.url));
@@ -2103,6 +2103,115 @@ function main() {
   });
   for (const key of Object.keys(FixtureFiles) as (keyof typeof FixtureFiles)[]) {
     writeFileSync(`${OUT}${key}.json`, `${JSON.stringify(bundle[key], null, 1)}\n`);
+  }
+  // ---------------- hosts: one healthy docker host running both agents, one degraded, one waiting to enroll
+  const IMAGE = 'registry.example.com/taskboard-rover:1.4.0';
+  const hostDoctor = (ranAt: string, imageOk: boolean) => ({
+    ran_at: ranAt,
+    status: imageOk ? ('ok' as const) : ('fail' as const),
+    checks: [
+      { check: 'Docker reachable', status: 'ok' as const, detail: 'Docker Engine 28.3 via /var/run/docker.sock', fix: null },
+      imageOk
+        ? { check: 'Agent image present', status: 'ok' as const, detail: IMAGE, fix: null }
+        : {
+            check: 'Agent image present',
+            status: 'fail' as const,
+            detail: `${IMAGE} is not on this host`,
+            fix: 'Push the image to a registry this host can pull from, or run `docker pull` on the host.',
+          },
+      { check: 'Free disk', status: 'ok' as const, detail: '182 GB free', fix: null },
+    ],
+  });
+  const hosts = [
+    {
+      id: 'hst_buildbox1',
+      name: 'build-box-1',
+      platform: 'docker',
+      status: 'online',
+      max_agents: 4,
+      agents_running: 2,
+      agent_ids: agents.map((a) => a.id),
+      draining: false,
+      agent_image: IMAGE,
+      version: '0.1.0',
+      hostname: 'build-box-1',
+      last_seen_at: '2026-11-24T10:29:55.000Z',
+      resources: {
+        cpu_count: 16,
+        cpu_load_pct: 38.5,
+        mem_total_mb: 65_536,
+        mem_used_mb: 21_340,
+        disk_total_mb: 953_000,
+        disk_free_mb: 186_400,
+        measured_at: '2026-11-24T10:29:55.000Z',
+      },
+      docker: { reachable: true, version: '28.3.1', image_present: true, error: null },
+      doctor: hostDoctor('2026-11-24T09:00:00.000Z', true),
+      problem: null,
+      update: null,
+      created_at: '2026-11-19T07:50:00.000Z',
+      enrolled_at: '2026-11-19T07:52:00.000Z',
+      revoked_at: null,
+    },
+    {
+      id: 'hst_spare2',
+      name: 'spare-box',
+      platform: 'docker',
+      status: 'degraded',
+      max_agents: 2,
+      agents_running: 0,
+      agent_ids: [],
+      draining: false,
+      agent_image: IMAGE,
+      version: '0.1.0',
+      hostname: 'spare-box',
+      last_seen_at: '2026-11-24T10:29:40.000Z',
+      resources: {
+        cpu_count: 8,
+        cpu_load_pct: 4,
+        mem_total_mb: 32_768,
+        mem_used_mb: 3_100,
+        disk_total_mb: 476_000,
+        disk_free_mb: 301_000,
+        measured_at: '2026-11-24T10:29:40.000Z',
+      },
+      docker: { reachable: true, version: '28.3.1', image_present: false, error: null },
+      doctor: hostDoctor('2026-11-24T10:20:00.000Z', false),
+      problem: {
+        message: `agent image ${IMAGE} is not on this host`,
+        fix: 'Push the image to a registry this host can pull from, or run `docker pull` on the host.',
+      },
+      update: null,
+      created_at: '2026-11-24T10:15:00.000Z',
+      enrolled_at: '2026-11-24T10:18:00.000Z',
+      revoked_at: null,
+    },
+    {
+      id: 'hst_pending3',
+      name: 'gpu-lab',
+      platform: 'docker',
+      status: 'pending',
+      max_agents: 3,
+      agents_running: 0,
+      agent_ids: [],
+      draining: false,
+      agent_image: IMAGE,
+      version: null,
+      hostname: null,
+      last_seen_at: null,
+      resources: null,
+      docker: null,
+      doctor: null,
+      problem: { message: 'waiting for the host to connect with its join token', fix: 'Run the command from "Add host" on the machine.' },
+      update: null,
+      created_at: '2026-11-24T10:25:00.000Z',
+      enrolled_at: null,
+      revoked_at: null,
+    },
+  ];
+  const hostFixtures = { hosts: HostFixtureFiles.hosts.parse(hosts) };
+  for (const key of Object.keys(HostFixtureFiles) as (keyof typeof HostFixtureFiles)[]) {
+    writeFileSync(`${OUT}${key}.json`, `${JSON.stringify(hostFixtures[key], null, 1)}\n`);
   }
   writeFileSync(
     `${OUT}README.md`,
