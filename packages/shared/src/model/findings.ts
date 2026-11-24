@@ -103,6 +103,12 @@ export const ReproStep = named(
     actions: z.array(ReplayAction).optional(),
     /** The recorded screenshot after this step; replay counts as broken when the screen differs too much. */
     expected_after: ImageRef.nullable().optional(),
+    /** Perceptual hash (64-bit dHash, hex) of expected_after, so the agent can check progress without the image. */
+    expected_phash: z
+      .string()
+      .regex(/^[0-9a-f]{16}$/)
+      .nullable()
+      .optional(),
   }),
 );
 export type ReproStep = z.infer<typeof ReproStep>;
