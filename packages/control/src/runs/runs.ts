@@ -46,6 +46,8 @@ export class Runs {
   private rejectedBy = new Map<string, Set<string>>();
   private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
   link: AgentLink | null = null;
+  /** Usage caps (usage/caps.ts): evaluated on every tick, and asked before each assignment. */
+  caps: { evaluate(): unknown; canDispatch(job: Job): boolean } | null = null;
 
   constructor(
     private db: Db,
@@ -141,6 +143,26 @@ export class Runs {
     return out;
   }
 
+  /** Usage cap on one run (CapActions): like stopRun, recorded as end_reason usage_cap. */
+  stopRunForCap(runId: string, reason: string): void {
+    const run = this.store.run(runId);
+    if (['completed', 'failed', 'cancelled'].includes(run.status)) return;
+    this.stopReasons.set(runId, 'usage_cap');
+    this.store.putRun({ ...run, status: 'stopping' });
+    for (const job of this.store.jobsOfRun(runId)) this.stopJob(job, reason);
+    this.finishRunIfDone(runId);
+    this.emitRun(this.store.run(runId));
+  }
+
+  /** Usage cap on the fleet (CapActions): active jobs finish their step and stop; queued jobs wait for the cap to clear. */
+  stopActiveForCap(reason: string): void {
+    for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('assigned', 'starting', 'running', 'paused')`)) {
+      const job = this.store.job(r.id);
+      if (job.run_id && !this.stopReasons.has(job.run_id)) this.stopReasons.set(job.run_id, 'usage_cap');
+      this.stopJob(job, reason);
+    }
+  }
+
   private stopJob(job: Job, reason: string): void {
     if (job.status === 'queued') {
       this.saveJob({ ...job, status: 'cancelled', ended_at: this.now() });
@@ -168,6 +190,7 @@ export class Runs {
 
   /** Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically. */
   tick(): void {
+    this.caps?.evaluate();
     this.assignQueued();
     this.enforceTimeouts();
   }
@@ -186,6 +209,7 @@ export class Runs {
     );
     let idle = this.idleAgents();
     for (const job of queued) {
+      if (this.caps && !this.caps.canDispatch(job)) continue;
       const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
       if (!agentId) continue;
       idle = idle.filter((a) => a !== agentId);

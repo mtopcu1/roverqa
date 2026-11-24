@@ -24,6 +24,7 @@ import { Memory } from './memory/memory.js';
 import { Runs } from './runs/runs.js';
 import { SettingsStore } from './settings.js';
 import { RawStore } from './store/raw.js';
+import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
 import { AgentHub } from './ws/hub.js';
@@ -71,6 +72,7 @@ export class Control {
   readonly memory: Memory;
   readonly findings: Findings;
   readonly usage: Usage;
+  readonly caps: UsageCapService;
   readonly runs: Runs;
   readonly hub: AgentHub;
   readonly dashboardDir: string | null;
@@ -116,7 +118,12 @@ export class Control {
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
+    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
+    this.caps.actions = this.runs;
+    this.runs.caps = this.caps;
+    // New usage → re-check caps and act now, not on the next tick.
+    this.usage.onChange = () => this.runs.tick();
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,

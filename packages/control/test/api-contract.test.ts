@@ -333,8 +333,8 @@ describe('API contract', () => {
     expect((await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } })).summary.status).toBe('ok');
     await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
     expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBe(1);
-    await op('getUsageCaps', '/api/v1/usage/caps', { expect: 503 });
-    await op('listUsageCapEvents', '/api/v1/usage/cap-events', { expect: 503 });
+    expect((await op('getUsageCaps', '/api/v1/usage/caps')).state).toBe('ok');
+    expect((await op('listUsageCapEvents', '/api/v1/usage/cap-events')).items).toEqual([]);
   });
 
   it('covers every route in API_ROUTES', () => {

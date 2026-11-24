@@ -126,10 +126,52 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 > [!NOTE]
 > The target app's URL is often reachable only from inside the agent container. Control then reports `warn` with "not reachable from control"; agents still check it at job start.
 
+## Usage caps
+
+Caps stop Rover from using more than you allow. All are off (`null`) by default except the two account caps.
+
+| Cap (`settings.usage_caps`) | Scope | When reached |
+|---|---|---|
+| `run_max_agent_hours`, `run_max_claude_pct`, `run_max_vision_calls` | One run | The run stops: queued jobs are cancelled, running jobs finish their step. `end_reason: usage_cap` |
+| `day_max_agent_hours`, `day_max_claude_pct`, `day_max_vision_calls` | UTC day, whole fleet | Pause: no new jobs, running jobs finish their step and stop; queued jobs wait for the next day |
+| `pause_fleet_seven_day_pct` (default 60) | Claude account, 7-day window | Pause, until the window resets or you raise the cap |
+| `no_new_job_five_hour_pct` (default 80) | Claude account, 5-hour window | No new jobs; running jobs go on |
+
+"Claude %" counts points of the account's 7-day percentage, from the limit samples agents report. Samples are account-wide (your other Claude use counts too); a drop means the window reset and isn't counted.
+
+```mermaid
+stateDiagram-v2
+  [*] --> ok
+  ok --> tripped: value ≥ cap (event recorded, live usage.cap)
+  tripped --> cleared: value < cap (new day, window reset, cap raised, run ended)
+  cleared --> [*]
+```
+
+### Set a cap
+
+1. Set the caps you want (bash):
+
+   ```bash
+   curl -s -X PATCH http://<CONTROL>/api/v1/settings -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
+     -d '{"usage_caps":{"pause_fleet_seven_day_pct":60,"no_new_job_five_hour_pct":80,"run_max_agent_hours":<RUN_HOURS>,"day_max_vision_calls":<DAY_CALLS>}}'
+   ```
+   - `<RUN_HOURS>`: agent-hours one run may use, e.g. `4`. `null` turns it off.
+   - `<DAY_CALLS>`: vision calls per UTC day for the whole fleet, e.g. `20000`.
+
+2. Check the state (bash):
+
+   ```bash
+   curl -s http://<CONTROL>/api/v1/usage/caps -H "authorization: Bearer <API_TOKEN>"
+   ```
+
+   You should see `"state":"ok"`, today's usage and each running run's usage. `GET /api/v1/usage/cap-events` lists every cap reached, with the reason.
+
 ## API
 
 | Method | Path | What |
 |---|---|---|
+| `GET` | `/api/v1/usage/caps` | Cap state, active caps, today's and each running run's usage |
+| `GET` | `/api/v1/usage/cap-events` | Caps reached, newest first |
 | `GET` | `/api/v1/health/checks` | Latest result of every check |
 | `POST` | `/api/v1/health/run` | Run all checks now, or one (`{"check_id": …}`) |
 | `GET` | `/api/v1/health/summary` | Worst status and problem rows (sidebar) |
@@ -149,4 +191,6 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 | Vision row: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
 | Vision row: `context length not reported` | Ollama doesn't report it: set `OLLAMA_CONTEXT_LENGTH=32768`, then the row stays `warn` (can't verify). |
 | Claude token row `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. Install the claude CLI on control to check it there. |
+| Jobs stay `queued`, agents idle | `GET /api/v1/usage/caps`: a cap is active (`state` is `paused` or `no_new_jobs`). Wait for the reset or raise the cap. |
+| Run ended with `end_reason: usage_cap` | A run cap was reached; see `GET /api/v1/usage/cap-events` for which one. |
 | Agent logs `claude` auth errors | The token expired: run `claude setup-token` again and replace the secret. |

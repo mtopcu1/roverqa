@@ -35,6 +35,7 @@ import {
   transitionFromRow,
   usageFromRow,
 } from '../store/rows.js';
+import { capHandlers } from '../usage/http.js';
 import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { Handler, Req } from './app.js';
@@ -228,10 +229,6 @@ function splitChangelog(text: string) {
 
 type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
 
-const notYet: Handler = () => {
-  throw new ControlError('unavailable', 'not implemented yet');
-};
-
 export const handlers: Handlers = {
   // --- health & auth
   getHealth: () => ({ ok: true, version: VERSION, protocol_version: PROTOCOL_VERSION }),
@@ -416,8 +413,7 @@ export const handlers: Handlers = {
     ]);
     return paginate(ctl, `SELECT * FROM usage_records${w.sql} ORDER BY at, id`, w.args, query, usageFromRow);
   },
-  getUsageCaps: notYet,
-  listUsageCapEvents: notYet,
+  ...capHandlers,
   getUsageSummary: (ctl, { query }) => {
     if (Date.parse(query.to) <= Date.parse(query.from)) throw badRequest('`to` must be after `from`');
     const size = query.bucket === 'hour' ? 3600_000 : 86400_000;
