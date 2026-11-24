@@ -1,32 +1,20 @@
-// @roverqa/agent: stub. The agent session builds `roverqa supervise | run | mcp | doctor` here.
-import { type AgentConfig, type AgentMessage, AgentMessage as AgentMessageSchema, PROTOCOL_VERSION } from '@roverqa/shared';
-
-export const AGENT_VERSION = '0.0.0';
-
-/** Build the first frame an agent sends after the WebSocket opens (protocol handshake). */
-export function buildHello(
-  config: Pick<AgentConfig, 'name' | 'platform'>,
-  state: { agentId: string | null; resumeToken: string | null; lastControlSeq: number; pendingUpstream: number },
-  now: Date = new Date(),
-): Extract<AgentMessage, { type: 'hello' }> {
-  const msg = {
-    v: PROTOCOL_VERSION,
-    id: `hello-${now.getTime()}`,
-    ts: now.toISOString(),
-    type: 'hello' as const,
-    payload: {
-      protocol_version: PROTOCOL_VERSION,
-      agent_id: state.agentId,
-      agent_name: config.name,
-      agent_version: AGENT_VERSION,
-      platform: config.platform,
-      capabilities: { max_viewport: { width: 1920, height: 1080 }, midscene_version: 'unknown', claude_cli_version: null },
-      resume: {
-        resume_token: state.resumeToken,
-        last_control_seq: state.lastControlSeq,
-        pending_upstream: state.pendingUpstream,
-      },
-    },
-  };
-  return AgentMessageSchema.parse(msg) as Extract<AgentMessage, { type: 'hello' }>;
-}
+// @roverqa/agent public surface (used by tests and by the reconsolidation/E2E wave).
+export { runAgent } from './agent.js';
+export { buildSystemPrompt, renderBriefing } from './brain/prompt.js';
+export { BrainRunner, claudeArgs, claudeEnv } from './brain/runner.js';
+export { StreamParser } from './brain/stream.js';
+export { loadAgentConfig, visionFromEnv } from './config.js';
+export { formatDoctorTable, runDoctor } from './doctor.js';
+export type { ControlLink } from './host/link.js';
+export { SessionHost } from './host/session.js';
+export { cropPng, hammingDistance, imageRefFor, perceptualHash } from './image/png.js';
+export { JobRunner, jobDeadline } from './job.js';
+export { startToolBridge } from './mcp/bridge.js';
+export { renderToolOutput } from './mcp/render.js';
+export { assertTextOnly, createMcpServer } from './mcp/server.js';
+export { mapExecutions } from './runtime/dump.js';
+export type { Hands } from './runtime/hands.js';
+export { AGENT_VERSION, buildHello, ControlClient, OfflineError } from './transport/client.js';
+export { DurableOutbox } from './transport/outbox.js';
+export { VisionClient } from './vision/client.js';
+export { canonicalText, describeScreen, identityKey, parseDescription } from './vision/describe.js';

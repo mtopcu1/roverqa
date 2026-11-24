@@ -1,0 +1,131 @@
+// End to end without network: mock control (WebSocket) → job.assign → JobRunner → fake claude → tool bridge →
+// session host (fake hands, mock vision) → steps/observations/usage back to control, all schema-validated.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { type JobAssignment, Step } from '@roverqa/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ControlLink } from '../src/host/link.js';
+import { JobRunner, jobDeadline } from '../src/job.js';
+import { BlobUploader } from '../src/transport/blobs.js';
+import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
+import { DurableOutbox } from '../src/transport/outbox.js';
+import { VisionClient } from '../src/vision/client.js';
+import { assignment, FakeHands, SCREENS } from './helpers/fixtures.js';
+import { MockControl, memoryMatcher } from './helpers/mock-control.js';
+import { MockVision } from './helpers/mock-vision.js';
+
+const FAKE_CLAUDE = fileURLToPath(new URL('./helpers/fake-claude.mjs', import.meta.url));
+
+let control: MockControl;
+let vision: MockVision;
+beforeAll(async () => {
+  vision = await new MockVision().start();
+  control = await new MockControl({
+    rpc: { 'screen.identify': memoryMatcher().identify, 'finding.dedupe_hint': () => ({ possible_duplicate: null }) },
+  }).start();
+});
+afterAll(async () => {
+  await control.stop();
+  await vision.stop();
+});
+
+describe('job deadline', () => {
+  it('comes from the mission timeout or the discovery duration', () => {
+    const start = new Date('2026-11-24T10:00:00.000Z');
+    expect(jobDeadline(assignment('http://x/v1', { minutes: 10 }), start)?.toISOString()).toBe('2026-11-24T10:10:00.000Z');
+    expect(jobDeadline(assignment('http://x/v1', { mission: 'm', minutes: 30 }), start, 5)?.toISOString()).toBe('2026-11-24T10:05:00.000Z');
+  });
+});
+
+describe('job runner against a mock control', () => {
+  it('runs a job and reports session, observations, steps, finding, usage and status', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-'));
+    const outbox = new DurableOutbox(path.join(dir, 'outbox'));
+    const blobs = new BlobUploader(dir, control.url, control.token);
+    const client = new ControlClient({
+      controlUrl: control.url,
+      token: control.token,
+      name: 'agent-1',
+      platform: 'linux-container',
+      outbox,
+      reconnect: null,
+      heartbeat: () => ({
+        status: 'busy',
+        job_id: null,
+        session_id: null,
+        last_step_seq: null,
+        context_tokens: null,
+        buffered_messages: 0,
+        buffered_bytes: 0,
+        vision: null,
+      }),
+    });
+    const link: ControlLink = {
+      sendDurable: (t, p) => {
+        client.sendDurable(t, p);
+      },
+      rpc: (m, p) => client.rpc(m, p),
+      putBlob: (s, b, m) => blobs.put(s, b, m),
+    };
+    const assigned = new Promise<JobAssignment>((resolve) =>
+      client.on('durable', (f: DurableControlFrame) => f.type === 'job.assign' && resolve(f.payload)),
+    );
+    await client.connect();
+    control.assignJob(assignment(vision.url, { mission: 'Open the first task' }));
+    const a = await assigned;
+
+    const plan = [
+      { tools: [{ name: 'look' }, { name: 'act', args: { instruction: 'open the first task' } }], text: 'Opened it.' },
+      {
+        tools: [
+          {
+            name: 'report_suspect',
+            args: { title: 'Broken', severity: 'P2', expected: 'x', actual: 'y', steps: 'z', symptom_check: 'Is X shown?' },
+          },
+          { name: 'done', args: { outcome: 'completed', summary: 'Opened the first task.' } },
+        ],
+      },
+    ];
+    const hands = new FakeHands(SCREENS.list, [{ after: SCREENS.detail }]);
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0001',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => hands,
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'completed', sessions: 1, steps: 2, detail: 'completed: Opened the first task.' });
+    expect(hands.closed).toBe(true);
+
+    await control.waitFor(() => control.durable('job.status').some((f) => f.payload.status === 'completed'));
+    await blobs.drain();
+    expect(control.invalid).toEqual([]);
+    const types = [...control.stored.values()].map((f) => f.type);
+    expect(types[0]).toBe('job.accepted');
+    expect(types).toEqual(
+      expect.arrayContaining(['session.started', 'observation', 'step', 'finding.suspect', 'usage', 'account_limits', 'session.ended']),
+    );
+    const steps = control.durable('step').map((f) => Step.parse(f.payload.step));
+    expect(steps.map((s) => [s.seq, s.tool])).toEqual([
+      [1, 'look'],
+      [2, 'act'],
+    ]);
+    expect(steps[1]!.brain_thought).toBe('I will call act.');
+    for (const s of steps) expect(control.blobs.has(s.screenshot_after.sha256)).toBe(true);
+    const usage = control.durable('usage').flatMap((f) => f.payload.records);
+    expect(usage.filter((u) => u.source === 'brain')).toHaveLength(2);
+    expect(usage.find((u) => u.source === 'brain')).toMatchObject({ purpose: 'brain_turn', cost_usd: 0.01, model: 'fake-sonnet' });
+    expect(control.durable('session.ended')[0]!.payload).toMatchObject({ end_reason: 'job_end', continuations: 1 });
+    const seqs = [...control.stored.keys()].sort((x, y) => x - y);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+    await client.close();
+  });
+});

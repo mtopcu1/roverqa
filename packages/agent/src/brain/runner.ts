@@ -1,0 +1,210 @@
+// Brain runner: `claude -p` headless with stream-json, plus the continuation loop (SPEC §20). Headless sessions
+// end their turn every few tool calls, so the runner resumes the SAME session until done, the deadline, a stop,
+// too many idle continuations, or the context cutoff.
+import { spawn } from 'node:child_process';
+import type { BrainConfig } from '@roverqa/shared';
+import { type StreamEvent, StreamParser } from './stream.js';
+
+export type BrainEndReason = 'done' | 'timeout' | 'stopped' | 'idle' | 'context_cutoff' | 'error';
+
+export interface BrainRunnerOptions {
+  claudeBin: string;
+  model: string;
+  systemPrompt: string;
+  firstPrompt: string;
+  continuation: BrainConfig['continuation'];
+  cutoffTokens: number;
+  mcpConfigPath: string;
+  allowedTools: string[];
+  /** Empty working directory: no CLAUDE.md or project settings to pick up. */
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  deadline: Date | null;
+  isDone: () => boolean;
+  isStopped: () => boolean;
+  onEvent?: (e: StreamEvent) => void;
+  onStderr?: (line: string) => void;
+  /** Give up after this many parts in a row that fail without starting a session. */
+  maxConsecutiveFailures?: number;
+  now?: () => number;
+}
+
+export interface BrainRunResult {
+  endReason: BrainEndReason;
+  claudeSessionId: string | null;
+  parts: number;
+  continuations: number;
+  peakContextTokens: number;
+  toolCalls: number;
+  lastText: string | null;
+  error: string | null;
+}
+
+/** Argument list for one `claude -p` part. Exported for tests. */
+export function claudeArgs(
+  o: Pick<BrainRunnerOptions, 'model' | 'mcpConfigPath' | 'allowedTools' | 'systemPrompt'>,
+  resumeId: string | null,
+): string[] {
+  return [
+    '-p',
+    '--model',
+    o.model,
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--mcp-config',
+    o.mcpConfigPath,
+    '--strict-mcp-config',
+    '--tools',
+    '',
+    '--allowedTools',
+    o.allowedTools.join(','),
+    '--setting-sources',
+    'project',
+    '--permission-mode',
+    'bypassPermissions',
+    '--system-prompt',
+    o.systemPrompt,
+    ...(resumeId ? ['--resume', resumeId] : []),
+  ];
+}
+
+/** Environment for the brain: Claude Code's own memory OFF (SPEC §5.1). */
+export function claudeEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return {
+    ...base,
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+    DISABLE_AUTOUPDATER: '1',
+    ...extra,
+  };
+}
+
+export class BrainRunner {
+  private child: ReturnType<typeof spawn> | null = null;
+  private killed = false;
+
+  constructor(private readonly o: BrainRunnerOptions) {}
+
+  /** Hard-kill the current part (used after the stop grace period or at the deadline). */
+  kill(): void {
+    this.killed = true;
+    this.child?.kill('SIGTERM');
+  }
+
+  async run(): Promise<BrainRunResult> {
+    const now = this.o.now ?? Date.now;
+    let sessionId: string | null = null;
+    let parts = 0;
+    let idle = 0;
+    let failures = 0;
+    let peak = 0;
+    let toolCalls = 0;
+    let lastText: string | null = null;
+    let error: string | null = null;
+    const maxFail = this.o.maxConsecutiveFailures ?? 3;
+
+    const finish = (endReason: BrainEndReason): BrainRunResult => ({
+      endReason,
+      claudeSessionId: sessionId,
+      parts,
+      continuations: Math.max(0, parts - 1),
+      peakContextTokens: peak,
+      toolCalls,
+      lastText,
+      error,
+    });
+
+    for (;;) {
+      if (this.o.isDone()) return finish('done');
+      if (this.o.isStopped() || this.killed) return finish('stopped');
+      if (this.o.deadline && now() >= this.o.deadline.getTime()) return finish('timeout');
+
+      const prompt = parts === 0 || !sessionId ? this.o.firstPrompt : this.o.continuation.prompt;
+      const part = await this.runPart(prompt, sessionId);
+      parts++;
+      toolCalls += part.toolUses;
+      peak = Math.max(peak, part.peakContext);
+      if (part.lastText) lastText = part.lastText;
+      if (part.sessionId) sessionId = part.sessionId;
+
+      if (part.exitCode !== 0 && part.toolUses === 0 && !part.sawResult) {
+        failures++;
+        error = part.error ?? `claude exited with code ${part.exitCode}`;
+        if (failures >= maxFail) return finish('error');
+      } else {
+        failures = 0;
+      }
+      if (this.o.isDone()) return finish('done');
+      if (this.o.isStopped() || this.killed) return finish('stopped');
+      if (this.o.deadline && now() >= this.o.deadline.getTime()) return finish('timeout');
+      if (peak >= this.o.cutoffTokens) return finish('context_cutoff');
+      idle = part.toolUses === 0 ? idle + 1 : 0;
+      if (idle >= this.o.continuation.max_idle_continuations) return finish('idle');
+    }
+  }
+
+  private runPart(
+    prompt: string,
+    resumeId: string | null,
+  ): Promise<{
+    exitCode: number;
+    sessionId: string | null;
+    toolUses: number;
+    peakContext: number;
+    lastText: string | null;
+    sawResult: boolean;
+    error: string | null;
+  }> {
+    return new Promise((resolve) => {
+      const parser = new StreamParser();
+      let sessionId: string | null = null;
+      let toolUses = 0;
+      let peakContext = 0;
+      let lastText: string | null = null;
+      let sawResult = false;
+      let stderr = '';
+      const child = spawn(this.o.claudeBin, claudeArgs(this.o, resumeId), {
+        cwd: this.o.cwd,
+        env: this.o.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      this.child = child;
+      let deadlineTimer: NodeJS.Timeout | undefined;
+      if (this.o.deadline) {
+        const ms = this.o.deadline.getTime() - (this.o.now ?? Date.now)();
+        deadlineTimer = setTimeout(() => child.kill('SIGTERM'), Math.max(0, ms));
+      }
+      const handle = (events: StreamEvent[]) => {
+        for (const e of events) {
+          if (e.kind === 'init' && e.sessionId) sessionId = e.sessionId;
+          if (e.kind === 'tool_use') toolUses++;
+          if (e.kind === 'text') lastText = e.text;
+          if (e.kind === 'message_usage') peakContext = Math.max(peakContext, e.context);
+          if (e.kind === 'result') {
+            sawResult = true;
+            if (e.sessionId) sessionId = e.sessionId;
+          }
+          this.o.onEvent?.(e);
+        }
+      };
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (d: string) => handle(parser.push(d)));
+      child.stderr?.setEncoding('utf8');
+      child.stderr?.on('data', (d: string) => {
+        stderr += d;
+        for (const l of d.split('\n')) if (l.trim()) this.o.onStderr?.(l);
+      });
+      child.on('error', (e) => {
+        stderr += e.message;
+      });
+      child.on('close', (code) => {
+        if (deadlineTimer) clearTimeout(deadlineTimer);
+        handle(parser.flush());
+        this.child = null;
+        resolve({ exitCode: code ?? 1, sessionId, toolUses, peakContext, lastText, sawResult, error: stderr.trim().slice(-500) || null });
+      });
+      child.stdin?.end(prompt);
+    });
+  }
+}

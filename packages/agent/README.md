@@ -1,0 +1,118 @@
+# @roverqa/agent
+
+The Rover QA agent: it runs one test session against a web app and reports everything to control. Claude (the brain) decides what to do from text only; Midscene and a vision model do the looking and clicking.
+
+```mermaid
+flowchart LR
+  Control[control] -- job.assign --> Run[roverqa-agent run]
+  Run -- claude -p, resumed --> Brain[Claude Code CLI]
+  Brain -- MCP stdio --> Mcp[roverqa-agent mcp]
+  Mcp -- local bridge --> Run
+  Run -- Playwright + Midscene --> App[app under test]
+  Run -- one image per call --> Vision[vision model]
+  Run -- steps, observations, usage --> Control
+```
+
+| Command | What it does |
+|---|---|
+| `roverqa-agent run` | Connects to control, takes one job at a time, starts Chromium + Midscene and the brain, reports steps until the job ends |
+| `roverqa-agent mcp` | The stdio MCP server the brain talks to. `run` starts it for Claude; you never start it yourself |
+| `roverqa-agent doctor` | Checks the vision endpoint, Claude CLI, Chromium and control, with a fix per failed row |
+
+> [!NOTE]
+> The brain never receives images. Every MCP tool answers with text, and a test fails if image data could leave.
+
+## Before you start
+
+- Node 22 and pnpm (see the repo root `README.md`).
+- The Claude Code CLI, logged in with your own subscription (`claude setup-token`, then `CLAUDE_CODE_OAUTH_TOKEN`). Rover never logs in for you.
+- An OpenAI-compatible vision endpoint serving an **instruct** VL model with ≥ 24k context (see [docs/vision-model-setup.md](../../docs/vision-model-setup.md)).
+
+## Steps
+
+1. Install the dependencies and the browser (bash, in the repo root):
+
+   ```bash
+   pnpm install && pnpm --filter @roverqa/agent exec playwright install --with-deps chromium
+   ```
+
+2. Point the agent at control, the app and the vision model (bash):
+
+   ```bash
+   export ROVERQA_CONTROL_URL=<CONTROL_URL>
+   export ROVERQA_AGENT_TOKEN=<AGENT_TOKEN>
+   export ROVERQA_APP_URL=<APP_URL>
+   export ROVERQA_VISION_BASE_URL=<VISION_BASE_URL>
+   export ROVERQA_VISION_MODEL=<VISION_MODEL>
+   ```
+
+   - `<CONTROL_URL>`: the control URL from setup, e.g. `https://rover.example.com`.
+   - `<AGENT_TOKEN>`: the agent token generated in setup.
+   - `<APP_URL>`: where the app under test answers, e.g. `http://localhost:3000`.
+   - `<VISION_BASE_URL>`, `<VISION_MODEL>`: only for `doctor`; jobs get the vision config from control.
+
+3. Check the machine (bash):
+
+   ```bash
+   pnpm --filter @roverqa/agent cli doctor
+   ```
+
+4. Start the agent (bash). `--once` exits after one job:
+
+   ```bash
+   pnpm --filter @roverqa/agent cli run --once
+   ```
+
+## Check it works
+
+Run the local smoke test: a mock control, the built-in test page, your real `claude` CLI and your vision endpoint, for 2 minutes (bash):
+
+```bash
+ROVERQA_VISION_BASE_URL=<VISION_BASE_URL> ROVERQA_VISION_MODEL=<VISION_MODEL> pnpm --filter @roverqa/agent smoke 2
+```
+
+You should see `connected to control`, a few `deep-locate` lines, and at the end a JSON summary with `"steps"` above 0 and `"invalid_frames": 0`.
+
+The unit and contract tests need no network and no browser (the browser test is skipped when Chromium is missing):
+
+```bash
+pnpm --filter @roverqa/agent test
+```
+
+## How a step is recorded
+
+| Rule | Where |
+|---|---|
+| Near-identical screenshot (perceptual hash distance ≤ 2) → no describe call, description reused | `src/host/session.ts` `observe()` |
+| Every vision call is stateless with exactly one image; Midscene requests are checked and trimmed | `src/vision/client.ts`, `src/runtime/vision-guard.ts` |
+| Targets under 50 px get a second, cropped locate pass that may only nudge the first hit | `src/vision/checks.ts` `deepLocate()` |
+| Plan screenshots where navigation happened are identified too (screens passed through) | `src/host/session.ts` `act()` |
+| Credentials are typed from `{{cred:name}}` and never recorded | `src/host/session.ts`, `src/runtime/dump.ts` |
+| Durable frames go to a disk buffer first and are resent after a reconnect | `src/transport/outbox.ts`, `src/transport/client.ts` |
+
+## Troubleshooting
+
+| Error | Fix |
+|---|---|
+| `run: the agent token is missing` | Set `ROVERQA_AGENT_TOKEN` (or the variable named in `agent_token_ref`). |
+| `control rejected the agent: bad_token` | The token was revoked or mistyped; create a new one in the dashboard. |
+| `control disconnected (...); buffering locally` | Control is unreachable. The agent keeps working and resends from `ROVERQA_BUFFER_DIR` once it is back. |
+| `Vision model is instruct (no thinking)` fails in doctor | Serve an Instruct VL model; thinking variants cost seconds per call. |
+| `Vision context` fails in doctor | Raise the server context to 32k (vLLM `--max-model-len`, Ollama `OLLAMA_CONTEXT_LENGTH`). |
+| `Cannot find package '@playwright/test'` | Import Midscene from `@midscene/web/playwright/agent`, not `@midscene/web/playwright`. |
+| Infobar visible in screenshots | Chromium runs with `--no-sandbox --test-type`; don't remove `--test-type`. |
+
+## Reference
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ROVERQA_CONTROL_URL` | none | Control URL the agent dials out to |
+| `ROVERQA_AGENT_TOKEN` | none | Agent token |
+| `ROVERQA_APP_URL` | `APP_READY` if it is a URL | App under test |
+| `ROVERQA_AGENT_NAME` | host name | Name shown in the dashboard |
+| `ROVERQA_BUFFER_DIR` | `./rover-buffer` | Disk buffer for unacked frames and blobs |
+| `ROVERQA_CLAUDE_BIN` | `claude` | Path to the Claude CLI |
+| `ROVERQA_HEADFUL` | unset | `1` shows the browser window |
+| `ROVERQA_VISION_*` | none | `BASE_URL`, `MODEL`, `API_KEY`, `FAMILY` for `doctor` and the smoke run |
+
+Known gaps in this version: repro jobs are rejected (findings flow, next wave), the `stop_hook` continuation mode runs as `resume`, and skipping the describe call on a confirmed route prediction is not implemented yet.

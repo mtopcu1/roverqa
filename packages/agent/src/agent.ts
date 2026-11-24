@@ -1,0 +1,169 @@
+// `roverqa-agent run`: connect to control, take JobAssignments one at a time, run them, report everything.
+import path from 'node:path';
+import type { AgentConfig, VisionEndpoint } from '@roverqa/shared';
+import type { ControlLink } from './host/link.js';
+import { type JobResult, JobRunner } from './job.js';
+import { BrowserHands } from './runtime/browser.js';
+import { BlobUploader } from './transport/blobs.js';
+import { ControlClient, type DurableControlFrame, type HeartbeatPayload } from './transport/client.js';
+import { DurableOutbox } from './transport/outbox.js';
+import { VisionClient } from './vision/client.js';
+
+export interface AgentOptions {
+  agent: AgentConfig;
+  token: string;
+  appUrl: string;
+  headless: boolean;
+  mcpCommand: { command: string; args: string[] };
+  once: boolean;
+  maxMinutes: number | null;
+  log: (msg: string) => void;
+  claudeVersion?: string | null;
+}
+
+export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
+  const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'));
+  const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token);
+  let job: JobRunner | null = null;
+  let hb: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null } = {
+    sessionId: null,
+    lastStepSeq: null,
+    contextTokens: null,
+  };
+  let visionOverride: { insight: VisionEndpoint; locate: VisionEndpoint | null } | null = null;
+  let lastResult: JobResult | null = null;
+
+  const heartbeat = (): HeartbeatPayload => ({
+    status: job ? (job.currentHost?.stopping ? 'stopping' : 'busy') : 'idle',
+    job_id: job?.jobId ?? null,
+    session_id: hb.sessionId,
+    last_step_seq: hb.lastStepSeq,
+    context_tokens: hb.contextTokens,
+    buffered_messages: outbox.pendingCount,
+    buffered_bytes: outbox.pendingBytes,
+    vision: null,
+  });
+
+  const client = new ControlClient({
+    controlUrl: o.agent.control_url,
+    token: o.token,
+    name: o.agent.name,
+    platform: o.agent.platform,
+    outbox,
+    heartbeat,
+    versions: { midscene: '1.18.2', claude: o.claudeVersion ?? null },
+    reconnect: { initialMs: 1000, maxMs: 30_000 },
+    log: (level, msg) => o.log(`[${level}] ${msg}`),
+  });
+
+  const link: ControlLink = {
+    sendDurable: (type, payload) => {
+      client.sendDurable(type, payload);
+    },
+    rpc: (method, params) => client.rpc(method, params),
+    putBlob: (sha, bytes, mime) => blobs.put(sha, bytes, mime),
+  };
+
+  let agentId: string | null = null;
+  let resolveDone: (() => void) | null = null;
+  const finished = new Promise<void>((r) => {
+    resolveDone = r;
+  });
+
+  client.on('welcome', (w: { agent_id: string }) => {
+    agentId = w.agent_id;
+    o.log(`connected to control as ${w.agent_id} (${outbox.pendingCount} buffered frames resent)`);
+    void blobs.drain();
+  });
+  client.on('disconnected', (code: number) => o.log(`control disconnected (${code}); buffering locally`));
+  client.on('rejected', (r: { code: string; message: string }) => o.log(`control rejected this agent: ${r.code}: ${r.message}`));
+
+  client.on('durable', (f: DurableControlFrame) => {
+    switch (f.type) {
+      case 'job.assign': {
+        if (job) {
+          client.sendDurable('job.rejected', { job_id: f.payload.job.id, reason: 'agent busy' });
+          return;
+        }
+        const a = visionOverride ? { ...f.payload, vision: { ...f.payload.vision, ...visionOverride } } : f.payload;
+        const vision = new VisionClient(a.vision.insight);
+        const runner = new JobRunner({
+          assignment: a,
+          link,
+          agentId: agentId ?? 'agt_unknown0',
+          platform: o.agent.platform,
+          appUrl: o.appUrl,
+          claudeBin: o.agent.claude_bin,
+          mcpCommand: o.mcpCommand,
+          vision,
+          maxMinutes: o.maxMinutes,
+          log: o.log,
+          onHeartbeatState: (s) => {
+            hb = s;
+          },
+          makeHands: async () => {
+            const h = new BrowserHands({
+              appUrl: o.appUrl,
+              persona: a.persona,
+              vision: a.vision,
+              timeouts: a.timeouts,
+              visionCaller: vision,
+              frozenClock: a.pinning.frozen_clock,
+              headless: o.headless,
+              log: o.log,
+            });
+            await h.start();
+            return h;
+          },
+        });
+        job = runner;
+        o.log(`job ${a.job.id} (${a.job.kind}) started`);
+        void runner.run().then(async (r) => {
+          lastResult = r;
+          o.log(`job ${a.job.id} ${r.status}: ${r.detail ?? ''} (${r.steps} steps, ${r.sessions} session(s))`);
+          job = null;
+          hb = { sessionId: null, lastStepSeq: null, contextTokens: null };
+          await blobs.drain();
+          if (blobs.lastError) o.log(`blob upload: ${blobs.pending} waiting (${blobs.lastError})`);
+          if (o.once) resolveDone?.();
+        });
+        return;
+      }
+      case 'job.stop':
+        if (job && job.jobId === f.payload.job_id) {
+          o.log(`stop requested: ${f.payload.reason}`);
+          job.stop(f.payload.grace_ms);
+        }
+        return;
+      case 'vision.update':
+        visionOverride = { insight: f.payload.insight, locate: f.payload.locate };
+        o.log(`vision endpoint switched to ${f.payload.insight.model}`);
+        return;
+      case 'agent.command':
+        // Supervisor commands (wipe/reset/update) are the supervisor's job; the agent logs them.
+        o.log(`agent command received: ${f.payload.command}`);
+        if (f.payload.command === 'pause' && job) job.stop(60_000);
+        return;
+    }
+  });
+
+  const stopAll = () => {
+    o.log('shutting down: stopping the job and flushing');
+    job?.stop(30_000);
+    if (!job) resolveDone?.();
+    else if (!o.once) o.once = true;
+  };
+  process.once('SIGINT', stopAll);
+  process.once('SIGTERM', stopAll);
+
+  await client.connect().catch((e) => {
+    o.log(`first connect failed: ${(e as Error).message}; retrying in the background`);
+  });
+  await finished;
+  // Give control a moment to ack the last frames; they stay on disk otherwise and are resent next start.
+  const t0 = Date.now();
+  while (outbox.pendingCount > 0 && client.online && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 100));
+  await blobs.drain();
+  await client.close();
+  return lastResult;
+}

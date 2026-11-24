@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "Rover QA agent: supervisor, agent loop, MCP server (Midscene). Stub.",
+  "description": "Rover QA agent: brain runner (claude -p), MCP server, Midscene runtime, control client.",
   "type": "module",
   "exports": {
     ".": {
@@ -15,9 +15,26 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cli": "tsx --conditions=@roverqa/source src/cli.ts",
+    "smoke": "tsx --conditions=@roverqa/source scripts/smoke.ts"
   },
   "dependencies": {
-    "@roverqa/shared": "workspace:*"
+    "@midscene/core": "1.18.2",
+    "@midscene/web": "1.18.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@roverqa/shared": "workspace:*",
+    "jpeg-js": "^0.4.4",
+    "playwright": "1.65.1",
+    "pngjs": "^7.0.0",
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/pngjs": "^6.0.5",
+    "@types/ws": "^8.18.2"
+  },
+  "bin": {
+    "roverqa-agent": "./bin/roverqa-agent.mjs"
   }
 }

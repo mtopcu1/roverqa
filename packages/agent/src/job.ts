@@ -1,0 +1,317 @@
+// Runs one JobAssignment end to end: browser → session host → MCP bridge → brain (continuation loop) → flush.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
+import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
+import type { StreamEvent } from './brain/stream.js';
+import type { ControlLink } from './host/link.js';
+import { SessionHost } from './host/session.js';
+import { startToolBridge } from './mcp/bridge.js';
+import type { Hands } from './runtime/hands.js';
+import { AGENT_VERSION } from './transport/client.js';
+import { newId, nowIso } from './util/ids.js';
+import { resolveSecretRef } from './util/secrets.js';
+import type { VisionCaller } from './vision/client.js';
+
+export interface JobRunnerDeps {
+  assignment: JobAssignment;
+  link: ControlLink;
+  agentId: string;
+  platform: string;
+  appUrl: string;
+  claudeBin: string;
+  /** How claude starts `roverqa-agent mcp`. */
+  mcpCommand: { command: string; args: string[] };
+  makeHands: () => Promise<Hands>;
+  vision: VisionCaller;
+  env?: NodeJS.ProcessEnv;
+  workDir?: string;
+  log?: (msg: string) => void;
+  /** Override the job deadline (minutes from now). */
+  maxMinutes?: number | null;
+  onHeartbeatState?: (s: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null }) => void;
+}
+
+export interface JobResult {
+  status: 'completed' | 'failed' | 'cancelled';
+  detail: string | null;
+  sessions: number;
+  brain: BrainRunResult | null;
+  steps: number;
+}
+
+/** Deadline from the job's mode (SPEC §8): mission timeout or discovery duration. */
+export function jobDeadline(a: JobAssignment, start: Date, maxMinutes: number | null = null): Date | null {
+  let minutes: number | null = null;
+  const mode = a.job.mode;
+  if (mode?.kind === 'mission') minutes = mode.timeout_minutes;
+  else if (mode?.kind === 'discovery' && mode.end.kind !== 'manual') minutes = mode.end.minutes;
+  if (maxMinutes != null) minutes = minutes == null ? maxMinutes : Math.min(minutes, maxMinutes);
+  return minutes == null ? null : new Date(start.getTime() + minutes * 60_000);
+}
+
+export class JobRunner {
+  private host: SessionHost | null = null;
+  private brain: BrainRunner | null = null;
+  private stopped = false;
+  private contextTokens: number | null = null;
+  readonly jobId: string;
+
+  constructor(private readonly d: JobRunnerDeps) {
+    this.jobId = d.assignment.job.id;
+  }
+
+  private log(m: string): void {
+    this.d.log?.(m);
+  }
+
+  get currentHost(): SessionHost | null {
+    return this.host;
+  }
+
+  /** Graceful stop: tools refuse new work, the brain ends its turn; hard kill after the grace period. */
+  stop(graceMs: number): void {
+    this.stopped = true;
+    this.host?.requestStop();
+    const t = setTimeout(() => this.brain?.kill(), graceMs);
+    t.unref?.();
+  }
+
+  async run(): Promise<JobResult> {
+    const a = this.d.assignment;
+    const { link } = this.d;
+    const env = this.d.env ?? process.env;
+    if (a.job.kind === 'repro' || a.repro) {
+      link.sendDurable('job.rejected', { job_id: a.job.id, reason: 'repro jobs are not supported by this agent version yet' });
+      return { status: 'cancelled', detail: 'repro not supported', sessions: 0, brain: null, steps: 0 };
+    }
+    link.sendDurable('job.accepted', { job_id: a.job.id });
+    link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
+
+    const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
+    const brainCwd = path.join(work, 'brain-cwd');
+    mkdirSync(brainCwd, { recursive: true });
+    const bridge = await startToolBridge(
+      () => this.host,
+      (m) => this.log(m),
+    );
+    const mcpConfigPath = path.join(work, 'mcp.json');
+    writeFileSync(
+      mcpConfigPath,
+      JSON.stringify({
+        mcpServers: {
+          rover: {
+            type: 'stdio',
+            command: this.d.mcpCommand.command,
+            args: this.d.mcpCommand.args,
+            env: { ROVERQA_BRIDGE_URL: bridge.url, ROVERQA_BRIDGE_TOKEN: bridge.token },
+          },
+        },
+      }),
+    );
+
+    let hands: Hands | null = null;
+    let sessions = 0;
+    let brainResult: BrainRunResult | null = null;
+    let steps = 0;
+    let status: JobResult['status'] = 'completed';
+    let detail: string | null = null;
+    const start = new Date();
+    const deadline = jobDeadline(a, start, this.d.maxMinutes ?? null);
+    try {
+      hands = await this.d.makeHands();
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
+      let handover: string | null = a.briefing.handover_summary;
+      for (;;) {
+        sessions++;
+        const r = await this.runSession(sessions, hands, handover, deadline, mcpConfigPath, brainCwd, env);
+        brainResult = r.brain;
+        steps += r.steps;
+        if (r.brain.endReason !== 'context_cutoff' || this.stopped) break;
+        handover = r.brain.lastText;
+      }
+      const end = brainResult?.endReason;
+      if (this.stopped || end === 'stopped') {
+        status = 'cancelled';
+        detail = 'stopped';
+      } else if (end === 'error') {
+        status = 'failed';
+        detail = brainResult?.error ?? 'brain failed';
+      } else {
+        detail = this.host?.doneResult ? `${this.host.doneResult.outcome}: ${this.host.doneResult.summary}` : (end ?? null);
+      }
+    } catch (e) {
+      status = 'failed';
+      detail = (e as Error).message.slice(0, 500);
+      this.log(`job failed: ${detail}`);
+    } finally {
+      // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.
+      this.host?.requestStop();
+      await Promise.race([this.host?.idle(), new Promise((r) => setTimeout(r, a.timeouts.stop_grace_ms).unref())]);
+      if (hands) this.log(`vision stats: ${JSON.stringify(hands.stats())}`);
+      await hands?.close().catch(() => {});
+      await bridge.close();
+      if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
+    }
+    link.sendDurable('job.status', { job_id: a.job.id, status, detail });
+    return { status, detail, sessions, brain: brainResult, steps };
+  }
+
+  private async runSession(
+    index: number,
+    hands: Hands,
+    handover: string | null,
+    deadline: Date | null,
+    mcpConfigPath: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+  ): Promise<{ brain: BrainRunResult; steps: number }> {
+    const a = this.d.assignment;
+    const { link } = this.d;
+    const sessionId = newId('session');
+    const brainModel = a.persona.brain_model ?? a.brain.model;
+    const session: AgentSession = {
+      id: sessionId,
+      job_id: a.job.id,
+      agent_id: this.d.agentId,
+      index,
+      claude_session_id: null,
+      environment: {
+        build_id: a.pinning.build_id,
+        data_seed: a.pinning.data_seed,
+        fresh_app: index === 1,
+        app_clock: a.pinning.frozen_clock,
+        viewport: a.persona.viewport,
+        locale: a.persona.locale,
+        timezone: a.persona.timezone,
+        platform: this.d.platform,
+        vision_model: a.vision.insight.model,
+        vision_family: a.vision.insight.family,
+        brain_model: brainModel,
+        roverqa_version: AGENT_VERSION,
+      },
+      started_at: nowIso(),
+      ended_at: null,
+      end_reason: null,
+      continuations: 0,
+      peak_context_tokens: 0,
+    };
+    link.sendDurable('session.started', { session });
+
+    this.host = new SessionHost(
+      {
+        projectId: a.job.project_id,
+        runId: a.job.run_id,
+        jobId: a.job.id,
+        sessionId,
+        agentId: this.d.agentId,
+        personaId: a.persona.id,
+        buildId: a.pinning.build_id,
+        visionEndpointId: a.vision.insight.id,
+        visionModel: a.vision.insight.model,
+        credentials: a.credentials,
+        vocabulary: a.briefing.vocabulary,
+        mode: a.briefing.mode,
+        cost: a.vision.cost,
+        timeouts: a.timeouts,
+      },
+      hands,
+      this.d.vision,
+      link,
+    );
+    if (this.stopped) this.host.requestStop();
+    const host = this.host;
+    const briefing = { ...a.briefing, handover_summary: handover };
+    const oauth = resolveSecretRef(a.brain.oauth_token_ref, env);
+
+    const onEvent = (e: StreamEvent) => {
+      if (e.kind === 'text') host.setBrainThought(e.text);
+      if (e.kind === 'message_usage') this.contextTokens = e.context;
+      if (e.kind === 'result') {
+        const rec: UsageRecord = {
+          id: newId('usage'),
+          project_id: a.job.project_id,
+          at: nowIso(),
+          source: 'brain',
+          purpose: 'brain_turn',
+          model: e.model ?? brainModel,
+          agent_id: this.d.agentId,
+          job_id: a.job.id,
+          session_id: sessionId,
+          persona_id: a.persona.id,
+          step_id: null,
+          vision_endpoint_id: null,
+          input_tokens: e.usage.input,
+          output_tokens: e.usage.output,
+          cache_read_tokens: e.usage.cacheRead,
+          cache_write_tokens: e.usage.cacheWrite,
+          image_count: 0,
+          duration_ms: Math.max(0, Math.round(e.durationMs)),
+          cost_usd: e.costUsd,
+        };
+        link.sendDurable('usage', { records: [rec] });
+      }
+      if (e.kind === 'rate_limit' && (e.sevenDayPct !== null || e.fiveHourPct !== null)) {
+        link.sendDurable('account_limits', {
+          sample: {
+            id: newId('limitSample'),
+            at: nowIso(),
+            source: 'stream_rate_limit_event',
+            five_hour_pct: e.fiveHourPct,
+            seven_day_pct: e.sevenDayPct,
+            five_hour_resets_at: e.fiveHourResetsAt,
+            seven_day_resets_at: e.sevenDayResetsAt,
+          },
+        });
+      }
+      if (e.kind === 'init' && e.memoryPaths)
+        this.log(`warning: claude reports memory paths ${JSON.stringify(e.memoryPaths)}; Claude Code memory should be off`);
+      this.d.onHeartbeatState?.({ sessionId, lastStepSeq: host.lastStepSeq || null, contextTokens: this.contextTokens });
+    };
+
+    this.brain = new BrainRunner({
+      claudeBin: this.d.claudeBin,
+      model: brainModel,
+      systemPrompt: buildSystemPrompt(a.persona, briefing, deadline),
+      firstPrompt: handover ? 'Continue exploring from where the previous session stopped. Start with look().' : firstPrompt(briefing),
+      continuation: a.brain.continuation,
+      cutoffTokens: a.brain.session_cutoff_tokens,
+      mcpConfigPath,
+      allowedTools: MCP_TOOL_NAMES.map((n) => `mcp__rover__${n}`),
+      cwd,
+      env: claudeEnv(env, {
+        // Tool calls can take minutes (Midscene re-planning); don't let the CLI time them out.
+        MCP_TOOL_TIMEOUT: String(a.timeouts.act_ms * 4 + 60_000),
+        MCP_TIMEOUT: '120000',
+        ...(oauth ? { CLAUDE_CODE_OAUTH_TOKEN: oauth } : {}),
+      }),
+      deadline,
+      isDone: () => host.doneResult !== null,
+      isStopped: () => this.stopped,
+      onEvent,
+      onStderr: (l) => this.log(`claude: ${l}`),
+    });
+    const brain = await this.brain.run();
+    const endReason: AgentSession['end_reason'] =
+      brain.endReason === 'context_cutoff'
+        ? 'context_cutoff'
+        : brain.endReason === 'stopped'
+          ? 'stopped'
+          : brain.endReason === 'error'
+            ? 'crashed'
+            : 'job_end';
+    link.sendDurable('session.ended', {
+      session_id: sessionId,
+      ended_at: nowIso(),
+      end_reason: endReason,
+      continuations: brain.continuations,
+      peak_context_tokens: brain.peakContextTokens,
+    });
+    this.log(
+      `session ${index} ended: ${brain.endReason}, ${brain.parts} parts, ${brain.toolCalls} tool calls, ${host.lastStepSeq} steps, peak context ${brain.peakContextTokens}`,
+    );
+    return { brain, steps: host.lastStepSeq };
+  }
+}
