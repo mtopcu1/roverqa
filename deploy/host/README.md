@@ -89,7 +89,7 @@ Agents you start by hand (`docker run ... roverqa-agent run` with an agent token
 | `control does not know this host credential` | The host was removed in the dashboard. Remove the volume (`docker volume rm roverqa-host`) and enroll again. |
 | Host shows **degraded**: "Docker is not reachable" | Mount the socket: `-v /var/run/docker.sock:/var/run/docker.sock`. Check that `docker version` works on the host. |
 | Host shows **degraded**: "agent image … is not on this host" | Run `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
-| Agent containers start but jobs never begin | The agents can't reach control. Set `ROVERQA_AGENT_CONTROL_URL` (and `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host). |
+| Agent containers start but jobs never begin | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
 | Host stays **offline** | Check `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
 | `client version 1.43 is too old. Minimum supported API version is 1.44` | The supervisor image predates Docker 29 support. Rebuild or pull a current `roverqa/host` (it asks the engine for its API version). |
 
@@ -103,7 +103,7 @@ Supervisor environment variables:
 | `ROVERQA_JOIN_TOKEN` | (none) | Single-use join token; only needed until the credential is stored. |
 | `ROVERQA_STATE_DIR` | `/var/lib/roverqa-host` | Where the host credential is kept (mode 0600). Mount a volume here. |
 | `ROVERQA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket inside the supervisor container. |
-| `ROVERQA_AGENT_CONTROL_URL` | the URL control sends | Control URL for agent containers, if it differs from what control advertises. |
+| `ROVERQA_AGENT_CONTROL_URL` | `ROVERQA_CONTROL_URL` | Control URL for agent containers (and the doctor), if it differs from the supervisor's. |
 | `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers. |
 | `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers (Chromium needs more than Docker's 64 MB). |
 
