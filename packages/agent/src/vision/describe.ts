@@ -1,26 +1,40 @@
 // Structured screen description (spike S0 `json` prompt + SPEC §20 scroll fields), its canonical text and identity key.
-import { type IdentityKey, SCREEN_KINDS, ScreenDescription } from '@roverqa/shared';
+import { ELEMENT_TYPES, type IdentityKey, SCREEN_KINDS, ScreenDescription, type ScreenElement } from '@roverqa/shared';
 
 type ScreenKind = (typeof SCREEN_KINDS)[number];
 
 import { extractJson, type VisionCaller } from './client.js';
 
-export function describePrompt(vocabulary: string[] = []): string {
-  const vocab = vocabulary.length
-    ? `\nKnown app areas (reuse these exact names when one fits): ${vocabulary.slice(0, 40).join(', ')}.`
-    : '';
-  return `You document the STRUCTURE of an app screen for a navigation map. Ignore content: names, numbers, dates, message bodies, list item text.${vocab}
+/** Elements the prompt asks for: enough for the frontier, few enough to keep the reply short (R1: describe ≈ 2 s). */
+export const MAX_PROMPT_ELEMENTS = 12;
+const CONTROL_TYPES = ELEMENT_TYPES.filter((t) => t !== 'text').join(', ');
+
+export interface DescribeVocabulary {
+  /** Area names already in the map (reuse when one fits). */
+  areas?: string[];
+  /** Overlay names already in the map. */
+  overlays?: string[];
+}
+
+export function describePrompt(vocabulary: string[] | DescribeVocabulary = []): string {
+  const v: DescribeVocabulary = Array.isArray(vocabulary) ? { areas: vocabulary } : vocabulary;
+  const areas = v.areas?.length ? `\nKnown app areas (reuse these exact names when one fits): ${v.areas.slice(0, 40).join(', ')}.` : '';
+  const overlays = v.overlays?.length ? `\nKnown overlay names (reuse when one fits): ${v.overlays.slice(0, 30).join(', ')}.` : '';
+  return `You document the STRUCTURE of an app screen for a navigation map, and every element a user could try.${areas}${overlays}
+Names (app_area, overlay) are generic and stable: never put content in them (no record titles, ids, user names, dates, counts, theme words like dark/light).
 Return ONLY a JSON object, no prose:
-{"app_area": "<section of the app in focus: the highlighted navigation item or the page title, 1-3 words>",
+{"app_area": "<section of the app in focus: the highlighted navigation item or the page heading's section, 1-3 words>",
  "screen_kind": "<one of: ${SCREEN_KINDS.join(', ')}>",
  "title": "<main heading text, verbatim, or null>",
  "nav_selected": "<text of the highlighted navigation item, or null>",
- "overlay": "<name of an open dialog, menu, popover or drawer, or null. A banner or toast is not an overlay>",
+ "overlay": "<generic name of an open dialog, menu, popover or drawer, e.g. 'edit task dialog', or null. A banner or toast is not an overlay>",
  "regions": ["<up to 6 layout regions, top-left to bottom-right, generic names like 'left sidebar', 'header', 'main list', 'detail pane', 'footer bar'>"],
- "primary_controls": ["<up to 8 visible button or tab labels, verbatim>"],
- "anomalies": ["<visible defects only: error messages, broken layout, overlapping or cut-off text, raw placeholders like {name} or undefined/NaN, blank areas that should have content. Empty list if none>"],
+ "anomalies": ["<visible defects only: error messages, broken layout, overlapping or cut-off text, raw placeholders like {name} or undefined/NaN, numbers that contradict each other, blank areas that should have content. Empty list if none>"],
  "scrollable": {"vertical": <true if a scrollbar or cut-off content shows the page scrolls vertically>, "horizontal": <true|false>},
- "more_content": {"below": <true if content continues below the visible area>, "right": <true if content continues to the right>}}`;
+ "more_content": {"below": <true if content continues below the visible area>, "right": <true if content continues to the right>},
+ "counters": ["<up to 6 visible count or total displays verbatim, e.g. pagination or footer text like 'Showing 1-16 of 41', 'Page 2 of 5', '3 selected', a badge count>"],
+ "occlusions": ["<elements that overlap, cover or cut off other elements, e.g. 'floating help button covers the Next link', 'last table column cut off at the right edge'. Empty list if none>"],
+ "elements": ["<up to ${MAX_PROMPT_ELEMENTS} CONTROLS a user could click, type into or toggle, as 'label|type|region|confidence'. Include the navigation items. Controls only: no plain text, no data values, no dates, no ids, no names. label = the control's own visible label (or a short generic description for icons); type = one of ${CONTROL_TYPES}; region = one of your regions; confidence that it reacts to a click = high, medium or low. Repeated rows or cards count ONCE with a generic label, e.g. 'task title link|link|main list|high', never one entry per record>"]}`;
 }
 
 const str = (v: unknown): string | null => {
@@ -43,25 +57,200 @@ function toKind(v: unknown): ScreenKind {
   return (SCREEN_KINDS as readonly string[]).includes(s) ? (s as ScreenKind) : 'other';
 }
 
+type ElementType = (typeof ELEMENT_TYPES)[number];
+const TYPE_ALIASES: Record<string, ElementType> = {
+  textbox: 'input',
+  textarea: 'input',
+  field: 'input',
+  'text field': 'input',
+  search: 'input',
+  dropdown: 'select',
+  combobox: 'select',
+  switch: 'toggle',
+  radio: 'checkbox',
+  'menu item': 'menu_item',
+  menuitem: 'menu_item',
+  'icon button': 'icon',
+  label: 'text',
+  heading: 'text',
+};
+
+function toElementType(v: unknown): ElementType {
+  const s = String(v ?? '')
+    .toLowerCase()
+    .trim();
+  if ((ELEMENT_TYPES as readonly string[]).includes(s)) return s as ElementType;
+  return TYPE_ALIASES[s] ?? TYPE_ALIASES[s.replace(/[_-]/g, ' ')] ?? 'other';
+}
+
+function toConfidence(v: unknown): ScreenElement['confidence'] {
+  const s = String(v ?? '')
+    .toLowerCase()
+    .trim();
+  if (s === 'high' || s === 'medium' || s === 'low') return s;
+  const n = Number(s);
+  if (Number.isFinite(n)) return n >= 0.75 ? 'high' : n >= 0.4 ? 'medium' : 'low';
+  return 'medium';
+}
+
+/** Labels that are data, not controls: dates, record keys, bare numbers, avatar initials. */
+const CONTENT_LABEL =
+  /^(?:\d+([.,:/-]\d+)*|[A-Z]{2,6}-\d+|[A-Z]{1,3}|\d{1,2}\s+\w{3,9}\.?\s+\d{4}|\w{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})$/;
+/** Regions that hold repeated records (rows, cards, columns). */
+const RECORD_REGION = /list|table|board|grid|card|column|result|feed|main/i;
+/** Same-type controls in one record region from this many on are one repeated control, not separate exits. */
+const REPEAT_COLLAPSE_AT = 4;
+
+/**
+ * Controls only, no content (spec §22): drop plain text and data-like labels, and collapse per-record controls
+ * ("Audit site navigation", "Fix footer links", ... in the main list) into one generic entry ("row link").
+ */
+export function cleanElements(elements: ScreenElement[]): ScreenElement[] {
+  const kept = elements.filter((e) => e.type !== 'text' && !CONTENT_LABEL.test(e.label.trim()));
+  const groups = new Map<string, ScreenElement[]>();
+  for (const e of kept) {
+    if (!e.region || !RECORD_REGION.test(e.region) || !['link', 'row', 'card', 'button', 'icon', 'checkbox'].includes(e.type)) continue;
+    const k = `${e.region}|${e.type}`;
+    groups.set(k, [...(groups.get(k) ?? []), e]);
+  }
+  const out: ScreenElement[] = [];
+  const emitted = new Set<string>();
+  for (const e of kept) {
+    const k = `${e.region}|${e.type}`;
+    const g = groups.get(k);
+    if (!g || g.length < REPEAT_COLLAPSE_AT) {
+      out.push(e);
+      continue;
+    }
+    if (emitted.has(k)) continue;
+    emitted.add(k);
+    out.push({
+      label: `row ${e.type.replace('_', ' ')}`,
+      type: e.type,
+      region: e.region,
+      confidence: e.confidence,
+      occluded: g.some((x) => x.occluded),
+    });
+  }
+  return out;
+}
+
+/**
+ * A reply cut off by the token limit: close the open string/arrays/object at the last complete list item, so the
+ * fields before the cut survive (elements come last in the prompt for this reason).
+ */
+export function repairTruncatedJson(text: string): unknown | null {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  const body = text.slice(start);
+  for (let cut = body.length; cut > 0; ) {
+    cut = Math.max(body.lastIndexOf('",', cut - 1), body.lastIndexOf('"]', cut - 1));
+    if (cut < 0) break;
+    const head = body.slice(0, cut + 1);
+    const opens: string[] = [];
+    let inStr = false;
+    for (let i = 0; i < head.length; i++) {
+      const ch = head[i]!;
+      if (inStr) {
+        if (ch === '\\') i++;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') inStr = true;
+      else if (ch === '{' || ch === '[') opens.push(ch);
+      else if (ch === '}' || ch === ']') opens.pop();
+    }
+    if (inStr) continue;
+    const closing = opens
+      .reverse()
+      .map((o) => (o === '{' ? '}' : ']'))
+      .join('');
+    try {
+      return JSON.parse(head + closing);
+    } catch {
+      // try an earlier cut
+    }
+  }
+  return null;
+}
+
+/** Elements come as compact 'label|type|region|confidence' strings (fewer output tokens) or as objects. */
+export function parseElements(v: unknown, max = 40): ScreenElement[] {
+  const out: ScreenElement[] = [];
+  const seen = new Set<string>();
+  for (const x of Array.isArray(v) ? v : []) {
+    let label: string | null;
+    let type: ElementType;
+    let region: string | null;
+    let confidence: ScreenElement['confidence'];
+    let occluded = false;
+    if (typeof x === 'string') {
+      const parts = x.split('|').map((p) => p.trim());
+      label = str(parts[0]);
+      type = toElementType(parts[1]);
+      region = str(parts[2]);
+      confidence = toConfidence(parts[3]);
+      occluded = /occluded|covered|cut off/i.test(parts.slice(4).join(' '));
+    } else if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>;
+      label = str(o.label ?? o.name ?? o.text);
+      type = toElementType(o.type);
+      region = str(o.region);
+      confidence = toConfidence(o.confidence);
+      occluded = bool(o.occluded);
+    } else continue;
+    if (!label) continue;
+    const key = `${label.toLowerCase()}|${type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label: label.slice(0, 80), type, region, confidence, occluded });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Overlay names must not carry content (ids, quoted titles, counts): "Edit WEB-1" -> "edit dialog" stays generic. */
+export function normaliseOverlay(overlay: string | null): string | null {
+  if (overlay == null) return null;
+  const s = overlay
+    .replace(/["'“”‘’][^"'“”‘’]*["'“”‘’]/g, ' ')
+    .replace(/[:—–-]\s.*$/, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !/\d/.test(w) && !/^#/.test(w))
+    .join(' ')
+    .trim();
+  return s === '' ? overlay.trim() : s;
+}
+
 /** Coerce a model reply into a valid ScreenDescription. Missing or malformed fields get safe defaults. */
 export function parseDescription(raw: string): { description: ScreenDescription; parsed: boolean } {
-  const j = extractJson(raw) as Record<string, unknown> | null;
+  const j = (extractJson(raw) ?? repairTruncatedJson(raw)) as Record<string, unknown> | null;
   const o = j ?? {};
   const scroll = (o.scrollable ?? {}) as Record<string, unknown>;
   const more = (o.more_content ?? {}) as Record<string, unknown>;
+  const elements = cleanElements(parseElements(o.elements));
   const description = ScreenDescription.parse({
     app_area: str(o.app_area) ?? 'unknown',
     screen_kind: toKind(o.screen_kind),
     title: str(o.title),
     nav_selected: str(o.nav_selected),
-    overlay: str(o.overlay),
+    overlay: normaliseOverlay(str(o.overlay)),
     regions: strList(o.regions, 6),
-    primary_controls: strList(o.primary_controls, 8),
+    primary_controls: o.primary_controls ? strList(o.primary_controls, 8) : primaryFrom(elements),
     anomalies: strList(o.anomalies, 20),
     scrollable: { vertical: bool(scroll.vertical), horizontal: bool(scroll.horizontal) },
     more_content: { below: bool(more.below), right: bool(more.right) },
+    elements,
+    counters: strList(o.counters, 12),
+    occlusions: strList(o.occlusions, 8),
   });
   return { description, parsed: j !== null };
+}
+
+/** Without primary_controls in the reply (prompt v2), derive them from the confident buttons and tabs. */
+function primaryFrom(elements: ScreenElement[]): string[] {
+  return elements
+    .filter((e) => (e.type === 'button' || e.type === 'tab') && e.confidence === 'high')
+    .map((e) => e.label)
+    .slice(0, 8);
 }
 
 const norm = (v: string | null): string => (v == null ? 'none' : v.toLowerCase().replace(/\s+/g, ' ').trim());
@@ -113,7 +302,7 @@ export interface DescribeResult {
 export async function describeScreen(
   vision: VisionCaller,
   png: Buffer,
-  opts: { temperature?: number; vocabulary?: string[] } = {},
+  opts: { temperature?: number; vocabulary?: string[] | DescribeVocabulary } = {},
 ): Promise<DescribeResult> {
   const r = await vision.call(png, describePrompt(opts.vocabulary), { temperature: opts.temperature ?? 0, json: true, maxTokens: 700 });
   const { description, parsed } = parseDescription(r.text);

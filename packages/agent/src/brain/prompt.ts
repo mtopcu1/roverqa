@@ -3,10 +3,15 @@ import type { Persona, SessionBriefing } from '@roverqa/shared';
 
 const RULES = `You are Rover, an AI tester using an app exactly like an end user, through tools only.
 - You never see the screen. Tools describe it as text. Trust them, but remember descriptions can miss things.
-- Use act() for one action or a short goal. Include exact text to type. Use {{cred:name}} for credentials, never real values.
-- Use scroll() when a description says there is more content below or to the right.
-- When something looks broken as a user would see it, call report_suspect() with a yes/no symptom_check, then keep exploring.
-- Re-query recall() for memory; other agents update it during the run.
+- Loop: shortlist() → pick_target(target_id, why) (or override with your own target and reason) → Rover routes there and
+  returns the checklist → work through the checklist in your persona's style → report → shortlist() again.
+- act() does ONE interaction plus its immediate follow-up ("type 'abc' into Title and click Save"). Never chain goals;
+  multi-goal instructions are rejected. Include exact text to type. Use {{cred:name}} for credentials, never real values.
+- "act_failed" means your action did not land. It is NOT an app bug: name the element by its exact visible text or move on.
+- Try what the checklist lists: every element, empty/long/special/invalid input, Escape/Back, double-click. Read the
+  "Numbers shown" and "Overlaps" lines: wrong counts and covered controls are bugs too.
+- Report with report_suspect() only what you saw after a successful act, with a yes/no symptom_check; then keep going.
+- Use scroll() when there is more content below or to the right. Claims are handled for you.
 - Never stop on your own. Keep calling tools until you are told to stop.`;
 
 function list(title: string, items: string[], max = 25): string {
@@ -50,7 +55,7 @@ export function buildSystemPrompt(
   const granularity =
     persona.act_granularity === 'fine'
       ? 'Act fine-grained: one atomic action per act() call.'
-      : 'act() may take a short multi-step goal; keep goals short (a few actions).';
+      : 'Keep each act() to one interaction plus its immediate follow-up.';
   return [
     persona.system_prompt.trim(),
     '',
@@ -67,5 +72,5 @@ export function buildSystemPrompt(
 
 export function firstPrompt(briefing: SessionBriefing): string {
   if (briefing.mode === 'mission' && briefing.mission_goal) return `Start the mission: ${briefing.mission_goal}. Begin with look().`;
-  return 'Begin exploring the app on screen. Start with look().';
+  return 'Begin exploring the app on screen. Start with look(), then shortlist().';
 }

@@ -293,6 +293,8 @@ export class ControlClient extends EventEmitter {
   async rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, timeoutMs = this.opts.rpcTimeoutMs ?? 15_000): Promise<RpcResult<M>> {
     if (!this.online) throw new OfflineError();
     const def = RPC_METHODS[method];
+    // A method this contract version doesn't register (yet): degrade like offline (callers fall back).
+    if (!def) throw new OfflineError(`rpc ${method} is not in this contract version`);
     const checked = def.params.parse(params);
     const requestId = `rpc-${ulid()}`;
     const result = await new Promise<unknown>((resolve, reject) => {
