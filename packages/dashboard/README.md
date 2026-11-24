@@ -1,0 +1,102 @@
+# @roverqa/dashboard
+
+The Rover QA web dashboard: overview, live feed, map, findings, runs, personas and fleet, usage and setup. Control serves the built files; for development it also runs on its own, on the synthetic sample dataset.
+
+## How it gets its data
+
+```mermaid
+flowchart LR
+  Pages[Pages] --> Hooks[React Query hooks]
+  Hooks --> Api{Api}
+  Api -- default --> Http[HTTP client<br/>API_ROUTES + zod] --> Control[control /api/v1]
+  Api -- mode fixtures --> Fx[Fixture adapter<br/>replay clock] --> Data[shared/fixtures/taskboard]
+  Control -- SSE LiveEvent --> Hooks
+  Fx -- step.created replay --> Hooks
+```
+
+- Both data sources implement one `Api` interface (`src/data/api.ts`). Pages never know which one they use.
+- The HTTP client builds every call from the contract's route table and validates each response with its zod schema.
+- Images load by hash: `/api/v1/blobs/<sha256>` from control, or the fixture blob folder.
+
+## Before you start
+
+- Node 22 and pnpm (see the repo root `package.json`).
+- Dependencies installed from the repo root.
+
+```bash
+pnpm install
+```
+
+## Steps
+
+1. Run it on the sample dataset (no control needed):
+
+   ```bash
+   pnpm --filter @roverqa/dashboard dev:fixtures
+   ```
+
+   Open `http://localhost:5173`. The two running agents replay their steps live, 3× faster than recorded. Add `?speed=<SPEED>` to the URL to change that.
+   - `<SPEED>`: replay speed, e.g. `1` for real time or `10` for fast.
+
+2. Run it against a local control on port 8640 (the dev server proxies `/api`):
+
+   ```bash
+   pnpm --filter @roverqa/dashboard dev
+   ```
+
+3. Build the static files control serves:
+
+   ```bash
+   pnpm --filter @roverqa/dashboard build
+   ```
+
+   The output is in `packages/dashboard/dist/`.
+
+## Check it works
+
+Run the unit tests and the browser smoke test (builds the app on the sample dataset, opens every page in Chromium):
+
+```bash
+pnpm --filter @roverqa/dashboard test && pnpm --filter @roverqa/dashboard test:e2e
+```
+
+You should see all Vitest tests pass, then `12 passed` from Playwright in well under a minute.
+
+> [!NOTE]
+> The first Playwright run needs a browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`.
+
+## Troubleshooting
+
+| Error | Fix |
+|---|---|
+| Blank page, console says `Cannot reach control` | Control isn't running on port 8640. Start it, or use `dev:fixtures`. |
+| A login form appears | Control wants the admin password set at first start. Sign in, or use `dev:fixtures`. |
+| `response does not match the contract` | Control and dashboard were built from different contracts. Rebuild both from the same commit. |
+| Playwright: `Executable doesn't exist` | Install the browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`. |
+| Playwright: `port 4179 is already in use` | Stop the other `vite preview`, or let the test reuse it (it does outside CI). |
+| Live feed stays on "No steps yet" | No agent has a running job. Start one from **Personas & fleet**. |
+
+## Reference
+
+| Script | What it does |
+|---|---|
+| `dev` | Dev server, data from control (`/api` proxied to `localhost:8640`) |
+| `dev:fixtures` | Dev server on the sample dataset |
+| `build` | Typecheck and build for control (`dist/`) |
+| `build:fixtures` | Build on the sample dataset (`dist-fixtures/`) |
+| `test` | Vitest: data adapters, formatters, contract checks |
+| `test:e2e` | Playwright smoke test on the `build:fixtures` output |
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VITE_DATA` | unset | `fixtures` serves the sample dataset (same as `--mode fixtures`) |
+| `VITE_CONTROL_URL` | same origin | Control's origin when the dashboard is hosted elsewhere |
+| `VITE_REPLAY_SPEED` | `3` | Fixture replay speed |
+
+| Code | Contents |
+|---|---|
+| `src/data/api.ts` | `Api` interface, typed HTTP client, SSE subscription |
+| `src/data/fixtures.ts` | Fixture adapter: every route on the sample dataset, replay clock |
+| `src/data/derive.ts`, `format.ts` | Pure view models and formatters (unit-tested) |
+| `src/styles/tokens.css` | Design tokens as CSS variables |
+| `src/pages/` | One file per page |
