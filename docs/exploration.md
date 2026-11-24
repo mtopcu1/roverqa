@@ -73,6 +73,13 @@ Chains like "open Settings, change the theme and go back" are rejected before an
 | `open the Status menu and choose Done` | `go to Members then invite a new member` |
 | `press Escape` | `1. open Settings 2. click Labels` |
 
+Questions are rejected the same way: `act()` does things, `look()` finds things out. The hint tells the brain to call `look()`.
+
+| Accepted | Rejected |
+|---|---|
+| `type "what is this?" into Title` | `count how many tasks are in Done and tell me` |
+| `check the "Remember me" box` | `is the Save button disabled?` |
+
 ## Routes
 
 `route_to(screen)` and every `pick_target` on another screen replay the known shortest path from control's memory:

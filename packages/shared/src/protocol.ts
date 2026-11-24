@@ -22,7 +22,16 @@ import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
-import { ElementOutcome, RouteEdgeBroken } from './model/steering.js';
+import {
+  ClaimRenewParams,
+  ClaimRenewResult,
+  ElementOutcome,
+  RouteEdgeBroken,
+  SteerPickParams,
+  SteerPickResult,
+  SteerShortlistParams,
+  SteerShortlistResult,
+} from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -114,6 +123,14 @@ export const RPC_METHODS = {
       from_start: z.boolean(),
     }),
   },
+  /** The map's area and overlay names, for the describe prompt (spec §22). */
+  'memory.vocabulary': { params: MemoryVocabularyParams, result: MemoryVocabularyResult },
+  /** ~5 scored open exits for this agent (spec §21.2): claims, the diversity brake and the random share applied. */
+  'steer.shortlist': { params: SteerShortlistParams, result: SteerShortlistResult },
+  /** Record the brain's choice (shortlist, random, override or free) and lease the target (spec §21.2, §21.7). */
+  'steer.pick': { params: SteerPickParams, result: SteerPickResult },
+  /** Renew the lease on the picked target while working on it (spec §21.7). */
+  'claim.renew': { params: ClaimRenewParams, result: ClaimRenewResult },
   'claim.acquire': {
     params: z.object({ job_id: id('job'), area: z.string().min(1) }),
     result: MCP_TOOLS.claim.output,

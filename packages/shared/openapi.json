@@ -4131,6 +4131,10 @@
                       "memory.recall",
                       "memory.find_screen",
                       "memory.route",
+                      "memory.vocabulary",
+                      "steer.shortlist",
+                      "steer.pick",
+                      "claim.renew",
                       "claim.acquire",
                       "claim.release",
                       "finding.dedupe_hint",
@@ -6531,7 +6535,7 @@
             "$ref": "#/components/schemas/DiscoveryEnd"
           },
           "randomness": {
-            "default": 0.15,
+            "default": 0.2,
             "type": "number",
             "minimum": 0,
             "maximum": 1
@@ -13481,6 +13485,22 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_locate_prompt": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "action_type": {
