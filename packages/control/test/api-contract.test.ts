@@ -1,0 +1,330 @@
+// Contract tests: every route in API_ROUTES is exercised, and every response body is parsed with the route's
+// `response` schema (errors with ApiError). A route without a case fails the coverage test.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { API_ROUTES, ApiError, type ApiRoute, LiveEvent, type OperationId } from '@roverqa/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import { sharedFixturesDir } from '../src/fixtures.js';
+import { seedFixtures } from '../src/seed.js';
+import { testControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+
+type T = ReturnType<typeof testControl>;
+let t: T;
+const covered = new Set<OperationId>();
+const P = 'prj_taskboard';
+const route = (op: OperationId) => (API_ROUTES as readonly ApiRoute[]).find((r) => r.operationId === op)!;
+
+/** Call an operation and validate the response against its contract. */
+async function op(
+  id: OperationId,
+  path: string,
+  opts: { method?: string; body?: unknown; headers?: Record<string, string>; expect?: number } = {},
+) {
+  covered.add(id);
+  const r = route(id);
+  const res = await t.call(opts.method ?? r.method.toUpperCase(), path, opts.body, opts.headers);
+  const want = opts.expect ?? ('status' in r && r.status ? r.status : 200);
+  if (res.status !== want) throw new Error(`${id}: expected ${want}, got ${res.status}: ${JSON.stringify(res.body)}`);
+  if (res.status >= 400) ApiError.parse(res.body);
+  else if (r.response) (r.response as z.ZodType).parse(res.body);
+  return res.body;
+}
+
+beforeAll(async () => {
+  t = testControl();
+  await seedFixtures(t.ctl, fixtures());
+});
+afterAll(() => t.close());
+
+describe('API contract', () => {
+  it('health and auth', async () => {
+    expect(await op('getHealth', '/api/v1/health', { headers: { authorization: '' } })).toMatchObject({ ok: true, protocol_version: 1 });
+    // No credentials → 401 ApiError, with first_start so the dashboard can show the "set password" screen.
+    const anon = await t.app.request('/api/v1/auth/me');
+    expect(anon.status).toBe(401);
+    expect(ApiError.parse(await anon.json()).error.details).toEqual({ first_start: true });
+    const login = await t.app.request('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password: 'pw-1' }),
+      headers: { 'content-type': 'application/json' },
+    });
+    covered.add('login');
+    expect(login.status).toBe(200);
+    route('login').response!.parse(await login.json());
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const me = await op('getMe', '/api/v1/auth/me', { headers: { authorization: '', cookie } });
+    expect(me).toEqual({ user: 'admin', via: 'session', first_start: false });
+    await op('login', '/api/v1/auth/login', { body: { password: 'wrong' }, headers: { authorization: '' }, expect: 401 });
+    await op('logout', '/api/v1/auth/logout', { headers: { authorization: '', cookie } });
+    expect((await t.app.request('/api/v1/auth/me', { headers: { cookie } })).status).toBe(401);
+    expect((await op('getMe', '/api/v1/auth/me')).via).toBe('token');
+  });
+
+  it('tokens', async () => {
+    const created = await op('createToken', '/api/v1/tokens', { body: { name: 'ci', scope: 'api' } });
+    expect(created.secret).toMatch(/^rqk_/);
+    expect((await op('listTokens', '/api/v1/tokens')).map((x: { id: string }) => x.id)).toContain(created.token.id);
+    await op('revokeToken', `/api/v1/tokens/${created.token.id}`);
+    await op('getMe', '/api/v1/auth/me', { headers: { authorization: `Bearer ${created.secret}` }, expect: 401 });
+    await op('revokeToken', '/api/v1/tokens/tok_doesnotexist', { expect: 404 });
+  });
+
+  it('projects, personas, credentials', async () => {
+    expect((await op('listProjects', '/api/v1/projects')).map((p: { id: string }) => p.id)).toContain(P);
+    const created = await op('createProject', '/api/v1/projects', {
+      body: {
+        name: 'Sample app',
+        target: { platform: 'web', ready: { kind: 'url', url: 'http://localhost:5173/' } },
+        vision_roles: { insight_endpoint_id: 'vep_localgpu' },
+      },
+    });
+    expect(created.id).toMatch(/^prj_/);
+    expect((await op('getProject', `/api/v1/projects/${created.id}`)).name).toBe('Sample app');
+    expect((await op('updateProject', `/api/v1/projects/${created.id}`, { body: { known_limits: ['x'] } })).known_limits).toEqual(['x']);
+    await op('getProject', '/api/v1/projects/prj_missing1', { expect: 404 });
+    await op('getProject', '/api/v1/projects/not-an-id', { expect: 400 });
+    const persona = { id: 'per_tester', name: 'Tester', system_prompt: 'Test things.' };
+    expect(
+      (await op('putPersona', `/api/v1/projects/${created.id}/personas/per_tester`, { method: 'PUT', body: persona })).viewport.width,
+    ).toBe(1280);
+    await op('putPersona', `/api/v1/projects/${created.id}/personas/per_other`, { method: 'PUT', body: persona, expect: 400 });
+    await op('deletePersona', `/api/v1/projects/${created.id}/personas/per_tester`);
+    await op('deletePersona', `/api/v1/projects/${created.id}/personas/per_tester`, { expect: 404 });
+    const cred = await op('putCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { body: { value: 's3cret' } });
+    expect(cred).toMatchObject({ name: 'demo-user.password', has_value: true });
+    expect(JSON.stringify(await op('listCredentials', `/api/v1/projects/${P}/credentials`))).not.toContain('s3cret');
+    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret' }]);
+    await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`);
+    await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { expect: 404 });
+  });
+
+  it('settings and vision health', async () => {
+    const s = await op('getSettings', '/api/v1/settings');
+    expect(s.embedder.match_threshold).toBe(0.985);
+    const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
+    expect(u.usage_caps).toEqual({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80 });
+    // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
+    const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
+    expect(h.reachable).toBe(false);
+    expect(h.problems.length).toBeGreaterThan(0);
+    await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_nothere/health', { expect: 404 });
+    const brain = await op('checkBrain', '/api/v1/settings/brain/check', { body: {} });
+    expect(brain).toMatchObject({ ok: false, cli_found: false, auth_ok: null });
+    expect(brain.problems.length).toBeGreaterThan(0);
+  });
+
+  it('code discovery status', async () => {
+    expect((await op('getCodeDiscovery', `/api/v1/projects/${P}/code-discovery`)).status).toBe('idle');
+    const started = await op('startCodeDiscovery', `/api/v1/projects/${P}/code-discovery`, {
+      body: { source: 'https://example.com/repo.git' },
+    });
+    expect(started).toMatchObject({ status: 'queued', source: 'https://example.com/repo.git' });
+    expect((await op('getCodeDiscovery', `/api/v1/projects/${P}/code-discovery`)).status).toBe('queued');
+    await op('getCodeDiscovery', '/api/v1/projects/prj_missing1/code-discovery', { expect: 404 });
+  });
+
+  it('runs, jobs, sessions, steps', async () => {
+    const page = await op('listRuns', `/api/v1/projects/${P}/runs?limit=2`);
+    expect(page.items).toHaveLength(2);
+    expect(page.page.next_cursor).not.toBeNull();
+    const next = await op('listRuns', `/api/v1/projects/${P}/runs?limit=2&cursor=${page.page.next_cursor}`);
+    expect(next.items).toHaveLength(1);
+    expect(
+      (await op('listRuns', `/api/v1/projects/${P}/runs?status=completed`)).items.every(
+        (r: { status: string }) => r.status === 'completed',
+      ),
+    ).toBe(true);
+    await op('listRuns', `/api/v1/projects/${P}/runs?limit=0`, { expect: 400 });
+
+    const run = await op('startRun', `/api/v1/projects/${P}/runs`, {
+      body: { fleet: [{ persona_id: 'per_breaker', mode: { kind: 'mission', goal: 'break the filters' }, count: 2 }] },
+    });
+    expect(run.status).toBe('queued');
+    await op('startRun', `/api/v1/projects/${P}/runs`, {
+      body: { fleet: [{ persona_id: 'per_breaker', mode: { kind: 'mission', goal: 'x', timeout_minutes: null } }] },
+      expect: 400,
+    });
+    await op('startRun', `/api/v1/projects/${P}/runs`, { body: { fleet: [] }, expect: 400 });
+    const detail = await op('getRun', `/api/v1/runs/${run.id}`);
+    expect(detail.jobs).toHaveLength(2);
+    expect((await op('getJob', `/api/v1/jobs/${detail.jobs[0].id}`)).status).toBe('queued');
+    expect(await op('listJobSessions', `/api/v1/jobs/${detail.jobs[0].id}/sessions`)).toEqual([]);
+    expect((await op('listJobSessions', '/api/v1/jobs/job_run1a/sessions')).map((s: { index: number }) => s.index)).toEqual([1, 2]);
+    await op('listJobSessions', '/api/v1/jobs/job_nothere1/sessions', { expect: 404 });
+    const stopped = await op('stopRun', `/api/v1/runs/${run.id}/stop`, { body: {} });
+    expect(stopped.status).toBe('cancelled');
+    expect((await op('getRun', `/api/v1/runs/${run.id}`)).jobs.every((j: { status: string }) => j.status === 'cancelled')).toBe(true);
+    await op('getRun', '/api/v1/runs/run_nothere1', { expect: 404 });
+
+    const split = await op('splitChangelog', `/api/v1/projects/${P}/missions/split`, {
+      body: { changelog: '- New filter bar\n- Faster board' },
+    });
+    expect(split.missions).toHaveLength(2);
+
+    const steps = await op('listSessionSteps', '/api/v1/sessions/ses_run1a1/steps?after_seq=3&limit=5');
+    expect(steps.items.map((s: { seq: number }) => s.seq)).toEqual([4, 5, 6, 7, 8]);
+    expect((await op('getStep', `/api/v1/steps/${steps.items[0].id}`)).seq).toBe(4);
+    await op('getStep', '/api/v1/steps/stp_nothere1', { expect: 404 });
+  });
+
+  it('agents', async () => {
+    const agents = await op('listAgents', '/api/v1/agents');
+    expect(agents.length).toBeGreaterThanOrEqual(2);
+    expect(await op('commandAgent', `/api/v1/agents/${agents[0].id}/commands`, { body: { command: 'pause' } })).toEqual({ queued: true });
+    await op('commandAgent', '/api/v1/agents/agt_nothere1/commands', { body: { command: 'pause' }, expect: 404 });
+    await op('commandAgent', `/api/v1/agents/${agents[0].id}/commands`, { body: { command: 'explode' }, expect: 400 });
+  });
+
+  it('map: snapshot, screens, observations, corrections, uncertain pairs, recompute', async () => {
+    const map = await op('getMap', `/api/v1/projects/${P}/map`);
+    expect(map.screens.length).toBe(fixtures().screens.length);
+    expect(map.map_version).toBe(7);
+    const screen = await op('getScreen', `/api/v1/screens/${map.screens[0].id}`);
+    expect(screen.observations.length).toBeGreaterThan(0);
+    await op('getScreen', '/api/v1/screens/scr_nothere1', { expect: 404 });
+    const obs = await op('listObservations', `/api/v1/projects/${P}/observations?screen_id=${map.screens[0].id}&limit=3`);
+    expect(obs.items.every((o: { member: { screen_id: string } }) => o.member.screen_id === map.screens[0].id)).toBe(true);
+    expect(
+      (await op('listObservations', `/api/v1/projects/${P}/observations?session_id=ses_run1a1&limit=500`)).items.length,
+    ).toBeGreaterThan(10);
+    expect(await op('listCorrections', `/api/v1/projects/${P}/corrections`)).toHaveLength(2);
+    const pairs = await op('listUncertainPairs', `/api/v1/projects/${P}/uncertain-pairs?status=open`);
+    expect(pairs).toHaveLength(1);
+
+    // Recompute with control's own matcher; the derived map is replaced and map_version moves on.
+    const drv = await op('recomputeMap', `/api/v1/projects/${P}/map/recompute`);
+    expect(drv.map_version).toBe(8);
+    const after = await op('getMap', `/api/v1/projects/${P}/map`);
+    expect(after.screens.length).toBeGreaterThan(5);
+    const board = after.screens.find((s: { name: string }) => s.name === 'Board overview');
+    expect(board).toBeDefined(); // the fixture's rename correction replays on the new derivation
+
+    // Rename, undo.
+    const anchor = (await op('listObservations', `/api/v1/projects/${P}/observations?screen_id=${after.screens[0].id}&limit=1`)).items[0]
+      .observation.id;
+    const cor = await op('createCorrection', `/api/v1/projects/${P}/corrections`, {
+      body: { kind: 'rename', anchor_observation_id: anchor, name: 'Renamed', screen_id_at_time: after.screens[0].id },
+    });
+    expect((await op('getScreen', `/api/v1/screens/${after.screens[0].id}`)).screen.name).toBe('Renamed');
+    expect((await op('undoCorrection', `/api/v1/corrections/${cor.id}/undo`)).undone_at).not.toBeNull();
+    await op('undoCorrection', `/api/v1/corrections/${cor.id}/undo`, { expect: 409 });
+    await op('createCorrection', `/api/v1/projects/${P}/corrections`, {
+      body: { kind: 'rename', anchor_observation_id: 'obs_nothere1', name: 'x', screen_id_at_time: after.screens[0].id },
+      expect: 400,
+    });
+
+    // Resolve an uncertain pair, if the recompute produced one; otherwise the 404 path.
+    const open = await op('listUncertainPairs', `/api/v1/projects/${P}/uncertain-pairs`);
+    if (open.length > 0)
+      expect((await op('resolveUncertainPair', `/api/v1/uncertain-pairs/${open[0].id}/resolve`, { body: { same: true } })).status).toBe(
+        'resolved_same',
+      );
+    await op('resolveUncertainPair', '/api/v1/uncertain-pairs/unc_nothere1/resolve', { body: { same: true }, expect: 404 });
+  });
+
+  it('findings', async () => {
+    const page = await op('listFindings', `/api/v1/projects/${P}/findings`);
+    expect(page.items).toHaveLength(3);
+    const suspect = page.items.find((f: { status: string }) => f.status === 'suspect');
+    expect((await op('listFindings', `/api/v1/projects/${P}/findings?status=suspect`)).items).toHaveLength(1);
+    expect((await op('getFinding', `/api/v1/findings/${suspect.id}`)).id).toBe(suspect.id);
+    const rejected = await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, {
+      body: { action: 'reject', note: 'false positive' },
+    });
+    expect(rejected.status).toBe('rejected');
+    expect(rejected.history.at(-1)).toMatchObject({ from: 'suspect', to: 'rejected', actor: 'user', note: 'false positive' });
+    // rejected → known_limit is not in FINDING_TRANSITIONS.
+    await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, { body: { action: 'mark_known_limit' }, expect: 409 });
+    expect((await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, { body: { action: 'retry_repro' } })).status).toBe(
+      'repro_queued',
+    );
+    await op('getFinding', '/api/v1/findings/fnd_nothere1', { expect: 404 });
+    // file_issue: only from confirmed; the issue filer itself is the W2 findings flow (503 until then).
+    await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, { body: { action: 'file_issue' }, expect: 409 });
+    const confirmed = page.items.find((f: { status: string }) => f.status === 'confirmed');
+    await op('findingAction', `/api/v1/findings/${confirmed.id}/actions`, { body: { action: 'file_issue' }, expect: 503 });
+  });
+
+  it('usage', async () => {
+    const recs = await op('listUsageRecords', `/api/v1/projects/${P}/usage/records?source=brain&limit=10`);
+    expect(recs.items).toHaveLength(10);
+    expect(recs.items.every((r: { source: string }) => r.source === 'brain')).toBe(true);
+    const sum = await op(
+      'getUsageSummary',
+      `/api/v1/usage/summary?from=2026-11-20T00:00:00.000Z&to=2026-11-25T00:00:00.000Z&bucket=day&project_id=${P}`,
+    );
+    expect(sum.buckets).toHaveLength(5);
+    expect(sum.buckets.reduce((s: number, b: { steps: number }) => s + b.steps, 0)).toBe(fixtures().steps.length);
+    expect(sum.per_persona.length).toBeGreaterThan(0);
+    expect(sum.account.length).toBeGreaterThan(0);
+    expect(sum.tokens_per_confirmed_finding).toBeGreaterThan(0);
+    await op('getUsageSummary', '/api/v1/usage/summary?from=2026-11-25T00:00:00.000Z&to=2026-11-20T00:00:00.000Z', { expect: 400 });
+    await op('getUsageSummary', '/api/v1/usage/summary', { expect: 400 });
+  });
+
+  it('blobs: agent upload (content-addressed) and fetch', async () => {
+    const sha = fixtures().observations[0]!.image.sha256;
+    const data = readFileSync(join(sharedFixturesDir(), 'blobs', `${sha}.png`));
+    const fresh = 'a'.repeat(64);
+    const put = (s: string, body: Uint8Array, token = t.agentToken) =>
+      t.app.request(`/api/v1/agent/blobs/${s}`, {
+        method: 'PUT',
+        body,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'image/png' },
+      });
+    covered.add('agentPutBlob');
+    const again = await put(sha, new Uint8Array(data));
+    expect(again.status).toBe(200);
+    expect(route('agentPutBlob').response!.parse(await again.json())).toMatchObject({ stored: false, image: { sha256: sha, width: 1280 } });
+    expect((await put(fresh, new Uint8Array(data))).status).toBe(400); // hash mismatch
+    expect((await put(sha, new Uint8Array(data), t.apiToken)).status).toBe(401); // API tokens can't use agent routes
+
+    covered.add('getBlob');
+    const got = await t.app.request(`/api/v1/blobs/${sha}`, { headers: { authorization: `Bearer ${t.apiToken}` } });
+    expect(got.status).toBe(200);
+    expect(got.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await got.arrayBuffer()).equals(data)).toBe(true);
+    await op('getBlob', `/api/v1/blobs/${'0'.repeat(64)}`, { expect: 404 });
+  });
+
+  it('live events over SSE', async () => {
+    covered.add('streamEvents');
+    const ac = new AbortController();
+    const res = await t.app.request(`/api/v1/projects/${P}/events`, {
+      headers: { authorization: `Bearer ${t.apiToken}` },
+      signal: ac.signal,
+    });
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const nextEvent = async () => {
+      while (!buf.includes('\n\n')) buf += dec.decode((await reader.read()).value);
+      const [chunk, ...rest] = buf.split('\n\n');
+      buf = rest.join('\n\n');
+      const lines = Object.fromEntries(chunk!.split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
+      return { event: lines.event, data: JSON.parse(lines.data!) };
+    };
+    expect((await nextEvent()).event).toBe('ready');
+    t.ctl.bus.publish(P, { type: 'map.updated', map_version: 99 });
+    const e = await nextEvent();
+    expect(e.event).toBe('map.updated');
+    expect(LiveEvent.parse(e.data)).toEqual({ type: 'map.updated', map_version: 99 });
+    ac.abort();
+    await op('streamEvents', '/api/v1/projects/prj_missing1/events', { expect: 404 });
+  });
+
+  it('unknown API paths are ApiError 404s', async () => {
+    const r = await t.call('GET', '/api/v1/nope');
+    expect(r.status).toBe(404);
+    ApiError.parse(r.body);
+  });
+
+  it('covers every route in API_ROUTES', () => {
+    covered.add('agentWebSocket'); // agent-ws.test.ts
+    const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));
+    expect(missing).toEqual([]);
+  });
+});

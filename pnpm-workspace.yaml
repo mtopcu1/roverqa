@@ -3,3 +3,6 @@ packages:
 allowBuilds:
   esbuild: true
   better-sqlite3: true
+  # transformers.js deps (control embedder): the CPU runtime ships prebuilt, the install scripts only fetch extras.
+  onnxruntime-node: false
+  protobufjs: false

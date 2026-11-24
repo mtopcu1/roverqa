@@ -1,0 +1,139 @@
+// HTTP API (Hono). Every route in API_ROUTES is registered from the table: params, query and body are validated with
+// the route's zod schemas, the handler's result is parsed with the route's `response` schema, and every error is an
+// ApiError body. The agent WebSocket upgrade is handled by the Node server (see server.ts), not here.
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId } from '@roverqa/shared';
+import { type Context, Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
+import { ZodError, type z } from 'zod';
+import { bearer, type Caller } from '../auth.js';
+import type { Control } from '../context.js';
+import { ControlError } from '../util/errors.js';
+import { handlers } from './handlers.js';
+
+export interface Req {
+  c: Context;
+  params: Record<string, string>;
+  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
+  query: any;
+  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
+  body: any;
+  caller: Caller | { via: 'agent'; token_id: string };
+}
+
+export type Handler = (ctl: Control, req: Req) => unknown | Promise<unknown>;
+
+const honoPath = (p: string) => p.replace(/\{(\w+)\}/g, ':$1');
+
+function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
+  if (e instanceof ControlError) return c.json(e.toBody(), e.status as 400);
+  if (e instanceof ZodError) {
+    return c.json(
+      {
+        error: {
+          code: 'bad_request',
+          message: 'validation failed',
+          details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        },
+      },
+      400,
+    );
+  }
+  log('error', 'unhandled error', { error: String((e as Error)?.stack ?? e) });
+  return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
+}
+
+function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
+  const secret = bearer(c.req.header('authorization'));
+  if (route.tag === 'agent-transport') {
+    const v = secret ? ctl.auth.verifyToken(secret, 'agent') : null;
+    if (v?.status === 'ok') return { via: 'agent', token_id: v.token.id };
+    throw new ControlError('unauthorized', 'agent token required');
+  }
+  if (secret) {
+    const v = ctl.auth.verifyToken(secret, 'api');
+    if (v.status === 'ok') return { via: 'token', token_id: v.token.id, name: v.token.name };
+    throw new ControlError('unauthorized', v.status === 'revoked' ? 'token revoked' : 'invalid token');
+  }
+  const sid = getCookie(c, 'roverqa_session');
+  if (sid && ctl.auth.checkSession(sid)) return { via: 'session' };
+  throw new ControlError('unauthorized', 'login required', { first_start: ctl.auth.isFirstStart() });
+}
+
+export function createApp(ctl: Control): Hono {
+  const app = new Hono();
+
+  for (const route of API_ROUTES as readonly ApiRoute[]) {
+    if (route.operationId === 'agentWebSocket') continue;
+    const handler = handlers[route.operationId as Exclude<OperationId, 'agentWebSocket'>] as Handler;
+    app.on(route.method.toUpperCase(), honoPath(route.path), async (c) => {
+      try {
+        const caller = 'public' in route && route.public ? ({ via: 'session' } as const) : authenticate(ctl, c, route);
+        const params = 'params' in route && route.params ? (route.params.parse(c.req.param()) as Record<string, string>) : {};
+        const query = 'query' in route && route.query ? route.query.parse(c.req.query()) : {};
+        let body: unknown;
+        if ('body' in route && route.body) {
+          let raw: unknown;
+          try {
+            raw = await c.req.json();
+          } catch {
+            throw new ControlError('bad_request', 'body must be JSON');
+          }
+          body = route.body.parse(raw);
+        }
+        const out = await handler(ctl, { c, params, query, body, caller });
+        if (out instanceof Response) return out;
+        const schema = route.response as z.ZodType | null;
+        let validated: unknown;
+        try {
+          validated = schema ? schema.parse(out) : out;
+        } catch (e) {
+          ctl.log('error', 'response failed its contract schema', { operation: route.operationId, error: String(e) });
+          throw new ControlError('internal', `response of ${route.operationId} failed validation`);
+        }
+        return c.json(validated as object, ('status' in route && route.status ? route.status : 200) as 200);
+      } catch (e) {
+        return errorResponse(c, e, ctl.log);
+      }
+    });
+  }
+
+  app.all(`${API_PREFIX}/*`, (c) => c.json({ error: { code: 'not_found', message: `no route ${c.req.method} ${c.req.path}` } }, 404));
+
+  if (ctl.dashboardDir) {
+    const root = resolve(ctl.dashboardDir);
+    app.get('*', (c) => serveStatic(c, root));
+  }
+  return app;
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json',
+};
+
+/** Serve the dashboard build; unknown paths fall back to index.html (client-side routing). */
+function serveStatic(c: Context, root: string): Response {
+  const rel = decodeURIComponent(c.req.path).replace(/^\/+/, '');
+  let file = resolve(root, rel);
+  if (file !== root && !file.startsWith(root + sep)) return c.text('not found', 404);
+  if (!existsSync(file) || statSync(file).isDirectory()) file = join(root, 'index.html');
+  if (!existsSync(file)) return c.text('dashboard not built', 404);
+  const ext = extname(file);
+  const headers: Record<string, string> = { 'content-type': MIME[ext] ?? 'application/octet-stream' };
+  headers['cache-control'] = ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable';
+  return new Response(readFileSync(file), { headers });
+}
