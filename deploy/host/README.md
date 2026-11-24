@@ -71,7 +71,7 @@ You should see `joined control` (first start only) and `connected to control`. W
 | In the host menu | What happens |
 |---|---|
 | Max agents | The new limit applies at once. Running jobs are never stopped. |
-| Doctor | Runs host checks plus `roverqa-agent doctor` in a throwaway container of the agent image. The first failing check shows up as the fix hint. |
+| Doctor | Runs host checks plus `roverqa-agent doctor` in a throwaway container of the agent image. The vision endpoint and the Claude token come from control with each job, so the doctor skips those. The first failing check shows up as the fix hint. |
 | Update | Re-pulls the agent image. With a version, the supervisor also pulls `roverqa/host:<version>` and replaces its own container (same settings and volume). This is best effort: if it fails, update by hand (`docker pull`, `docker rm -f roverqa-host`, run step 3 again; the volume keeps the credential). |
 | Drain | Running jobs finish; no new ones start here. |
 | Revoke & remove | The host credential stops working at once. The supervisor and its agents are disconnected, and their jobs fail. On the host, run `docker rm -f roverqa-host` and `docker volume rm roverqa-host`. |
