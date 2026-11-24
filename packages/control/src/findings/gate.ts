@@ -13,13 +13,12 @@ export function evaluateGate(g: SuspectGate | null | undefined): GateResult {
   if (act) {
     const v = act.verification;
     // SPEC §22: a failed act (retried or not) never becomes a suspect by itself; dead controls are reported by the
-    // agent as element outcomes, not through report_suspect.
+    // agent as element outcomes, not through report_suspect. `verified: null` stays open: for Escape/hover/scroll
+    // "nothing changed" can be the symptom itself, and the symptom check decides.
     if (v.verified === false)
       return fail(
         `the act in step ${act.step_id} was not verified (${v.outcome}, ${v.method}${v.retried ? ', after a retry' : ''}${v.note ? `: ${v.note}` : ''}); likely a missed click`,
       );
-    if (v.verified === null && v.outcome === 'inert')
-      return fail(`the act in step ${act.step_id} changed nothing and could not be verified; likely a missed click`);
   }
   return { act: act ?? null, symptom: s, passed: true, reason: null };
 }

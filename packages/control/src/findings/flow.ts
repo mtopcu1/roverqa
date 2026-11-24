@@ -218,7 +218,8 @@ export class FindingsPipeline implements FindingsFlow {
     if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
     if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
     const policy = this.d.policy();
-    const attempts = f.repro_attempts.filter((a) => a.job_id === job.id && a.outcome !== null);
+    // Errors (crash, stop) say nothing about the bug; only finished attempts count.
+    const attempts = f.repro_attempts.filter((a) => a.job_id === job.id && a.outcome !== null && a.outcome !== 'error');
     const reproduced = attempts.filter((a) => a.outcome === 'reproduced').length;
     const broken = attempts.filter((a) => a.outcome === 'path_failed').length;
     const summary = `${reproduced}/${attempts.length} attempts reproduced${broken ? `, ${broken} with a broken path` : ''}`;
@@ -227,7 +228,7 @@ export class FindingsPipeline implements FindingsFlow {
         f.id,
         'not_reproduced',
         'control',
-        `repro job ${job.status} without attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`,
+        `repro job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`,
       );
       return;
     }

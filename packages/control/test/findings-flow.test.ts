@@ -147,7 +147,7 @@ async function finishJob(jobId: string): Promise<void> {
 }
 
 /** Play a repro job: accept, send one attempt per outcome, complete. */
-async function playRepro(outcomes: ('reproduced' | 'not_reproduced' | 'path_failed')[]): Promise<Assign['payload']> {
+async function playRepro(outcomes: ('reproduced' | 'not_reproduced' | 'path_failed' | 'error')[]): Promise<Assign['payload']> {
   const a = (await agent.waitFor((m) => m.type === 'job.assign' && m.payload.job.kind === 'repro', { includePast: true })) as Assign;
   agent.received = agent.received.filter((m) => m !== a);
   const p = a.payload;
@@ -169,7 +169,7 @@ async function playRepro(outcomes: ('reproduced' | 'not_reproduced' | 'path_fail
         outcome,
         failed_at_step: outcome === 'path_failed' ? 2 : null,
         vision_check:
-          outcome === 'path_failed'
+          outcome === 'path_failed' || outcome === 'error'
             ? null
             : { question: p.repro!.symptom_check, answer: outcome === 'reproduced' ? 'yes' : 'no', explanation: 'checked', image },
       },
@@ -255,6 +255,7 @@ describe('findings flow', () => {
     [['reproduced', 'not_reproduced', 'not_reproduced'], 'flaky', '1/3 attempts reproduced'],
     [['not_reproduced', 'path_failed', 'not_reproduced'], 'not_reproduced', '0/3 attempts reproduced, 1 with a broken path'],
     [['reproduced', 'reproduced', 'reproduced'], 'confirmed', '3/3 attempts reproduced'],
+    [['reproduced', 'error', 'reproduced'], 'confirmed', '2/2 attempts reproduced'],
   ] as const)('repro outcomes %j → %s', async (outcomes, status, note) => {
     const { jobId, steps } = await exploreSteps();
     const s = suspect(steps);
