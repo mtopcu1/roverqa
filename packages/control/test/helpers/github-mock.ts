@@ -96,6 +96,11 @@ export class GitHubMock {
       this.issues.push({ number, title: body.title, body: body.body, labels: body.labels, state: 'open' });
       return reply(201, { number, html_url: `https://github.com/example-org/taskboard/issues/${number}` });
     }
+    if (M === 'GET' && on(/^\/issues\/(\d+)$/)) {
+      const issue = this.issues.find((i) => i.number === Number(r[1]));
+      if (!issue) return reply(404, { message: 'Not Found' });
+      return reply(200, { number: issue.number, state: issue.state, labels: issue.labels.map((name) => ({ name })) });
+    }
     if (M === 'POST' && on(/^\/issues\/(\d+)\/comments$/)) {
       this.comments.push({ issue: Number(r[1]), body: body.body });
       return reply(201, {});
