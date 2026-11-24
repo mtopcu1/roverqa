@@ -43,6 +43,13 @@ const ScreenSummary = z.object({
   claimed_by_other: z.boolean(),
 });
 
+/** Where memory suggests going next (spec §21.2). */
+const ShortlistView = z.object({
+  targets: z.array(ShortlistTarget),
+  brake: z.object({ area: z.string(), share: z.number() }).nullable(),
+  free_exploration: z.object({ offered: z.boolean(), reason: z.string() }),
+});
+
 /** Tool definitions. `input` is a z.object so its `.shape` can be passed to the MCP SDK's registerTool. */
 export const MCP_TOOLS = {
   look: {
@@ -72,6 +79,8 @@ export const MCP_TOOLS = {
       rejected: z.string().nullable().optional(),
       /** Arrival checklist (spec §21.6), set when the act arrived on a screen not worked on yet in this session. */
       checklist: ArrivalChecklist.nullable().optional(),
+      /** Shortlist pushed by the agent when the brain hasn't picked a target for a while or the screen is done. */
+      shortlist: ShortlistView.nullable().optional(),
     }),
   },
   scroll: {
@@ -118,11 +127,7 @@ export const MCP_TOOLS = {
     description:
       'Where to explore next: ~5 scored targets (screen + element or region) from memory, each with a one-line reason. Pick one with pick_target(), or override with your own target and reason.',
     input: z.object({}),
-    output: z.object({
-      targets: z.array(ShortlistTarget),
-      brake: z.object({ area: z.string(), share: z.number() }).nullable(),
-      free_exploration: z.object({ offered: z.boolean(), reason: z.string() }),
-    }),
+    output: ShortlistView,
   },
   pick_target: {
     description:
