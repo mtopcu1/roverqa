@@ -57,7 +57,8 @@ describe('identity keys v2 (spec §22)', () => {
     expect(normaliseOverlay('Edit WEB-1')).toBe('edit');
     expect(normaliseOverlay('Edit task: Write launch copy')).toBe('edit task');
     expect(normaliseOverlay("Delete task 'Audit site navigation v2'?")).toBe('delete task');
-    expect(normaliseOverlay('The New Task dialog')).toBe('new task dialog');
+    expect(normaliseOverlay('The New Task dialog')).toBe('new task');
+    expect(normaliseOverlay('Dialog')).toBe('dialog');
     expect(normaliseOverlay('#42')).toBe('overlay');
     expect(normaliseOverlay(null)).toBeNull();
   });
@@ -70,6 +71,8 @@ describe('identity keys v2 (spec §22)', () => {
     // The app's brand without the project name's suffix still counts as the app name.
     expect(normaliseArea({ app_area: 'Sample', nav_selected: 'Board', title: null }, { appNames: ['Sample App staging'] })).toBe('board');
     expect(normaliseArea({ app_area: 'Board', nav_selected: null, title: null }, { appNames: ['Sample App staging'] })).toBe('board');
+    expect(normaliseArea({ app_area: 'Sample App', nav_selected: 'Board', title: null }, { appNames: ['SampleApp demo'] })).toBe('board');
+    expect(normaliseArea({ app_area: 'Auth Screen', nav_selected: null, title: null })).toBe('auth');
   });
 
   it('scroll position is not part of the key', () => {
