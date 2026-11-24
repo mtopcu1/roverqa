@@ -17,6 +17,7 @@ import { streamSSE } from 'hono/streaming';
 import { SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
+import { healthHandlers } from '../health/http.js';
 import {
   all,
   correctionFromRow,
@@ -306,9 +307,7 @@ export const handlers: Handlers = {
   checkBrain: (ctl) => checkBrain(ctl),
   // Settings backend (W2): implemented in the settings PR; until then these answer 503.
   ...secretHandlers,
-  getHealthChecks: notYet,
-  runHealthChecks: notYet,
-  getHealthSummary: notYet,
+  ...healthHandlers,
   getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),
   startCodeDiscovery: (ctl, { params, body }) => ctl.codeDiscovery.start(params.project_id!, body.source, body.notes),
 

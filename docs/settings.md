@@ -91,10 +91,48 @@ Turn masking off per credential with `mask_in_screenshots: false` (not recommend
 > [!NOTE]
 > The vision model still sees the value while Midscene types it: the act instruction carries it, because Midscene types what it is told. Use a local vision server for apps with real-looking credentials.
 
+## System health
+
+Control checks every dependency on start, every 60 s and on demand. Each row has a status (`ok`, `warn`, `fail`, `unknown`), a detail line, a metric and, when something is wrong, a fix you can paste.
+
+| Check | id | What it tests | Typical fix |
+|---|---|---|---|
+| Control | `control` | Database query, DB and blob sizes, free disk in the data dir | Free disk space |
+| Vision | `vision:<endpoint id>` | `/models` reachable, model served, no thinking output, context ≥ 24 000 tokens, locate latency on a small probe image | `vllm serve <MODEL> --max-model-len 32768` |
+| Agents | `agents` | Connected agents, heartbeat age | Start an agent |
+| Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every 6 h, or 10 min on demand) | `claude setup-token`, then replace the secret |
+| Target app | `target:<project id>` | Health URL answers; reset hook configured | `curl -i <URL>` on an agent host |
+| GitHub | `github:<project id>` | Token accepted, write access, issues on, expiry (stored on the secret) | New fine-grained token |
+| Embedder | `embedder` | One embedding, time per screen | Give control network access once for the model download |
+
+### Check it works
+
+1. Run all checks now (bash):
+
+   ```bash
+   curl -s -X POST http://<CONTROL>/api/v1/health/run -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d '{}'
+   ```
+
+   One row only: `-d '{"check_id":"vision:<ENDPOINT_ID>"}'`.
+
+2. Read the sidebar summary (bash):
+
+   ```bash
+   curl -s http://<CONTROL>/api/v1/health/summary -H "authorization: Bearer <API_TOKEN>"
+   ```
+
+   You should see `"status":"ok"` and an empty `problems` list once everything is set up.
+
+> [!NOTE]
+> The target app's URL is often reachable only from inside the agent container. Control then reports `warn` with "not reachable from control"; agents still check it at job start.
+
 ## API
 
 | Method | Path | What |
 |---|---|---|
+| `GET` | `/api/v1/health/checks` | Latest result of every check |
+| `POST` | `/api/v1/health/run` | Run all checks now, or one (`{"check_id": …}`) |
+| `GET` | `/api/v1/health/summary` | Worst status and problem rows (sidebar) |
 | `GET` | `/api/v1/settings/secrets` | List: name, kind, hint, age, expiry, `used_by` |
 | `PUT` | `/api/v1/settings/secrets/{name}` | Set or replace (`value`, `kind`, `description`, `label`, `expires_at`) |
 | `DELETE` | `/api/v1/settings/secrets/{name}` | Delete; `409` while config uses it, unless `?force=true` |
@@ -108,4 +146,7 @@ Turn masking off per credential with `mask_in_screenshots: false` (not recommend
 | `The secret-store key does not match the key this database was created with.` | Start with the original key. |
 | `secret … can't be decrypted` warning in the log | The value was written with another key or an older format. Set it again. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
+| Vision row: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
+| Vision row: `context length not reported` | Ollama doesn't report it: set `OLLAMA_CONTEXT_LENGTH=32768`, then the row stays `warn` (can't verify). |
+| Claude token row `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. Install the claude CLI on control to check it there. |
 | Agent logs `claude` auth errors | The token expired: run `claude setup-token` again and replace the secret. |

@@ -26,6 +26,7 @@ flowchart LR
 | Runs | `src/runs/` | Runs, jobs, `JobAssignment`, timeouts, graceful stop. |
 | Findings | `src/findings/` | Suspects and `FINDING_TRANSITIONS`. The repro/issue flow plugs in via `FindingsFlow`. |
 | Usage | `src/usage/` | `UsageRecord` ingest and the four-chart summary. |
+| Health | `src/health/` | One check per dependency with fix hints, every 60 s and on demand. See [docs/settings.md](../../docs/settings.md#system-health). |
 | Secrets | `src/credentials/` | Write-only secret store (AES-256-GCM), `secret:NAME` resolution at the point of use, log redaction. See [docs/settings.md](../../docs/settings.md). |
 
 ## Before you start
