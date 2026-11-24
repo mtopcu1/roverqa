@@ -244,7 +244,45 @@ export class Steering {
     return out;
   }
 
-  private frontierScreens(projectId: string): FrontierScreen[] {
+  /**
+   * Screens that changed in this build: their described element set differs from earlier builds, or they appear
+   * only in this build while earlier builds were explored too. The map's own `changed_in_build` wins when set.
+   */
+  changedScreens(projectId: string, buildId: string | null): Set<string> {
+    const out = new Set<string>();
+    if (!buildId) return out;
+    const rows = all<{ screen_id: string; build_id: string | null; description_json: string }>(
+      this.db,
+      `SELECT m.screen_id, o.build_id, o.description_json FROM observations o JOIN screen_members m ON m.observation_id = o.id
+        WHERE o.project_id = ?`,
+      projectId,
+    );
+    if (!rows.some((r) => r.build_id !== buildId)) return out;
+    const sets = new Map<string, { now: Set<string>; before: Set<string>; seenBefore: boolean; seenNow: boolean }>();
+    for (const r of rows) {
+      const x = sets.get(r.screen_id) ?? { now: new Set<string>(), before: new Set<string>(), seenBefore: false, seenNow: false };
+      sets.set(r.screen_id, x);
+      const keys = ((JSON.parse(r.description_json).elements ?? []) as { label: string; type: string; region: string | null }[]).map(
+        elementKey,
+      );
+      if (r.build_id === buildId) {
+        x.seenNow = true;
+        for (const k of keys) x.now.add(k);
+      } else {
+        x.seenBefore = true;
+        for (const k of keys) x.before.add(k);
+      }
+    }
+    for (const [sid, x] of sets) {
+      if (!x.seenNow) continue;
+      const differs = x.now.size !== x.before.size || [...x.now].some((k) => !x.before.has(k));
+      if (!x.seenBefore || (x.before.size > 0 && differs)) out.add(sid);
+    }
+    return out;
+  }
+
+  private frontierScreens(projectId: string, buildId: string | null = null): FrontierScreen[] {
+    const changed = this.changedScreens(projectId, buildId);
     return this.map.screens(projectId).map((s) => ({
       id: s.id,
       name: s.name,
@@ -253,7 +291,7 @@ export class Steering {
       has_unseen_scroll: s.has_unseen_scroll,
       regions_seen: s.regions_seen,
       seed_only: s.seed_only,
-      changed_in_build: s.changed_in_build,
+      changed_in_build: s.changed_in_build ?? (changed.has(s.id) ? buildId : null),
     }));
   }
 
@@ -324,7 +362,7 @@ export class Steering {
     const mode = job.mode;
     const random_share = mode?.kind === 'discovery' ? mode.randomness : this.cfg.random_share;
     return {
-      screens: this.frontierScreens(projectId),
+      screens: this.frontierScreens(projectId, run?.build_id ?? null),
       elements: [...this.elements(projectId).values()].flat(),
       current_screen_id: currentScreenId,
       distance: this.distances(projectId, currentScreenId),

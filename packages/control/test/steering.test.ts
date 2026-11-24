@@ -35,9 +35,11 @@ afterEach(() => t.close());
 const steering = () => t.ctl.memory.steering;
 const project = () => fixtures().project.id;
 const firstObs = (screenId: string) =>
-  (t.ctl.db.prepare('SELECT observation_id FROM screen_members WHERE screen_id = ? ORDER BY observation_id LIMIT 1').get(screenId) as {
-    observation_id: string;
-  }).observation_id;
+  (
+    t.ctl.db.prepare('SELECT observation_id FROM screen_members WHERE screen_id = ? ORDER BY observation_id LIMIT 1').get(screenId) as {
+      observation_id: string;
+    }
+  ).observation_id;
 
 function outcome(over: Partial<ElementOutcome> & Pick<ElementOutcome, 'id' | 'observation_id' | 'element' | 'outcome'>): ElementOutcome {
   return {
@@ -65,11 +67,21 @@ describe('element candidates', () => {
     const [a, b] = byScreen.get(s.id)!;
     expect(a!.status).toBe('untried');
     const obs = firstObs(s.id);
-    const o1 = outcome({ id: 'elo_test0001', observation_id: obs, element: { label: a!.label, type: a!.type as 'button', region: a!.region }, outcome: 'inert' });
+    const o1 = outcome({
+      id: 'elo_test0001',
+      observation_id: obs,
+      element: { label: a!.label, type: a!.type as 'button', region: a!.region },
+      outcome: 'inert',
+    });
     steering().recordOutcome(o1);
     steering().recordOutcome(o1);
     steering().recordOutcome(
-      outcome({ id: 'elo_test0002', observation_id: obs, element: { label: b!.label, type: b!.type as 'button', region: b!.region }, outcome: 'dead_control_candidate' }),
+      outcome({
+        id: 'elo_test0002',
+        observation_id: obs,
+        element: { label: b!.label, type: b!.type as 'button', region: b!.region },
+        outcome: 'dead_control_candidate',
+      }),
     );
     const after = steering().elements(project()).get(s.id)!;
     expect(after.find((e) => e.key === a!.key)!.status).toBe('inert');
@@ -82,11 +94,22 @@ describe('element candidates', () => {
     const e = steering().elements(project()).get(s.id)![0]!;
     const obs = firstObs(s.id);
     steering().recordOutcome(
-      outcome({ id: 'elo_test0003', observation_id: obs, element: { label: e.label, type: e.type as 'button', region: e.region }, outcome: 'local' }),
+      outcome({
+        id: 'elo_test0003',
+        observation_id: obs,
+        element: { label: e.label, type: e.type as 'button', region: e.region },
+        outcome: 'local',
+      }),
     );
     await t.ctl.map.rebuild(project(), 'manual');
-    const owner = (t.ctl.db.prepare('SELECT screen_id FROM screen_members WHERE observation_id = ?').get(obs) as { screen_id: string }).screen_id;
-    expect(steering().elements(project()).get(owner)!.find((x) => x.key === e.key)!.status).toBe('local');
+    const owner = (t.ctl.db.prepare('SELECT screen_id FROM screen_members WHERE observation_id = ?').get(obs) as { screen_id: string })
+      .screen_id;
+    expect(
+      steering()
+        .elements(project())
+        .get(owner)!
+        .find((x) => x.key === e.key)!.status,
+    ).toBe('local');
   });
 });
 
@@ -97,7 +120,14 @@ describe('shortlist and pick', () => {
     expect(list.targets.every((x) => x.reason.length > 0)).toBe(true);
     expect(list.random_share).toBe(0.15); // the fixture run's discovery mode randomness
     const target = list.targets[0]!;
-    const pick = steering().pick({ job_id: 'job_run3a', shortlist_id: list.shortlist_id, target_id: target.target_id, override: null, free: false, why: 'top score' });
+    const pick = steering().pick({
+      job_id: 'job_run3a',
+      shortlist_id: list.shortlist_id,
+      target_id: target.target_id,
+      override: null,
+      free: false,
+      why: 'top score',
+    });
     expect(pick).toMatchObject({ kind: target.random ? 'random' : 'shortlist', granted: true, held_by_other: false, route_needed: true });
     const over = steering().pick({
       job_id: 'job_run3a',
@@ -113,9 +143,9 @@ describe('shortlist and pick', () => {
       .prepare("SELECT id FROM claims WHERE job_id = 'job_run3a' AND screen_id IS NOT NULL AND released_at IS NULL")
       .all() as { id: string }[];
     expect(active.map((c) => c.id)).toEqual([over.claim_id]);
-    expect(() => steering().pick({ job_id: 'job_run3a', shortlist_id: list.shortlist_id, target_id: 'nope', override: null, free: false, why: 'x' })).toThrow(
-      /not on shortlist/,
-    );
+    expect(() =>
+      steering().pick({ job_id: 'job_run3a', shortlist_id: list.shortlist_id, target_id: 'nope', override: null, free: false, why: 'x' }),
+    ).toThrow(/not on shortlist/);
     const free = steering().pick({ job_id: 'job_run3a', shortlist_id: null, target_id: null, override: null, free: true, why: 'wander' });
     expect(free).toMatchObject({ kind: 'free', claim_id: null, granted: true });
   });
@@ -125,21 +155,49 @@ describe('shortlist and pick', () => {
     const lists = jobs.map((j) => steering().shortlist({ job_id: j, screen_id: null, limit: 5 }));
     // All three see the same top target; the first pick wins it.
     const top = lists[0]!.targets.find((x) => !x.random)!;
-    const first = steering().pick({ job_id: jobs[0]!, shortlist_id: lists[0]!.shortlist_id, target_id: top.target_id, override: null, free: false, why: 'a' });
+    const first = steering().pick({
+      job_id: jobs[0]!,
+      shortlist_id: lists[0]!.shortlist_id,
+      target_id: top.target_id,
+      override: null,
+      free: false,
+      why: 'a',
+    });
     expect(first.granted).toBe(true);
     const sameForB = lists[1]!.targets.find((x) => x.target_id === top.target_id);
     if (sameForB) {
-      const lost = steering().pick({ job_id: jobs[1]!, shortlist_id: lists[1]!.shortlist_id, target_id: top.target_id, override: null, free: false, why: 'b' });
+      const lost = steering().pick({
+        job_id: jobs[1]!,
+        shortlist_id: lists[1]!.shortlist_id,
+        target_id: top.target_id,
+        override: null,
+        free: false,
+        why: 'b',
+      });
       expect(lost).toMatchObject({ granted: false, held_by_other: true, claim_id: null });
     }
     // Fresh shortlists never offer a target another agent holds, so B and C spread out.
     const b2 = steering().shortlist({ job_id: jobs[1]!, screen_id: null, limit: 5 });
     expect(b2.targets.map((x) => x.target_id)).not.toContain(top.target_id);
-    const bPick = steering().pick({ job_id: jobs[1]!, shortlist_id: b2.shortlist_id, target_id: b2.targets[0]!.target_id, override: null, free: false, why: 'b' });
+    const bPick = steering().pick({
+      job_id: jobs[1]!,
+      shortlist_id: b2.shortlist_id,
+      target_id: b2.targets[0]!.target_id,
+      override: null,
+      free: false,
+      why: 'b',
+    });
     const c2 = steering().shortlist({ job_id: jobs[2]!, screen_id: null, limit: 5 });
     expect(c2.targets.map((x) => x.target_id)).not.toContain(top.target_id);
     expect(c2.targets.map((x) => x.target_id)).not.toContain(b2.targets[0]!.target_id);
-    const cPick = steering().pick({ job_id: jobs[2]!, shortlist_id: c2.shortlist_id, target_id: c2.targets[0]!.target_id, override: null, free: false, why: 'c' });
+    const cPick = steering().pick({
+      job_id: jobs[2]!,
+      shortlist_id: c2.shortlist_id,
+      target_id: c2.targets[0]!.target_id,
+      override: null,
+      free: false,
+      why: 'c',
+    });
     expect([first, bPick, cPick].every((p) => p.granted)).toBe(true);
     expect(new Set([top.target_id, b2.targets[0]!.target_id, c2.targets[0]!.target_id]).size).toBe(3);
 
@@ -164,6 +222,30 @@ describe('shortlist and pick', () => {
     expect(list.brake?.area).toBe(area);
     expect(list.targets.length).toBeGreaterThan(0);
     expect(list.targets.some((x) => x.area === area)).toBe(false);
+  });
+});
+
+describe('changed in this build', () => {
+  it('a screen whose elements differ from earlier builds, or that is new in this build, is marked changed', () => {
+    const screens = t.ctl.map.screens(project()).filter((x) => (steering().elements(project()).get(x.id) ?? []).length > 0);
+    const [a, b] = [screens[0]!, screens[1]!];
+    t.ctl.db.prepare("UPDATE observations SET build_id = 'b1'").run();
+    expect(steering().changedScreens(project(), 'b2').size).toBe(0);
+    // Screen a is described again on build b2 with an extra element; b only with what it had.
+    const obsOf = (sid: string) =>
+      t.ctl.db
+        .prepare(
+          'SELECT o.id, o.description_json FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE m.screen_id = ? ORDER BY o.rowid LIMIT 1',
+        )
+        .get(sid) as { id: string; description_json: string };
+    const oa = obsOf(a.id);
+    const da = JSON.parse(oa.description_json);
+    da.elements = [...da.elements, { label: 'Export CSV', type: 'button', region: 'header', confidence: 'high', occluded: false }];
+    t.ctl.db.prepare("UPDATE observations SET build_id = 'b2', description_json = ? WHERE id = ?").run(JSON.stringify(da), oa.id);
+    t.ctl.db.prepare("UPDATE observations SET build_id = 'b2' WHERE id = ?").run(obsOf(b.id).id);
+    const changed = steering().changedScreens(project(), 'b2');
+    expect(changed.has(a.id)).toBe(true);
+    expect(changed.has(b.id)).toBe(false);
   });
 });
 
@@ -206,12 +288,23 @@ describe('routes', () => {
 describe('session brief, vocabulary and metrics', () => {
   it('brief lists areas, gaps, open suspects and what the other agents are on, within ~2k tokens', () => {
     const list = steering().shortlist({ job_id: 'job_run3b', screen_id: null, limit: 5 });
-    steering().pick({ job_id: 'job_run3b', shortlist_id: list.shortlist_id, target_id: list.targets[0]!.target_id, override: null, free: false, why: 'x' });
+    steering().pick({
+      job_id: 'job_run3b',
+      shortlist_id: list.shortlist_id,
+      target_id: list.targets[0]!.target_id,
+      override: null,
+      free: false,
+      why: 'x',
+    });
     const brief = steering().brief('job_run3a');
     expect(brief.known_areas!.length).toBeGreaterThan(3);
     expect(brief.gaps!.length).toBeGreaterThan(0);
     expect(brief.open_suspects!.length).toBeGreaterThan(0);
-    expect(brief.other_agents).toContainEqual({ agent: expect.any(String), area: list.targets[0]!.area, target: expect.stringContaining(list.targets[0]!.screen_name) });
+    expect(brief.other_agents).toContainEqual({
+      agent: expect.any(String),
+      area: list.targets[0]!.area,
+      target: expect.stringContaining(list.targets[0]!.screen_name),
+    });
     expect(brief.overlay_vocabulary).toContain('new task');
     expect(JSON.stringify(brief).length / 4).toBeLessThan(2000);
     // The job assignment carries the brief.
@@ -228,7 +321,14 @@ describe('session brief, vocabulary and metrics', () => {
 
   it('run metrics: coverage, area shares, picks and findings per pick type, via GET /runs/{id}', async () => {
     const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    steering().pick({ job_id: 'job_run3a', shortlist_id: list.shortlist_id, target_id: null, override: { screen_id: null, element_label: null, description: 'own idea' }, free: false, why: 'x' });
+    steering().pick({
+      job_id: 'job_run3a',
+      shortlist_id: list.shortlist_id,
+      target_id: null,
+      override: { screen_id: null, element_label: null, description: 'own idea' },
+      free: false,
+      why: 'x',
+    });
     const res = await t.call('GET', '/api/v1/runs/run_tb0003');
     expect(res.status).toBe(200);
     const m = res.body.run.steering;
