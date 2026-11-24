@@ -13,6 +13,9 @@ describe('multi-goal rejection', () => {
     'Clear the Title field and press Enter',
     'Press Escape',
     'Double-click the Save button',
+    'Check the "Remember me" box',
+    'Type "what is this?" into the Title field',
+    'Select "Is blocked" in the Status filter',
   ])('accepts: %s', (instruction) => {
     expect(checkSingleGoal(instruction)).toMatchObject({ ok: true, hint: null });
   });
@@ -30,5 +33,22 @@ describe('multi-goal rejection', () => {
     expect(r.ok).toBe(false);
     expect(r.hint).toMatch(/ONE interaction/);
     expect(r.hint).toMatch(/Start with: "/);
+  });
+});
+
+describe('question-style rejection', () => {
+  it.each([
+    'Count how many tasks are in the Done column and tell me',
+    'How many rows does the table show?',
+    'What is the title of the dialog',
+    'Is the Save button disabled?',
+    'Describe the empty state of the board',
+    'Open the Labels menu and tell me which labels exist',
+    'Check whether the counter matches the number of rows',
+    'Look at the footer and report the total',
+  ])('rejects: %s', (instruction) => {
+    const r = checkSingleGoal(instruction);
+    expect(r.ok).toBe(false);
+    expect(r.hint).toMatch(/look\(\)/);
   });
 });
