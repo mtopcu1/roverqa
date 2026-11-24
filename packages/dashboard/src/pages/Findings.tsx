@@ -1,4 +1,5 @@
 import type { Finding, ImageRef } from '@roverqa/shared';
+import { useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Badge, BlobImg, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import {
@@ -31,6 +32,14 @@ export function FindingsPage() {
   const agentOf = useFindingAgents(shown);
   const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
+  // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
+  const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
+  const sync = useM('syncIssues', ['listFindings', 'getFinding', 'getProject']);
+  const hasGithub = !!project.data?.github;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per project and page load.
+  useEffect(() => {
+    if (projectId && hasGithub) sync.mutate({ params: { project_id: projectId } });
+  }, [projectId, hasGithub]);
 
   return (
     <>

@@ -13,6 +13,8 @@ export interface SymptomCheckResult {
   check: NonNullable<SuspectGate['symptom']>;
   /** PNG bytes of `check.image` (upload them as a blob). */
   png: Buffer;
+  /** PNG bytes of `check.before_image`, when the before/after comparison ran (upload them too). */
+  beforePng?: Buffer;
   /** Vision calls made (1 or 2) with their usage. */
   calls: SymptomAnswer[];
 }
@@ -31,6 +33,10 @@ export function symptomCrop(rect: Rect, size: { width: number; height: number })
 /**
  * Ask the symptom question on the crop first (vision cost rule 3); if the crop doesn't show it, ask once more on the
  * full screenshot, because the symptom may sit elsewhere (a toast, a counter in the footer).
+ *
+ * With `before` (the screen right before the trigger), a "yes" is compared: the same question on the same region of
+ * the before image. If the symptom was already there, the trigger didn't cause it (often a missed click), so the
+ * answer becomes "unclear" and the gate does not pass it.
  */
 export async function checkSymptomOn(
   vision: VisionCaller,
@@ -38,14 +44,18 @@ export async function checkSymptomOn(
   shot: ImageRef,
   question: string,
   region: Rect | null,
+  before: { png: Buffer; ref: ImageRef } | null = null,
 ): Promise<SymptomCheckResult> {
   const calls: SymptomAnswer[] = [];
+  let result: SymptomCheckResult | null = null;
+  let used: Rect | null = null;
   if (region) {
     const crop = cropPng(png, region);
     const a = await checkSymptom(vision, crop.png, question);
     calls.push(a);
-    if (a.answer === 'yes')
-      return {
+    if (a.answer === 'yes') {
+      used = crop.rect;
+      result = {
         check: {
           question,
           answer: 'yes',
@@ -55,10 +65,43 @@ export async function checkSymptomOn(
         png: crop.png,
         calls,
       };
+    }
   }
-  const a = await checkSymptom(vision, png, question);
-  calls.push(a);
-  return { check: { question, answer: a.answer, explanation: a.explanation, image: shot }, png, calls };
+  if (!result) {
+    const a = await checkSymptom(vision, png, question);
+    calls.push(a);
+    result = { check: { question, answer: a.answer, explanation: a.explanation, image: shot }, png, calls };
+  }
+  if (!before || result.check.answer !== 'yes') return result;
+  return compareBefore(vision, result, before, question, used);
+}
+
+async function compareBefore(
+  vision: VisionCaller,
+  after: SymptomCheckResult,
+  before: { png: Buffer; ref: ImageRef },
+  question: string,
+  rect: Rect | null,
+): Promise<SymptomCheckResult> {
+  const size = pngSize(before.png);
+  const same = rect && rect.left + rect.width <= size.width && rect.top + rect.height <= size.height;
+  const img = same ? cropPng(before.png, rect) : { png: before.png, rect: null };
+  const ref = same ? imageRefFor(img.png, { crop_of: { sha256: before.ref.sha256, rect: img.rect! } }) : before.ref;
+  const b = await checkSymptom(vision, img.png, question);
+  after.calls.push(b);
+  const already = b.answer === 'yes';
+  return {
+    ...after,
+    beforePng: img.png,
+    check: {
+      ...after.check,
+      answer: already ? 'unclear' : 'yes',
+      explanation: already
+        ? `Already visible before the trigger, so the trigger did not cause it: ${b.explanation}`
+        : `${after.check.explanation} (not visible before the trigger)`,
+      before_image: ref,
+    },
+  };
 }
 
 export interface GateInput {
@@ -68,13 +111,19 @@ export interface GateInput {
   shot: ImageRef;
   question: string;
   /** The last act of the session with its verification, if any. */
-  lastAct: { stepId: string; verification: ActVerification; targetRect?: Rect | null } | null;
+  lastAct: {
+    stepId: string;
+    verification: ActVerification;
+    targetRect?: Rect | null;
+    /** The screen right before the last act, for the before/after comparison. */
+    before?: { png: Buffer; ref: ImageRef } | null;
+  } | null;
 }
 
 export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
   const size = pngSize(i.png);
   const region = i.lastAct?.targetRect ? symptomCrop(i.lastAct.targetRect, size) : null;
-  const symptom = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region);
+  const symptom = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region, i.lastAct?.before ?? null);
   return {
     gate: { act: i.lastAct ? { step_id: i.lastAct.stepId, verification: i.lastAct.verification } : null, symptom: symptom.check },
     symptom,
