@@ -272,6 +272,10 @@ export const SubStep = named(
     locate_prompt: z.string().nullable().default(null),
     center: Point.nullable().default(null),
     rect: Rect.nullable().default(null),
+    /** action DragAndDrop: where the drag ended (`center`/`locate_prompt` are where it started). */
+    to: Point.nullable().optional(),
+    /** action DragAndDrop: the drop target's description. */
+    to_locate_prompt: z.string().nullable().optional(),
     /** action: Midscene action type (see KNOWN_ACTION_TYPES). */
     action_type: z.string().nullable().default(null),
     /** action Input: exact text typed, with {{cred:name}} references, never credential values. */
