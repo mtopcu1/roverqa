@@ -319,7 +319,7 @@ export const handlers: Handlers = {
     return splitChangelog(body.changelog);
   },
   getRun: (ctl, { params }) => ({
-    run: ctl.store.run(params.run_id!),
+    run: { ...ctl.store.run(params.run_id!), steering: ctl.memory.steering.runMetrics(params.run_id!) },
     jobs: ctl.store.jobsOfRun(params.run_id!),
     sessions: ctl.store.sessionsOfRun(params.run_id!),
   }),

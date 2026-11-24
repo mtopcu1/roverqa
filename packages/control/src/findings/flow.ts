@@ -1,0 +1,318 @@
+// The findings flow (spec §9 + §22), plugged into `Findings` as its FindingsFlow:
+//
+//   suspect ─► known limit? ─► duplicate of a confirmed/filed finding? ─► repro job on a fresh app (N attempts)
+//     ─► ≥ confirm_min reproduced: reproduced ─► dedupe ─► confirmed ─► (auto-)file: evidence branch + issue
+//     ─► 1..confirm_min-1: flaky; 0: not_reproduced (both retried later, dropped after the policy's rounds)
+//
+// Repro jobs are ordinary queued jobs (kind 'repro', no run). Runs asks `reproAssignment()` for the plan when it
+// hands the job to an agent; the verdict is taken when the job reaches a terminal status (job.updated events).
+import type { Finding, FindingsPolicy, Job, JobAssignment, LiveEvent, ProjectConfig } from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
+import type { Embedder } from '../embedder/index.js';
+import type { EventBus } from '../events.js';
+import type { IssueFiler } from '../github/filer.js';
+import type { Memory } from '../memory/memory.js';
+import type { RawStore } from '../store/raw.js';
+import { all, type Row } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+import { ControlError } from '../util/errors.js';
+import { newId } from '../util/ids.js';
+import { Dedupe } from './dedupe.js';
+import type { Findings, FindingsFlow } from './findings.js';
+import { matchKnownLimit } from './known-limits.js';
+import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
+
+type ReproAttempt = Finding['repro_attempts'][number];
+type ReproPlan = NonNullable<JobAssignment['repro']>;
+
+export interface FlowDeps {
+  db: Db;
+  clock: Clock;
+  bus: EventBus;
+  store: RawStore;
+  findings: Findings;
+  memory: Pick<Memory, 'route'>;
+  embedder: Embedder;
+  policy: () => FindingsPolicy;
+  filer: IssueFiler;
+  /** Hand queued jobs to agents (Runs.tick). */
+  tick: () => void;
+  log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+}
+
+const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
+const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed'] as const;
+
+export class FindingsPipeline implements FindingsFlow {
+  readonly dedupe: Dedupe;
+  private subscribed = new Set<string>();
+  /** Serialises flow work per finding (events can arrive back to back). */
+  private chains = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly d: FlowDeps) {
+    this.dedupe = new Dedupe(d.db, d.embedder);
+    for (const p of all<Row>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
+  }
+
+  private log(level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+    this.d.log?.(level, msg, extra);
+  }
+
+  private get f() {
+    return this.d.findings;
+  }
+
+  private serial<T>(findingId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.chains.get(findingId) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    this.chains.set(
+      findingId,
+      next.catch(() => {}),
+    );
+    return next;
+  }
+
+  /** Listen for repro job updates of a project. */
+  private watch(projectId: string): void {
+    if (this.subscribed.has(projectId)) return;
+    this.subscribed.add(projectId);
+    this.d.bus.subscribe(projectId, (e: LiveEvent) => {
+      if (e.type !== 'job.updated' || e.job.kind !== 'repro' || !e.job.finding_id) return;
+      const job = e.job;
+      void this.serial(job.finding_id!, () => this.onReproJob(job)).catch((err) =>
+        this.log('error', 'repro job handling failed', { job_id: job.id, error: String(err) }),
+      );
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------ FindingsFlow
+
+  onSuspect(finding: Finding): Promise<void> {
+    return this.serial(finding.id, () => this.triage(finding));
+  }
+
+  onReproRequested(finding: Finding): Promise<void> {
+    return this.serial(finding.id, async () => {
+      await this.queueRepro(this.f.get(finding.id));
+    });
+  }
+
+  async onReproResult(finding: Finding, _attempt: ReproAttempt): Promise<void> {
+    await this.serial(finding.id, async () => {
+      const cur = this.f.get(finding.id);
+      if (cur.status === 'repro_queued') this.f.transition(cur.id, 'repro_running', 'control', 'first repro attempt arrived');
+    });
+  }
+
+  fileIssue(finding: Finding, note: string | null): Promise<Finding> {
+    return this.serial(finding.id, () => this.file(finding.id, note));
+  }
+
+  // ------------------------------------------------------------------------------------------ steps
+
+  private async triage(finding: Finding): Promise<void> {
+    const project = this.d.store.project(finding.project_id);
+    this.watch(project.id);
+    const policy = this.d.policy();
+    const limit = await matchKnownLimit(this.d.embedder, project.known_limits, finding, policy.known_limit_threshold);
+    if (limit) {
+      this.f.transition(
+        finding.id,
+        'known_limit',
+        'control',
+        `matches known limit "${limit.limit}" (${limit.method}, ${limit.score.toFixed(2)})`,
+      );
+      return;
+    }
+    await this.dedupe.index(finding);
+    const dup = await this.dedupe.find(finding, policy.dedupe_threshold, (id) => this.f.get(id), ['confirmed', 'filed']);
+    if (dup) {
+      await this.markDuplicate(finding.id, dup.original_id, `${dup.rule}, ${dup.score.toFixed(3)}`);
+      return;
+    }
+    await this.queueRepro(finding);
+  }
+
+  /** Build the repro path (once), move to repro_queued and queue a repro job. */
+  private async queueRepro(finding: Finding): Promise<void> {
+    let f = finding;
+    if (f.repro_path.length === 0) {
+      let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory, phashLookup(this.d.db));
+      if (path.length === 0)
+        path = [
+          {
+            instruction: f.reported_steps,
+            transition_id: null,
+            expected_screen_id: f.screen_id,
+            trigger: true,
+            source_step_id: null,
+            actions: [],
+            expected_after: null,
+          },
+        ];
+      f = this.f.patch(f.id, { repro_path: path });
+    }
+    if (f.status !== 'repro_queued') f = this.f.transition(f.id, 'repro_queued', 'control', null);
+    const reporting = this.d.store.job(this.d.store.session(f.reported_session_id).job_id);
+    // Same persona (viewport, locale) as the report; fall back to the project's first one if it was removed.
+    const personas = this.d.store.project(f.project_id).personas;
+    const personaId = personas.some((p) => p.id === reporting.persona_id)
+      ? reporting.persona_id
+      : (personas[0]?.id ?? reporting.persona_id);
+    const now = this.d.clock.now();
+    const job: Job = {
+      id: newId('job', now.getTime()),
+      project_id: f.project_id,
+      run_id: null,
+      kind: 'repro',
+      persona_id: personaId,
+      mode: null,
+      finding_id: f.id,
+      agent_id: null,
+      status: 'queued',
+      created_at: now.toISOString(),
+      started_at: null,
+      ended_at: null,
+      outcome_summary: null,
+    };
+    this.d.store.putJob(job);
+    this.f.patch(f.id, { reproRounds: this.f.reproRounds(f.id) + 1 });
+    this.d.bus.publish(job.project_id, { type: 'job.updated', job });
+    this.log('info', 'repro job queued', { finding_id: f.id, job_id: job.id, steps: f.repro_path.length });
+    this.d.tick();
+  }
+
+  /** The repro plan for a repro job's JobAssignment. */
+  reproAssignment(job: Job): ReproPlan | null {
+    if (job.kind !== 'repro' || !job.finding_id) return null;
+    const f = this.f.get(job.finding_id);
+    const project = this.d.store.project(job.project_id);
+    const crop = f.gate?.symptom?.image.crop_of ?? null;
+    return {
+      finding_id: f.id,
+      path: f.repro_path,
+      symptom_check: f.symptom_check,
+      crop_hint: crop,
+      attempts: this.d.policy().repro_attempts,
+      reset: { url: project.target.reset_url ?? null, command: project.target.reset_command },
+      title: f.title,
+      expected: f.expected,
+      actual: f.actual,
+      reported_steps: f.reported_steps,
+    };
+  }
+
+  private async onReproJob(job: Job): Promise<void> {
+    const f = this.f.get(job.finding_id!);
+    if (['starting', 'running'].includes(job.status) && f.status === 'repro_queued') {
+      this.f.transition(f.id, 'repro_running', 'control', `repro job ${job.id} started`);
+      return;
+    }
+    if (!TERMINAL_JOB.has(job.status)) return;
+    await this.conclude(f.id, job);
+  }
+
+  /** Repro verdict from this job's attempts: reproduced (≥ confirm_min), flaky (≥ 1) or not_reproduced. */
+  async conclude(findingId: string, job: Job): Promise<void> {
+    let f = this.f.get(findingId);
+    if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
+    if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
+    const policy = this.d.policy();
+    // Errors (crash, stop) say nothing about the bug; only finished attempts count.
+    const attempts = f.repro_attempts.filter((a) => a.job_id === job.id && a.outcome !== null && a.outcome !== 'error');
+    const reproduced = attempts.filter((a) => a.outcome === 'reproduced').length;
+    const broken = attempts.filter((a) => a.outcome === 'path_failed').length;
+    const summary = `${reproduced}/${attempts.length} attempts reproduced${broken ? `, ${broken} with a broken path` : ''}`;
+    if (attempts.length === 0) {
+      this.f.transition(
+        f.id,
+        'not_reproduced',
+        'control',
+        `repro job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`,
+      );
+      return;
+    }
+    const need = Math.min(policy.repro_confirm_min, attempts.length);
+    if (reproduced >= need && reproduced > 0) {
+      this.f.transition(f.id, 'reproduced', 'control', summary);
+      await this.afterReproduced(f.id);
+    } else if (reproduced > 0) {
+      this.f.transition(f.id, 'flaky', 'control', summary);
+    } else {
+      this.f.transition(f.id, 'not_reproduced', 'control', summary);
+    }
+  }
+
+  private async afterReproduced(id: string): Promise<void> {
+    const f = this.f.get(id);
+    const policy = this.d.policy();
+    await this.dedupe.index(f);
+    const dup = await this.dedupe.find(f, policy.dedupe_threshold, (x) => this.f.get(x));
+    if (dup) {
+      await this.markDuplicate(f.id, dup.original_id, `${dup.rule}, ${dup.score.toFixed(3)}`);
+      return;
+    }
+    this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
+    const project = this.d.store.project(f.project_id);
+    if (project.github?.auto_file) {
+      try {
+        await this.file(f.id, null);
+      } catch (e) {
+        this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: f.id, error: String(e) });
+      }
+    }
+  }
+
+  private async markDuplicate(id: string, originalId: string, why: string): Promise<void> {
+    const root = this.dedupe.root(originalId);
+    this.f.patch(id, { duplicate_of: root });
+    const original = this.f.get(root);
+    const occurrences = (original.occurrences ?? 1) + 1;
+    let issue = original.issue;
+    if (issue) {
+      try {
+        issue = await this.d.filer.seenAgain(this.d.store.project(original.project_id), original, this.f.get(id), this.d.policy());
+      } catch (e) {
+        this.log('warn', 'seen-again comment failed', { finding_id: root, error: String(e) });
+        issue = { ...original.issue!, seen_again_count: original.issue!.seen_again_count + 1 };
+      }
+    }
+    this.f.patch(root, { occurrences, ...(issue ? { issue } : {}) });
+    this.f.transition(id, 'duplicate', 'control', `duplicate of ${root} (${why})`);
+  }
+
+  private async file(id: string, note: string | null): Promise<Finding> {
+    const f = this.f.get(id);
+    if (f.status !== 'confirmed') throw new ControlError('conflict', `finding ${id} is ${f.status}; only confirmed findings can be filed`);
+    const project: ProjectConfig = this.d.store.project(f.project_id);
+    const link = await this.d.filer.file(project, f, note);
+    this.f.patch(id, { issue: link });
+    return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
+  }
+
+  /** Retry policy (decision F3): retry flaky/not_reproduced after the wait, drop after the policy's rounds. */
+  async sweep(): Promise<void> {
+    const policy = this.d.policy();
+    const cutoff = this.d.clock.now().getTime() - policy.retry_unconfirmed_after_hours * 3_600_000;
+    const rows = all<Row>(
+      this.d.db,
+      `SELECT id, updated_at FROM findings WHERE status IN (${RETRYABLE.map(() => '?').join(',')}) ORDER BY updated_at`,
+      ...RETRYABLE,
+    );
+    for (const r of rows) {
+      if (Date.parse(r.updated_at) > cutoff) continue;
+      await this.serial(r.id, async () => {
+        const f = this.f.get(r.id);
+        if (!(RETRYABLE as readonly string[]).includes(f.status)) return;
+        if (this.f.reproRounds(f.id) >= policy.drop_after_unconfirmed_attempts) {
+          this.f.transition(f.id, 'dropped', 'control', `not confirmed after ${this.f.reproRounds(f.id)} repro rounds`);
+        } else {
+          this.f.transition(f.id, 'repro_queued', 'control', 'scheduled retry');
+          await this.queueRepro(this.f.get(f.id));
+        }
+      });
+    }
+  }
+}
+
+export type { ReproPlan };

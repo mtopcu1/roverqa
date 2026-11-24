@@ -1,0 +1,81 @@
+// Files confirmed findings: commit the evidence to the evidence branch, then open an issue that links to it with
+// raw/<commit-sha>/<path> images. Also posts throttled "seen again" comments for duplicates of filed findings.
+import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
+import { ControlError } from '../util/errors.js';
+import { type FetchLike, GitHubClient } from './client.js';
+import { buildEvidence, issueLabels, issueTitle, reportMarkdown, SEVERITY_COLORS, seenAgainComment } from './evidence.js';
+
+type IssueLink = NonNullable<Finding['issue']>;
+
+export interface FilerDeps {
+  /** Resolve a SecretRef (env:NAME / secret:NAME) to its value at the point of use; null if unset. */
+  resolveSecret: (ref: string) => string | null;
+  readBlob: (sha: string) => Buffer | null;
+  fetch?: FetchLike;
+  apiBase?: string;
+  now: () => Date;
+}
+
+export class IssueFiler {
+  constructor(private readonly d: FilerDeps) {}
+
+  private client(project: ProjectConfig): GitHubClient {
+    const gh = project.github;
+    if (!gh) throw new ControlError('unavailable', `project ${project.id} has no GitHub target configured`);
+    const token = this.d.resolveSecret(gh.token_ref);
+    if (!token) throw new ControlError('unavailable', `GitHub token ${gh.token_ref} is not set`);
+    return new GitHubClient(token, gh.repo, this.d.fetch, this.d.apiBase);
+  }
+
+  async file(project: ProjectConfig, f: Finding, note: string | null): Promise<IssueLink> {
+    const gh = project.github!;
+    const client = this.client(project);
+    const ev = buildEvidence(f, this.d.readBlob);
+    const sha = await client.commitFiles(gh.evidence_branch, ev.files, `rover: evidence for ${f.id}\n\n${f.title}`);
+    const dir = `rover/${f.id}`;
+    const body = reportMarkdown(
+      f,
+      ev.images.map((im) => ({ caption: im.caption, url: client.rawUrl(sha, im.path) })),
+      { replay: client.blobUrl(sha, `${dir}/replay.json`) },
+    );
+    const labels = issueLabels(gh.labels, f);
+    await client.ensureLabels(
+      labels.map((name) => ({
+        name,
+        color: SEVERITY_COLORS[name] ?? '4ade9b',
+        description: SEVERITY_COLORS[name] ? `Severity ${name}` : 'Found by Rover QA',
+      })),
+    );
+    const issue = await client.createIssue({
+      title: issueTitle(f),
+      body: note ? `${body}\n> ${note.replace(/\n/g, '\n> ')}\n` : body,
+      labels,
+    });
+    return {
+      repo: gh.repo,
+      number: issue.number,
+      url: issue.html_url,
+      evidence_commit_sha: sha,
+      evidence_paths: ev.files.map((x) => x.path),
+      seen_again_count: 0,
+      last_seen_again_comment_at: null,
+    };
+  }
+
+  /**
+   * A duplicate of a filed finding: count it, and comment on the issue at most once per throttle window.
+   * Returns the updated issue link.
+   */
+  async seenAgain(project: ProjectConfig, original: Finding, dup: Finding, policy: FindingsPolicy): Promise<IssueLink | null> {
+    const issue = original.issue;
+    if (!issue) return null;
+    const now = this.d.now();
+    const next: IssueLink = { ...issue, seen_again_count: issue.seen_again_count + 1 };
+    const last = issue.last_seen_again_comment_at ? Date.parse(issue.last_seen_again_comment_at) : null;
+    if (last === null || now.getTime() - last >= policy.seen_again_throttle_hours * 3_600_000) {
+      await this.client(project).comment(issue.number, seenAgainComment(dup, (original.occurrences ?? 1) + 1));
+      next.last_seen_again_comment_at = now.toISOString();
+    }
+    return next;
+  }
+}

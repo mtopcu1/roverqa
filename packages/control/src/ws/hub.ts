@@ -371,6 +371,12 @@ export class AgentHub implements AgentLink {
       case 'account_limits':
         usage.ingestLimitSample(msg.payload.sample);
         return;
+      case 'element.outcome':
+        this.d.memory.steering.recordOutcome(msg.payload.outcome);
+        return;
+      case 'route.edge_broken':
+        this.d.memory.steering.recordEdgeBroken(msg.payload.edge);
+        return;
     }
   }
 
@@ -396,6 +402,17 @@ export class AgentHub implements AgentLink {
   // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params above.
   private async call(agentId: string, method: RpcMethod, p: any): Promise<unknown> {
     const { map, memory, findings, blobs, store } = this.d;
+    // Steering RPCs (spec §21), dispatched by name so they work as soon as the contract lists them.
+    switch (method as string) {
+      case 'steer.shortlist':
+        return memory.steering.shortlist(p);
+      case 'steer.pick':
+        return memory.steering.pick(p);
+      case 'claim.renew':
+        return memory.steering.renewClaim(p);
+      case 'memory.vocabulary':
+        return memory.steering.vocabularyForJob(p.job_id);
+    }
     switch (method) {
       case 'screen.identify':
         store.project(p.observation.project_id);

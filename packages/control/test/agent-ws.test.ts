@@ -334,6 +334,69 @@ describe('agent WebSocket: RPC methods', () => {
     expect(await rpc('blob.missing', { sha256: [fresh.image.sha256, 'f'.repeat(64)] })).toEqual({ missing: ['f'.repeat(64)] });
     await expect(rpc('blob.missing', { sha256: ['nope'] })).rejects.toMatchObject({ code: 'invalid_params' });
 
+    // Durable steering inputs: element outcomes and broken route edges are stored (idempotent) and acked.
+    const obs0 = fixtures().observations[0]!;
+    const seqO = a.durable('element.outcome', {
+      outcome: {
+        id: 'elo_wsout0001',
+        project_id: obs0.project_id,
+        job_id: ja.job.id,
+        session_id: obs0.session_id,
+        step_id: null,
+        screen_id: null,
+        observation_id: obs0.id,
+        element: { label: 'Sign in', type: 'button', region: 'center card' },
+        probe: 'act',
+        outcome: 'exit',
+        to_screen_id: null,
+        to_observation_id: null,
+        confidence_after: null,
+        at: '2026-11-24T12:00:00.000Z',
+      },
+    });
+    const trn = fixtures().transitions[0]!;
+    const seqB = a.durable('route.edge_broken', {
+      edge: {
+        id: 'elo_wsbrk0001',
+        project_id: obs0.project_id,
+        job_id: ja.job.id,
+        session_id: obs0.session_id,
+        step_id: 'stp_wsbrk0001',
+        transition_id: trn.id,
+        expected_screen_id: trn.to_screen_id,
+        actual_screen_id: null,
+        observation_id: null,
+        at: '2026-11-24T12:00:01.000Z',
+      },
+    });
+    await a.acked(Math.max(seqO, seqB));
+    const count = (table: string) => (srv.control.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    expect([count('element_outcomes'), count('edge_breaks')]).toEqual([1, 1]);
+
+    // Steering RPCs (spec §21) are served by name; exercised here once the contract lists them in RPC_METHODS.
+    const listed = (m: string) => m in RPC_METHODS;
+    const anyRpc = (m: string, p: object, who = a) => {
+      called.add(m);
+      return who.rpc(m as never, p as never) as Promise<Record<string, unknown> & { targets?: { target_id: string }[] }>;
+    };
+    if (listed('memory.vocabulary')) expect((await anyRpc('memory.vocabulary', { job_id: ja.job.id })).areas).toContain('tasks');
+    if (listed('steer.shortlist')) {
+      const list = await anyRpc('steer.shortlist', { job_id: ja.job.id, screen_id: null, limit: 5 });
+      expect(list.targets!.length).toBeGreaterThan(0);
+      if (listed('steer.pick')) {
+        const pick = await anyRpc('steer.pick', {
+          job_id: ja.job.id,
+          shortlist_id: list.shortlist_id,
+          target_id: list.targets![0]!.target_id,
+          override: null,
+          free: false,
+          why: 'top of the list',
+        });
+        expect(pick.granted).toBe(true);
+        if (listed('claim.renew')) expect((await anyRpc('claim.renew', { claim_id: pick.claim_id })).renewed).toBe(true);
+      }
+    }
+
     expect([...called].sort()).toEqual(Object.keys(RPC_METHODS).sort());
     await a.close();
     await b.close();

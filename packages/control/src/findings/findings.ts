@@ -1,5 +1,5 @@
-// Findings in M1-W1: store suspects, enforce FINDING_TRANSITIONS, user actions, repro results stored raw.
-// The repro → vision check → dedupe → issue flow is W2; it plugs in through `FindingsFlow`.
+// Findings store: suspects (through the gate), FINDING_TRANSITIONS, user actions, repro results stored raw.
+// The repro → dedupe → issue flow lives in `flow.ts` and plugs in through `FindingsFlow`.
 import {
   canTransition,
   type Finding,
@@ -17,6 +17,7 @@ import { findingFromRow, json, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId, sha256Hex } from '../util/ids.js';
+import { evaluateGate } from './gate.js';
 
 export type Actor = 'agent' | 'control' | 'user';
 
@@ -77,16 +78,26 @@ export class Findings {
       ? one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?', s.screen_id)
       : undefined;
     const key = screen ? { area: screen.key_area, kind: screen.key_kind, overlay: screen.key_overlay } : null;
+    // Suspect gate (spec §22): only a verified act plus a passed symptom check makes a suspect.
+    const gate = evaluateGate(s.gate);
+    const status: FindingStatus = gate.passed ? 'suspect' : 'rejected_at_gate';
+    const evidence = [...s.evidence];
+    if (
+      s.gate?.symptom &&
+      !evidence.some((e) => (e.kind === 'crop' || e.kind === 'screenshot') && e.image.sha256 === s.gate!.symptom!.image.sha256)
+    )
+      evidence.push({ kind: 'crop', image: s.gate.symptom.image, step_id: s.step_id, caption: 'Symptom check image' });
     this.db.transaction(() => {
       this.db
         .prepare(
           `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
-             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at)
-           VALUES (?, ?, 'suspect', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at, gate_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           s.finding_id,
           s.project_id,
+          status,
           s.title,
           s.severity,
           s.expected,
@@ -98,19 +109,48 @@ export class Findings {
           s.session_id,
           s.reported_at,
           dedupeKey(key, s.actual),
-          json(s.evidence),
+          json(evidence),
           this.now(),
+          json(gate),
         );
       this.db
-        .prepare(
-          "INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, 'suspect', 'agent', ?)",
-        )
-        .run(s.finding_id, s.reported_at, `reported in step ${s.step_id}`);
+        .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, ?, 'agent', ?)")
+        .run(s.finding_id, s.reported_at, status, gate.passed ? `reported in step ${s.step_id}` : `gate: ${gate.reason}`);
     })();
     const f = this.get(s.finding_id);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
-    await this.flow.onSuspect(f);
+    if (f.status === 'suspect') await this.flow.onSuspect(f);
     return f;
+  }
+
+  /** Update stored columns that aren't status (status only moves through `transition`). */
+  patch(
+    id: string,
+    p: {
+      repro_path?: Finding['repro_path'];
+      issue?: Finding['issue'];
+      duplicate_of?: string | null;
+      occurrences?: number;
+      reproRounds?: number;
+    },
+  ): Finding {
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    if (p.repro_path !== undefined) sets.push('repro_path_json = ?') && args.push(json(p.repro_path));
+    if (p.issue !== undefined) sets.push('issue_json = ?') && args.push(p.issue ? json(p.issue) : null);
+    if (p.duplicate_of !== undefined) sets.push('duplicate_of = ?') && args.push(p.duplicate_of);
+    if (p.occurrences !== undefined) sets.push('occurrences = ?') && args.push(p.occurrences);
+    if (p.reproRounds !== undefined) sets.push('repro_rounds = ?') && args.push(p.reproRounds);
+    if (sets.length === 0) return this.get(id);
+    this.db.prepare(`UPDATE findings SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, this.now(), id);
+    const f = this.get(id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    return f;
+  }
+
+  /** Repro rounds queued so far (retry/drop policy). */
+  reproRounds(id: string): number {
+    return one<{ n: number }>(this.db, 'SELECT repro_rounds AS n FROM findings WHERE id = ?', id)?.n ?? 0;
   }
 
   /** Move a finding along FINDING_TRANSITIONS; anything else is a 409. */
@@ -142,7 +182,7 @@ export class Findings {
     const to: FindingStatus = action === 'retry_repro' ? 'repro_queued' : action === 'reject' ? 'rejected' : 'known_limit';
     const f = this.transition(id, to, 'user', note);
     if (to === 'repro_queued') await this.flow.onReproRequested(f);
-    return f;
+    return this.get(id);
   }
 
   /** Store a repro attempt (idempotent by attempt id). Status changes are the W2 flow's job. */
@@ -150,10 +190,23 @@ export class Findings {
     this.get(findingId);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json,
+           attempt_index, mode, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(a.id, findingId, a.job_id, a.started_at, a.ended_at, a.outcome, a.failed_at_step, a.vision_check ? json(a.vision_check) : null);
+      .run(
+        a.id,
+        findingId,
+        a.job_id,
+        a.started_at,
+        a.ended_at,
+        a.outcome,
+        a.failed_at_step,
+        a.vision_check ? json(a.vision_check) : null,
+        a.index ?? null,
+        a.mode ?? null,
+        a.note ?? null,
+      );
     const f = this.get(findingId);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
     await this.flow.onReproResult(f, a);
@@ -164,7 +217,7 @@ export class Findings {
     const f = this.get(findingId);
     const other = one<Row>(
       this.db,
-      `SELECT id, title FROM findings WHERE project_id = ? AND dedupe_key = ? AND id != ? AND status NOT IN ('rejected', 'dropped')
+      `SELECT id, title FROM findings WHERE project_id = ? AND dedupe_key = ? AND id != ? AND status NOT IN ('rejected', 'dropped', 'rejected_at_gate')
         ORDER BY reported_at LIMIT 1`,
       f.project_id,
       f.dedupe_key,

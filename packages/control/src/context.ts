@@ -1,7 +1,7 @@
 // Wires control's services together. One Control per process (or per test).
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ControlConfig, ControlConfig as ControlConfigSchema, HELLO_TIMEOUT_MS, type JobAssignment } from '@roverqa/shared';
 import { Auth } from './auth.js';
@@ -16,6 +16,10 @@ import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
 import { Findings } from './findings/findings.js';
+import { FindingsPipeline } from './findings/flow.js';
+import type { FetchLike } from './github/client.js';
+import { IssueFiler } from './github/filer.js';
+import { resolveSecretRef } from './github/token.js';
 import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
@@ -42,6 +46,9 @@ export interface ControlOptions {
   helloTimeoutMs?: number;
   /** claude CLI used by the brain check. Default: ROVERQA_CLAUDE_BIN or `claude`. */
   claudeBin?: string;
+  /** GitHub API transport for the findings flow (tests inject a mock; default: global fetch). */
+  githubFetch?: FetchLike;
+  githubApiBase?: string;
   /**
    * Secret-store key material (64 hex chars, base64 of 32 bytes, or a passphrase of 24+ characters). Default:
    * ROVER_SECRET_KEY, ROVER_SECRET_KEY_FILE, then the config's encryption_key_ref; control refuses to start without
@@ -75,6 +82,8 @@ export class Control {
   readonly map: MapEngine;
   readonly memory: Memory;
   readonly findings: Findings;
+  readonly findingsFlow: FindingsPipeline;
+  private sweepTimer: NodeJS.Timeout | null = null;
   readonly usage: Usage;
   readonly caps: UsageCapService;
   readonly runs: Runs;
@@ -126,6 +135,27 @@ export class Control {
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
+    this.findingsFlow = new FindingsPipeline({
+      db: this.db,
+      clock: this.clock,
+      bus: this.bus,
+      store: this.store,
+      findings: this.findings,
+      memory: this.memory,
+      embedder: this.embedder,
+      policy: () => this.settings.get().findings,
+      filer: new IssueFiler({
+        resolveSecret: (ref) => resolveSecretRef(ref, this.secrets),
+        readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+        now: () => this.clock.now(),
+        ...(opts.githubFetch ? { fetch: opts.githubFetch } : {}),
+        ...(opts.githubApiBase ? { apiBase: opts.githubApiBase } : {}),
+      }),
+      tick: () => this.runs.tick(),
+      log: this.log,
+    });
+    this.findings.flow = this.findingsFlow;
+    this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
     // New usage → re-check caps and act now, not on the next tick.
@@ -194,7 +224,16 @@ export class Control {
     );
   }
 
+  /** Retry flaky / not reproduced findings periodically (decision F3). The server calls this at start. */
+  startFindingsSweep(everyMs = 10 * 60_000): void {
+    this.sweepTimer ??= setInterval(() => {
+      this.findingsFlow.sweep().catch((e) => this.log('error', 'findings sweep failed', { error: String(e) }));
+    }, everyMs);
+    this.sweepTimer.unref?.();
+  }
+
   close(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.hostHub.closeAll();
     this.hub.closeAll();
     this.db.close();
