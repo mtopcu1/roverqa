@@ -123,7 +123,10 @@ describe('settings view: hosts', () => {
       pending: 1,
       pendingExpiresIn: JOIN_TOKEN_TTL_MS - 10 * 60_000,
     });
+    // Older controls omit join_expires_at: fall back to creation + TTL. A re-issued token's expiry wins.
     expect(joinTokenExpiry({ created_at: iso(T) })).toBe(T + JOIN_TOKEN_TTL_MS);
+    expect(joinTokenExpiry({ created_at: iso(T), join_expires_at: null })).toBe(T + JOIN_TOKEN_TTL_MS);
+    expect(joinTokenExpiry({ created_at: iso(T), join_expires_at: iso(T + 3 * JOIN_TOKEN_TTL_MS) })).toBe(T + 3 * JOIN_TOKEN_TTL_MS);
     expect(hostsSummary([host({ status: 'pending', created_at: iso(T - 2 * JOIN_TOKEN_TTL_MS) })], T).pendingExpiresIn).toBeNull();
   });
 
@@ -182,6 +185,7 @@ describe('fixture adapter: host enrollment', () => {
     expect(e.command).toContain(`ROVERQA_JOIN_TOKEN='${e.join_token.secret}'`);
     expect(e.command).toContain('/var/run/docker.sock');
     expect(e.host.status).toBe('pending');
+    expect(e.host.join_expires_at).toBe(e.join_token.expires_at);
     const states = async () => connectionChecklist(await api.call('getHost', { params: { host_id: e.host.id } })).map((c) => c.state);
     expect(await states()).toEqual(['wait', 'todo', 'todo', 'todo']);
     advance(ENROLL_STEPS_MS.connected);
@@ -191,6 +195,7 @@ describe('fixture adapter: host enrollment', () => {
     const h = await api.call('getHost', { params: { host_id: e.host.id } });
     schemaOf('getHost').parse(h);
     expect(h.status).toBe('online');
+    expect(h.join_expires_at).toBeNull();
   });
 
   it('caps Windows hosts at one agent', async () => {

@@ -151,10 +151,11 @@ export function lastSeen(iso: string | null | undefined, now: number): string {
 }
 
 /**
- * When a pending host's join token expires. The contract has no expiry on Host, so this assumes the token from
- * creation (60 min TTL); a re-issued token makes this an under-estimate.
+ * When a pending host's join token expires: `join_expires_at` from control, or, for a control that predates that
+ * field, the token issued at creation (60 min TTL).
  */
-export const joinTokenExpiry = (h: Pick<Host, 'created_at'>) => Date.parse(h.created_at) + JOIN_TOKEN_TTL_MS;
+export const joinTokenExpiry = (h: Pick<Host, 'created_at' | 'join_expires_at'>) =>
+  h.join_expires_at ? Date.parse(h.join_expires_at) : Date.parse(h.created_at) + JOIN_TOKEN_TTL_MS;
 
 export interface HostsSummary {
   hosts: number;

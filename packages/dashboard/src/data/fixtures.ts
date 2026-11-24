@@ -103,6 +103,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       h.created_at = mv(h.created_at)!;
       h.last_seen_at = mv(h.last_seen_at);
       h.enrolled_at = mv(h.enrolled_at);
+      if (h.join_expires_at) h.join_expires_at = mv(h.join_expires_at);
       if (h.resources) h.resources.measured_at = mv(h.resources.measured_at)!;
       if (h.doctor) h.doctor.ran_at = mv(h.doctor.ran_at)!;
     }
@@ -367,6 +368,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       version: '0.1.0',
       hostname: h.name,
       enrolled_at: at(ENROLL_STEPS_MS.connected),
+      join_expires_at: null,
       last_seen_at: iso(),
       agent_image: image,
     };
@@ -669,6 +671,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         problem: { message: 'waiting for the host to connect with its join token', fix: 'Run the command from "Add host" on the machine.' },
         update: null,
         created_at: t,
+        join_expires_at: iso(now() + JOIN_TOKEN_TTL_MS),
         enrolled_at: null,
         revoked_at: null,
       };
@@ -695,13 +698,14 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       const h = findHost(a.params?.host_id);
       if (h.status !== 'pending') throw new ApiRequestError(409, 'conflict', 'the host has already joined');
       enrolling.set(h.id, now());
+      h.join_expires_at = iso(now() + JOIN_TOKEN_TTL_MS);
       return enrollment(h);
     },
     revokeHost: (a) => {
       const h = findHost(a.params?.host_id);
       settle(h);
       enrolling.delete(h.id);
-      Object.assign(h, { status: 'revoked', revoked_at: iso(), agents_running: 0, agent_ids: [] });
+      Object.assign(h, { status: 'revoked', revoked_at: iso(), join_expires_at: null, agents_running: 0, agent_ids: [] });
       return h;
     },
     runHostDoctor: (a) => {
