@@ -7652,6 +7652,16 @@
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
           },
+          "join_expires_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "enrolled_at": {
             "anyOf": [
               {

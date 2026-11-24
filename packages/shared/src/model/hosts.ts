@@ -118,6 +118,11 @@ export const Host = named(
     problem: z.object({ message: z.string(), fix: z.string().nullable() }).nullable(),
     update: HostUpdateState.nullable(),
     created_at: Timestamp,
+    /**
+     * When the outstanding join token expires (creation or the latest createHostJoinToken + JOIN_TOKEN_TTL_MS).
+     * null once the host has joined or was revoked. Optional: controls built before this field omit it.
+     */
+    join_expires_at: Timestamp.nullable().optional(),
     enrolled_at: Timestamp.nullable(),
     revoked_at: Timestamp.nullable(),
   }),
