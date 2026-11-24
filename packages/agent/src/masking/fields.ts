@@ -53,10 +53,12 @@ export function credentialInputs(substeps: SubStep[], credentials: MaskableCrede
 export class CredentialFieldMasker {
   /** Fields typed earlier that are still on screen. */
   private active: Rect[] = [];
-  /** dHash of the first screenshot after the fields were typed. */
+  /** dHash of the screen the active fields were typed on. */
   private refHash: string | null = null;
   /** This act's credential inputs, for its plan screenshots. */
   private pending: { index: number; rect: Rect }[] = [];
+  /** dHash of the screen the current act's fields were typed on: the last plan shot after them, else the before-shot. */
+  private typedHash: string | null = null;
 
   constructor(private readonly credentials: MaskableCredential[]) {}
 
@@ -64,24 +66,30 @@ export class CredentialFieldMasker {
     return this.credentials.some((c) => c.mask_in_screenshots !== false);
   }
 
-  /** Call with an act's sub-steps before its plan screenshots are stored. */
-  beginAct(substeps: SubStep[]): void {
+  /** Call with an act's sub-steps (and its before-screenshot) before its plan screenshots are stored. */
+  beginAct(substeps: SubStep[], before: Buffer | null = null): void {
     this.pending = credentialInputs(substeps, this.credentials);
+    this.typedHash = this.pending.length > 0 && before ? perceptualHash(before) : null;
   }
 
   /** A plan screenshot taken at sub-step `index` of the current act. */
   planShot(index: number, png: Buffer): MaskResult {
     const typedBefore = this.pending.filter((p) => p.index < index).map((p) => p.rect);
+    if (typedBefore.length > 0) this.typedHash = perceptualHash(png);
     return this.apply(png, [...this.activeFor(png), ...typedBefore]);
   }
 
-  /** Close the act: its fields stay masked in later screenshots until the screen changes. */
+  /**
+   * Close the act: its fields stay masked in later screenshots while the screen still looks like the one they were
+   * typed on. If the act navigated away (e.g. a login that lands on another page), the next shot clears them.
+   */
   endAct(): void {
     if (this.pending.length > 0) {
       this.active.push(...this.pending.map((p) => p.rect));
-      this.refHash = null;
+      this.refHash = this.typedHash;
     }
     this.pending = [];
+    this.typedHash = null;
   }
 
   /** Any other screenshot (before/after an act, look, scroll, evidence). */
@@ -91,8 +99,7 @@ export class CredentialFieldMasker {
 
   private activeFor(png: Buffer): Rect[] {
     if (this.active.length === 0) return [];
-    const img = decodePng(png);
-    const h = perceptualHash(img);
+    const h = perceptualHash(decodePng(png));
     if (this.refHash === null) this.refHash = h;
     else if (hammingDistance(h, this.refHash) > MASK_RESET_PHASH_DISTANCE) {
       this.active = [];

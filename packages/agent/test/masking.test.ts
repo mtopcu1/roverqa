@@ -170,4 +170,16 @@ describe('session host masks before upload', () => {
     }
     expect([...link.blobs.values()].some((b) => b.equals(LOGIN_TYPED))).toBe(false);
   });
+
+  it('does not blur the next screen when the act that typed the credential navigated away (login → board)', async () => {
+    const link = new FakeLink({ 'screen.identify': (p) => memoryMatcher().identify(p) });
+    // Plan shot on the typed login form, then the act lands on another screen.
+    const hands = new FakeHands(LOGIN_EMPTY, [{ after: SCREENS.dialog, mapped: typingDump(LOGIN_TYPED) }]);
+    const host = new SessionHost(sessionContext(), hands, new VisionClient(visionEndpoint(vision.url)), link, async () => {});
+    await host.act('Log in with {{cred:demo-user}}');
+    const step = (link.of('step') as { step: Step }[])[0]!.step;
+    expect(step.substeps[2]!.screenshot?.masked).toBe(true);
+    expect(step.screenshot_after.masked).toBe(false);
+    expect(link.blobs.get(step.screenshot_after.sha256)!.equals(SCREENS.dialog)).toBe(true);
+  });
 });

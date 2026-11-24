@@ -500,7 +500,7 @@ export class SessionHost {
       credentials: this.ctx.credentials,
     });
     const { substeps, planShots, tokens } = outcome.mapped;
-    this.masker.beginAct(substeps);
+    this.masker.beginAct(substeps, before.png);
     if (tokens.calls) this.usage(draft, 'plan', tokens, outcome.ms, tokens.calls);
 
     // Screens passed through inside a multi-step act (SPEC §20): identify each plan screenshot where navigation
