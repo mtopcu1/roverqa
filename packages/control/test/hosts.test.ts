@@ -319,6 +319,30 @@ describe('scheduling onto hosts', () => {
     status([]);
     expect(job(j3!).status).toBe('queued');
   });
+
+  it('a running container whose agent never connects fails its job after the start timeout, then gets stopped', async () => {
+    const { t, link, clock, enroll, startRun, starts, job, now } = setup();
+    const hostId = await enroll('buildbox', 1);
+    await startRun(1);
+    const j1 = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: j1, container_id: 'c1', error: null }]);
+    const running = () =>
+      t.ctl.hosts.onStatus(hostId, {
+        resources: resources(now()),
+        docker: dockerOk,
+        containers: [{ container_id: 'c1', job_id: j1, image: IMAGE, state: 'running', exit_code: null }],
+      });
+    running();
+    expect(job(j1).status).toBe('assigned');
+    clock.advance(START_TIMEOUT_MS + 1);
+    running();
+    expect(job(j1).status).toBe('failed');
+    expect(job(j1).outcome_summary).toContain('never connected to control');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.problem.message).toContain('never connected');
+    clock.advance(t.ctl.settings.get().timeouts.stop_grace_ms + 30_000);
+    t.ctl.hosts.tick();
+    expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([j1]);
+  });
 });
 
 describe('revoke and remove', () => {
