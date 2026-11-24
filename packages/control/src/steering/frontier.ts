@@ -131,7 +131,7 @@ const TYPE_PRIOR: Record<string, number> = {
   menu_item: 0.4,
   button: 0.1,
   icon: 0.1,
-  other: 0,
+  other: -0.2,
   text: -0.3,
   select: -0.4,
   checkbox: -0.5,
@@ -146,6 +146,15 @@ function tokens(s: string): Set<string> {
       .split(/[^\p{L}]+/u)
       .filter((t) => t.length >= 4),
   );
+}
+
+/**
+ * Labels that are content, not controls: an email address, a caption ending in ":", an id or number, a sentence.
+ * Seen live: a sign-in page's demo-account hint was described as two "other" elements.
+ */
+export function looksLikeContent(label: string): boolean {
+  const l = label.trim();
+  return l.includes('@') || l.endsWith(':') || (l.match(/\d/g)?.length ?? 0) >= 3 || l.length > 48;
 }
 
 /** Every open exit with its score and reason, before claims, brake and selection. */
@@ -183,6 +192,7 @@ export function scoreOpenExits(input: FrontierInput): FrontierTarget[] {
   for (const e of input.elements) {
     if (e.status !== 'untried') continue;
     if (e.type === 'text' && e.confidence !== 'high') continue;
+    if (looksLikeContent(e.label)) continue;
     if (e.hover === 'none' && e.confidence === 'low') continue;
     const s = screens.get(e.screen_id);
     if (!s) continue;

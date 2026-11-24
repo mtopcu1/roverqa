@@ -67,6 +67,8 @@ describe('frontier scoring', () => {
       el('s1', 'Logo', { status: 'inert' }),
       el('s1', 'Export', { status: 'dead_candidate' }),
       el('s1', 'Footer text', { type: 'text', confidence: 'low' }),
+      el('s1', 'Demo account:', { type: 'other' }),
+      el('s1', 'demo@example.test', { type: 'other' }),
     ];
     const t = scoreOpenExits(input({ screens: s, elements: els }));
     expect(t.map((x) => x.element?.label)).toEqual(['New']);
