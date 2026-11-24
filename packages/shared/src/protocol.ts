@@ -16,7 +16,7 @@
 // RPC: request/response for memory queries the MCP tools need live (identify, recall, route, claims). Not durable:
 // when offline, the agent degrades (e.g. identification is deferred; control matches on upload).
 import { z } from 'zod';
-import { ImageRef, id, named, Sha256, Timestamp } from './common.js';
+import { ImageRef, id, named, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
@@ -267,7 +267,21 @@ export const JobAssignment = named(
     timeouts: Timeouts,
     briefing: SessionBriefing,
     /** Values for the {{cred:name}} references this job may use. Kept in memory only, never logged. */
-    credentials: z.array(z.object({ name: z.string(), value: z.string() })),
+    credentials: z.array(
+      z.object({
+        name: z.string(),
+        value: z.string(),
+        /** Blur the field this value is typed into in every stored screenshot (spec §10). Absent = true. */
+        mask_in_screenshots: z.boolean().optional(),
+      }),
+    ),
+    /**
+     * Values of the `secret:NAME` refs this job's config uses (brain.oauth_token_ref, vision api_key_ref), resolved by
+     * control at assignment time. In memory only: never written to disk on the host, never logged, never sent to a
+     * model. The agent passes the Claude token to the claude child process env only. Control's outbox stores the
+     * frame with these values removed and re-resolves them on resend.
+     */
+    secrets: z.array(z.object({ ref: SecretRef, value: z.string() })).optional(),
     pinning: z.object({
       frozen_clock: Timestamp.nullable(),
       data_seed: z.string().nullable(),
