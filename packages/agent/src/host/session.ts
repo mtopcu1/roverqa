@@ -2,11 +2,13 @@
 // (SPEC §6.3): screenshots, Midscene sub-steps, observations, screen identification, steps and usage.
 // Runs inside `roverqa-agent run`, so the browser and the step log outlive each `claude --resume` part.
 import {
+  type ActVerification,
   type ImageRef,
   MCP_TOOLS,
   type McpToolInput,
   type McpToolName,
   type McpToolOutput,
+  type Rect,
   type ScreenDescription,
   type ScreenObservation,
   Step,
@@ -16,6 +18,7 @@ import {
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
@@ -645,11 +648,31 @@ export class SessionHost {
     });
   }
 
+  /**
+   * The last act and its verification for the suspect gate (`lastActVerification` is set by act()); `targetRect`
+   * (the acted-on element) is used to crop the symptom check.
+   */
+  private lastActForGate(): Parameters<typeof runSuspectGate>[0]['lastAct'] {
+    const v = (this as { lastActVerification?: { stepId: string; verification: ActVerification; targetRect?: Rect | null } | null })
+      .lastActVerification;
+    return v ? { stepId: v.stepId, verification: v.verification, targetRect: v.targetRect ?? null } : null;
+  }
+
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
     const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    // Suspect gate (SPEC §22): symptom vision check on the relevant crop + the last act's verification.
+    const g = await runSuspectGate({
+      vision: this.vision,
+      png: shot.png,
+      shot: shot.ref,
+      question: mask(a.symptom_check),
+      lastAct: this.lastActForGate(),
+    });
+    if (g.symptom.check.image.sha256 !== shot.ref.sha256)
+      this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
     this.link.sendDurable('finding.suspect', {
       suspect: {
         finding_id: findingId,
@@ -669,11 +692,19 @@ export class SessionHost {
           { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
         ],
         reported_at: nowIso(),
+        gate: g.gate,
       },
     });
     const hint = await this.offlineSafe(() => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
       possible_duplicate: null,
     });
+    if (g.gate.symptom?.answer !== 'yes')
+      return {
+        finding_id: findingId,
+        status: 'rejected_at_gate',
+        possible_duplicate: null,
+        message: `Not recorded as a suspect: the screen doesn't show the symptom (${g.gate.symptom?.explanation ?? 'no answer'}). Check your last action really happened, then keep exploring.`,
+      };
     return {
       finding_id: findingId,
       status: 'suspect',

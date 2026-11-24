@@ -1,0 +1,239 @@
+// Repro job (SPEC §9.2): replay the suspect's recorded steps on a fresh app N times and ask the symptom question
+// at the end of each attempt. Deterministic replay first (no model calls); when the replay breaks (the screen after a
+// step no longer matches the recording), the attempt is redone with AI-located steps from the break on; if that
+// breaks too, an optional brain-guided attempt reproduces from the reported steps.
+import { execFile } from 'node:child_process';
+import type { JobAssignment, ReproAttempt, ReproStep, UsageRecord } from '@roverqa/shared';
+import type { z } from 'zod';
+import type { ControlLink } from '../host/link.js';
+import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import type { Hands } from '../runtime/hands.js';
+import { newId, nowIso } from '../util/ids.js';
+import type { VisionCaller } from '../vision/client.js';
+import { checkSymptomOn } from './gate.js';
+import { asReplayDriver, parseScrollInstruction, type ReplayDriver, substituteCredentials } from './replay.js';
+
+type Attempt = z.infer<typeof ReproAttempt>;
+type Plan = NonNullable<JobAssignment['repro']>;
+
+/** A screen further than this (64-bit dHash Hamming) from the recording after a step means the replay broke. */
+export const REPLAY_BREAK_DISTANCE = 12;
+
+export interface BrainRepro {
+  /** Drive the app with the brain from the reported steps; resolves when the brain is done. Uses `hands`. */
+  run(hands: Hands, plan: Plan): Promise<{ ok: boolean; note: string | null }>;
+}
+
+export interface ReproDeps {
+  assignment: JobAssignment;
+  link: ControlLink;
+  agentId: string | null;
+  vision: VisionCaller;
+  /** A fresh browser on the app (started). Called once per attempt. */
+  makeHands: () => Promise<Hands>;
+  /** Reset the app to its seeded state; default: POST/GET reset.url, or run reset.command. */
+  resetApp?: (reset: Plan['reset']) => Promise<void>;
+  brain?: BrainRepro | null;
+  settleMs?: number;
+  log?: (msg: string) => void;
+  isStopped?: () => boolean;
+}
+
+export interface ReproJobResult {
+  status: 'completed' | 'failed' | 'cancelled';
+  attempts: Attempt[];
+  detail: string;
+}
+
+export async function defaultResetApp(reset: Plan['reset']): Promise<void> {
+  if (reset.url) {
+    let res = await fetch(reset.url, { method: 'POST' });
+    if (res.status === 405) res = await fetch(reset.url);
+    if (!res.ok) throw new Error(`app reset ${reset.url} answered ${res.status}`);
+  } else if (reset.command) {
+    await new Promise<void>((resolve, reject) =>
+      execFile('/bin/sh', ['-c', reset.command!], { timeout: 120_000 }, (e) => (e ? reject(e) : resolve())),
+    );
+  }
+}
+
+type StepRun = { ok: true } | { ok: false; at: number; why: string };
+
+export class ReproRunner {
+  /** Steps from this index on are AI-located (the recording broke there in an earlier attempt). */
+  private aiFrom: number | null = null;
+  private plan: Plan;
+
+  constructor(private readonly d: ReproDeps) {
+    this.plan = d.assignment.repro!;
+  }
+
+  private log(m: string) {
+    this.d.log?.(`repro ${this.plan.finding_id}: ${m}`);
+  }
+
+  private get creds() {
+    return this.d.assignment.credentials;
+  }
+
+  private async runStep(h: ReplayDriver, s: ReproStep, ai: boolean): Promise<string | null> {
+    const scroll = parseScrollInstruction(s.instruction);
+    if (scroll) {
+      await h.scroll(scroll.direction, scroll.amount);
+      return null;
+    }
+    const actions = s.actions ?? [];
+    if (!ai && actions.length > 0) {
+      for (const a of actions) await h.perform(a, this.creds);
+      if (this.d.settleMs) await new Promise((r) => setTimeout(r, this.d.settleMs));
+      return null;
+    }
+    const out = await h.act(substituteCredentials(s.instruction, this.creds), {
+      timeoutMs: this.d.assignment.timeouts.act_ms,
+      credentials: this.creds,
+    });
+    return out.status === 'failed' ? `AI step failed: ${out.error ?? 'unknown'}` : null;
+  }
+
+  /** Drive the path; checks each non-trigger step against the recording. */
+  private async drive(h: ReplayDriver, aiFrom: number | null): Promise<StepRun> {
+    const path = this.plan.path;
+    for (let i = 0; i < path.length; i++) {
+      if (this.d.isStopped?.()) return { ok: false, at: i, why: 'stopped' };
+      const s = path[i]!;
+      let err: string | null;
+      try {
+        err = await this.runStep(h, s, aiFrom !== null && i >= aiFrom);
+      } catch (e) {
+        err = (e as Error).message;
+      }
+      if (err) return { ok: false, at: i, why: err };
+      if (!s.trigger && s.expected_phash) {
+        const dist = hammingDistance(perceptualHash(await h.screenshot()), s.expected_phash);
+        if (dist > REPLAY_BREAK_DISTANCE)
+          return { ok: false, at: i, why: `screen after step ${i + 1} differs from the recording (distance ${dist})` };
+      }
+    }
+    return { ok: true };
+  }
+
+  private usage(purpose: UsageRecord['purpose'], u: { input: number; output: number }, ms: number): UsageRecord {
+    const a = this.d.assignment;
+    return {
+      id: newId('usage'),
+      project_id: a.job.project_id,
+      at: nowIso(),
+      source: 'vision',
+      purpose,
+      model: a.vision.insight.model,
+      agent_id: this.d.agentId,
+      job_id: a.job.id,
+      session_id: null,
+      persona_id: a.persona.id,
+      step_id: null,
+      vision_endpoint_id: a.vision.insight.id,
+      input_tokens: u.input,
+      output_tokens: u.output,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      image_count: 1,
+      duration_ms: Math.max(0, Math.round(ms)),
+      cost_usd: null,
+    };
+  }
+
+  /** Symptom question on the final screen (crop first when the region is known). */
+  private async check(h: Hands): Promise<Attempt['vision_check']> {
+    const png = await h.screenshot();
+    const shot = imageRefFor(png);
+    this.d.link.putBlob(shot.sha256, png, shot.mime);
+    const r = await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null);
+    if (r.check.image.sha256 !== shot.sha256) this.d.link.putBlob(r.check.image.sha256, r.png, r.check.image.mime);
+    this.d.link.sendDurable('usage', { records: r.calls.map((c) => this.usage('symptom_check', c.usage, c.ms)) });
+    return r.check;
+  }
+
+  private async fresh(): Promise<ReplayDriver> {
+    await (this.d.resetApp ?? defaultResetApp)(this.plan.reset);
+    return asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0);
+  }
+
+  /** One attempt: replay → (broken) AI steps from the break → (broken) brain. */
+  async attempt(index: number): Promise<Attempt> {
+    const started = nowIso();
+    const base = { id: newId('reproAttempt'), job_id: this.d.assignment.job.id, index, started_at: started };
+    const done = (p: Pick<Attempt, 'mode' | 'note' | 'outcome' | 'failed_at_step' | 'vision_check'>): Attempt => ({
+      ...base,
+      ...p,
+      ended_at: nowIso(),
+    });
+    let mode: 'replay' | 'ai_steps' = this.aiFrom === null ? 'replay' : 'ai_steps';
+    let lastBreak: { at: number; why: string } | null = null;
+    for (;;) {
+      let h: ReplayDriver | null = null;
+      try {
+        h = await this.fresh();
+        const r = await this.drive(h, mode === 'ai_steps' ? this.aiFrom : null);
+        if (r.ok) {
+          const vc = await this.check(h);
+          const note = lastBreak ? `replay broke at step ${lastBreak.at + 1} (${lastBreak.why}); AI-located from there` : null;
+          return done({
+            mode,
+            note,
+            outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced',
+            failed_at_step: null,
+            vision_check: vc,
+          });
+        }
+        if (r.why === 'stopped') return done({ mode, note: 'stopped', outcome: 'error', failed_at_step: r.at, vision_check: null });
+        lastBreak = r;
+        this.log(`${mode} broke at step ${r.at + 1}: ${r.why}`);
+        if (mode === 'replay') {
+          // Redo from a fresh app with AI-located steps from the break on (the step before it may have misled us).
+          this.aiFrom = Math.max(0, r.at);
+          mode = 'ai_steps';
+          continue;
+        }
+        if (this.d.brain) {
+          await h.close().catch(() => {});
+          h = await this.fresh();
+          const b = await this.d.brain.run(h, this.plan);
+          if (!b.ok) return done({ mode: 'brain', note: b.note, outcome: 'path_failed', failed_at_step: r.at, vision_check: null });
+          const vc = await this.check(h);
+          return done({
+            mode: 'brain',
+            note: `replay and AI steps broke at step ${r.at + 1}; brain-guided`,
+            outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced',
+            failed_at_step: null,
+            vision_check: vc,
+          });
+        }
+        return done({ mode, note: r.why, outcome: 'path_failed', failed_at_step: r.at, vision_check: null });
+      } catch (e) {
+        return done({ mode, note: (e as Error).message.slice(0, 500), outcome: 'error', failed_at_step: null, vision_check: null });
+      } finally {
+        await h?.close().catch(() => {});
+      }
+    }
+  }
+
+  async run(): Promise<ReproJobResult> {
+    const a = this.d.assignment;
+    const { link } = this.d;
+    link.sendDurable('job.accepted', { job_id: a.job.id });
+    link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
+    const attempts: Attempt[] = [];
+    for (let i = 0; i < this.plan.attempts; i++) {
+      if (this.d.isStopped?.()) break;
+      const at = await this.attempt(i);
+      attempts.push(at);
+      link.sendDurable('repro.result', { finding_id: this.plan.finding_id, attempt: at });
+      this.log(`attempt ${i + 1}/${this.plan.attempts}: ${at.outcome} (${at.mode})${at.note ? ` ${at.note}` : ''}`);
+    }
+    const n = attempts.filter((x) => x.outcome === 'reproduced').length;
+    const detail = `${n}/${attempts.length} attempts reproduced`;
+    const status = this.d.isStopped?.() ? 'cancelled' : 'completed';
+    link.sendDurable('job.status', { job_id: a.job.id, status, detail });
+    return { status, attempts, detail };
+  }
+}

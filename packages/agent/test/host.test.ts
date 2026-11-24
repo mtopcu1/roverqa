@@ -192,7 +192,18 @@ describe('session host: automatic recording', () => {
     expect(steps.at(-1)!.tool).toBe('route_to');
   });
 
+  /** Symptom checks: "no" for the toast question, "yes" otherwise. */
+  const symptomVision = () => {
+    vision.responder = (req) =>
+      JSON.stringify(
+        req.prompt.includes('Is there a toast?')
+          ? { answer: 'no', explanation: 'No toast.' }
+          : { answer: 'yes', explanation: 'A red banner.' },
+      );
+  };
+
   it('reports a suspect with evidence and a symptom check', async () => {
+    symptomVision();
     const { host, link } = make(SCREENS.list);
     const r = await host.call('report_suspect', {
       title: 'Save shows {{cred:demo-user}} error',
@@ -208,6 +219,25 @@ describe('session host: automatic recording', () => {
     expect(suspect.finding_id).toBe(r.finding_id);
     expect(suspect.evidence.map((e) => e.kind)).toEqual(['screenshot', 'step']);
     expect(suspect.actual).toBe('error {{cred:demo-user}}');
+    // The gate ran: symptom check on the screen, no act yet.
+    expect(suspect.gate).toMatchObject({ act: null, symptom: { answer: 'yes', question: 'Is there an error banner?' } });
+  });
+
+  it('tells the brain when the symptom check does not see the symptom', async () => {
+    symptomVision();
+    const { host, link } = make(SCREENS.list);
+    const r = await host.call('report_suspect', {
+      title: 'Toast missing',
+      severity: 'P3',
+      expected: 'a toast',
+      actual: 'no toast',
+      steps: 'save',
+      symptom_check: 'Is there a toast?',
+    });
+    expect(r.status).toBe('rejected_at_gate');
+    expect(r.message).toContain('No toast.');
+    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
+    expect(suspect.gate?.symptom?.answer).toBe('no');
   });
 
   it('done() only ends mission sessions', async () => {
