@@ -9,6 +9,7 @@ import type { StreamEvent } from './brain/stream.js';
 import type { ControlLink } from './host/link.js';
 import { SessionHost } from './host/session.js';
 import { startToolBridge } from './mcp/bridge.js';
+import { runReproJob } from './repro/index.js';
 import type { Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
@@ -83,12 +84,15 @@ export class JobRunner {
     const a = this.d.assignment;
     const { link } = this.d;
     const env = this.d.env ?? process.env;
-    if (a.job.kind === 'repro' || a.repro) {
-      link.sendDurable('job.rejected', { job_id: a.job.id, reason: 'repro jobs are not supported by this agent version yet' });
-      return { status: 'cancelled', detail: 'repro not supported', sessions: 0, brain: null, steps: 0 };
-    }
     // In memory for this job only; the Claude token goes to the claude child's env, nowhere else.
     setJobSecrets(a.secrets);
+    if (a.job.kind === 'repro' || a.repro) {
+      try {
+        return await runReproJob(this.d, () => this.stopped);
+      } finally {
+        clearJobSecrets();
+      }
+    }
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 

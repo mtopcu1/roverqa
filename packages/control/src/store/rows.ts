@@ -392,6 +392,9 @@ export function findingFromRow(db: Db, r: Row): Finding {
     outcome: a.outcome,
     failed_at_step: a.failed_at_step,
     vision_check: j<Finding['repro_attempts'][number]['vision_check']>(a.vision_check_json),
+    ...(a.attempt_index != null ? { index: a.attempt_index } : {}),
+    ...(a.mode ? { mode: a.mode } : {}),
+    ...(a.note != null ? { note: a.note } : {}),
   }));
   const hasVec = one<Row>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
   return {
@@ -411,6 +414,8 @@ export function findingFromRow(db: Db, r: Row): Finding {
     dedupe_key: r.dedupe_key,
     dedupe_embedding: hasVec ? { table: 'vec_findings', rowid: r.rowid, model: 'unknown', dims: 384 } : null,
     duplicate_of: r.duplicate_of,
+    occurrences: r.occurrences ?? 1,
+    gate: r.gate_json ? j(r.gate_json) : null,
     evidence: j(r.evidence_json),
     repro_path: j(r.repro_path_json),
     repro_attempts: attempts,

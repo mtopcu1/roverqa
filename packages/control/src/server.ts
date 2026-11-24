@@ -31,6 +31,7 @@ export async function startControl(
     setInterval(() => control.hosts.tick(), 5_000),
   ];
   for (const t of timers) t.unref();
+  control.startFindingsSweep();
   // System health: all checks now and every 60 s (Settings → Health).
   if (opts.healthChecks !== false) control.health.start();
   const addr = server.address() as AddressInfo;

@@ -51,12 +51,18 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 |---|---|---|
 | F1 | Lifecycle: `suspect → repro_queued → repro_running → reproduced → confirmed → filed`; side exits `unconfirmed`, `dropped`, `rejected`, `duplicate`, `known_limit`. Only `reproduced → confirmed` passes the vision check. [`FINDING_TRANSITIONS`] | SPEC §9 + §20 (vision check before dedupe). |
 | F2 | The brain must give a yes/no `symptom_check` question with every suspect; the repro job asks it of the vision model on one (cropped) image. | The spike's false positives came from text-only judgement; the brain knows best what to check. |
-| F3 | Repro attempts: 2 per round; unconfirmed findings are retried after 24 h; dropped after 4 unconfirmed rounds. | Cheap to retry, bounded cost. |
+| F3 | Repro attempts: 2 per round (now 3, see F10); unconfirmed findings are retried after 24 h; dropped after 4 unconfirmed rounds. | Cheap to retry, bounded cost. |
 | F4 | Dedupe: exact `dedupe_key` (identity key + normalised symptom, sha256/16) first, then embedding cosine ≥ 0.92 against open issues and issues closed in the last 30 days. | Exact key catches the common case without a model; embedding handles rewording. |
 | F5 | "Seen again" comments: at most one per issue per 24 h. | Avoids issue spam from fleets. |
-| F6 | Severity P0-P3, set by the brain and editable later; issue label `rover-qa` by default. | Familiar scale; configurable per project. |
+| F6 | Severity P0-P3, set by the brain and editable later; issue label `rover` by default (was `rover-qa`). | Familiar scale; configurable per project. |
 | F7 | Evidence links in issues use `raw/<commit-sha>/<path>` on the evidence branch (default `rover-evidence`). | Spike S0 §6: pinned to a commit, renders for repo members. |
 | F8 | Suspects matching a project's `known_limits` go to `known_limit` and are never filed. | Spike S0 found by-design dead ends in the target. |
+| F9 | **Suspect gate** (W2): a report is a `suspect` only with a `yes` symptom check, and never right after a failed act (`verified: false`, even after a retry). `verified: null` (Escape, hover, scroll: "nothing changed" may be the symptom) is left to the symptom check; otherwise `rejected_at_gate` with the reason. Control decides from the facts the agent sends. [`control/src/findings/gate.ts`] | R1: all 3 suspects were missed clicks that Midscene called "ok". |
+| F10 | Repro replays the **recorded steps** (exact actions, typed text) from the session start, not the shortest path; sessions over 25 steps keep the last 25 behind the shortest known route. Replay is checked per step by perceptual hash; a break redoes the attempt with AI-located steps from there, then one brain-guided attempt. Supersedes F3's attempt count: 3 attempts, ≥ 2 → `reproduced`, 1 → `flaky`, 0 → `not_reproduced`. [`control/src/findings/repro-plan.ts`, `agent/src/repro/`] | The brief: deterministic first, the brain only when replay breaks. |
+| F11 | Dedupe rules: (1) same screen (id or identity key) + symptom equal by key or cosine ≥ 0.9; (2) embedding of screen + symptom + intent ≥ `dedupe_threshold`. Suspects are deduped against confirmed/filed findings before a repro job (saves repro runs); reproduced ones against reproduced/confirmed/filed. Duplicates point at the root and raise `occurrences`. [`control/src/findings/dedupe.ts`] | Fleets report the same bug many times. |
+| F12 | Known limits match by words (≥ 70 % of the limit's content words in the suspect) or embedding cosine ≥ `known_limit_threshold`. | Short by-design sentences; words catch most, the embedding catches rewording. |
+| F13 | Evidence is committed through the git data API (blobs → tree → commit → ref); a missing evidence branch is created as an orphan branch with only Rover's files. Issue labels: project labels (default `rover`) + severity. Filing failures leave the finding `confirmed`. [`control/src/github/`] | No clone needed; the target's code history stays untouched. |
+| F14 | `secret:NAME` token refs resolve through the secret store's `resolveRef` when present, else `ROVERQA_SECRET_<NAME>` from the env. [`control/src/github/token.ts`] | The write-only secret store lands in a parallel W2 session. |
 
 ## Runs, claims, defaults
 
@@ -91,3 +97,15 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | C12 | A manually stopped run ends `completed` with `end_reason: manual_stop` (`cancelled` if no job ever started). | The run still has a report worth reading. |
 | C13 | Tests use a deterministic hash embedder; e5 runs only in the real server (cached in `<data_dir>/models`). | CI has no network and stays fast. |
 | C14 | The dev seed loads a fixture's derived map as-is; `rebuild-map` re-derives it. | The dashboard sees exactly the fixture ids it was built against. |
+
+## Steering (M1 W2)
+
+| # | Decision | Reason |
+|---|---|---|
+| S1 | **Element candidates are derived, not stored**: every element any observation of a screen described, keyed by type + stripped label (rows and cards: type + region). Outcomes are raw `element_outcomes` anchored on observation ids. [`control/src/steering/steering.ts`] | Survives map recomputes (M5); one row stands for all rows of a list. |
+| S2 | Frontier score = type prior + confidence + few visits + build change + persona fit + seed hint + "same control elsewhere" − distance − claimed area. Weights were tuned on the synthetic-app simulation, where steering reached 61 % of 57 screens in 150 steps vs 40 % for random clicks. [`steering/frontier.ts`] | The simulation is the regression guard for the weights (`test/steering-sim.test.ts`). |
+| S3 | Diversity brake waits for **20 steps** before judging shares. | With 8 steps, three steps in a freshly found area already exceeded 25 % and the brake pulled the agent out of it (seen in the simulation). |
+| S4 | Claims are leases on **targets** (screen + element key) as well as areas. A pick releases the job's previous target lease. Shortlists never offer a target another job holds. | Spec §21.7; area claims stay soft (R2). |
+| S5 | A route avoids edges whose last `route.edge_broken` is newer than their last traversal, but uses them when no other path exists. | A broken route is a finding candidate, not a dead end for the map. |
+| S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
+| S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |

@@ -1,0 +1,105 @@
+// In-memory GitHub REST mock for the findings flow (no network): git data API, labels, issues, comments.
+import { createHash } from 'node:crypto';
+import type { FetchLike } from '../../src/github/client.js';
+
+export interface MockCall {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+export class GitHubMock {
+  calls: MockCall[] = [];
+  refs = new Map<string, string>();
+  blobs = new Map<string, Buffer>();
+  trees = new Map<string, { path: string; sha: string }[]>();
+  commits = new Map<string, { tree: string; parents: string[]; message: string }>();
+  labels = new Set<string>();
+  issues: { number: number; title: string; body: string; labels: string[]; state: string }[] = [];
+  comments: { issue: number; body: string }[] = [];
+  /** Respond with this status to every call whose path contains the key (failure injection). */
+  failOn = new Map<string, number>();
+
+  private sha(s: string): string {
+    return createHash('sha1').update(s).digest('hex');
+  }
+
+  /** Files on a branch: path → content. */
+  filesAt(commitSha: string): Map<string, Buffer> {
+    const c = this.commits.get(commitSha)!;
+    return new Map(this.trees.get(c.tree)!.map((e) => [e.path, this.blobs.get(e.sha)!]));
+  }
+
+  readonly fetch: FetchLike = async (url, init) => {
+    const path = new URL(url).pathname;
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    this.calls.push({ method: init.method, path, body });
+    const reply = (status: number, data: unknown = {}) => ({
+      status,
+      ok: status < 300,
+      json: async () => data,
+      text: async () => JSON.stringify(data),
+    });
+    for (const [k, s] of this.failOn) if (path.includes(k)) return reply(s, { message: 'injected failure' });
+    if (init.headers.authorization !== 'Bearer test-token') return reply(401, { message: 'Bad credentials' });
+    const m = path.match(/^\/repos\/[^/]+\/[^/]+(\/.*)$/);
+    if (!m) return reply(404);
+    const p = m[1]!;
+    const M = init.method;
+    let r: string[] = [];
+    const on = (re: RegExp): boolean => {
+      const m = p.match(re);
+      if (m) r = [...m];
+      return m !== null;
+    };
+    if (M === 'GET' && on(/^\/git\/ref\/heads\/(.+)$/)) {
+      const sha = this.refs.get(r[1]!);
+      return sha ? reply(200, { object: { sha } }) : reply(404, { message: 'Not Found' });
+    }
+    if (M === 'GET' && on(/^\/git\/commits\/(\w+)$/)) return reply(200, { tree: { sha: this.commits.get(r[1]!)!.tree } });
+    if (M === 'POST' && p === '/git/blobs') {
+      const buf = Buffer.from(body.content, 'base64');
+      const sha = this.sha(`blob${buf.toString('base64')}`);
+      this.blobs.set(sha, buf);
+      return reply(201, { sha });
+    }
+    if (M === 'POST' && p === '/git/trees') {
+      const base = body.base_tree ? (this.trees.get(body.base_tree) ?? []) : [];
+      const entries = [
+        ...base.filter((e) => !body.tree.some((n: { path: string }) => n.path === e.path)),
+        ...body.tree.map((e: { path: string; sha: string }) => ({ path: e.path, sha: e.sha })),
+      ];
+      const sha = this.sha(`tree${JSON.stringify(entries)}`);
+      this.trees.set(sha, entries);
+      return reply(201, { sha });
+    }
+    if (M === 'POST' && p === '/git/commits') {
+      const sha = this.sha(`commit${JSON.stringify(body)}${this.commits.size}`);
+      this.commits.set(sha, { tree: body.tree, parents: body.parents, message: body.message });
+      return reply(201, { sha });
+    }
+    if (M === 'POST' && p === '/git/refs') {
+      this.refs.set(body.ref.replace('refs/heads/', ''), body.sha);
+      return reply(201, {});
+    }
+    if (M === 'PATCH' && on(/^\/git\/refs\/heads\/(.+)$/)) {
+      this.refs.set(r[1]!, body.sha);
+      return reply(200, {});
+    }
+    if (M === 'POST' && p === '/labels') {
+      if (this.labels.has(body.name)) return reply(422, { message: 'already_exists' });
+      this.labels.add(body.name);
+      return reply(201, {});
+    }
+    if (M === 'POST' && p === '/issues') {
+      const number = this.issues.length + 1;
+      this.issues.push({ number, title: body.title, body: body.body, labels: body.labels, state: 'open' });
+      return reply(201, { number, html_url: `https://github.com/example-org/taskboard/issues/${number}` });
+    }
+    if (M === 'POST' && on(/^\/issues\/(\d+)\/comments$/)) {
+      this.comments.push({ issue: Number(r[1]), body: body.body });
+      return reply(201, {});
+    }
+    return reply(404, { message: `mock: no route for ${M} ${p}` });
+  };
+}
