@@ -143,8 +143,8 @@ To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile`
 | `ROVERQA_ADMIN_PASSWORD` | required | Dashboard login; bootstrap uses it for the API |
 | `ROVERQA_ENCRYPTION_KEY` | required | Encrypts test credentials at rest |
 | `ROVER_VISION_BASE_URL`, `ROVER_VISION_MODEL` | required | Vision endpoint (OpenAI-compatible) |
-| `ROVER_VISION_API_KEY_REF` | `env:ROVERQA_VISION_API_KEY` | Where the agent finds the vision key |
-| `ROVERQA_VISION_API_KEY` | `none` | The key itself (local servers accept anything) |
+| `ROVERQA_VISION_API_KEY` | `none` | The vision key (local servers accept anything). Bootstrap stores it in Settings → Secrets; agents get it per job |
+| `ROVER_VISION_API_KEY_REF` | `secret:ROVERQA_VISION_API_KEY` | Where agents find the key; `env:<VAR>` only for agents that have it in their own env |
 | `ROVER_VISION_FAMILY` | `qwen3-vl` | Midscene model family |
 | `ROVERQA_BRAIN_MODEL` | `sonnet` | `claude --model` value |
 | `ROVERQA_START_RUN_MINUTES` | `0` | Start a discovery run of this length after bootstrap |
