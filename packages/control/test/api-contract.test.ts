@@ -158,7 +158,9 @@ describe('API contract', () => {
     expect(brain).toMatchObject({ ok: false, cli_found: false, token_present: false, auth_ok: null });
     expect(brain.problems.join(' ')).toContain('CLAUDE_CODE_OAUTH_TOKEN is not set in Settings → Secrets');
     // The default ref is secret:CLAUDE_CODE_OAUTH_TOKEN: once the secret is stored, the check passes without a CLI here.
-    await op('putSecret', '/api/v1/settings/secrets/CLAUDE_CODE_OAUTH_TOKEN', { body: { value: 'sk-ant-oat01-contracttest', kind: 'token' } });
+    await op('putSecret', '/api/v1/settings/secrets/CLAUDE_CODE_OAUTH_TOKEN', {
+      body: { value: 'sk-ant-oat01-contracttest', kind: 'token' },
+    });
     const withToken = await op('checkBrain', '/api/v1/settings/brain/check', { body: {} });
     expect(withToken).toMatchObject({ ok: true, cli_found: false, token_present: true });
     expect(JSON.stringify(withToken)).not.toContain('contracttest');
