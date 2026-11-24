@@ -89,6 +89,8 @@ pnpm --filter @roverqa/agent test
 | Plan screenshots where navigation happened are identified too (screens passed through) | `src/host/session.ts` `act()` |
 | Credentials are typed from `{{cred:name}}` and never recorded | `src/host/session.ts`, `src/runtime/dump.ts` |
 | Durable frames go to a disk buffer first and are resent after a reconnect | `src/transport/outbox.ts`, `src/transport/client.ts` |
+| `report_suspect` runs the gate: a yes/no symptom check (crop around the last target, then full screen) plus the last act's verification | `src/repro/gate.ts` |
+| Repro jobs replay recorded actions on a fresh app per attempt; AI-located steps from a break, then a brain-guided attempt | `src/repro/runner.ts`, `src/repro/replay.ts` |
 
 ## Troubleshooting
 
@@ -115,4 +117,4 @@ pnpm --filter @roverqa/agent test
 | `ROVERQA_HEADFUL` | unset | `1` shows the browser window |
 | `ROVERQA_VISION_*` | none | `BASE_URL`, `MODEL`, `API_KEY`, `FAMILY` for `doctor` and the smoke run |
 
-Known gaps in this version: repro jobs are rejected (findings flow, next wave), the `stop_hook` continuation mode runs as `resume`, and skipping the describe call on a confirmed route prediction is not implemented yet.
+Known gaps in this version: the `stop_hook` continuation mode runs as `resume`, and skipping the describe call on a confirmed route prediction is not implemented yet.
