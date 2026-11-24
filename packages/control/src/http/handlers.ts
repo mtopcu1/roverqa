@@ -16,6 +16,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
+import { secretHandlers } from '../credentials/http.js';
 import {
   all,
   correctionFromRow,
@@ -304,9 +305,7 @@ export const handlers: Handlers = {
   getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
   checkBrain: (ctl) => checkBrain(ctl),
   // Settings backend (W2): implemented in the settings PR; until then these answer 503.
-  listSecrets: notYet,
-  putSecret: notYet,
-  deleteSecret: notYet,
+  ...secretHandlers,
   getHealthChecks: notYet,
   runHealthChecks: notYet,
   getHealthSummary: notYet,

@@ -95,7 +95,7 @@ describe('API contract', () => {
     const cred = await op('putCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { body: { value: 's3cret' } });
     expect(cred).toMatchObject({ name: 'demo-user.password', has_value: true });
     expect(JSON.stringify(await op('listCredentials', `/api/v1/projects/${P}/credentials`))).not.toContain('s3cret');
-    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret' }]);
+    expect(t.ctl.secrets.values(P)).toEqual([{ name: 'demo-user.password', value: 's3cret', mask_in_screenshots: true }]);
     await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`);
     await op('deleteCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { expect: 404 });
   });
@@ -338,10 +338,12 @@ describe('API contract', () => {
     ApiError.parse(r.body);
   });
 
-  it('settings backend routes answer (503 until the settings PR implements them)', async () => {
-    await op('listSecrets', '/api/v1/settings/secrets', { expect: 503 });
-    await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'PUT', body: { value: 'x' }, expect: 503 });
-    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'DELETE', expect: 503 });
+  it('settings backend routes', async () => {
+    const put = await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { body: { value: 'ghp_contracttest1234', kind: 'token' } });
+    expect(put).toMatchObject({ name: 'GITHUB_TOKEN', hint: '••••1234' });
+    expect(JSON.stringify(await op('listSecrets', '/api/v1/settings/secrets'))).not.toContain('ghp_contracttest1234');
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN');
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { expect: 404 });
     await op('getHealthChecks', '/api/v1/health/checks', { expect: 503 });
     await op('runHealthChecks', '/api/v1/health/run', { body: {}, expect: 503 });
     await op('getHealthSummary', '/api/v1/health/summary', { expect: 503 });
