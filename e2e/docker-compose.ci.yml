@@ -4,13 +4,13 @@
 services:
   control:
     build:
-      cache_from: [type=gha,scope=e2e-control]
-      cache_to: [type=gha,scope=e2e-control,mode=max]
+      cache_from: ["type=gha,scope=e2e-control"]
+      cache_to: ["type=gha,scope=e2e-control,mode=max"]
   taskboard:
     build:
-      cache_from: [type=gha,scope=e2e-taskboard]
-      cache_to: [type=gha,scope=e2e-taskboard,mode=max]
+      cache_from: ["type=gha,scope=e2e-taskboard"]
+      cache_to: ["type=gha,scope=e2e-taskboard,mode=max"]
   agent-base:
     build:
-      cache_from: [type=gha,scope=e2e-agent]
-      cache_to: [type=gha,scope=e2e-agent,mode=max]
+      cache_from: ["type=gha,scope=e2e-agent"]
+      cache_to: ["type=gha,scope=e2e-agent,mode=max"]
