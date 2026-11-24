@@ -70,6 +70,8 @@ export const MCP_TOOLS = {
       verification: ActVerification.nullable().optional(),
       /** Set when the instruction was rejected (e.g. several goals in one act); nothing was done. */
       rejected: z.string().nullable().optional(),
+      /** Arrival checklist (spec §21.6), set when the act arrived on a screen not worked on yet in this session. */
+      checklist: ArrivalChecklist.nullable().optional(),
     }),
   },
   scroll: {
