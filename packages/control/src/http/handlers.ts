@@ -18,6 +18,7 @@ import { SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { healthHandlers } from '../health/http.js';
+import { hostHandlers } from '../hosts/handlers.js';
 import {
   all,
   correctionFromRow,
@@ -228,11 +229,6 @@ function splitChangelog(text: string) {
 // ------------------------------------------------------------------------------------------------- handlers
 
 type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
-
-// Hosts & enrollment (W2): implemented in the hosts PR; until then these answer 503.
-const hostsNotYet: Handler = () => {
-  throw new ControlError('unavailable', 'hosts are not implemented yet');
-};
 
 export const handlers: Handlers = {
   // --- health & auth
@@ -468,17 +464,7 @@ export const handlers: Handlers = {
   },
 
   // --- hosts
-  listHosts: hostsNotYet,
-  createHost: hostsNotYet,
-  getHost: hostsNotYet,
-  updateHost: hostsNotYet,
-  removeHost: hostsNotYet,
-  createHostJoinToken: hostsNotYet,
-  revokeHost: hostsNotYet,
-  runHostDoctor: hostsNotYet,
-  updateHostSoftware: hostsNotYet,
-  hostJoin: hostsNotYet,
-  hostWebSocket: hostsNotYet,
+  ...hostHandlers,
 
   // --- agent transport
   agentPutBlob: async (ctl, { c, params }) => {

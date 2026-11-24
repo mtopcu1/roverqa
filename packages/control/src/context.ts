@@ -18,6 +18,8 @@ import { EventBus } from './events.js';
 import { Findings } from './findings/findings.js';
 import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
 import { HealthService } from './health/service.js';
+import { Hosts } from './hosts/hosts.js';
+import { HostHub } from './hosts/hub.js';
 import { VERSION } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
@@ -46,6 +48,8 @@ export interface ControlOptions {
    * one. Only an in-memory database (tests) gets a random throwaway key.
    */
   encryptionKey?: string;
+  /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
+  supervisorImage?: string;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** HTTP client for health checks (tests inject a fake; no network in CI). */
   fetch?: FetchFn;
@@ -75,6 +79,8 @@ export class Control {
   readonly caps: UsageCapService;
   readonly runs: Runs;
   readonly hub: AgentHub;
+  readonly hosts: Hosts;
+  readonly hostHub: HostHub;
   readonly dashboardDir: string | null;
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
@@ -144,6 +150,27 @@ export class Control {
         resend: (type, payload) => (type === 'job.assign' ? hydrateAssignmentSecrets(payload as JobAssignment, this.secrets) : payload),
       },
     });
+    this.hosts = new Hosts({
+      db: this.db,
+      clock: this.clock,
+      auth: this.auth,
+      store: this.store,
+      runs: this.runs,
+      publicUrl: () => this.config.public_url,
+      heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
+      stopGraceMs: () => this.settings.get().timeouts.stop_grace_ms,
+      supervisorImage: opts.supervisorImage ?? process.env.ROVERQA_HOST_IMAGE,
+      log: this.log,
+    });
+    this.hosts.agents = this.hub;
+    this.runs.placer = this.hosts;
+    this.hostHub = new HostHub({
+      clock: this.clock,
+      hosts: this.hosts,
+      heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
+      helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
+      log: this.log,
+    });
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
@@ -168,6 +195,7 @@ export class Control {
   }
 
   close(): void {
+    this.hostHub.closeAll();
     this.hub.closeAll();
     this.db.close();
   }

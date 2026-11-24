@@ -316,20 +316,23 @@ describe('API contract', () => {
     await op('streamEvents', '/api/v1/projects/prj_missing1/events', { expect: 404 });
   });
 
-  it('host routes answer (503 until the hosts PR implements them)', async () => {
-    const H = '/api/v1/hosts/hst_abc123';
-    await op('listHosts', '/api/v1/hosts', { expect: 503 });
-    await op('createHost', '/api/v1/hosts', { method: 'POST', body: { name: 'box', platform: 'docker' }, expect: 503 });
-    await op('getHost', H, { expect: 503 });
-    await op('updateHost', H, { method: 'PATCH', body: { max_agents: 2 }, expect: 503 });
-    await op('removeHost', H, { method: 'DELETE', expect: 503 });
-    await op('createHostJoinToken', `${H}/join-token`, { method: 'POST', expect: 503 });
-    await op('revokeHost', `${H}/revoke`, { method: 'POST', expect: 503 });
-    await op('runHostDoctor', `${H}/doctor`, { method: 'POST', expect: 503 });
-    await op('updateHostSoftware', `${H}/update`, { method: 'POST', body: {}, expect: 503 });
-    const join = { join_token: 'rqj_x', hostname: 'box', platform: 'docker', supervisor_version: '0.1.0' };
-    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' }, expect: 503 });
-    await op('hostWebSocket', '/api/v1/host/ws', { expect: 503 });
+  it('host routes', async () => {
+    expect(Array.isArray(await op('listHosts', '/api/v1/hosts'))).toBe(true);
+    const created = await op('createHost', '/api/v1/hosts', { method: 'POST', body: { name: 'box', platform: 'docker' } });
+    const H = `/api/v1/hosts/${created.host.id}`;
+    await op('getHost', H);
+    await op('updateHost', H, { method: 'PATCH', body: { max_agents: 2 } });
+    await op('createHostJoinToken', `${H}/join-token`, { method: 'POST' });
+    await op('runHostDoctor', `${H}/doctor`, { method: 'POST', expect: 409 });
+    await op('updateHostSoftware', `${H}/update`, { method: 'POST', body: {}, expect: 409 });
+    const fresh = await op('createHostJoinToken', `${H}/join-token`, { method: 'POST' });
+    const join = { join_token: fresh.join_token.secret, hostname: 'box', platform: 'docker', supervisor_version: '0.1.0' };
+    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' } });
+    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' }, expect: 401 });
+    await op('revokeHost', `${H}/revoke`, { method: 'POST' });
+    await op('removeHost', H, { method: 'DELETE' });
+    await op('getHost', H, { expect: 404 });
+    await op('hostWebSocket', '/api/v1/host/ws', { expect: 400 });
   });
 
   it('unknown API paths are ApiError 404s', async () => {
