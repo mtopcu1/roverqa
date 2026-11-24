@@ -1,0 +1,1 @@
+{ "mcpServers": { "rover": { "command": "bash", "args": ["-c", "cd /root/projects/roverqa/spike && set -a && . ./.env.spike && set +a && exec npx tsx mcp/server.ts"] } } }
