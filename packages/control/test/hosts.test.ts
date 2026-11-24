@@ -280,6 +280,10 @@ describe('scheduling onto hosts', () => {
     const hostId = await enroll('buildbox', 2);
     await startRun(1);
     const jobId = starts()[0]!.payload.agents[0].job_id;
+    // The container gets the app's URL from the project (roverqa-agent run refuses to start without one).
+    const ready = t.ctl.store.project('prj_taskboard').target.ready;
+    expect(starts()[0]!.payload.agents[0].env).toEqual(ready.kind === 'url' ? { ROVERQA_APP_URL: ready.url } : {});
+    expect(ready.kind).toBe('url');
     const agentId = job(jobId).agent_id!;
     t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: null, error: 'pull access denied' }]);
     expect(job(jobId).status).toBe('queued');
