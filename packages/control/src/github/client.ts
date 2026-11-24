@@ -105,6 +105,15 @@ export class GitHubClient {
     await this.req('POST', this.r(`/issues/${issue}/comments`), { body });
   }
 
+  /** State and label names of one issue. */
+  async getIssue(issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
+    const d = (await this.req<{ state: string; labels: (string | { name: string })[] }>('GET', this.r(`/issues/${issue}`))).data;
+    return {
+      state: d.state === 'closed' ? 'closed' : 'open',
+      labels: (d.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name)),
+    };
+  }
+
   async closeIssue(issue: number): Promise<void> {
     await this.req('PATCH', this.r(`/issues/${issue}`), { state: 'closed', state_reason: 'not_planned' });
   }
