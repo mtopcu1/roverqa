@@ -8,18 +8,24 @@ import { all, claimFromRow, json, one, type Row, screenFromRow, transitionFromRo
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { Steering } from '../steering/steering.js';
 
 /** Findings the brain should know about (not closed as false/duplicate/limit). */
 const OPEN_FINDING_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
 
 export class Memory {
+  /** Frontier, shortlist, picks, target claims, session brief and run metrics (spec §21). */
+  readonly steering: Steering;
+
   constructor(
     private db: Db,
     private clock: Clock,
     private embedder: Embedder,
     private map: MapEngine,
     private settings: SettingsStore,
-  ) {}
+  ) {
+    this.steering = new Steering(db, clock, map, settings);
+  }
 
   private now() {
     return this.clock.now().toISOString();
@@ -180,15 +186,29 @@ export class Memory {
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? null;
   }
 
-  /** Shortest known route (fewest transitions; deterministic edges and more traversals preferred). */
+  /**
+   * Shortest known route (fewest transitions; deterministic edges and more traversals preferred) as replayable
+   * actions. Edges that broke during a replay (`route.edge_broken`, newer than their last traversal) are avoided;
+   * they are used only when no other path exists.
+   */
   route(p: RpcParams<'memory.route'>): RpcResult<'memory.route'> {
     const target = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', p.to_screen_id);
     if (!target) throw notFound('screen', p.to_screen_id);
     const projectId = target.project_id as string;
-    const edges = all<Row>(this.db, 'SELECT * FROM transitions WHERE project_id = ?', projectId)
+    const all_ = all<Row>(this.db, 'SELECT * FROM transitions WHERE project_id = ?', projectId)
       .map(transitionFromRow)
       .filter((t) => t.from_screen_id !== t.to_screen_id)
       .sort((a, b) => Number(a.nondeterministic) - Number(b.nondeterministic) || b.traversals - a.traversals || (a.id < b.id ? -1 : 1));
+    const broken = this.steering.brokenEdges(projectId);
+    const healthy = all_.filter((t) => !broken.has(t.id));
+    return this.routeOver(projectId, healthy, p) ?? this.routeOver(projectId, all_, p) ?? notRoutable(p.to_screen_id);
+  }
+
+  private routeOver(
+    projectId: string,
+    edges: ReturnType<typeof transitionFromRow>[],
+    p: RpcParams<'memory.route'>,
+  ): RpcResult<'memory.route'> | null {
     const out = new Map<string, typeof edges>();
     for (const e of edges) out.set(e.from_screen_id, [...(out.get(e.from_screen_id) ?? []), e]);
     const bfs = (from: string) => {
@@ -226,12 +246,15 @@ export class Memory {
     }
     const start = this.startScreen(projectId);
     const path = start ? bfs(start) : null;
-    if (!path) throw new ControlError('not_found', `no known route to ${p.to_screen_id}`);
-    return { path: fmt(path), from_start: true };
+    return path ? { path: fmt(path), from_start: true } : null;
   }
 
   screen(id: string): Screen | null {
     const r = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', id);
     return r ? screenFromRow(r) : null;
   }
+}
+
+function notRoutable(screenId: string): never {
+  throw new ControlError('not_found', `no known route to ${screenId}`);
 }

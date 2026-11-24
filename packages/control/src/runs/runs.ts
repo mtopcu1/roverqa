@@ -260,6 +260,8 @@ export class Runs {
       known_limits: project.known_limits,
       vocabulary: recall.vocabulary,
       credential_refs: this.secrets.list(job.project_id).map((c) => `{{cred:${c.name}}}`),
+      // Steering brief (spec §21.10): known areas, gaps, open suspects, other agents' targets.
+      ...this.memory.steering.brief(job.id),
     };
   }
 
