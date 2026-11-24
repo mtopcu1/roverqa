@@ -207,7 +207,7 @@ describe('session host: automatic recording', () => {
     const { host, link } = make(SCREENS.list);
     const r = await host.call('report_suspect', {
       title: 'Save shows {{cred:demo-user}} error',
-      severity: 'P2',
+      severity: 'S3',
       expected: 'saved',
       actual: 'error s3cret-pass',
       steps: 'open, save',
@@ -228,7 +228,7 @@ describe('session host: automatic recording', () => {
     const { host, link } = make(SCREENS.list);
     const r = await host.call('report_suspect', {
       title: 'Toast missing',
-      severity: 'P3',
+      severity: 'S4',
       expected: 'a toast',
       actual: 'no toast',
       steps: 'save',

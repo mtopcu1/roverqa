@@ -36,6 +36,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   rejected_at_gate: { label: 'Rejected at gate', tone: 'neutral' },
   flaky: { label: 'Flaky', tone: 'warn' },
   not_reproduced: { label: 'Not reproduced', tone: 'neutral' },
+  finished: { label: 'Finished', tone: 'neutral' },
 };
 
 /** Filter chips on the findings page, in display order. */
@@ -44,7 +45,7 @@ export const FINDING_GROUPS = [
   { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced'] },
   { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
   { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { key: 'filed', label: 'Filed', statuses: ['filed'] },
+  { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
   { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit', 'rejected_at_gate'] },
 ] as const satisfies readonly { key: string; label: string; statuses: readonly FindingStatus[] | null }[];
 export type FindingGroupKey = (typeof FINDING_GROUPS)[number]['key'];

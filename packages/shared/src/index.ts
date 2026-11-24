@@ -5,6 +5,7 @@ export * from './config.js';
 export * from './fixtures.js';
 export * from './host-protocol.js';
 export * from './mcp.js';
+export * from './metrics.js';
 export * from './model/findings.js';
 export * from './model/hosts.js';
 export * from './model/map.js';
