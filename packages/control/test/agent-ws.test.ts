@@ -206,6 +206,15 @@ describe('agent WebSocket: handshake', () => {
     expect(await agent.waitClose()).toBe(CloseCode.revoked);
   });
 
+  it('closes live connections with 4005 when their token is revoked', async () => {
+    const { token, secret } = srv.control.auth.createToken('soon gone', 'agent');
+    const agent = new FakeAgent({ url: srv.url, token: secret });
+    expect((await agent.connect()).type).toBe('welcome');
+    const closed = agent.waitClose();
+    expect((await api('DELETE', `/api/v1/tokens/${token.id}`)).status).toBe(200);
+    expect(await closed).toBe(CloseCode.revoked);
+  });
+
   it('rejects an unsupported protocol version with 4002 and lists supported versions', async () => {
     const agent = new FakeAgent({ url: srv.url, token: srv.agentToken, protocolVersion: 99 });
     const m = await agent.connect();
