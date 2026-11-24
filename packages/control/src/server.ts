@@ -26,6 +26,8 @@ export async function startControl(
   });
   const timers = [
     setInterval(() => control.runs.tick(), 5_000),
+    // Run metrics snapshot of active runs every few minutes (spec §23).
+    setInterval(() => control.runMetrics.snapshotActive(), 60_000),
     setInterval(() => control.hub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
     setInterval(() => control.hostHub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
     setInterval(() => control.hosts.tick(), 5_000),
