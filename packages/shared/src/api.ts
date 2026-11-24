@@ -507,6 +507,15 @@ export const API_ROUTES = [
   { method: 'get', path: v1('/jobs/{job_id}'), operationId: 'getJob', summary: 'Get a job', tag: 'runs', params: P.job, response: Job },
   {
     method: 'get',
+    path: v1('/jobs/{job_id}/sessions'),
+    operationId: 'listJobSessions',
+    summary: 'Sessions of a job in index order (repro jobs have no run, so this is their only way in)',
+    tag: 'runs',
+    params: P.job,
+    response: named('SessionList', z.array(AgentSession)),
+  },
+  {
+    method: 'get',
     path: v1('/sessions/{session_id}/steps'),
     operationId: 'listSessionSteps',
     summary: 'Steps of a session in seq order (replay and live feed backfill)',
@@ -663,7 +672,11 @@ export const API_ROUTES = [
     params: P.finding,
     body: named(
       'FindingActionRequest',
-      z.object({ action: z.enum(['retry_repro', 'reject', 'mark_known_limit']), note: z.string().nullable().default(null) }),
+      z.object({
+        /** file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed. */
+        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue']),
+        note: z.string().nullable().default(null),
+      }),
     ),
     response: Finding,
   },
