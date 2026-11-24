@@ -131,9 +131,12 @@ export const CredentialName = named('CredentialName', z.string().regex(/^[a-z0-9
  */
 export const SecretRef = named(
   'SecretRef',
-  z.string().regex(/^(env:[A-Z_][A-Z0-9_]*|secret:[a-z0-9][a-z0-9_.-]{0,63})$/),
-  'Pointer to a secret (env:NAME or secret:name). Secret values never appear in config.',
+  z.string().regex(/^(env:[A-Z_][A-Z0-9_]*|secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/),
+  'Pointer to a secret (env:NAME or secret:NAME). Secret values never appear in config.',
 );
+
+/** Name of an entry in control's secret store, as used in `secret:NAME` refs (e.g. `GITHUB_TOKEN`, `vision-key`). */
+export const SecretName = named('SecretName', z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/));
 
 export const Viewport = named(
   'Viewport',

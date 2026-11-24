@@ -104,7 +104,7 @@ describe('API contract', () => {
     const s = await op('getSettings', '/api/v1/settings');
     expect(s.embedder.match_threshold).toBe(0.985);
     const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
-    expect(u.usage_caps).toEqual({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80 });
+    expect(u.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80, run_max_agent_hours: null });
     // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
     const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
     expect(h.reachable).toBe(false);
@@ -320,6 +320,17 @@ describe('API contract', () => {
     const r = await t.call('GET', '/api/v1/nope');
     expect(r.status).toBe(404);
     ApiError.parse(r.body);
+  });
+
+  it('settings backend routes answer (503 until the settings PR implements them)', async () => {
+    await op('listSecrets', '/api/v1/settings/secrets', { expect: 503 });
+    await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'PUT', body: { value: 'x' }, expect: 503 });
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'DELETE', expect: 503 });
+    await op('getHealthChecks', '/api/v1/health/checks', { expect: 503 });
+    await op('runHealthChecks', '/api/v1/health/run', { body: {}, expect: 503 });
+    await op('getHealthSummary', '/api/v1/health/summary', { expect: 503 });
+    await op('getUsageCaps', '/api/v1/usage/caps', { expect: 503 });
+    await op('listUsageCapEvents', '/api/v1/usage/cap-events', { expect: 503 });
   });
 
   it('covers every route in API_ROUTES', () => {

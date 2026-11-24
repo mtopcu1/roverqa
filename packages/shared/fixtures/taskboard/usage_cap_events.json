@@ -1,0 +1,14 @@
+[
+ {
+  "id": "cap_01JDQ0000000000000000000",
+  "cap": "run_max_agent_hours",
+  "scope": "run",
+  "run_id": "run_tb0001",
+  "value": 2.01,
+  "limit": 2,
+  "action": "stop_run",
+  "reason": "run used 2.01 agent-hours (cap 2)",
+  "at": "2026-11-21T10:00:00.000Z",
+  "cleared_at": "2026-11-21T10:02:00.000Z"
+ }
+]
