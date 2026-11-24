@@ -27,6 +27,8 @@ services:
       ROVER_VISION_BASE_URL: http://mock-vision:8000/v1
       ROVER_VISION_MODEL: mock-vl-instruct
       ROVERQA_START_RUN_MINUTES: "0"
+      # Exercises the quickstart path: bootstrap stores the token as a control secret (the fake brain ignores it).
+      CLAUDE_CODE_OAUTH_TOKEN: e2e-fake-claude-token
 
   agent:
     depends_on:
@@ -36,6 +38,5 @@ services:
     environment:
       ROVERQA_CLAUDE_BIN: /e2e/fake-brain/claude.mjs
       FAKE_BRAIN_HOLD_S: "600"
-      CLAUDE_CODE_OAUTH_TOKEN: ""
     volumes:
       - ../e2e:/e2e:ro
