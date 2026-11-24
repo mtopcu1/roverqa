@@ -37,10 +37,19 @@ export function stripContent(raw: string | null | undefined): string {
   return collapse(s);
 }
 
+/** Generic words a describer appends to names: "Auth screen", "New task dialog". */
+const GENERIC_SUFFIX = /(\s+(screen|page|view|dialog|modal|popup|pop-up|panel|window|overlay|form))+$/;
+
+/** Drop a generic trailing word unless that is all there is. */
+function dropGenericSuffix(s: string): string {
+  const t = s.replace(GENERIC_SUFFIX, '');
+  return t === '' ? s : t;
+}
+
 /** Overlay names without ids or titles: "Edit WEB-1" → "edit", "Delete task 'Foo'?" → "delete task". */
 export function normaliseOverlay(overlay: string | null | undefined): string | null {
   if (overlay == null) return null;
-  const s = stripContent(overlay).replace(/^(the|a|an)\s+/, '');
+  const s = dropGenericSuffix(stripContent(overlay).replace(/^(the|a|an)\s+/, ''));
   return s === '' ? 'overlay' : s;
 }
 
@@ -52,11 +61,13 @@ export interface KeyContext {
 /** Area name: stripped, and never the app's own name or a generic word when a better field exists. */
 export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selected' | 'title'>, ctx: KeyContext = {}): string {
   // "Acme" for a project named "Acme staging": an area made only of words from the app's name is the app's name.
-  const appWords = (ctx.appNames ?? []).map((a) => new Set(stripContent(a).split(' ').filter(Boolean)));
-  const isAppName = (s: string) => appWords.some((w) => s.split(' ').every((t) => w.has(t)));
+  const appWords = (ctx.appNames ?? []).map((a) => stripContent(a).split(' ').filter(Boolean));
+  // "Task Board" for "TaskBoard": compare without spaces too.
+  const isAppName = (s: string) =>
+    appWords.some((w) => s.split(' ').every((t) => w.includes(t)) || w.includes(s.replace(/ /g, '')) || w.join('') === s.replace(/ /g, ''));
   const weak = (s: string) => GENERIC_AREAS.has(s) || isAppName(s);
   for (const candidate of [d.app_area, d.nav_selected, d.title]) {
-    const s = stripContent(candidate);
+    const s = dropGenericSuffix(stripContent(candidate));
     if (!weak(s)) return s;
   }
   return stripContent(d.app_area) || 'unknown';
