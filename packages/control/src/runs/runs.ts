@@ -53,6 +53,8 @@ export class Runs {
   private rejectedBy = new Map<string, Set<string>>();
   private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
   link: AgentLink | null = null;
+  /** Repro plan for repro jobs (findings flow). */
+  reproPlan: ((job: Job) => JobAssignment['repro']) | null = null;
   placer: JobPlacer | null = null;
   /** Usage caps (usage/caps.ts): evaluated on every tick, and asked before each assignment. */
   caps: { evaluate(): unknown; canDispatch(job: Job): boolean } | null = null;
@@ -224,7 +226,12 @@ export class Runs {
       const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
       if (agentId) {
         idle = idle.filter((a) => a !== agentId);
-        this.assign(job, agentId);
+        try {
+          this.assign(job, agentId);
+        } catch (e) {
+          this.failUnassignable(job, e);
+          idle.push(agentId);
+        }
         continue;
       }
       // No idle agent: start a fresh one on a host (its job.assign waits in the outbox until it says hello).
@@ -234,9 +241,22 @@ export class Runs {
         this.assign(job, placed);
       } catch (e) {
         this.placer!.release(job.id);
-        throw e;
+        this.failUnassignable(job, e);
       }
     }
+  }
+
+  /**
+   * A job that can't be assigned (e.g. its persona was removed) fails on its own; it must not throw out of tick(),
+   * which runs inside agent frame handling and on a timer.
+   */
+  private failUnassignable(job: Job, e: unknown): void {
+    this.saveJob({
+      ...job,
+      status: 'failed',
+      ended_at: this.now(),
+      outcome_summary: `cannot assign: ${(e as Error).message}`.slice(0, 500),
+    });
   }
 
   private assign(job: Job, agentId: string): void {
@@ -289,7 +309,7 @@ export class Runs {
       briefing: this.briefing(job, persona),
       credentials: this.secrets.values(job.project_id),
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
-      repro: null,
+      repro: job.kind === 'repro' ? (this.reproPlan?.(job) ?? null) : null,
     };
   }
 

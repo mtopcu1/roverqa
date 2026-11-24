@@ -24,7 +24,8 @@ flowchart LR
 | Map engine | `src/map/` | Screen identity (route prediction → key → e5 cosine → grey zone), transitions, flows, corrections, full rebuild. |
 | Memory | `src/memory/` | `recall`, `find_screen`, shortest `route`, claims. |
 | Runs | `src/runs/` | Runs, jobs, `JobAssignment`, timeouts, graceful stop. |
-| Findings | `src/findings/` | Suspects and `FINDING_TRANSITIONS`. The repro/issue flow plugs in via `FindingsFlow`. |
+| Findings | `src/findings/` | Suspect gate, `FINDING_TRANSITIONS`, known limits, repro jobs and verdicts, dedupe, retry sweep ([docs/findings.md](../../docs/findings.md)). |
+| GitHub | `src/github/` | Evidence branch commits (git data API), issues with `raw/<sha>/` images, seen-again comments. |
 | Usage | `src/usage/` | `UsageRecord` ingest, the four-chart summary and usage caps (per run, per day, account). See [docs/settings.md](../../docs/settings.md#usage-caps). |
 | Health | `src/health/` | One check per dependency with fix hints, every 60 s and on demand. See [docs/settings.md](../../docs/settings.md#system-health). |
 | Secrets | `src/credentials/` | Write-only secret store (AES-256-GCM), `secret:NAME` resolution at the point of use, log redaction. See [docs/settings.md](../../docs/settings.md). |
@@ -133,7 +134,8 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | `401 login required` with `first_start: true` | No admin password yet: the first `POST /api/v1/auth/login` sets it, or start with `ROVERQA_ADMIN_PASSWORD`. |
 | `400 vision endpoint vep_… is not configured` on start run | Add the endpoint in settings (`PATCH /api/v1/settings`) with the id the project's `vision_roles` uses. |
 | Agent closes with 4006 `seq gap` | The agent lost part of its buffer. Its next connect resends from `welcome.last_agent_seq`; if it keeps happening, the agent's outbox is corrupt. |
-| `503 issue filing is not available yet` | Filing issues is the findings flow (M1 W2). |
+| `503 GitHub token env:GITHUB_TOKEN is not set` on File issue | Set the token variable named in the project's `github.token_ref` for control and restart it. |
+| `409 … only confirmed findings can be filed` | Only `confirmed` findings can be filed; wait for the repro job or use Retry repro. |
 | Map in the dashboard looks stale after `rebuild-map` | The running server caches the matching state. With the server up, recompute through the API instead: `POST /api/v1/projects/<PROJECT_ID>/map/recompute`. |
 
 ## Reference
@@ -149,5 +151,6 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | Secret-store key (32 bytes, hex or base64) | `ROVER_SECRET_KEY`, or a file via `ROVER_SECRET_KEY_FILE`; older setups: `ROVERQA_ENCRYPTION_KEY` (via `encryption_key_ref`) | none: control refuses to start |
 | Embedder | `ROVERQA_EMBEDDER` / `--embedder` (`e5`, `hash`) | `e5` |
 | claude CLI for the brain check | `ROVERQA_CLAUDE_BIN` | `claude` |
+| GitHub token for issues | the variable in `github.token_ref` | `GITHUB_TOKEN` |
 
 Design choices specific to control are listed in [docs/decisions.md](../../docs/decisions.md) (section "Control").
