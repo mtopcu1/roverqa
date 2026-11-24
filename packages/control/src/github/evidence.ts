@@ -1,28 +1,76 @@
-// Evidence bundle and issue text for a confirmed finding. Pure functions: blobs come in through `readBlob`, the
-// GitHub calls live in client.ts / filer.ts. Layout on the evidence branch:
+// Evidence bundle and issue text for a confirmed finding, in the approved issue format (docs/issue-format.md).
+// Pure functions: blobs come in through `readBlob`, facts about the run through `IssueContext`, and the GitHub calls
+// live in client.ts / filer.ts. Layout on the evidence branch:
 //
-//   rover/<finding_id>/report.md        short markdown report
-//   rover/<finding_id>/replay.json      the repro path in Rover's replay format
-//   rover/<finding_id>/symptom.png      the image the gate's symptom check looked at (often a crop)
-//   rover/<finding_id>/repro-<n>.png    the symptom check image of each reproduced attempt
-//   rover/<finding_id>/steps/<nn>.png   the recorded screenshot after each repro step
-import type { Finding } from '@roverqa/shared';
+//   rover/<finding_id>/report.md          the issue body with relative image links
+//   rover/<finding_id>/replay.json        the repro path in Rover's replay format (exact actions)
+//   rover/<finding_id>/replay.yaml        the short replay shown in the issue
+//   rover/<finding_id>/symptom.png        the image the symptom check looked at (often a crop)
+//   rover/<finding_id>/symptom-before.png the same region before the trigger (before/after checks)
+//   rover/<finding_id>/repro-<n>.png      the symptom check image of each reproduced attempt
+//   rover/<finding_id>/steps/<nn>.png     the recorded screenshot after each repro step
+import { CRED_REF_PATTERN, type Finding, SEVERITY_MEANING, type SessionEnvironment, type Severity } from '@roverqa/shared';
 import type { EvidenceFile } from './client.js';
 
 /** Recorded step screenshots committed at most (the last ones, nearest the symptom). */
 export const MAX_STEP_SHOTS = 12;
 export const REPLAY_FORMAT = 'roverqa-replay/1';
+export const TITLE_MAX = 90;
+export const INTENDED_LABEL = 'rover:intended';
+export const FLAKY_LABEL = 'rover:flaky';
+export const FOOTER = `<sub>Filed by Rover QA. Not a bug? Add the label \`${INTENDED_LABEL}\` and Rover won't report it again.</sub>`;
+
+/** Facts about where and how the finding was found; everything is optional (older data, repro-only jobs). */
+export interface IssueContext {
+  /** Screen name as the map shows it, e.g. "Tasks › New task". */
+  screen: string | null;
+  /** Map area, for the `area:<area>` label. */
+  area: string | null;
+  run: { id: string; number: number } | null;
+  persona: string | null;
+  job_id: string | null;
+  environment: SessionEnvironment | null;
+  /** Screen names by id, for the evidence table and the sub-step results. */
+  screen_names: ReadonlyMap<string, string>;
+  /** Closest other finding with an issue, if the dedupe looked at one. */
+  closest: { number: number; similarity: number } | null;
+}
+
+export const emptyContext = (): IssueContext => ({
+  screen: null,
+  area: null,
+  run: null,
+  persona: null,
+  job_id: null,
+  environment: null,
+  screen_names: new Map(),
+  closest: null,
+});
+
+type ImageRole = 'symptom' | 'symptom_before' | 'repro' | 'step';
+export interface EvidenceImage {
+  path: string;
+  caption: string;
+  role: ImageRole;
+  /** Repro step index (0-based) for step shots. */
+  step?: number;
+}
 
 export interface EvidencePlan {
   files: EvidenceFile[];
-  /** Image paths with captions, in display order. */
-  images: { path: string; caption: string }[];
+  /** Images in display order. */
+  images: EvidenceImage[];
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export function evidenceDir(f: Pick<Finding, 'id'>): string {
   return `rover/${f.id}`;
+}
+
+/** `{{cred:name}}` → `‹secret›`: credentials never appear in an issue, not even their names. */
+export function maskSecrets(s: string): string {
+  return s.replace(new RegExp(CRED_REF_PATTERN.source, 'g'), '‹secret›');
 }
 
 /** Rover's own replay format: the repro path with exact actions, readable and re-runnable by `roverqa`. */
@@ -51,82 +99,304 @@ export function reproSummary(f: Finding): { reproduced: number; attempts: number
   return { reproduced: done.filter((a) => a.outcome === 'reproduced').length, attempts: done.length };
 }
 
-export function buildEvidence(f: Finding, readBlob: (sha: string) => Buffer | null): EvidencePlan {
+export function buildEvidence(f: Finding, readBlob: (sha: string) => Buffer | null, ctx: IssueContext = emptyContext()): EvidencePlan {
   const dir = evidenceDir(f);
   const files: EvidenceFile[] = [];
-  const images: EvidencePlan['images'] = [];
-  const addImage = (sha: string, path: string, caption: string) => {
+  const images: EvidenceImage[] = [];
+  const addImage = (sha: string, img: EvidenceImage) => {
     const b = readBlob(sha);
     if (!b) return;
-    if (!files.some((x) => x.path === path)) files.push({ path, content: b });
-    images.push({ path, caption });
+    if (!files.some((x) => x.path === img.path)) files.push({ path: img.path, content: b });
+    images.push(img);
   };
-  if (f.gate?.symptom) addImage(f.gate.symptom.image.sha256, `${dir}/symptom.png`, `Symptom check: ${f.gate.symptom.question}`);
+  const check = keyCheck(f);
+  if (check) {
+    addImage(check.image.sha256, { path: `${dir}/symptom.png`, caption: `After: ${check.question}`, role: 'symptom' });
+    if (check.before_image)
+      addImage(check.before_image.sha256, { path: `${dir}/symptom-before.png`, caption: 'Before the trigger', role: 'symptom_before' });
+  }
   f.repro_attempts
-    .filter((a) => a.outcome === 'reproduced' && a.vision_check)
+    .filter((a) => a.outcome === 'reproduced' && a.vision_check && a.vision_check !== check)
     .slice(0, 3)
     .forEach((a, i) => {
-      addImage(
-        a.vision_check!.image.sha256,
-        `${dir}/repro-${i + 1}.png`,
-        `Repro attempt ${(a.index ?? i) + 1}: ${a.vision_check!.explanation}`,
-      );
+      addImage(a.vision_check!.image.sha256, {
+        path: `${dir}/repro-${i + 1}.png`,
+        caption: `Repro attempt ${(a.index ?? i) + 1}: ${a.vision_check!.explanation}`,
+        role: 'repro',
+      });
     });
   const withShots = f.repro_path.map((s, i) => ({ s, i })).filter(({ s }) => s.expected_after);
   for (const { s, i } of withShots.slice(-MAX_STEP_SHOTS))
-    addImage(s.expected_after!.sha256, `${dir}/steps/${pad(i + 1)}.png`, `After step ${i + 1}: ${s.instruction}`);
+    addImage(s.expected_after!.sha256, {
+      path: `${dir}/steps/${pad(i + 1)}.png`,
+      caption: `After step ${i + 1}: ${maskSecrets(s.instruction)}`,
+      role: 'step',
+      step: i,
+    });
   files.push({ path: `${dir}/replay.json`, content: Buffer.from(replayScript(f)) });
-  files.push({
-    path: `${dir}/report.md`,
-    content: Buffer.from(
-      reportMarkdown(
-        f,
-        images.map((x) => ({ ...x, url: x.path.slice(dir.length + 1) })),
-      ),
-    ),
-  });
+  files.push({ path: `${dir}/replay.yaml`, content: Buffer.from(replayYaml(f, ctx)) });
+  files.push({ path: `${dir}/report.md`, content: Buffer.from(issueBody(f, ctx, images, (p) => p.slice(dir.length + 1))) });
   return { files, images };
 }
 
-/** Markdown shared by report.md (relative links) and the issue body (raw/<sha>/ links). */
-export function reportMarkdown(f: Finding, images: { url: string; caption: string }[], links: { replay?: string } = {}): string {
-  const { reproduced, attempts } = reproSummary(f);
-  const steps = f.repro_path.length
-    ? f.repro_path.map((s, i) => `${i + 1}. ${s.instruction}${s.trigger ? ' ← symptom appears' : ''}`).join('\n')
-    : f.reported_steps;
-  const check = f.repro_attempts.find((a) => a.outcome === 'reproduced')?.vision_check ?? f.gate?.symptom ?? null;
-  const lines = [
-    `**Severity:** ${f.severity} · **Reproduced:** ${reproduced}/${attempts} attempts on a fresh app${f.occurrences && f.occurrences > 1 ? ` · **Seen:** ${f.occurrences}×` : ''}`,
-    '',
-    '## Steps to reproduce',
-    'Start from a fresh app (seeded data), then:',
-    '',
-    steps,
-    '',
-    '## Expected',
-    f.expected,
-    '',
-    '## Actual',
-    f.actual,
-  ];
-  if (check) lines.push('', '## Vision check', `> ${check.question}`, '', `**${check.answer}**: ${check.explanation}`);
-  if (images.length) {
-    lines.push('', '## Screenshots');
-    for (const im of images) lines.push('', `**${im.caption}**`, '', `![${im.caption}](${im.url})`);
+// ------------------------------------------------------------------------------------------------ title, labels
+
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
+
+/** `[S2] <Screen>: <what happens> when <action>`: one line, no ending period, ≤ 90 characters. */
+export function issueTitle(f: Pick<Finding, 'title' | 'severity'>, screen: string | null = null): string {
+  const what = f.title
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[.。]+$/, '');
+  const prefix = `[${f.severity}] ${screen && !what.toLowerCase().startsWith(screen.toLowerCase()) ? `${screen}: ` : ''}`;
+  const title = `${prefix}${prefix.length > f.severity.length + 3 ? lowerFirst(what) : what}`;
+  return title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1).trimEnd()}…` : title;
+}
+
+export const severityLabel = (s: Severity) => `severity:${s}`;
+
+/** `area:<area>` with the area lower-cased and spaces turned into dashes. */
+export function areaLabel(area: string): string {
+  return `area:${area
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')}`;
+}
+
+export function issueLabels(base: readonly string[], f: Finding | Pick<Finding, 'severity'>, area: string | null = null): string[] {
+  const labels = [...base, severityLabel(f.severity)];
+  if (area && areaLabel(area) !== 'area:') labels.push(areaLabel(area));
+  if ('repro_attempts' in f) {
+    const { reproduced, attempts } = reproSummary(f);
+    if (attempts > 0 && reproduced === 1) labels.push(FLAKY_LABEL);
   }
-  lines.push('', '---', `Reported by Rover QA, finding \`${f.id}\`.${links.replay ? ` Replay: [replay.json](${links.replay})` : ''}`);
+  return [...new Set(labels)];
+}
+
+export const SEVERITY_COLORS: Record<string, string> = {
+  'severity:S1': 'b60205',
+  'severity:S2': 'd93f0b',
+  'severity:S3': 'fbca04',
+  'severity:S4': 'c5def5',
+  [FLAKY_LABEL]: 'bfd4f2',
+  [INTENDED_LABEL]: 'ededed',
+};
+
+export function labelDescription(name: string): string {
+  if (name.startsWith('severity:')) return `Severity ${name.slice(9)}: ${SEVERITY_MEANING[name.slice(9) as Severity] ?? ''}`.trim();
+  if (name.startsWith('area:')) return `App area ${name.slice(5)}`;
+  if (name === FLAKY_LABEL) return 'Reproduced 1 of 3 times';
+  if (name === INTENDED_LABEL) return 'Set by a human: Rover records it as a known limit and stops flagging it';
+  return 'Found by Rover QA';
+}
+
+export const labelColor = (name: string) => SEVERITY_COLORS[name] ?? (name.startsWith('area:') ? '5319e7' : '4ade9b');
+
+// ------------------------------------------------------------------------------------------------ body
+
+/** Quoted labels in an instruction become bold visible labels: `click "Save"` → `click **Save**`. */
+export function boldLabels(s: string): string {
+  return maskSecrets(s).replace(/(["“‘'])([^"“”‘’']{1,60})(["”’'])/g, (_m, _a, label: string) => `**${label.trim()}**`);
+}
+
+const sentence = (s: string) => {
+  const t = s.trim();
+  return t ? `${t[0]!.toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}` : t;
+};
+const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n+/g, ' ');
+
+/** The check that confirmed the symptom: the first reproduced attempt's, else the gate's. */
+function keyCheck(f: Finding) {
+  return f.repro_attempts.find((a) => a.outcome === 'reproduced' && a.vision_check)?.vision_check ?? f.gate?.symptom ?? null;
+}
+
+function stepLines(f: Finding): string[] {
+  if (!f.repro_path.length) return [maskSecrets(f.reported_steps)];
+  return f.repro_path.map((s, i) => `${i + 1}. ${sentence(boldLabels(s.instruction)).replace(/\.$/, '')}`);
+}
+
+function viewportText(env: SessionEnvironment | null): string {
+  const v = env?.viewport ?? { width: 1280, height: 720, device_scale_factor: 1 };
+  return `${v.width}x${v.height}`;
+}
+
+const ACTION_VERB: Record<string, string> = {
+  Tap: 'tap',
+  Click: 'tap',
+  DoubleClick: 'double_tap',
+  RightClick: 'right_tap',
+  Hover: 'hover',
+  Input: 'input',
+  KeyboardPress: 'key',
+  Scroll: 'scroll',
+  DragAndDrop: 'drag',
+};
+const q = (s: string) => JSON.stringify(maskSecrets(s));
+
+/** The short replay shown in the issue (Rover replay format, YAML flavour). */
+export function replayYaml(f: Finding, ctx: IssueContext): string {
+  const lines = [
+    `start: ${ctx.environment && !ctx.environment.fresh_app ? 'current' : 'fresh'}`,
+    `viewport: ${viewportText(ctx.environment)}`,
+    'steps:',
+  ];
+  for (const s of f.repro_path) {
+    const acts = s.actions ?? [];
+    if (!acts.length) {
+      lines.push(`  - act: ${q(s.instruction)}`);
+      continue;
+    }
+    for (const a of acts) {
+      const verb = ACTION_VERB[a.action_type] ?? 'act';
+      const target = a.locate_prompt ?? s.instruction;
+      if (verb === 'input') lines.push(`  - input: { target: ${q(target)}, text: ${q(a.text ?? '')} }`);
+      else if (verb === 'key') lines.push(`  - key: ${q(a.key ?? a.text ?? '')}`);
+      else if (verb === 'scroll') lines.push(`  - scroll: { direction: ${a.scroll?.direction ?? 'down'} }`);
+      else if (verb === 'drag') lines.push(`  - drag: { from: ${q(target)}, to: ${q(a.to_locate_prompt ?? 'drop target')} }`);
+      else if (verb === 'act') lines.push(`  - act: ${q(s.instruction)}`);
+      else lines.push(`  - ${verb}: { target: ${q(target)} }`);
+    }
+  }
+  lines.push(`expect_symptom: ${q(f.symptom_check)}`);
   return `${lines.join('\n')}\n`;
 }
 
-export function issueTitle(f: Pick<Finding, 'title'>): string {
-  return f.title.length > 120 ? `${f.title.slice(0, 117)}...` : f.title;
+function subStepRows(f: Finding, ctx: IssueContext): string[] {
+  const rows: string[] = [];
+  f.repro_path.forEach((s, i) => {
+    const acts = s.actions ?? [];
+    acts.forEach((a, j) => {
+      const point = a.center ? `(${Math.round(a.center[0])}, ${Math.round(a.center[1])})` : '';
+      const to = a.to ? ` → (${Math.round(a.to[0])}, ${Math.round(a.to[1])})` : '';
+      const target = a.locate_prompt ?? (a.text != null ? q(a.text) : (a.key ?? ''));
+      const screen = j === acts.length - 1 && s.expected_screen_id ? ctx.screen_names.get(s.expected_screen_id) : undefined;
+      const result = [screen ? `screen → ${screen}` : '', s.trigger && j === acts.length - 1 ? 'symptom' : ''].filter(Boolean).join(', ');
+      rows.push(`| ${i + 1}.${j + 1} | ${a.action_type} | ${cell(maskSecrets(target))} | ${point}${to} | ${cell(result)} |`);
+    });
+  });
+  return rows;
 }
 
-export function issueLabels(base: readonly string[], f: Pick<Finding, 'severity'>): string[] {
-  return [...new Set([...base, f.severity])];
+function actCheckLine(f: Finding): string {
+  const v = f.gate?.act?.verification;
+  if (!v) return 'Act check: no act before the symptom (seen on the screen as it was)';
+  if (v.verified === true)
+    return `Act check: the trigger landed on its target (verified by ${v.method}${v.retried ? ', after one retry' : ''})`;
+  if (v.verified === null) return 'Act check: nothing to verify for this action (the symptom check decided)';
+  return 'Act check: not verified';
 }
 
-export const SEVERITY_COLORS: Record<string, string> = { S1: 'b60205', S2: 'd93f0b', S3: 'fbca04', S4: 'c5def5' };
+/**
+ * The issue body (docs/issue-format.md). `link(path)` turns an evidence path into a URL: `raw/<sha>/<path>` for the
+ * issue, a relative path for report.md. `evidence` is `<branch>@<sha>` once the evidence is committed.
+ */
+export function issueBody(
+  f: Finding,
+  ctx: IssueContext,
+  images: readonly EvidenceImage[],
+  link: (path: string) => string,
+  evidence: string | null = null,
+): string {
+  const { reproduced, attempts } = reproSummary(f);
+  const check = keyCheck(f);
+  const env = ctx.environment;
+  const found = [ctx.run ? `run #${ctx.run.number}` : null, ctx.persona ? `persona "${ctx.persona}"` : null, f.reported_at.slice(0, 10)]
+    .filter(Boolean)
+    .join(' · ');
+  const where = ctx.screen ? ` on ${ctx.screen}` : '';
+  const key =
+    images.find((im) => im.role === 'symptom') ??
+    images.find((im) => im.role === 'repro') ??
+    [...images].reverse().find((im) => im.role === 'step');
+
+  const out = [
+    `**${sentence(`${f.title.trim().replace(/[.]+$/, '')}${where}`)}**`,
+    '',
+    '| | |',
+    '|---|---|',
+    `| Severity | ${f.severity}: ${SEVERITY_MEANING[f.severity]} |`,
+    `| Screen | ${cell(ctx.screen ?? 'unknown')} |`,
+    `| Reproduced | ${attempts ? `${reproduced} / ${attempts} on a fresh app` : 'not replayed'}${f.occurrences && f.occurrences > 1 ? ` · seen ${f.occurrences}×` : ''} |`,
+    `| Found | ${cell(found)} |`,
+    `| Build | ${env?.build_id ? `\`${env.build_id}\`` : 'unknown'} |`,
+    '',
+    '### Steps to reproduce',
+    ...stepLines(f),
+    '',
+    '### Expected',
+    sentence(maskSecrets(f.expected)),
+    '',
+    '### Actual',
+    sentence(maskSecrets(f.actual)),
+  ];
+  if (key) out.push('', `![${cell(key.caption)}](${link(key.path)})`);
+
+  // Evidence (collapsed)
+  out.push('', '<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', '');
+  const steps = images.filter((im) => im.role === 'step');
+  if (steps.length) {
+    out.push('| Step | Screenshot | What Rover saw |', '|---|---|---|');
+    for (const im of steps) {
+      const s = f.repro_path[im.step!]!;
+      const seen = (s.expected_screen_id && ctx.screen_names.get(s.expected_screen_id)) || boldLabels(s.instruction);
+      out.push(`| ${im.step! + 1} | ![](${link(im.path)}) | ${cell(seen)}${s.trigger ? ' (symptom)' : ''} |`);
+    }
+    out.push('');
+  }
+  const before = images.find((im) => im.role === 'symptom_before');
+  const after = images.find((im) => im.role === 'symptom');
+  if (before && after)
+    out.push('| Before the trigger | After |', '|---|---|', `| ![](${link(before.path)}) | ![](${link(after.path)}) |`, '');
+  for (const im of images.filter((x) => x.role === 'repro')) out.push(`![${cell(im.caption)}](${link(im.path)})`, '');
+  out.push('**Checks**');
+  if (check)
+    out.push(
+      `- Vision check${check.before_image ? ' (before vs after)' : ''}: "${cell(check.question)}" → **${check.answer}**${attempts ? ` (${reproduced}/${attempts})` : ''}`,
+    );
+  out.push(`- ${actCheckLine(f)}`);
+  out.push(
+    `- Duplicates: ${ctx.closest ? `none (closest: #${ctx.closest.number}, similarity ${ctx.closest.similarity.toFixed(2)})` : 'none'}`,
+  );
+  out.push('', '</details>', '');
+
+  // For agents (collapsed)
+  out.push('<details>', '<summary><b>For agents</b>: replay, trace and environment</summary>', '');
+  out.push('**Replay** (Rover replay format):', '```yaml', replayYaml(f, ctx).trimEnd(), '```', '');
+  const rows = subStepRows(f, ctx);
+  if (rows.length) {
+    out.push(
+      `**Sub-steps** (Midscene, pixel coordinates at ${viewportText(env).replace('x', '×')}):`,
+      '| # | Action | Target | Point | Result |',
+      '|---|---|---|---|---|',
+      ...rows,
+      '',
+    );
+  }
+  if (env) {
+    out.push(
+      '**Environment**',
+      '| | |',
+      '|---|---|',
+      `| App start | ${env.fresh_app ? 'fresh' : 'not reset'}, seed \`${env.data_seed ?? 'none'}\` |`,
+      `| Clock | ${env.app_clock ? `frozen ${env.app_clock.slice(0, 10)}` : 'real time'} |`,
+      `| Viewport / scale | ${env.viewport.width}×${env.viewport.height} / ${env.viewport.device_scale_factor} |`,
+      `| Locale | ${env.locale} |`,
+      `| Vision model | ${cell(env.vision_model)} |`,
+      '',
+    );
+  }
+  const ids = [
+    `finding \`${f.id}\``,
+    ctx.run ? `run \`${ctx.run.id}\`` : null,
+    ctx.job_id ? `job \`${ctx.job_id}\`` : null,
+    `dedupe key \`${f.dedupe_key}\``,
+    evidence ? `evidence \`${evidence}\`` : null,
+  ].filter(Boolean);
+  out.push(`**Ids**: ${ids.join(' · ')}`, '', '</details>', '', '---', FOOTER);
+  return `${out.join('\n')}\n`;
+}
 
 export function seenAgainComment(dup: Finding, count: number): string {
   return `Seen again by Rover QA (finding \`${dup.id}\`, ${count} occurrences so far): ${dup.title}`;
