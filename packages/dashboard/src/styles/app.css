@@ -818,7 +818,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 164px;
+  width: 146px;
   min-height: 40px;
   padding: 6px 10px;
   background: var(--bg-raised);

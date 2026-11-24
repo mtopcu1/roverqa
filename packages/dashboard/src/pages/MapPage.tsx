@@ -110,7 +110,7 @@ export function MapPage() {
               edges={edges}
               nodeTypes={nodeTypes}
               fitView
-              fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
+              fitViewOptions={{ padding: '24px', maxZoom: 1 }}
               minZoom={0.3}
               maxZoom={1.5}
               nodesDraggable={false}

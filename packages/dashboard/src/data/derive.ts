@@ -251,8 +251,8 @@ export function layoutMap(
   transitions: readonly Pick<Transition, 'id' | 'from_screen_id' | 'to_screen_id' | 'traversals'>[],
   opts: { colWidth?: number; rowHeight?: number } = {},
 ): MapLayout {
-  const colW = opts.colWidth ?? 190;
-  const rowH = opts.rowHeight ?? 60;
+  const colW = opts.colWidth ?? 166;
+  const rowH = opts.rowHeight ?? 62;
   const positions = new Map<string, { x: number; y: number }>();
   const treeEdges = new Set<string>();
   if (!screens.length) return { positions, treeEdges, root: null };
