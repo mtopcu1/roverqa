@@ -1,0 +1,108 @@
+// Run metrics in SQLite (spec §23): computed from raw rows with the shared computeRunMetrics, stored as the latest
+// snapshot per run. Snapshots are taken every few minutes while a run is active and once at its end (final).
+import { computeRunMetrics, type FindingStatus, type PickKind, type RunMetrics } from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
+import type { RawStore } from '../store/raw.js';
+import { all, json, one, type Row } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+
+const ACTIVE = ['queued', 'running', 'paused', 'stopping'];
+
+export class RunMetricsStore {
+  constructor(
+    private readonly db: Db,
+    private readonly clock: Clock,
+    private readonly store: RawStore,
+  ) {}
+
+  /** Compute from raw rows (no write). */
+  compute(runId: string, final: boolean): RunMetrics {
+    const run = this.store.run(runId);
+    const steps = all<Row>(this.db, 'SELECT tool, result_status, result_json, screen_at_capture_json FROM steps WHERE run_id = ?', runId);
+    const areas = new Map(
+      all<Row>(this.db, 'SELECT id, key_area FROM screens WHERE project_id = ?', run.project_id).map((r) => [
+        r.id as string,
+        r.key_area as string,
+      ]),
+    );
+    const visited = new Set<string>();
+    const area_steps = new Map<string, number>();
+    const stepFacts = steps.map((s) => {
+      const screenId = (JSON.parse(s.screen_at_capture_json) as { screen_id?: string | null }).screen_id ?? null;
+      if (screenId) {
+        visited.add(screenId);
+        const area = areas.get(screenId);
+        if (area) area_steps.set(area, (area_steps.get(area) ?? 0) + 1);
+      }
+      const result = JSON.parse(s.result_json) as { verification?: { verified?: boolean | null } | null };
+      return { tool: s.tool as string, verified: result.verification?.verified, failed: s.result_status === 'failed' };
+    });
+    const screens_known =
+      one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0', run.project_id)?.n ?? 0;
+    const picks = all<{ kind: PickKind }>(this.db, 'SELECT kind FROM picks WHERE run_id = ?', runId);
+    const findings = all<{ status: FindingStatus; duplicate_of: string | null }>(
+      this.db,
+      `SELECT f.status, f.duplicate_of FROM findings f
+         JOIN sessions s ON s.id = f.reported_session_id JOIN jobs j ON j.id = s.job_id
+        WHERE j.run_id = ?`,
+      runId,
+    );
+    type UsageFact = Parameters<typeof computeRunMetrics>[0]['usage'][number];
+    const usage = all<UsageFact>(
+      this.db,
+      `SELECT u.source, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd
+         FROM usage_records u JOIN jobs j ON j.id = u.job_id WHERE j.run_id = ?`,
+      runId,
+    );
+    return computeRunMetrics({
+      run,
+      now: this.clock.now().toISOString(),
+      final,
+      steps: stepFacts,
+      screens_known,
+      screens_visited: visited.size,
+      area_steps,
+      picks,
+      findings,
+      usage,
+    });
+  }
+
+  /** Compute and store the latest snapshot. */
+  snapshot(runId: string, final = false): RunMetrics {
+    const m = this.compute(runId, final);
+    const run = this.store.run(runId);
+    this.db
+      .prepare(
+        `INSERT INTO run_metrics (run_id, project_id, run_created_at, computed_at, final, metrics_json) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (run_id) DO UPDATE SET computed_at = excluded.computed_at, final = excluded.final, metrics_json = excluded.metrics_json`,
+      )
+      .run(runId, run.project_id, run.created_at, m.computed_at, final ? 1 : 0, json(m));
+    return m;
+  }
+
+  /** The stored snapshot; computed and stored now when there is none (or the run is active and it is stale). */
+  get(runId: string, maxAgeMs = 60_000): RunMetrics {
+    const r = one<Row>(this.db, 'SELECT computed_at, final, metrics_json FROM run_metrics WHERE run_id = ?', runId);
+    if (r && (r.final === 1 || this.clock.now().getTime() - Date.parse(r.computed_at) < maxAgeMs)) return JSON.parse(r.metrics_json);
+    const run = this.store.run(runId);
+    return this.snapshot(runId, !ACTIVE.includes(run.status));
+  }
+
+  /** Snapshot every active run whose snapshot is older than `everyMs` (called on a timer). */
+  snapshotActive(everyMs = 3 * 60_000): number {
+    const cutoff = this.clock.now().getTime() - everyMs;
+    const rows = all<Row>(
+      this.db,
+      `SELECT r.id, m.computed_at FROM runs r LEFT JOIN run_metrics m ON m.run_id = r.id WHERE r.status IN (${ACTIVE.map(() => '?').join(',')})`,
+      ...ACTIVE,
+    );
+    let n = 0;
+    for (const r of rows) {
+      if (r.computed_at && Date.parse(r.computed_at) > cutoff) continue;
+      this.snapshot(r.id);
+      n++;
+    }
+    return n;
+  }
+}
