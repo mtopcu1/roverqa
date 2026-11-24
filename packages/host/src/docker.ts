@@ -11,32 +11,62 @@ export interface DockerResponse {
 export type DockerTransport = (method: string, path: string, body?: unknown) => Promise<DockerResponse>;
 
 export const DEFAULT_DOCKER_SOCKET = '/var/run/docker.sock';
-/** Engine API version we speak (Docker 24+). */
-const API = '/v1.43';
+/** Lowest Engine API version we speak (Docker 24). Newer engines are asked for their minimum, see `pickApiVersion`. */
+export const MIN_API_VERSION = '1.43';
 
+function cmpVersion(a: string, b: string): number {
+  const [a1 = 0, a2 = 0] = a.split('.').map(Number);
+  const [b1 = 0, b2 = 0] = b.split('.').map(Number);
+  return a1 - b1 || a2 - b2;
+}
+
+/**
+ * The API version for this engine: ours (1.43), raised to the engine's minimum when it no longer accepts that
+ * (Docker 29 accepts 1.44+). An engine whose newest version is below ours gets ours and fails loudly on use.
+ */
+export function pickApiVersion(server: { ApiVersion?: string; MinAPIVersion?: string }): string {
+  const min = server.MinAPIVersion;
+  return min && cmpVersion(min, MIN_API_VERSION) > 0 ? min : MIN_API_VERSION;
+}
+
+function rawRequest(socketPath: string, timeoutMs: number, method: string, path: string, body?: unknown): Promise<DockerResponse> {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const req = request(
+      {
+        socketPath,
+        method,
+        path,
+        headers: { host: 'docker', ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
+        res.on('error', reject);
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`docker ${method} ${path}: timed out`)));
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+/** Requests over the unix socket. The API version is negotiated once with `GET /version` (unversioned). */
 export function unixTransport(socketPath = DEFAULT_DOCKER_SOCKET, timeoutMs = 120_000): DockerTransport {
-  return (method, path, body) =>
-    new Promise((resolve, reject) => {
-      const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
-      const req = request(
-        {
-          socketPath,
-          method,
-          path: API + path,
-          headers: { host: 'docker', ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) },
-          timeout: timeoutMs,
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on('data', (c: Buffer) => chunks.push(c));
-          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
-          res.on('error', reject);
-        },
-      );
-      req.on('timeout', () => req.destroy(new Error(`docker ${method} ${path}: timed out`)));
-      req.on('error', reject);
-      req.end(data);
-    });
+  let api: Promise<string> | null = null;
+  const version = () => {
+    api ??= rawRequest(socketPath, timeoutMs, 'GET', '/version').then(
+      (r) => (r.status === 200 ? pickApiVersion(JSON.parse(r.body.toString('utf8'))) : MIN_API_VERSION),
+      (e: unknown) => {
+        api = null; // Docker not up yet: try again on the next request.
+        throw e;
+      },
+    );
+    return api;
+  };
+  return async (method, path, body) => rawRequest(socketPath, timeoutMs, method, `/v${await version()}${path}`, body);
 }
 
 export class DockerError extends Error {
