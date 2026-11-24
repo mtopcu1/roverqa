@@ -70,7 +70,10 @@ export interface HostsDeps {
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
-/** A slot whose container never showed up is given up after this long. */
+/**
+ * A slot whose container never showed up, or whose container runs but whose agent never connected to control, is
+ * given up after this long.
+ */
 export const START_TIMEOUT_MS = 3 * 60_000;
 /** A failed container start keeps the host out of scheduling this long (so jobs don't loop on a broken host). */
 export const START_ERROR_HOLD_MS = 5 * 60_000;
@@ -492,7 +495,13 @@ export class Hosts {
       const c = byJob.get(s.job_id);
       if (c) {
         if (c.state === 'exited' || c.state === 'dead') this.containerGone(s, c.exit_code, `container ${c.state}`);
-        else if (s.container_id !== c.container_id || s.state === 'starting')
+        else if (strict && s.state !== 'stopping' && this.neverConnected(s)) {
+          // Running, but its agent can't reach control (wrong URL / network): fail the job, the tick stops the container.
+          const why =
+            'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
+          this.startErrors.set(hostId, { message: why, at: this.ms() });
+          this.failJob(s, why);
+        } else if (s.container_id !== c.container_id || s.state === 'starting')
           this.d.db
             .prepare(
               "UPDATE host_slots SET container_id = ?, state = CASE WHEN state = 'starting' THEN 'running' ELSE state END WHERE job_id = ?",
@@ -510,6 +519,13 @@ export class Hosts {
     const known = new Set(slots.map((s) => s.job_id));
     const stray = [...byJob.keys()].filter((j) => !known.has(j));
     if (stray.length > 0) this.link?.send(hostId, 'agents.stop', { job_ids: stray, grace_ms: this.d.stopGraceMs() });
+  }
+
+  /** The slot is older than START_TIMEOUT_MS and its pre-registered agent has never said hello. */
+  private neverConnected(s: SlotRow): boolean {
+    if (this.ms() - Date.parse(s.created_at) <= START_TIMEOUT_MS) return false;
+    const a = one<{ last_heartbeat_at: string | null }>(this.d.db, 'SELECT last_heartbeat_at FROM agents WHERE id = ?', s.agent_id);
+    return !!a && a.last_heartbeat_at === null;
   }
 
   private containerGone(s: SlotRow, exitCode: number | null, detail: string | null): void {
