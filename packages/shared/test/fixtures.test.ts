@@ -6,6 +6,8 @@ import {
   FixtureBundle,
   FixtureFiles,
   type FixtureKey,
+  HostFixtureFiles,
+  type HostFixtureKey,
   type ImageRef,
   SettingsFixtureFiles,
   type SettingsFixtureKey,
@@ -20,6 +22,11 @@ describe('fixtures', () => {
 
   it.each(Object.keys(SettingsFixtureFiles) as SettingsFixtureKey[])('settings fixture %s.json validates against its schema', (k) => {
     const r = SettingsFixtureFiles[k].safeParse(JSON.parse(readFileSync(`${DIR}${k}.json`, 'utf8')));
+    if (!r.success) throw new Error(`${k}: ${JSON.stringify(r.error.issues.slice(0, 5), null, 1)}`);
+  });
+
+  it.each(Object.keys(HostFixtureFiles) as HostFixtureKey[])('hosts fixture %s.json validates against its schema', (k) => {
+    const r = HostFixtureFiles[k].safeParse(JSON.parse(readFileSync(`${DIR}${k}.json`, 'utf8')));
     if (!r.success) throw new Error(`${k}: ${JSON.stringify(r.error.issues.slice(0, 5), null, 1)}`);
   });
 

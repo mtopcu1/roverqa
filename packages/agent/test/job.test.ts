@@ -1,6 +1,6 @@
 // End to end without network: mock control (WebSocket) → job.assign → JobRunner → fake claude → tool bridge →
 // session host (fake hands, mock vision) → steps/observations/usage back to control, all schema-validated.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { JobRunner, jobDeadline } from '../src/job.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
+import { resolveSecretRef } from '../src/util/secrets.js';
 import { VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, SCREENS } from './helpers/fixtures.js';
 import { MockControl, memoryMatcher } from './helpers/mock-control.js';
@@ -74,7 +75,8 @@ describe('job runner against a mock control', () => {
     );
     await client.connect();
     control.assignJob(assignment(vision.url, { mission: 'Open the first task' }));
-    const a = await assigned;
+    // The Claude token arrives from control in memory with the job (JobAssignment.secrets).
+    const a: JobAssignment = { ...(await assigned), secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok-from-control-1234' }] };
 
     const plan = [
       { tools: [{ name: 'look' }, { name: 'act', args: { instruction: 'open the first task' } }], text: 'Opened it.' },
@@ -101,8 +103,17 @@ describe('job runner against a mock control', () => {
       vision: new VisionClient(a.vision.insight),
       env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
     });
+    const envBefore = process.env.CLAUDE_CODE_OAUTH_TOKEN;
     const r = await runner.run();
     expect(r).toMatchObject({ status: 'completed', sessions: 1, steps: 2, detail: 'completed: Opened the first task.' });
+    // Set for the claude child only: not in the agent's own env, forgotten when the job ends.
+    const calls = readFileSync(path.join(dir, 'invocations.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(calls.every((c: { env: Record<string, string> }) => c.env.CLAUDE_CODE_OAUTH_TOKEN === 'tok-from-control-1234')).toBe(true);
+    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(envBefore);
+    expect(resolveSecretRef('secret:CLAUDE_CODE_OAUTH_TOKEN')).toBeNull();
     expect(hands.closed).toBe(true);
 
     await control.waitFor(() => control.durable('job.status').some((f) => f.payload.status === 'completed'));

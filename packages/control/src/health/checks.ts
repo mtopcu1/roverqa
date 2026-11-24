@@ -1,0 +1,416 @@
+// One health check per dependency (Settings → Health). Each returns status, a detail line, a metric and, when
+// something is wrong, a copy-pasteable fix. Checks never return or log secret values.
+import { execFile } from 'node:child_process';
+import { statfsSync } from 'node:fs';
+import type { HealthStatus, ProjectConfig, VisionEndpoint } from '@roverqa/shared';
+import type { SecretStore } from '../credentials/store.js';
+import type { Db } from '../db/migrate.js';
+import type { Embedder } from '../embedder/index.js';
+import type { SettingsStore } from '../settings.js';
+import { all, one, type Row } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+import { PROBE_BUTTON, PROBE_SIZE, probePng } from './png.js';
+
+export interface CheckResult {
+  status: HealthStatus;
+  detail: string;
+  metric?: string | null;
+  fix?: string | null;
+}
+
+export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** Validate the Claude token with one cheap call. ok=null: can't validate here (e.g. no claude CLI on control). */
+export type ClaudeTokenValidator = (token: string, model: string) => Promise<{ ok: boolean | null; detail: string }>;
+
+export interface CheckDeps {
+  db: Db;
+  clock: Clock;
+  settings: SettingsStore;
+  secrets: SecretStore;
+  embedder: Embedder;
+  isConnected: (agentId: string) => boolean;
+  dataDir: string;
+  version: string;
+  fetch: FetchFn;
+  validateClaudeToken: ClaudeTokenValidator;
+  githubApi: string;
+}
+
+/**
+ * "Context ≥ 24k" (spec §20). The reference vLLM recipe serves --max-model-len 24000, so 24k means 24 000 here,
+ * a little under the contract's MIN_VISION_CONTEXT_TOKENS (24 576) that `doctor` recommends.
+ */
+export const HEALTH_MIN_CONTEXT = 24_000;
+const MB = 1024 * 1024;
+const fmtBytes = (n: number) => (n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : `${Math.round(n / MB)} MB`);
+const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+const errText = (e: unknown) => {
+  const err = e as Error & { cause?: { code?: string } };
+  return err.name === 'TimeoutError' ? 'timed out' : (err.cause?.code ?? err.message ?? String(e));
+};
+
+// ------------------------------------------------------------------------------------------- control
+
+export async function checkControl(d: CheckDeps): Promise<CheckResult> {
+  try {
+    one(d.db, 'SELECT 1');
+  } catch (e) {
+    return { status: 'fail', detail: `database error: ${errText(e)}`, fix: 'docker compose restart control' };
+  }
+  const page = (d.db.pragma('page_count', { simple: true }) as number) * (d.db.pragma('page_size', { simple: true }) as number);
+  const blobs = one<{ n: number }>(d.db, 'SELECT COALESCE(SUM(bytes), 0) AS n FROM blobs')!.n;
+  const metric = `v${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}`;
+  let free: number | null = null;
+  try {
+    const s = statfsSync(d.dataDir);
+    free = s.bavail * s.bsize;
+  } catch {
+    // in-memory test database: no data dir
+  }
+  if (free !== null && free < 1024 * MB)
+    return {
+      status: free < 200 * MB ? 'fail' : 'warn',
+      detail: `only ${fmtBytes(free)} free in the data dir`,
+      metric,
+      fix: `du -sh ${d.dataDir}/*   # then free space or move the data dir to a bigger disk`,
+    };
+  return { status: 'ok', detail: 'API, database, blob storage', metric };
+}
+
+// ------------------------------------------------------------------------------------------- vision
+
+interface ChatAnswer {
+  text: string;
+  reasoning: string;
+  ms: number;
+}
+
+async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, content: unknown, maxTokens: number): Promise<ChatAnswer> {
+  const t0 = Date.now();
+  const res = await d.fetch(`${ep.base_url.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+    body: JSON.stringify({ model: ep.model, temperature: 0, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
+    signal: AbortSignal.timeout(Math.min(ep.request_timeout_ms, 60_000)),
+  });
+  if (!res.ok) throw new Error(`chat/completions answered ${res.status}`);
+  const body = (await res.json()) as { choices?: { message?: { content?: string; reasoning_content?: string; reasoning?: string } }[] };
+  const m = body.choices?.[0]?.message ?? {};
+  return { text: m.content ?? '', reasoning: m.reasoning_content ?? m.reasoning ?? '', ms: Date.now() - t0 };
+}
+
+/** Reachable, model served, instruct (no thinking output), context ≥ 24k, locate latency. */
+export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents: number): Promise<CheckResult> {
+  const base = ep.base_url.replace(/\/$/, '');
+  const key = d.secrets.resolve(ep.api_key_ref);
+  const slots = `${activeAgents}/${ep.max_concurrent_agents} slots`;
+  let context: number | null = null;
+  try {
+    const res = await d.fetch(`${base}/models`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.status === 401 || res.status === 403)
+      return {
+        status: 'fail',
+        detail: `the server refused the API key (${res.status})`,
+        fix: `Replace the secret ${ep.api_key_ref.replace(/^secret:/, '')} in Settings → Secrets with a valid key`,
+      };
+    if (!res.ok) throw new Error(`GET /models answered ${res.status}`);
+    const body = (await res.json()) as { data?: { id: string; max_model_len?: number; context_length?: number }[] };
+    const model = body.data?.find((m) => m.id === ep.model);
+    if (!model)
+      return {
+        status: 'fail',
+        detail: `${ep.model} is not served here (served: ${(body.data ?? []).map((m) => m.id).join(', ') || 'none'})`,
+        fix: `vllm serve ${ep.model} --max-model-len 32768   # or fix the model name in Settings → Vision models`,
+      };
+    context = model.max_model_len ?? model.context_length ?? null;
+  } catch (e) {
+    return {
+      status: 'fail',
+      detail: `unreachable: ${errText(e)}`,
+      fix: `curl -s ${base}/models   # start the vision server, or fix the base URL`,
+    };
+  }
+
+  const problems: string[] = [];
+  let fix: string | null = null;
+  let status: HealthStatus = 'ok';
+  const marks: string[] = [];
+
+  // Instruct, no thinking: a plain question must come back without reasoning output.
+  try {
+    const a = await chat(d, ep, key, 'Reply with the single word OK.', 32);
+    const thinks = a.reasoning.trim().length > 0 || /<think>/i.test(a.text);
+    if (thinks) {
+      status = 'fail';
+      problems.push('model produces thinking output');
+      fix = `Serve the instruct (non-thinking) variant of the model, e.g. ${ep.model.replace(/Thinking/i, 'Instruct')}`;
+    } else marks.push('instruct ✓');
+  } catch (e) {
+    status = 'fail';
+    problems.push(`chat call failed: ${errText(e)}`);
+  }
+
+  if (context === null) {
+    if (status === 'ok') status = 'warn';
+    problems.push('context length not reported');
+    fix ??= 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768';
+  } else if (context < HEALTH_MIN_CONTEXT) {
+    status = 'fail';
+    problems.push(`context ${context} < ${HEALTH_MIN_CONTEXT}`);
+    fix ??= `vllm serve ${ep.model} --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`;
+  } else marks.push(`context ${context} ✓`);
+
+  // Locate latency on a small synthetic screenshot.
+  let locate: string | null = null;
+  if (status !== 'fail') {
+    try {
+      const img = `data:image/png;base64,${probePng().toString('base64')}`;
+      const a = await chat(
+        d,
+        ep,
+        key,
+        [
+          { type: 'image_url', image_url: { url: img } },
+          {
+            type: 'text',
+            text: `This screenshot is ${PROBE_SIZE.width}x${PROBE_SIZE.height}. Return ONLY JSON {"bbox":[x1,y1,x2,y2]} for the green button.`,
+          },
+        ],
+        64,
+      );
+      locate = `locate ${fmtS(a.ms)}`;
+      const nums = (a.text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+      if (nums.length >= 2) {
+        const cx = PROBE_BUTTON.left + PROBE_BUTTON.width / 2;
+        if (Math.max(...nums.slice(0, 4)) < cx / 4) marks.push('locate answered in another scale');
+      }
+      if (a.ms > 15_000) {
+        if (status === 'ok') status = 'warn';
+        problems.push(`locate took ${fmtS(a.ms)}`);
+        fix ??= 'The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint';
+      }
+    } catch (e) {
+      status = 'fail';
+      problems.push(`locate call failed: ${errText(e)}`);
+    }
+  }
+
+  const detail = [ep.model, ...marks, ...problems].join(' · ');
+  return { status, detail, metric: [locate, slots].filter(Boolean).join(' · '), fix: status === 'ok' ? null : fix };
+}
+
+// ------------------------------------------------------------------------------------------- agents
+
+export function checkAgents(d: CheckDeps): CheckResult {
+  const hbMs = d.settings.get().timeouts.heartbeat_ms;
+  const now = d.clock.now().getTime();
+  const rows = all<Row>(d.db, "SELECT id, name, status, last_heartbeat_at FROM agents WHERE status != 'offline'");
+  const connected = rows.filter((r) => d.isConnected(r.id));
+  if (connected.length === 0)
+    return {
+      status: 'warn',
+      detail: 'no agent connected',
+      metric: null,
+      fix: 'docker compose up -d agent   # or: roverqa-agent run --control <CONTROL_URL> with an agent token',
+    };
+  const ages = connected.map((r) => (r.last_heartbeat_at ? now - Date.parse(r.last_heartbeat_at) : Number.POSITIVE_INFINITY));
+  const worst = Math.max(...ages);
+  const stale = connected.filter((_, i) => ages[i]! > 2 * hbMs);
+  const metric = Number.isFinite(worst) ? `heartbeat < ${Math.max(1, Math.ceil(worst / 1000))} s` : 'no heartbeat yet';
+  const busy = connected.filter((r) => r.status === 'busy').length;
+  const detail = `${connected.length} connected · ${busy} busy`;
+  if (stale.length > 0)
+    return {
+      status: 'warn',
+      detail: `${detail} · late heartbeat: ${stale.map((r) => r.name).join(', ')}`,
+      metric,
+      fix: `docker logs --tail 50 <AGENT_CONTAINER>   # agent ${stale[0]!.name} misses heartbeats`,
+    };
+  return { status: 'ok', detail, metric };
+}
+
+// ------------------------------------------------------------------------------------------- brain
+
+export const SETUP_TOKEN_FIX = 'claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN';
+
+export async function checkBrainToken(
+  d: CheckDeps,
+  cached: { hash: string; at: number; result: CheckResult } | null,
+  maxAgeMs: number,
+): Promise<{ result: CheckResult; cache: { hash: string; at: number; result: CheckResult } | null }> {
+  const brain = d.settings.get().brain;
+  const ref = brain.oauth_token_ref;
+  const token = d.secrets.resolve(ref);
+  if (!token) {
+    const isSecret = ref.startsWith('secret:');
+    return {
+      result: {
+        status: 'warn',
+        detail: isSecret
+          ? `${ref} is not set; agents fall back to their own CLAUDE_CODE_OAUTH_TOKEN`
+          : `${ref.slice(4)} is resolved on each agent host; control can't check it`,
+        metric: null,
+        fix: isSecret ? SETUP_TOKEN_FIX : 'Store the token as a control secret: ' + SETUP_TOKEN_FIX,
+      },
+      cache: null,
+    };
+  }
+  const { createHash } = await import('node:crypto');
+  const hash = createHash('sha256').update(token).digest('hex');
+  const now = d.clock.now().getTime();
+  if (cached && cached.hash === hash && now - cached.at < maxAgeMs) return { result: cached.result, cache: cached };
+  const v = await d.validateClaudeToken(token, brain.model);
+  const result: CheckResult =
+    v.ok === true
+      ? { status: 'ok', detail: `token valid · model ${brain.model}`, metric: 'checked with one short call' }
+      : v.ok === false
+        ? { status: 'fail', detail: `token rejected: ${v.detail}`, metric: null, fix: SETUP_TOKEN_FIX.replace('add it', 'replace it') }
+        : { status: 'unknown', detail: `token present; ${v.detail}`, metric: null };
+  return { result, cache: { hash, at: now, result } };
+}
+
+/** Default validator: one `claude -p` turn on the cheapest model, token only in the child's env. */
+export function cliTokenValidator(claudeBin: string): ClaudeTokenValidator {
+  return (token) =>
+    new Promise((resolve) => {
+      execFile(
+        claudeBin,
+        ['-p', 'Reply with OK.', '--model', 'haiku', '--max-turns', '1', '--output-format', 'json'],
+        { timeout: 90_000, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token }, maxBuffer: 1024 * 1024 },
+        (err, stdout) => {
+          if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+            resolve({ ok: null, detail: `not validated (no claude CLI on control; agents validate it at job start)` });
+            return;
+          }
+          try {
+            const j = JSON.parse(stdout) as { is_error?: boolean; result?: string };
+            if (j.is_error) resolve({ ok: false, detail: String(j.result ?? 'error').slice(0, 200) });
+            else resolve({ ok: true, detail: 'ok' });
+          } catch {
+            resolve({ ok: false, detail: (err?.message ?? 'no JSON output').split('\n')[0]!.slice(0, 200) });
+          }
+        },
+      );
+    });
+}
+
+// ------------------------------------------------------------------------------------------- target app
+
+export async function checkTarget(d: CheckDeps, p: ProjectConfig): Promise<CheckResult> {
+  const reset = p.target.reset_command
+    ? `reset: ${p.target.reset_command}`
+    : p.target.platform === 'windows-desktop'
+      ? 'reset: none configured'
+      : 'reset: fresh container per job';
+  const resetFix =
+    p.target.platform === 'windows-desktop' && !p.target.reset_command
+      ? 'Set target.reset_command to a script that wipes the app data (Settings → Target app)'
+      : null;
+  if (p.target.ready.kind !== 'url')
+    return {
+      status: resetFix ? 'warn' : 'ok',
+      detail: `ready check: window "${p.target.ready.title}" (checked by agents) · ${reset}`,
+      metric: null,
+      fix: resetFix,
+    };
+  const url = p.target.ready.url;
+  const t0 = Date.now();
+  try {
+    const res = await d.fetch(url, { signal: AbortSignal.timeout(5000) });
+    const ms = Date.now() - t0;
+    if (res.status >= 400)
+      return {
+        status: 'fail',
+        detail: `health URL ${res.status} · ${reset}`,
+        metric: fmtS(ms),
+        fix: `curl -i ${url}   # check the app's logs`,
+      };
+    return { status: resetFix ? 'warn' : 'ok', detail: `health URL ${res.status} · ${reset}`, metric: fmtS(ms), fix: resetFix };
+  } catch (e) {
+    // The URL is often only reachable from inside the agent's container.
+    return {
+      status: 'warn',
+      detail: `health URL not reachable from control (${errText(e)}); agents may still reach it · ${reset}`,
+      metric: null,
+      fix: `curl -i ${url}   # run on an agent host`,
+    };
+  }
+}
+
+// ------------------------------------------------------------------------------------------- GitHub
+
+const TOKEN_FIX = (repo: string) =>
+  `Create a fine-grained token for ${repo} with Issues: read/write and Contents: read/write, then replace the secret in Settings → Secrets`;
+
+export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<CheckResult> {
+  const gh = p.github!;
+  const token = d.secrets.resolve(gh.token_ref);
+  if (!token) return { status: 'fail', detail: `${gh.token_ref} is not set`, metric: null, fix: TOKEN_FIX(gh.repo) };
+  let res: Response;
+  try {
+    res = await d.fetch(`${d.githubApi}/repos/${gh.repo}`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'roverqa-health' },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (e) {
+    return { status: 'fail', detail: `GitHub unreachable: ${errText(e)}`, metric: null, fix: `curl -sI ${d.githubApi}` };
+  }
+  if (res.status === 401) return { status: 'fail', detail: 'token rejected (invalid or expired)', metric: null, fix: TOKEN_FIX(gh.repo) };
+  if (res.status === 404 || res.status === 403)
+    return { status: 'fail', detail: `no access to ${gh.repo} (${res.status})`, metric: null, fix: TOKEN_FIX(gh.repo) };
+  if (!res.ok) return { status: 'warn', detail: `GitHub answered ${res.status}`, metric: null, fix: null };
+  const repo = (await res.json()) as { has_issues?: boolean; permissions?: { push?: boolean } };
+  const scopes = res.headers.get('x-oauth-scopes');
+  const problems: string[] = [];
+  if (repo.permissions && repo.permissions.push === false) problems.push('no write access (evidence branch, issues)');
+  if (scopes !== null && scopes !== '' && !/\b(public_)?repo\b/.test(scopes)) problems.push(`classic token scopes "${scopes}" lack repo`);
+  if (repo.has_issues === false) problems.push('issues are disabled on the repo');
+
+  let expiry: string | null = null;
+  let days: number | null = null;
+  const exp = res.headers.get('github-authentication-token-expiration');
+  if (exp) {
+    const t = Date.parse(exp.replace(' UTC', 'Z').replace(' ', 'T'));
+    if (Number.isFinite(t)) {
+      expiry = new Date(t).toISOString();
+      days = Math.floor((t - d.clock.now().getTime()) / 86_400_000);
+      if (gh.token_ref.startsWith('secret:')) d.secrets.setExpiry(gh.token_ref.slice(7), expiry);
+    }
+  }
+  const metric = [problems.length ? 'token scope missing' : 'token scope OK', days !== null ? `expires in ${days} days` : 'no expiry'].join(
+    ' · ',
+  );
+  const detail = `issues + evidence branch ${gh.evidence_branch} on ${gh.repo}${problems.length ? ` · ${problems.join(' · ')}` : ''}`;
+  if (problems.length) return { status: 'fail', detail, metric, fix: TOKEN_FIX(gh.repo) };
+  if (days !== null && days < 14) return { status: days < 0 ? 'fail' : 'warn', detail, metric, fix: TOKEN_FIX(gh.repo) };
+  return { status: 'ok', detail, metric };
+}
+
+// ------------------------------------------------------------------------------------------- embedder
+
+export async function checkEmbedder(d: CheckDeps): Promise<CheckResult> {
+  const t0 = Date.now();
+  try {
+    const [v] = await d.embedder.embed(['area: health check; kind: page']);
+    const ms = Date.now() - t0;
+    if (!v || v.length !== d.settings.get().embedder.dims)
+      return {
+        status: 'fail',
+        detail: `${d.embedder.model} returned ${v?.length ?? 0} dims, settings expect ${d.settings.get().embedder.dims}`,
+        metric: null,
+        fix: "Set embedder.dims to the model's size in Settings, then recompute the map",
+      };
+    return { status: 'ok', detail: `${d.embedder.model} (local)`, metric: `${ms} ms / screen` };
+  } catch (e) {
+    return {
+      status: 'fail',
+      detail: `${d.embedder.model} failed to load: ${errText(e)}`,
+      metric: null,
+      fix: `ls ${d.dataDir}/models   # the model downloads once; give control network access or copy a filled models folder`,
+    };
+  }
+}

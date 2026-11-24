@@ -112,7 +112,9 @@ test('add host shows the join command and the live connection checklist', async 
   await dialog.getByLabel('Host name').fill('gpu-box-2');
   await dialog.getByRole('button', { name: 'Create join token' }).click();
   await expect(dialog.getByTestId('host-command')).toContainText('ROVERQA_JOIN_TOKEN=');
-  await expect(dialog.getByText('The supervisor gets Docker access — that is root on this machine. Use dedicated test machines only.')).toBeVisible();
+  await expect(
+    dialog.getByText('The supervisor gets Docker access — that is root on this machine. Use dedicated test machines only.'),
+  ).toBeVisible();
   await expect(dialog.getByText(/works once and expires in 60 min/)).toBeVisible();
   // The fixture host enrolls on the replay clock (3x real time): the doctor passes after 18 s of replay time.
   await expect(dialog.getByTestId('host-checklist').locator('[data-state="ok"]')).toHaveCount(4, { timeout: 12_000 });
