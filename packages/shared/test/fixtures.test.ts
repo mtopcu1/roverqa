@@ -9,6 +9,7 @@ import {
   HostFixtureFiles,
   type HostFixtureKey,
   type ImageRef,
+  JOIN_TOKEN_TTL_MS,
   SettingsFixtureFiles,
   type SettingsFixtureKey,
 } from '../src/index.js';
@@ -28,6 +29,17 @@ describe('fixtures', () => {
   it.each(Object.keys(HostFixtureFiles) as HostFixtureKey[])('hosts fixture %s.json validates against its schema', (k) => {
     const r = HostFixtureFiles[k].safeParse(JSON.parse(readFileSync(`${DIR}${k}.json`, 'utf8')));
     if (!r.success) throw new Error(`${k}: ${JSON.stringify(r.error.issues.slice(0, 5), null, 1)}`);
+  });
+
+  it('pending sample hosts carry a join expiry; joined ones do not', () => {
+    const hosts = HostFixtureFiles.hosts.parse(JSON.parse(readFileSync(`${DIR}hosts.json`, 'utf8')));
+    for (const h of hosts) {
+      if (h.status === 'pending') expect(Date.parse(h.join_expires_at!)).toBe(Date.parse(h.created_at) + JOIN_TOKEN_TTL_MS);
+      else expect(h.join_expires_at).toBeNull();
+    }
+    // Optional: a Host from a control that predates the field still parses.
+    const { join_expires_at: _, ...old } = hosts[0]!;
+    expect(HostFixtureFiles.hosts.safeParse([old]).success).toBe(true);
   });
 
   it.each(keys)('%s.json validates against its schema', (k) => {
