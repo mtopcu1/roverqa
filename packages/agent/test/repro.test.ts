@@ -133,7 +133,8 @@ function setup(opts: {
 
 describe('repro runner', () => {
   it('replays the recorded actions on a fresh app per attempt and checks the symptom each time', async () => {
-    const t = setup({ answers: ['yes', 'yes', 'no'], drivers: () => new FakeDriver() });
+    // Each "yes" is compared with the screen before the trigger ("no" there = caused by the trigger).
+    const t = setup({ answers: ['yes', 'no', 'yes', 'no', 'no'], drivers: () => new FakeDriver() });
     const r = await t.runner.run();
     expect(r).toMatchObject({ status: 'completed', detail: '2/3 attempts reproduced' });
     expect(t.resets()).toBe(3);
@@ -240,15 +241,28 @@ describe('repro runner', () => {
 
   it('crops the symptom check to the hint and falls back to the full screen when the crop says no', async () => {
     const t = setup({
-      answers: ['no', 'yes', 'yes', 'yes', 'yes'],
+      answers: ['no', 'yes', 'no', 'yes', 'no'],
       drivers: () => new FakeDriver(),
       repro: { attempts: 2, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },
     });
     await t.runner.run();
     const [a0, a1] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
     expect(a0!.vision_check!.image.crop_of).toBeUndefined(); // the full screenshot answered yes
+    expect(a0!.vision_check!.before_image!.crop_of).toBeUndefined(); // compared on the full screen too
     expect(a1!.vision_check!.image.crop_of?.rect).toEqual({ left: 0, top: 0, width: 100, height: 60 });
-    expect(t.vision.prompts).toHaveLength(3);
+    // The before image is the same crop of the screen before the trigger.
+    expect(a1!.vision_check!.before_image!.crop_of?.rect).toEqual({ left: 0, top: 0, width: 100, height: 60 });
+    expect(a1!.vision_check!.answer).toBe('yes');
+    expect(t.vision.prompts).toHaveLength(5);
+  });
+
+  it('a symptom already visible before the trigger does not reproduce', async () => {
+    const t = setup({ answers: ['yes', 'yes'], drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+    await t.runner.run();
+    const [a] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(a!.vision_check).toMatchObject({ answer: 'unclear' });
+    expect(a!.vision_check!.explanation).toMatch(/^Already visible before the trigger/);
+    expect(a!.outcome).not.toBe('reproduced');
   });
 });
 

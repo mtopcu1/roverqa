@@ -75,7 +75,12 @@ describe('act-outcome check (spec §22)', () => {
     expect(text).toMatch(/NOT an app bug/);
     const step = steps(link).at(-1)!;
     expect(step.result.verification).toMatchObject({ verified: false, retried: true });
-    expect(host.lastActVerification).toEqual({ stepId: step.id, verification: r.verification, targetRect: null });
+    expect(host.lastActVerification).toEqual({
+      stepId: step.id,
+      verification: r.verification,
+      targetRect: null,
+      before: { png: expect.any(Buffer), ref: step.screenshot_before },
+    });
     expect(link.of('finding.suspect')).toHaveLength(0);
     // A high-confidence element that did nothing is a dead-control CANDIDATE for the findings checks.
     expect(outcomes(link).at(-1)).toMatchObject({ probe: 'act', outcome: 'dead_control_candidate', element: { label: 'Archive' } });
@@ -152,6 +157,39 @@ describe('act-outcome check (spec §22)', () => {
     expect(suspect.gate?.symptom?.answer).toBe('yes');
     expect(suspect.gate?.symptom?.image.crop_of?.sha256 ?? suspect.gate?.symptom?.image.sha256).toBe(firstTry!.ref.sha256);
     expect(suspect.gate?.act?.verification.first_try_substeps).toBe(1);
+  });
+
+  it('second click + before/after: first try "no", current screen "yes" but already visible before the act → unclear', async () => {
+    const { host, link } = make(SCREENS.list, [
+      { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
+      { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
+    ]);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the Archive button' });
+    const v = host.lastActVerification!;
+    expect(v.firstTry).toBeDefined();
+    expect(v.before).toBeDefined();
+    // Gate order (each on the crop around the clicked element, then the full screen while the answer is "no"):
+    // first try (no before comparison: it equals the before screen) → current screen → the same crop before the act.
+    const answers: ('yes' | 'no')[] = ['no', 'no', 'yes', 'yes'];
+    let asked = 0;
+    yesNo = () => answers[asked++] ?? 'no';
+    await host.call('report_suspect', {
+      title: 'Header shows a stale count',
+      severity: 'S4',
+      expected: 'count updated',
+      actual: 'count unchanged',
+      steps: 'click Archive',
+      symptom_check: 'Does the header show a stale count?',
+    });
+    expect(asked).toBe(4);
+    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
+    expect(suspect.gate?.symptom?.answer).toBe('unclear');
+    expect(suspect.gate?.symptom?.explanation).toMatch(/^Already visible before the trigger/);
+    const img = suspect.gate?.symptom?.image;
+    expect(img?.crop_of?.sha256).not.toBe(v.firstTry!.ref.sha256); // answered on the current screen's crop
+    const b = suspect.gate?.symptom?.before_image;
+    expect(b?.crop_of).toEqual({ sha256: v.before!.ref.sha256, rect: img!.crop_of!.rect }); // same crop, before the act
   });
 
   it('a retry that taps elsewhere is a corrected misclick, not a second click', async () => {
