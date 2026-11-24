@@ -762,6 +762,15 @@ function describe(def: ScreenDef, variant?: string, scrolledV = 0): ScreenDescri
     anomalies: variant === 'task_new_err' ? ['raw placeholder "{title} is required" under the Title field'] : [],
     scrollable: { vertical: !!def.scrollV, horizontal: false },
     more_content: { below: !!def.scrollV && scrolledV < 1, right: false },
+    elements: def.controls.map((label) => ({
+      label,
+      type: 'button' as const,
+      region: def.regions[0] ?? null,
+      confidence: 'high' as const,
+      occluded: false,
+    })),
+    counters: def.kind === 'list' ? ['Showing 1-10 of 24'] : [],
+    occlusions: [],
   };
 }
 
@@ -1093,7 +1102,12 @@ function actStep(ctx: SessionCtx, edges: Edge[]): Step {
       method: res.method === 'correction' ? 'embedding' : res.method,
       similarity: res.sim === null ? null : Math.round(res.sim * 1000) / 1000,
     },
-    result: { status: 'ok', summary: `${last.instruction}: done`, error: null },
+    result: {
+      status: 'ok',
+      summary: `${last.instruction}: done`,
+      error: null,
+      verification: { outcome: 'exit', verified: true, method: 'pixel', retried: false, note: null },
+    },
     vision_tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0, calls: subs.filter((s) => s.kind === 'plan').length + 1 },
   };
   step.vision_tokens.input = planTokens + descIn;
@@ -1196,7 +1210,7 @@ function stillStep(ctx: SessionCtx, tool: 'look' | 'scroll'): Step {
       method: skip ? 'identical_skip' : res.method === 'correction' ? 'embedding' : res.method,
       similarity: res.sim === null ? null : Math.round(res.sim * 1000) / 1000,
     },
-    result: { status: 'ok', summary: null, error: null },
+    result: { status: 'ok', summary: null, error: null, verification: null },
     vision_tokens: { input: skip ? 0 : 1050, output: skip ? 0 : 140, cache_read: 0, cache_write: 0, calls: skip ? 0 : 1 },
   };
   steps.push(step);

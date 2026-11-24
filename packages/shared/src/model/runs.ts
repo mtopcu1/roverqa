@@ -264,6 +264,26 @@ export const ScreenAtCapture = named(
   }),
 );
 
+/**
+ * Act-outcome check (spec §22): did the intended effect happen? Midscene's own "ok" is not trusted alone.
+ * - outcome: pixel-diff class of before vs after (spec §21.3): another screen, changed in place, or nothing.
+ * - verified: true = effect confirmed, false = act failed (nothing happened or the wrong thing), null = unknown.
+ * A failed act is never a suspect by itself.
+ */
+export const ActVerification = named(
+  'ActVerification',
+  z.object({
+    outcome: z.enum(['exit', 'local', 'inert']),
+    verified: z.boolean().nullable(),
+    /** How it was decided: pixel diff only, a one-question vision check on a crop, or no check possible. */
+    method: z.enum(['pixel', 'vision', 'none']),
+    /** The act was retried once with deep-locate after the first try had no effect. */
+    retried: z.boolean(),
+    note: z.string().nullable(),
+  }),
+);
+export type ActVerification = z.infer<typeof ActVerification>;
+
 /** One brain tool call that touched the screen, with everything needed to replay and audit it. */
 export const Step = named(
   'Step',
@@ -293,6 +313,8 @@ export const Step = named(
       status: z.enum(['ok', 'failed', 'partial']),
       summary: z.string().nullable(),
       error: z.string().nullable(),
+      /** act / route_to: the act-outcome check. Absent on older steps and on look / scroll. */
+      verification: ActVerification.nullable().optional(),
     }),
     /** Aggregate Midscene (plan/locate) and describe tokens for this step. */
     vision_tokens: TokenUsage,

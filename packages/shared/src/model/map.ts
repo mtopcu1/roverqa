@@ -21,6 +21,46 @@ export const SCREEN_KINDS = [
 ] as const;
 export const ScreenKind = named('ScreenKind', z.enum(SCREEN_KINDS));
 
+/** Closed vocabulary for element types in a screen description (spec §21.2 candidates). */
+export const ELEMENT_TYPES = [
+  'button',
+  'link',
+  'tab',
+  'input',
+  'select',
+  'checkbox',
+  'toggle',
+  'menu_item',
+  'icon',
+  'row',
+  'card',
+  'text',
+  'other',
+] as const;
+export const ElementType = named('ElementType', z.enum(ELEMENT_TYPES));
+
+/** How sure the vision model is that an element reacts to a click (spec §21.2). */
+export const InteractivityConfidence = named('InteractivityConfidence', z.enum(['high', 'medium', 'low']));
+export type InteractivityConfidence = z.infer<typeof InteractivityConfidence>;
+
+/**
+ * One visible element: a frontier candidate (spec §21.2). The label is the visible UI label (a button or field
+ * name), never a content value such as a record title.
+ */
+export const ScreenElement = named(
+  'ScreenElement',
+  z.object({
+    label: z.string(),
+    type: ElementType,
+    /** Generic layout region it sits in, from the description's `regions`. */
+    region: z.string().nullable(),
+    confidence: InteractivityConfidence,
+    /** Partly covered by another element (a floating button, a sticky bar) or cut off by the viewport. */
+    occluded: z.boolean().default(false),
+  }),
+);
+export type ScreenElement = z.infer<typeof ScreenElement>;
+
 /**
  * Structured screen description from the vision model at temperature 0 (spike S0 `json` prompt, plus §20 scroll
  * fields). Structure only, never content: names, numbers, dates and message bodies are ignored.
@@ -45,6 +85,12 @@ export const ScreenDescription = named(
     /** The viewport can scroll further in this direction (content outside the viewport, spec §20). */
     scrollable: z.object({ vertical: z.boolean(), horizontal: z.boolean() }),
     more_content: z.object({ below: z.boolean(), right: z.boolean() }),
+    /** Describe v2: visible elements with type and interactivity confidence (frontier candidates). */
+    elements: z.array(ScreenElement).max(40).default([]),
+    /** Describe v2: visible numbers, counters, badges and footers verbatim, e.g. "Showing 1-16 of 41". */
+    counters: z.array(z.string()).max(12).default([]),
+    /** Describe v2: overlapping or occluded elements, e.g. "floating help button covers the Next link". */
+    occlusions: z.array(z.string()).max(8).default([]),
   }),
 );
 export type ScreenDescription = z.infer<typeof ScreenDescription>;

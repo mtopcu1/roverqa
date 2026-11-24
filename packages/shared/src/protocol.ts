@@ -22,6 +22,7 @@ import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
+import { ElementOutcome, RouteEdgeBroken } from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -238,6 +239,8 @@ export const AgentMessage = named(
     durableMessage('observation', z.object({ observation: ScreenObservation })),
     durableMessage('step', z.object({ step: Step })),
     durableMessage('finding.suspect', z.object({ suspect: SuspectReport })),
+    durableMessage('element.outcome', z.object({ outcome: ElementOutcome })),
+    durableMessage('route.edge_broken', z.object({ edge: RouteEdgeBroken })),
     durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
     durableMessage('usage', z.object({ records: z.array(UsageRecord).min(1) })),
     durableMessage('account_limits', z.object({ sample: AccountLimitSample })),
@@ -357,6 +360,8 @@ export const DURABLE_AGENT_MESSAGES = [
   'observation',
   'step',
   'finding.suspect',
+  'element.outcome',
+  'route.edge_broken',
   'repro.result',
   'usage',
   'account_limits',
