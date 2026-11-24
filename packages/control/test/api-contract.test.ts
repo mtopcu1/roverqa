@@ -81,8 +81,52 @@ describe('API contract', () => {
       },
     });
     expect(created.id).toMatch(/^prj_/);
+    // No personas given: the five defaults are seeded, each with behaviour hints.
+    expect(created.personas.map((p: { name: string }) => p.name)).toEqual([
+      'Curious first-time user',
+      'Impatient power user',
+      'Keyboard-only user',
+      'Chaos monkey',
+      'Careful admin',
+    ]);
+    expect(created.personas.every((p: { hints: string[] }) => p.hints.length > 0)).toBe(true);
+    // Given personas are kept as they are.
+    const own = await op('createProject', '/api/v1/projects', {
+      body: {
+        name: 'Own personas',
+        target: { platform: 'web', ready: { kind: 'url', url: 'http://localhost:5173/' } },
+        vision_roles: { insight_endpoint_id: 'vep_localgpu' },
+        personas: [{ id: 'per_mine0001', name: 'Mine', system_prompt: 'Just me.' }],
+      },
+    });
+    expect(own.personas.map((p: { id: string }) => p.id)).toEqual(['per_mine0001']);
     expect((await op('getProject', `/api/v1/projects/${created.id}`)).name).toBe('Sample app');
     expect((await op('updateProject', `/api/v1/projects/${created.id}`, { body: { known_limits: ['x'] } })).known_limits).toEqual(['x']);
+    // Regression: a partial PATCH must not reset omitted fields (personas, GitHub target, reset URL) to defaults.
+    const full = await op('updateProject', `/api/v1/projects/${created.id}`, {
+      body: {
+        github: { repo: 'acme/sample-app', auto_file: true },
+        target: { reset_url: 'http://localhost:5173/__reset' },
+        personas: [{ id: 'per_keep', name: 'Keeper', system_prompt: 'Stay.' }],
+        pinning: { data_seed: 'default' },
+      },
+    });
+    expect(full.github).toMatchObject({ repo: 'acme/sample-app', auto_file: true, labels: ['rover'], evidence_branch: 'rover-evidence' });
+    const patched = await op('updateProject', `/api/v1/projects/${created.id}`, {
+      body: { name: 'Renamed', github: { auto_file: false }, pinning: { frozen_clock: '2026-11-20T00:00:00.000Z' } },
+    });
+    expect(patched.name).toBe('Renamed');
+    expect(patched.personas.map((p: { id: string }) => p.id)).toEqual(['per_keep']);
+    expect(patched.github).toMatchObject({ repo: 'acme/sample-app', auto_file: false });
+    expect(patched.target).toMatchObject({ reset_url: 'http://localhost:5173/__reset', ready: { kind: 'url' } });
+    expect(patched.pinning).toMatchObject({ data_seed: 'default', frozen_clock: '2026-11-20T00:00:00.000Z' });
+    expect(patched.known_limits).toEqual(['x']);
+    // Arrays replace when given; null clears a nullable field.
+    const cleared = await op('updateProject', `/api/v1/projects/${created.id}`, { body: { known_limits: [], github: null } });
+    expect(cleared.known_limits).toEqual([]);
+    expect(cleared.github).toBeNull();
+    expect(cleared.personas).toHaveLength(1);
+    await op('updateProject', `/api/v1/projects/${created.id}`, { body: { github: { repo: 'bad repo' } }, expect: 400 });
     await op('getProject', '/api/v1/projects/prj_missing1', { expect: 404 });
     await op('getProject', '/api/v1/projects/not-an-id', { expect: 400 });
     const persona = { id: 'per_tester', name: 'Tester', system_prompt: 'Test things.' };

@@ -111,3 +111,9 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | S5 | A route avoids edges whose last `route.edge_broken` is newer than their last traversal, but uses them when no other path exists. | A broken route is a finding candidate, not a dead end for the map. |
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
+
+## W2 polish
+
+| # | Decision | Reason |
+|---|---|---|
+| W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
