@@ -12,7 +12,7 @@ import { startToolBridge } from './mcp/bridge.js';
 import type { Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
-import { resolveSecretRef } from './util/secrets.js';
+import { clearJobSecrets, resolveSecretRef, setJobSecrets } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
 
 export interface JobRunnerDeps {
@@ -87,6 +87,8 @@ export class JobRunner {
       link.sendDurable('job.rejected', { job_id: a.job.id, reason: 'repro jobs are not supported by this agent version yet' });
       return { status: 'cancelled', detail: 'repro not supported', sessions: 0, brain: null, steps: 0 };
     }
+    // In memory for this job only; the Claude token goes to the claude child's env, nowhere else.
+    setJobSecrets(a.secrets);
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
@@ -154,6 +156,7 @@ export class JobRunner {
       await hands?.close().catch(() => {});
       await bridge.close();
       if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
+      clearJobSecrets();
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
     return { status, detail, sessions, brain: brainResult, steps };
