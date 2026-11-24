@@ -20,6 +20,13 @@ ctl.log('info', 'control started', {
   embedder: ctl.embedder.model,
   first_start: ctl.auth.isFirstStart(),
 });
+// Load (and on a fresh data dir, download) the embedder now, not on the first screen.identify: that call would
+// otherwise take longer than the agent's RPC timeout, and the agent's first screen would stay unidentified.
+const warm = Date.now();
+ctl.embedder.embed(['warm-up']).then(
+  () => ctl.log('info', 'embedder ready', { model: ctl.embedder.model, ms: Date.now() - warm }),
+  (e: unknown) => ctl.log('warn', 'embedder warm-up failed; it retries on first use', { error: String(e) }),
+);
 const stop = async () => {
   await running.close();
   process.exit(0);
