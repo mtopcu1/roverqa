@@ -29,7 +29,7 @@ import type {
   UncertainPair,
   UsageRecord,
 } from '../src/index.js';
-import { FixtureBundle as FixtureBundleSchema, FixtureFiles } from '../src/index.js';
+import { FixtureBundle as FixtureBundleSchema, FixtureFiles, HostFixtureFiles, SettingsFixtureFiles } from '../src/index.js';
 import { C, Canvas } from './placeholder-png.js';
 
 const ROOT = fileURLToPath(new URL('../fixtures/', import.meta.url));
@@ -2067,6 +2067,151 @@ function main() {
     created_at: '2026-11-19T08:00:00.000Z',
   };
 
+  // ---------------- settings: secrets, health, usage caps (static, matches the Settings design)
+  const NOW = '2026-11-24T12:00:00.000Z';
+  const secrets = [
+    {
+      name: 'OPENROUTER_API_KEY',
+      kind: 'api_key',
+      description: 'Cloud vision fallback',
+      label: null,
+      hint: '••••9f2c',
+      mask_in_screenshots: true,
+      created_at: '2026-11-12T09:00:00.000Z',
+      updated_at: '2026-11-12T09:00:00.000Z',
+      expires_at: null,
+      used_by: [],
+    },
+    {
+      name: 'GITHUB_TOKEN',
+      kind: 'token',
+      description: 'Issues and evidence branch',
+      label: null,
+      hint: '••••a71e',
+      mask_in_screenshots: true,
+      created_at: '2026-11-10T09:00:00.000Z',
+      updated_at: '2026-11-10T09:00:00.000Z',
+      expires_at: '2027-02-06T09:00:00.000Z',
+      used_by: [{ ref: 'secret:GITHUB_TOKEN', path: `projects[${PROJECT}].github.token_ref`, label: 'GitHub · TaskBoard' }],
+    },
+    {
+      name: 'CLAUDE_CODE_OAUTH_TOKEN',
+      kind: 'token',
+      description: 'claude setup-token',
+      label: null,
+      hint: '••••Qx0A',
+      mask_in_screenshots: true,
+      created_at: '2026-11-20T09:00:00.000Z',
+      updated_at: '2026-11-20T09:00:00.000Z',
+      expires_at: null,
+      used_by: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', path: 'settings.brain.oauth_token_ref', label: 'Brain (Claude)' }],
+    },
+    {
+      name: 'VLLM_API_KEY',
+      kind: 'api_key',
+      description: '',
+      label: null,
+      hint: 'local',
+      mask_in_screenshots: true,
+      created_at: '2026-11-19T09:00:00.000Z',
+      updated_at: '2026-11-19T09:00:00.000Z',
+      expires_at: null,
+      used_by: [{ ref: 'secret:VLLM_API_KEY', path: `settings.vision_endpoints[${VEP}].api_key_ref`, label: 'Vision · local GPU' }],
+    },
+  ];
+  const check = (c: Record<string, unknown>): Record<string, unknown> => ({
+    checked_at: NOW,
+    duration_ms: 40,
+    metric: null,
+    fix: null,
+    ...c,
+  });
+  const healthChecks = [
+    check({
+      id: 'control',
+      kind: 'control',
+      name: 'Control',
+      status: 'ok',
+      detail: 'API, database, blob storage',
+      metric: 'v0.1.0 · DB 42 MB · blobs 1.3 GB',
+    }),
+    check({
+      id: `vision:${VEP}`,
+      kind: 'vision',
+      name: 'Vision · local GPU',
+      status: 'ok',
+      detail: `${VISION_MODEL} · instruct ✓ · context 24000 ✓`,
+      metric: 'locate 1.9 s',
+      duration_ms: 2100,
+    }),
+    check({ id: 'agents', kind: 'agents', name: 'Agents', status: 'ok', detail: '2 connected', metric: 'heartbeat < 2 s' }),
+    check({
+      id: 'brain',
+      kind: 'brain',
+      name: 'Claude token',
+      status: 'warn',
+      detail: 'secret:CLAUDE_CODE_OAUTH_TOKEN is not set; agents fall back to their own env',
+      fix: 'claude setup-token   # then paste the token in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN',
+    }),
+    check({
+      id: `target:${PROJECT}`,
+      kind: 'target',
+      name: 'Target app · TaskBoard',
+      status: 'ok',
+      detail: 'health URL 200 · reset: fresh container per job',
+      metric: '35 ms',
+    }),
+    check({
+      id: `github:${PROJECT}`,
+      kind: 'github',
+      name: 'GitHub',
+      status: 'ok',
+      detail: 'issues + evidence branch on example-org/taskboard',
+      metric: 'token scope OK · expires in 74 days',
+    }),
+    check({
+      id: 'embedder',
+      kind: 'embedder',
+      name: 'Embedder',
+      status: 'ok',
+      detail: 'Xenova/multilingual-e5-small (local)',
+      metric: '12 ms / screen',
+    }),
+  ];
+  const health = {
+    checks: healthChecks,
+    summary: {
+      status: 'warn',
+      ok: 6,
+      warn: 1,
+      fail: 0,
+      problems: [{ check_id: 'brain', name: 'Claude token', status: 'warn', detail: String(healthChecks[3]!.detail) }],
+      checked_at: NOW,
+    },
+    interval_ms: 60_000,
+    running: false,
+  };
+  const capTrip = {
+    id: 'cap_01JDQ0000000000000000000',
+    cap: 'run_max_agent_hours',
+    scope: 'run',
+    run_id: runs[0]!.id,
+    value: 2.01,
+    limit: 2,
+    action: 'stop_run',
+    reason: 'run used 2.01 agent-hours (cap 2)',
+    at: '2026-11-21T10:00:00.000Z',
+    cleared_at: '2026-11-21T10:02:00.000Z',
+  };
+  const usageCaps = {
+    state: 'ok',
+    active: [],
+    day: { start: '2026-11-24T00:00:00.000Z', agent_hours: 1.5, vision_calls: 412, claude_pct: 2 },
+    account: { five_hour_pct: 12, seven_day_pct: 31, sampled_at: '2026-11-24T11:55:00.000Z' },
+    runs: [],
+    evaluated_at: NOW,
+  };
+
   const bundle: FixtureBundle = FixtureBundleSchema.parse({
     project,
     agents,
@@ -2087,8 +2232,121 @@ function main() {
     usage_records: usage,
     account_limits: limits,
   });
+  const settingsFixtures = { secrets, health, usage_caps: usageCaps, usage_cap_events: [capTrip] };
+  for (const key of Object.keys(SettingsFixtureFiles) as (keyof typeof SettingsFixtureFiles)[]) {
+    writeFileSync(`${OUT}${key}.json`, `${JSON.stringify(SettingsFixtureFiles[key].parse(settingsFixtures[key]), null, 1)}\n`);
+  }
   for (const key of Object.keys(FixtureFiles) as (keyof typeof FixtureFiles)[]) {
     writeFileSync(`${OUT}${key}.json`, `${JSON.stringify(bundle[key], null, 1)}\n`);
+  }
+  // ---------------- hosts: one healthy docker host running both agents, one degraded, one waiting to enroll
+  const IMAGE = 'registry.example.com/taskboard-rover:1.4.0';
+  const hostDoctor = (ranAt: string, imageOk: boolean) => ({
+    ran_at: ranAt,
+    status: imageOk ? ('ok' as const) : ('fail' as const),
+    checks: [
+      { check: 'Docker reachable', status: 'ok' as const, detail: 'Docker Engine 28.3 via /var/run/docker.sock', fix: null },
+      imageOk
+        ? { check: 'Agent image present', status: 'ok' as const, detail: IMAGE, fix: null }
+        : {
+            check: 'Agent image present',
+            status: 'fail' as const,
+            detail: `${IMAGE} is not on this host`,
+            fix: 'Push the image to a registry this host can pull from, or run `docker pull` on the host.',
+          },
+      { check: 'Free disk', status: 'ok' as const, detail: '182 GB free', fix: null },
+    ],
+  });
+  const hosts = [
+    {
+      id: 'hst_buildbox1',
+      name: 'build-box-1',
+      platform: 'docker',
+      status: 'online',
+      max_agents: 4,
+      agents_running: 2,
+      agent_ids: agents.map((a) => a.id),
+      draining: false,
+      agent_image: IMAGE,
+      version: '0.1.0',
+      hostname: 'build-box-1',
+      last_seen_at: '2026-11-24T10:29:55.000Z',
+      resources: {
+        cpu_count: 16,
+        cpu_load_pct: 38.5,
+        mem_total_mb: 65_536,
+        mem_used_mb: 21_340,
+        disk_total_mb: 953_000,
+        disk_free_mb: 186_400,
+        measured_at: '2026-11-24T10:29:55.000Z',
+      },
+      docker: { reachable: true, version: '28.3.1', image_present: true, error: null },
+      doctor: hostDoctor('2026-11-24T09:00:00.000Z', true),
+      problem: null,
+      update: null,
+      created_at: '2026-11-19T07:50:00.000Z',
+      enrolled_at: '2026-11-19T07:52:00.000Z',
+      revoked_at: null,
+    },
+    {
+      id: 'hst_spare2',
+      name: 'spare-box',
+      platform: 'docker',
+      status: 'degraded',
+      max_agents: 2,
+      agents_running: 0,
+      agent_ids: [],
+      draining: false,
+      agent_image: IMAGE,
+      version: '0.1.0',
+      hostname: 'spare-box',
+      last_seen_at: '2026-11-24T10:29:40.000Z',
+      resources: {
+        cpu_count: 8,
+        cpu_load_pct: 4,
+        mem_total_mb: 32_768,
+        mem_used_mb: 3_100,
+        disk_total_mb: 476_000,
+        disk_free_mb: 301_000,
+        measured_at: '2026-11-24T10:29:40.000Z',
+      },
+      docker: { reachable: true, version: '28.3.1', image_present: false, error: null },
+      doctor: hostDoctor('2026-11-24T10:20:00.000Z', false),
+      problem: {
+        message: `agent image ${IMAGE} is not on this host`,
+        fix: 'Push the image to a registry this host can pull from, or run `docker pull` on the host.',
+      },
+      update: null,
+      created_at: '2026-11-24T10:15:00.000Z',
+      enrolled_at: '2026-11-24T10:18:00.000Z',
+      revoked_at: null,
+    },
+    {
+      id: 'hst_pending3',
+      name: 'gpu-lab',
+      platform: 'docker',
+      status: 'pending',
+      max_agents: 3,
+      agents_running: 0,
+      agent_ids: [],
+      draining: false,
+      agent_image: IMAGE,
+      version: null,
+      hostname: null,
+      last_seen_at: null,
+      resources: null,
+      docker: null,
+      doctor: null,
+      problem: { message: 'waiting for the host to connect with its join token', fix: 'Run the command from "Add host" on the machine.' },
+      update: null,
+      created_at: '2026-11-24T10:25:00.000Z',
+      enrolled_at: null,
+      revoked_at: null,
+    },
+  ];
+  const hostFixtures = { hosts: HostFixtureFiles.hosts.parse(hosts) };
+  for (const key of Object.keys(HostFixtureFiles) as (keyof typeof HostFixtureFiles)[]) {
+    writeFileSync(`${OUT}${key}.json`, `${JSON.stringify(hostFixtures[key], null, 1)}\n`);
   }
   writeFileSync(
     `${OUT}README.md`,

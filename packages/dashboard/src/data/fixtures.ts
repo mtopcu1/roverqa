@@ -6,6 +6,7 @@ import {
   type ApiBody,
   type ApiResponse,
   type FixtureBundle,
+  type Host,
   type LiveEvent,
   type MapCorrection,
   type OperationId,
@@ -23,6 +24,8 @@ export interface FixtureOptions {
   speed?: number;
   /** How far before the last step of the running sessions the replay starts, in virtual ms. Default 2 min. */
   leadMs?: number;
+  /** Agent hosts (hosts.json); served by listHosts / getHost. Default: none. */
+  hosts?: Host[];
   /** URL for a blob hash. */
   blobUrl?: (sha256: string) => string;
   /** Simulated latency per call in ms. Default 0. */
@@ -56,6 +59,7 @@ const ulidish = (n: number) => `fx${n.toString(36).padStart(6, '0')}`;
 
 export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {}): Api & { readonly data: FixtureBundle } {
   const data = clone(source);
+  const hosts = clone(opts.hosts ?? []);
   const realNow = opts.clock ?? (() => Date.now());
   const speed = opts.speed ?? 3;
   const t0 = realNow();
@@ -245,6 +249,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     }
     return discovery;
   };
+  const healthSummary = () => ({ status: 'ok' as const, ok: 0, warn: 0, fail: 0, problems: [], checked_at: new Date(now()).toISOString() });
   const handlers: { [O in OperationId]?: (a: CallArgs<O>) => ApiResponse<O> } = {
     getHealth: () => ({ ok: true, version: 'fixtures', protocol_version: 1 }),
     login: () => ({ ok: true, expires_at: new Date(now() + 86_400_000).toISOString() }),
@@ -333,6 +338,22 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       };
       return discovery;
     },
+    // Settings section (secrets, health, usage caps): static samples until the Settings UI lands.
+    listSecrets: () => [],
+    getHealthChecks: () => ({ checks: [], summary: healthSummary(), interval_ms: 60_000, running: false }),
+    getHealthSummary: () => healthSummary(),
+    getUsageCaps: () => {
+      const t = new Date(now()).toISOString();
+      return {
+        state: 'ok' as const,
+        active: [],
+        day: { start: `${t.slice(0, 10)}T00:00:00.000Z`, agent_hours: 0, vision_calls: 0, claude_pct: null },
+        account: { five_hour_pct: null, seven_day_pct: null, sampled_at: null },
+        runs: [],
+        evaluated_at: t,
+      };
+    },
+    listUsageCapEvents: () => ({ items: [], page: { next_cursor: null } }),
     getVisionHealth: (a) => {
       const ep = settings.vision_endpoints.find((e) => e.id === a.params?.endpoint_id) ?? notFound('vision endpoint');
       return {
@@ -410,6 +431,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     getStep: (a) => visibleSteps().find((s) => s.id === a.params?.step_id) ?? notFound('step'),
     listAgents: () => data.agents,
+    listHosts: () => hosts,
+    getHost: (a) => find(hosts, a.params?.host_id, 'host'),
     commandAgent: (a) => {
       const ag = find(data.agents, a.params?.agent_id, 'agent');
       const cmd = a.body!.command;

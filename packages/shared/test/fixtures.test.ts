@@ -2,7 +2,16 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { FixtureBundle, FixtureFiles, type FixtureKey, type ImageRef } from '../src/index.js';
+import {
+  FixtureBundle,
+  FixtureFiles,
+  type FixtureKey,
+  HostFixtureFiles,
+  type HostFixtureKey,
+  type ImageRef,
+  SettingsFixtureFiles,
+  type SettingsFixtureKey,
+} from '../src/index.js';
 
 const DIR = fileURLToPath(new URL('../fixtures/taskboard/', import.meta.url));
 const BLOBS = fileURLToPath(new URL('../fixtures/blobs/', import.meta.url));
@@ -10,6 +19,16 @@ const load = (k: FixtureKey): unknown => JSON.parse(readFileSync(`${DIR}${k}.jso
 
 describe('fixtures', () => {
   const keys = Object.keys(FixtureFiles) as FixtureKey[];
+
+  it.each(Object.keys(SettingsFixtureFiles) as SettingsFixtureKey[])('settings fixture %s.json validates against its schema', (k) => {
+    const r = SettingsFixtureFiles[k].safeParse(JSON.parse(readFileSync(`${DIR}${k}.json`, 'utf8')));
+    if (!r.success) throw new Error(`${k}: ${JSON.stringify(r.error.issues.slice(0, 5), null, 1)}`);
+  });
+
+  it.each(Object.keys(HostFixtureFiles) as HostFixtureKey[])('hosts fixture %s.json validates against its schema', (k) => {
+    const r = HostFixtureFiles[k].safeParse(JSON.parse(readFileSync(`${DIR}${k}.json`, 'utf8')));
+    if (!r.success) throw new Error(`${k}: ${JSON.stringify(r.error.issues.slice(0, 5), null, 1)}`);
+  });
 
   it.each(keys)('%s.json validates against its schema', (k) => {
     const r = FixtureFiles[k].safeParse(load(k));

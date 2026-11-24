@@ -104,7 +104,7 @@ describe('API contract', () => {
     const s = await op('getSettings', '/api/v1/settings');
     expect(s.embedder.match_threshold).toBe(0.985);
     const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
-    expect(u.usage_caps).toEqual({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80 });
+    expect(u.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80, run_max_agent_hours: null });
     // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
     const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
     expect(h.reachable).toBe(false);
@@ -316,10 +316,37 @@ describe('API contract', () => {
     await op('streamEvents', '/api/v1/projects/prj_missing1/events', { expect: 404 });
   });
 
+  it('host routes answer (503 until the hosts PR implements them)', async () => {
+    const H = '/api/v1/hosts/hst_abc123';
+    await op('listHosts', '/api/v1/hosts', { expect: 503 });
+    await op('createHost', '/api/v1/hosts', { method: 'POST', body: { name: 'box', platform: 'docker' }, expect: 503 });
+    await op('getHost', H, { expect: 503 });
+    await op('updateHost', H, { method: 'PATCH', body: { max_agents: 2 }, expect: 503 });
+    await op('removeHost', H, { method: 'DELETE', expect: 503 });
+    await op('createHostJoinToken', `${H}/join-token`, { method: 'POST', expect: 503 });
+    await op('revokeHost', `${H}/revoke`, { method: 'POST', expect: 503 });
+    await op('runHostDoctor', `${H}/doctor`, { method: 'POST', expect: 503 });
+    await op('updateHostSoftware', `${H}/update`, { method: 'POST', body: {}, expect: 503 });
+    const join = { join_token: 'rqj_x', hostname: 'box', platform: 'docker', supervisor_version: '0.1.0' };
+    await op('hostJoin', '/api/v1/host/join', { method: 'POST', body: join, headers: { authorization: '' }, expect: 503 });
+    await op('hostWebSocket', '/api/v1/host/ws', { expect: 503 });
+  });
+
   it('unknown API paths are ApiError 404s', async () => {
     const r = await t.call('GET', '/api/v1/nope');
     expect(r.status).toBe(404);
     ApiError.parse(r.body);
+  });
+
+  it('settings backend routes answer (503 until the settings PR implements them)', async () => {
+    await op('listSecrets', '/api/v1/settings/secrets', { expect: 503 });
+    await op('putSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'PUT', body: { value: 'x' }, expect: 503 });
+    await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { method: 'DELETE', expect: 503 });
+    await op('getHealthChecks', '/api/v1/health/checks', { expect: 503 });
+    await op('runHealthChecks', '/api/v1/health/run', { body: {}, expect: 503 });
+    await op('getHealthSummary', '/api/v1/health/summary', { expect: 503 });
+    await op('getUsageCaps', '/api/v1/usage/caps', { expect: 503 });
+    await op('listUsageCapEvents', '/api/v1/usage/cap-events', { expect: 503 });
   });
 
   it('covers every route in API_ROUTES', () => {

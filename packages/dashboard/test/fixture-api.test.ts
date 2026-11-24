@@ -5,14 +5,15 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import type { CallArgs } from '../src/data/api.js';
 import { createFixtureApi } from '../src/data/fixtures.js';
-import { loadBundle } from './load.js';
+import { loadBundle, loadHosts } from './load.js';
 
 const bundle = loadBundle();
-const NOT_SERVED: OperationId[] = ['getBlob', 'streamEvents', 'agentPutBlob', 'agentWebSocket'];
+const hosts = loadHosts();
+const NOT_SERVED: OperationId[] = ['getBlob', 'streamEvents', 'agentPutBlob', 'agentWebSocket', 'hostWebSocket'];
 
 function make(start = 0) {
   let t = start;
-  const api = createFixtureApi(bundle, { clock: () => t, speed: 1, leadMs: 120_000, tickMs: 60_000 });
+  const api = createFixtureApi(bundle, { clock: () => t, speed: 1, leadMs: 120_000, tickMs: 60_000, hosts });
   return { api, advance: (ms: number) => (t += ms) };
 }
 
@@ -34,6 +35,8 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listSessionSteps: { params: { session_id: 'ses_run1a1' } },
   getStep: { params: { step_id: 'stp_run1a1x002' } },
   listAgents: {},
+  listHosts: {},
+  getHost: { params: { host_id: 'hst_buildbox1' } },
   getMap: { params: { project_id: P } },
   getScreen: { params: { screen_id: 'scr_tasks' } },
   listObservations: { params: { project_id: P }, query: { session_id: 'ses_run1a1' } },
@@ -43,6 +46,11 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   getFinding: { params: { finding_id: 'fnd_tb0001' } },
   listUsageRecords: { params: { project_id: P }, query: { limit: 50 } },
   getUsageSummary: { query: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-25T00:00:00.000Z', bucket: 'day' } },
+  listSecrets: {},
+  getHealthChecks: {},
+  getHealthSummary: {},
+  getUsageCaps: {},
+  listUsageCapEvents: {},
 };
 
 const schemaOf = (op: OperationId) => API_ROUTES.find((r) => r.operationId === op)!.response as z.ZodType;

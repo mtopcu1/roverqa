@@ -1,9 +1,8 @@
 name: CI
 
 on:
+  # No run on push to main: Mergify merges exactly what its queue already tested (main + the PRs).
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read

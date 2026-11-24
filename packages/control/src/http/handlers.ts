@@ -226,6 +226,15 @@ function splitChangelog(text: string) {
 
 type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
 
+const notYet: Handler = () => {
+  throw new ControlError('unavailable', 'not implemented yet');
+};
+
+// Hosts & enrollment (W2): implemented in the hosts PR; until then these answer 503.
+const hostsNotYet: Handler = () => {
+  throw new ControlError('unavailable', 'hosts are not implemented yet');
+};
+
 export const handlers: Handlers = {
   // --- health & auth
   getHealth: () => ({ ok: true, version: VERSION, protocol_version: PROTOCOL_VERSION }),
@@ -294,6 +303,13 @@ export const handlers: Handlers = {
   updateSettings: (ctl, { body }) => ctl.settings.update(body),
   getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
   checkBrain: (ctl) => checkBrain(ctl),
+  // Settings backend (W2): implemented in the settings PR; until then these answer 503.
+  listSecrets: notYet,
+  putSecret: notYet,
+  deleteSecret: notYet,
+  getHealthChecks: notYet,
+  runHealthChecks: notYet,
+  getHealthSummary: notYet,
   getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),
   startCodeDiscovery: (ctl, { params, body }) => ctl.codeDiscovery.start(params.project_id!, body.source, body.notes),
 
@@ -407,6 +423,8 @@ export const handlers: Handlers = {
     ]);
     return paginate(ctl, `SELECT * FROM usage_records${w.sql} ORDER BY at, id`, w.args, query, usageFromRow);
   },
+  getUsageCaps: notYet,
+  listUsageCapEvents: notYet,
   getUsageSummary: (ctl, { query }) => {
     if (Date.parse(query.to) <= Date.parse(query.from)) throw badRequest('`to` must be after `from`');
     const size = query.bucket === 'hour' ? 3600_000 : 86400_000;
@@ -454,6 +472,19 @@ export const handlers: Handlers = {
       }
     });
   },
+
+  // --- hosts
+  listHosts: hostsNotYet,
+  createHost: hostsNotYet,
+  getHost: hostsNotYet,
+  updateHost: hostsNotYet,
+  removeHost: hostsNotYet,
+  createHostJoinToken: hostsNotYet,
+  revokeHost: hostsNotYet,
+  runHostDoctor: hostsNotYet,
+  updateHostSoftware: hostsNotYet,
+  hostJoin: hostsNotYet,
+  hostWebSocket: hostsNotYet,
 
   // --- agent transport
   agentPutBlob: async (ctl, { c, params }) => {
