@@ -30,7 +30,7 @@ flowchart LR
 ## Before you start
 
 - Node 22 and pnpm (see the repo root `README.md`).
-- About 150 MB of disk for the embedder model. Control downloads it once on first use into `<data dir>/models`.
+- About 500 MB of disk for the embedder model (multilingual-e5-small, fp32). Control downloads it once on first use into `<data dir>/models`.
 
 ## Steps
 
@@ -94,6 +94,7 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | `400 vision endpoint vep_… is not configured` on start run | Add the endpoint in settings (`PATCH /api/v1/settings`) with the id the project's `vision_roles` uses. |
 | Agent closes with 4006 `seq gap` | The agent lost part of its buffer. Its next connect resends from `welcome.last_agent_seq`; if it keeps happening, the agent's outbox is corrupt. |
 | `503 issue filing is not available yet` | Filing issues is the findings flow (M1 W2). |
+| Map in the dashboard looks stale after `rebuild-map` | The running server caches the matching state. With the server up, recompute through the API instead: `POST /api/v1/projects/<PROJECT_ID>/map/recompute`. |
 
 ## Reference
 
