@@ -83,10 +83,20 @@ export async function performOnPage(
       else await page.mouse.wheel(dist, 0);
       break;
     }
+    case 'DragAndDrop': {
+      // Recorded start and end: mouse down, move in small steps (so drag libraries see movement), up.
+      if (!at || !a.to) throw new Error('DragAndDrop without start and end coordinates');
+      await page.mouse.move(at[0], at[1]);
+      await page.mouse.down();
+      await page.mouse.move(at[0] + 5, at[1] + 5, { steps: 2 });
+      await page.mouse.move(a.to[0], a.to[1], { steps: 12 });
+      await page.mouse.up();
+      break;
+    }
     case 'Sleep':
       break;
     default:
-      // DragAndDrop records only one point; anything unknown falls back to an AI-located step.
+      // Anything unknown falls back to an AI-located step.
       throw new Error(`cannot replay action type ${a.action_type}`);
   }
   if (settleMs > 0) await page.waitForTimeout(settleMs);

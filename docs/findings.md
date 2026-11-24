@@ -24,9 +24,9 @@ flowchart LR
 ```
 
 1. **Gate.** The agent asks the vision model one yes/no question about the symptom (on a crop around the element it acted on), and attaches whether its last action really did what it meant to. A missed click never becomes a suspect.
-2. **Repro job.** Control queues a job that replays the recorded steps (exact clicks and typed text) on a fresh app, resetting the app before each attempt. The symptom question is asked again at the end of every attempt.
+2. **Repro job.** Control queues a job that replays the recorded steps (exact clicks and typed text) on a fresh app, resetting the app before each attempt. The symptom question is asked again at the end of every attempt, and once more on the same crop of the screen before the trigger: a symptom that was already there counts as `unclear`, not reproduced. Drags replay as mouse down → move → up between the recorded points.
 3. **Dedupe.** Same screen and same symptom, or a close embedding of screen + symptom + intent, means the same bug: the report links to the original and its occurrence count goes up.
-4. **Issue.** Evidence goes to an evidence branch in your repo; the issue links to it with `raw/<commit-sha>/<path>` image links, which render in private repos for members. The layout is in [issue-format.md](issue-format.md).
+4. **Issue.** Evidence goes to an evidence branch in your repo; the issue links to it with `raw/<commit-sha>/<path>` image links, which render in private repos for members. The steps in the issue are trimmed to the ones that change state (typing, keys, drags, clicks that changed the screen, and the trigger); `replay.json` keeps every step. The layout is in [issue-format.md](issue-format.md).
 5. **Issue sync.** Every 10 minutes, and when you open **Findings** in the dashboard, Rover reads the labels and state of its open issues. A human adds `rover:intended` → the finding becomes `known_limit` and its title joins the project's `known_limits`, so Rover stops reporting it. Closed without the label → `finished`.
 
 > [!NOTE]
@@ -84,6 +84,7 @@ You should see the issue URLs. The issue body shows the steps, expected vs actua
 | `503 GitHub token env:GITHUB_TOKEN is not set` | Set the variable in control's environment and restart control. |
 | `GitHub 403` / `404 on /git/ref/...` | The token lacks **Contents** write access or can't see the repo. |
 | Every attempt is `path_failed` | The app didn't start from the same state. Set `reset_url` (or `reset_command` for native apps) and pin the data seed and clock. |
+| Repro attempts end `unclear` with "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. Check the earlier steps or the seed data. |
 | Many `flaky` findings | The app isn't deterministic: check `pinning` (frozen clock, data seed) in the project config. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min. Run it now: `POST /api/v1/projects/<PROJECT_ID>/findings/sync-issues`. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` in settings (default 0.92). |

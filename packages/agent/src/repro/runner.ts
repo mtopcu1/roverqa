@@ -63,6 +63,8 @@ type StepRun = { ok: true; diverged: { at: number; why: string } | null } | { ok
 export class ReproRunner {
   /** Steps from this index on are AI-located (the recording broke there in an earlier attempt). */
   private aiFrom: number | null = null;
+  /** Screenshot right before the trigger step of the current attempt (before/after symptom check). */
+  private beforeTrigger: Buffer | null = null;
   /** Set once replay and AI steps both broke: later attempts go straight to the brain (no point re-trying). */
   private brainFrom: number | null = null;
   private plan: Plan;
@@ -104,10 +106,13 @@ export class ReproRunner {
    */
   private async drive(h: ReplayDriver, aiFrom: number | null): Promise<StepRun> {
     const path = this.plan.path;
+    this.beforeTrigger = null;
     let diverged: { at: number; why: string } | null = null;
     for (let i = 0; i < path.length; i++) {
       if (this.d.isStopped?.()) return { ok: false, at: i, why: 'stopped' };
       const s = path[i]!;
+      // Screen right before the trigger, for the before/after symptom comparison.
+      if (s.trigger) this.beforeTrigger = await h.screenshot().catch(() => null);
       let err: string | null;
       try {
         err = await this.runStep(h, s, aiFrom !== null && i >= aiFrom);
@@ -154,8 +159,13 @@ export class ReproRunner {
     const png = await h.screenshot();
     const shot = imageRefFor(png);
     this.d.link.putBlob(shot.sha256, png, shot.mime);
-    const r = await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null);
+    const bpng = this.beforeTrigger;
+    this.beforeTrigger = null;
+    const before = bpng ? { png: bpng, ref: imageRefFor(bpng) } : null;
+    const r = await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, before);
     if (r.check.image.sha256 !== shot.sha256) this.d.link.putBlob(r.check.image.sha256, r.png, r.check.image.mime);
+    const b = r.check.before_image;
+    if (b && r.beforePng) this.d.link.putBlob(b.sha256, r.beforePng, b.mime);
     this.d.link.sendDurable('usage', { records: r.calls.map((c) => this.usage('symptom_check', c.usage, c.ms)) });
     return r.check;
   }

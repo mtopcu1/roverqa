@@ -96,6 +96,32 @@ describe('Midscene dump → SubSteps', () => {
     expect(png.readUInt32BE(0)).toBe(0x89504e47);
   });
 
+  it('records drag-and-drop start and end (from / to locates)', () => {
+    const m = mapExecutions([
+      {
+        tasks: [
+          {
+            type: 'Action Space',
+            subType: 'DragAndDrop',
+            status: 'finished',
+            param: {
+              from: { prompt: 'the "Write tests" card', center: [200, 300] },
+              to: { prompt: 'the Done column', center: [900, 320] },
+            },
+          },
+        ],
+      },
+    ]);
+    expect(m.substeps[0]).toMatchObject({
+      action_type: 'DragAndDrop',
+      center: [200, 300],
+      locate_prompt: 'the "Write tests" card',
+      to: [900, 320],
+      to_locate_prompt: 'the Done column',
+    });
+    expect(describeActions(m.substeps)).toEqual([`Drag 'the "Write tests" card' to 'the Done column'`]);
+  });
+
   it('never records credential values', () => {
     const m = mapExecutions(executions, 0, [{ name: 'demo-user', value: 's3cret-pass' }]);
     expect(JSON.stringify(m.substeps)).not.toContain('s3cret-pass');

@@ -22,7 +22,7 @@ import { Dedupe } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
-import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
+import { buildReproPath, phashLookup, sessionSteps, trimToStateChanges } from './repro-plan.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
@@ -293,7 +293,9 @@ export class FindingsPipeline implements FindingsFlow {
     const f = this.f.get(id);
     if (f.status !== 'confirmed') throw new ControlError('conflict', `finding ${id} is ${f.status}; only confirmed findings can be filed`);
     const project: ProjectConfig = this.d.store.project(f.project_id);
-    const link = await this.d.filer.file(project, f, note, issueContext(this.d.db, project, f));
+    // The issue shows only steps that changed something (decision F16).
+    const shown: Finding = { ...f, repro_path: trimToStateChanges(f.repro_path) };
+    const link = await this.d.filer.file(project, shown, note, issueContext(this.d.db, project, shown));
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
   }
