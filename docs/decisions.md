@@ -1,0 +1,72 @@
+# Builder decisions
+
+SPEC §17 leaves these details to the builder. One line per decision, with the reason. The code that encodes each one is named in brackets. Later sessions append here instead of changing the decision silently.
+
+## Contract and tooling
+
+| # | Decision | Reason |
+|---|---|---|
+| D1 | **zod 4 is the single source of truth.** TS types are `z.infer`, OpenAPI 3.1 comes from zod's built-in `z.toJSONSchema` (no extra OpenAPI library). [`shared/src/openapi.ts`] | One dependency fewer; zod 4 emits JSON Schema 2020-12, which is what OpenAPI 3.1 uses. |
+| D2 | `openapi.json` is committed and a test fails when it is stale. Regenerate with `pnpm gen`. | Reviewers see API changes in the diff; nobody has to remember to regenerate. |
+| D3 | Components in `openapi.json` use the **output** shape (fields with defaults are required). TS callers should use `z.input<>` for request bodies. | One schema per name keeps the document small; clients in this repo use the zod types directly. |
+| D4 | Packages consume `@roverqa/shared` **from source** through the custom export condition `@roverqa/source` (tsconfig `customConditions`, Vite/Vitest `resolve.conditions`). `dist/` is used only at runtime in production. | No build step needed before typecheck/test; still a normal package for the container build. |
+| D5 | TypeScript 7 (native compiler), Node 22, pnpm 12, Biome 2, Vitest 5. Markdown is not formatted by Biome. | Current, maintained versions; Biome's Markdown formatter would rewrite the spec. |
+| D6 | Ids are opaque `<prefix>_<suffix>` strings (`scr_`, `stp_`, `fnd_`, ...). Control uses ULIDs for the suffix. [`common.ts: ID_PREFIX`] | Self-describing in logs and URLs; schemas catch mixed-up references. |
+| D7 | **Raw records get agent-generated ids** (steps, observations, findings, usage). | Upload after a disconnect is an idempotent upsert; the brain gets a finding id immediately even when control is offline. |
+| D8 | Timestamps are ISO-8601 UTC strings; durations are integer ms; tokens are integers. | JSON-native and sortable as text in SQLite. |
+| D9 | Images and other blobs are **content-addressed by SHA-256**. `ImageRef` carries hash, mime and size, and for crops the parent hash plus rect. | Deduplicates identical screenshots for free; stable links; the identical-screenshot skip needs hashes anyway. |
+
+## Protocol (agent ↔ control)
+
+| # | Decision | Reason |
+|---|---|---|
+| P1 | **WebSocket only** in M1, at `/api/v1/agent/ws`; no long-poll fallback yet. | Simpler; the agent dials out, so proxies are the hoster's concern (SPEC §4.3). Long-poll can reuse the same message union later. |
+| P2 | Auth: `Authorization: Bearer <agent token>` on the upgrade, then a `hello` frame within 10 s; `welcome` or `reject` + close code 4001-4006. | Token check before any state is created; explicit version negotiation. |
+| P3 | Protocol version is an integer in every frame (`v`). Breaking changes bump it; control lists supported versions in `reject`. | Agents on old images fail loudly instead of misparsing. |
+| P4 | **Durable messages** (steps, observations, findings, usage, session/job events; and control's job/stop/command frames) carry a per-direction `seq`, are acked cumulatively and resent after reconnect from `hello.resume.last_control_seq` / `welcome.last_agent_seq`. | Evidence is never lost (principle 6); a cumulative ack is simple and cheap. |
+| P5 | Binary blobs go over HTTPS `PUT /api/v1/agent/blobs/{sha256}`, never over the socket. `blob.missing` RPC avoids re-uploads. | Keeps the socket responsive; uploads are resumable and idempotent. |
+| P6 | Live memory queries (identify, recall, route, claims) are **RPCs over the socket**, not durable. Offline → the MCP tool degrades (identification deferred, control matches on upload). | Those answers are only useful now; replaying them later makes no sense. |
+| P7 | Heartbeat every 15 s from the agent; offline after 3 missed. | Matches typical proxy idle timeouts; ~45 s to detect a dead agent is fine for M1. |
+| P8 | Credentials travel only inside the `job.assign` that needs them, are held in memory and never logged. | SPEC §10. |
+
+## Map and matching
+
+| # | Decision | Reason |
+|---|---|---|
+| M1 | Screen description = structured JSON (spike S0 fields) + `scrollable` / `more_content` (SPEC §20); `screen_kind` is a closed list. | The spike showed structured output at temperature 0 is the stable variant. |
+| M2 | Identity key = normalised (area, kind, overlay). Matching order: route prediction → exact key bucket → e5 cosine on the canonical text against each screen's **canonical observation** → grey zone. Never single-link. | Spike S0 §4 recommendation. |
+| M3 | Default embedder `Xenova/multilingual-e5-small` (384 dims), match threshold **0.985**, grey zone 0.97-0.985, 4 candidates. | Calibrated in the spike; e5-small puts all structural strings at 0.93-0.98. |
+| M4 | Observations are raw; the screen assignment (`screen_members`), screens, transitions, flows and uncertain pairs are derived and carry a `derivation_id`. `map_version` increments on every derivation. | Recompute from raw at any time (SPEC §7.2); dashboard knows when to refetch. |
+| M5 | **Corrections are anchored on observation ids**, not screen ids. | Screen ids are derived and may change on recompute; observation ids never do. |
+| M6 | Scrolling never creates a screen: observations store the scroll position and screens keep `regions_seen` in tenths of the scroll extent. | SPEC §20 (content outside the viewport). |
+| M7 | Steps keep `screen_at_capture` (what the brain was told then) separately from the current derived assignment. | The raw log must stay true to what happened even after the map changes. |
+| M8 | Vectors live in sqlite-vec `vec0` tables partitioned by project, cosine distance, with the owning table's INTEGER rowid. A different embedder (dims) means a new migration and table. | Keeps vector search per project; avoids silent dimension mismatches. |
+| M9 | Flows match when the screen sequence is equal and the intent embedding is ≥ 0.95 cosine. | SPEC §7.4: approximate is fine, flows only feed coverage. |
+
+## Findings
+
+| # | Decision | Reason |
+|---|---|---|
+| F1 | Lifecycle: `suspect → repro_queued → repro_running → reproduced → confirmed → filed`; side exits `unconfirmed`, `dropped`, `rejected`, `duplicate`, `known_limit`. Only `reproduced → confirmed` passes the vision check. [`FINDING_TRANSITIONS`] | SPEC §9 + §20 (vision check before dedupe). |
+| F2 | The brain must give a yes/no `symptom_check` question with every suspect; the repro job asks it of the vision model on one (cropped) image. | The spike's false positives came from text-only judgement; the brain knows best what to check. |
+| F3 | Repro attempts: 2 per round; unconfirmed findings are retried after 24 h; dropped after 4 unconfirmed rounds. | Cheap to retry, bounded cost. |
+| F4 | Dedupe: exact `dedupe_key` (identity key + normalised symptom, sha256/16) first, then embedding cosine ≥ 0.92 against open issues and issues closed in the last 30 days. | Exact key catches the common case without a model; embedding handles rewording. |
+| F5 | "Seen again" comments: at most one per issue per 24 h. | Avoids issue spam from fleets. |
+| F6 | Severity P0-P3, set by the brain and editable later; issue label `rover-qa` by default. | Familiar scale; configurable per project. |
+| F7 | Evidence links in issues use `raw/<commit-sha>/<path>` on the evidence branch (default `rover-evidence`). | Spike S0 §6: pinned to a commit, renders for repo members. |
+| F8 | Suspects matching a project's `known_limits` go to `known_limit` and are never filed. | Spike S0 found by-design dead ends in the target. |
+
+## Runs, claims, defaults
+
+| # | Decision | Reason |
+|---|---|---|
+| R1 | Hierarchy: **run** (one fleet launch on one build) → **job** (one agent slot; repro jobs may have no run) → **agent session** (one Claude session; new one at the cutoff) → **step** → **sub-steps**. | Matches SPEC §8 and gives repro jobs a home. |
+| R2 | Claims are **soft leases** on an area name: 10 min, renewed while the agent works there, released on leave. Others may pass through; steering deprioritises claimed areas. | Spreads agents out without deadlocks. |
+| R3 | Discovery randomness default 15%. | Least-visited-first does most of the work; a little randomness avoids ruts. |
+| R4 | Default mission timeout 30 min; running without one needs `no_timeout_acknowledged`. | SPEC §8 timeout rule. |
+| R5 | Default personas in fixtures: curious first-time user, adversarial tester (fine-grained), large-monitor user (1920×1080). | Covers the three common styles; viewports per SPEC §20. |
+| R6 | Brain continuation loop default `resume` (`claude --resume`), stop after 3 idle continuations. Session cutoff default 170k of a 200k window. | SPEC §20: headless sessions stop on their own. |
+| R7 | Usage caps default: pause fleet at 60% of the 7-day window; no new job above 80% of the 5-hour window (ignored when the account reports none). | SPEC §11 examples; §20 says 5-hour can be null. |
+| R8 | Vision defaults: 32k context, one image per call, identical-screenshot skip at perceptual-hash distance ≤ 2, full-resolution screenshots, describe at temperature 0, max 2 concurrent agents per endpoint (raise for vLLM). | SPEC §20 vision cost rules; vLLM batches 8 concurrent requests without slowing down. |
+| R9 | Dashboard live feed uses **Server-Sent Events** (`/projects/{id}/events`), not a second WebSocket. | One-way, works through proxies, trivial in browsers. |
+| R10 | Dashboard auth: session cookie after `POST /auth/login`; automation uses bearer API tokens; agent tokens are a separate scope. | SPEC §13 access defaults. |

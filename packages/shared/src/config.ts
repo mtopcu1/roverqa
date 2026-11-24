@@ -1,0 +1,389 @@
+// Configuration schemas: control, agent, vision endpoints, brain, personas, modes, timeouts, credentials.
+// Rule: secret values never appear here. Config holds SecretRefs (`env:NAME` / `secret:name`) and credential names.
+import { z } from 'zod';
+import { CredentialName, DEFAULT_VIEWPORT, id, named, SecretRef, Timestamp, Viewport } from './common.js';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Vision (eyes and hands): one OpenAI-compatible endpoint per entry. Agents call it directly; control hands the
+// config to each job, health-checks it and limits concurrency (spec §5.2).
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Midscene model families seen in practice. The field accepts any non-empty string so new Midscene families work
+ * without a schema change; the dashboard offers these as the dropdown.
+ */
+export const KNOWN_MODEL_FAMILIES = [
+  'qwen3-vl',
+  'qwen2.5-vl',
+  'vlm-ui-tars',
+  'vlm-ui-tars-doubao-1.5',
+  'doubao-vision',
+  'gemini',
+  'glm-v',
+] as const;
+
+/** Below this the vision server overflows on Midscene re-planning (spike S0). `doctor` warns. */
+export const MIN_VISION_CONTEXT_TOKENS = 24_576;
+export const RECOMMENDED_VISION_CONTEXT_TOKENS = 32_768;
+
+export const VisionEndpoint = named(
+  'VisionEndpoint',
+  z.object({
+    id: id('visionEndpoint'),
+    name: z.string().min(1),
+    /** OpenAI-compatible base URL ending in /v1. */
+    base_url: z.url(),
+    /** Local servers accept any non-empty key; still a ref so nothing secret lands in config. */
+    api_key_ref: SecretRef,
+    /** Model name exactly as the server serves it. Use an instruct (non-thinking) VL model. */
+    model: z.string().min(1),
+    /** Midscene model family; selects coordinate handling. See KNOWN_MODEL_FAMILIES. */
+    family: z.string().min(1),
+    /** Server context length in tokens. >= 24k required, 32k recommended (spike S0 overflowed 16k). */
+    max_context_tokens: z.number().int().positive().default(RECOMMENDED_VISION_CONTEXT_TOKENS),
+    /** Largest image the server is configured to accept. Persona viewports must fit inside it. */
+    max_image: Viewport.pick({ width: true, height: true }).default({ width: 1920, height: 1080 }),
+    /** Agents beyond this wait in the queue. */
+    max_concurrent_agents: z.number().int().positive().default(2),
+    /** Expected thinking mode; `doctor` checks that the server really doesn't think. */
+    thinking: z.enum(['disabled', 'unknown']).default('disabled'),
+    /** Optional fallback endpoint used while this one is down or busy (e.g. GPU used for something else). */
+    fallback_endpoint_id: id('visionEndpoint').nullable().default(null),
+    request_timeout_ms: z.number().int().positive().default(180_000),
+    /** Keep the model loaded during runs (a cold load can take over a minute). */
+    keep_warm: z.boolean().default(true),
+  }),
+  'OpenAI-compatible vision model endpoint used by Midscene (locate) and for screen descriptions (insight).',
+);
+export type VisionEndpoint = z.infer<typeof VisionEndpoint>;
+
+/** Which endpoint serves which Midscene role. One model for both is the M1 default (93% tap accuracy in S0). */
+export const VisionRoles = named(
+  'VisionRoles',
+  z.object({
+    insight_endpoint_id: id('visionEndpoint'),
+    locate_endpoint_id: id('visionEndpoint').nullable().default(null),
+  }),
+);
+
+/** Vision cost rules (spec §20): send pixels only when needed and never keep them around. */
+export const VisionCostPolicy = named(
+  'VisionCostPolicy',
+  z.object({
+    /** Skip the describe call when the after-screenshot is near-identical to the previous one (perceptual hash). */
+    skip_identical: z.boolean().default(true),
+    /** Max Hamming distance between 64-bit perceptual hashes that still counts as "identical". */
+    identical_phash_distance: z.number().int().min(0).max(64).default(2),
+    /** Skip the describe call when the route predicts the screen and the cheap check confirms it. */
+    skip_on_route_prediction: z.boolean().default(true),
+    /** Every vision call is stateless with exactly one image; Midscene re-planning history is capped to this. */
+    max_images_per_call: z.literal(1).default(1),
+    /** Crop to the known region for finding checks, new dialogs and deep-locate. */
+    crop_when_region_known: z.boolean().default(true),
+    /** Midscene screenshot shrink factor. 1 = full resolution; only lower it if click accuracy holds. */
+    screenshot_scale: z.number().positive().max(1).default(1),
+    /** Describe calls run at this temperature (structured JSON output, spike S0). */
+    describe_temperature: z.number().min(0).max(2).default(0),
+  }),
+);
+export type VisionCostPolicy = z.infer<typeof VisionCostPolicy>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Brain: Claude Code CLI on the user's own subscription (spec §5.1)
+// ---------------------------------------------------------------------------------------------------------------
+
+export const BrainConfig = named(
+  'BrainConfig',
+  z.object({
+    kind: z.literal('claude-code-cli').default('claude-code-cli'),
+    /** Model alias or id passed to `claude --model`. */
+    model: z.string().min(1).default('sonnet'),
+    /** The user's `claude setup-token` token (CLAUDE_CODE_OAUTH_TOKEN). Created manually; Rover never automates login. */
+    oauth_token_ref: SecretRef.default('env:CLAUDE_CODE_OAUTH_TOKEN'),
+    /** Model context window in tokens. */
+    context_window_tokens: z.number().int().positive().default(200_000),
+    /** Hand over to a fresh session (briefed from memory) once the context reaches this. */
+    session_cutoff_tokens: z.number().int().positive().default(170_000),
+    /**
+     * Headless sessions end their turn every few tool calls (spike S0). The agent keeps them going:
+     * `resume` re-invokes `claude --resume <session>`; `stop_hook` uses a Stop hook that re-prompts.
+     */
+    continuation: z
+      .object({
+        mode: z.enum(['resume', 'stop_hook']).default('resume'),
+        /** Re-prompt sent on each continuation. */
+        prompt: z.string().default('Continue. Use the tools; do not stop until the mission is done or you are told to stop.'),
+        /** Stop the job after this many continuations in a row without a single tool call. */
+        max_idle_continuations: z.number().int().positive().default(3),
+      })
+      .default({
+        mode: 'resume',
+        prompt: 'Continue. Use the tools; do not stop until the mission is done or you are told to stop.',
+        max_idle_continuations: 3,
+      }),
+    /** Claude Code's own memory is always off for agents; Rover's memory is the only long-term memory. */
+    claude_memory: z.literal(false).default(false),
+  }),
+  'Brain = the official claude CLI, headless, on the user subscription. It never receives images.',
+);
+export type BrainConfig = z.infer<typeof BrainConfig>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Personas, modes, fleets, timeouts
+// ---------------------------------------------------------------------------------------------------------------
+
+export const Persona = named(
+  'Persona',
+  z.object({
+    id: id('persona'),
+    name: z.string().min(1),
+    /** Editable system prompt. */
+    system_prompt: z.string().min(1),
+    /** Rendering size for this persona. Default 1280x720 at scale 1. */
+    viewport: Viewport.default(DEFAULT_VIEWPORT),
+    /** Hint for act() granularity: adversarial personas go fine-grained. */
+    act_granularity: z.enum(['coarse', 'fine']).default('coarse'),
+    locale: z.string().default('en-US'),
+    timezone: z.string().default('UTC'),
+    /** Brain model override for this persona. */
+    brain_model: z.string().nullable().default(null),
+  }),
+);
+export type Persona = z.infer<typeof Persona>;
+
+export const DEFAULT_MISSION_TIMEOUT_MINUTES = 30;
+
+export const MissionMode = named(
+  'MissionMode',
+  z.object({
+    kind: z.literal('mission'),
+    /** Plain-text goal, e.g. "try to break filtering on the task list". */
+    goal: z.string().min(1),
+    /** null = run without timeout; only allowed when the user acknowledged the warning. */
+    timeout_minutes: z.number().int().positive().nullable().default(DEFAULT_MISSION_TIMEOUT_MINUTES),
+    no_timeout_acknowledged: z.boolean().default(false),
+  }),
+);
+
+export const DiscoveryEnd = named(
+  'DiscoveryEnd',
+  z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('duration'), minutes: z.number().int().positive() }),
+    /** Run inside a cron window, e.g. nightly 01:00 for 240 minutes. */
+    z.object({ kind: z.literal('cron_window'), cron: z.string().min(1), minutes: z.number().int().positive() }),
+    z.object({ kind: z.literal('manual') }),
+  ]),
+);
+
+export const DiscoveryMode = named(
+  'DiscoveryMode',
+  z.object({
+    kind: z.literal('discovery'),
+    end: DiscoveryEnd,
+    /** Share of steering decisions that pick a random target instead of least-visited first. */
+    randomness: z.number().min(0).max(1).default(0.15),
+  }),
+);
+
+/** Mission vs discovery. Repro jobs are created by control only (findings flow), never configured by users. */
+export const Mode = named('Mode', z.discriminatedUnion('kind', [MissionMode, DiscoveryMode]));
+export type Mode = z.infer<typeof Mode>;
+
+export const FleetEntry = named(
+  'FleetEntry',
+  z.object({
+    persona_id: id('persona'),
+    mode: Mode,
+    count: z.number().int().positive().max(64).default(1),
+  }),
+);
+export type FleetEntry = z.infer<typeof FleetEntry>;
+
+export const Timeouts = named(
+  'Timeouts',
+  z.object({
+    /** One act() including Midscene re-planning. */
+    act_ms: z.number().int().positive().default(180_000),
+    /** Midscene re-planning cycles per act(). */
+    act_replan_limit: z.number().int().positive().default(8),
+    /** Wait after an action before the after-screenshot (animations settle). */
+    settle_ms: z.number().int().nonnegative().default(600),
+    /** Graceful stop: finish the step, flush, exit. Hard kill after this. */
+    stop_grace_ms: z.number().int().positive().default(60_000),
+    /** App start until APP_READY. */
+    app_ready_ms: z.number().int().positive().default(120_000),
+    /** Agent heartbeat interval; control marks an agent offline after 3 missed. */
+    heartbeat_ms: z.number().int().positive().default(15_000),
+    /** Claim lease length; renewed while the agent works in the area. */
+    claim_lease_ms: z.number().int().positive().default(600_000),
+  }),
+);
+export type Timeouts = z.infer<typeof Timeouts>;
+export const DEFAULT_TIMEOUTS: Timeouts = Timeouts.parse({});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Credentials (spec §10): only names and metadata in config. Values live encrypted in control.
+// ---------------------------------------------------------------------------------------------------------------
+
+export const CredentialMeta = named(
+  'CredentialMeta',
+  z.object({
+    name: CredentialName,
+    description: z.string().default(''),
+    /** Masked in screenshots before storage when the agent types it. */
+    mask_in_screenshots: z.boolean().default(true),
+    has_value: z.boolean(),
+    updated_at: Timestamp.nullable(),
+  }),
+  'A test credential. Referenced as {{cred:name}}; the value is write-only and never returned by the API.',
+);
+export type CredentialMeta = z.infer<typeof CredentialMeta>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Project (target app) config
+// ---------------------------------------------------------------------------------------------------------------
+
+export const TargetApp = named(
+  'TargetApp',
+  z.object({
+    platform: z.enum(['web', 'linux-desktop', 'windows-desktop']),
+    /** Shell command that starts the app (APP_START). */
+    start_command: z.string().nullable().default(null),
+    /** Ready check (APP_READY): a URL that answers, or a window title that appears. */
+    ready: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('url'), url: z.url() }),
+      z.object({ kind: z.literal('window_title'), title: z.string().min(1) }),
+    ]),
+    /** Native installs: script that wipes app data between jobs. */
+    reset_command: z.string().nullable().default(null),
+  }),
+);
+
+/** Non-determinism pinning (spec §7.5). What can't be pinned is listed as expected to vary. */
+export const Pinning = named(
+  'Pinning',
+  z.object({
+    frozen_clock: Timestamp.nullable().default(null),
+    data_seed: z.string().nullable().default(null),
+    expected_to_vary: z.array(z.string()).default([]),
+  }),
+);
+
+export const GitHubTarget = named(
+  'GitHubTarget',
+  z.object({
+    /** owner/name */
+    repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+    evidence_branch: z.string().min(1).default('rover-evidence'),
+    labels: z.array(z.string()).default(['rover-qa']),
+    token_ref: SecretRef.default('env:GITHUB_TOKEN'),
+  }),
+);
+
+export const ProjectConfig = named(
+  'ProjectConfig',
+  z.object({
+    id: id('project'),
+    name: z.string().min(1),
+    target: TargetApp,
+    pinning: Pinning.default({ frozen_clock: null, data_seed: null, expected_to_vary: [] }),
+    github: GitHubTarget.nullable().default(null),
+    /** Known, by-design limits of the target. Suspects matching these are not filed. */
+    known_limits: z.array(z.string()).default([]),
+    personas: z.array(Persona).default([]),
+    vision_roles: VisionRoles,
+    created_at: Timestamp,
+  }),
+);
+export type ProjectConfig = z.infer<typeof ProjectConfig>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Control and agent process config
+// ---------------------------------------------------------------------------------------------------------------
+
+export const EmbedderConfig = named(
+  'EmbedderConfig',
+  z.object({
+    model: z.string().default('Xenova/multilingual-e5-small'),
+    dims: z.number().int().positive().default(384),
+    /** Calibrated per embedder: e5-small puts every structural string at 0.93-0.98 (spike S0). */
+    match_threshold: z.number().min(0).max(1).default(0.985),
+    /** Between this and match_threshold: grey zone (vision picks among candidates). Below: new screen. */
+    grey_zone_floor: z.number().min(0).max(1).default(0.97),
+    grey_zone_candidates: z.number().int().min(1).max(10).default(4),
+    /** Flow intents closer than this (and same screens) count as the same flow. */
+    flow_intent_threshold: z.number().min(0).max(1).default(0.95),
+  }),
+);
+export type EmbedderConfig = z.infer<typeof EmbedderConfig>;
+
+export const UsageCaps = named(
+  'UsageCaps',
+  z.object({
+    /** Pause the fleet when the account's 7-day usage reaches this percent. */
+    pause_fleet_seven_day_pct: z.number().min(0).max(100).default(60),
+    /** No new job while the 5-hour window is above this percent (ignored when the account reports none). */
+    no_new_job_five_hour_pct: z.number().min(0).max(100).default(80),
+  }),
+);
+
+export const FindingsPolicy = named(
+  'FindingsPolicy',
+  z.object({
+    repro_attempts: z.number().int().positive().default(2),
+    retry_unconfirmed_after_hours: z.number().positive().default(24),
+    drop_after_unconfirmed_attempts: z.number().int().positive().default(4),
+    /** Cosine on the finding embedding above which two findings are the same bug. */
+    dedupe_threshold: z.number().min(0).max(1).default(0.92),
+    /** At most one "seen again" comment per issue in this window. */
+    seen_again_throttle_hours: z.number().positive().default(24),
+    /** Look back this far for recent closed issues when deduping. */
+    dedupe_recent_closed_days: z.number().int().positive().default(30),
+  }),
+);
+export type FindingsPolicy = z.infer<typeof FindingsPolicy>;
+
+export const ControlConfig = named(
+  'ControlConfig',
+  z.object({
+    listen: z.object({ host: z.string().default('0.0.0.0'), port: z.number().int().positive().default(8640) }).default({
+      host: '0.0.0.0',
+      port: 8640,
+    }),
+    /** URL agents dial and the dashboard is served from. */
+    public_url: z.url(),
+    data_dir: z.string().default('./data'),
+    /** Key that encrypts credentials and secrets at rest. */
+    encryption_key_ref: SecretRef.default('env:ROVERQA_ENCRYPTION_KEY'),
+    embedder: EmbedderConfig.default(EmbedderConfig.parse({})),
+    brain: BrainConfig.default(BrainConfig.parse({})),
+    vision_endpoints: z.array(VisionEndpoint).default([]),
+    vision_cost: VisionCostPolicy.default(VisionCostPolicy.parse({})),
+    timeouts: Timeouts.default(DEFAULT_TIMEOUTS),
+    usage_caps: UsageCaps.default(UsageCaps.parse({})),
+    findings: FindingsPolicy.default(FindingsPolicy.parse({})),
+  }),
+  'Control server config file (roverqa-control.json). The admin password is set at first start, not here.',
+);
+export type ControlConfig = z.infer<typeof ControlConfig>;
+
+export const AgentConfig = named(
+  'AgentConfig',
+  z.object({
+    /** Control URL the agent dials out to (https://...). */
+    control_url: z.url(),
+    /** Agent token generated in setup. */
+    agent_token_ref: SecretRef.default('env:ROVERQA_AGENT_TOKEN'),
+    name: z.string().min(1),
+    platform: z.enum(['linux-container', 'windows-native', 'linux-native']),
+    /** Local buffer for steps/evidence while control is unreachable. */
+    buffer_dir: z.string().default('./rover-buffer'),
+    max_buffer_mb: z.number().int().positive().default(2048),
+    /** X display or desktop session the agent drives. */
+    display: z.string().nullable().default(null),
+    /** Path to the claude CLI. */
+    claude_bin: z.string().default('claude'),
+  }),
+  'Agent / supervisor config. Job-specific config (vision, brain, persona, credentials) arrives with each job.',
+);
+export type AgentConfig = z.infer<typeof AgentConfig>;

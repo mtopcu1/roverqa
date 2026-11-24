@@ -1,0 +1,443 @@
+[
+ {
+  "id": "scr_signin",
+  "project_id": "prj_taskboard",
+  "name": "Sign in",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "sign in",
+   "kind": "auth",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0001",
+  "canonical_text": "area: sign in; kind: auth; title: sign in to taskboard; nav: none; overlay: none; regions: header, center card",
+  "thumbnail": {
+   "sha256": "e7f23c08dbdd7670fa4d2b0b1d903c772ccf93888e8c9757aa9eec5b990860b6",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 6,
+  "observation_count": 6,
+  "first_seen_at": "2026-11-20T09:00:16.845Z",
+  "last_seen_at": "2026-11-24T10:00:18.713Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_board",
+  "project_id": "prj_taskboard",
+  "name": "Board overview",
+  "name_source": "user",
+  "identity_key": {
+   "area": "board",
+   "kind": "dashboard",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0002",
+  "canonical_text": "area: board; kind: dashboard; title: board; nav: board; overlay: none; regions: header, left sidebar, column todo, column doing, column done",
+  "thumbnail": {
+   "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 24,
+  "observation_count": 31,
+  "first_seen_at": "2026-11-20T09:00:42.861Z",
+  "last_seen_at": "2026-11-24T10:01:17.779Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_tasks",
+  "project_id": "prj_taskboard",
+  "name": "Tasks › List",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "tasks",
+   "kind": "list",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0007",
+  "canonical_text": "area: tasks; kind: list; title: tasks; nav: tasks; overlay: none; regions: header, left sidebar, filter bar, main list",
+  "thumbnail": {
+   "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 24,
+  "observation_count": 33,
+  "first_seen_at": "2026-11-20T09:01:53.862Z",
+  "last_seen_at": "2026-11-24T10:01:01.138Z",
+  "regions_seen": [
+   0,
+   5
+  ],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_taskdetail",
+  "project_id": "prj_taskboard",
+  "name": "Tasks › Detail",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "tasks",
+   "kind": "detail",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0006",
+  "canonical_text": "area: tasks; kind: detail; title: task; nav: tasks; overlay: none; regions: header, left sidebar, detail pane, comments",
+  "thumbnail": {
+   "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 12,
+  "observation_count": 13,
+  "first_seen_at": "2026-11-20T09:01:39.064Z",
+  "last_seen_at": "2026-11-21T14:07:55.094Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_tasknew",
+  "project_id": "prj_taskboard",
+  "name": "Tasks › New task dialog",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "tasks",
+   "kind": "dialog",
+   "overlay": "new task"
+  },
+  "canonical_observation_id": "obs_tb0016",
+  "canonical_text": "area: tasks; kind: dialog; title: new task; nav: tasks; overlay: new task; regions: dialog",
+  "thumbnail": {
+   "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 15,
+  "observation_count": 15,
+  "first_seen_at": "2026-11-20T09:04:24.124Z",
+  "last_seen_at": "2026-11-20T11:31:03.119Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_taskedit",
+  "project_id": "prj_taskboard",
+  "name": "Tasks › Edit task dialog",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "tasks",
+   "kind": "dialog",
+   "overlay": "edit task"
+  },
+  "canonical_observation_id": "obs_tb0104",
+  "canonical_text": "area: tasks; kind: dialog; title: edit task; nav: tasks; overlay: edit task; regions: dialog",
+  "thumbnail": {
+   "sha256": "f35d6fbae3ca9ff57313df5f9bcd5d2f4b3fbf1937666d4e59f6df8943d3f600",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 2,
+  "observation_count": 4,
+  "first_seen_at": "2026-11-21T14:04:57.715Z",
+  "last_seen_at": "2026-11-21T14:06:59.700Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_taskdelete",
+  "project_id": "prj_taskboard",
+  "name": "Tasks › Delete confirmation",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "tasks",
+   "kind": "dialog",
+   "overlay": "delete task"
+  },
+  "canonical_observation_id": "obs_tb0051",
+  "canonical_text": "area: tasks; kind: dialog; title: delete task?; nav: tasks; overlay: delete task; regions: dialog",
+  "thumbnail": {
+   "sha256": "b0aa9c56cc63dde9f6a8a77da5226e11e0128132226d3fa221abf1a8af45a85f",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 5,
+  "observation_count": 5,
+  "first_seen_at": "2026-11-20T09:12:09.652Z",
+  "last_seen_at": "2026-11-21T14:07:38.011Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_tasksempty",
+  "project_id": "prj_taskboard",
+  "name": "Tasks › No results",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "tasks",
+   "kind": "empty-state",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0012",
+  "canonical_text": "area: tasks; kind: empty-state; title: tasks; nav: tasks; overlay: none; regions: header, left sidebar, filter bar, empty message",
+  "thumbnail": {
+   "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 6,
+  "observation_count": 8,
+  "first_seen_at": "2026-11-20T09:03:17.068Z",
+  "last_seen_at": "2026-11-21T16:11:04.521Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_projects",
+  "project_id": "prj_taskboard",
+  "name": "Projects › List",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "projects",
+   "kind": "list",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0003",
+  "canonical_text": "area: projects; kind: list; title: projects; nav: projects; overlay: none; regions: header, left sidebar, main list",
+  "thumbnail": {
+   "sha256": "3bbc0ca8962f1fdd5f3eb785fc9195a836c4a883ab2901f10729ff83c211804c",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 8,
+  "observation_count": 11,
+  "first_seen_at": "2026-11-20T09:00:58.710Z",
+  "last_seen_at": "2026-11-24T10:05:05.315Z",
+  "regions_seen": [
+   0,
+   5
+  ],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_projectdetail",
+  "project_id": "prj_taskboard",
+  "name": "Projects › Detail",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "projects",
+   "kind": "detail",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0136",
+  "canonical_text": "area: projects; kind: detail; title: project; nav: projects; overlay: none; regions: header, left sidebar, detail pane, task list",
+  "thumbnail": {
+   "sha256": "7e401faa425d308522503455edaff71d9487c4420afab8180694ac31162eb3b2",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 7,
+  "observation_count": 8,
+  "first_seen_at": "2026-11-24T10:00:59.851Z",
+  "last_seen_at": "2026-11-24T10:04:22.380Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_members",
+  "project_id": "prj_taskboard",
+  "name": "Members › List",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "members",
+   "kind": "list",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0019",
+  "canonical_text": "area: members; kind: list; title: members; nav: members; overlay: none; regions: header, left sidebar, main list",
+  "thumbnail": {
+   "sha256": "12c36113a917e9b85c5034faff62e738e9f946863e069888ef9e246ac4a6ea45",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 8,
+  "observation_count": 9,
+  "first_seen_at": "2026-11-20T09:05:15.620Z",
+  "last_seen_at": "2026-11-24T10:04:37.285Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_memberinvite",
+  "project_id": "prj_taskboard",
+  "name": "Members › Invite dialog",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "members",
+   "kind": "dialog",
+   "overlay": "invite member"
+  },
+  "canonical_observation_id": "obs_tb0162",
+  "canonical_text": "area: members; kind: dialog; title: invite member; nav: members; overlay: invite member; regions: dialog",
+  "thumbnail": {
+   "sha256": "53358020815caa2e7bca2792ef4a61e0728834ac1ec49ce3c44cf6fec2856592",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 6,
+  "observation_count": 7,
+  "first_seen_at": "2026-11-24T10:01:45.232Z",
+  "last_seen_at": "2026-11-24T10:04:55.909Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": "demo-1.5.0",
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_search",
+  "project_id": "prj_taskboard",
+  "name": "Search results",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "search",
+   "kind": "list",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0005",
+  "canonical_text": "area: search; kind: list; title: search results; nav: none; overlay: none; regions: header, left sidebar, main list",
+  "thumbnail": {
+   "sha256": "16360a660fad200ac50e834c4548931572b589d32e976321c2c76a679f419d00",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 2,
+  "observation_count": 3,
+  "first_seen_at": "2026-11-20T09:01:28.391Z",
+  "last_seen_at": "2026-11-20T09:19:50.020Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_settingsprofile",
+  "project_id": "prj_taskboard",
+  "name": "Settings › Profile",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "settings",
+   "kind": "settings",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0032",
+  "canonical_text": "area: settings; kind: settings; title: profile; nav: settings; overlay: none; regions: header, left sidebar, tabs, form",
+  "thumbnail": {
+   "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 11,
+  "observation_count": 13,
+  "first_seen_at": "2026-11-20T09:07:40.079Z",
+  "last_seen_at": "2026-11-20T09:19:15.419Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "scr_settingslabels",
+  "project_id": "prj_taskboard",
+  "name": "Settings › Labels",
+  "name_source": "auto",
+  "identity_key": {
+   "area": "settings",
+   "kind": "settings",
+   "overlay": null
+  },
+  "canonical_observation_id": "obs_tb0033",
+  "canonical_text": "area: settings; kind: settings; title: labels; nav: settings; overlay: none; regions: header, left sidebar, tabs, label list",
+  "thumbnail": {
+   "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+   "mime": "image/png",
+   "width": 1280,
+   "height": 720,
+   "masked": false
+  },
+  "visit_count": 8,
+  "observation_count": 9,
+  "first_seen_at": "2026-11-20T09:07:50.205Z",
+  "last_seen_at": "2026-11-20T09:18:59.382Z",
+  "regions_seen": [],
+  "has_unseen_scroll": false,
+  "seed_only": false,
+  "changed_in_build": null,
+  "derivation_id": "drv_taskboard0007"
+ }
+]

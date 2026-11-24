@@ -1,0 +1,180 @@
+// Brain-facing MCP tools served by `roverqa mcp` to Claude Code.
+// Rule: images never reach the brain. Every output here is text/JSON; a test walks these schemas and fails if any
+// output contains an ImageRef, Sha256 or blob field.
+import { z } from 'zod';
+import { id, named, Timestamp } from './common.js';
+import { FindingStatus, Severity } from './model/findings.js';
+import { ScreenDescription, ScreenKind } from './model/map.js';
+
+/** Where the agent is, as the brain sees it: "you're on Tasks › List (known, visited 14×)". */
+export const Location = named(
+  'Location',
+  z.object({
+    screen_id: id('screen').nullable(),
+    name: z.string().nullable(),
+    status: z.enum(['known', 'new', 'uncertain', 'unknown']),
+    visits: z.number().int().nonnegative(),
+    /** Set when the route predicted a different screen: the action led somewhere unexpected. */
+    expected_screen: z.object({ screen_id: id('screen'), name: z.string() }).nullable(),
+  }),
+);
+
+/** Text the brain gets about the screen. Same fields as the stored description; no pixels. */
+export const BrainScreenView = named(
+  'BrainScreenView',
+  z.object({
+    location: Location,
+    description: ScreenDescription,
+    /** True when the screenshot was identical to the previous one and the description was reused. */
+    unchanged: z.boolean(),
+    step_seq: z.number().int().positive(),
+  }),
+);
+
+const ScreenSummary = z.object({
+  screen_id: id('screen'),
+  name: z.string(),
+  area: z.string(),
+  kind: ScreenKind,
+  visits: z.number().int().nonnegative(),
+  last_seen_at: Timestamp.nullable(),
+  has_unseen_scroll: z.boolean(),
+  claimed_by_other: z.boolean(),
+});
+
+/** Tool definitions. `input` is a z.object so its `.shape` can be passed to the MCP SDK's registerTool. */
+export const MCP_TOOLS = {
+  look: {
+    description:
+      'Describe the current screen (structure, controls, visible anomalies) and tell whether it is a known screen. No action is taken.',
+    input: z.object({}),
+    output: BrainScreenView,
+  },
+  act: {
+    description:
+      'Do one action or a short multi-step goal on screen like a user would ("click Settings", "type hello into the search box and press Enter"). Include exact text to type. Use {{cred:name}} for credentials. Returns the outcome and the resulting screen.',
+    input: z.object({
+      instruction: z.string().min(1).describe('What to do, in plain language. Include exact text to type.'),
+    }),
+    output: z.object({
+      status: z.enum(['ok', 'failed', 'partial']),
+      summary: z.string().nullable(),
+      error: z.string().nullable(),
+      /** Atomic actions Midscene performed, in order ("Tap 'Save'", "Input 'abc' into 'Name'"). */
+      actions: z.array(z.string()),
+      /** Screens passed through inside a multi-step act (identified from Midscene's plan screenshots). */
+      passed_through: z.array(Location),
+      screen: BrainScreenView,
+    }),
+  },
+  scroll: {
+    description: 'Scroll the current view like a user would. The screen stays the same map node; scroll coverage is recorded.',
+    input: z.object({
+      direction: z.enum(['up', 'down', 'left', 'right']),
+      amount: z.enum(['page', 'half', 'to_end']).default('page'),
+    }),
+    output: BrainScreenView,
+  },
+  route_to: {
+    description:
+      'Go to a known screen by replaying the known path from memory, without thinking per step. Returns "arrived" or where it failed. A known path that fails is itself suspicious.',
+    input: z.object({ screen_id: id('screen') }),
+    output: z.object({
+      outcome: z.enum(['arrived', 'failed', 'no_path']),
+      steps_total: z.number().int().nonnegative(),
+      failed_at_step: z.number().int().nonnegative().nullable(),
+      screen: BrainScreenView,
+    }),
+  },
+  recall: {
+    description:
+      'What Rover remembers: known screens (least-visited first), tested flows, open findings and active claims, optionally for one area. Re-query it: other agents update memory during the run.',
+    input: z.object({ area: z.string().optional().describe('Area name from the map vocabulary; omit for everything.') }),
+    output: z.object({
+      screens: z.array(ScreenSummary),
+      flows_tested: z.array(z.object({ intent: z.string(), times_covered: z.number().int().nonnegative() })),
+      open_findings: z.array(
+        z.object({ finding_id: id('finding'), title: z.string(), status: FindingStatus, screen_name: z.string().nullable() }),
+      ),
+      claimed_areas: z.array(z.object({ area: z.string(), mine: z.boolean() })),
+      /** Area vocabulary of the map, so the brain words things the same way. */
+      vocabulary: z.array(z.string()),
+      suggestions: z.array(z.string()),
+    }),
+  },
+  find_screen: {
+    description: 'Find known screens by name or description, e.g. "task edit dialog". Returns the closest matches.',
+    input: z.object({ query: z.string().min(1), limit: z.number().int().min(1).max(10).default(5) }),
+    output: z.object({ matches: z.array(ScreenSummary.extend({ score: z.number() })) }),
+  },
+  report_suspect: {
+    description:
+      'Report something that looks broken, as a user would see it. Evidence is attached automatically. Rover re-checks it on a fresh app before anything is filed. Keep exploring afterwards.',
+    input: z.object({
+      title: z.string().min(1),
+      severity: Severity,
+      expected: z.string().min(1),
+      actual: z.string().min(1),
+      steps: z.string().min(1).describe('How you got there, as user steps.'),
+      symptom_check: z
+        .string()
+        .min(1)
+        .describe(
+          'A yes/no question a vision model can answer from one screenshot, e.g. "Does the list show an error banner saying Failed to load?"',
+        ),
+    }),
+    output: z.object({
+      finding_id: id('finding'),
+      status: FindingStatus,
+      possible_duplicate: z.object({ finding_id: id('finding'), title: z.string() }).nullable(),
+      message: z.string(),
+    }),
+  },
+  claim: {
+    description: 'Reserve an area while you explore it so other agents go elsewhere. Soft: others can pass through.',
+    input: z.object({ area: z.string().min(1) }),
+    output: z.object({
+      claim_id: id('claim').nullable(),
+      granted: z.boolean(),
+      held_by_other: z.boolean(),
+      expires_at: Timestamp.nullable(),
+    }),
+  },
+  release_claim: {
+    description: 'Release an area you claimed.',
+    input: z.object({ claim_id: id('claim') }),
+    output: z.object({ released: z.boolean() }),
+  },
+  done: {
+    description: 'Declare the mission finished (mission mode only) with a short summary.',
+    input: z.object({ outcome: z.enum(['completed', 'blocked', 'gave_up']), summary: z.string().min(1) }),
+    output: z.object({ acknowledged: z.boolean() }),
+  },
+} as const;
+
+export type McpToolName = keyof typeof MCP_TOOLS;
+export const MCP_TOOL_NAMES = Object.keys(MCP_TOOLS) as McpToolName[];
+export type McpToolInput<N extends McpToolName> = z.infer<(typeof MCP_TOOLS)[N]['input']>;
+export type McpToolOutput<N extends McpToolName> = z.infer<(typeof MCP_TOOLS)[N]['output']>;
+
+/** Snapshot injected into the brain's prompt at session start (spec §6.2a). Text only. */
+export const SessionBriefing = named(
+  'SessionBriefing',
+  z.object({
+    project_name: z.string(),
+    persona_prompt: z.string(),
+    mode: z.enum(['mission', 'discovery', 'repro']),
+    mission_goal: z.string().nullable(),
+    /** Previous session's summary when this is a hand-over after the context cutoff. */
+    handover_summary: z.string().nullable(),
+    known_screens: z.array(ScreenSummary),
+    least_visited: z.array(z.string()),
+    flows_tested: z.array(z.string()),
+    open_findings: z.array(z.string()),
+    known_limits: z.array(z.string()),
+    vocabulary: z.array(z.string()),
+    /** Credential references the brain may use, e.g. {{cred:demo-user}}. Never values. */
+    credential_refs: z.array(z.string()),
+  }),
+);
+export type SessionBriefing = z.infer<typeof SessionBriefing>;

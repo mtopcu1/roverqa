@@ -1,0 +1,23 @@
+{
+  "name": "@roverqa/agent",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Rover QA agent: supervisor, agent loop, MCP server (Midscene). Stub.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@roverqa/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@roverqa/shared": "workspace:*"
+  }
+}

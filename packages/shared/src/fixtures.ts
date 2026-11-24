@@ -1,0 +1,33 @@
+// Shape of the synthetic sample data under fixtures/. The dashboard builds against these before control exists.
+import { z } from 'zod';
+import { ProjectConfig } from './config.js';
+import { Finding } from './model/findings.js';
+import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
+import { Agent, AgentSession, Job, Run, Step } from './model/runs.js';
+import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
+
+/** One file per entry under fixtures/<dataset>/, named `<key>.json`. */
+export const FixtureFiles = {
+  project: ProjectConfig,
+  agents: z.array(Agent),
+  runs: z.array(Run),
+  jobs: z.array(Job),
+  sessions: z.array(AgentSession),
+  steps: z.array(Step),
+  observations: z.array(ScreenObservation),
+  derivations: z.array(Derivation),
+  screens: z.array(Screen),
+  screen_members: z.array(ScreenMember),
+  transitions: z.array(Transition),
+  flows: z.array(Flow),
+  corrections: z.array(MapCorrection),
+  uncertain_pairs: z.array(UncertainPair),
+  findings: z.array(Finding),
+  claims: z.array(Claim),
+  usage_records: z.array(UsageRecord),
+  account_limits: z.array(AccountLimitSample),
+} as const;
+export type FixtureKey = keyof typeof FixtureFiles;
+
+export const FixtureBundle = z.object(FixtureFiles);
+export type FixtureBundle = z.infer<typeof FixtureBundle>;
