@@ -21,7 +21,7 @@
   "repo": "example-org/taskboard",
   "evidence_branch": "rover-evidence",
   "labels": [
-   "rover-qa"
+   "rover"
   ],
   "token_ref": "env:GITHUB_TOKEN"
  },
