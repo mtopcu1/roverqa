@@ -2,7 +2,7 @@
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
 import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
-import { type HealthStatus, MIN_VISION_CONTEXT_TOKENS, type ProjectConfig, type VisionEndpoint } from '@roverqa/shared';
+import type { HealthStatus, ProjectConfig, VisionEndpoint } from '@roverqa/shared';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -37,6 +37,11 @@ export interface CheckDeps {
   githubApi: string;
 }
 
+/**
+ * "Context ≥ 24k" (spec §20). The reference vLLM recipe serves --max-model-len 24000, so 24k means 24 000 here,
+ * a little under the contract's MIN_VISION_CONTEXT_TOKENS (24 576) that `doctor` recommends.
+ */
+export const HEALTH_MIN_CONTEXT = 24_000;
 const MB = 1024 * 1024;
 const fmtBytes = (n: number) => (n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : `${Math.round(n / MB)} MB`);
 const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -153,9 +158,9 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
     if (status === 'ok') status = 'warn';
     problems.push('context length not reported');
     fix ??= 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768';
-  } else if (context < MIN_VISION_CONTEXT_TOKENS) {
+  } else if (context < HEALTH_MIN_CONTEXT) {
     status = 'fail';
-    problems.push(`context ${context} < ${MIN_VISION_CONTEXT_TOKENS}`);
+    problems.push(`context ${context} < ${HEALTH_MIN_CONTEXT}`);
     fix ??= `vllm serve ${ep.model} --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`;
   } else marks.push(`context ${context} ✓`);
 
