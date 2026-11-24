@@ -1,0 +1,463 @@
+// Route handlers, keyed by operationId. Input is already validated; output is validated by app.ts.
+import { execFile } from 'node:child_process';
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { promisify } from 'node:util';
+import {
+  type ApiResponse,
+  type LiveEvent,
+  MIN_VISION_CONTEXT_TOKENS,
+  type OperationId,
+  PROTOCOL_VERSION,
+  ProjectConfig,
+  type Screen,
+} from '@roverqa/shared';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { streamSSE } from 'hono/streaming';
+import { SESSION_COOKIE } from '../auth.js';
+import type { Control } from '../context.js';
+import {
+  all,
+  correctionFromRow,
+  findingFromRow,
+  flowFromRow,
+  memberFromRow,
+  observationFromRow,
+  one,
+  pairFromRow,
+  type Row,
+  runFromRow,
+  screenFromRow,
+  sessionFromRow,
+  stepFromRow,
+  transitionFromRow,
+  usageFromRow,
+} from '../store/rows.js';
+import { badRequest, ControlError, notFound } from '../util/errors.js';
+import { newId } from '../util/ids.js';
+import type { Handler, Req } from './app.js';
+
+export const VERSION = '0.1.0';
+const execFileP = promisify(execFile);
+
+// ------------------------------------------------------------------------------------------------- pagination
+
+function decodeCursor(cursor: string | undefined): number {
+  if (!cursor) return 0;
+  try {
+    const o = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')).o;
+    if (Number.isInteger(o) && o >= 0) return o;
+  } catch {}
+  throw badRequest('invalid cursor');
+}
+
+/** Offset pagination with an opaque cursor. `sql` must not have LIMIT/OFFSET. */
+function paginate<T>(ctl: Control, sql: string, args: unknown[], q: { cursor?: string; limit: number }, map: (r: Row) => T) {
+  const offset = decodeCursor(q.cursor);
+  const rows = all<Row>(ctl.db, `${sql} LIMIT ? OFFSET ?`, ...args, q.limit + 1, offset);
+  const total = one<{ n: number }>(ctl.db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args)!.n;
+  const more = rows.length > q.limit;
+  return {
+    items: rows.slice(0, q.limit).map(map),
+    page: { next_cursor: more ? Buffer.from(JSON.stringify({ o: offset + q.limit })).toString('base64url') : null, total },
+  };
+}
+
+const where = (conds: [string, unknown][]) => {
+  const used = conds.filter(([, v]) => v !== undefined && v !== null);
+  return { sql: used.length ? ` WHERE ${used.map(([c]) => c).join(' AND ')}` : '', args: used.map(([, v]) => v) };
+};
+
+function callerName(req: Req): string {
+  return req.caller.via === 'token' ? `token:${req.caller.name}` : 'admin';
+}
+
+// ------------------------------------------------------------------------------------------------- map views
+
+function projectExists(ctl: Control, id: string) {
+  ctl.store.project(id);
+}
+
+function mapSnapshot(ctl: Control, projectId: string): ApiResponse<'getMap'> {
+  projectExists(ctl, projectId);
+  const model = ctl.embedder.model;
+  return {
+    project_id: projectId,
+    map_version: ctl.map.mapVersion(projectId),
+    derivation: ctl.map.currentDerivation(projectId),
+    screens: ctl.map.screens(projectId),
+    transitions: all<Row>(
+      ctl.db,
+      'SELECT * FROM transitions WHERE project_id = ? ORDER BY from_screen_id, action, to_screen_id',
+      projectId,
+    ).map(transitionFromRow),
+    flows: all<Row>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', projectId).map((r) =>
+      flowFromRow(r, model),
+    ),
+    open_uncertain_pairs: one<{ n: number }>(
+      ctl.db,
+      "SELECT COUNT(*) AS n FROM uncertain_pairs WHERE project_id = ? AND status = 'open'",
+      projectId,
+    )!.n,
+    active_claims: ctl.memory.activeClaims(projectId),
+  };
+}
+
+function observationView(ctl: Control, r: Row) {
+  const m = one<Row>(ctl.db, 'SELECT * FROM screen_members WHERE observation_id = ?', r.id);
+  return { observation: observationFromRow(r), member: m ? memberFromRow(m) : null };
+}
+
+function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
+  const r = one<Row>(ctl.db, 'SELECT * FROM screens WHERE id = ?', id);
+  if (!r) throw notFound('screen', id);
+  const screen: Screen = screenFromRow(r);
+  const obs = all<Row>(
+    ctl.db,
+    'SELECT o.rowid AS rowid, o.* FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE m.screen_id = ? ORDER BY o.captured_at DESC LIMIT 50',
+    id,
+  ).map((o) => observationView(ctl, o));
+  return {
+    screen,
+    observations: obs,
+    outgoing: all<Row>(ctl.db, 'SELECT * FROM transitions WHERE from_screen_id = ? ORDER BY traversals DESC, id', id).map(
+      transitionFromRow,
+    ),
+    incoming: all<Row>(ctl.db, 'SELECT * FROM transitions WHERE to_screen_id = ? ORDER BY traversals DESC, id', id).map(transitionFromRow),
+    flows: all<Row>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', screen.project_id)
+      .filter((f) => (JSON.parse(f.screen_ids_json) as string[]).includes(id))
+      .map((f) => flowFromRow(f, ctl.embedder.model)),
+    finding_ids: all<{ id: string }>(ctl.db, 'SELECT id FROM findings WHERE screen_id = ? ORDER BY reported_at DESC', id).map((x) => x.id),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------- vision health
+
+async function visionHealth(ctl: Control, endpointId: string): Promise<ApiResponse<'getVisionHealth'>> {
+  const ep = ctl.settings.get().vision_endpoints.find((e) => e.id === endpointId);
+  if (!ep) throw notFound('vision endpoint', endpointId);
+  const problems: string[] = [];
+  const key = ep.api_key_ref.startsWith('env:') ? process.env[ep.api_key_ref.slice(4)] : undefined;
+  const started = Date.now();
+  let reachable = false;
+  let latency: number | null = null;
+  let context: number | null = null;
+  try {
+    const res = await fetch(`${ep.base_url.replace(/\/$/, '')}/models`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(5000),
+    });
+    latency = Date.now() - started;
+    reachable = res.ok;
+    if (!res.ok) problems.push(`GET /models answered ${res.status}`);
+    else {
+      const body = (await res.json()) as { data?: { id: string; max_model_len?: number }[] };
+      const model = body.data?.find((m) => m.id === ep.model);
+      if (!model) problems.push(`model ${ep.model} is not served by this endpoint`);
+      context = model?.max_model_len ?? null;
+    }
+  } catch (e) {
+    problems.push(`unreachable: ${(e as Error).message}`);
+  }
+  const effective = context ?? ep.max_context_tokens;
+  if (effective < MIN_VISION_CONTEXT_TOKENS) problems.push(`context ${effective} is below the ${MIN_VISION_CONTEXT_TOKENS} minimum`);
+  const active = all<Row>(
+    ctl.db,
+    "SELECT j.project_id FROM agents a JOIN jobs j ON j.id = a.current_job_id WHERE a.status = 'busy'",
+  ).filter((r) => {
+    try {
+      return ctl.store.project(r.project_id).vision_roles.insight_endpoint_id === ep.id;
+    } catch {
+      return false;
+    }
+  }).length;
+  return {
+    endpoint_id: ep.id,
+    reachable,
+    busy: active >= ep.max_concurrent_agents,
+    latency_ms: latency,
+    context_tokens: context,
+    thinking_detected: null,
+    active_agents: active,
+    checked_at: ctl.clock.now().toISOString(),
+    problems,
+  };
+}
+
+/** Brain check (setup wizard): is the claude CLI on control and does the token ref resolve? Never returns the token. */
+async function checkBrain(ctl: Control): Promise<ApiResponse<'checkBrain'>> {
+  const brain = ctl.settings.get().brain;
+  const problems: string[] = [];
+  let version: string | null = null;
+  try {
+    const { stdout } = await execFileP(ctl.claudeBin, ['--version'], { timeout: 10_000 });
+    version = stdout.trim().split('\n')[0] ?? null;
+  } catch {
+    problems.push(`claude CLI not found or not runnable (${ctl.claudeBin})`);
+  }
+  const ref = brain.oauth_token_ref;
+  const tokenPresent = ref.startsWith('env:') ? !!process.env[ref.slice(4)] : false;
+  if (!tokenPresent) problems.push(ref.startsWith('env:') ? `${ref.slice(4)} is not set on control` : `${ref} is not readable on control`);
+  return {
+    ok: version !== null && tokenPresent,
+    cli_found: version !== null,
+    cli_version: version,
+    token_present: tokenPresent,
+    // A live one-turn call is the agent's `doctor` job; control does not spend tokens here.
+    auth_ok: null,
+    model: brain.model,
+    checked_at: ctl.clock.now().toISOString(),
+    problems,
+  };
+}
+
+/** Placeholder until the brain-based splitter (spec §19): one mission per changelog line / bullet. */
+function splitChangelog(text: string) {
+  return {
+    missions: text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, '').trim())
+      .filter((l) => l.length > 0 && !/^#/.test(l))
+      .map((goal) => ({ goal: `Test the change: ${goal}`, area: null })),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------- handlers
+
+type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
+
+export const handlers: Handlers = {
+  // --- health & auth
+  getHealth: () => ({ ok: true, version: VERSION, protocol_version: PROTOCOL_VERSION }),
+  login: (ctl, { c, body }) => {
+    const s = ctl.auth.login(body.password);
+    setCookie(c, SESSION_COOKIE, s.session_id, { httpOnly: true, sameSite: 'Lax', path: '/', expires: new Date(s.expires_at) });
+    return { ok: true, expires_at: s.expires_at };
+  },
+  logout: (ctl, { c }) => {
+    const sid = getCookie(c, SESSION_COOKIE);
+    if (sid) ctl.auth.logout(sid);
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  },
+  getMe: (ctl, { caller }) => ({ user: 'admin', via: caller.via === 'token' ? 'token' : 'session', first_start: ctl.auth.isFirstStart() }),
+  listTokens: (ctl) => ctl.auth.tokens(),
+  createToken: (ctl, { body }) => ctl.auth.createToken(body.name, body.scope),
+  revokeToken: (ctl, { params }) => {
+    ctl.auth.revoke(params.token_id!);
+    return { ok: true };
+  },
+
+  // --- projects
+  listProjects: (ctl) => ctl.store.projects(),
+  createProject: (ctl, { body }) => {
+    const p = ProjectConfig.parse({ ...body, id: newId('project', ctl.clock.now().getTime()), created_at: ctl.clock.now().toISOString() });
+    ctl.store.putProject(p);
+    return p;
+  },
+  getProject: (ctl, { params }) => ctl.store.project(params.project_id!),
+  updateProject: (ctl, { params, body }) => {
+    const cur = ctl.store.project(params.project_id!);
+    const p = ProjectConfig.parse({ ...cur, ...body, id: cur.id, created_at: cur.created_at });
+    ctl.store.putProject(p);
+    return p;
+  },
+  putPersona: (ctl, { params, body }) => {
+    if (body.id !== params.persona_id) throw badRequest('persona id in the body must match the path');
+    const cur = ctl.store.project(params.project_id!);
+    const personas = cur.personas.some((p) => p.id === body.id)
+      ? cur.personas.map((p) => (p.id === body.id ? body : p))
+      : [...cur.personas, body];
+    ctl.store.putProject({ ...cur, personas });
+    return body;
+  },
+  deletePersona: (ctl, { params }) => {
+    const cur = ctl.store.project(params.project_id!);
+    if (!cur.personas.some((p) => p.id === params.persona_id)) throw notFound('persona', params.persona_id!);
+    ctl.store.putProject({ ...cur, personas: cur.personas.filter((p) => p.id !== params.persona_id) });
+    return { ok: true };
+  },
+  listCredentials: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    return ctl.secrets.list(params.project_id!);
+  },
+  putCredential: (ctl, { params, body }) => {
+    projectExists(ctl, params.project_id!);
+    return ctl.secrets.put(params.project_id!, params.name!, body.value, body.description, body.mask_in_screenshots);
+  },
+  deleteCredential: (ctl, { params }) => {
+    ctl.secrets.delete(params.project_id!, params.name!);
+    return { ok: true };
+  },
+  getSettings: (ctl) => ctl.settings.get(),
+  updateSettings: (ctl, { body }) => ctl.settings.update(body),
+  getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
+  checkBrain: (ctl) => checkBrain(ctl),
+  getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),
+  startCodeDiscovery: (ctl, { params, body }) => ctl.codeDiscovery.start(params.project_id!, body.source, body.notes),
+
+  // --- runs
+  listRuns: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const w = where([
+      ['project_id = ?', params.project_id],
+      ['status = ?', query.status],
+    ]);
+    return paginate(ctl, `SELECT * FROM runs${w.sql} ORDER BY created_at DESC, id DESC`, w.args, query, runFromRow);
+  },
+  startRun: (ctl, { params, body }) => ctl.runs.startRun(params.project_id!, body),
+  splitChangelog: (ctl, { params, body }) => {
+    projectExists(ctl, params.project_id!);
+    return splitChangelog(body.changelog);
+  },
+  getRun: (ctl, { params }) => ({
+    run: ctl.store.run(params.run_id!),
+    jobs: ctl.store.jobsOfRun(params.run_id!),
+    sessions: ctl.store.sessionsOfRun(params.run_id!),
+  }),
+  stopRun: (ctl, { params, body }) => ctl.runs.stopRun(params.run_id!, body.reason),
+  getJob: (ctl, { params }) => ctl.store.job(params.job_id!),
+  listJobSessions: (ctl, { params }) => {
+    ctl.store.job(params.job_id!);
+    return all<Row>(ctl.db, 'SELECT * FROM sessions WHERE job_id = ? ORDER BY idx', params.job_id).map(sessionFromRow);
+  },
+  listSessionSteps: (ctl, { params, query }) => {
+    ctl.store.session(params.session_id!);
+    return paginate(
+      ctl,
+      'SELECT * FROM steps WHERE session_id = ? AND seq > ? ORDER BY seq',
+      [params.session_id, query.after_seq],
+      query,
+      stepFromRow,
+    );
+  },
+  getStep: (ctl, { params }) => ctl.store.step(params.step_id!),
+
+  // --- agents
+  listAgents: (ctl) => ctl.store.agents(),
+  commandAgent: (ctl, { params, body }) => ({ queued: ctl.runs.commandAgent(params.agent_id!, body.command) }),
+
+  // --- map
+  getMap: (ctl, { params }) => mapSnapshot(ctl, params.project_id!),
+  getScreen: (ctl, { params }) => screenDetail(ctl, params.screen_id!),
+  listObservations: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const w = where([
+      ['o.project_id = ?', params.project_id],
+      ['m.screen_id = ?', query.screen_id],
+      ['o.session_id = ?', query.session_id],
+    ]);
+    return paginate(
+      ctl,
+      `SELECT o.rowid AS rowid, o.* FROM observations o LEFT JOIN screen_members m ON m.observation_id = o.id${w.sql} ORDER BY o.captured_at, o.id`,
+      w.args,
+      query,
+      (r) => observationView(ctl, r),
+    );
+  },
+  listCorrections: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    return all<Row>(ctl.db, 'SELECT * FROM corrections WHERE project_id = ? ORDER BY created_at, id', params.project_id).map(
+      correctionFromRow,
+    );
+  },
+  createCorrection: (ctl, { params, body, caller, ...rest }) => {
+    projectExists(ctl, params.project_id!);
+    return ctl.map.createCorrection(params.project_id!, body, callerName({ params, body, caller, ...rest }));
+  },
+  undoCorrection: (ctl, { params }) => ctl.map.undoCorrection(params.correction_id!),
+  listUncertainPairs: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const w = where([
+      ['project_id = ?', params.project_id],
+      ['status = ?', query.status],
+    ]);
+    return all<Row>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(pairFromRow);
+  },
+  resolveUncertainPair: (ctl, req) => ctl.map.resolvePair(req.params.pair_id!, req.body.same, callerName(req)),
+  recomputeMap: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    return ctl.map.rebuild(params.project_id!, 'manual');
+  },
+
+  // --- findings
+  listFindings: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const w = where([
+      ['project_id = ?', params.project_id],
+      ['status = ?', query.status],
+      ['severity = ?', query.severity],
+    ]);
+    return paginate(ctl, `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`, w.args, query, (r) =>
+      findingFromRow(ctl.db, r),
+    );
+  },
+  getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id!),
+  findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id!, body.action, body.note),
+
+  // --- usage
+  listUsageRecords: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id!);
+    const w = where([
+      ['project_id = ?', params.project_id],
+      ['at >= ?', query.from],
+      ['at < ?', query.to],
+      ['source = ?', query.source],
+    ]);
+    return paginate(ctl, `SELECT * FROM usage_records${w.sql} ORDER BY at, id`, w.args, query, usageFromRow);
+  },
+  getUsageSummary: (ctl, { query }) => {
+    if (Date.parse(query.to) <= Date.parse(query.from)) throw badRequest('`to` must be after `from`');
+    const size = query.bucket === 'hour' ? 3600_000 : 86400_000;
+    if ((Date.parse(query.to) - Date.parse(query.from)) / size > 2000) throw badRequest('range too large for this bucket size');
+    return ctl.usage.summary(query);
+  },
+
+  // --- blobs, events
+  getBlob: (ctl, { params }) => {
+    const meta = ctl.blobs.meta(params.sha256!);
+    if (!meta) throw notFound('blob', params.sha256!);
+    const stream = Readable.toWeb(createReadStream(ctl.blobs.path(params.sha256!))) as ReadableStream;
+    return new Response(stream, {
+      headers: { 'content-type': meta.mime, 'content-length': String(meta.bytes), 'cache-control': 'private, max-age=31536000, immutable' },
+    });
+  },
+  streamEvents: (ctl, { c, params }) => {
+    projectExists(ctl, params.project_id!);
+    return streamSSE(c, async (stream) => {
+      const pending: LiveEvent[] = [];
+      let wake: (() => void) | null = null;
+      const unsubscribe = ctl.bus.subscribe(params.project_id!, (e) => {
+        pending.push(e);
+        wake?.();
+      });
+      let open = true;
+      stream.onAbort(() => {
+        open = false;
+        unsubscribe();
+        wake?.();
+      });
+      await stream.writeSSE({ event: 'ready', data: JSON.stringify({ map_version: ctl.map.mapVersion(params.project_id!) }) });
+      while (open) {
+        while (pending.length > 0) {
+          const e = pending.shift()!;
+          await stream.writeSSE({ event: e.type, data: JSON.stringify(e) });
+        }
+        await new Promise<void>((r) => {
+          wake = r;
+          const t = setTimeout(r, 15_000);
+          t.unref?.();
+        });
+        wake = null;
+        if (open && pending.length === 0) await stream.write(': keepalive\n\n');
+      }
+    });
+  },
+
+  // --- agent transport
+  agentPutBlob: async (ctl, { c, params }) => {
+    const data = Buffer.from(await c.req.arrayBuffer());
+    if (data.length > 64 * 1024 * 1024) throw new ControlError('bad_request', 'blob too large (64 MB max)');
+    return ctl.blobs.put(params.sha256!, data, c.req.header('content-type') ?? 'application/octet-stream');
+  },
+};

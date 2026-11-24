@@ -1,0 +1,970 @@
+// The derived map: incremental updates on every observation/step, and a full rebuild from raw data.
+//
+// Raw inputs (never rewritten): observations (+ vectors), observation_hints, steps, corrections, pair_resolutions.
+// Derived outputs (rewritten by a rebuild): screens, screen_canonicals, screen_members, uncertain_pairs, step_edges,
+// transitions, flows (+ vec_flow_intents). Derived ids are content hashes, so a rebuild reproduces them.
+import type {
+  Derivation,
+  EmbedderConfig,
+  IdentityKey,
+  MapCorrection,
+  RpcResult,
+  Screen,
+  ScreenObservation,
+  Step,
+  UncertainPair,
+} from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
+import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
+import type { EventBus } from '../events.js';
+import { all, derivationFromRow, json, observationFromRow, observationToRow, one, type Row, screenFromRow, upsert } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+import { ControlError, notFound } from '../util/errors.js';
+import { hashId, newId } from '../util/ids.js';
+import { type Decision, type Hint, MATCHER_VERSION, MatchState, type ScreenState, sameKey } from './state.js';
+
+export interface MapEngineDeps {
+  db: Db;
+  embedder: Embedder;
+  clock: Clock;
+  bus: EventBus;
+  embedderConfig: () => EmbedderConfig;
+}
+
+type IdentifyResult = RpcResult<'screen.identify'>;
+
+const ACTION_KIND: Record<string, string> = {
+  Tap: 'tap',
+  DoubleClick: 'tap',
+  RightClick: 'tap',
+  Hover: 'hover',
+  Input: 'input',
+  ClearInput: 'input',
+  KeyboardPress: 'key',
+  Scroll: 'scroll',
+  DragAndDrop: 'drag',
+};
+
+export class MapEngine {
+  private states = new Map<string, MatchState>();
+
+  constructor(private d: MapEngineDeps) {}
+
+  private get db() {
+    return this.d.db;
+  }
+  private now() {
+    return this.d.clock.now().toISOString();
+  }
+
+  // ------------------------------------------------------------------------------------------- derivations
+
+  mapVersion(projectId: string): number {
+    return one<{ v: number | null }>(this.db, 'SELECT MAX(map_version) AS v FROM derivations WHERE project_id = ?', projectId)?.v ?? 0;
+  }
+
+  currentDerivation(projectId: string): Derivation | null {
+    const r = one<Row>(this.db, 'SELECT * FROM derivations WHERE project_id = ? ORDER BY map_version DESC LIMIT 1', projectId);
+    return r ? derivationFromRow(r) : null;
+  }
+
+  private newDerivation(projectId: string, reason: Derivation['reason']): Derivation {
+    const cfg = this.d.embedderConfig();
+    const now = this.now();
+    const drv: Derivation = {
+      id: newId('derivation', this.d.clock.now().getTime()),
+      project_id: projectId,
+      reason,
+      matcher_version: MATCHER_VERSION,
+      embedder_model: this.d.embedder.model,
+      match_threshold: cfg.match_threshold,
+      started_at: now,
+      finished_at: now,
+      map_version: this.mapVersion(projectId) + 1,
+    };
+    upsert(this.db, 'derivations', { ...drv });
+    return drv;
+  }
+
+  private published(drv: Derivation): Derivation {
+    this.d.bus.publish(drv.project_id, { type: 'map.updated', map_version: drv.map_version });
+    return drv;
+  }
+
+  // ------------------------------------------------------------------------------------------- state cache
+
+  /** Load (or return cached) matching state for incremental updates: screens, canonicals, members, pairs. */
+  private state(projectId: string): MatchState {
+    const cached = this.states.get(projectId);
+    if (cached) return cached;
+    const st = new MatchState(projectId);
+    for (const r of all<Row>(this.db, 'SELECT * FROM screens WHERE project_id = ? ORDER BY rowid', projectId)) {
+      const extra = all<{ observation_id: string }>(
+        this.db,
+        'SELECT observation_id FROM screen_canonicals WHERE screen_id = ? ORDER BY rowid',
+        r.id,
+      ).map((x) => x.observation_id);
+      const canonicals = [...new Set([r.canonical_observation_id, ...extra].filter(Boolean) as string[])];
+      st.screens.set(r.id, {
+        id: r.id,
+        key: { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay },
+        name: r.name,
+        name_source: r.name_source,
+        canonicals,
+      });
+      for (const c of canonicals) {
+        const v = this.vecOf(c);
+        if (v) st.vecs.set(c, v);
+        const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM observations WHERE id = ?', c);
+        if (k) st.keys.set(c, { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay });
+      }
+    }
+    for (const m of all<Row>(
+      this.db,
+      'SELECT m.* FROM screen_members m JOIN observations o ON o.id = m.observation_id WHERE o.project_id = ?',
+      projectId,
+    )) {
+      st.members.set(m.observation_id, { screen_id: m.screen_id, method: m.method, similarity: m.similarity });
+    }
+    for (const p of all<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE project_id = ?', projectId)) {
+      const cand = st.screens.get(p.candidate_screen_id);
+      if (!cand) continue;
+      st.pairs.set(p.observation_id, {
+        observation_id: p.observation_id,
+        candidate_anchor_observation_id: cand.canonicals[0]!,
+        similarity: p.similarity,
+        grey_zone_choice: p.grey_zone_choice,
+      });
+    }
+    this.states.set(projectId, st);
+    return st;
+  }
+
+  /** Run a write transaction; if it fails the cached in-memory state may be ahead of the DB, so drop it. */
+  private guard(projectId: string, fn: () => void): void {
+    try {
+      this.db.transaction(fn)();
+    } catch (e) {
+      this.states.delete(projectId);
+      throw e;
+    }
+  }
+
+  /** Drop the cached state (after external writes such as the dev seed). */
+  invalidate(projectId?: string): void {
+    if (projectId) this.states.delete(projectId);
+    else this.states.clear();
+  }
+
+  private vecOf(observationId: string): Float32Array | undefined {
+    const r = one<{ embedding: Buffer }>(
+      this.db,
+      'SELECT v.embedding FROM vec_observations v JOIN observations o ON o.rowid = v.rowid WHERE o.id = ?',
+      observationId,
+    );
+    return r ? blobToVec(r.embedding) : undefined;
+  }
+
+  private hintOf(observationId: string): Hint | null {
+    const r = one<Row>(this.db, 'SELECT * FROM observation_hints WHERE observation_id = ?', observationId);
+    return r
+      ? {
+          predicted_anchor_observation_id: r.predicted_anchor_observation_id,
+          grey_choice: r.grey_choice,
+          grey_choice_anchor_observation_id: r.grey_choice_anchor_observation_id,
+        }
+      : null;
+  }
+
+  // ------------------------------------------------------------------------------------------- observations
+
+  /**
+   * Store an observation (idempotent by id), embed it and assign it to a screen. Used by the `observation` durable
+   * message and by `screen.identify`; whichever arrives first decides, the other gets the same answer.
+   */
+  async ingestObservation(obs: ScreenObservation, predictedScreenId: string | null = null): Promise<IdentifyResult> {
+    if (!this.exists(obs.id)) {
+      const [vec] = await this.d.embedder.embed([obs.canonical_text]);
+      this.guard(obs.project_id, () => {
+        if (this.exists(obs.id)) return;
+        const st = this.state(obs.project_id);
+        const info = this.db.prepare(
+          `INSERT INTO observations (${Object.keys(observationToRow(obs, null)).join(', ')}) VALUES (${Object.keys(
+            observationToRow(obs, null),
+          )
+            .map((k) => `@${k}`)
+            .join(', ')})`,
+        );
+        const res = info.run(observationToRow(obs, this.d.embedder.model));
+        this.db
+          .prepare('INSERT INTO vec_observations (rowid, project_id, embedding) VALUES (?, ?, ?)')
+          .run(BigInt(res.lastInsertRowid), obs.project_id, vec!);
+        const predicted = predictedScreenId ? st.screens.get(predictedScreenId) : undefined;
+        const hint: Hint | null = predicted
+          ? { predicted_anchor_observation_id: predicted.canonicals[0]!, grey_choice: null, grey_choice_anchor_observation_id: null }
+          : null;
+        if (hint) upsert(this.db, 'observation_hints', { observation_id: obs.id, ...hint, resolved_at: null });
+        const input = { id: obs.id, project_id: obs.project_id, key: obs.identity_key, vec: vec! };
+        const decision = st.decide(input, hint, this.d.embedderConfig());
+        const { screen_id, created } = st.applyDecision(input, decision, hint);
+        const drv = this.newDerivation(obs.project_id, 'incremental');
+        if (created) this.writeScreen(st, st.screens.get(screen_id)!, drv.id);
+        this.writeMember(obs.id, st, drv.id);
+        const pair = st.pairs.get(obs.id);
+        if (pair) this.writePair(st, obs.id, drv.id);
+        this.refreshScreenStats([screen_id], drv.id);
+        this.afterObservationAssigned(obs, drv.id);
+        this.published(drv);
+      });
+      const step = one<Row>(this.db, "SELECT instruction FROM steps WHERE id = ? AND tool = 'act'", obs.step_id);
+      if (step) await this.refreshFlowsAsync(obs.project_id, [normaliseAction(step.instruction)]);
+    }
+    return this.identifyResult(obs.id);
+  }
+
+  /** Store raw observations with their vectors without deriving anything (dev seed; follow with a rebuild or derived import). */
+  async importObservations(list: ScreenObservation[]): Promise<void> {
+    const fresh = list.filter((o) => !this.exists(o.id));
+    const vecs = await this.d.embedder.embed(fresh.map((o) => o.canonical_text));
+    this.db.transaction(() => {
+      fresh.forEach((o, i) => {
+        const row = observationToRow(o, this.d.embedder.model);
+        const cols = Object.keys(row);
+        const res = this.db
+          .prepare(`INSERT INTO observations (${cols.join(', ')}) VALUES (${cols.map((k) => `@${k}`).join(', ')})`)
+          .run(row);
+        this.db
+          .prepare('INSERT INTO vec_observations (rowid, project_id, embedding) VALUES (?, ?, ?)')
+          .run(BigInt(res.lastInsertRowid), o.project_id, vecs[i]!);
+      });
+    })();
+    for (const p of new Set(list.map((o) => o.project_id))) this.invalidate(p);
+  }
+
+  exists(observationId: string): boolean {
+    return !!one(this.db, 'SELECT 1 FROM observations WHERE id = ?', observationId);
+  }
+
+  getObservation(observationId: string): ScreenObservation | null {
+    const r = one<Row>(this.db, 'SELECT rowid, * FROM observations WHERE id = ?', observationId);
+    return r ? observationFromRow(r) : null;
+  }
+
+  /** The identify answer for a stored observation, computed from the current derived state. */
+  identifyResult(observationId: string): IdentifyResult {
+    const obs = one<Row>(this.db, 'SELECT project_id FROM observations WHERE id = ?', observationId);
+    if (!obs) throw notFound('observation', observationId);
+    const st = this.state(obs.project_id);
+    const member = st.members.get(observationId);
+    const screen = member ? st.screens.get(member.screen_id) : undefined;
+    if (!member || !screen) throw new ControlError('internal', `observation ${observationId} has no screen`);
+    const hint = this.hintOf(observationId);
+    const predicted = hint?.predicted_anchor_observation_id ? st.screenOf(hint.predicted_anchor_observation_id) : undefined;
+    const unexpected = !!predicted && predicted.id !== screen.id;
+    const visits = this.visits(screen.id);
+    const pair = st.pairs.get(observationId);
+    if (pair && member.method === 'grey_zone' && !hint?.grey_choice) {
+      const vec = st.vecs.get(observationId) ?? this.vecOf(observationId)!;
+      const cfg = this.d.embedderConfig();
+      const key = st.keys.get(observationId) ?? this.keyOf(observationId);
+      const candidates = [...st.screens.values()]
+        .filter((s) => st.inBucket(s, key) && sameKey(s.key, key))
+        .map((s) => ({ s, sim: st.similarity(s, vec) }))
+        .filter((x) => x.sim >= cfg.grey_zone_floor)
+        .sort((a, b) => b.sim - a.sim)
+        .slice(0, cfg.grey_zone_candidates)
+        .map((x) => ({ screen_id: x.s.id, name: x.s.name, canonical_text: this.canonicalText(x.s), similarity: x.sim }));
+      return { outcome: 'grey_zone', screen: null, similarity: member.similarity, candidates, unexpected };
+    }
+    const isNew = screen.canonicals[0] === observationId && (member.method === 'new' || member.method === 'grey_zone');
+    return {
+      outcome: isNew ? 'new' : 'matched',
+      screen: { screen_id: screen.id, name: screen.name, visits },
+      similarity: member.similarity,
+      candidates: [],
+      unexpected,
+    };
+  }
+
+  private keyOf(observationId: string): IdentityKey {
+    const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM observations WHERE id = ?', observationId)!;
+    return { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay };
+  }
+
+  private visits(screenId: string): number {
+    return one<{ visit_count: number }>(this.db, 'SELECT visit_count FROM screens WHERE id = ?', screenId)?.visit_count ?? 0;
+  }
+
+  private canonicalText(s: ScreenState): string {
+    return (
+      one<{ canonical_text: string }>(this.db, 'SELECT canonical_text FROM observations WHERE id = ?', s.canonicals[0])?.canonical_text ??
+      ''
+    );
+  }
+
+  /** The agent's grey-zone vision check: a candidate, or null for "none of these". */
+  async resolveGreyZone(observationId: string, choiceScreenId: string | null): Promise<RpcResult<'screen.resolve_grey_zone'>> {
+    const obs = one<Row>(this.db, 'SELECT project_id FROM observations WHERE id = ?', observationId);
+    if (!obs) throw notFound('observation', observationId);
+    const st = this.state(obs.project_id);
+    let anchor: string | null = null;
+    if (choiceScreenId) {
+      const s = st.screens.get(choiceScreenId);
+      if (!s) throw notFound('screen', choiceScreenId);
+      anchor = s.canonicals[0]!;
+    }
+    const prev = this.hintOf(observationId);
+    const hint: Hint = {
+      predicted_anchor_observation_id: prev?.predicted_anchor_observation_id ?? null,
+      grey_choice: choiceScreenId ? 'candidate' : 'none',
+      grey_choice_anchor_observation_id: anchor,
+    };
+    upsert(this.db, 'observation_hints', { observation_id: observationId, ...hint, resolved_at: this.now() });
+    const member = st.members.get(observationId);
+    if (member && member.screen_id === choiceScreenId) {
+      // The provisional assignment was right: only the pair's choice changes.
+      this.db.transaction(() => {
+        const pair = st.pairs.get(observationId);
+        if (pair) pair.grey_zone_choice = 'candidate';
+        const drv = this.newDerivation(obs.project_id, 'incremental');
+        if (pair) this.writePair(st, observationId, drv.id);
+        this.published(drv);
+      })();
+    } else {
+      // A different answer changes what later observations matched against: replay from raw.
+      await this.rebuild(obs.project_id, 'incremental');
+    }
+    const after = this.state(obs.project_id);
+    const s = after.screenOf(observationId)!;
+    return { screen_id: s.id, name: s.name, is_new: s.canonicals[0] === observationId };
+  }
+
+  // ------------------------------------------------------------------------------------------- steps
+
+  /** Call after a step is stored: derive its edge (and the next one's, in case steps arrived out of order). */
+  async onStep(step: Step): Promise<void> {
+    this.db.transaction(() => {
+      const drv = this.newDerivation(step.project_id, 'incremental');
+      const touched = new Set<string>([step.id]);
+      const next = one<{ id: string }>(
+        this.db,
+        'SELECT id FROM steps WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT 1',
+        step.session_id,
+        step.seq,
+      );
+      if (next) touched.add(next.id);
+      this.refreshEdges([...touched], drv.id);
+      this.published(drv);
+    })();
+    if (step.tool === 'act') await this.refreshFlowsAsync(step.project_id, [normaliseAction(step.instruction)]);
+  }
+
+  private afterObservationAssigned(obs: ScreenObservation, drvId: string): void {
+    const step = one<{ id: string; session_id: string; seq: number }>(
+      this.db,
+      'SELECT id, session_id, seq FROM steps WHERE id = ?',
+      obs.step_id,
+    );
+    if (!step) return;
+    const ids = [step.id];
+    const next = one<{ id: string }>(
+      this.db,
+      'SELECT id FROM steps WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT 1',
+      step.session_id,
+      step.seq,
+    );
+    if (next) ids.push(next.id);
+    this.refreshEdges(ids, drvId);
+  }
+
+  // ------------------------------------------------------------------------------------------- corrections
+
+  async createCorrection(projectId: string, change: MapCorrection['change'], createdBy: string): Promise<MapCorrection> {
+    const anchors =
+      change.kind === 'merge'
+        ? change.anchor_observation_ids
+        : change.kind === 'split'
+          ? change.groups.flat()
+          : [change.anchor_observation_id];
+    for (const a of anchors) {
+      const r = one<Row>(this.db, 'SELECT project_id FROM observations WHERE id = ?', a);
+      if (!r || r.project_id !== projectId) throw new ControlError('bad_request', `observation ${a} is not in project ${projectId}`);
+    }
+    const c: MapCorrection = {
+      id: newId('correction', this.d.clock.now().getTime()),
+      project_id: projectId,
+      created_at: this.now(),
+      created_by: createdBy,
+      undone_at: null,
+      change,
+    };
+    const after = one<{ r: number | null }>(this.db, 'SELECT MAX(rowid) AS r FROM observations WHERE project_id = ?', projectId)?.r ?? 0;
+    upsert(this.db, 'corrections', {
+      id: c.id,
+      project_id: projectId,
+      kind: change.kind,
+      change_json: json(change),
+      created_at: c.created_at,
+      created_by: createdBy,
+      undone_at: null,
+      after_observation_rowid: after,
+    });
+    await this.rebuild(projectId, 'correction');
+    return c;
+  }
+
+  async undoCorrection(correctionId: string): Promise<MapCorrection> {
+    const r = one<Row>(this.db, 'SELECT * FROM corrections WHERE id = ?', correctionId);
+    if (!r) throw notFound('correction', correctionId);
+    if (r.undone_at) throw new ControlError('conflict', `correction ${correctionId} is already undone`);
+    this.db.prepare('UPDATE corrections SET undone_at = ? WHERE id = ?').run(this.now(), correctionId);
+    await this.rebuild(r.project_id, 'correction');
+    const u = one<Row>(this.db, 'SELECT * FROM corrections WHERE id = ?', correctionId)!;
+    return {
+      id: u.id,
+      project_id: u.project_id,
+      created_at: u.created_at,
+      created_by: u.created_by,
+      undone_at: u.undone_at,
+      change: JSON.parse(u.change_json),
+    };
+  }
+
+  /** User review of an uncertain pair: same → merge into the candidate; different → split it out. */
+  async resolvePair(pairId: string, same: boolean, by: string): Promise<UncertainPair> {
+    const p = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE id = ?', pairId);
+    if (!p) throw notFound('uncertain pair', pairId);
+    const st = this.state(p.project_id);
+    const assigned = st.screenOf(p.observation_id);
+    const candidate = st.screens.get(p.candidate_screen_id);
+    let correctionId: string | null = null;
+    if (assigned && candidate) {
+      if (same && assigned.id !== candidate.id) {
+        const c = await this.createCorrection(
+          p.project_id,
+          {
+            kind: 'merge',
+            anchor_observation_ids: [candidate.canonicals[0]!, p.observation_id],
+            name: null,
+            screen_ids_at_time: [candidate.id, assigned.id],
+          },
+          by,
+        );
+        correctionId = c.id;
+      } else if (!same && assigned.id === candidate.id && candidate.canonicals[0] !== p.observation_id) {
+        const c = await this.createCorrection(
+          p.project_id,
+          { kind: 'split', groups: [[candidate.canonicals[0]!], [p.observation_id]], names: null, screen_id_at_time: candidate.id },
+          by,
+        );
+        correctionId = c.id;
+      }
+    }
+    upsert(this.db, 'pair_resolutions', {
+      observation_id: p.observation_id,
+      project_id: p.project_id,
+      same: same ? 1 : 0,
+      correction_id: correctionId,
+      resolved_at: this.now(),
+    });
+    const st2 = this.state(p.project_id);
+    this.db.transaction(() => {
+      const drv = this.newDerivation(p.project_id, 'correction');
+      if (st2.pairs.has(p.observation_id)) this.writePair(st2, p.observation_id, drv.id);
+      this.published(drv);
+    })();
+    const out = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
+    if (!out) throw notFound('uncertain pair', pairId);
+    return pairFromRowStrict(out);
+  }
+
+  // ------------------------------------------------------------------------------------------- rebuild
+
+  /** Delete the derived layer and replay all raw data. Embeds anything not yet embedded with the current model. */
+  async rebuild(projectId: string, reason: Derivation['reason'] = 'manual'): Promise<Derivation> {
+    const model = this.d.embedder.model;
+    const stale = all<Row>(
+      this.db,
+      'SELECT o.rowid, o.id, o.canonical_text FROM observations o LEFT JOIN vec_observations v ON v.rowid = o.rowid WHERE o.project_id = ? AND (o.embedding_model IS NOT ? OR v.rowid IS NULL)',
+      projectId,
+      model,
+    );
+    if (stale.length > 0) {
+      const vecs = await this.d.embedder.embed(stale.map((r) => r.canonical_text));
+      this.db.transaction(() => {
+        stale.forEach((r, i) => {
+          this.db.prepare('DELETE FROM vec_observations WHERE rowid = ?').run(BigInt(r.rowid));
+          this.db
+            .prepare('INSERT INTO vec_observations (rowid, project_id, embedding) VALUES (?, ?, ?)')
+            .run(BigInt(r.rowid), projectId, vecs[i]!);
+          this.db.prepare('UPDATE observations SET embedding_model = ? WHERE rowid = ?').run(model, r.rowid);
+        });
+      })();
+    }
+    await this.ensureIntentVecs(projectId);
+
+    let drv!: Derivation;
+    this.db.transaction(() => {
+      drv = this.newDerivation(projectId, reason);
+      const cfg = this.d.embedderConfig();
+      const st = new MatchState(projectId);
+      const obsRows = all<Row>(
+        this.db,
+        `SELECT o.rowid AS rowid, o.id, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
+                h.grey_choice, h.grey_choice_anchor_observation_id
+           FROM observations o JOIN vec_observations v ON v.rowid = o.rowid
+           LEFT JOIN observation_hints h ON h.observation_id = o.id
+          WHERE o.project_id = ? ORDER BY o.rowid`,
+        projectId,
+      );
+      const corrections = all<Row>(
+        this.db,
+        'SELECT * FROM corrections WHERE project_id = ? AND undone_at IS NULL ORDER BY after_observation_rowid, created_at, id',
+        projectId,
+      ).map((r) => ({ after: r.after_observation_rowid as number, c: { ...r, change: JSON.parse(r.change_json) } as MapCorrection }));
+      let ci = 0;
+      for (const r of obsRows) {
+        while (ci < corrections.length && corrections[ci]!.after < r.rowid) st.applyCorrection(corrections[ci++]!.c);
+        const key: IdentityKey = { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay };
+        const input = { id: r.id, project_id: projectId, key, vec: blobToVec(r.embedding) };
+        const hint: Hint | null =
+          r.predicted_anchor_observation_id || r.grey_choice
+            ? {
+                predicted_anchor_observation_id: r.predicted_anchor_observation_id,
+                grey_choice: r.grey_choice,
+                grey_choice_anchor_observation_id: r.grey_choice_anchor_observation_id,
+              }
+            : null;
+        const decision: Decision = st.decide(input, hint, cfg);
+        st.applyDecision(input, decision, hint);
+      }
+      while (ci < corrections.length) st.applyCorrection(corrections[ci++]!.c);
+
+      this.clearDerived(projectId);
+      for (const s of st.screens.values()) this.writeScreen(st, s, drv.id);
+      for (const obsId of st.members.keys()) this.writeMember(obsId, st, drv.id);
+      for (const obsId of st.pairs.keys()) this.writePair(st, obsId, drv.id);
+      this.refreshScreenStats([...st.screens.keys()], drv.id);
+      const steps = all<{ id: string }>(this.db, 'SELECT id FROM steps WHERE project_id = ? ORDER BY rowid', projectId).map((r) => r.id);
+      this.refreshEdges(steps, drv.id);
+      this.recomputeFlows(projectId, drv.id);
+      this.states.set(projectId, st);
+    })();
+    return this.published(drv);
+  }
+
+  private clearDerived(projectId: string): void {
+    const db = this.db;
+    db.prepare('DELETE FROM uncertain_pairs WHERE project_id = ?').run(projectId);
+    db.prepare('DELETE FROM screen_members WHERE observation_id IN (SELECT id FROM observations WHERE project_id = ?)').run(projectId);
+    db.prepare('DELETE FROM step_edges WHERE project_id = ?').run(projectId);
+    db.prepare('DELETE FROM transitions WHERE project_id = ?').run(projectId);
+    for (const r of all<{ rowid: number }>(db, 'SELECT rowid FROM flows WHERE project_id = ?', projectId)) {
+      db.prepare('DELETE FROM vec_flow_intents WHERE rowid = ?').run(BigInt(r.rowid));
+    }
+    db.prepare('DELETE FROM flows WHERE project_id = ?').run(projectId);
+    db.prepare('DELETE FROM screen_canonicals WHERE screen_id IN (SELECT id FROM screens WHERE project_id = ?)').run(projectId);
+    db.prepare('DELETE FROM screens WHERE project_id = ?').run(projectId);
+  }
+
+  // ------------------------------------------------------------------------------------------- writers
+
+  private writeScreen(st: MatchState, s: ScreenState, drvId: string): void {
+    const canon = one<Row>(
+      this.db,
+      'SELECT canonical_text, image_json, key_area, key_kind, key_overlay FROM observations WHERE id = ?',
+      s.canonicals[0],
+    );
+    const prev = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', s.id);
+    const row = {
+      id: s.id,
+      project_id: st.projectId,
+      name: s.name,
+      name_source: s.name_source,
+      key_area: s.key.area,
+      key_kind: s.key.kind,
+      key_overlay: s.key.overlay,
+      canonical_observation_id: s.canonicals[0] ?? null,
+      canonical_text: canon?.canonical_text ?? '',
+      thumbnail_json: canon?.image_json ?? null,
+      visit_count: prev?.visit_count ?? 0,
+      observation_count: prev?.observation_count ?? 0,
+      first_seen_at: prev?.first_seen_at ?? null,
+      last_seen_at: prev?.last_seen_at ?? null,
+      regions_seen_json: prev?.regions_seen_json ?? '[]',
+      has_unseen_scroll: prev?.has_unseen_scroll ?? 0,
+      seed_only: 0,
+      changed_in_build: null,
+      derivation_id: drvId,
+    };
+    if (prev) {
+      this.db
+        .prepare(
+          `UPDATE screens SET name=@name, name_source=@name_source, key_area=@key_area, key_kind=@key_kind, key_overlay=@key_overlay,
+             canonical_observation_id=@canonical_observation_id, canonical_text=@canonical_text, thumbnail_json=@thumbnail_json,
+             derivation_id=@derivation_id WHERE id=@id`,
+        )
+        .run(row);
+    } else {
+      upsert(this.db, 'screens', row);
+    }
+    this.db.prepare('DELETE FROM screen_canonicals WHERE screen_id = ?').run(s.id);
+    for (const c of s.canonicals) {
+      upsert(this.db, 'screen_canonicals', { observation_id: c, screen_id: s.id, derivation_id: drvId });
+    }
+  }
+
+  private writeMember(obsId: string, st: MatchState, drvId: string): void {
+    const m = st.members.get(obsId)!;
+    upsert(this.db, 'screen_members', {
+      observation_id: obsId,
+      screen_id: m.screen_id,
+      method: m.method,
+      similarity: m.similarity,
+      derivation_id: drvId,
+    });
+  }
+
+  private writePair(st: MatchState, obsId: string, drvId: string): void {
+    const p = st.pairs.get(obsId)!;
+    const obs = one<Row>(this.db, 'SELECT captured_at FROM observations WHERE id = ?', obsId)!;
+    const res = one<Row>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', obsId);
+    const assigned = st.screenOf(obsId);
+    const candidate = st.screenOf(p.candidate_anchor_observation_id);
+    if (!assigned || !candidate) return;
+    upsert(this.db, 'uncertain_pairs', {
+      id: hashId('uncertainPair', st.projectId, obsId),
+      project_id: st.projectId,
+      observation_id: obsId,
+      candidate_screen_id: candidate.id,
+      assigned_screen_id: assigned.id,
+      similarity: p.similarity,
+      grey_zone_choice: p.grey_zone_choice,
+      status: res ? (res.same ? 'resolved_same' : 'resolved_different') : 'open',
+      resolution_correction_id: res?.correction_id ?? null,
+      created_at: obs.captured_at,
+      derivation_id: drvId,
+    });
+  }
+
+  /** Recompute counts, first/last seen and scroll coverage of screens from their members. */
+  private refreshScreenStats(screenIds: string[], drvId: string): void {
+    const q = this.db.prepare(
+      `SELECT o.step_id, o.captured_at, o.scroll_json, o.description_json FROM screen_members m
+         JOIN observations o ON o.id = m.observation_id WHERE m.screen_id = ?`,
+    );
+    const upd = this.db.prepare(
+      `UPDATE screens SET visit_count=?, observation_count=?, first_seen_at=?, last_seen_at=?, regions_seen_json=?,
+         has_unseen_scroll=?, derivation_id=? WHERE id=?`,
+    );
+    for (const id of new Set(screenIds)) {
+      const rows = q.all(id) as Row[];
+      const stepIds = new Set<string>();
+      const bands = new Set<number>();
+      let first: string | null = null;
+      let last: string | null = null;
+      let scrollable = false;
+      let bottomSeen = false;
+      for (const r of rows) {
+        stepIds.add(r.step_id);
+        if (!first || r.captured_at < first) first = r.captured_at;
+        if (!last || r.captured_at > last) last = r.captured_at;
+        const d = JSON.parse(r.description_json);
+        const sc = JSON.parse(r.scroll_json);
+        if (d.scrollable?.vertical) {
+          scrollable = true;
+          bands.add(Math.min(9, Math.floor((sc.vertical ?? 0) * 10)));
+          if (d.more_content?.below === false) bottomSeen = true;
+        }
+      }
+      upd.run(stepIds.size, rows.length, first, last, json([...bands].sort((a, b) => a - b)), scrollable && !bottomSeen ? 1 : 0, drvId, id);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- edges, transitions
+
+  private screenOfObs(obsId: string): string | null {
+    return one<{ screen_id: string }>(this.db, 'SELECT screen_id FROM screen_members WHERE observation_id = ?', obsId)?.screen_id ?? null;
+  }
+
+  /** Last assigned screen of a step's observations. */
+  private lastScreenOfStep(observationIds: string[]): string | null {
+    for (let i = observationIds.length - 1; i >= 0; i--) {
+      const s = this.screenOfObs(observationIds[i]!);
+      if (s) return s;
+    }
+    return null;
+  }
+
+  /** Re-derive the edges of these steps and the transitions they touch. */
+  private refreshEdges(stepIds: string[], drvId: string): void {
+    const touched = new Map<string, { project_id: string; from: string; action: string }>();
+    const mark = (project_id: string, from: string, action: string) => touched.set(`${from}\u0000${action}`, { project_id, from, action });
+    for (const sid of stepIds) {
+      const old = one<Row>(this.db, 'SELECT * FROM step_edges WHERE step_id = ?', sid);
+      if (old) {
+        mark(old.project_id, old.from_screen_id, old.action);
+        this.db.prepare('DELETE FROM step_edges WHERE step_id = ?').run(sid);
+      }
+      const r = one<Row>(this.db, 'SELECT * FROM steps WHERE id = ?', sid);
+      if (!r || r.tool !== 'act') continue;
+      const obsIds: string[] = JSON.parse(r.observation_ids_json);
+      const screens = obsIds.map((o) => this.screenOfObs(o)).filter((s): s is string => !!s);
+      if (screens.length === 0) continue;
+      let from: string | null = null;
+      const prevSteps = this.db.prepare('SELECT observation_ids_json FROM steps WHERE session_id = ? AND seq < ? ORDER BY seq DESC');
+      for (const p of prevSteps.iterate(r.session_id, r.seq) as Iterable<Row>) {
+        from = this.lastScreenOfStep(JSON.parse(p.observation_ids_json));
+        if (from) break;
+      }
+      if (!from) continue;
+      const substeps: Step['substeps'] = JSON.parse(r.substeps_json);
+      const kinds = substeps.filter((s) => s.kind === 'action' && s.action_type).map((s) => ACTION_KIND[s.action_type!] ?? 'other');
+      const path = dedupeConsecutive([from, ...screens]);
+      const action = normaliseAction(r.instruction);
+      const lastKind = /\bback\b/i.test(action) ? 'back' : (kinds.at(-1) ?? 'other');
+      const replay = substeps.flatMap((s) => (s.kind === 'plan' && s.yaml_flow ? s.yaml_flow : []));
+      upsert(this.db, 'step_edges', {
+        step_id: sid,
+        project_id: r.project_id,
+        session_id: r.session_id,
+        from_screen_id: from,
+        to_screen_id: screens.at(-1)!,
+        action,
+        action_kind: lastKind,
+        started_at: r.started_at,
+        replay_json: json(replay),
+        path_json: json({ screens: path, kinds }),
+        derivation_id: drvId,
+      });
+      mark(r.project_id, from, action);
+    }
+    for (const t of touched.values()) this.refreshTransitions(t.project_id, t.from, t.action, drvId);
+  }
+
+  /** Transitions for (from, action) = aggregate of the step edges with that key. */
+  private refreshTransitions(projectId: string, from: string, action: string, drvId: string): void {
+    this.db.prepare('DELETE FROM transitions WHERE project_id = ? AND from_screen_id = ? AND action = ?').run(projectId, from, action);
+    const edges = all<Row>(
+      this.db,
+      'SELECT * FROM step_edges WHERE project_id = ? AND from_screen_id = ? AND action = ? ORDER BY started_at, step_id',
+      projectId,
+      from,
+      action,
+    );
+    const byTo = new Map<string, Row[]>();
+    for (const e of edges) byTo.set(e.to_screen_id, [...(byTo.get(e.to_screen_id) ?? []), e]);
+    const outcomes = byTo.size;
+    for (const [to, es] of byTo) {
+      const first = es[0]!;
+      const last = es.at(-1)!;
+      upsert(this.db, 'transitions', {
+        id: hashId('transition', projectId, from, action, to),
+        project_id: projectId,
+        from_screen_id: from,
+        to_screen_id: to,
+        action,
+        action_kind: last.action_kind,
+        replay_json: last.replay_json,
+        traversals: es.length,
+        outcome_count: outcomes,
+        nondeterministic: outcomes > 1 ? 1 : 0,
+        first_step_id: first.step_id,
+        last_step_id: last.step_id,
+        last_seen_at: last.started_at,
+        derivation_id: drvId,
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- flows
+
+  private flowCandidates(
+    projectId: string,
+  ): { step_id: string; session_id: string; started_at: string; intent: string; screens: string[]; kinds: string[] }[] {
+    return all<Row>(
+      this.db,
+      `SELECT e.step_id, e.session_id, e.started_at, e.action, e.path_json FROM step_edges e JOIN steps s ON s.id = e.step_id
+        WHERE e.project_id = ? ORDER BY s.rowid`,
+      projectId,
+    )
+      .map((r) => {
+        const p = JSON.parse(r.path_json) as { screens: string[]; kinds: string[] };
+        return {
+          step_id: r.step_id,
+          session_id: r.session_id,
+          started_at: r.started_at,
+          intent: r.action,
+          screens: p.screens,
+          kinds: p.kinds,
+        };
+      })
+      .filter((c) => new Set(c.screens).size >= 2 && c.kinds.length >= 2);
+  }
+
+  /** Make sure intent texts (normalised act instructions) have cached vectors. Default: every act in the project. */
+  private async ensureIntentVecs(projectId: string, texts?: string[]): Promise<void> {
+    const intents = [
+      ...new Set(
+        texts ??
+          all<{ instruction: string | null }>(
+            this.db,
+            "SELECT instruction FROM steps WHERE project_id = ? AND tool = 'act'",
+            projectId,
+          ).map((r) => normaliseAction(r.instruction)),
+      ),
+    ];
+    const model = this.d.embedder.model;
+    const missing = intents.filter((t) => !one(this.db, 'SELECT 1 FROM text_embeddings WHERE model = ? AND text = ?', model, t));
+    if (missing.length === 0) return;
+    const vecs = await this.d.embedder.embed(missing);
+    this.db.transaction(() => {
+      missing.forEach((t, i) => {
+        upsert(this.db, 'text_embeddings', { model, text: t, embedding: vecToBlob(vecs[i]!) });
+      });
+    })();
+  }
+
+  private async refreshFlowsAsync(projectId: string, texts: string[]): Promise<void> {
+    await this.ensureIntentVecs(projectId, texts);
+    this.db.transaction(() => {
+      const drv = this.currentDerivation(projectId);
+      if (drv) this.recomputeFlows(projectId, drv.id);
+    })();
+  }
+
+  /**
+   * Flows = multi-action acts that cross at least two screens, grouped by screen sequence plus intent similarity
+   * (decision M9). Recomputed per project from the step edges (cheap: only multi-screen acts qualify).
+   */
+  private recomputeFlows(projectId: string, drvId: string): void {
+    const model = this.d.embedder.model;
+    const threshold = this.d.embedderConfig().flow_intent_threshold;
+    const vec = (t: string) => {
+      const r = one<{ embedding: Buffer }>(this.db, 'SELECT embedding FROM text_embeddings WHERE model = ? AND text = ?', model, t);
+      return r ? blobToVec(r.embedding) : null;
+    };
+    interface F {
+      id: string;
+      intent: string;
+      vec: Float32Array;
+      screens: string[];
+      kinds: string[];
+      times: number;
+      last: string;
+      sessions: string[];
+    }
+    const flows: F[] = [];
+    for (const c of this.flowCandidates(projectId)) {
+      const v = vec(c.intent);
+      if (!v) continue;
+      const sig = c.screens.join('>');
+      const hit = flows.find((f) => f.screens.join('>') === sig && cos(f.vec, v) >= threshold);
+      if (hit) {
+        hit.times++;
+        if (c.started_at > hit.last) hit.last = c.started_at;
+        if (!hit.sessions.includes(c.session_id)) hit.sessions.push(c.session_id);
+      } else {
+        flows.push({
+          id: hashId('flow', projectId, c.step_id),
+          intent: c.intent,
+          vec: v,
+          screens: c.screens,
+          kinds: c.kinds,
+          times: 1,
+          last: c.started_at,
+          sessions: [c.session_id],
+        });
+      }
+    }
+    const existing = new Map(all<Row>(this.db, 'SELECT rowid, * FROM flows WHERE project_id = ?', projectId).map((r) => [r.id, r]));
+    const keep = new Set(flows.map((f) => f.id));
+    for (const [id, r] of existing) {
+      if (keep.has(id)) continue;
+      this.db.prepare('DELETE FROM vec_flow_intents WHERE rowid = ?').run(BigInt(r.rowid));
+      this.db.prepare('DELETE FROM flows WHERE id = ?').run(id);
+    }
+    for (const f of flows) {
+      const prev = existing.get(f.id);
+      const row = {
+        project_id: projectId,
+        intent: f.intent,
+        screen_ids_json: json(f.screens),
+        action_kinds_json: json(f.kinds),
+        times_covered: f.times,
+        last_covered_at: f.last,
+        session_ids_json: json(f.sessions),
+      };
+      if (prev) {
+        const changed = Object.entries(row).some(([k, v]) => prev[k] !== v);
+        if (changed) {
+          this.db
+            .prepare(
+              `UPDATE flows SET intent=@intent, screen_ids_json=@screen_ids_json, action_kinds_json=@action_kinds_json, times_covered=@times_covered,
+                 last_covered_at=@last_covered_at, session_ids_json=@session_ids_json, derivation_id=@derivation_id WHERE id=@id`,
+            )
+            .run({ ...row, id: f.id, derivation_id: drvId });
+        }
+      } else {
+        const res = this.db
+          .prepare(
+            `INSERT INTO flows (id, project_id, intent, screen_ids_json, action_kinds_json, times_covered, last_covered_at, session_ids_json, derivation_id)
+             VALUES (@id, @project_id, @intent, @screen_ids_json, @action_kinds_json, @times_covered, @last_covered_at, @session_ids_json, @derivation_id)`,
+          )
+          .run({ ...row, id: f.id, derivation_id: drvId });
+        this.db
+          .prepare('INSERT INTO vec_flow_intents (rowid, project_id, embedding) VALUES (?, ?, ?)')
+          .run(BigInt(res.lastInsertRowid), projectId, f.vec);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- reads
+
+  screens(projectId: string): Screen[] {
+    return all<Row>(this.db, 'SELECT * FROM screens WHERE project_id = ? ORDER BY first_seen_at, id', projectId).map(screenFromRow);
+  }
+
+  /** Canonical vectors per screen (for find_screen). */
+  screenVectors(projectId: string): Map<string, Float32Array[]> {
+    const st = this.state(projectId);
+    const out = new Map<string, Float32Array[]>();
+    for (const s of st.screens.values())
+      out.set(
+        s.id,
+        s.canonicals.map((c) => st.vecs.get(c)).filter((v): v is Float32Array => !!v),
+      );
+    return out;
+  }
+}
+
+function cos(a: Float32Array, b: Float32Array): number {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i]! * b[i]!;
+  return s;
+}
+
+export function normaliseAction(instruction: string | null): string {
+  const s = (instruction ?? '').trim().replace(/\s+/g, ' ');
+  return s.length > 0 ? s : 'act';
+}
+
+function dedupeConsecutive(xs: string[]): string[] {
+  return xs.filter((x, i) => i === 0 || xs[i - 1] !== x);
+}
+
+function pairFromRowStrict(r: Row): UncertainPair {
+  return {
+    id: r.id,
+    project_id: r.project_id,
+    observation_id: r.observation_id,
+    candidate_screen_id: r.candidate_screen_id,
+    assigned_screen_id: r.assigned_screen_id,
+    similarity: r.similarity,
+    grey_zone_choice: r.grey_zone_choice,
+    status: r.status,
+    resolution_correction_id: r.resolution_correction_id,
+    created_at: r.created_at,
+    derivation_id: r.derivation_id,
+  };
+}

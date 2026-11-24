@@ -1,0 +1,427 @@
+// Runs, jobs and the job queue: start a run (one job per fleet slot), hand queued jobs to idle connected agents as
+// durable `job.assign` frames, track job/session events, enforce timeouts and stop runs gracefully.
+import type {
+  AgentSession,
+  ApiBody,
+  ControlMessage,
+  Job,
+  JobAssignment,
+  JobStatus as JobStatusSchema,
+  Mode,
+  Persona,
+  Run,
+  SessionBriefing,
+} from '@roverqa/shared';
+import type { z } from 'zod';
+import type { Db } from '../db/migrate.js';
+import type { EventBus } from '../events.js';
+import type { Memory } from '../memory/memory.js';
+import type { SecretStore } from '../secrets.js';
+import type { SettingsStore } from '../settings.js';
+import type { RawStore } from '../store/raw.js';
+import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+import { badRequest, ControlError } from '../util/errors.js';
+import { newId } from '../util/ids.js';
+
+type JobStatus = z.infer<typeof JobStatusSchema>;
+
+/** What runs need from the agent hub. */
+export interface AgentLink {
+  isConnected(agentId: string): boolean;
+  /** Persist a durable control→agent frame in the outbox and send it if the agent is connected. */
+  sendDurable<T extends DurableControlType>(agentId: string, type: T, payload: DurablePayload<T>): void;
+}
+export type DurableControlType = 'job.assign' | 'job.stop' | 'agent.command' | 'vision.update';
+export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
+
+const TERMINAL: JobStatus[] = ['completed', 'failed', 'cancelled'];
+const ACTIVE: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
+
+type StartRunBody = ApiBody<'startRun'>;
+
+export class Runs {
+  /** Agents that rejected a job: don't offer it to them again (in memory; resets on restart). */
+  private rejectedBy = new Map<string, Set<string>>();
+  private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
+  link: AgentLink | null = null;
+
+  constructor(
+    private db: Db,
+    private clock: Clock,
+    private bus: EventBus,
+    private store: RawStore,
+    private settings: SettingsStore,
+    private secrets: SecretStore,
+    private memory: Memory,
+  ) {}
+
+  private now() {
+    return this.clock.now().toISOString();
+  }
+
+  private emitRun(run: Run) {
+    this.bus.publish(run.project_id, { type: 'run.updated', run });
+  }
+  private emitJob(job: Job) {
+    this.bus.publish(job.project_id, { type: 'job.updated', job });
+  }
+  private saveJob(job: Job) {
+    this.store.putJob(job);
+    this.emitJob(job);
+  }
+
+  // ------------------------------------------------------------------------------------------- start / stop
+
+  startRun(projectId: string, body: StartRunBody): Run {
+    const project = this.store.project(projectId);
+    const settings = this.settings.get();
+    if (!settings.vision_endpoints.some((e) => e.id === project.vision_roles.insight_endpoint_id)) {
+      throw badRequest(`vision endpoint ${project.vision_roles.insight_endpoint_id} is not configured in settings`);
+    }
+    for (const entry of body.fleet) {
+      if (!project.personas.some((p) => p.id === entry.persona_id))
+        throw badRequest(`persona ${entry.persona_id} is not in project ${projectId}`);
+      if (entry.mode.kind === 'mission' && entry.mode.timeout_minutes === null && !entry.mode.no_timeout_acknowledged) {
+        throw badRequest('a mission without a timeout needs no_timeout_acknowledged (decision R4)');
+      }
+    }
+    const t = this.clock.now().getTime();
+    const run: Run = {
+      id: newId('run', t),
+      project_id: projectId,
+      status: 'queued',
+      fleet: body.fleet.map((f) => ({ ...f, count: f.count ?? 1 })) as Run['fleet'],
+      build_id: body.build_id ?? null,
+      changelog: body.changelog ?? null,
+      created_at: this.now(),
+      started_at: null,
+      ended_at: null,
+      end_reason: null,
+      report: null,
+    };
+    this.db.transaction(() => {
+      this.store.putRun(run);
+      for (const entry of run.fleet) {
+        for (let i = 0; i < entry.count; i++) {
+          this.store.putJob({
+            id: newId('job', t),
+            project_id: projectId,
+            run_id: run.id,
+            kind: entry.mode.kind,
+            persona_id: entry.persona_id,
+            mode: entry.mode,
+            finding_id: null,
+            agent_id: null,
+            status: 'queued',
+            created_at: this.now(),
+            started_at: null,
+            ended_at: null,
+            outcome_summary: null,
+          });
+        }
+      }
+    })();
+    this.emitRun(run);
+    this.tick();
+    return this.store.run(run.id);
+  }
+
+  /** Graceful stop: queued jobs are cancelled, active ones get a durable job.stop. */
+  stopRun(runId: string, reason: string): Run {
+    const run = this.store.run(runId);
+    if (['completed', 'failed', 'cancelled'].includes(run.status)) return run;
+    this.stopReasons.set(runId, 'manual_stop');
+    this.store.putRun({ ...run, status: 'stopping' });
+    for (const job of this.store.jobsOfRun(runId)) this.stopJob(job, reason);
+    this.finishRunIfDone(runId);
+    const out = this.store.run(runId);
+    this.emitRun(out);
+    return out;
+  }
+
+  private stopJob(job: Job, reason: string): void {
+    if (job.status === 'queued') {
+      this.saveJob({ ...job, status: 'cancelled', ended_at: this.now() });
+      return;
+    }
+    if (!ACTIVE.includes(job.status) || job.status === 'stopping' || !job.agent_id) return;
+    this.link?.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
+    this.saveJob({ ...job, status: 'stopping' });
+  }
+
+  /** Dashboard agent command. `stop` stops the agent's current job; the others are durable agent.command frames. */
+  commandAgent(agentId: string, command: 'pause' | 'resume' | 'wipe' | 'reset' | 'stop'): boolean {
+    const agent = this.store.agent(agentId);
+    if (!agent) throw new ControlError('not_found', `agent ${agentId} not found`);
+    if (command === 'stop') {
+      if (!agent.current_job_id) return false;
+      this.stopJob(this.store.job(agent.current_job_id), 'stopped from the dashboard');
+      return true;
+    }
+    this.link?.sendDurable(agentId, 'agent.command', { command, version: null });
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------------------- queue
+
+  /** Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically. */
+  tick(): void {
+    this.assignQueued();
+    this.enforceTimeouts();
+  }
+
+  private idleAgents(): string[] {
+    return all<Row>(this.db, "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL ORDER BY last_heartbeat_at, id")
+      .map(agentFromRow)
+      .filter((a) => this.link?.isConnected(a.id))
+      .map((a) => a.id);
+  }
+
+  private assignQueued(): void {
+    if (!this.link) return;
+    const queued = all<Row>(this.db, "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at, id").map((r) =>
+      this.store.job(r.id),
+    );
+    let idle = this.idleAgents();
+    for (const job of queued) {
+      const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
+      if (!agentId) continue;
+      idle = idle.filter((a) => a !== agentId);
+      this.assign(job, agentId);
+    }
+  }
+
+  private assign(job: Job, agentId: string): void {
+    const assigned: Job = { ...job, agent_id: agentId, status: 'assigned' };
+    const payload = this.assignment(assigned);
+    this.db.transaction(() => {
+      this.store.putJob(assigned);
+      this.db.prepare("UPDATE agents SET current_job_id = ?, status = 'busy' WHERE id = ?").run(job.id, agentId);
+      if (job.run_id) {
+        const run = this.store.run(job.run_id);
+        if (run.status === 'queued') this.store.putRun({ ...run, status: 'running', started_at: this.now() });
+      }
+    })();
+    this.link!.sendDurable(agentId, 'job.assign', payload);
+    this.emitJob(assigned);
+    if (job.run_id) this.emitRun(this.store.run(job.run_id));
+    this.emitAgent(agentId);
+  }
+
+  private emitAgent(agentId: string) {
+    const a = this.store.agent(agentId);
+    if (a)
+      this.bus.publish(null, {
+        type: 'agent.updated',
+        agent: a,
+        status: a.status === 'busy' ? 'busy' : a.status === 'paused' ? 'paused' : 'idle',
+      });
+  }
+
+  /** Everything an agent needs for one job (JobAssignment). Repro jobs (W2) add `repro`. */
+  assignment(job: Job): JobAssignment {
+    const project = this.store.project(job.project_id);
+    const settings = this.settings.get();
+    const persona = project.personas.find((p) => p.id === job.persona_id);
+    if (!persona) throw badRequest(`persona ${job.persona_id} not found`);
+    const endpoint = (id: string | null) => settings.vision_endpoints.find((e) => e.id === id) ?? null;
+    const insight = endpoint(project.vision_roles.insight_endpoint_id);
+    if (!insight) throw badRequest(`vision endpoint ${project.vision_roles.insight_endpoint_id} is not configured`);
+    const run = job.run_id ? this.store.run(job.run_id) : null;
+    return {
+      job,
+      persona,
+      brain: { ...settings.brain, model: persona.brain_model ?? settings.brain.model },
+      vision: { insight, locate: endpoint(project.vision_roles.locate_endpoint_id), cost: settings.vision_cost },
+      timeouts: settings.timeouts,
+      briefing: this.briefing(job, persona),
+      credentials: this.secrets.values(job.project_id),
+      pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
+      repro: null,
+    };
+  }
+
+  /** Session briefing snapshot from memory (spec §6.2a). Steering refinements are W2. */
+  briefing(job: Job, persona: Persona): SessionBriefing {
+    const project = this.store.project(job.project_id);
+    const recall = this.memory.recall({ job_id: job.id });
+    const mode = job.mode as Mode | null;
+    return {
+      project_name: project.name,
+      persona_prompt: persona.system_prompt,
+      mode: job.kind,
+      mission_goal: mode?.kind === 'mission' ? mode.goal : null,
+      handover_summary: null,
+      known_screens: recall.screens,
+      least_visited: recall.screens.slice(0, 5).map((s) => s.name),
+      flows_tested: recall.flows_tested.map((f) => f.intent),
+      open_findings: recall.open_findings.map((f) => f.title),
+      known_limits: project.known_limits,
+      vocabulary: recall.vocabulary,
+      credential_refs: this.secrets.list(job.project_id).map((c) => `{{cred:${c.name}}}`),
+    };
+  }
+
+  private deadline(job: Job): number | null {
+    const mode = job.mode;
+    const start = job.started_at ?? null;
+    if (!mode || !start) return null;
+    const minutes = mode.kind === 'mission' ? mode.timeout_minutes : mode.end.kind === 'manual' ? null : mode.end.minutes;
+    return minutes == null ? null : Date.parse(start) + minutes * 60_000;
+  }
+
+  private enforceTimeouts(): void {
+    const now = this.clock.now().getTime();
+    for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('starting', 'running', 'paused')`)) {
+      const job = this.store.job(r.id);
+      const d = this.deadline(job);
+      if (d !== null && now >= d) {
+        if (job.run_id && !this.stopReasons.has(job.run_id)) this.stopReasons.set(job.run_id, 'timeout');
+        this.stopJob(job, 'timeout');
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- agent events
+
+  onJobAccepted(agentId: string, jobId: string): void {
+    const job = this.store.job(jobId);
+    if (job.agent_id !== agentId || job.status !== 'assigned') return;
+    this.saveJob({ ...job, status: 'starting', started_at: job.started_at ?? this.now() });
+  }
+
+  onJobRejected(agentId: string, jobId: string, _reason: string): void {
+    const job = this.store.job(jobId);
+    if (job.agent_id !== agentId) return;
+    const set = this.rejectedBy.get(jobId) ?? new Set();
+    set.add(agentId);
+    this.rejectedBy.set(jobId, set);
+    this.db.transaction(() => {
+      this.store.putJob({ ...job, status: 'queued', agent_id: null });
+      this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
+    })();
+    this.emitJob(this.store.job(jobId));
+    this.emitAgent(agentId);
+    this.tick();
+  }
+
+  onJobStatus(agentId: string, jobId: string, status: JobStatus, detail: string | null): void {
+    const job = this.store.job(jobId);
+    if (job.agent_id !== agentId || TERMINAL.includes(job.status)) return;
+    const next: Job = { ...job, status };
+    if (!next.started_at && ['starting', 'running'].includes(status)) next.started_at = this.now();
+    if (TERMINAL.includes(status)) {
+      next.ended_at = this.now();
+      if (detail) next.outcome_summary = detail;
+    }
+    this.saveJob(next);
+    if (TERMINAL.includes(status)) {
+      this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
+      this.memory.releaseJobClaims(jobId);
+      this.emitAgent(agentId);
+      if (job.run_id) this.finishRunIfDone(job.run_id);
+      this.tick();
+    }
+  }
+
+  onSessionStarted(s: AgentSession): void {
+    this.store.putSession(s);
+  }
+
+  onSessionEnded(p: {
+    session_id: string;
+    ended_at: string;
+    end_reason: AgentSession['end_reason'];
+    continuations: number;
+    peak_context_tokens: number;
+  }): void {
+    const s = this.store.session(p.session_id);
+    this.store.putSession({
+      ...s,
+      ended_at: p.ended_at,
+      end_reason: p.end_reason,
+      continuations: p.continuations,
+      peak_context_tokens: p.peak_context_tokens,
+    });
+  }
+
+  /** Agent went offline: nothing is reassigned (it resumes with its buffer), but the dashboard sees it. */
+  onAgentOffline(agentId: string): void {
+    this.emitAgent(agentId);
+  }
+
+  // ------------------------------------------------------------------------------------------- run end
+
+  private finishRunIfDone(runId: string): void {
+    const run = this.store.run(runId);
+    if (['completed', 'failed', 'cancelled'].includes(run.status)) return;
+    const jobs = this.store.jobsOfRun(runId);
+    if (jobs.length === 0 || !jobs.every((j) => TERMINAL.includes(j.status))) return;
+    const reason = this.stopReasons.get(runId);
+    const allFailed = jobs.every((j) => j.status === 'failed');
+    const neverStarted = jobs.every((j) => j.status === 'cancelled' && !j.started_at);
+    const done: Run = {
+      ...run,
+      status: allFailed ? 'failed' : neverStarted ? 'cancelled' : 'completed',
+      ended_at: this.now(),
+      end_reason: allFailed ? 'error' : (reason ?? 'done'),
+      report: this.report(runId),
+    };
+    this.store.putRun(done);
+    this.emitRun(done);
+  }
+
+  report(runId: string): NonNullable<Run['report']> {
+    const sessions = all<{ id: string }>(
+      this.db,
+      'SELECT s.id FROM sessions s JOIN jobs j ON j.id = s.job_id WHERE j.run_id = ?',
+      runId,
+    ).map((r) => r.id);
+    const inSessions = `(${sessions.map(() => '?').join(',') || "''"})`;
+    const visited = one<{ n: number }>(
+      this.db,
+      `SELECT COUNT(DISTINCT m.screen_id) AS n FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE o.session_id IN ${inSessions}`,
+      ...sessions,
+    )!.n;
+    const discovered = one<{ n: number }>(
+      this.db,
+      `SELECT COUNT(*) AS n FROM screens s JOIN observations o ON o.id = s.canonical_observation_id WHERE o.session_id IN ${inSessions}`,
+      ...sessions,
+    )!.n;
+    const flows = all<{ session_ids_json: string }>(this.db, 'SELECT session_ids_json FROM flows').filter((f) =>
+      (JSON.parse(f.session_ids_json) as string[]).some((s) => sessions.includes(s)),
+    ).length;
+    const steps = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM steps WHERE run_id = ?', runId)!.n;
+    const findings = one<{ n: number }>(
+      this.db,
+      `SELECT COUNT(*) AS n FROM findings WHERE reported_session_id IN ${inSessions}`,
+      ...sessions,
+    )!.n;
+    const tokens = (source: string) => {
+      const r = one<Row>(
+        this.db,
+        `SELECT COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(output_tokens),0) AS o, COALESCE(SUM(cache_read_tokens),0) AS cr,
+                COALESCE(SUM(cache_write_tokens),0) AS cw, COUNT(*) AS n
+           FROM usage_records u JOIN jobs j ON j.id = u.job_id WHERE j.run_id = ? AND u.source = ?`,
+        runId,
+        source,
+      )!;
+      return { input: r.i, output: r.o, cache_read: r.cr, cache_write: r.cw, calls: r.n };
+    };
+    const outcomes = this.store
+      .jobsOfRun(runId)
+      .filter((j) => j.kind === 'mission' && j.outcome_summary)
+      .map((j) => j.outcome_summary);
+    return {
+      screens_discovered: discovered,
+      screens_visited: visited,
+      flows_covered: flows,
+      steps,
+      findings_reported: findings,
+      brain_tokens: tokens('brain'),
+      vision_tokens: tokens('vision'),
+      mission_outcome: outcomes.length > 0 ? outcomes.join('\n') : null,
+    };
+  }
+}

@@ -1,0 +1,452 @@
+// Agent WebSocket hub at AGENT_WS_PATH (decisions P1-P7).
+//
+//   upgrade (Bearer agent token) → hello (≤ HELLO_TIMEOUT_MS) → welcome | reject + close code
+//   durable frames: per-direction seq, cumulative ack, resend after reconnect
+//   rpc.request → rpc.response, heartbeat → heartbeat.ack, offline after MISSED_HEARTBEATS_OFFLINE
+
+import { randomBytes } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+import {
+  AGENT_WS_PATH,
+  AgentMessage,
+  CloseCode,
+  ControlMessage,
+  DURABLE_AGENT_MESSAGES,
+  MISSED_HEARTBEATS_OFFLINE,
+  PROTOCOL_VERSION,
+  RPC_METHODS,
+  type RpcMethod,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from '@roverqa/shared';
+import { type WebSocket, WebSocketServer } from 'ws';
+import { ZodError } from 'zod';
+import type { Auth } from '../auth.js';
+import type { BlobStore } from '../blobs.js';
+import type { Db } from '../db/migrate.js';
+import type { EventBus } from '../events.js';
+import type { Findings } from '../findings/findings.js';
+import type { MapEngine } from '../map/engine.js';
+import type { Memory } from '../memory/memory.js';
+import type { AgentLink, DurableControlType, DurablePayload, Runs } from '../runs/runs.js';
+import type { RawStore } from '../store/raw.js';
+import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import type { Usage } from '../usage/usage.js';
+import type { Clock } from '../util/clock.js';
+import { ControlError } from '../util/errors.js';
+import { newId, ulid } from '../util/ids.js';
+
+export interface HubDeps {
+  db: Db;
+  clock: Clock;
+  bus: EventBus;
+  auth: Auth;
+  store: RawStore;
+  map: MapEngine;
+  memory: Memory;
+  findings: Findings;
+  usage: Usage;
+  blobs: BlobStore;
+  runs: Runs;
+  heartbeatMs: () => number;
+  helloTimeoutMs?: number;
+  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+}
+
+interface Conn {
+  ws: WebSocket;
+  tokenId: string;
+  agentId: string | null;
+  queue: Promise<void>;
+  helloTimer: NodeJS.Timeout | null;
+  closed: boolean;
+}
+
+const DURABLE = new Set<string>(DURABLE_AGENT_MESSAGES);
+type AgentMsg = AgentMessage;
+
+export class AgentHub implements AgentLink {
+  private wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  private conns = new Map<string, Conn>();
+  private all = new Set<Conn>();
+  private shuttingDown = false;
+
+  constructor(private d: HubDeps) {
+    d.runs.link = this;
+  }
+
+  private now() {
+    return this.d.clock.now().toISOString();
+  }
+  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+    this.d.log?.(level, msg, extra);
+  }
+
+  // ------------------------------------------------------------------------------------------- transport
+
+  /** Node `upgrade` handler. Returns false when the path isn't the agent socket (let others handle it). */
+  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    const path = (req.url ?? '').split('?')[0];
+    if (path !== AGENT_WS_PATH) return false;
+    const secret = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim() ?? null;
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws, secret));
+    return true;
+  }
+
+  private frame(type: string, payload: unknown, seq?: number): string {
+    const msg = { v: PROTOCOL_VERSION, id: ulid(this.d.clock.now().getTime()), ts: this.now(), type, payload, ...(seq ? { seq } : {}) };
+    return JSON.stringify(ControlMessage.parse(msg));
+  }
+
+  private send(c: Conn, type: string, payload: unknown): void {
+    if (!c.closed && c.ws.readyState === c.ws.OPEN) c.ws.send(this.frame(type, payload));
+  }
+
+  private close(c: Conn, code: number, reason: string): void {
+    if (c.closed) return;
+    c.closed = true;
+    if (c.helloTimer) clearTimeout(c.helloTimer);
+    c.ws.close(code, reason.slice(0, 120));
+  }
+
+  private reject(c: Conn, code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error', message: string, close: number): void {
+    this.send(c, 'reject', { code, message, supported_versions: [...SUPPORTED_PROTOCOL_VERSIONS] });
+    this.close(c, close, message);
+  }
+
+  private onConnection(ws: WebSocket, secret: string | null): void {
+    const c: Conn = { ws, tokenId: '', agentId: null, queue: Promise.resolve(), helloTimer: null, closed: false };
+    this.all.add(c);
+    ws.on('close', () => this.onClose(c));
+    ws.on('error', () => {});
+    const v = secret ? this.d.auth.verifyToken(secret, 'agent') : { status: 'unknown' as const };
+    if (v.status !== 'ok') {
+      if (v.status === 'revoked') this.reject(c, 'revoked', 'agent token was revoked', CloseCode.revoked);
+      else this.reject(c, 'bad_token', 'missing or invalid agent token', CloseCode.badToken);
+      return;
+    }
+    c.tokenId = v.token.id;
+    c.helloTimer = setTimeout(
+      () => this.reject(c, 'protocol_error', 'no hello in time', CloseCode.helloTimeout),
+      this.d.helloTimeoutMs ?? 10_000,
+    );
+    ws.on('message', (data) => {
+      c.queue = c.queue.then(() => this.onFrame(c, data.toString())).catch((e) => this.fail(c, e));
+    });
+  }
+
+  private fail(c: Conn, e: unknown): void {
+    const message =
+      e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : String((e as Error)?.message ?? e);
+    this.log('warn', 'agent protocol error', { agent_id: c.agentId, message });
+    this.close(c, CloseCode.protocolError, message);
+  }
+
+  private onClose(c: Conn): void {
+    c.closed = true;
+    if (c.helloTimer) clearTimeout(c.helloTimer);
+    this.all.delete(c);
+    if (!this.shuttingDown && c.agentId && this.conns.get(c.agentId) === c) {
+      this.conns.delete(c.agentId);
+      this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(c.agentId);
+      this.d.runs.onAgentOffline(c.agentId);
+    }
+  }
+
+  isConnected(agentId: string): boolean {
+    return this.conns.has(agentId);
+  }
+
+  /** Close every connection (shutdown). */
+  closeAll(): void {
+    this.shuttingDown = true;
+    for (const agentId of this.conns.keys()) this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(agentId);
+    this.conns.clear();
+    for (const c of this.all) this.close(c, CloseCode.normal, 'control shutting down');
+    this.wss.close();
+  }
+
+  // ------------------------------------------------------------------------------------------- frames
+
+  private async onFrame(c: Conn, raw: string): Promise<void> {
+    if (c.closed) return;
+    const msg = AgentMessage.parse(JSON.parse(raw));
+    if (!c.agentId) {
+      if (msg.type !== 'hello') throw new Error(`expected hello, got ${msg.type}`);
+      return this.onHello(c, msg);
+    }
+    if (msg.type === 'hello') throw new Error('hello sent twice');
+    if (DURABLE.has(msg.type)) return this.onDurable(c, msg as AgentMsg & { seq: number });
+    switch (msg.type) {
+      case 'heartbeat':
+        return this.onHeartbeat(c, msg);
+      case 'ack':
+        return this.onAck(c, msg.payload.up_to_seq);
+      case 'rpc.request':
+        return this.onRpc(c, msg.payload.request_id, msg.payload.method, msg.payload.params);
+      case 'log':
+        this.log(msg.payload.level, `agent: ${msg.payload.message}`, { agent_id: c.agentId, job_id: msg.payload.job_id });
+        return;
+    }
+  }
+
+  private onHello(c: Conn, msg: Extract<AgentMsg, { type: 'hello' }>): void {
+    if (c.helloTimer) clearTimeout(c.helloTimer);
+    c.helloTimer = null;
+    const h = msg.payload;
+    if (!(SUPPORTED_PROTOCOL_VERSIONS as readonly number[]).includes(h.protocol_version) || msg.v !== PROTOCOL_VERSION) {
+      this.reject(c, 'version_unsupported', `protocol ${h.protocol_version} is not supported`, CloseCode.versionUnsupported);
+      return;
+    }
+    const db = this.d.db;
+    const now = this.now();
+    let agentId = h.agent_id;
+    const existing = agentId ? one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId) : undefined;
+    if (existing?.token_id && existing.token_id !== c.tokenId) {
+      this.reject(c, 'bad_token', `agent ${agentId} belongs to another token`, CloseCode.badToken);
+      return;
+    }
+    agentId ??= newId('agent', this.d.clock.now().getTime());
+    const resumeToken = randomBytes(18).toString('base64url');
+    if (existing) {
+      db.prepare(
+        "UPDATE agents SET name = ?, platform = ?, version = ?, token_id = ?, resume_token = ?, last_heartbeat_at = ?, status = CASE WHEN current_job_id IS NULL THEN 'online' ELSE 'busy' END WHERE id = ?",
+      ).run(h.agent_name, h.platform, h.agent_version, c.tokenId, resumeToken, now, agentId);
+    } else {
+      db.prepare(
+        "INSERT INTO agents (id, name, platform, version, status, token_id, last_heartbeat_at, resume_token, created_at) VALUES (?, ?, ?, ?, 'online', ?, ?, ?, ?)",
+      ).run(agentId, h.agent_name, h.platform, h.agent_version, c.tokenId, now, resumeToken, now);
+    }
+    const prev = this.conns.get(agentId);
+    if (prev && prev !== c) {
+      this.conns.delete(agentId);
+      this.close(prev, CloseCode.replacedByNewConnection, 'replaced by a new connection');
+    }
+    c.agentId = agentId;
+    this.conns.set(agentId, c);
+    const row = one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId)!;
+    this.send(c, 'welcome', {
+      protocol_version: PROTOCOL_VERSION,
+      agent_id: agentId,
+      connection_id: ulid(),
+      resume_token: resumeToken,
+      heartbeat_interval_ms: this.d.heartbeatMs(),
+      last_agent_seq: row.last_agent_seq,
+      server_time: now,
+    });
+    // Resume: everything the agent hasn't processed yet, in order.
+    this.markAcked(agentId, h.resume.last_control_seq);
+    for (const m of all<Row>(
+      db,
+      'SELECT * FROM agent_outbox WHERE agent_id = ? AND acked_at IS NULL AND seq > ? ORDER BY seq',
+      agentId,
+      h.resume.last_control_seq,
+    )) {
+      if (!c.closed) c.ws.send(m.message_json);
+    }
+    this.emitAgent(agentId);
+    this.d.runs.tick();
+  }
+
+  private emitAgent(agentId: string): void {
+    const r = one<Row>(this.d.db, 'SELECT * FROM agents WHERE id = ?', agentId);
+    if (!r) return;
+    const a = agentFromRow(r);
+    this.d.bus.publish(null, {
+      type: 'agent.updated',
+      agent: a,
+      status: a.status === 'busy' ? 'busy' : a.status === 'paused' ? 'paused' : 'idle',
+    });
+  }
+
+  private onHeartbeat(c: Conn, msg: Extract<AgentMsg, { type: 'heartbeat' }>): void {
+    const map = { idle: 'online', starting: 'busy', busy: 'busy', paused: 'paused', stopping: 'busy', updating: 'busy' } as const;
+    const status = map[msg.payload.status];
+    const before = one<{ status: string }>(this.d.db, 'SELECT status FROM agents WHERE id = ?', c.agentId)?.status;
+    this.d.db.prepare('UPDATE agents SET last_heartbeat_at = ?, status = ? WHERE id = ?').run(this.now(), status, c.agentId);
+    this.send(c, 'heartbeat.ack', { server_time: this.now() });
+    if (before !== status) {
+      this.emitAgent(c.agentId!);
+      if (status === 'online') this.d.runs.tick();
+    }
+  }
+
+  private markAcked(agentId: string, upTo: number): void {
+    const db = this.d.db;
+    db.prepare('UPDATE agent_outbox SET acked_at = ? WHERE agent_id = ? AND seq <= ? AND acked_at IS NULL').run(this.now(), agentId, upTo);
+    db.prepare('UPDATE agents SET acked_control_seq = MAX(acked_control_seq, ?) WHERE id = ?').run(upTo, agentId);
+  }
+
+  private onAck(c: Conn, upTo: number): void {
+    this.markAcked(c.agentId!, upTo);
+  }
+
+  /** Persist + send a durable control→agent frame. Delivered on reconnect if the agent is offline now. */
+  sendDurable<T extends DurableControlType>(agentId: string, type: T, payload: DurablePayload<T>): void {
+    const db = this.d.db;
+    let text = '';
+    db.transaction(() => {
+      const r = one<{ last_control_seq: number }>(db, 'SELECT last_control_seq FROM agents WHERE id = ?', agentId);
+      if (!r) throw new ControlError('not_found', `agent ${agentId} not found`);
+      const seq = r.last_control_seq + 1;
+      text = this.frame(type, payload, seq);
+      db.prepare('UPDATE agents SET last_control_seq = ? WHERE id = ?').run(seq, agentId);
+      db.prepare('INSERT INTO agent_outbox (agent_id, seq, type, message_json, created_at) VALUES (?, ?, ?, ?, ?)').run(
+        agentId,
+        seq,
+        type,
+        text,
+        this.now(),
+      );
+    })();
+    const c = this.conns.get(agentId);
+    if (c && !c.closed) c.ws.send(text);
+  }
+
+  // ------------------------------------------------------------------------------------------- durable inbound
+
+  private async onDurable(c: Conn, msg: AgentMsg & { seq: number }): Promise<void> {
+    const agentId = c.agentId!;
+    const last = one<{ last_agent_seq: number }>(this.d.db, 'SELECT last_agent_seq FROM agents WHERE id = ?', agentId)!.last_agent_seq;
+    if (msg.seq <= last) {
+      this.send(c, 'ack', { up_to_seq: last });
+      return;
+    }
+    if (msg.seq !== last + 1) throw new Error(`seq gap: expected ${last + 1}, got ${msg.seq}`);
+    await this.process(agentId, msg);
+    this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(msg.seq, agentId);
+    this.send(c, 'ack', { up_to_seq: msg.seq });
+  }
+
+  /** Apply one durable agent message. Every branch is idempotent (re-delivery after a crash is harmless). */
+  private async process(agentId: string, msg: AgentMsg): Promise<void> {
+    const { runs, store, map, findings, usage, bus } = this.d;
+    switch (msg.type) {
+      case 'job.accepted':
+        return runs.onJobAccepted(agentId, msg.payload.job_id);
+      case 'job.rejected':
+        return runs.onJobRejected(agentId, msg.payload.job_id, msg.payload.reason);
+      case 'job.status':
+        return runs.onJobStatus(agentId, msg.payload.job_id, msg.payload.status, msg.payload.detail);
+      case 'session.started':
+        return runs.onSessionStarted(msg.payload.session);
+      case 'session.ended':
+        return runs.onSessionEnded(msg.payload);
+      case 'observation':
+        await map.ingestObservation(msg.payload.observation);
+        return;
+      case 'step': {
+        const step = msg.payload.step;
+        if (store.putStep(step)) {
+          await map.onStep(step);
+          bus.publish(step.project_id, { type: 'step.created', step });
+        }
+        return;
+      }
+      case 'finding.suspect':
+        await findings.storeSuspect(msg.payload.suspect);
+        return;
+      case 'repro.result':
+        await findings.storeReproResult(msg.payload.finding_id, msg.payload.attempt);
+        return;
+      case 'usage':
+        usage.ingest(msg.payload.records);
+        return;
+      case 'account_limits':
+        usage.ingestLimitSample(msg.payload.sample);
+        return;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- RPC
+
+  private async onRpc(c: Conn, requestId: string, method: RpcMethod, rawParams: unknown): Promise<void> {
+    try {
+      const params = RPC_METHODS[method].params.parse(rawParams);
+      const result = RPC_METHODS[method].result.parse(await this.call(c.agentId!, method, params));
+      this.send(c, 'rpc.response', { request_id: requestId, ok: true, result });
+    } catch (e) {
+      const error =
+        e instanceof ZodError
+          ? { code: 'invalid_params' as const, message: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
+          : e instanceof ControlError
+            ? { code: rpcCode(e.code), message: e.message }
+            : { code: 'internal' as const, message: String((e as Error)?.message ?? e) };
+      if (error.code === 'internal') this.log('error', 'rpc failed', { method, error: error.message });
+      this.send(c, 'rpc.response', { request_id: requestId, ok: false, error });
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params above.
+  private async call(agentId: string, method: RpcMethod, p: any): Promise<unknown> {
+    const { map, memory, findings, blobs, store } = this.d;
+    switch (method) {
+      case 'screen.identify':
+        store.project(p.observation.project_id);
+        return map.ingestObservation(p.observation, p.predicted_screen_id);
+      case 'screen.resolve_grey_zone':
+        return map.resolveGreyZone(p.observation_id, p.choice_screen_id);
+      case 'memory.recall':
+        return memory.recall(p);
+      case 'memory.find_screen': {
+        const job = one<{ project_id: string }>(
+          this.d.db,
+          'SELECT j.project_id FROM agents a JOIN jobs j ON j.id = a.current_job_id WHERE a.id = ?',
+          agentId,
+        );
+        if (!job) throw new ControlError('conflict', 'find_screen needs a current job (to know the project)');
+        return memory.findScreen(job.project_id, p);
+      }
+      case 'memory.route':
+        return memory.route(p);
+      case 'claim.acquire':
+        return memory.acquireClaim(p);
+      case 'claim.release':
+        return memory.releaseClaim(p);
+      case 'finding.dedupe_hint':
+        return findings.dedupeHint(p.finding_id);
+      case 'blob.missing':
+        return { missing: blobs.missing(p.sha256) };
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- liveness
+
+  /** Close and mark offline every agent whose last heartbeat is older than MISSED_HEARTBEATS_OFFLINE intervals. */
+  checkHeartbeats(): void {
+    const cutoff = this.d.clock.now().getTime() - MISSED_HEARTBEATS_OFFLINE * this.d.heartbeatMs();
+    for (const [agentId, c] of this.conns) {
+      const r = one<{ last_heartbeat_at: string | null }>(this.d.db, 'SELECT last_heartbeat_at FROM agents WHERE id = ?', agentId);
+      if (!r?.last_heartbeat_at || Date.parse(r.last_heartbeat_at) < cutoff) {
+        this.conns.delete(agentId);
+        this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(agentId);
+        this.close(c, 1001, 'missed heartbeats');
+        this.d.runs.onAgentOffline(agentId);
+      }
+    }
+  }
+
+  /** For the dev seed / tests: JSON of an outbox frame. */
+  outbox(agentId: string): { seq: number; type: string; acked: boolean }[] {
+    return all<Row>(this.d.db, 'SELECT seq, type, acked_at FROM agent_outbox WHERE agent_id = ? ORDER BY seq', agentId).map((r) => ({
+      seq: r.seq,
+      type: r.type,
+      acked: r.acked_at !== null,
+    }));
+  }
+}
+
+function rpcCode(code: ControlError['code']): 'not_found' | 'invalid_params' | 'unavailable' | 'internal' | 'conflict' {
+  switch (code) {
+    case 'not_found':
+      return 'not_found';
+    case 'bad_request':
+      return 'invalid_params';
+    case 'conflict':
+      return 'conflict';
+    case 'unavailable':
+      return 'unavailable';
+    default:
+      return 'internal';
+  }
+}

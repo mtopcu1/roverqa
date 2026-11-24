@@ -70,3 +70,22 @@ SPEC §17 leaves these details to the builder. One line per decision, with the r
 | R8 | Vision defaults: 32k context, one image per call, identical-screenshot skip at perceptual-hash distance ≤ 2, full-resolution screenshots, describe at temperature 0, max 2 concurrent agents per endpoint (raise for vLLM). | SPEC §20 vision cost rules; vLLM batches 8 concurrent requests without slowing down. |
 | R9 | Dashboard live feed uses **Server-Sent Events** (`/projects/{id}/events`), not a second WebSocket. | One-way, works through proxies, trivial in browsers. |
 | R10 | Dashboard auth: session cookie after `POST /auth/login`; automation uses bearer API tokens; agent tokens are a separate scope. | SPEC §13 access defaults. |
+
+## Control (M1 W1)
+
+| # | Decision | Reason |
+|---|---|---|
+| C1 | **Hono** on `@hono/node-server` for HTTP; the agent socket uses `ws` (`noServer`) on the same port. [`control/src/http/app.ts`, `control/src/server.ts`] | Small, Fetch-API based (contract tests call `app.request()` without a socket), and the route table maps 1:1 onto it. |
+| C2 | Handlers are registered **from `API_ROUTES`**: params, query and body are parsed with the route's schemas and the result with its `response` schema. A response that fails its schema is a 500, never sent. | The contract can't drift silently. |
+| C3 | Map replay order = **arrival order** (`observations.rowid`). The route prediction and the grey-zone vision answer are stored raw (`observation_hints`), anchored on observation ids; corrections replay at the point they were made. [`0002_control_core.sql`] | A full rebuild makes exactly the decisions the incremental path made; tested on the fixture data. |
+| C4 | **Derived ids are content hashes** (screen = hash of its canonical observation, transition = hash of from/action/to). | Ids stay stable across recomputes, so links, findings and dashboard URLs keep working. |
+| C5 | Identity pre-filter: candidates share **area + overlay**; grey-zone candidates share the full key. Until the vision check answers, a grey-zone observation sits provisionally on the best candidate; a different answer replays the map. | With e5 every structural string scores 0.93-0.98, so the key does the coarse split (spike S0). |
+| C6 | Merged screens keep **every canonical** of the screens they absorbed. | Look-alikes of the merged screen keep matching it. |
+| C7 | Transitions aggregate per-step edges (`step_edges`): previous step's screen → this `act` step's screen, keyed by the normalised instruction. | Idempotent incremental updates; `outcome_count` > 1 flags non-determinism. |
+| C8 | Flows = `act` steps with ≥ 2 atomic actions that cross ≥ 2 screens; intent = the instruction; grouped by screen sequence + intent cosine ≥ `flow_intent_threshold`. | No LLM needed; flows only feed coverage (M9). |
+| C9 | Durable agent frames must arrive as `last + 1`: duplicates are acked and dropped, a gap or a processing error closes with 4006 (the agent resends). | Nothing is acked that wasn't stored. |
+| C10 | Dashboard sessions are server-side rows (cookie `roverqa_session`, 7 days). The first login sets the admin password unless `ROVERQA_ADMIN_PASSWORD` is set. | SPEC §13: password set at first start. |
+| C11 | Credentials are AES-256-GCM in `secrets`; key from `encryption_key_ref` (dev fallback: a key file in the data dir). | SPEC §10; values only leave control inside `job.assign`. |
+| C12 | A manually stopped run ends `completed` with `end_reason: manual_stop` (`cancelled` if no job ever started). | The run still has a report worth reading. |
+| C13 | Tests use a deterministic hash embedder; e5 runs only in the real server (cached in `<data_dir>/models`). | CI has no network and stays fast. |
+| C14 | The dev seed loads a fixture's derived map as-is; `rebuild-map` re-derives it. | The dashboard sees exactly the fixture ids it was built against. |

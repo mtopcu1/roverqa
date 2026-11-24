@@ -1,0 +1,179 @@
+// Findings in M1-W1: store suspects, enforce FINDING_TRANSITIONS, user actions, repro results stored raw.
+// The repro → vision check → dedupe → issue flow is W2; it plugs in through `FindingsFlow`.
+import {
+  canTransition,
+  type Finding,
+  type FindingStatus,
+  type ReproAttempt as ReproAttemptSchema,
+  type SuspectReport,
+} from '@roverqa/shared';
+import type { z } from 'zod';
+
+type ReproAttempt = z.infer<typeof ReproAttemptSchema>;
+
+import type { Db } from '../db/migrate.js';
+import type { EventBus } from '../events.js';
+import { findingFromRow, json, one, type Row } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+import { ControlError, notFound } from '../util/errors.js';
+import { newId, sha256Hex } from '../util/ids.js';
+
+export type Actor = 'agent' | 'control' | 'user';
+
+/** Seam for the W2 findings flow (repro jobs, vision check, dedupe, issues). The default does nothing. */
+export interface FindingsFlow {
+  /** A new suspect was stored. */
+  onSuspect(finding: Finding): void | Promise<void>;
+  /** A user asked for another repro round (status is already repro_queued). */
+  onReproRequested(finding: Finding): void | Promise<void>;
+  /** A repro attempt result arrived from an agent (already stored). */
+  onReproResult(finding: Finding, attempt: ReproAttempt): void | Promise<void>;
+  /** The user asked to file a confirmed finding now. Must file the issue and move it to `filed`. */
+  fileIssue(finding: Finding, note: string | null): Finding | Promise<Finding>;
+}
+
+export const noopFindingsFlow: FindingsFlow = {
+  onSuspect: () => {},
+  onReproRequested: () => {},
+  onReproResult: () => {},
+  fileIssue: () => {
+    throw new ControlError('unavailable', 'issue filing is not available yet (findings flow, M1 W2)');
+  },
+};
+
+/** `<area>|<kind>|<overlay>|<normalised symptom>` → sha256, first 16 hex (decision F4). */
+export function dedupeKey(key: { area: string; kind: string; overlay: string | null } | null, actual: string): string {
+  const symptom = actual
+    .toLowerCase()
+    .replace(/\d+/g, '#')
+    .replace(/[^\p{L}#]+/gu, ' ')
+    .trim();
+  const k = key ? `${key.area}|${key.kind}|${key.overlay ?? ''}` : 'unknown||';
+  return sha256Hex(`${k}|${symptom}`).slice(0, 16);
+}
+
+export class Findings {
+  constructor(
+    private db: Db,
+    private clock: Clock,
+    private bus: EventBus,
+    public flow: FindingsFlow = noopFindingsFlow,
+  ) {}
+
+  private now() {
+    return this.clock.now().toISOString();
+  }
+
+  get(id: string): Finding {
+    const r = one<Row>(this.db, 'SELECT rowid, * FROM findings WHERE id = ?', id);
+    if (!r) throw notFound('finding', id);
+    return findingFromRow(this.db, r);
+  }
+
+  /** Store a suspect (idempotent by finding id). */
+  async storeSuspect(s: SuspectReport): Promise<Finding> {
+    if (one(this.db, 'SELECT 1 FROM findings WHERE id = ?', s.finding_id)) return this.get(s.finding_id);
+    const screen = s.screen_id
+      ? one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?', s.screen_id)
+      : undefined;
+    const key = screen ? { area: screen.key_area, kind: screen.key_kind, overlay: screen.key_overlay } : null;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
+             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at)
+           VALUES (?, ?, 'suspect', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          s.finding_id,
+          s.project_id,
+          s.title,
+          s.severity,
+          s.expected,
+          s.actual,
+          s.reported_steps,
+          s.symptom_check,
+          s.screen_id,
+          s.step_id,
+          s.session_id,
+          s.reported_at,
+          dedupeKey(key, s.actual),
+          json(s.evidence),
+          this.now(),
+        );
+      this.db
+        .prepare(
+          "INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, 'suspect', 'agent', ?)",
+        )
+        .run(s.finding_id, s.reported_at, `reported in step ${s.step_id}`);
+    })();
+    const f = this.get(s.finding_id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    await this.flow.onSuspect(f);
+    return f;
+  }
+
+  /** Move a finding along FINDING_TRANSITIONS; anything else is a 409. */
+  transition(id: string, to: FindingStatus, actor: Actor, note: string | null = null): Finding {
+    const cur = this.get(id);
+    if (!canTransition(cur.status, to)) {
+      throw new ControlError('conflict', `finding ${id} cannot go from ${cur.status} to ${to}`, { from: cur.status, to });
+    }
+    const now = this.now();
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE findings SET status = ?, updated_at = ? WHERE id = ?').run(to, now, id);
+      this.db
+        .prepare('INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, now, cur.status, to, actor, note);
+    })();
+    const f = this.get(id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    return f;
+  }
+
+  /** Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit. */
+  async action(id: string, action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue', note: string | null): Promise<Finding> {
+    if (action === 'file_issue') {
+      const cur = this.get(id);
+      if (!canTransition(cur.status, 'filed'))
+        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only confirmed findings can be filed`);
+      return this.flow.fileIssue(cur, note);
+    }
+    const to: FindingStatus = action === 'retry_repro' ? 'repro_queued' : action === 'reject' ? 'rejected' : 'known_limit';
+    const f = this.transition(id, to, 'user', note);
+    if (to === 'repro_queued') await this.flow.onReproRequested(f);
+    return f;
+  }
+
+  /** Store a repro attempt (idempotent by attempt id). Status changes are the W2 flow's job. */
+  async storeReproResult(findingId: string, a: ReproAttempt): Promise<void> {
+    this.get(findingId);
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(a.id, findingId, a.job_id, a.started_at, a.ended_at, a.outcome, a.failed_at_step, a.vision_check ? json(a.vision_check) : null);
+    const f = this.get(findingId);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    await this.flow.onReproResult(f, a);
+  }
+
+  /** Exact-key duplicate hint for report_suspect (embedding dedupe is W2). */
+  dedupeHint(findingId: string): { possible_duplicate: { finding_id: string; title: string } | null } {
+    const f = this.get(findingId);
+    const other = one<Row>(
+      this.db,
+      `SELECT id, title FROM findings WHERE project_id = ? AND dedupe_key = ? AND id != ? AND status NOT IN ('rejected', 'dropped')
+        ORDER BY reported_at LIMIT 1`,
+      f.project_id,
+      f.dedupe_key,
+      f.id,
+    );
+    return { possible_duplicate: other ? { finding_id: other.id, title: other.title } : null };
+  }
+
+  newId(): string {
+    return newId('finding', this.clock.now().getTime());
+  }
+}
