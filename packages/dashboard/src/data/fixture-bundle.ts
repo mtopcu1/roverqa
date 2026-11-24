@@ -1,0 +1,50 @@
+// Browser loader for the sample dataset. Imported dynamically only when VITE_DATA=fixtures, so a production build
+// for control does not ship the fixtures.
+import { FixtureBundle } from '@roverqa/shared';
+import account_limits from '@roverqa/shared/fixtures/taskboard/account_limits.json';
+import agents from '@roverqa/shared/fixtures/taskboard/agents.json';
+import claims from '@roverqa/shared/fixtures/taskboard/claims.json';
+import corrections from '@roverqa/shared/fixtures/taskboard/corrections.json';
+import derivations from '@roverqa/shared/fixtures/taskboard/derivations.json';
+import findings from '@roverqa/shared/fixtures/taskboard/findings.json';
+import flows from '@roverqa/shared/fixtures/taskboard/flows.json';
+import jobs from '@roverqa/shared/fixtures/taskboard/jobs.json';
+import observations from '@roverqa/shared/fixtures/taskboard/observations.json';
+import project from '@roverqa/shared/fixtures/taskboard/project.json';
+import runs from '@roverqa/shared/fixtures/taskboard/runs.json';
+import screen_members from '@roverqa/shared/fixtures/taskboard/screen_members.json';
+import screens from '@roverqa/shared/fixtures/taskboard/screens.json';
+import sessions from '@roverqa/shared/fixtures/taskboard/sessions.json';
+import steps from '@roverqa/shared/fixtures/taskboard/steps.json';
+import transitions from '@roverqa/shared/fixtures/taskboard/transitions.json';
+import uncertain_pairs from '@roverqa/shared/fixtures/taskboard/uncertain_pairs.json';
+import usage_records from '@roverqa/shared/fixtures/taskboard/usage_records.json';
+import type { Api } from './api.js';
+import { createFixtureApi, type FixtureOptions } from './fixtures.js';
+
+const blobs = import.meta.glob<string>('../../../shared/fixtures/blobs/*.png', { eager: true, query: '?url', import: 'default' });
+const blobBySha = new Map(Object.entries(blobs).map(([path, url]) => [path.split('/').pop()!.replace('.png', ''), url]));
+
+export function loadFixtureApi(opts: FixtureOptions = {}): Api {
+  const bundle = FixtureBundle.parse({
+    project,
+    agents,
+    runs,
+    jobs,
+    sessions,
+    steps,
+    observations,
+    derivations,
+    screens,
+    screen_members,
+    transitions,
+    flows,
+    corrections,
+    uncertain_pairs,
+    findings,
+    claims,
+    usage_records,
+    account_limits,
+  });
+  return createFixtureApi(bundle, { blobUrl: (sha) => blobBySha.get(sha) ?? '', ...opts });
+}
