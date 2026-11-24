@@ -351,6 +351,23 @@ describe('revoke and remove', () => {
     expect(upd.body).toEqual({ queued: true });
     expect(link.of('host.update').at(-1)!.payload.supervisor_image).toBe('roverqa/host:0.2.0');
     expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.update.state).toBe('requested');
+    // The supervisor reports restarting; the replacement connects with the new version → done.
+    const req = link.of('host.update').at(-1)!.payload.request_id;
+    t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'restarting', detail: null });
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.update.state).toBe('restarting');
+    t.ctl.hosts.onHello(hostId, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: hostId,
+      supervisor_version: '0.2.0',
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(new Date().toISOString()),
+      docker: dockerOk,
+      containers: [],
+    });
+    const after = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body;
+    expect(after.version).toBe('0.2.0');
+    expect(after.update).toMatchObject({ state: 'done', detail: 'now 0.2.0' });
     link.connected.delete(hostId);
     expect((await t.call('POST', `/api/v1/hosts/${hostId}/doctor`)).status).toBe(409);
   });

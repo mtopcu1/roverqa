@@ -402,7 +402,14 @@ export class Hosts {
 
   /** host.hello: store state, reconcile containers. Returns what goes into host.welcome. */
   onHello(hostId: string, p: HelloPayload): { config: HostRuntimeConfig; keep_job_ids: string[] } {
+    const before = this.row(hostId);
     this.d.db.prepare('UPDATE hosts SET version = ?, hostname = ? WHERE id = ?').run(p.supervisor_version, p.hostname, hostId);
+    // A self-update ends with a new supervisor process connecting; the old one can't report `done`.
+    const upd = parse<NonNullable<Host['update']>>(before.update_json);
+    if (upd && upd.state === 'restarting' && before.version !== p.supervisor_version) {
+      const done = { ...upd, state: 'done' as const, detail: `now ${p.supervisor_version}` };
+      this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(done), hostId);
+    }
     this.saveStatus(hostId, p);
     this.reconcile(hostId, p.containers, false);
     const keep = this.slots(hostId).map((s) => s.job_id);
