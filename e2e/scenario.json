@@ -361,7 +361,7 @@
       "tool": "report_suspect",
       "args": {
         "title": "E2E scripted suspect",
-        "severity": "P3",
+        "severity": "S4",
         "expected": "Nothing wrong; this suspect is scripted by the e2e test.",
         "actual": "Scripted suspect.",
         "steps": "Open Board.",

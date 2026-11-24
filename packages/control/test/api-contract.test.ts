@@ -157,6 +157,8 @@ describe('API contract', () => {
     expect(stopped.status).toBe('cancelled');
     expect((await op('getRun', `/api/v1/runs/${run.id}`)).jobs.every((j: { status: string }) => j.status === 'cancelled')).toBe(true);
     await op('getRun', '/api/v1/runs/run_nothere1', { expect: 404 });
+    await op('getRunMetrics', `/api/v1/runs/${run.id}/metrics`, { expect: 503 });
+    await op('listRunMetrics', `/api/v1/projects/${P}/run-metrics`, { expect: 503 });
 
     const split = await op('splitChangelog', `/api/v1/projects/${P}/missions/split`, {
       body: { changelog: '- New filter bar\n- Faster board' },
@@ -245,6 +247,7 @@ describe('API contract', () => {
     await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, { body: { action: 'file_issue' }, expect: 409 });
     const confirmed = page.items.find((f: { status: string }) => f.status === 'confirmed');
     await op('findingAction', `/api/v1/findings/${confirmed.id}/actions`, { body: { action: 'file_issue' }, expect: 503 });
+    await op('syncIssues', `/api/v1/projects/${P}/findings/sync-issues`, { expect: 503 });
   });
 
   it('usage', async () => {

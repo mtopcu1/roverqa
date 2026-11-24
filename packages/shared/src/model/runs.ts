@@ -39,6 +39,7 @@ export const RunReport = named(
 
 /** Pick types of the steering shortlist (spec §21.2): a shortlist target, a random draw, Claude's own override, free exploration. */
 export const PickKind = named('PickKind', z.enum(['shortlist', 'random', 'override', 'free']));
+export type PickKind = z.infer<typeof PickKind>;
 
 /**
  * Steering metrics of a run, computed live from the raw steps, picks and findings (spec §21.13, compared in R2).
@@ -80,6 +81,62 @@ export const RunSteeringMetrics = named(
   }),
 );
 export type RunSteeringMetrics = z.infer<typeof RunSteeringMetrics>;
+
+const count = z.number().int().nonnegative();
+const ratio = z.number().min(0).max(1);
+const ModelUsage = z.object({
+  calls: count,
+  input_tokens: count,
+  output_tokens: count,
+  cache_read_tokens: count,
+  cache_write_tokens: count,
+  /** Sum of the records' list-price cost; null when no record reported one (local models). */
+  cost_usd: z.number().nonnegative().nullable(),
+});
+
+/**
+ * Stored per-run metrics (spec §23): control writes a snapshot every few minutes while a run is active and a final
+ * one at run end, into SQLite. The basis for comparing runs over time (R2). Computed from raw steps, picks, findings
+ * and usage records, so a snapshot can always be recomputed.
+ */
+export const RunMetrics = named(
+  'RunMetrics',
+  z.object({
+    run_id: id('run'),
+    project_id: id('project'),
+    computed_at: Timestamp,
+    /** The snapshot written at run end. Earlier snapshots are overwritten by later ones. */
+    final: z.boolean(),
+    /** Run start (or creation) to `computed_at` / run end. */
+    duration_ms: count,
+    steps: count,
+    steps_per_hour: z.number().nonnegative(),
+    /** Screens visited in this run / screens known in the map. */
+    coverage: z.object({ screens_known: count, screens_visited: count, ratio }),
+    /** Share of the run's steps per area, largest first. */
+    area_shares: z.array(z.object({ area: z.string(), steps: count, share: ratio })),
+    /** `act` steps by their outcome check: verified, failed (the intended effect did not happen), unknown. */
+    acts: z.object({ total: count, verified: count, failed: count, unknown: count, success_ratio: ratio }),
+    /** Steering picks by kind; `override_ratio` = overrides / all picks. */
+    picks: z.object({ shortlist: count, random: count, override: count, free: count, override_ratio: ratio }),
+    /** Findings reported in this run, by their current status. */
+    findings: z.object({
+      reported: count,
+      suspects: count,
+      rejected_at_gate: count,
+      confirmed: count,
+      filed: count,
+      flaky: count,
+      not_reproduced: count,
+      duplicates: count,
+      known_limits: count,
+    }),
+    vision_calls: count,
+    brain: ModelUsage,
+    vision: ModelUsage,
+  }),
+);
+export type RunMetrics = z.infer<typeof RunMetrics>;
 
 /** A run = one fleet launch on one build. It owns one job per agent slot. */
 export const Run = named(
