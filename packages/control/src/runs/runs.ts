@@ -32,6 +32,13 @@ export interface AgentLink {
   /** Persist a durable control→agent frame in the outbox and send it if the agent is connected. */
   sendDurable<T extends DurableControlType>(agentId: string, type: T, payload: DurablePayload<T>): void;
 }
+/** Places queued jobs on agent hosts (supervisors start one agent container per job). See hosts/hosts.ts. */
+export interface JobPlacer {
+  /** Start an agent for this job on a host with a free slot. Returns the (pre-registered) agent id, or null. */
+  place(job: Job): string | null;
+  /** The job ended or went back to the queue; its host slot is freed once the container is gone. */
+  release(jobId: string): void;
+}
 export type DurableControlType = 'job.assign' | 'job.stop' | 'agent.command' | 'vision.update';
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
 
@@ -45,6 +52,7 @@ export class Runs {
   private rejectedBy = new Map<string, Set<string>>();
   private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
   link: AgentLink | null = null;
+  placer: JobPlacer | null = null;
 
   constructor(
     private db: Db,
@@ -172,7 +180,10 @@ export class Runs {
   }
 
   private idleAgents(): string[] {
-    return all<Row>(this.db, "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL ORDER BY last_heartbeat_at, id")
+    return all<Row>(
+      this.db,
+      "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL AND host_id IS NULL ORDER BY last_heartbeat_at, id",
+    )
       .map(agentFromRow)
       .filter((a) => this.link?.isConnected(a.id))
       .map((a) => a.id);
@@ -186,9 +197,20 @@ export class Runs {
     let idle = this.idleAgents();
     for (const job of queued) {
       const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
-      if (!agentId) continue;
-      idle = idle.filter((a) => a !== agentId);
-      this.assign(job, agentId);
+      if (agentId) {
+        idle = idle.filter((a) => a !== agentId);
+        this.assign(job, agentId);
+        continue;
+      }
+      // No idle agent: start a fresh one on a host (its job.assign waits in the outbox until it says hello).
+      const placed = this.placer?.place(job);
+      if (!placed) continue;
+      try {
+        this.assign(job, placed);
+      } catch (e) {
+        this.placer!.release(job.id);
+        throw e;
+      }
     }
   }
 
@@ -297,6 +319,7 @@ export class Runs {
     const set = this.rejectedBy.get(jobId) ?? new Set();
     set.add(agentId);
     this.rejectedBy.set(jobId, set);
+    this.placer?.release(jobId);
     this.db.transaction(() => {
       this.store.putJob({ ...job, status: 'queued', agent_id: null });
       this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
@@ -317,6 +340,7 @@ export class Runs {
     }
     this.saveJob(next);
     if (TERMINAL.includes(status)) {
+      this.placer?.release(jobId);
       this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
       this.memory.releaseJobClaims(jobId);
       this.emitAgent(agentId);
