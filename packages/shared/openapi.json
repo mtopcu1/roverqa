@@ -4437,6 +4437,98 @@
               },
               "type": {
                 "type": "string",
+                "const": "element.outcome"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "outcome": {
+                    "$ref": "#/components/schemas/ElementOutcome"
+                  }
+                },
+                "required": [
+                  "outcome"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
+                "const": "route.edge_broken"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "edge": {
+                    "$ref": "#/components/schemas/RouteEdgeBroken"
+                  }
+                },
+                "required": [
+                  "edge"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
                 "const": "repro.result"
               },
               "payload": {
@@ -4806,6 +4898,97 @@
           "created_at",
           "last_used_at",
           "revoked_at"
+        ],
+        "additionalProperties": false
+      },
+      "ArrivalChecklist": {
+        "type": "object",
+        "properties": {
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "untried_elements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "type": {
+                  "$ref": "#/components/schemas/ElementType"
+                },
+                "confidence": {
+                  "$ref": "#/components/schemas/InteractivityConfidence"
+                }
+              },
+              "required": [
+                "label",
+                "type",
+                "confidence"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "untried_inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "classes": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InputClass"
+                  }
+                }
+              },
+              "required": [
+                "field",
+                "classes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "escape_back_tried": {
+            "type": "boolean"
+          },
+          "double_click_tried": {
+            "type": "boolean"
+          },
+          "unscrolled": {
+            "type": "boolean"
+          },
+          "done": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "screen_id",
+          "screen_name",
+          "untried_elements",
+          "untried_inputs",
+          "escape_back_tried",
+          "double_click_tried",
+          "unscrolled",
+          "done"
         ],
         "additionalProperties": false
       },
@@ -6239,6 +6422,168 @@
           "fix"
         ],
         "additionalProperties": false
+      },
+      "ElementOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^elo_[0-9A-Za-z]{4,40}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+          },
+          "step_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observation_id": {
+            "type": "string",
+            "pattern": "^obs_[0-9A-Za-z]{4,40}$"
+          },
+          "element": {
+            "$ref": "#/components/schemas/ElementRef"
+          },
+          "probe": {
+            "type": "string",
+            "enum": [
+              "act",
+              "hover"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "exit",
+              "local",
+              "inert",
+              "dead_control_candidate",
+              "hover_feedback",
+              "no_hover_feedback"
+            ]
+          },
+          "to_screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_observation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^obs_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence_after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InteractivityConfidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "job_id",
+          "session_id",
+          "step_id",
+          "screen_id",
+          "observation_id",
+          "element",
+          "probe",
+          "outcome",
+          "to_screen_id",
+          "to_observation_id",
+          "confidence_after",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "ElementRef": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "$ref": "#/components/schemas/ElementType"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "type",
+          "region"
+        ],
+        "additionalProperties": false
+      },
+      "ElementType": {
+        "type": "string",
+        "enum": [
+          "button",
+          "link",
+          "tab",
+          "input",
+          "select",
+          "checkbox",
+          "toggle",
+          "menu_item",
+          "icon",
+          "row",
+          "card",
+          "text",
+          "other"
+        ]
       },
       "EmbedderConfig": {
         "type": "object",
@@ -8530,6 +8875,23 @@
         ],
         "additionalProperties": false
       },
+      "InputClass": {
+        "type": "string",
+        "enum": [
+          "empty",
+          "long",
+          "special",
+          "invalid"
+        ]
+      },
+      "InteractivityConfidence": {
+        "type": "string",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ]
+      },
       "IssueLink": {
         "type": "object",
         "properties": {
@@ -10087,6 +10449,77 @@
         ],
         "additionalProperties": false
       },
+      "RouteEdgeBroken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^elo_[0-9A-Za-z]{4,40}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+          },
+          "step_id": {
+            "type": "string",
+            "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+          },
+          "transition_id": {
+            "type": "string",
+            "pattern": "^trn_[0-9A-Za-z]{4,40}$"
+          },
+          "expected_screen_id": {
+            "type": "string",
+            "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+          },
+          "actual_screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^obs_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "job_id",
+          "session_id",
+          "step_id",
+          "transition_id",
+          "expected_screen_id",
+          "actual_screen_id",
+          "observation_id",
+          "at"
+        ],
+        "additionalProperties": false
+      },
       "RpcError": {
         "type": "object",
         "properties": {
@@ -10770,6 +11203,30 @@
               "right"
             ],
             "additionalProperties": false
+          },
+          "elements": {
+            "default": [],
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenElement"
+            }
+          },
+          "counters": {
+            "default": [],
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "occlusions": {
+            "default": [],
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -10782,7 +11239,10 @@
           "primary_controls",
           "anomalies",
           "scrollable",
-          "more_content"
+          "more_content",
+          "elements",
+          "counters",
+          "occlusions"
         ],
         "additionalProperties": false
       },
@@ -10831,6 +11291,38 @@
           "incoming",
           "flows",
           "finding_ids"
+        ],
+        "additionalProperties": false
+      },
+      "ScreenElement": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ElementType"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "$ref": "#/components/schemas/InteractivityConfidence"
+          },
+          "occluded": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "label",
+          "type",
+          "region",
+          "confidence",
+          "occluded"
         ],
         "additionalProperties": false
       },
@@ -11485,6 +11977,78 @@
         "type": "string",
         "pattern": "^[0-9a-f]{64}$"
       },
+      "ShortlistTarget": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "screen_id": {
+            "type": "string",
+            "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+          },
+          "screen_name": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "element",
+              "scroll",
+              "hover",
+              "screen"
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElementRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "region_band": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "score": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "random": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target_id",
+          "screen_id",
+          "screen_name",
+          "area",
+          "kind",
+          "element",
+          "region_band",
+          "score",
+          "reason",
+          "random"
+        ],
+        "additionalProperties": false
+      },
       "SplitChangelogRequest": {
         "type": "object",
         "properties": {
@@ -11579,6 +12143,133 @@
           "fleet",
           "build_id",
           "changelog"
+        ],
+        "additionalProperties": false
+      },
+      "SteerPickResult": {
+        "type": "object",
+        "properties": {
+          "pick_id": {
+            "type": "string",
+            "pattern": "^pck_[0-9A-Za-z]{4,40}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "shortlist",
+              "random",
+              "override",
+              "free"
+            ]
+          },
+          "claim_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^clm_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "granted": {
+            "type": "boolean"
+          },
+          "held_by_other": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "route_needed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pick_id",
+          "kind",
+          "claim_id",
+          "granted",
+          "held_by_other",
+          "expires_at",
+          "route_needed"
+        ],
+        "additionalProperties": false
+      },
+      "SteerShortlistResult": {
+        "type": "object",
+        "properties": {
+          "shortlist_id": {
+            "type": "string",
+            "pattern": "^shl_[0-9A-Za-z]{4,40}$"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShortlistTarget"
+            }
+          },
+          "brake": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "area": {
+                    "type": "string"
+                  },
+                  "share": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "area",
+                  "share"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "random_share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "free_exploration": {
+            "type": "object",
+            "properties": {
+              "offered": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "offered",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "shortlist_id",
+          "targets",
+          "brake",
+          "random_share",
+          "free_exploration"
         ],
         "additionalProperties": false
       },
@@ -11691,6 +12382,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "verification": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActVerification"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               }
             },
