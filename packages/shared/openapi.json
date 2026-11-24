@@ -3060,7 +3060,6 @@
                       "memory.recall",
                       "memory.find_screen",
                       "memory.route",
-                      "memory.vocabulary",
                       "claim.acquire",
                       "claim.release",
                       "finding.dedupe_hint",
