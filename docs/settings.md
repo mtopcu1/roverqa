@@ -98,7 +98,7 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 | Check | id | What it tests | Typical fix |
 |---|---|---|---|
 | Control | `control` | Database query, DB and blob sizes, free disk in the data dir | Free disk space |
-| Vision | `vision:<endpoint id>` | `/models` reachable, model served, no thinking output, context ≥ 24k, locate latency on a small probe image | `vllm serve <MODEL> --max-model-len 32768` |
+| Vision | `vision:<endpoint id>` | `/models` reachable, model served, no thinking output, context ≥ 24 000 tokens, locate latency on a small probe image | `vllm serve <MODEL> --max-model-len 32768` |
 | Agents | `agents` | Connected agents, heartbeat age | Start an agent |
 | Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every 6 h, or 10 min on demand) | `claude setup-token`, then replace the secret |
 | Target app | `target:<project id>` | Health URL answers; reset hook configured | `curl -i <URL>` on an agent host |

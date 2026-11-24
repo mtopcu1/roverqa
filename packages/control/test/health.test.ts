@@ -106,6 +106,9 @@ describe('vision check', () => {
   });
 
   it('fails a context under 24k and warns when the server does not report it', async () => {
+    const exact = await checkVision(setup(vllm({ maxLen: 24000 })).deps, VISION, 0);
+    expect(exact.status).toBe('ok');
+    t.close();
     const small = await checkVision(setup(vllm({ maxLen: 16000 })).deps, VISION, 0);
     expect(small.status).toBe('fail');
     expect(small.fix).toContain('--max-model-len 32768');
