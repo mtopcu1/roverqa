@@ -160,6 +160,25 @@ describe('repro plan', () => {
     expect(path[0]!.expected_after).toEqual(fixtureSteps[1]!.screenshot_after);
   });
 
+  it('a "second click" trigger replays only the first try (the click the app ignored)', () => {
+    const base = fixtureSteps[1]!;
+    const tap = base.substeps.find((x) => x.kind === 'action' && x.status === 'finished' && x.action_type)!;
+    const step: Step = {
+      ...base,
+      substeps: [tap, { ...tap, index: tap.index + 1 }],
+      result: {
+        ...base.result,
+        verification: { outcome: 'local', verified: true, method: 'pixel', retried: true, note: 'second click', first_try_substeps: 1 },
+      },
+    };
+    expect(replayActions(step)).toHaveLength(2);
+    const path = buildReproPath([step], null);
+    expect(path[0]!.trigger).toBe(true);
+    expect(path[0]!.actions).toHaveLength(1);
+    // Not the trigger: the step replays as recorded (both clicks), so the path still reaches the same state.
+    expect(buildReproPath([step, fixtureSteps[2]!], null)[0]!.actions).toHaveLength(2);
+  });
+
   it('cuts long sessions to the last steps behind the shortest known route', () => {
     const many: Step[] = Array.from({ length: 40 }, (_, i) => ({
       ...fixtureSteps[1]!,

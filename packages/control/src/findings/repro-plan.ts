@@ -11,10 +11,14 @@ export const MAX_REPRO_STEPS = 25;
 
 const REPLAYED_TOOLS = new Set<Step['tool']>(['act', 'route_to', 'scroll']);
 
-/** The finished atomic actions of one step, in order. */
-export function replayActions(step: Step): ReplayAction[] {
+/**
+ * The finished atomic actions of one step, in order. `firstTryOnly`: for a "second click" act (the first try did
+ * nothing, the same-target retry worked) only the first try's actions, so the replay shows the ignored first click.
+ */
+export function replayActions(step: Step, firstTryOnly = false): ReplayAction[] {
   const out: ReplayAction[] = [];
-  for (const s of step.substeps) {
+  const n = firstTryOnly ? step.result.verification?.first_try_substeps : null;
+  for (const s of n != null ? step.substeps.slice(0, n) : step.substeps) {
     if (s.kind !== 'action' || s.status !== 'finished' || !s.action_type) continue;
     out.push({
       action_type: s.action_type,
@@ -43,7 +47,8 @@ function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | null): Rep
     expected_screen_id: step.screen_at_capture.screen_id,
     trigger,
     source_step_id: step.id,
-    actions: replayActions(step),
+    // The trigger of a "second click" suspect replays the first click only (its symptom is the ignored click).
+    actions: replayActions(step, trigger),
     expected_after: step.screenshot_after,
     expected_phash: phashOf?.(step.screenshot_after.sha256) ?? null,
   };
