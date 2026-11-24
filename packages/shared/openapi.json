@@ -1996,7 +1996,10 @@
                 "dropped",
                 "rejected",
                 "duplicate",
-                "known_limit"
+                "known_limit",
+                "rejected_at_gate",
+                "flaky",
+                "not_reproduced"
               ]
             }
           },
@@ -2538,6 +2541,50 @@
           "seven_day_pct",
           "five_hour_resets_at",
           "seven_day_resets_at"
+        ],
+        "additionalProperties": false
+      },
+      "ActVerification": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "exit",
+              "local",
+              "inert"
+            ]
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "pixel",
+              "vision",
+              "none"
+            ]
+          },
+          "retried": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "verified",
+          "method",
+          "retried",
+          "note"
         ],
         "additionalProperties": false
       },
@@ -4308,12 +4355,14 @@
           },
           "findings": {
             "default": {
-              "repro_attempts": 2,
+              "repro_attempts": 3,
+              "repro_confirm_min": 2,
               "retry_unconfirmed_after_hours": 24,
               "drop_after_unconfirmed_attempts": 4,
               "dedupe_threshold": 0.92,
               "seen_again_throttle_hours": 24,
-              "dedupe_recent_closed_days": 30
+              "dedupe_recent_closed_days": 30,
+              "known_limit_threshold": 0.9
             },
             "$ref": "#/components/schemas/FindingsPolicy"
           }
@@ -5534,6 +5583,21 @@
               }
             ]
           },
+          "occurrences": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "type": "array",
             "items": {
@@ -5691,6 +5755,12 @@
         "type": "object",
         "properties": {
           "repro_attempts": {
+            "default": 3,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "repro_confirm_min": {
             "default": 2,
             "type": "integer",
             "exclusiveMinimum": 0,
@@ -5723,15 +5793,23 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "known_limit_threshold": {
+            "default": 0.9,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
           }
         },
         "required": [
           "repro_attempts",
+          "repro_confirm_min",
           "retry_unconfirmed_after_hours",
           "drop_after_unconfirmed_attempts",
           "dedupe_threshold",
           "seen_again_throttle_hours",
-          "dedupe_recent_closed_days"
+          "dedupe_recent_closed_days",
+          "known_limit_threshold"
         ],
         "additionalProperties": false
       },
@@ -5748,7 +5826,10 @@
           "dropped",
           "rejected",
           "duplicate",
-          "known_limit"
+          "known_limit",
+          "rejected_at_gate",
+          "flaky",
+          "not_reproduced"
         ]
       },
       "FleetEntry": {
@@ -5854,6 +5935,61 @@
         ],
         "additionalProperties": false
       },
+      "GateResult": {
+        "type": "object",
+        "properties": {
+          "act": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "step_id": {
+                    "type": "string",
+                    "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+                  },
+                  "verification": {
+                    "$ref": "#/components/schemas/ActVerification"
+                  }
+                },
+                "required": [
+                  "step_id",
+                  "verification"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symptom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisionCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "act",
+          "symptom",
+          "passed",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
       "GitHubTarget": {
         "type": "object",
         "properties": {
@@ -5868,7 +6004,7 @@
           },
           "labels": {
             "default": [
-              "rover-qa"
+              "rover"
             ],
             "type": "array",
             "items": {
@@ -5878,6 +6014,9 @@
           "token_ref": {
             "default": "env:GITHUB_TOKEN",
             "$ref": "#/components/schemas/SecretRef"
+          },
+          "auto_file": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6288,13 +6427,72 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "attempts": {
+                    "default": 3,
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "reset": {
+                    "default": {
+                      "url": null,
+                      "command": null
+                    },
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "command": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "url",
+                      "command"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "title": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "expected": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "actual": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "reported_steps": {
+                    "default": "",
+                    "type": "string"
                   }
                 },
                 "required": [
                   "finding_id",
                   "path",
                   "symptom_check",
-                  "crop_hint"
+                  "crop_hint",
+                  "attempts",
+                  "reset",
+                  "title",
+                  "expected",
+                  "actual",
+                  "reported_steps"
                 ],
                 "additionalProperties": false
               },
@@ -7094,6 +7292,94 @@
         ],
         "additionalProperties": false
       },
+      "ReplayAction": {
+        "type": "object",
+        "properties": {
+          "action_type": {
+            "type": "string"
+          },
+          "center": {
+            "anyOf": [
+              {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scroll": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "up",
+                      "down",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "distance_px": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "direction",
+                  "distance_px"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locate_prompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action_type",
+          "center",
+          "text",
+          "key",
+          "scroll",
+          "locate_prompt"
+        ],
+        "additionalProperties": false
+      },
       "ReproAttempt": {
         "type": "object",
         "properties": {
@@ -7104,6 +7390,25 @@
           "job_id": {
             "type": "string",
             "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replay",
+              "ai_steps",
+              "brain"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "started_at": {
             "$ref": "#/components/schemas/Timestamp"
@@ -7198,6 +7503,44 @@
           },
           "trigger": {
             "type": "boolean"
+          },
+          "source_step_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplayAction"
+            }
+          },
+          "expected_after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_phash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{16}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9079,6 +9422,50 @@
         ],
         "additionalProperties": false
       },
+      "SuspectGate": {
+        "type": "object",
+        "properties": {
+          "act": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "step_id": {
+                    "type": "string",
+                    "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+                  },
+                  "verification": {
+                    "$ref": "#/components/schemas/ActVerification"
+                  }
+                },
+                "required": [
+                  "step_id",
+                  "verification"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symptom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisionCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "act",
+          "symptom"
+        ],
+        "additionalProperties": false
+      },
       "SuspectReport": {
         "type": "object",
         "properties": {
@@ -9141,6 +9528,16 @@
           },
           "reported_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuspectGate"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9224,6 +9621,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "reset_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },

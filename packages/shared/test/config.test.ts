@@ -4,10 +4,14 @@ import {
   approxImageTokens,
   ControlConfig,
   canTransition,
+  FINDING_STATUSES,
   FINDING_TRANSITIONS,
   type FindingStatus,
+  FindingsPolicy,
+  GitHubTarget,
   Persona,
   SecretRef,
+  SuspectReport,
   VisionEndpoint,
 } from '../src/index.js';
 
@@ -55,5 +59,49 @@ describe('config', () => {
       (Object.keys(FINDING_TRANSITIONS) as FindingStatus[]).filter((f) => FINDING_TRANSITIONS[f].includes(s));
     expect(into('filed')).toEqual(['confirmed']);
     expect(into('confirmed')).toEqual(['reproduced']);
+  });
+
+  it('every status has a transition entry; gate rejections and repro verdicts are side exits', () => {
+    for (const s of FINDING_STATUSES) expect(FINDING_TRANSITIONS[s], s).toBeDefined();
+    expect(FINDING_TRANSITIONS.repro_running).toEqual(expect.arrayContaining(['reproduced', 'flaky', 'not_reproduced']));
+    expect(canTransition('rejected_at_gate', 'repro_queued')).toBe(true);
+    expect(canTransition('rejected_at_gate', 'confirmed')).toBe(false);
+    expect(canTransition('flaky', 'confirmed')).toBe(false);
+    expect(canTransition('suspect', 'duplicate')).toBe(true);
+  });
+
+  it('findings defaults: 3 repro attempts, 2 to confirm; issues labelled rover', () => {
+    const p = FindingsPolicy.parse({});
+    expect([p.repro_attempts, p.repro_confirm_min]).toEqual([3, 2]);
+    expect(GitHubTarget.parse({ repo: 'o/r' }).labels).toEqual(['rover']);
+  });
+
+  it('a suspect report may carry the gate (act verification + symptom check), and older agents may omit it', () => {
+    const base = {
+      finding_id: 'fnd_test01',
+      project_id: 'prj_test01',
+      job_id: 'job_test01',
+      session_id: 'ses_test01',
+      step_id: 'stp_test01',
+      screen_id: null,
+      title: 't',
+      severity: 'P2',
+      expected: 'e',
+      actual: 'a',
+      reported_steps: 's',
+      symptom_check: 'q?',
+      evidence: [{ kind: 'step', step_id: 'stp_test01', caption: 'c' }],
+      reported_at: '2026-11-24T10:00:00.000Z',
+    };
+    expect(SuspectReport.parse(base).gate).toBeUndefined();
+    const image = { sha256: 'a'.repeat(64), mime: 'image/png', width: 10, height: 10, masked: false };
+    const gated = SuspectReport.parse({
+      ...base,
+      gate: {
+        act: { step_id: 'stp_test01', verification: { outcome: 'local', verified: true, method: 'pixel', retried: false, note: null } },
+        symptom: { question: 'q?', answer: 'yes', explanation: 'seen', image },
+      },
+    });
+    expect(gated.gate?.symptom?.answer).toBe('yes');
   });
 });
