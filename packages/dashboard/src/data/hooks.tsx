@@ -146,6 +146,13 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
     case 'usage.recorded':
       inv('getUsageSummary', 'listUsageRecords');
       break;
+    case 'health.updated':
+      qc.setQueryData(qk('getHealthSummary', {}), e.summary);
+      inv('getHealthChecks');
+      break;
+    case 'usage.cap':
+      inv('getUsageCaps', 'listUsageCapEvents');
+      break;
   }
 }
 

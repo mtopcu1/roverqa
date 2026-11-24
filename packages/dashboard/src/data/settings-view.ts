@@ -1,0 +1,247 @@
+// Pure view models for the Settings section: health rows, secrets, vision test results, hosts and the Add host
+// checklist. No React here, so everything is unit-tested directly.
+import {
+  type HealthStatus,
+  type Host,
+  JOIN_TOKEN_TTL_MS,
+  MIN_VISION_CONTEXT_TOKENS,
+  type SecretMeta,
+  type VisionHealth,
+} from '@roverqa/shared';
+import type { z } from 'zod';
+import type { Tone } from './derive.js';
+import { fmtSpan, toMs } from './format.js';
+
+type VisionHealthT = z.infer<typeof VisionHealth>;
+
+const DAY = 86_400_000;
+
+// ------------------------------------------------------------------ health
+
+export const healthTone = (s: HealthStatus): Tone => ({ ok: 'accent', warn: 'warn', fail: 'danger', unknown: 'neutral' })[s] as Tone;
+
+/** Sidebar footer line: "All checks OK", "1 warning", "2 failing · 1 warning". */
+export function healthHeadline(s: { ok: number; warn: number; fail: number; checked_at: string | null }): string {
+  if (!s.checked_at) return 'Not checked yet';
+  const parts: string[] = [];
+  if (s.fail) parts.push(`${s.fail} failing`);
+  if (s.warn) parts.push(`${s.warn} warning${s.warn === 1 ? '' : 's'}`);
+  return parts.length ? parts.join(' · ') : 'All checks OK';
+}
+
+/** "checked 30 s ago" with second precision under a minute (checks re-run every 60 s). */
+export function checkedAgo(iso: string | null | undefined, now: number): string {
+  const t = toMs(iso);
+  if (t == null) return 'not checked yet';
+  return `checked ${fmtSpan(Math.max(0, now - t))} ago`;
+}
+
+// ------------------------------------------------------------------ secrets
+
+/** "12 d ago" (age), or "74 d left" / "expired" when the secret has an expiry. */
+export function secretAge(s: Pick<SecretMeta, 'updated_at' | 'expires_at'>, now: number): { text: string; tone: Tone } {
+  const exp = toMs(s.expires_at);
+  if (exp != null) {
+    const left = exp - now;
+    if (left <= 0) return { text: 'expired', tone: 'danger' };
+    const d = Math.floor(left / DAY);
+    return { text: d >= 1 ? `${d} d left` : `${fmtSpan(left)} left`, tone: d < 14 ? 'warn' : 'neutral' };
+  }
+  const age = now - (toMs(s.updated_at) ?? now);
+  const d = Math.floor(age / DAY);
+  return { text: d >= 1 ? `${d} d ago` : 'today', tone: 'neutral' };
+}
+
+const KIND_LABEL: Record<SecretMeta['kind'], string> = { api_key: 'API key', token: 'Token', login: 'Login', other: 'Secret' };
+
+/** "API key · used by Vision · local GPU, GitHub" or "Token · not used yet". */
+export function secretUsage(s: Pick<SecretMeta, 'kind' | 'used_by'>): string {
+  const uses = [...new Set(s.used_by.map((u) => u.label))];
+  return `${KIND_LABEL[s.kind]} · ${uses.length ? `used by ${uses.join(', ')}` : 'not used yet'}`;
+}
+
+/** Secret names as config refers to them. Mirrors the contract's SecretName pattern. */
+export const SECRET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/** `secret:NAME` → NAME; null for env: refs and anything else. */
+export function secretNameOf(ref: string | null | undefined): string | null {
+  const m = ref?.match(/^secret:(.+)$/);
+  return m ? m[1]! : null;
+}
+
+// ------------------------------------------------------------------ vision endpoint test
+
+export interface TestItem {
+  label: string;
+  ok: boolean | null;
+}
+
+/** The four checks of "Test connection": reachable, instruct (no thinking), context ≥ 24k, locate latency. */
+export function visionTestItems(h: VisionHealthT): TestItem[] {
+  return [
+    { label: h.reachable ? 'reachable' : 'not reachable', ok: h.reachable },
+    {
+      label: h.thinking_detected == null ? 'instruct: unknown' : h.thinking_detected ? 'thinks: use the instruct model' : 'instruct',
+      ok: h.thinking_detected == null ? null : !h.thinking_detected,
+    },
+    {
+      label: h.context_tokens == null ? 'context unknown' : `context ${h.context_tokens}`,
+      ok: h.context_tokens == null ? null : h.context_tokens >= MIN_VISION_CONTEXT_TOKENS,
+    },
+    { label: h.latency_ms == null ? 'locate: no answer' : `locate ${(h.latency_ms / 1000).toFixed(1)} s`, ok: h.latency_ms != null },
+  ];
+}
+
+// ------------------------------------------------------------------ hosts
+
+const PLATFORM_LABEL: Record<Host['platform'], string> = {
+  docker: 'Docker · supervisor',
+  'windows-native': 'Windows · native',
+  'linux-native': 'Linux · native',
+  manual: 'Manual · agent token',
+};
+export const platformLabel = (p: Host['platform']) => PLATFORM_LABEL[p];
+
+/** Status badge of a host row. */
+export function hostBadge(h: Pick<Host, 'status' | 'draining' | 'agents_running'>): { label: string; tone: Tone } {
+  if (h.status === 'revoked') return { label: 'Revoked', tone: 'danger' };
+  if (h.status === 'pending') return { label: 'Pending', tone: 'info' };
+  if (h.status === 'offline') return { label: 'Offline', tone: 'neutral' };
+  if (h.status === 'degraded') return { label: 'Degraded', tone: 'warn' };
+  if (h.draining) return { label: 'Draining', tone: 'warn' };
+  return h.agents_running > 0 ? { label: 'Running', tone: 'accent' } : { label: 'Idle', tone: 'neutral' };
+}
+
+/** Dot colour before the host name. */
+export function hostDot(h: Pick<Host, 'status'>): Tone {
+  return ({ online: 'accent', degraded: 'warn', pending: 'info', offline: 'neutral', revoked: 'danger' } as const)[h.status];
+}
+
+/** "4 / 6 running", "0 / 1 · doctor failed", "waiting to enroll". */
+export function hostAgents(h: Pick<Host, 'status' | 'agents_running' | 'max_agents' | 'doctor' | 'draining'>): string {
+  if (h.status === 'pending') return `0 / ${h.max_agents} · waiting to join`;
+  const base = `${h.agents_running} / ${h.max_agents}`;
+  if (h.doctor?.status === 'fail') return `${base} · doctor failed`;
+  if (h.draining) return `${base} · draining`;
+  return `${base} running`;
+}
+
+export interface HostLoad {
+  cpu: number;
+  ram: number;
+  /** Bar fill (the higher of CPU and RAM) and its tone. */
+  bar: number;
+  tone: Tone;
+  text: string;
+}
+
+export function hostLoad(h: Pick<Host, 'resources'>): HostLoad | null {
+  const r = h.resources;
+  if (!r) return null;
+  const cpu = Math.round(r.cpu_load_pct);
+  const ram = r.mem_total_mb ? Math.round((r.mem_used_mb / r.mem_total_mb) * 100) : 0;
+  const bar = Math.max(cpu, ram);
+  return { cpu, ram, bar, tone: bar >= 90 ? 'danger' : bar >= 75 ? 'warn' : 'accent', text: `CPU ${cpu}% · RAM ${ram}%` };
+}
+
+/** Last seen as a short span: "2 s", "4 min", "—". */
+export function lastSeen(iso: string | null | undefined, now: number): string {
+  const t = toMs(iso);
+  return t == null ? '—' : fmtSpan(Math.max(0, now - t));
+}
+
+/**
+ * When a pending host's join token expires. The contract has no expiry on Host, so this assumes the token from
+ * creation (60 min TTL); a re-issued token makes this an under-estimate.
+ */
+export const joinTokenExpiry = (h: Pick<Host, 'created_at'>) => Date.parse(h.created_at) + JOIN_TOKEN_TTL_MS;
+
+export interface HostsSummary {
+  hosts: number;
+  slotsUsed: number;
+  slotsMax: number;
+  image: string | null;
+  pending: number;
+  /** ms until the soonest pending join token expires (null when none is pending or all expired). */
+  pendingExpiresIn: number | null;
+}
+
+export function hostsSummary(hosts: readonly Host[], now: number): HostsSummary {
+  const live = hosts.filter((h) => h.status !== 'revoked' && h.platform !== 'manual');
+  const pending = live.filter((h) => h.status === 'pending');
+  const expiries = pending.map(joinTokenExpiry).filter((t) => t > now);
+  const images = new Map<string, number>();
+  for (const h of live) if (h.agent_image) images.set(h.agent_image, (images.get(h.agent_image) ?? 0) + 1);
+  const image = [...images.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const slots = hosts.filter((h) => h.status === 'online' || h.status === 'degraded');
+  return {
+    hosts: live.length,
+    slotsUsed: slots.reduce((n, h) => n + h.agents_running, 0),
+    slotsMax: slots.reduce((n, h) => n + h.max_agents, 0),
+    image,
+    pending: pending.length,
+    pendingExpiresIn: expiries.length ? Math.min(...expiries) - now : null,
+  };
+}
+
+/** Short image name for the summary card: drops the registry host ("registry.example.com/app:1.4" → "app:1.4"). */
+export const shortImage = (image: string) => image.split('/').at(-1) ?? image;
+
+/** Agents that fit on a host: one per 2 CPUs and 4 GB RAM (the agent container's budget), capped by `max`. */
+export function agentsThatFit(h: Pick<Host, 'resources'>, max: number): number | null {
+  const r = h.resources;
+  if (!r) return null;
+  return Math.min(max, Math.floor(r.cpu_count / 2), Math.floor(r.mem_total_mb / 4096));
+}
+
+export type CheckState = 'ok' | 'fail' | 'wait' | 'todo';
+export interface ChecklistItem {
+  key: string;
+  state: CheckState;
+  text: string;
+}
+
+/** The live connection checklist of the Add host dialog, from the polled host. */
+export function connectionChecklist(h: Host): ChecklistItem[] {
+  const connected = h.status !== 'pending' && h.status !== 'revoked';
+  const items: ChecklistItem[] = [
+    {
+      key: 'connected',
+      state: connected ? 'ok' : h.status === 'revoked' ? 'fail' : 'wait',
+      text: connected ? `Host connected · ${h.name}${h.version ? ` · v${h.version}` : ''}` : 'Waiting for the host to connect…',
+    },
+  ];
+  if (h.platform === 'docker') {
+    const d = h.docker;
+    items.push({
+      key: 'docker',
+      state: !d ? (connected ? 'wait' : 'todo') : d.reachable && d.image_present !== false ? 'ok' : 'fail',
+      text: !d
+        ? 'Docker reachable'
+        : !d.reachable
+          ? `Docker not reachable${d.error ? `: ${d.error}` : ''}`
+          : `Docker reachable · ${h.agent_image ? `image ${shortImage(h.agent_image)} ${d.image_present === false ? 'missing' : 'present'}` : 'no agent image set yet'}`,
+    });
+  }
+  const fit = agentsThatFit(h, h.max_agents);
+  items.push({
+    key: 'resources',
+    state: h.resources ? 'ok' : connected ? 'wait' : 'todo',
+    text: h.resources
+      ? `Resources: ${h.resources.cpu_count} CPU · ${Math.round(h.resources.mem_total_mb / 1024)} GB RAM → ${fit} agent${fit === 1 ? '' : 's'} fit`
+      : 'Resources',
+  });
+  const doc = h.doctor;
+  items.push({
+    key: 'doctor',
+    state: !doc ? (connected ? 'wait' : 'todo') : doc.status === 'fail' ? 'fail' : 'ok',
+    text: !doc
+      ? connected
+        ? 'Doctor: checking display + browser in a test container…'
+        : 'Doctor'
+      : doc.status === 'ok'
+        ? 'Doctor passed'
+        : `Doctor ${doc.status === 'fail' ? 'failed' : 'warns'}: ${doc.checks.find((c) => c.status !== 'ok')?.detail ?? ''}`,
+  });
+  return items;
+}

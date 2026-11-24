@@ -10,6 +10,15 @@ const PAGES = [
   ['/personas', 'Personas & fleet', 'fleet'],
   ['/usage', 'Usage', 'chart-persona'],
   ['/setup', 'Setup', 'setup-steps'],
+  ['/settings/health', 'Settings', 'health-checks'],
+  ['/settings/secrets', 'Settings › Secrets', 'secrets'],
+  ['/settings/vision', 'Settings › Vision models', 'vision-endpoint'],
+  ['/settings/brain', 'Settings › Brain (Claude)', 'brain-form'],
+  ['/settings/hosts', 'Settings › Agents & hosts', 'hosts-table'],
+  ['/settings/target', 'Settings › Target app', 'target-form'],
+  ['/settings/github', 'Settings › GitHub & issues', 'github-form'],
+  ['/settings/limits', 'Settings › Limits & usage caps', 'caps-form'],
+  ['/settings/data', 'Settings › Data & retention', 'embedder-form'],
 ] as const;
 
 /** Collects console errors and uncaught exceptions for the page's lifetime. */
@@ -58,4 +67,66 @@ test('findings detail shows the lifecycle and repro strip', async ({ page }) => 
   await expect(page.getByTestId('lifecycle').getByText('Confirmed')).toBeVisible();
   await expect(page.locator('.repro-step')).toHaveCount(4);
   await expect(page.getByRole('button', { name: 'Create GitHub issue' })).toBeEnabled();
+});
+
+test('settings health shows the warning with its fix, also in the sidebar', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/settings');
+  await expect(page).toHaveURL(/\/settings\/health$/);
+  const warn = page.getByTestId('health-row').and(page.locator('[data-status="warn"]'));
+  await expect(warn).toHaveCount(1);
+  await expect(warn.getByText(/^Fix: claude setup-token/)).toBeVisible();
+  await expect(page.getByTestId('system-health')).toContainText('1 warning');
+  await page.getByRole('button', { name: 'Run all checks' }).click();
+  await expect(page.getByText(/checked \d+ s ago/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('adding a secret is write-only and clears the Claude warning', async ({ page }) => {
+  const errors = watchErrors(page);
+  const value = 'sk-test-0123456789abcdef';
+  await page.goto('/settings/secrets');
+  await page.getByRole('button', { name: '+ Add secret' }).click();
+  const form = page.getByTestId('secret-form');
+  await form.getByLabel('Name').fill('CLAUDE_CODE_OAUTH_TOKEN');
+  await form.getByLabel('Value').fill(value);
+  await form.getByRole('button', { name: 'Save secret' }).click();
+  await expect(form).toBeHidden();
+  const row = page.getByTestId('secret-row').filter({ hasText: 'CLAUDE_CODE_OAUTH_TOKEN' });
+  await expect(row).toContainText('••••cdef');
+  await expect(page.locator('body')).not.toContainText(value);
+  await page.getByRole('link', { name: 'Health' }).click();
+  await page.getByRole('button', { name: 'Run all checks' }).click();
+  await expect(page.getByTestId('system-health')).toContainText('All checks OK');
+  expect(errors).toEqual([]);
+});
+
+test('add host shows the join command and the live connection checklist', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/settings/hosts');
+  await expect(page.getByTestId('host-row')).toHaveCount(3);
+  await expect(page.getByTestId('host-fix')).toContainText('Fix:');
+  await page.getByRole('button', { name: '+ Add host' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add host' });
+  await expect(dialog.getByRole('radio', { name: /Docker host/ })).toBeChecked();
+  await dialog.getByLabel('Host name').fill('gpu-box-2');
+  await dialog.getByRole('button', { name: 'Create join token' }).click();
+  await expect(dialog.getByTestId('host-command')).toContainText('ROVERQA_JOIN_TOKEN=');
+  await expect(dialog.getByText('The supervisor gets Docker access — that is root on this machine. Use dedicated test machines only.')).toBeVisible();
+  await expect(dialog.getByText(/works once and expires in 60 min/)).toBeVisible();
+  // The fixture host enrolls on the replay clock (3x real time): the doctor passes after 18 s of replay time.
+  await expect(dialog.getByTestId('host-checklist').locator('[data-state="ok"]')).toHaveCount(4, { timeout: 12_000 });
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByTestId('host-row').filter({ hasText: 'gpu-box-2' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('host row menu offers the host actions', async ({ page }) => {
+  await page.goto('/settings/hosts');
+  await page.getByRole('button', { name: 'Actions for build-box-1' }).click();
+  for (const name of ['Set max agents', 'Run doctor', 'Update', 'Drain', 'Revoke & remove']) {
+    await expect(page.getByRole('menuitem', { name })).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
 });
