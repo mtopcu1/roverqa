@@ -315,6 +315,21 @@ describe('shortlist flow (spec §21.2)', () => {
     expect(calls.some((c) => (c as { renew?: unknown }).renew)).toBe(true);
   });
 
+  it('pushes the shortlist into act results when the brain has not picked for a while', async () => {
+    const calls: unknown[] = [];
+    const { host } = make(SCREENS.list, [], rpcs(calls));
+    await host.call('look', {});
+    const outs = [];
+    for (let i = 0; i < 6; i++) outs.push(await host.call('act', { instruction: 'press Escape' }));
+    expect(outs.slice(0, 5).every((o) => !o.shortlist)).toBe(true);
+    expect(outs[5]!.shortlist?.targets.map((t) => t.target_id)).toEqual(['t1']);
+    expect(renderToolOutput('act', outs[5]!)).toMatch(/Memory suggests where to go next\.\n[\s\S]*- t1: "Invite"/);
+    // pick_target works on the pushed shortlist and resets the counter.
+    const p = await host.call('pick_target', { target_id: 't1', why: 'suggested' });
+    expect(p.kind).toBe('shortlist');
+    expect((await host.call('act', { instruction: 'press Escape' })).shortlist).toBeFalsy();
+  });
+
   it('override with own target and reason is passed through', async () => {
     const calls: unknown[] = [];
     const { host } = make(SCREENS.list, [], rpcs(calls));

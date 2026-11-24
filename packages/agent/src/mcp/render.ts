@@ -73,6 +73,25 @@ export function renderChecklist(c: ArrivalChecklist): string {
   return lines.join('\n');
 }
 
+export function renderShortlist(r: McpToolOutput<'shortlist'>): string {
+  const lines: string[] = [];
+  if (r.brake)
+    lines.push(`Diversity brake: ${r.brake.area} has ${Math.round(r.brake.share * 100)}% of your steps, so these targets are elsewhere.`);
+  if (r.targets.length) {
+    lines.push('Shortlist (pick one with pick_target(target_id, why), or override with your own target and reason):');
+    for (const t of r.targets) {
+      const what = t.element
+        ? `"${t.element.label}" (${t.element.type.replace('_', ' ')})`
+        : t.kind === 'scroll'
+          ? 'unscrolled part'
+          : t.kind;
+      lines.push(`- ${t.target_id}: ${what} on ${t.screen_name} — ${t.reason}${t.random ? ' [random pick]' : ''}`);
+    }
+  } else lines.push('No shortlist targets right now.');
+  if (r.free_exploration.offered) lines.push(`Free exploration is available (pick_target with free=true): ${r.free_exploration.reason}`);
+  return lines.join('\n');
+}
+
 export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOutput<N>): string {
   switch (name) {
     case 'look':
@@ -93,6 +112,7 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
       if (a.verification) lines.push(renderVerification(a.verification));
       lines.push(renderScreen(a.screen));
       if (a.checklist && !a.checklist.done) lines.push(renderChecklist(a.checklist));
+      if (a.shortlist?.targets.length) lines.push(`Memory suggests where to go next.\n${renderShortlist(a.shortlist)}`);
       return lines.join('\n');
     }
     case 'route_to': {
@@ -105,28 +125,8 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
             : `Known path FAILED at step ${(r.failed_at_step ?? 0) + 1} of ${r.steps_total}. A known path that fails is suspicious.`;
       return `${head}\n${renderScreen(r.screen)}`;
     }
-    case 'shortlist': {
-      const r = out as McpToolOutput<'shortlist'>;
-      const lines: string[] = [];
-      if (r.brake)
-        lines.push(
-          `Diversity brake: ${r.brake.area} has ${Math.round(r.brake.share * 100)}% of your steps, so these targets are elsewhere.`,
-        );
-      if (r.targets.length) {
-        lines.push('Shortlist (pick one with pick_target(target_id, why), or override with your own target and reason):');
-        for (const t of r.targets) {
-          const what = t.element
-            ? `"${t.element.label}" (${t.element.type.replace('_', ' ')})`
-            : t.kind === 'scroll'
-              ? 'unscrolled part'
-              : t.kind;
-          lines.push(`- ${t.target_id}: ${what} on ${t.screen_name} — ${t.reason}${t.random ? ' [random pick]' : ''}`);
-        }
-      } else lines.push('No shortlist targets right now.');
-      if (r.free_exploration.offered)
-        lines.push(`Free exploration is available (pick_target with free=true): ${r.free_exploration.reason}`);
-      return lines.join('\n');
-    }
+    case 'shortlist':
+      return renderShortlist(out as McpToolOutput<'shortlist'>);
     case 'pick_target': {
       const r = out as McpToolOutput<'pick_target'>;
       const lines = [

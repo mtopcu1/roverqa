@@ -64,6 +64,8 @@ export const NAVIGATION_PHASH_DISTANCE = 10;
 
 /** Hover pre-checks per screen arrival (each costs one locate call). */
 export const HOVER_PROBES_PER_SCREEN = 3;
+/** Push the shortlist into the act result after this many acts without a pick (the brain rarely asks itself). */
+export const PUSH_SHORTLIST_EVERY_ACTS = 6;
 /** Renew the claim on the picked target every this many steps. */
 export const CLAIM_RENEW_EVERY_STEPS = 3;
 
@@ -161,6 +163,7 @@ export class SessionHost {
   private vocab: DescribeVocabulary | null = null;
   /** Screens the brain already got an arrival checklist for in this session. */
   private readonly arrivals = new Set<string>();
+  private actsSincePick = 0;
 
   constructor(
     readonly ctx: SessionContext,
@@ -797,6 +800,23 @@ export class SessionHost {
         checklist = this.ledger.checklist({ id: o.location.screen_id, name: o.location.name, key }, o.observation.description);
       }
     }
+    // Steering loop (spec §21.2): headless brains rarely call shortlist() on their own, so offer it when the brain
+    // hasn't picked a target for a while or this screen's checklist is exhausted.
+    let shortlist: McpToolOutput<'shortlist'> | null = null;
+    if (tool === 'act') {
+      this.actsSincePick++;
+      const here = this.lastObs;
+      const screenDone =
+        !!here &&
+        this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
+      if (this.actsSincePick >= PUSH_SHORTLIST_EVERY_ACTS || screenDone) {
+        const s = await this.shortlist();
+        if (s.targets.length) {
+          shortlist = s;
+          this.actsSincePick = 0;
+        }
+      }
+    }
     return {
       status: outcome.status,
       summary: outcome.summary,
@@ -807,6 +827,7 @@ export class SessionHost {
       verification,
       rejected: null,
       checklist,
+      shortlist,
     };
   }
 
@@ -1036,6 +1057,7 @@ export class SessionHost {
     const kind = pick?.kind ?? (target ? (target.random ? 'random' : 'shortlist') : a.override ? 'override' : 'free');
     const screenId = target?.screen_id ?? a.override?.screen_id ?? null;
     const element = target?.element?.label ?? a.override?.element ?? null;
+    this.actsSincePick = 0;
     this.picked = { targetId: target?.target_id ?? null, screenId, element, claimId: pick?.claim_id ?? null, stepsSinceRenew: 0 };
 
     let route: McpToolOutput<'pick_target'>['route'] = null;
