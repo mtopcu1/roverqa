@@ -1,0 +1,162 @@
+// Agent hosts: machines that run agents (W2 "hosts & enrollment").
+//
+// A host is enrolled with a single-use join token (valid 60 min) that it exchanges on first connect for its own
+// revocable credential. Docker hosts run one `roverqa-host` supervisor that dials out to control and starts a fresh
+// agent container per job, up to the host's max agents. Agents started by hand with an agent token ("manual mode")
+// show up under the `manual` pseudo-host (MANUAL_HOST_ID).
+import { z } from 'zod';
+import { id, named, Timestamp } from '../common.js';
+
+/** Join tokens expire this long after they are created. */
+export const JOIN_TOKEN_TTL_MS = 60 * 60_000;
+
+/** Fixed id of the pseudo-host that groups agents started by hand (no supervisor). */
+export const MANUAL_HOST_ID = 'hst_manual';
+
+/** `windows-native` and `linux-native` are reserved for the native installers (not built yet). */
+export const HostPlatform = named('HostPlatform', z.enum(['docker', 'windows-native', 'linux-native', 'manual']));
+export type HostPlatform = z.infer<typeof HostPlatform>;
+
+/**
+ * - `pending`: created in the dashboard, join token not used yet.
+ * - `online`: supervisor connected and healthy.
+ * - `degraded`: connected, but it can't take jobs (docker unreachable, image missing, doctor failed). See `problem`.
+ * - `offline`: enrolled, not connected.
+ * - `revoked`: credential revoked; the host can never connect again. Remove it to clean up.
+ */
+export const HostStatus = named('HostStatus', z.enum(['pending', 'online', 'degraded', 'offline', 'revoked']));
+export type HostStatus = z.infer<typeof HostStatus>;
+
+export const HostResources = named(
+  'HostResources',
+  z.object({
+    cpu_count: z.number().int().nonnegative(),
+    /** 1-minute load average as a share of all cores, 0-100. */
+    cpu_load_pct: z.number().min(0).max(100),
+    mem_total_mb: z.number().int().nonnegative(),
+    mem_used_mb: z.number().int().nonnegative(),
+    disk_total_mb: z.number().int().nonnegative(),
+    disk_free_mb: z.number().int().nonnegative(),
+    measured_at: Timestamp,
+  }),
+  'Resource snapshot a supervisor reports with every status frame.',
+);
+export type HostResources = z.infer<typeof HostResources>;
+
+/** Docker Engine state as the supervisor sees it through the local socket. */
+export const HostDocker = named(
+  'HostDocker',
+  z.object({
+    reachable: z.boolean(),
+    version: z.string().nullable(),
+    /** The host's agent image is present locally. null = no image configured yet. */
+    image_present: z.boolean().nullable(),
+    error: z.string().nullable(),
+  }),
+);
+export type HostDocker = z.infer<typeof HostDocker>;
+
+export const DoctorCheck = named(
+  'DoctorCheck',
+  z.object({
+    check: z.string().min(1),
+    status: z.enum(['ok', 'warn', 'fail']),
+    detail: z.string(),
+    /** Plain-language fix, shown as the hint in the hosts table. */
+    fix: z.string().nullable(),
+  }),
+);
+export type DoctorCheck = z.infer<typeof DoctorCheck>;
+
+export const HostDoctorReport = named(
+  'HostDoctorReport',
+  z.object({
+    ran_at: Timestamp,
+    /** Worst status of all checks. */
+    status: z.enum(['ok', 'warn', 'fail']),
+    checks: z.array(DoctorCheck),
+  }),
+  "Supervisor checks plus `roverqa-agent doctor` run in a throwaway container of the host's agent image.",
+);
+export type HostDoctorReport = z.infer<typeof HostDoctorReport>;
+
+export const HostUpdateState = named(
+  'HostUpdateState',
+  z.object({
+    requested_at: Timestamp,
+    /** Supervisor version asked for; null = only re-pull the agent image. */
+    requested_version: z.string().nullable(),
+    state: z.enum(['requested', 'pulling', 'restarting', 'done', 'failed']),
+    detail: z.string().nullable(),
+  }),
+);
+
+export const Host = named(
+  'Host',
+  z.object({
+    id: id('host'),
+    name: z.string().min(1),
+    platform: HostPlatform,
+    status: HostStatus,
+    /** Agent slots. The scheduler never runs more agents than this here. 0 = take no jobs. */
+    max_agents: z.number().int().nonnegative(),
+    /** Agents (containers) on this host that hold a job right now. */
+    agents_running: z.number().int().nonnegative(),
+    agent_ids: z.array(id('agent')),
+    /** Draining: running jobs finish, no new ones start. */
+    draining: z.boolean(),
+    /** Docker hosts: the agent image to start per job (our base `roverqa/agent` + the target app). */
+    agent_image: z.string().nullable(),
+    /** Supervisor version (null until it connects; null for the manual pseudo-host). */
+    version: z.string().nullable(),
+    hostname: z.string().nullable(),
+    last_seen_at: Timestamp.nullable(),
+    resources: HostResources.nullable(),
+    docker: HostDocker.nullable(),
+    doctor: HostDoctorReport.nullable(),
+    /** Why the host can't take jobs right now, with a fix. null when it can. */
+    problem: z.object({ message: z.string(), fix: z.string().nullable() }).nullable(),
+    update: HostUpdateState.nullable(),
+    created_at: Timestamp,
+    enrolled_at: Timestamp.nullable(),
+    revoked_at: Timestamp.nullable(),
+  }),
+  'A machine that runs agents.',
+);
+export type Host = z.infer<typeof Host>;
+
+/** Returned once when a host is created or a new join token is issued. The secret is never shown again. */
+export const HostEnrollment = named(
+  'HostEnrollment',
+  z.object({
+    host: Host,
+    join_token: z.object({
+      /** Single use, `rqj_...`. */
+      secret: z.string(),
+      expires_at: Timestamp,
+    }),
+    /** Copy-paste command with the control URL and join token filled in (docker hosts: `docker run ...`). */
+    command: z.string(),
+  }),
+);
+export type HostEnrollment = z.infer<typeof HostEnrollment>;
+
+export const CreateHostRequest = named(
+  'CreateHostRequest',
+  z.object({
+    name: z.string().min(1).max(64),
+    platform: HostPlatform.exclude(['manual']),
+    max_agents: z.number().int().min(0).max(64).default(1),
+    agent_image: z.string().min(1).nullable().default(null),
+  }),
+);
+
+export const UpdateHostRequest = named(
+  'UpdateHostRequest',
+  z.object({
+    name: z.string().min(1).max(64).optional(),
+    max_agents: z.number().int().min(0).max(64).optional(),
+    draining: z.boolean().optional(),
+    agent_image: z.string().min(1).nullable().optional(),
+  }),
+);

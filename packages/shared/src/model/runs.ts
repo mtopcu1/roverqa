@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } from '../common.js';
 import { FleetEntry, Mode } from '../config.js';
+import { ActVerification } from './findings.js';
 
 export const Agent = named(
   'Agent',
@@ -36,6 +37,50 @@ export const RunReport = named(
   }),
 );
 
+/** Pick types of the steering shortlist (spec §21.2): a shortlist target, a random draw, Claude's own override, free exploration. */
+export const PickKind = named('PickKind', z.enum(['shortlist', 'random', 'override', 'free']));
+
+/**
+ * Steering metrics of a run, computed live from the raw steps, picks and findings (spec §21.13, compared in R2).
+ * Coverage = screens visited in this run / screens known in the map.
+ */
+export const RunSteeringMetrics = named(
+  'RunSteeringMetrics',
+  z.object({
+    computed_at: Timestamp,
+    steps: z.number().int().nonnegative(),
+    coverage: z.object({
+      screens_known: z.number().int().nonnegative(),
+      screens_visited: z.number().int().nonnegative(),
+      /** visited / known, 0 when nothing is known. */
+      ratio: z.number().min(0).max(1),
+    }),
+    /** Share of the run's steps per area, largest first. */
+    area_shares: z.array(z.object({ area: z.string(), steps: z.number().int().nonnegative(), share: z.number().min(0).max(1) })),
+    largest_area_share: z.number().min(0).max(1),
+    /** Picks and the findings reported while working on them, per pick type. */
+    picks: z.array(
+      z.object({
+        kind: PickKind,
+        picks: z.number().int().nonnegative(),
+        findings: z.number().int().nonnegative(),
+        findings_per_pick: z.number().nonnegative(),
+      }),
+    ),
+    /** Shortlists that were filtered by the diversity brake. */
+    brake_activations: z.number().int().nonnegative(),
+    per_agent: z.array(
+      z.object({
+        job_id: id('job'),
+        steps: z.number().int().nonnegative(),
+        screens_visited: z.number().int().nonnegative(),
+        largest_area: z.object({ area: z.string(), share: z.number().min(0).max(1) }).nullable(),
+      }),
+    ),
+  }),
+);
+export type RunSteeringMetrics = z.infer<typeof RunSteeringMetrics>;
+
 /** A run = one fleet launch on one build. It owns one job per agent slot. */
 export const Run = named(
   'Run',
@@ -53,6 +98,8 @@ export const Run = named(
     ended_at: Timestamp.nullable(),
     end_reason: z.enum(['done', 'timeout', 'manual_stop', 'usage_cap', 'error']).nullable(),
     report: RunReport.nullable(),
+    /** Live steering metrics; control fills it on `GET /runs/{run_id}`. Absent in lists. */
+    steering: RunSteeringMetrics.optional(),
   }),
 );
 export type Run = z.infer<typeof Run>;
@@ -217,26 +264,6 @@ export const ScreenAtCapture = named(
     similarity: z.number().nullable(),
   }),
 );
-
-/**
- * Act-outcome check (spec §22): did the intended effect happen? Midscene's own "ok" is not trusted alone.
- * - outcome: pixel-diff class of before vs after (spec §21.3): another screen, changed in place, or nothing.
- * - verified: true = effect confirmed, false = act failed (nothing happened or the wrong thing), null = unknown.
- * A failed act is never a suspect by itself.
- */
-export const ActVerification = named(
-  'ActVerification',
-  z.object({
-    outcome: z.enum(['exit', 'local', 'inert']),
-    verified: z.boolean().nullable(),
-    /** How it was decided: pixel diff only, a one-question vision check on a crop, or no check possible. */
-    method: z.enum(['pixel', 'vision', 'none']),
-    /** The act was retried once with deep-locate after the first try had no effect. */
-    retried: z.boolean(),
-    note: z.string().nullable(),
-  }),
-);
-export type ActVerification = z.infer<typeof ActVerification>;
 
 /** One brain tool call that touched the screen, with everything needed to replay and audit it. */
 export const Step = named(
