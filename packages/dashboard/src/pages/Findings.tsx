@@ -13,7 +13,7 @@ import {
   runNumber,
 } from '../data/derive.js';
 import { relTime, showCredRefs } from '../data/format.js';
-import { useM, useNow, useProjectId, useQ } from '../data/hooks.js';
+import { useM, useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { useFindingAgents } from '../data/useRun.js';
 
 export function FindingsPage() {
@@ -104,9 +104,15 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
   // Repro strip: each path step shows the screen it leads to; the last tile is the symptom (evidence screenshot).
   const screenshots = f.evidence.flatMap((e) => (e.kind === 'screenshot' ? [e] : []));
   const symptomShot: ImageRef | null = (screenshots.find((e) => e.step_id !== f.reported_step_id) ?? screenshots[0])?.image ?? null;
+  // Screenshots of the latest repro run: its act steps, in order, line up with the repro path.
+  const lastAttempt = f.repro_attempts.at(-1);
+  const reproSessions = useQ('listJobSessions', lastAttempt ? { params: { job_id: lastAttempt.job_id } } : null);
+  const reproSteps = (useSessionSteps(reproSessions.data?.[0]?.id).data ?? [])
+    .filter((s) => s.tool !== 'look')
+    .sort((a, b) => a.seq - b.seq);
   const tiles = f.repro_path.map((p, i) => ({
     key: `p${i}`,
-    image: screens.find((s) => s.id === p.expected_screen_id)?.thumbnail ?? null,
+    image: reproSteps[i]?.screenshot_after ?? screens.find((s) => s.id === p.expected_screen_id)?.thumbnail ?? null,
     caption: `${i + 1}. ${showCredRefs(p.instruction)}`,
     trigger: false,
   }));
@@ -114,10 +120,9 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
 
   const shots = f.evidence.filter((e) => e.kind === 'screenshot' || e.kind === 'crop').length;
   const hasReplay = f.evidence.some((e) => e.kind === 'replay') || f.repro_path.length > 0;
-  const branch = f.issue ? 'evidence branch' : null;
-  const evidenceBranch = project_?.github?.evidence_branch ?? 'rover-evidence';
+  const branch = project_?.github?.evidence_branch ?? null;
 
-  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit') =>
+  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue') =>
     action.mutate({ params: { finding_id: f.id }, body: { action: a, note: null } });
 
   return (
@@ -199,7 +204,7 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
       </div>
 
       <div className="evidence-line mono">
-        {branch ? 'Evidence branch' : 'Evidence'} {branch ? <span className="secondary">{evidenceBranch}</span> : null} · {shots} screenshot
+        {branch ? 'Evidence branch' : 'Evidence'} {branch ? <span className="secondary">{branch}</span> : null} · {shots} screenshot
         {shots === 1 ? '' : 's'}
         {hasReplay ? ' · replay script' : ''}
       </div>
@@ -213,8 +218,9 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
           <button
             type="button"
             className="btn primary"
-            disabled
-            title={f.status === 'confirmed' ? 'Control files confirmed findings automatically' : 'Only confirmed findings become issues'}
+            disabled={!allowed.file || action.isPending}
+            title={allowed.file ? undefined : 'Only confirmed findings become issues'}
+            onClick={() => act('file_issue')}
           >
             Create GitHub issue
           </button>

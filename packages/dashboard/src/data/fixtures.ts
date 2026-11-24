@@ -393,6 +393,10 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return run;
     },
     getJob: (a) => find(data.jobs, a.params?.job_id, 'job'),
+    listJobSessions: (a) => {
+      const job = find(data.jobs, a.params?.job_id, 'job');
+      return data.sessions.filter((s) => s.job_id === job.id).sort((x, y) => x.index - y.index);
+    },
     listSessionSteps: (a) => {
       const sid = a.params?.session_id;
       if (!data.sessions.some((s) => s.id === sid)) notFound('session');
@@ -476,8 +480,24 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
-      const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit' } as const)[a.body!.action];
+      const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const)[
+        a.body!.action
+      ];
       const at = new Date(now()).toISOString();
+      if (to === 'filed') {
+        if (f.status !== 'confirmed') throw new ApiRequestError(409, 'conflict', 'only confirmed findings can be filed');
+        const repo = data.project.github?.repo ?? 'example-org/app';
+        const number = Math.max(0, ...data.findings.map((x) => x.issue?.number ?? 0)) + 1;
+        f.issue = {
+          repo,
+          number,
+          url: `https://github.com/${repo}/issues/${number}`,
+          evidence_commit_sha: '0'.repeat(40),
+          evidence_paths: [],
+          seen_again_count: 0,
+          last_seen_again_comment_at: null,
+        };
+      }
       f.history.push({ at, from: f.status, to, actor: 'user', note: a.body!.note ?? null });
       f.status = to;
       f.updated_at = at;

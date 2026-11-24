@@ -122,10 +122,10 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
 }
 
 /** Actions a user may take on a finding, from the contract's allowed transitions. */
-export function findingActions(status: FindingStatus): { retry: boolean; reject: boolean; knownLimit: boolean } {
+export function findingActions(status: FindingStatus): { retry: boolean; reject: boolean; knownLimit: boolean; file: boolean } {
   const retry = ['suspect', 'unconfirmed', 'dropped', 'rejected', 'known_limit'].includes(status);
   const reject = ['suspect', 'repro_queued', 'unconfirmed', 'reproduced'].includes(status);
-  return { retry, reject, knownLimit: status === 'suspect' };
+  return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed' };
 }
 
 // ------------------------------------------------------------------ runs and agents

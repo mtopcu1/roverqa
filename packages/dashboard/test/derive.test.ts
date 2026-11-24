@@ -59,8 +59,9 @@ describe('findings', () => {
     expect(countByGroup(b.findings)).toEqual({ all: 3, suspect: 1, repro: 0, confirmed: 1, filed: 1, dismissed: 0 });
   });
   it('offers only actions the contract allows', () => {
-    expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true });
-    expect(findingActions('filed')).toEqual({ retry: false, reject: false, knownLimit: false });
+    expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false });
+    expect(findingActions('confirmed').file).toBe(true);
+    expect(findingActions('filed')).toEqual({ retry: false, reject: false, knownLimit: false, file: false });
   });
 });
 

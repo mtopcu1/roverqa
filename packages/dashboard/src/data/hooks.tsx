@@ -132,7 +132,7 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
       inv('listRuns', 'getRun');
       break;
     case 'job.updated':
-      inv('getJob', 'getRun', 'listAgents');
+      inv('getJob', 'getRun', 'listJobSessions', 'listAgents');
       break;
     case 'finding.updated':
       inv('listFindings', 'getFinding');
@@ -181,18 +181,19 @@ export function useAgentSessions(): { rows: AgentContext[]; agents: ApiResponse<
         queryFn: () => api.call('getJob', { params: { job_id: a.current_job_id! } }),
       })),
   });
-  const runIds = [...new Set(jobs.map((j) => j.data?.run_id).filter((x): x is string => !!x))];
-  const runs = useQueries({
-    queries: runIds.map((id) => ({
-      queryKey: qk('getRun', { params: { run_id: id } }),
-      queryFn: () => api.call('getRun', { params: { run_id: id } }),
+  // Sessions per job (works for repro jobs too, which have no run).
+  const jobIds = list.map((a) => a.current_job_id).filter((x): x is string => !!x);
+  const sessions = useQueries({
+    queries: jobIds.map((id) => ({
+      queryKey: qk('listJobSessions', { params: { job_id: id } }),
+      queryFn: () => api.call('listJobSessions', { params: { job_id: id } }),
     })),
   });
   const rows = list.map((a) => {
     const job = jobs.map((j) => j.data).find((j) => j?.id === a.current_job_id) ?? null;
-    const sessions = runs.flatMap((r) => r.data?.sessions ?? []).filter((s) => s.job_id === job?.id);
-    const session = sessions.sort((x, y) => y.index - x.index)[0] ?? null;
+    const own = sessions.flatMap((r) => r.data ?? []).filter((s) => s.job_id === job?.id);
+    const session = own.sort((x, y) => y.index - x.index)[0] ?? null;
     return { agentId: a.id, job, session };
   });
-  return { rows, agents: list, loading: agents.isLoading || jobs.some((j) => j.isLoading) || runs.some((r) => r.isLoading) };
+  return { rows, agents: list, loading: agents.isLoading || jobs.some((j) => j.isLoading) || sessions.some((r) => r.isLoading) };
 }

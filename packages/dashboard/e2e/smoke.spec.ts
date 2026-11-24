@@ -57,4 +57,5 @@ test('findings detail shows the lifecycle and repro strip', async ({ page }) => 
   await page.goto('/findings/fnd_tb0002');
   await expect(page.getByTestId('lifecycle').getByText('Confirmed')).toBeVisible();
   await expect(page.locator('.repro-step')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'Create GitHub issue' })).toBeEnabled();
 });
