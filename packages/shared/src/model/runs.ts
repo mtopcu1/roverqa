@@ -1,0 +1,255 @@
+// Raw layer, part 1: agents, runs, jobs, agent sessions, steps and Midscene sub-steps.
+// Steps are immutable once written; they are the source of truth the derived map is recomputed from.
+import { z } from 'zod';
+import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } from '../common.js';
+import { FleetEntry, Mode } from '../config.js';
+
+export const Agent = named(
+  'Agent',
+  z.object({
+    id: id('agent'),
+    name: z.string(),
+    platform: z.enum(['linux-container', 'windows-native', 'linux-native']),
+    version: z.string(),
+    status: z.enum(['online', 'busy', 'paused', 'offline']),
+    current_job_id: id('job').nullable(),
+    last_heartbeat_at: Timestamp.nullable(),
+    created_at: Timestamp,
+  }),
+);
+export type Agent = z.infer<typeof Agent>;
+
+export const RunStatus = named('RunStatus', z.enum(['queued', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled']));
+
+/** Summary written at run end (spec §8). */
+export const RunReport = named(
+  'RunReport',
+  z.object({
+    screens_discovered: z.number().int().nonnegative(),
+    screens_visited: z.number().int().nonnegative(),
+    flows_covered: z.number().int().nonnegative(),
+    steps: z.number().int().nonnegative(),
+    findings_reported: z.number().int().nonnegative(),
+    brain_tokens: TokenUsage,
+    vision_tokens: TokenUsage,
+    mission_outcome: z.string().nullable(),
+  }),
+);
+
+/** A run = one fleet launch on one build. It owns one job per agent slot. */
+export const Run = named(
+  'Run',
+  z.object({
+    id: id('run'),
+    project_id: id('project'),
+    status: RunStatus,
+    fleet: z.array(FleetEntry).min(1),
+    /** Build identity (image tag or version passed by the user/CI). */
+    build_id: z.string().nullable(),
+    /** Free-text changelog the missions were split from, if any. */
+    changelog: z.string().nullable(),
+    created_at: Timestamp,
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+    end_reason: z.enum(['done', 'timeout', 'manual_stop', 'usage_cap', 'error']).nullable(),
+    report: RunReport.nullable(),
+  }),
+);
+export type Run = z.infer<typeof Run>;
+
+export const JobKind = named('JobKind', z.enum(['mission', 'discovery', 'repro']));
+export const JobStatus = named(
+  'JobStatus',
+  z.enum(['queued', 'assigned', 'starting', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled']),
+);
+
+/** One agent's assignment. Repro jobs are created by control from a finding and may have no run. */
+export const Job = named(
+  'Job',
+  z.object({
+    id: id('job'),
+    project_id: id('project'),
+    run_id: id('run').nullable(),
+    kind: JobKind,
+    persona_id: id('persona'),
+    mode: Mode.nullable(),
+    finding_id: id('finding').nullable(),
+    agent_id: id('agent').nullable(),
+    status: JobStatus,
+    created_at: Timestamp,
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+    /** Agent's summary when it declared the mission done. */
+    outcome_summary: z.string().nullable(),
+  }),
+);
+export type Job = z.infer<typeof Job>;
+
+/** Start state and environment, recorded per session (spec §7.2 raw layer). */
+export const SessionEnvironment = named(
+  'SessionEnvironment',
+  z.object({
+    build_id: z.string().nullable(),
+    data_seed: z.string().nullable(),
+    fresh_app: z.boolean(),
+    /** Frozen app clock if pinned, else null. */
+    app_clock: Timestamp.nullable(),
+    viewport: Viewport,
+    locale: z.string(),
+    timezone: z.string(),
+    platform: z.string(),
+    vision_model: z.string(),
+    vision_family: z.string(),
+    brain_model: z.string(),
+    roverqa_version: z.string(),
+  }),
+);
+export type SessionEnvironment = z.infer<typeof SessionEnvironment>;
+
+/** One Claude session inside a job. A new one starts at the context cutoff, briefed from memory. */
+export const AgentSession = named(
+  'AgentSession',
+  z.object({
+    id: id('session'),
+    job_id: id('job'),
+    agent_id: id('agent'),
+    /** 1-based index of the session within the job. */
+    index: z.number().int().positive(),
+    /** Claude Code session id (for --resume). */
+    claude_session_id: z.string().nullable(),
+    environment: SessionEnvironment,
+    started_at: Timestamp,
+    ended_at: Timestamp.nullable(),
+    end_reason: z.enum(['context_cutoff', 'job_end', 'stopped', 'crashed', 'disconnected']).nullable(),
+    /** Number of continuation re-prompts (headless sessions stop on their own). */
+    continuations: z.number().int().nonnegative(),
+    peak_context_tokens: z.number().int().nonnegative(),
+  }),
+);
+export type AgentSession = z.infer<typeof AgentSession>;
+
+/** Atomic action kinds Midscene performs (its "Action Space"). Open-ended: new Midscene actions are accepted. */
+export const KNOWN_ACTION_TYPES = [
+  'Tap',
+  'DoubleClick',
+  'RightClick',
+  'Hover',
+  'Input',
+  'ClearInput',
+  'KeyboardPress',
+  'Scroll',
+  'DragAndDrop',
+  'Sleep',
+] as const;
+
+/**
+ * One atomic Midscene task inside an act(), in execution order (spike S0 §3):
+ * `plan` (thought + planned actions, with the screenshot it reasoned on) → `locate` (prompt → pixel) → `action`.
+ */
+export const SubStep = named(
+  'SubStep',
+  z.object({
+    index: z.number().int().nonnegative(),
+    kind: z.enum(['plan', 'locate', 'action', 'error']),
+    status: z.enum(['finished', 'failed', 'cancelled']),
+    started_at: Timestamp,
+    duration_ms: z.number().int().nonnegative(),
+    /** plan: the model's thought. */
+    thought: z.string().nullable().default(null),
+    /** plan: final output when the plan ended the act ("done"). */
+    output: z.string().nullable().default(null),
+    /** plan: Midscene YAML flow entries for replay, stored as-is. */
+    yaml_flow: z.array(z.record(z.string(), z.unknown())).nullable().default(null),
+    /** plan: the screenshot the plan reasoned on. Screen identification runs on it when navigation happened. */
+    screenshot: ImageRef.nullable().default(null),
+    /** plan with screenshot: the observation created from it, if identification ran. */
+    observation_id: id('observation').nullable().default(null),
+    /** locate: the element description; action: the element acted on. */
+    locate_prompt: z.string().nullable().default(null),
+    center: Point.nullable().default(null),
+    rect: Rect.nullable().default(null),
+    /** action: Midscene action type (see KNOWN_ACTION_TYPES). */
+    action_type: z.string().nullable().default(null),
+    /** action Input: exact text typed, with {{cred:name}} references, never credential values. */
+    typed_text: z.string().nullable().default(null),
+    /** action KeyboardPress: key name. */
+    key_name: z.string().nullable().default(null),
+    /** action Scroll. */
+    scroll: z
+      .object({ direction: z.enum(['up', 'down', 'left', 'right']), distance_px: z.number().int().nullable() })
+      .nullable()
+      .default(null),
+    tokens: TokenUsage.nullable().default(null),
+    error: z.string().nullable().default(null),
+  }),
+);
+export type SubStep = z.infer<typeof SubStep>;
+
+export const StepTool = named('StepTool', z.enum(['look', 'act', 'route_to', 'scroll', 'verify']));
+
+export const StepTimings = named(
+  'StepTimings',
+  z.object({
+    /** Brain think time: end of the previous tool call → start of this one. */
+    brain_ms: z.number().int().nonnegative().nullable(),
+    /** Wait before the action (raw-layer signal, spec §7.2). */
+    wait_before_ms: z.number().int().nonnegative(),
+    act_ms: z.number().int().nonnegative().nullable(),
+    screenshot_ms: z.number().int().nonnegative(),
+    /** null when the describe call was skipped (vision cost rules). */
+    describe_ms: z.number().int().nonnegative().nullable(),
+    identify_ms: z.number().int().nonnegative().nullable(),
+    total_ms: z.number().int().nonnegative(),
+  }),
+);
+
+/**
+ * What the brain was told about its location at capture time. Historical (raw); the current assignment of an
+ * observation to a screen lives in the derived layer (ScreenMember) and may differ after corrections.
+ */
+export const ScreenAtCapture = named(
+  'ScreenAtCapture',
+  z.object({
+    screen_id: id('screen').nullable(),
+    name: z.string().nullable(),
+    is_new: z.boolean(),
+    method: z.enum(['identical_skip', 'route_prediction', 'exact_key', 'embedding', 'grey_zone', 'new', 'offline']),
+    similarity: z.number().nullable(),
+  }),
+);
+
+/** One brain tool call that touched the screen, with everything needed to replay and audit it. */
+export const Step = named(
+  'Step',
+  z.object({
+    id: id('step'),
+    project_id: id('project'),
+    run_id: id('run').nullable(),
+    job_id: id('job'),
+    session_id: id('session'),
+    /** 1-based, gapless per session; also the ordering key in the live feed. */
+    seq: z.number().int().positive(),
+    tool: StepTool,
+    /** The brain's instruction, with credential references only. */
+    instruction: z.string().nullable(),
+    /** Claude's visible reasoning before this call (shown in the live feed). */
+    brain_thought: z.string().nullable(),
+    started_at: Timestamp,
+    ended_at: Timestamp,
+    timings: StepTimings,
+    substeps: z.array(SubStep),
+    screenshot_before: ImageRef.nullable(),
+    screenshot_after: ImageRef,
+    /** Observations created by this step (after-screenshot plus navigating plan screenshots), in order. */
+    observation_ids: z.array(id('observation')),
+    screen_at_capture: ScreenAtCapture,
+    result: z.object({
+      status: z.enum(['ok', 'failed', 'partial']),
+      summary: z.string().nullable(),
+      error: z.string().nullable(),
+    }),
+    /** Aggregate Midscene (plan/locate) and describe tokens for this step. */
+    vision_tokens: TokenUsage,
+  }),
+);
+export type Step = z.infer<typeof Step>;

@@ -1,0 +1,28 @@
+{
+  "name": "@roverqa/control",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Rover QA control: API, memory (SQLite + sqlite-vec), job queue, evidence store. Stub.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@roverqa/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@roverqa/shared": "workspace:*",
+    "better-sqlite3": "^13.2.0",
+    "sqlite-vec": "^0.1.9"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0"
+  }
+}

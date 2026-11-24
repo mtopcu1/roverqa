@@ -1,0 +1,356 @@
+// Agent ↔ control protocol.
+//
+// Transport: the agent dials out. One WebSocket at `wss://<control>/api/v1/agent/ws`, authenticated with
+// `Authorization: Bearer <agent token>` on the upgrade request. Binary blobs (screenshots, crops, trace diffs) go
+// over plain HTTPS: `PUT /api/v1/agent/blobs/{sha256}` (idempotent, content-addressed), never over the socket.
+//
+// Handshake: the agent's first frame is `hello` (within HELLO_TIMEOUT_MS). Control answers `welcome`, or `reject`
+// and closes with a CloseCode.
+//
+// Delivery: messages marked durable carry a per-direction, per-agent `seq` (monotonic, persisted by the sender) and
+// are acknowledged cumulatively with `ack`. The sender keeps them until acked (the agent buffers to disk while
+// control is unreachable). On reconnect, `hello.resume.last_control_seq` and `welcome.last_agent_seq` tell each
+// side what to resend. Receivers drop seq they have already processed. Raw records carry agent-generated ids, so
+// re-delivery is an idempotent upsert.
+//
+// RPC: request/response for memory queries the MCP tools need live (identify, recall, route, claims). Not durable:
+// when offline, the agent degrades (e.g. identification is deferred; control matches on upload).
+import { z } from 'zod';
+import { ImageRef, id, named, Sha256, Timestamp } from './common.js';
+import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
+import { MCP_TOOLS, SessionBriefing } from './mcp.js';
+import { EvidenceItem, ReproAttempt, ReproStep, Severity } from './model/findings.js';
+import { ScreenObservation } from './model/map.js';
+import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
+import { AccountLimitSample, UsageRecord } from './model/usage.js';
+
+export const PROTOCOL_VERSION = 1;
+export const SUPPORTED_PROTOCOL_VERSIONS = [1] as const;
+export const AGENT_WS_PATH = '/api/v1/agent/ws';
+export const AGENT_BLOB_PATH = '/api/v1/agent/blobs/{sha256}';
+export const HELLO_TIMEOUT_MS = 10_000;
+/** Control marks an agent offline after this many missed heartbeats. */
+export const MISSED_HEARTBEATS_OFFLINE = 3;
+
+/** WebSocket close codes (4000-4999 are application-defined). */
+export const CloseCode = {
+  normal: 1000,
+  badToken: 4001,
+  versionUnsupported: 4002,
+  helloTimeout: 4003,
+  replacedByNewConnection: 4004,
+  revoked: 4005,
+  protocolError: 4006,
+} as const;
+
+const base = { v: z.literal(PROTOCOL_VERSION), id: z.string().min(1), ts: Timestamp };
+const durable = { ...base, seq: z.number().int().positive() };
+
+function message<T extends string, P extends z.ZodType>(type: T, payload: P) {
+  return z.object({ ...base, type: z.literal(type), payload });
+}
+function durableMessage<T extends string, P extends z.ZodType>(type: T, payload: P) {
+  return z.object({ ...durable, type: z.literal(type), payload });
+}
+
+// ------------------------------------------------- RPC ---------------------------------------------------------
+
+const IdentifyCandidate = z.object({
+  screen_id: id('screen'),
+  name: z.string(),
+  canonical_text: z.string(),
+  similarity: z.number(),
+});
+
+/** RPC methods the agent calls on control, with params and results. */
+export const RPC_METHODS = {
+  /** Screen identification (spec §7.3). Control embeds, then: route prediction → exact key → embedding. */
+  'screen.identify': {
+    params: z.object({ observation: ScreenObservation, predicted_screen_id: id('screen').nullable() }),
+    result: z.object({
+      outcome: z.enum(['matched', 'new', 'grey_zone']),
+      screen: z.object({ screen_id: id('screen'), name: z.string(), visits: z.number().int() }).nullable(),
+      similarity: z.number().nullable(),
+      /** grey_zone only: candidates for the vision check, which always also offers "none of these". */
+      candidates: z.array(IdentifyCandidate),
+      /** The route predicted another screen: the action led somewhere unexpected. */
+      unexpected: z.boolean(),
+    }),
+  },
+  /** Result of the agent's grey-zone vision check. */
+  'screen.resolve_grey_zone': {
+    params: z.object({ observation_id: id('observation'), choice_screen_id: id('screen').nullable() }),
+    result: z.object({ screen_id: id('screen'), name: z.string(), is_new: z.boolean() }),
+  },
+  'memory.recall': {
+    params: MCP_TOOLS.recall.input.extend({ job_id: id('job') }),
+    result: MCP_TOOLS.recall.output,
+  },
+  'memory.find_screen': {
+    params: MCP_TOOLS.find_screen.input,
+    result: MCP_TOOLS.find_screen.output,
+  },
+  'memory.route': {
+    params: z.object({ from_screen_id: id('screen').nullable(), to_screen_id: id('screen') }),
+    result: z.object({
+      path: z.array(
+        z.object({
+          transition_id: id('transition'),
+          from_screen_id: id('screen'),
+          to_screen_id: id('screen'),
+          action: z.string(),
+          replay: z.array(z.record(z.string(), z.unknown())),
+        }),
+      ),
+      /** Path starts from app start (fresh) rather than from the current screen. */
+      from_start: z.boolean(),
+    }),
+  },
+  'claim.acquire': {
+    params: z.object({ job_id: id('job'), area: z.string().min(1) }),
+    result: MCP_TOOLS.claim.output,
+  },
+  'claim.release': {
+    params: z.object({ claim_id: id('claim') }),
+    result: MCP_TOOLS.release_claim.output,
+  },
+  'finding.dedupe_hint': {
+    params: z.object({ finding_id: id('finding') }),
+    result: z.object({ possible_duplicate: z.object({ finding_id: id('finding'), title: z.string() }).nullable() }),
+  },
+  /** Which of these blobs control doesn't have yet (upload only those). */
+  'blob.missing': {
+    params: z.object({ sha256: z.array(Sha256).max(500) }),
+    result: z.object({ missing: z.array(Sha256) }),
+  },
+} as const;
+export type RpcMethod = keyof typeof RPC_METHODS;
+export type RpcParams<M extends RpcMethod> = z.infer<(typeof RPC_METHODS)[M]['params']>;
+export type RpcResult<M extends RpcMethod> = z.infer<(typeof RPC_METHODS)[M]['result']>;
+
+const rpcMethodNames = Object.keys(RPC_METHODS) as [RpcMethod, ...RpcMethod[]];
+
+export const RpcError = named(
+  'RpcError',
+  z.object({
+    code: z.enum(['not_found', 'invalid_params', 'unavailable', 'internal', 'conflict']),
+    message: z.string(),
+  }),
+);
+
+// ------------------------------------------- agent → control ---------------------------------------------------
+
+export const AgentStatus = named('AgentStatus', z.enum(['idle', 'starting', 'busy', 'paused', 'stopping', 'updating']));
+
+/** A suspect as the agent reports it. Agent-generated id; control dedupes and runs the findings flow. */
+export const SuspectReport = named(
+  'SuspectReport',
+  z.object({
+    finding_id: id('finding'),
+    project_id: id('project'),
+    job_id: id('job'),
+    session_id: id('session'),
+    step_id: id('step'),
+    screen_id: id('screen').nullable(),
+    title: z.string().min(1),
+    severity: Severity,
+    expected: z.string(),
+    actual: z.string(),
+    reported_steps: z.string(),
+    /** Yes/no question for the repro vision check. */
+    symptom_check: z.string(),
+    evidence: z.array(EvidenceItem).min(1),
+    reported_at: Timestamp,
+  }),
+);
+export type SuspectReport = z.infer<typeof SuspectReport>;
+
+export const HelloMessage = message(
+  'hello',
+  z.object({
+    protocol_version: z.number().int().positive(),
+    /** Known after the first welcome; null on first contact (control assigns one). */
+    agent_id: id('agent').nullable(),
+    agent_name: z.string().min(1),
+    agent_version: z.string(),
+    platform: z.enum(['linux-container', 'windows-native', 'linux-native']),
+    capabilities: z.object({
+      max_viewport: z.object({ width: z.number().int(), height: z.number().int() }),
+      midscene_version: z.string(),
+      claude_cli_version: z.string().nullable(),
+    }),
+    resume: z.object({
+      /** Token from the last welcome; lets control treat this as a resumed connection. */
+      resume_token: z.string().nullable(),
+      /** Highest durable control seq this agent has processed (0 = none). */
+      last_control_seq: z.number().int().nonnegative(),
+      /** Durable messages waiting in the local buffer. */
+      pending_upstream: z.number().int().nonnegative(),
+    }),
+  }),
+);
+
+export const AgentMessage = named(
+  'AgentMessage',
+  z.discriminatedUnion('type', [
+    HelloMessage,
+    message(
+      'heartbeat',
+      z.object({
+        status: AgentStatus,
+        job_id: id('job').nullable(),
+        session_id: id('session').nullable(),
+        last_step_seq: z.number().int().nonnegative().nullable(),
+        context_tokens: z.number().int().nonnegative().nullable(),
+        buffered_messages: z.number().int().nonnegative(),
+        buffered_bytes: z.number().int().nonnegative(),
+        vision: z
+          .object({ endpoint_id: id('visionEndpoint'), healthy: z.boolean(), last_latency_ms: z.number().int().nullable() })
+          .nullable(),
+      }),
+    ),
+    message('ack', z.object({ up_to_seq: z.number().int().nonnegative() })),
+    message('rpc.request', z.object({ request_id: z.string().min(1), method: z.enum(rpcMethodNames), params: z.unknown() })),
+    durableMessage('job.accepted', z.object({ job_id: id('job') })),
+    durableMessage('job.rejected', z.object({ job_id: id('job'), reason: z.string() })),
+    durableMessage('job.status', z.object({ job_id: id('job'), status: JobStatus, detail: z.string().nullable() })),
+    durableMessage('session.started', z.object({ session: AgentSession })),
+    durableMessage(
+      'session.ended',
+      z.object({
+        session_id: id('session'),
+        ended_at: Timestamp,
+        end_reason: AgentSession.shape.end_reason.unwrap(),
+        continuations: z.number().int().nonnegative(),
+        peak_context_tokens: z.number().int().nonnegative(),
+      }),
+    ),
+    /** Observations are sent before the step that references them. */
+    durableMessage('observation', z.object({ observation: ScreenObservation })),
+    durableMessage('step', z.object({ step: Step })),
+    durableMessage('finding.suspect', z.object({ suspect: SuspectReport })),
+    durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
+    durableMessage('usage', z.object({ records: z.array(UsageRecord).min(1) })),
+    durableMessage('account_limits', z.object({ sample: AccountLimitSample })),
+    message('log', z.object({ level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string(), job_id: id('job').nullable() })),
+  ]),
+  'Any frame the agent sends to control.',
+);
+export type AgentMessage = z.infer<typeof AgentMessage>;
+
+// ------------------------------------------- control → agent ---------------------------------------------------
+
+/** Everything an agent needs to run one job. Credentials travel only with the job that needs them. */
+export const JobAssignment = named(
+  'JobAssignment',
+  z.object({
+    job: Job,
+    persona: Persona,
+    brain: BrainConfig,
+    vision: z.object({
+      insight: VisionEndpoint,
+      locate: VisionEndpoint.nullable(),
+      cost: VisionCostPolicy,
+    }),
+    timeouts: Timeouts,
+    briefing: SessionBriefing,
+    /** Values for the {{cred:name}} references this job may use. Kept in memory only, never logged. */
+    credentials: z.array(z.object({ name: z.string(), value: z.string() })),
+    pinning: z.object({
+      frozen_clock: Timestamp.nullable(),
+      data_seed: z.string().nullable(),
+      build_id: z.string().nullable(),
+    }),
+    /** Repro jobs only. */
+    repro: z
+      .object({
+        finding_id: id('finding'),
+        path: z.array(ReproStep).min(1),
+        symptom_check: z.string(),
+        /** Crop the check to this region when known (vision cost rule 3). */
+        crop_hint: ImageRef.shape.crop_of.unwrap().nullable(),
+      })
+      .nullable(),
+  }),
+);
+export type JobAssignment = z.infer<typeof JobAssignment>;
+
+export const ControlMessage = named(
+  'ControlMessage',
+  z.discriminatedUnion('type', [
+    message(
+      'welcome',
+      z.object({
+        protocol_version: z.number().int().positive(),
+        agent_id: id('agent'),
+        connection_id: z.string(),
+        resume_token: z.string(),
+        heartbeat_interval_ms: z.number().int().positive(),
+        /** Highest durable agent seq control has stored; the agent resends everything after it. */
+        last_agent_seq: z.number().int().nonnegative(),
+        server_time: Timestamp,
+      }),
+    ),
+    message(
+      'reject',
+      z.object({
+        code: z.enum(['bad_token', 'version_unsupported', 'revoked', 'protocol_error']),
+        message: z.string(),
+        supported_versions: z.array(z.number().int()),
+      }),
+    ),
+    message('heartbeat.ack', z.object({ server_time: Timestamp })),
+    message('ack', z.object({ up_to_seq: z.number().int().nonnegative() })),
+    message(
+      'rpc.response',
+      z.discriminatedUnion('ok', [
+        z.object({ request_id: z.string(), ok: z.literal(true), result: z.unknown() }),
+        z.object({ request_id: z.string(), ok: z.literal(false), error: RpcError }),
+      ]),
+    ),
+    durableMessage('job.assign', JobAssignment),
+    /** Graceful stop: finish the current step, flush, end. Hard kill by the supervisor after grace_ms. */
+    durableMessage('job.stop', z.object({ job_id: id('job'), grace_ms: z.number().int().positive(), reason: z.string() })),
+    durableMessage(
+      'agent.command',
+      z.object({
+        command: z.enum(['pause', 'resume', 'wipe', 'reset', 'update']),
+        /** update only: target version. */
+        version: z.string().nullable(),
+      }),
+    ),
+    /** Switch vision endpoint (e.g. model change in the dashboard, or failover). Applies from the next call. */
+    durableMessage('vision.update', z.object({ insight: VisionEndpoint, locate: VisionEndpoint.nullable() })),
+  ]),
+  'Any frame control sends to an agent.',
+);
+export type ControlMessage = z.infer<typeof ControlMessage>;
+
+export type AgentMessageType = AgentMessage['type'];
+export type ControlMessageType = ControlMessage['type'];
+
+/** Message types that carry `seq`, are buffered by the sender and must be acked. */
+export const DURABLE_AGENT_MESSAGES = [
+  'job.accepted',
+  'job.rejected',
+  'job.status',
+  'session.started',
+  'session.ended',
+  'observation',
+  'step',
+  'finding.suspect',
+  'repro.result',
+  'usage',
+  'account_limits',
+] as const satisfies readonly AgentMessageType[];
+export const DURABLE_CONTROL_MESSAGES = [
+  'job.assign',
+  'job.stop',
+  'agent.command',
+  'vision.update',
+] as const satisfies readonly ControlMessageType[];
+
+/** Parse and validate an RPC request's params for its method. */
+export function parseRpcParams<M extends RpcMethod>(method: M, params: unknown): RpcParams<M> {
+  return RPC_METHODS[method].params.parse(params) as RpcParams<M>;
+}

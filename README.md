@@ -18,6 +18,25 @@ A vision-only AI tester with memory. Rover uses your app the way a user does, by
 - **Claude subscription mode** runs the official `claude` CLI with *your* login token, which you create yourself. You are responsible for using it within Anthropic's terms.
 - **Use test credentials only.** Never give Rover real accounts. Evidence (screenshots, steps) may end up in issues, and issues can be public.
 
+## Development
+Requires Node 22 and pnpm (version pinned in `package.json`).
+
+```sh
+pnpm install
+pnpm typecheck && pnpm lint && pnpm test
+pnpm build
+pnpm gen        # regenerate packages/shared/openapi.json and the sample fixtures
+```
+
+| Package | What |
+|---|---|
+| [`packages/shared`](packages/shared) | The contract: zod schemas and types for config, data model, agent protocol, REST API (+ `openapi.json`), MCP tools; synthetic sample fixtures |
+| [`packages/control`](packages/control) | Control server (stub) and the SQLite schema (`migrations/`) |
+| [`packages/agent`](packages/agent) | Supervisor, agent and MCP server (stub) |
+| [`packages/dashboard`](packages/dashboard) | React + Vite dashboard (stub) |
+
+See [docs/architecture.md](docs/architecture.md) for the data flow and protocol, and [docs/decisions.md](docs/decisions.md) for builder decisions.
+
 ## Licence
 Apache-2.0
 

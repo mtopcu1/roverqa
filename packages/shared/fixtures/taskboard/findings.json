@@ -1,0 +1,372 @@
+[
+ {
+  "id": "fnd_tb0001",
+  "project_id": "prj_taskboard",
+  "status": "filed",
+  "title": "Saving a task with an empty title shows a raw \"{title}\" placeholder",
+  "severity": "P2",
+  "expected": "A readable validation message such as \"Title is required\".",
+  "actual": "The message under the Title field reads \"{title} is required\".",
+  "reported_steps": "Signed in, opened Tasks, clicked New task, clicked Save without typing a title.",
+  "symptom_check": "Does the dialog show the text \"{title} is required\" with literal curly braces?",
+  "screen_id": "scr_tasknew",
+  "reported_step_id": "stp_run1a1x021",
+  "reported_session_id": "ses_run1a1",
+  "reported_at": "2026-11-20T09:06:03.943Z",
+  "dedupe_key": "8fd4e340dcb4b6ff",
+  "dedupe_embedding": {
+   "table": "vec_findings",
+   "rowid": 1,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "duplicate_of": null,
+  "evidence": [
+   {
+    "kind": "screenshot",
+    "image": {
+     "sha256": "67af7f4d2c498bb753735826634cd05e7fe23b5a80e098c865ac89a2cb21510c",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "step_id": "stp_run1a1x021",
+    "caption": "After clicking Save with an empty title"
+   },
+   {
+    "kind": "crop",
+    "image": {
+     "sha256": "306dea550d416cfd4e73e31f06fab49d0d8e4a078f57ae8b5b6402b41b76e723",
+     "mime": "image/png",
+     "width": 520,
+     "height": 44,
+     "crop_of": {
+      "sha256": "67af7f4d2c498bb753735826634cd05e7fe23b5a80e098c865ac89a2cb21510c",
+      "rect": {
+       "left": 380,
+       "top": 290,
+       "width": 520,
+       "height": 44
+      }
+     },
+     "masked": false
+    },
+    "step_id": "stp_repro1x004",
+    "caption": "The validation message (repro)"
+   },
+   {
+    "kind": "step",
+    "step_id": "stp_repro1x004",
+    "caption": "Repro trigger step"
+   }
+  ],
+  "repro_path": [
+   {
+    "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+    "transition_id": "trn_tb0001",
+    "expected_screen_id": "scr_board",
+    "trigger": false
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": "trn_tb0011",
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false
+   },
+   {
+    "instruction": "click Save with an empty title",
+    "transition_id": "trn_tb0016",
+    "expected_screen_id": "scr_tasknew",
+    "trigger": true
+   }
+  ],
+  "repro_attempts": [
+   {
+    "id": "rep_tb0001",
+    "job_id": "job_repro1",
+    "started_at": "2026-11-20T11:30:00.000Z",
+    "ended_at": "2026-11-20T11:31:08.900Z",
+    "outcome": "reproduced",
+    "failed_at_step": null,
+    "vision_check": {
+     "question": "Does the dialog show the text \"{title} is required\" with literal curly braces?",
+     "answer": "yes",
+     "explanation": "The red text under the Title field reads \"{TITLE} IS REQUIRED\".",
+     "image": {
+      "sha256": "306dea550d416cfd4e73e31f06fab49d0d8e4a078f57ae8b5b6402b41b76e723",
+      "mime": "image/png",
+      "width": 520,
+      "height": 44,
+      "crop_of": {
+       "sha256": "67af7f4d2c498bb753735826634cd05e7fe23b5a80e098c865ac89a2cb21510c",
+       "rect": {
+        "left": 380,
+        "top": 290,
+        "width": 520,
+        "height": 44
+       }
+      },
+      "masked": false
+     }
+    }
+   }
+  ],
+  "issue": {
+   "repo": "example-org/taskboard",
+   "number": 42,
+   "url": "https://github.com/example-org/taskboard/issues/42",
+   "evidence_commit_sha": "5d5392a06edc623a01884d521b27c101812b715f",
+   "evidence_paths": [
+    "rover/fnd_tb0001/after.png",
+    "rover/fnd_tb0001/crop.png",
+    "rover/fnd_tb0001/replay.yaml"
+   ],
+   "seen_again_count": 1,
+   "last_seen_again_comment_at": "2026-11-21T15:02:00.000Z"
+  },
+  "history": [
+   {
+    "at": "2026-11-20T09:06:03.943Z",
+    "from": null,
+    "to": "suspect",
+    "actor": "agent",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:06:05.943Z",
+    "from": "suspect",
+    "to": "repro_queued",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T11:30:00.000Z",
+    "from": "repro_queued",
+    "to": "repro_running",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T11:31:08.900Z",
+    "from": "repro_running",
+    "to": "reproduced",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T11:31:13.900Z",
+    "from": "reproduced",
+    "to": "confirmed",
+    "actor": "control",
+    "note": "Vision check: yes"
+   },
+   {
+    "at": "2026-11-20T11:31:17.900Z",
+    "from": "confirmed",
+    "to": "filed",
+    "actor": "control",
+    "note": "Issue #42"
+   }
+  ],
+  "updated_at": "2026-11-20T11:31:17.900Z"
+ },
+ {
+  "id": "fnd_tb0002",
+  "project_id": "prj_taskboard",
+  "status": "confirmed",
+  "title": "Filtering tasks by an existing label shows \"No tasks match\"",
+  "severity": "P1",
+  "expected": "Tasks labelled \"urgent\" (visible on the board) are listed.",
+  "actual": "The list shows the empty state \"No tasks match\".",
+  "reported_steps": "Opened Tasks, clicked Filter, chose the \"urgent\" label.",
+  "symptom_check": "Does the task list show \"No tasks match\" while the filter \"urgent\" is active?",
+  "screen_id": "scr_tasksempty",
+  "reported_step_id": "stp_run2a1x011",
+  "reported_session_id": "ses_run2a1",
+  "reported_at": "2026-11-21T14:03:26.807Z",
+  "dedupe_key": "54c2064563074063",
+  "dedupe_embedding": {
+   "table": "vec_findings",
+   "rowid": 2,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "duplicate_of": null,
+  "evidence": [
+   {
+    "kind": "screenshot",
+    "image": {
+     "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "step_id": "stp_run2a1x011",
+    "caption": "Empty state after filtering by \"urgent\""
+   },
+   {
+    "kind": "crop",
+    "image": {
+     "sha256": "967f7ce7181ac37021b3c321cc27cb8a71f0316a5ed47479be7b80953c43e3a1",
+     "mime": "image/png",
+     "width": 1000,
+     "height": 120,
+     "crop_of": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "rect": {
+       "left": 250,
+       "top": 380,
+       "width": 1000,
+       "height": 120
+      }
+     },
+     "masked": false
+    },
+    "step_id": "stp_repro2x004",
+    "caption": "Empty-state message (repro)"
+   }
+  ],
+  "repro_path": [
+   {
+    "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+    "transition_id": "trn_tb0001",
+    "expected_screen_id": "scr_board",
+    "trigger": false
+   },
+   {
+    "instruction": "click Tasks in the sidebar",
+    "transition_id": "trn_tb0008",
+    "expected_screen_id": "scr_tasks",
+    "trigger": false
+   },
+   {
+    "instruction": "filter the task list by label \"urgent\"",
+    "transition_id": "trn_tb0009",
+    "expected_screen_id": "scr_tasksempty",
+    "trigger": true
+   }
+  ],
+  "repro_attempts": [
+   {
+    "id": "rep_tb0002",
+    "job_id": "job_repro2",
+    "started_at": "2026-11-21T16:10:00.000Z",
+    "ended_at": "2026-11-21T16:11:10.681Z",
+    "outcome": "reproduced",
+    "failed_at_step": null,
+    "vision_check": {
+     "question": "Does the task list show \"No tasks match\" while the filter \"urgent\" is active?",
+     "answer": "yes",
+     "explanation": "The filter bar shows \"urgent\" and the list area shows \"No tasks match\".",
+     "image": {
+      "sha256": "967f7ce7181ac37021b3c321cc27cb8a71f0316a5ed47479be7b80953c43e3a1",
+      "mime": "image/png",
+      "width": 1000,
+      "height": 120,
+      "crop_of": {
+       "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+       "rect": {
+        "left": 250,
+        "top": 380,
+        "width": 1000,
+        "height": 120
+       }
+      },
+      "masked": false
+     }
+    }
+   }
+  ],
+  "issue": null,
+  "history": [
+   {
+    "at": "2026-11-21T14:03:26.807Z",
+    "from": null,
+    "to": "suspect",
+    "actor": "agent",
+    "note": null
+   },
+   {
+    "at": "2026-11-21T14:03:28.807Z",
+    "from": "suspect",
+    "to": "repro_queued",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-21T16:10:00.000Z",
+    "from": "repro_queued",
+    "to": "repro_running",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-21T16:11:10.681Z",
+    "from": "repro_running",
+    "to": "reproduced",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-21T16:11:14.681Z",
+    "from": "reproduced",
+    "to": "confirmed",
+    "actor": "control",
+    "note": "Vision check: yes"
+   }
+  ],
+  "updated_at": "2026-11-21T16:11:14.681Z"
+ },
+ {
+  "id": "fnd_tb0003",
+  "project_id": "prj_taskboard",
+  "status": "suspect",
+  "title": "Invite dialog accepts an invalid email address",
+  "severity": "P3",
+  "expected": "An error such as \"Enter a valid email address\"; the dialog stays open.",
+  "actual": "The dialog closed and the members list shows no new entry and no message.",
+  "reported_steps": "Opened Members, clicked Invite, typed \"not-an-email\", clicked Send.",
+  "symptom_check": "Is the invite dialog closed with no error message visible?",
+  "screen_id": "scr_members",
+  "reported_step_id": "stp_run3b1x013",
+  "reported_session_id": "ses_run3b1",
+  "reported_at": "2026-11-24T10:03:47.788Z",
+  "dedupe_key": "5c1cc3bf93d7f208",
+  "dedupe_embedding": {
+   "table": "vec_findings",
+   "rowid": 3,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "duplicate_of": null,
+  "evidence": [
+   {
+    "kind": "screenshot",
+    "image": {
+     "sha256": "12c36113a917e9b85c5034faff62e738e9f946863e069888ef9e246ac4a6ea45",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "step_id": "stp_run3b1x013",
+    "caption": "After clicking Send with an invalid email"
+   }
+  ],
+  "repro_path": [],
+  "repro_attempts": [],
+  "issue": null,
+  "history": [
+   {
+    "at": "2026-11-24T10:03:47.788Z",
+    "from": null,
+    "to": "suspect",
+    "actor": "agent",
+    "note": null
+   }
+  ],
+  "updated_at": "2026-11-24T10:03:47.788Z"
+ }
+]

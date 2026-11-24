@@ -1,0 +1,22 @@
+[
+ {
+  "id": "agt_container1",
+  "name": "rover-agent-1",
+  "platform": "linux-container",
+  "version": "0.1.0",
+  "status": "busy",
+  "current_job_id": "job_run3a",
+  "last_heartbeat_at": "2026-11-24T10:29:45.000Z",
+  "created_at": "2026-11-19T08:00:00.000Z"
+ },
+ {
+  "id": "agt_container2",
+  "name": "rover-agent-2",
+  "platform": "linux-container",
+  "version": "0.1.0",
+  "status": "busy",
+  "current_job_id": "job_run3b",
+  "last_heartbeat_at": "2026-11-24T10:29:50.000Z",
+  "created_at": "2026-11-19T08:00:00.000Z"
+ }
+]
