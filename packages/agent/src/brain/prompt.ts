@@ -49,7 +49,7 @@ export function renderBriefing(b: SessionBriefing): string {
 }
 
 export function buildSystemPrompt(
-  persona: Pick<Persona, 'system_prompt' | 'act_granularity'>,
+  persona: Pick<Persona, 'system_prompt' | 'act_granularity'> & { hints?: readonly string[] },
   briefing: SessionBriefing,
   deadline: Date | null,
 ): string {
@@ -59,6 +59,7 @@ export function buildSystemPrompt(
       : 'Keep each act() to one interaction plus its immediate follow-up.';
   return [
     persona.system_prompt.trim(),
+    persona.hints?.length ? `Your habits:\n${persona.hints.map((h) => `- ${h}`).join('\n')}` : '',
     '',
     RULES,
     granularity,
