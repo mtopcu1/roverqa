@@ -20,7 +20,7 @@ const ARGS: Record<McpToolName, unknown> = {
   route_to: { screen_id: 'scr_mock0001' },
   recall: {},
   find_screen: { query: 'task list' },
-  report_suspect: { title: 't', severity: 'P3', expected: 'e', actual: 'a', steps: 's', symptom_check: 'Is X shown?' },
+  report_suspect: { title: 't', severity: 'S4', expected: 'e', actual: 'a', steps: 's', symptom_check: 'Is X shown?' },
   claim: { area: 'Tasks' },
   release_claim: { claim_id: 'clm_test0001' },
   done: { outcome: 'completed', summary: 'ok' },
