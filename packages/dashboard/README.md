@@ -1,6 +1,6 @@
 # @roverqa/dashboard
 
-The Rover QA web dashboard: overview, live feed, map, findings, runs, personas and fleet, usage and setup. Control serves the built files; for development it also runs on its own, on the synthetic sample dataset.
+The Rover QA web dashboard: overview, live feed, map, findings, runs, personas and fleet, usage, and settings (with the first-run setup wizard). Control serves the built files; for development it also runs on its own, on the synthetic sample dataset.
 
 ## How it gets its data
 
@@ -60,7 +60,7 @@ Run the unit tests and the browser smoke test (builds the app on the sample data
 pnpm --filter @roverqa/dashboard test && pnpm --filter @roverqa/dashboard test:e2e
 ```
 
-You should see all Vitest tests pass, then `12 passed` from Playwright in well under a minute.
+You should see all Vitest tests pass, then `25 passed` from Playwright in well under a minute.
 
 > [!NOTE]
 > The first Playwright run needs a browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`.
@@ -75,6 +75,8 @@ You should see all Vitest tests pass, then `12 passed` from Playwright in well u
 | Playwright: `Executable doesn't exist` | Install the browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`. |
 | Playwright: `port 4179 is already in use` | Stop the other `vite preview`, or let the test reuse it (it does outside CI). |
 | Live feed stays on "No steps yet" | No agent has a running job. Start one from **Personas & fleet**. |
+| The app opens the setup wizard instead of the overview | No project or no vision endpoint is configured yet. Finish the wizard; afterwards everything is under **Settings**. |
+| Sidebar shows a warning under **System** | A health check failed. Open **Settings › Health**; each failing row has a copyable fix. |
 
 ## Reference
 
@@ -97,6 +99,7 @@ You should see all Vitest tests pass, then `12 passed` from Playwright in well u
 |---|---|
 | `src/data/api.ts` | `Api` interface, typed HTTP client, SSE subscription |
 | `src/data/fixtures.ts` | Fixture adapter: every route on the sample dataset, replay clock |
-| `src/data/derive.ts`, `format.ts` | Pure view models and formatters (unit-tested) |
+| `src/data/derive.ts`, `format.ts`, `settings-view.ts` | Pure view models and formatters (unit-tested) |
 | `src/styles/tokens.css` | Design tokens as CSS variables |
 | `src/pages/` | One file per page |
+| `src/pages/settings/` | Settings: one file per sub-page (Health, Secrets, Vision, Brain, Agents & hosts, …) and the Add host dialog |

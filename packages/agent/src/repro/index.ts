@@ -61,7 +61,7 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): Brain
         briefing: { ...a.briefing, mode: 'mission', mission_goal: brainReproGoal(plan) },
         repro: null,
       };
-      const kept: Hands = { ...bind(hands), close: async () => {} };
+      const kept = keepOpen(hands);
       const runner = new JobRunner({
         ...deps,
         assignment,
@@ -76,16 +76,15 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): Brain
   };
 }
 
-/** Plain object view of a Hands instance whose methods keep their `this`. */
-function bind(h: Hands): Hands {
-  return {
-    viewport: h.viewport,
-    screenshot: () => h.screenshot(),
-    act: (i, o) => h.act(i, o),
-    scroll: (d, a) => h.scroll(d, a),
-    stats: () => h.stats(),
-    close: () => h.close(),
-  };
+/** The same hands with close() as a no-op: the brain's JobRunner must not close the repro attempt's browser. */
+function keepOpen(h: Hands): Hands {
+  return new Proxy(h, {
+    get(target, prop) {
+      if (prop === 'close') return async () => {};
+      const v = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
 }
 
 export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean): Promise<JobResult> {

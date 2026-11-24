@@ -22,11 +22,13 @@ export async function startControl(
     const s = serve({ fetch: app.fetch, hostname: host, port }, () => resolve(s));
   });
   server.on('upgrade', (req, socket, head) => {
-    if (!control.hub.handleUpgrade(req, socket, head)) socket.destroy();
+    if (!control.hub.handleUpgrade(req, socket, head) && !control.hostHub.handleUpgrade(req, socket, head)) socket.destroy();
   });
   const timers = [
     setInterval(() => control.runs.tick(), 5_000),
     setInterval(() => control.hub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
+    setInterval(() => control.hostHub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
+    setInterval(() => control.hosts.tick(), 5_000),
   ];
   for (const t of timers) t.unref();
   control.startFindingsSweep();
@@ -40,6 +42,7 @@ export async function startControl(
     url: `http://${shownHost}:${addr.port}`,
     close: async () => {
       for (const t of timers) clearInterval(t);
+      control.hostHub.closeAll();
       control.health.stop();
       control.hub.closeAll();
       await new Promise<void>((r) => server.close(() => r()));

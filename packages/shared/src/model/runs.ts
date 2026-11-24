@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } from '../common.js';
 import { FleetEntry, Mode } from '../config.js';
+import { ActVerification } from './findings.js';
 
 export const Agent = named(
   'Agent',
@@ -293,6 +294,8 @@ export const Step = named(
       status: z.enum(['ok', 'failed', 'partial']),
       summary: z.string().nullable(),
       error: z.string().nullable(),
+      /** act / route_to: the act-outcome check. Absent on older steps and on look / scroll. */
+      verification: ActVerification.nullable().optional(),
     }),
     /** Aggregate Midscene (plan/locate) and describe tokens for this step. */
     vision_tokens: TokenUsage,

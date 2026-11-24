@@ -3,37 +3,91 @@
 // Runs inside `roverqa-agent run`, so the browser and the step log outlive each `claude --resume` part.
 import {
   type ActVerification,
+  type ArrivalChecklist,
+  type ElementOutcome,
   type ImageRef,
+  type InteractivityConfidence,
   MCP_TOOLS,
   type McpToolInput,
   type McpToolName,
   type McpToolOutput,
   type Rect,
   type ScreenDescription,
+  type ScreenElement,
   type ScreenObservation,
+  type ShortlistTarget,
   Step,
   type SubStep,
   type Timeouts,
   type UsageRecord,
   type VisionCostPolicy,
 } from '@roverqa/shared';
-import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { ExplorationLedger, matchElement } from '../explore/checklist.js';
+import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
+import { checkSingleGoal } from '../explore/goals.js';
+import { type ShortlistResult, Steering } from '../explore/steering.js';
+import { type Expectation, mayBeInvisible, verifyAct } from '../explore/verify.js';
+import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import { CredentialFieldMasker } from '../masking/index.js';
 import { runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
-import { pickGreyZone } from '../vision/checks.js';
+import { checkSymptom, pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
-import { canonicalText, describeScreen, identityKey } from '../vision/describe.js';
+import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
 import type { ControlLink } from './link.js';
 
 type Location = McpToolOutput<'look'>['location'];
 type ScreenView = McpToolOutput<'look'>;
 type AtCapture = Step['screen_at_capture'];
+type ActOutcomeMapped = import('../runtime/dump.js').MappedSubSteps;
+
+function emptyDescription(): ScreenDescription {
+  return {
+    app_area: 'unknown',
+    screen_kind: 'other',
+    title: null,
+    nav_selected: null,
+    overlay: null,
+    regions: [],
+    primary_controls: [],
+    anomalies: [],
+    scrollable: { vertical: false, horizontal: false },
+    more_content: { below: false, right: false },
+    elements: [],
+    counters: [],
+    occlusions: [],
+  };
+}
 
 /** Plan screenshots further than this (Hamming, 64-bit dHash) from the last identified one count as navigation. */
 export const NAVIGATION_PHASH_DISTANCE = 10;
+
+/** Hover pre-checks per screen arrival (each costs one locate call). */
+export const HOVER_PROBES_PER_SCREEN = 3;
+/** Push the shortlist into the act result after this many acts without a pick (the brain rarely asks itself). */
+export const PUSH_SHORTLIST_EVERY_ACTS = 6;
+/** Renew the claim on the picked target every this many steps. */
+export const CLAIM_RENEW_EVERY_STEPS = 3;
+
+/** Options for one act() run. */
+export interface ActRunOptions {
+  /** What the act should lead to, when known (route edge, element with a known outcome). */
+  expect?: Expectation | null;
+  /** Recorded Midscene flow entries to replay instead of planning (route_to). */
+  replay?: Record<string, unknown>[] | null;
+  /** Intermediate route stop: confirm the predicted screen with one yes/no vision question instead of describe. */
+  cheapCheck?: { screenId: string; name: string } | null;
+}
+
+interface Picked {
+  targetId: string | null;
+  screenId: string | null;
+  element: string | null;
+  claimId: string | null;
+  stepsSinceRenew: number;
+}
 
 export class StopRequested extends Error {
   constructor() {
@@ -98,6 +152,22 @@ export class SessionHost {
   /** Tool calls handled (for the continuation loop's idle detection and the heartbeat). */
   toolCalls = 0;
   private busy: Promise<unknown> = Promise.resolve();
+  /** Screen confirmed by a cheap route check (no description yet). */
+  private currentScreen: { id: string; name: string } | null = null;
+  /** The last act's outcome check (read by the findings gate). */
+  lastActVerification: { stepId: string; verification: ActVerification; targetRect?: Rect | null } | null = null;
+  readonly ledger = new ExplorationLedger();
+  private readonly steering: Steering;
+  private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
+  private picked: Picked | null = null;
+  /** Expectation for the next act (set by a pick whose element outcome is known). */
+  private nextExpect: Expectation | null = null;
+  private vocab: DescribeVocabulary | null = null;
+  /** Screens the brain already got an arrival checklist for in this session. */
+  private readonly arrivals = new Set<string>();
+  private actsSincePick = 0;
+  /** A shortlist the brain was shown (asked for or pushed) and hasn't answered with pick_target() yet. */
+  private unansweredShortlist: ShortlistTarget[] | null = null;
 
   constructor(
     readonly ctx: SessionContext,
@@ -105,7 +175,9 @@ export class SessionHost {
     private readonly vision: VisionCaller,
     private readonly link: ControlLink,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
-  ) {}
+  ) {
+    this.steering = new Steering(link);
+  }
 
   private maskerInst: CredentialFieldMasker | null = null;
   /** Blurs credential fields in every screenshot before it is stored or described (spec §10). */
@@ -166,6 +238,12 @@ export class SessionHost {
       }
       case 'route_to':
         return this.routeTo((args as McpToolInput<'route_to'>).screen_id);
+      case 'shortlist':
+        return this.shortlist();
+      case 'pick_target':
+        return this.pickTarget(args as McpToolInput<'pick_target'>);
+      case 'checklist':
+        return this.checklist();
       case 'recall':
         return this.recall((args as McpToolInput<'recall'>).area);
       case 'find_screen': {
@@ -206,6 +284,8 @@ export class SessionHost {
 
   private beginStep(): StepDraft {
     const now = Date.now();
+    // The map grows during the run: refetch its vocabulary now and then.
+    if (this.stepSeq > 0 && this.stepSeq % 25 === 0) this.vocab = null;
     return {
       id: newId('step'),
       seq: ++this.stepSeq,
@@ -299,7 +379,7 @@ export class SessionHost {
 
     const d = await describeScreen(this.vision, shot.png, {
       temperature: this.ctx.cost.describe_temperature,
-      vocabulary: this.ctx.vocabulary,
+      vocabulary: await this.vocabulary(),
     });
     this.usage(draft, 'describe', d.usage, d.ms);
     const observation: ScreenObservation = {
@@ -317,7 +397,19 @@ export class SessionHost {
     const { location, atCapture } = await this.identify(draft, observation, shot.png, predictedScreenId);
     const identifyMs = Date.now() - t0;
     this.lastObs = { id: obsId, phash, description: d.description, location, atCapture };
+    this.currentScreen = location.screen_id ? { id: location.screen_id, name: location.name ?? location.screen_id } : null;
     return { observation, location, atCapture, unchanged: false, describeMs: d.ms, identifyMs };
+  }
+
+  /** Map vocabulary for the describe prompt: the job's areas plus control's live areas/overlays (fetched once). */
+  private async vocabulary(): Promise<DescribeVocabulary> {
+    if (this.vocab) return this.vocab;
+    const v = await this.steering.vocabulary(this.ctx.jobId).catch(() => null);
+    this.vocab = {
+      areas: [...new Set([...this.ctx.vocabulary, ...(v?.areas ?? [])])],
+      overlays: v?.overlays ?? [],
+    };
+    return this.vocab;
   }
 
   private localName(d: ScreenDescription): string {
@@ -494,66 +586,252 @@ export class SessionHost {
     );
   }
 
-  async act(instruction: string, tool: Step['tool'] = 'act', predictedScreenId: string | null = null): Promise<McpToolOutput<'act'>> {
-    const draft = this.beginStep();
-    const before = await this.capture();
-    const beforeHash = perceptualHash(before.png);
-    const outcome = await this.hands.act(this.substituteCredentials(instruction), {
-      timeoutMs: this.ctx.timeouts.act_ms,
-      credentials: this.ctx.credentials,
-    });
-    const { substeps, planShots, tokens } = outcome.mapped;
-    this.masker.beginAct(substeps, before.png);
-    if (tokens.calls) this.usage(draft, 'plan', tokens, outcome.ms, tokens.calls);
+  /** A view of the current screen without a new step (or a look() when there is none yet). */
+  private async currentView(): Promise<ScreenView> {
+    if (!this.lastObs || this.stepSeq === 0) return this.look();
+    return { location: this.lastObs.location, description: this.lastObs.description, unchanged: true, step_seq: this.stepSeq };
+  }
 
-    // Screens passed through inside a multi-step act (SPEC §20): identify each plan screenshot where navigation
-    // happened, compared with the last identified screenshot.
-    const passedThrough: Location[] = [];
-    let refHash = beforeHash;
-    const planIdx = [...planShots.keys()].sort((a, b) => a - b);
+  /** Ledger key of a screen: its map id, else its identity key. */
+  private screenKey(o: { location: Location; description: ScreenDescription } | null): string {
+    if (!o) return 'unknown';
+    if (o.location.screen_id) return o.location.screen_id;
+    const k = identityKey(o.description);
+    return `${k.area}|${k.kind}|${k.overlay ?? ''}`;
+  }
+
+  private keyString(d: ScreenDescription): string {
+    const k = identityKey(d);
+    return `${k.area}|${k.kind}|${k.overlay ?? ''}`;
+  }
+
+  /** Identify navigating plan screenshots (SPEC §20) and attach them to their sub-steps. */
+  private async planShots(
+    draft: StepDraft,
+    mapped: ActOutcomeMapped,
+    refHash: string,
+    offset: number,
+  ): Promise<{ passed: Location[]; refHash: string }> {
+    const passed: Location[] = [];
+    const planIdx = [...mapped.planShots.keys()].sort((a, b) => a - b);
     for (const idx of planIdx) {
-      const { png, masked } = this.masker.planShot(idx, planShots.get(idx)!);
+      const { png, masked } = this.masker.planShot(idx + offset, mapped.planShots.get(idx)!);
       const ref = imageRefFor(png, { masked });
       this.link.putBlob(ref.sha256, png, ref.mime);
-      const sub = substeps[idx]!;
+      const sub = mapped.substeps[idx]!;
       sub.screenshot = ref;
       const h = perceptualHash(png);
       if (hammingDistance(h, refHash) > NAVIGATION_PHASH_DISTANCE) {
-        const o = await this.observe(draft, { png, ref }, 'plan_screenshot', idx);
+        const o = await this.observe(draft, { png, ref }, 'plan_screenshot', idx + offset);
         sub.observation_id = o.observation.id;
-        if (!o.unchanged) passedThrough.push(o.location);
+        if (!o.unchanged) passed.push(o.location);
         refHash = h;
       }
     }
+    return { passed, refHash };
+  }
+
+  private async rejectAct(hint: string): Promise<McpToolOutput<'act'>> {
+    return {
+      status: 'failed',
+      summary: null,
+      error: hint,
+      actions: [],
+      passed_through: [],
+      screen: await this.currentView(),
+      verification: null,
+      rejected: hint,
+    };
+  }
+
+  async act(
+    instruction: string,
+    tool: Step['tool'] = 'act',
+    predictedScreenId: string | null = null,
+    run: ActRunOptions = {},
+  ): Promise<McpToolOutput<'act'>> {
+    if (tool === 'act') {
+      const g = checkSingleGoal(instruction);
+      if (!g.ok) return this.rejectAct(g.hint!);
+    }
+    if (tool === 'act' && this.unansweredShortlist) await this.implicitPick(instruction);
+    const expect = run.expect !== undefined ? run.expect : this.nextExpect;
+    this.nextExpect = null;
+    const prevObs = this.lastObs;
+    const draft = this.beginStep();
+    const before = await this.capture();
+    const beforeHash = perceptualHash(before.png);
+    const actOpts = { timeoutMs: this.ctx.timeouts.act_ms, credentials: this.ctx.credentials };
+    const text = this.substituteCredentials(instruction);
+
+    let outcome = run.replay?.length ? await this.hands.replay(run.replay, actOpts) : await this.hands.act(text, actOpts);
+    // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
+    if (run.replay?.length && outcome.status === 'failed') outcome = await this.hands.act(text, actOpts);
+    const substeps = [...outcome.mapped.substeps];
+    this.masker.beginAct(outcome.mapped.substeps, before.png);
+    let actMs = outcome.ms;
+    if (outcome.mapped.tokens.calls) this.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
+    let { passed: passedThrough, refHash } = await this.planShots(draft, outcome.mapped, beforeHash, 0);
 
     this.masker.endAct();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
-    const after = await this.capture();
+    let after = await this.capture();
+    let diff: PixelDiff = pixelDiff(before.png, after.png);
+    let change = classifyChange(diff);
+    let retried = false;
+    // Act-outcome check, part 1 (spec §22): nothing visible changed, whatever Midscene said. Retry once with
+    // deep-locate (crop + re-locate every target): R1's false positives were clicks that missed small row links.
+    if (change === 'none' && !mayBeInvisible(instruction)) {
+      retried = true;
+      const second = await this.hands.act(text, { ...actOpts, deepLocate: true });
+      const offset = substeps.length;
+      for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
+      actMs += second.ms;
+      if (second.mapped.tokens.calls) this.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
+      const shifted = { ...second.mapped, substeps: substeps.slice(offset) };
+      this.masker.beginAct(shifted.substeps, before.png);
+      const more = await this.planShots(draft, shifted, refHash, offset);
+      this.masker.endAct();
+      passedThrough = [...passedThrough, ...more.passed];
+      refHash = more.refHash;
+      outcome = { ...second, mapped: { ...second.mapped, substeps } };
+      if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
+      after = await this.capture();
+      diff = pixelDiff(before.png, after.png);
+      change = classifyChange(diff);
+    }
     this.lastScreenshot = after;
-    const o = await this.observe(draft, after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
-    // The final screen is reported separately; don't list it as passed through too.
-    const passed = passedThrough.filter(
-      (l, i) => i < passedThrough.length - 1 || l.screen_id !== o.location.screen_id || l.name !== o.location.name,
+
+    // Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1).
+    let o: ObserveResult | null = null;
+    let cheap: { ok: boolean; note: string } | null = null;
+    if (run.cheapCheck && change !== 'none') {
+      const a = await checkSymptom(this.vision, after.png, `Is this the "${run.cheapCheck.name}" screen of the app?`);
+      this.usage(draft, 'symptom_check', a.usage, a.ms);
+      cheap = { ok: a.answer === 'yes', note: a.explanation };
+    }
+    let atCapture: AtCapture;
+    if (cheap?.ok) {
+      atCapture = {
+        screen_id: run.cheapCheck!.screenId,
+        name: run.cheapCheck!.name,
+        is_new: false,
+        method: 'route_prediction',
+        similarity: null,
+      };
+    } else {
+      o = await this.observe(draft, after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
+      atCapture = o.atCapture;
+    }
+    if (cheap?.ok) {
+      // The screen is known; the next observe must describe it again (no reuse of the old screen's description).
+      this.lastObs = null;
+      this.currentScreen = { id: run.cheapCheck!.screenId, name: run.cheapCheck!.name };
+    }
+
+    const afterScreenId = o ? o.location.screen_id : run.cheapCheck!.screenId;
+    const outcomeClass = actionOutcome(
+      change,
+      prevObs && o
+        ? {
+            beforeKey: this.keyString(prevObs.description),
+            afterKey: this.keyString(o.observation.description),
+            beforeScreen: prevObs.location.screen_id,
+            afterScreen: o.location.screen_id,
+          }
+        : null,
     );
+    const v = cheap
+      ? {
+          verification: {
+            outcome: outcomeClass,
+            verified: cheap.ok,
+            method: 'vision' as const,
+            retried,
+            note: cheap.ok ? `reached ${run.cheapCheck!.name}` : `expected ${run.cheapCheck!.name}: ${cheap.note}`,
+          },
+          vision: null,
+        }
+      : await verifyAct(this.vision, {
+          instruction,
+          outcome: outcomeClass,
+          retried,
+          expect,
+          afterScreenId,
+          afterPng: after.png,
+          changedBox: diff.box ? padRect(diff.box, 24, this.hands.viewport) : null,
+        });
+    if (v.vision) this.usage(draft, 'symptom_check', v.vision.usage, v.vision.ms);
+    const verification = v.verification;
+
+    // Classification by trying (spec §21.3): report what the element did.
+    if (prevObs && tool === 'act') this.reportElementOutcome(draft.id, prevObs, instruction, substeps, outcomeClass, verification, o);
+
+    const result: Step['result'] = { status: outcome.status, summary: outcome.summary, error: outcome.error, verification };
     this.finishStep(
       draft,
       tool,
       instruction,
-      { actMs: outcome.ms, screenshotMs: before.ms + after.ms, describeMs: o.describeMs, identifyMs: o.identifyMs },
+      { actMs, screenshotMs: before.ms + after.ms, describeMs: o?.describeMs ?? null, identifyMs: o?.identifyMs ?? null },
       substeps,
       before.ref,
       after.ref,
-      o.atCapture,
-      { status: outcome.status, summary: outcome.summary, error: outcome.error },
+      atCapture,
+      result,
     );
-    // The after-shot usually equals this act's last plan screenshot, so observe() reused that description. For the
-    // brain, "unchanged" means unchanged since the step began, and a screen first seen inside this act is still new.
-    const screen = this.view(o, draft.seq);
-    if (o.unchanged && hammingDistance(beforeHash, perceptualHash(after.png)) > this.ctx.cost.identical_phash_distance) {
-      screen.unchanged = false;
-      const lastPassed = passedThrough[passedThrough.length - 1];
-      if (lastPassed?.status === 'new' && lastPassed.screen_id === o.location.screen_id)
-        screen.location = { ...screen.location, status: 'new' };
+    const pointer = [...substeps].reverse().find((s) => s.kind === 'action' && s.rect);
+    this.lastActVerification = { stepId: draft.id, verification, targetRect: pointer?.rect ?? null };
+    this.renewClaim();
+
+    const screen: ScreenView = o
+      ? this.view(o, draft.seq)
+      : {
+          location: { screen_id: run.cheapCheck!.screenId, name: run.cheapCheck!.name, status: 'known', visits: 0, expected_screen: null },
+          description: prevObs?.description ?? emptyDescription(),
+          unchanged: false,
+          step_seq: draft.seq,
+        };
+    let passed = passedThrough;
+    if (o) {
+      // The final screen is reported separately; don't list it as passed through too.
+      passed = passedThrough.filter(
+        (l, i) => i < passedThrough.length - 1 || l.screen_id !== o!.location.screen_id || l.name !== o!.location.name,
+      );
+      // The after-shot usually equals this act's last plan screenshot, so observe() reused that description. For the
+      // brain, "unchanged" means unchanged since the step began, and a screen first seen inside this act is still new.
+      if (o.unchanged && hammingDistance(beforeHash, perceptualHash(after.png)) > this.ctx.cost.identical_phash_distance) {
+        screen.unchanged = false;
+        const lastPassed = passedThrough[passedThrough.length - 1];
+        if (lastPassed?.status === 'new' && lastPassed.screen_id === o.location.screen_id)
+          screen.location = { ...screen.location, status: 'new' };
+      }
+      if (change === 'none') screen.unchanged = true;
+    }
+    // Arrival checklist (spec §21.6) on the first arrival at a screen, so depth doesn't depend on the brain asking.
+    let checklist: ArrivalChecklist | null = null;
+    if (o && tool === 'act' && outcomeClass === 'exit' && this.lastObs) {
+      const key = this.screenKey(this.lastObs);
+      if (!this.arrivals.has(key)) {
+        this.arrivals.add(key);
+        checklist = this.ledger.checklist({ id: o.location.screen_id, name: o.location.name, key }, o.observation.description);
+      }
+    }
+    // Steering loop (spec §21.2): headless brains rarely call shortlist() on their own, so offer it when the brain
+    // hasn't picked a target for a while or this screen's checklist is exhausted.
+    let shortlist: McpToolOutput<'shortlist'> | null = null;
+    if (tool === 'act') {
+      this.actsSincePick++;
+      const here = this.lastObs;
+      const screenDone =
+        !!here &&
+        this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
+      if (this.actsSincePick >= PUSH_SHORTLIST_EVERY_ACTS || screenDone) {
+        const s = await this.shortlist();
+        if (s.targets.length) {
+          shortlist = s;
+          this.actsSincePick = 0;
+        }
+      }
     }
     return {
       status: outcome.status,
@@ -562,7 +840,108 @@ export class SessionHost {
       actions: describeActions(substeps),
       passed_through: passed,
       screen,
+      verification,
+      rejected: null,
+      checklist,
+      shortlist,
     };
+  }
+
+  /**
+   * The brain acted after seeing a shortlist without calling pick_target(): record its choice anyway, so steering
+   * can compare shortlist picks with overrides (spec §21.2). An act naming a target's element, screen or area counts
+   * as that shortlist pick; anything else is an override with the instruction as its reason.
+   */
+  private async implicitPick(instruction: string): Promise<void> {
+    const targets = this.unansweredShortlist!;
+    this.unansweredShortlist = null;
+    const text = instruction.toLowerCase();
+    const has = (v: string | null | undefined) => !!v && v.length > 1 && text.includes(v.toLowerCase());
+    const hit =
+      targets.find((t) => has(t.element?.label)) ??
+      targets.find((t) => t.screen_id !== this.currentScreenId() && (has(t.area) || has(t.screen_name.split(' › ')[0])));
+    const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
+    const pick = await this.steering
+      .pick({
+        job_id: this.ctx.jobId,
+        shortlist_id: this.shortlistState?.id ?? null,
+        target_id: hit?.target_id ?? null,
+        override: hit ? null : { screen_id: this.currentScreenId(), element_label: null, description: instruction.slice(0, 300) },
+        free: false,
+        why,
+      })
+      .catch(() => null);
+    this.actsSincePick = 0;
+    this.picked = {
+      targetId: hit?.target_id ?? null,
+      screenId: hit?.screen_id ?? this.currentScreenId(),
+      element: hit?.element?.label ?? null,
+      claimId: pick?.claim_id ?? null,
+      stepsSinceRenew: 0,
+    };
+  }
+
+  /** Report the element an act tried and what it did (spec §21.3). Never a suspect: findings checks decide. */
+  private reportElementOutcome(
+    stepId: string,
+    prev: LastObservation,
+    instruction: string,
+    substeps: SubStep[],
+    outcome: ActVerification['outcome'],
+    verification: ActVerification,
+    o: ObserveResult | null,
+  ): void {
+    const key = this.screenKey(prev);
+    const typed = substeps
+      .filter((s) => s.kind === 'action' && s.action_type === 'Input')
+      .map((s) => ({
+        field: (s.locate_prompt && matchElement(prev.description, s.locate_prompt)?.label) ?? s.locate_prompt,
+        text: s.typed_text ?? '',
+      }));
+    this.ledger.noteInstruction(key, instruction, typed);
+    const prompts = substeps.filter((s) => s.kind === 'action' || s.kind === 'locate').map((s) => s.locate_prompt);
+    const el: ScreenElement | null =
+      (this.picked?.element && prev.description.elements.find((e) => e.label.toLowerCase() === this.picked!.element!.toLowerCase())) ||
+      matchElement(prev.description, instruction, ...prompts);
+    if (!el) return;
+    this.ledger.markTried(key, el.label);
+    if (this.picked?.element && el.label.toLowerCase() === this.picked.element.toLowerCase()) this.picked.element = null;
+    const confidence = this.ledger.of(key).confidence.get(el.label.toLowerCase()) ?? el.confidence;
+    // A confident-looking control that does nothing, even after the deep-locate retry, is a dead-control candidate.
+    const kind: ElementOutcome['outcome'] =
+      outcome === 'inert' && confidence === 'high' && verification.retried ? 'dead_control_candidate' : outcome;
+    this.sendElementOutcome({
+      step_id: stepId,
+      screen_id: prev.location.screen_id,
+      observation_id: prev.id,
+      element: { label: el.label, type: el.type, region: el.region },
+      probe: 'act',
+      outcome: kind,
+      to_screen_id: outcome === 'exit' ? (o?.location.screen_id ?? null) : null,
+      to_observation_id: outcome === 'inert' ? null : (o?.observation.id ?? null),
+      confidence_after: confidence,
+    });
+  }
+
+  private sendElementOutcome(p: Omit<ElementOutcome, 'id' | 'project_id' | 'job_id' | 'session_id' | 'at'>): void {
+    this.link.sendDurable('element.outcome', {
+      outcome: {
+        id: newId('elementOutcome'),
+        project_id: this.ctx.projectId,
+        job_id: this.ctx.jobId,
+        session_id: this.ctx.sessionId,
+        at: nowIso(),
+        ...p,
+      },
+    });
+  }
+
+  private renewClaim(): void {
+    const p = this.picked;
+    if (!p?.claimId) return;
+    if (++p.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
+    p.stepsSinceRenew = 0;
+    void this.steering.renew(p.claimId).catch(() => undefined);
   }
 
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
@@ -574,7 +953,8 @@ export class SessionHost {
     this.lastScreenshot = shot;
     const vertical = direction === 'up' && amount === 'to_end' ? 0 : null;
     const horizontal = direction === 'left' && amount === 'to_end' ? 0 : null;
-    const o = await this.observe(draft, shot, 'after_act', null, { vertical, horizontal });
+    // Scrolling stays on the same screen: predict it, so a wavering kind doesn't split the map.
+    const o = await this.observe(draft, shot, 'after_act', null, { vertical, horizontal }, this.currentScreenId());
     // At the end of the scrollable extent when the description says nothing more is below / right.
     const d = o.observation.description;
     if (direction === 'down' && !d.more_content.below) o.observation.scroll.vertical = 1;
@@ -627,24 +1007,186 @@ export class SessionHost {
     return this.view(o, draft.seq);
   }
 
+  /**
+   * route_to (spec §21.5): replay the known path from memory without the brain per step. Each hop replays its
+   * recorded Midscene flow (one locate per action, no planning); intermediate stops are confirmed with one yes/no
+   * vision question, the final stop is described and identified. A hop that lands elsewhere is reported as a broken
+   * edge (a finding candidate for control), and the replay stops there.
+   */
   async routeTo(screenId: string): Promise<McpToolOutput<'route_to'>> {
+    const from = this.currentScreenId();
+    if (from === screenId) return { outcome: 'arrived', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     let route: Awaited<ReturnType<typeof this.link.rpc<'memory.route'>>>;
     try {
-      route = await this.link.rpc('memory.route', { from_screen_id: this.lastObs?.location.screen_id ?? null, to_screen_id: screenId });
+      route = await this.link.rpc('memory.route', { from_screen_id: from, to_screen_id: screenId });
     } catch {
-      return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.look() };
+      return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     }
-    if (route.path.length === 0) return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.look() };
+    if (route.path.length === 0) return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     let last: McpToolOutput<'act'> | null = null;
     for (let i = 0; i < route.path.length; i++) {
       if (this.stopRequested) throw new StopRequested();
       const hop = route.path[i]!;
-      last = await this.act(hop.action, 'route_to', hop.to_screen_id);
-      if (last.status === 'failed' || last.screen.location.screen_id !== hop.to_screen_id) {
-        return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: last.screen };
+      const name = this.nameOf(hop.to_screen_id);
+      const final = i === route.path.length - 1;
+      last = await this.act(hop.action, 'route_to', hop.to_screen_id, {
+        expect: { kind: 'screen', screenId: hop.to_screen_id, name },
+        replay: hop.replay.length ? hop.replay : null,
+        cheapCheck: final ? null : { screenId: hop.to_screen_id, name },
+      });
+      const v = last.verification;
+      const arrived = last.screen.location.screen_id === hop.to_screen_id || v?.verified === true;
+      if (last.status === 'failed' || !arrived) {
+        if (!final && last.screen.location.screen_id === hop.to_screen_id) continue;
+        // Where are we really? A cheap-check miss has no description yet.
+        const here = this.lastObs ? last.screen : await this.look('route_check');
+        this.link.sendDurable('route.edge_broken', {
+          edge: {
+            id: newId('elementOutcome'),
+            project_id: this.ctx.projectId,
+            job_id: this.ctx.jobId,
+            session_id: this.ctx.sessionId,
+            step_id: this.lastStepId!,
+            transition_id: hop.transition_id,
+            expected_screen_id: hop.to_screen_id,
+            actual_screen_id: here.location.screen_id,
+            observation_id: this.lastObs?.id ?? null,
+            at: nowIso(),
+          },
+        });
+        return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: here };
       }
     }
     return { outcome: 'arrived', steps_total: route.path.length, failed_at_step: null, screen: last!.screen };
+  }
+
+  private currentScreenId(): string | null {
+    return this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null;
+  }
+
+  // --------------------------------------------- steering loop ------------------------------------------------
+
+  /** Shortlist of scored targets from control (spec §21.2). Offline: an empty list and free exploration. */
+  async shortlist(): Promise<McpToolOutput<'shortlist'>> {
+    let r: ShortlistResult;
+    try {
+      r = await this.steering.shortlist(this.ctx.jobId, this.currentScreenId());
+    } catch {
+      this.shortlistState = null;
+      return {
+        targets: [],
+        brake: null,
+        free_exploration: { offered: true, reason: 'Memory has no shortlist right now: work through checklist() on this screen.' },
+      };
+    }
+    this.shortlistState = { id: r.shortlist_id, targets: r.targets };
+    this.unansweredShortlist = r.targets.length ? r.targets : null;
+    return { targets: r.targets, brake: r.brake, free_exploration: r.free_exploration };
+  }
+
+  /**
+   * The brain's pick (spec §21.2): record it with control (which claims the target), route there automatically,
+   * run the hover pre-check and return the arrival checklist.
+   */
+  async pickTarget(a: McpToolInput<'pick_target'>): Promise<McpToolOutput<'pick_target'>> {
+    const target = a.target_id ? (this.shortlistState?.targets.find((t) => t.target_id === a.target_id) ?? null) : null;
+    if (a.target_id && !target && !a.override)
+      throw new Error(`Unknown target_id "${a.target_id}". Call shortlist() and use one of its ids, or override.`);
+    const free = !!a.free && !target && !a.override;
+    const pick = await this.steering
+      .pick({
+        job_id: this.ctx.jobId,
+        shortlist_id: this.shortlistState?.id ?? null,
+        target_id: target?.target_id ?? null,
+        override: a.override
+          ? { screen_id: a.override.screen_id ?? null, element_label: a.override.element ?? null, description: a.override.description }
+          : null,
+        free,
+        why: a.why,
+      })
+      .catch(() => null);
+    const kind = pick?.kind ?? (target ? (target.random ? 'random' : 'shortlist') : a.override ? 'override' : 'free');
+    const screenId = target?.screen_id ?? a.override?.screen_id ?? null;
+    const element = target?.element?.label ?? a.override?.element ?? null;
+    this.actsSincePick = 0;
+    this.unansweredShortlist = null;
+    this.picked = { targetId: target?.target_id ?? null, screenId, element, claimId: pick?.claim_id ?? null, stepsSinceRenew: 0 };
+
+    let route: McpToolOutput<'pick_target'>['route'] = null;
+    let screen: ScreenView;
+    if (screenId && screenId !== this.currentScreenId()) {
+      const r = await this.routeTo(screenId);
+      route = { outcome: r.outcome, steps_total: r.steps_total, failed_at_step: r.failed_at_step };
+      screen = r.screen;
+    } else {
+      screen = await this.currentView();
+      if (screenId) route = { outcome: 'already_there', steps_total: 0, failed_at_step: null };
+    }
+    const checklist = await this.checklist();
+    return {
+      kind,
+      granted: pick?.granted ?? true,
+      held_by_other: pick?.held_by_other ?? false,
+      element,
+      route,
+      screen,
+      checklist,
+    };
+  }
+
+  /** Arrival checklist for the current screen (spec §21.6), after the hover pre-check of unsure candidates. */
+  async checklist(): Promise<ArrivalChecklist> {
+    const view = await this.currentView();
+    const obs = this.lastObs;
+    if (obs) await this.hoverPrecheck(obs);
+    const key = this.screenKey(obs ?? { location: view.location, description: view.description });
+    this.arrivals.add(key);
+    return this.ledger.checklist({ id: view.location.screen_id, name: view.location.name, key }, view.description);
+  }
+
+  /**
+   * Hover pre-check (spec §21.4): medium/low-confidence candidates only. Hover, pixel-diff the element's
+   * surroundings, and raise the confidence when visible hover feedback appears. Purely visual; one locate each.
+   */
+  private async hoverPrecheck(obs: LastObservation): Promise<void> {
+    const key = this.screenKey(obs);
+    const ledger = this.ledger.of(key);
+    const unsure = obs.description.elements.filter(
+      (e) =>
+        e.confidence !== 'high' &&
+        e.type !== 'text' &&
+        !ledger.hovered.has(e.label.toLowerCase()) &&
+        !ledger.tried.has(e.label.toLowerCase()),
+    );
+    let budget = HOVER_PROBES_PER_SCREEN - [...ledger.hovered].length;
+    for (const e of unsure) {
+      if (budget-- <= 0 || this.stopRequested) break;
+      ledger.hovered.add(e.label.toLowerCase());
+      const loc = await this.hands
+        .locate(`${e.label} (${e.type.replace('_', ' ')})${e.region ? ` in the ${e.region}` : ''}`)
+        .catch(() => null);
+      if (!loc) continue;
+      await this.hands.parkPointer();
+      const before = await this.hands.screenshot();
+      await this.hands.hoverAt(loc.center);
+      const after = await this.hands.screenshot();
+      await this.hands.parkPointer();
+      const region = padRect(loc.rect, 48, this.hands.viewport);
+      const feedback = classifyChange(pixelDiff(before, after, region)) !== 'none';
+      const raised: InteractivityConfidence = feedback ? (e.confidence === 'low' ? 'medium' : 'high') : e.confidence;
+      ledger.confidence.set(e.label.toLowerCase(), raised);
+      this.sendElementOutcome({
+        step_id: this.lastStepId,
+        screen_id: obs.location.screen_id,
+        observation_id: obs.id,
+        element: { label: e.label, type: e.type, region: e.region },
+        probe: 'hover',
+        outcome: feedback ? 'hover_feedback' : 'no_hover_feedback',
+        to_screen_id: null,
+        to_observation_id: null,
+        confidence_after: raised,
+      });
+    }
   }
 
   async recall(area: string | undefined): Promise<McpToolOutput<'recall'>> {
@@ -663,8 +1205,7 @@ export class SessionHost {
    * (the acted-on element) is used to crop the symptom check.
    */
   private lastActForGate(): Parameters<typeof runSuspectGate>[0]['lastAct'] {
-    const v = (this as { lastActVerification?: { stepId: string; verification: ActVerification; targetRect?: Rect | null } | null })
-      .lastActVerification;
+    const v = this.lastActVerification;
     return v ? { stepId: v.stepId, verification: v.verification, targetRect: v.targetRect ?? null } : null;
   }
 

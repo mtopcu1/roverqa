@@ -33,6 +33,13 @@ export interface AgentLink {
   /** Persist a durable control→agent frame in the outbox and send it if the agent is connected. */
   sendDurable<T extends DurableControlType>(agentId: string, type: T, payload: DurablePayload<T>): void;
 }
+/** Places queued jobs on agent hosts (supervisors start one agent container per job). See hosts/hosts.ts. */
+export interface JobPlacer {
+  /** Start an agent for this job on a host with a free slot. Returns the (pre-registered) agent id, or null. */
+  place(job: Job): string | null;
+  /** The job ended or went back to the queue; its host slot is freed once the container is gone. */
+  release(jobId: string): void;
+}
 export type DurableControlType = 'job.assign' | 'job.stop' | 'agent.command' | 'vision.update';
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
 
@@ -48,6 +55,7 @@ export class Runs {
   link: AgentLink | null = null;
   /** Repro plan for repro jobs (findings flow). */
   reproPlan: ((job: Job) => JobAssignment['repro']) | null = null;
+  placer: JobPlacer | null = null;
   /** Usage caps (usage/caps.ts): evaluated on every tick, and asked before each assignment. */
   caps: { evaluate(): unknown; canDispatch(job: Job): boolean } | null = null;
 
@@ -198,7 +206,10 @@ export class Runs {
   }
 
   private idleAgents(): string[] {
-    return all<Row>(this.db, "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL ORDER BY last_heartbeat_at, id")
+    return all<Row>(
+      this.db,
+      "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL AND host_id IS NULL ORDER BY last_heartbeat_at, id",
+    )
       .map(agentFromRow)
       .filter((a) => this.link?.isConnected(a.id))
       .map((a) => a.id);
@@ -213,22 +224,39 @@ export class Runs {
     for (const job of queued) {
       if (this.caps && !this.caps.canDispatch(job)) continue;
       const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
-      if (!agentId) continue;
-      idle = idle.filter((a) => a !== agentId);
+      if (agentId) {
+        idle = idle.filter((a) => a !== agentId);
+        try {
+          this.assign(job, agentId);
+        } catch (e) {
+          this.failUnassignable(job, e);
+          idle.push(agentId);
+        }
+        continue;
+      }
+      // No idle agent: start a fresh one on a host (its job.assign waits in the outbox until it says hello).
+      const placed = this.placer?.place(job);
+      if (!placed) continue;
       try {
-        this.assign(job, agentId);
+        this.assign(job, placed);
       } catch (e) {
-        // A job that can't be assigned (e.g. its persona was removed) fails on its own; it must not break the
-        // agent frame that triggered this tick.
-        this.saveJob({
-          ...job,
-          status: 'failed',
-          ended_at: this.now(),
-          outcome_summary: `cannot assign: ${(e as Error).message}`.slice(0, 500),
-        });
-        idle.push(agentId);
+        this.placer!.release(job.id);
+        this.failUnassignable(job, e);
       }
     }
+  }
+
+  /**
+   * A job that can't be assigned (e.g. its persona was removed) fails on its own; it must not throw out of tick(),
+   * which runs inside agent frame handling and on a timer.
+   */
+  private failUnassignable(job: Job, e: unknown): void {
+    this.saveJob({
+      ...job,
+      status: 'failed',
+      ended_at: this.now(),
+      outcome_summary: `cannot assign: ${(e as Error).message}`.slice(0, 500),
+    });
   }
 
   private assign(job: Job, agentId: string): void {
@@ -340,6 +368,7 @@ export class Runs {
     const set = this.rejectedBy.get(jobId) ?? new Set();
     set.add(agentId);
     this.rejectedBy.set(jobId, set);
+    this.placer?.release(jobId);
     this.db.transaction(() => {
       this.store.putJob({ ...job, status: 'queued', agent_id: null });
       this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
@@ -360,6 +389,7 @@ export class Runs {
     }
     this.saveJob(next);
     if (TERMINAL.includes(status)) {
+      this.placer?.release(jobId);
       this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
       this.memory.releaseJobClaims(jobId);
       this.emitAgent(agentId);
