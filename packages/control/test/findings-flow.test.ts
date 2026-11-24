@@ -293,6 +293,49 @@ describe('findings flow', () => {
     expect(gh.issues[0]!.body).toContain('> filed by hand');
   });
 
+  async function autoFiled(): Promise<Finding> {
+    const p = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: true } });
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    await playRepro(['reproduced', 'reproduced', 'reproduced']);
+    return waitFinding(s.finding_id, 'filed');
+  }
+
+  it('issue sync: rover:intended → known_limit and a known limit; an open issue stays filed', async () => {
+    const f = await autoFiled();
+    const sync = () => api('POST', '/api/v1/projects/prj_taskboard/findings/sync-issues');
+    expect((await sync()).body).toEqual({ checked: 1, intended: 0, finished: 0, errors: [] });
+    expect(srv.control.findings.get(f.id).status).toBe('filed');
+    expect(srv.control.findings.get(f.id).issue).toMatchObject({ state: 'open', labels: expect.arrayContaining(['rover']) });
+
+    gh.issues[0]!.labels.push('rover:intended');
+    gh.issues[0]!.state = 'closed';
+    expect((await sync()).body).toEqual({ checked: 1, intended: 1, finished: 0, errors: [] });
+    const after = srv.control.findings.get(f.id);
+    expect(after.status).toBe('known_limit');
+    expect(after.history.at(-1)!.note).toBe('issue #1 labelled rover:intended');
+    expect(srv.control.store.project('prj_taskboard').known_limits).toContain(f.title);
+    // Nothing left to check; a second sync is a no-op.
+    expect((await sync()).body).toEqual({ checked: 0, intended: 0, finished: 0, errors: [] });
+  });
+
+  it('issue sync: closed without the label → finished; GitHub errors are reported per finding', async () => {
+    const f = await autoFiled();
+    gh.failOn.set('/issues/1', 502);
+    const failed = await api('POST', '/api/v1/projects/prj_taskboard/findings/sync-issues');
+    expect(failed.body.errors).toHaveLength(1);
+    expect(srv.control.findings.get(f.id).status).toBe('filed');
+    gh.failOn.clear();
+    gh.issues[0]!.state = 'closed';
+    await srv.control.findingsFlow.syncAllIssues();
+    expect(srv.control.findings.get(f.id).status).toBe('finished');
+    expect(srv.control.store.project('prj_taskboard').known_limits).not.toContain(f.title);
+  });
+
   it('a repro job that cannot be assigned fails on its own; the agent stays connected', async () => {
     const { jobId, steps } = await exploreSteps();
     const s = suspect(steps);

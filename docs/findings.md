@@ -19,12 +19,15 @@ flowchart LR
   D2 -- yes --> Dup
   D2 -- no --> C[confirmed]
   C -- "File issue / auto-file" --> Filed[filed:<br/>evidence branch + issue]
+  Filed -- "label rover:intended" --> K
+  Filed -- "closed without the label" --> Fin[finished]
 ```
 
 1. **Gate.** The agent asks the vision model one yes/no question about the symptom (on a crop around the element it acted on), and attaches whether its last action really did what it meant to. A missed click never becomes a suspect.
 2. **Repro job.** Control queues a job that replays the recorded steps (exact clicks and typed text) on a fresh app, resetting the app before each attempt. The symptom question is asked again at the end of every attempt.
 3. **Dedupe.** Same screen and same symptom, or a close embedding of screen + symptom + intent, means the same bug: the report links to the original and its occurrence count goes up.
-4. **Issue.** Evidence goes to an evidence branch in your repo; the issue links to it with `raw/<commit-sha>/<path>` image links, which render in private repos for members.
+4. **Issue.** Evidence goes to an evidence branch in your repo; the issue links to it with `raw/<commit-sha>/<path>` image links, which render in private repos for members. The layout is in [issue-format.md](issue-format.md).
+5. **Issue sync.** Every 10 minutes, and when you open **Findings** in the dashboard, Rover reads the labels and state of its open issues. A human adds `rover:intended` → the finding becomes `known_limit` and its title joins the project's `known_limits`, so Rover stops reporting it. Closed without the label → `finished`.
 
 > [!NOTE]
 > Replay runs without the brain. If the screen after a step no longer matches the recording, the attempt is redone with AI-located steps from that point; if that breaks too, a short brain-guided attempt follows the reported steps.
@@ -80,6 +83,7 @@ You should see the issue URLs. The issue body shows the steps, expected vs actua
 | `GitHub 403` / `404 on /git/ref/...` | The token lacks **Contents** write access or can't see the repo. |
 | Every attempt is `path_failed` | The app didn't start from the same state. Set `reset_url` (or `reset_command` for native apps) and pin the data seed and clock. |
 | Many `flaky` findings | The app isn't deterministic: check `pinning` (frozen clock, data seed) in the project config. |
+| Labelled `rover:intended` but still `filed` | Sync runs every 10 min. Run it now: `POST /api/v1/projects/<PROJECT_ID>/findings/sync-issues`. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` in settings (default 0.92). |
 
 ## Reference
