@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { ProjectConfig } from './config.js';
 import { Finding } from './model/findings.js';
+import { Host } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, Run, Step } from './model/runs.js';
 import { HealthReport, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
@@ -41,3 +42,9 @@ export const SettingsFixtureFiles = {
   usage_cap_events: z.array(UsageCapTrip),
 } as const;
 export type SettingsFixtureKey = keyof typeof SettingsFixtureFiles;
+
+/** Hosts-section fixtures (agent hosts), same folder, kept out of FixtureBundle so it stays stable. */
+export const HostFixtureFiles = {
+  hosts: z.array(Host),
+} as const;
+export type HostFixtureKey = keyof typeof HostFixtureFiles;
