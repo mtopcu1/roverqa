@@ -57,7 +57,11 @@ describe('steering RPCs (registered once control serves them)', () => {
   it('lists memory.vocabulary, steer.shortlist, steer.pick and claim.renew', async () => {
     const { RPC_METHODS: m, parseRpcParams: parse, DiscoveryMode } = await import('../src/index.js');
     expect(Object.keys(m)).toEqual(expect.arrayContaining(['memory.vocabulary', 'steer.shortlist', 'steer.pick', 'claim.renew']));
-    expect(parse('steer.shortlist', { job_id: 'job_abc123', screen_id: null })).toEqual({ job_id: 'job_abc123', screen_id: null, limit: 5 });
+    expect(parse('steer.shortlist', { job_id: 'job_abc123', screen_id: null })).toEqual({
+      job_id: 'job_abc123',
+      screen_id: null,
+      limit: 5,
+    });
     expect(parse('claim.renew', { claim_id: 'clm_abc123' })).toEqual({ claim_id: 'clm_abc123' });
     // Spec §21.9: about 20 % of targets are random draws by default.
     expect(DiscoveryMode.parse({ kind: 'discovery', end: { kind: 'manual' } }).randomness).toBe(0.2);
