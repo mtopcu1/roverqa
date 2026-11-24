@@ -95,6 +95,9 @@ describe('act-outcome check (spec §22)', () => {
     expect(hands.acts).toHaveLength(1);
     expect(r.verification).toMatchObject({ outcome: 'exit', verified: true, method: 'pixel', retried: false });
     expect(renderToolOutput('act', r)).toMatch(/Effect: went to another screen/);
+    // First arrival: the checklist comes with the act result.
+    expect(r.checklist?.escape_back_tried).toBe(false);
+    expect(renderToolOutput('act', r)).toMatch(/Checklist for .*\n- Untried: /);
     const o = outcomes(link).at(-1)!;
     expect(o).toMatchObject({ outcome: 'exit', element: { label: 'row title link', type: 'link' } });
     expect(o.to_screen_id).toBe(r.screen.location.screen_id);

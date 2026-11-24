@@ -159,6 +159,8 @@ export class SessionHost {
   /** Expectation for the next act (set by a pick whose element outcome is known). */
   private nextExpect: Expectation | null = null;
   private vocab: DescribeVocabulary | null = null;
+  /** Screens the brain already got an arrival checklist for in this session. */
+  private readonly arrivals = new Set<string>();
 
   constructor(
     readonly ctx: SessionContext,
@@ -786,6 +788,15 @@ export class SessionHost {
       }
       if (change === 'none') screen.unchanged = true;
     }
+    // Arrival checklist (spec §21.6) on the first arrival at a screen, so depth doesn't depend on the brain asking.
+    let checklist: ArrivalChecklist | null = null;
+    if (o && tool === 'act' && outcomeClass === 'exit' && this.lastObs) {
+      const key = this.screenKey(this.lastObs);
+      if (!this.arrivals.has(key)) {
+        this.arrivals.add(key);
+        checklist = this.ledger.checklist({ id: o.location.screen_id, name: o.location.name, key }, o.observation.description);
+      }
+    }
     return {
       status: outcome.status,
       summary: outcome.summary,
@@ -795,6 +806,7 @@ export class SessionHost {
       screen,
       verification,
       rejected: null,
+      checklist,
     };
   }
 
@@ -1054,6 +1066,7 @@ export class SessionHost {
     const obs = this.lastObs;
     if (obs) await this.hoverPrecheck(obs);
     const key = this.screenKey(obs ?? { location: view.location, description: view.description });
+    this.arrivals.add(key);
     return this.ledger.checklist({ id: view.location.screen_id, name: view.location.name, key }, view.description);
   }
 

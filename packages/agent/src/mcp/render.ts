@@ -92,6 +92,7 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
       if (a.passed_through.length) lines.push(`Passed through: ${a.passed_through.map(where).join(' → ')}`);
       if (a.verification) lines.push(renderVerification(a.verification));
       lines.push(renderScreen(a.screen));
+      if (a.checklist && !a.checklist.done) lines.push(renderChecklist(a.checklist));
       return lines.join('\n');
     }
     case 'route_to': {
