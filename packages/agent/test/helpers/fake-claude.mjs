@@ -72,13 +72,13 @@ out({
 if (part.hang) await new Promise(() => {});
 out({
   type: 'result',
-  subtype: 'success',
-  is_error: false,
+  subtype: part.resultError ? 'error_during_execution' : 'success',
+  is_error: !!part.resultError,
   duration_ms: 1234,
   // Like the real CLI: cumulative for the whole session across --resume parts.
   total_cost_usd: 0.01 * (resumeIdx >= 0 ? n + 1 : 1),
   session_id: sessionId,
-  result: part.text ?? '',
+  result: part.resultError ?? part.text ?? '',
   usage: { input_tokens: 10, cache_read_input_tokens: context, cache_creation_input_tokens: 200, output_tokens: 80 },
   modelUsage: { 'fake-sonnet': {} },
 });
