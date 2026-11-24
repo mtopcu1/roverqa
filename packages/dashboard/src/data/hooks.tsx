@@ -1,0 +1,199 @@
+// React glue: the Api in context, typed query/mutation hooks keyed by operationId, and the live-feed subscription
+// that keeps the query cache fresh.
+import type { AgentSession, ApiResponse, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
+import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import type { Api, CallArgs } from './api.js';
+
+interface Ctx {
+  api: Api;
+  projectId: string | null;
+  setProjectId: (id: string) => void;
+}
+
+const ApiContext = createContext<Ctx | null>(null);
+
+export function ApiProvider({ api, children }: { api: Api; children: ReactNode }) {
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const projects = useQuery({ queryKey: ['listProjects', {}], queryFn: () => api.call('listProjects') });
+  useEffect(() => {
+    if (!projectId && projects.data?.[0]) setProjectId(projects.data[0].id);
+  }, [projectId, projects.data]);
+  const value = useMemo(() => ({ api, projectId, setProjectId }), [api, projectId]);
+  return <ApiContext.Provider value={value}>{children}</ApiContext.Provider>;
+}
+
+export function useApiCtx(): Ctx {
+  const c = useContext(ApiContext);
+  if (!c) throw new Error('ApiProvider missing');
+  return c;
+}
+
+export const useApi = () => useApiCtx().api;
+export const useProjectId = () => useApiCtx().projectId;
+
+export const qk = <O extends OperationId>(op: O, args?: CallArgs<O>) => [op, args ?? {}] as const;
+
+/** Typed query for one route. Disabled while `args` is null (e.g. a parameter isn't known yet). */
+export function useQ<O extends OperationId>(op: O, args: CallArgs<O> | null, opts: { refetchInterval?: number } = {}) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk(op, args ?? undefined),
+    queryFn: () => api.call(op, args ?? {}),
+    enabled: args !== null,
+    refetchInterval: opts.refetchInterval,
+  });
+}
+
+/** Typed mutation for one route; invalidates the listed operations on success. */
+export function useM<O extends OperationId>(op: O, invalidate: OperationId[] = []) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: CallArgs<O>) => api.call(op, args),
+    onSuccess: () => {
+      for (const o of invalidate) qc.invalidateQueries({ queryKey: [o] });
+    },
+  });
+}
+
+/** Re-renders every `ms` and returns the API clock (virtual in fixture replay). */
+export function useNow(ms = 1000): number {
+  const api = useApi();
+  const [now, setNow] = useState(() => api.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(api.now()), ms);
+    return () => clearInterval(t);
+  }, [api, ms]);
+  return now;
+}
+
+// ------------------------------------------------------------------ steps (backfill + live)
+
+const stepsKey = (sessionId: string) => ['sessionSteps', sessionId] as const;
+
+async function fetchAllSteps(api: Api, sessionId: string): Promise<Step[]> {
+  const out: Step[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 50; i++) {
+    const page = await api.call('listSessionSteps', { params: { session_id: sessionId }, query: { limit: 500, cursor } });
+    out.push(...page.items);
+    if (!page.page.next_cursor) break;
+    cursor = page.page.next_cursor;
+  }
+  return out;
+}
+
+/** Insert or replace a step by id, keeping seq order. */
+export function upsertStep(list: readonly Step[], step: Step): Step[] {
+  const i = list.findIndex((s) => s.id === step.id);
+  if (i >= 0) {
+    const copy = [...list];
+    copy[i] = step;
+    return copy;
+  }
+  return [...list, step].sort((a, b) => a.seq - b.seq);
+}
+
+/** All steps of a session: backfilled once, then kept current by `step.created` live events. */
+export function useSessionSteps(sessionId: string | null | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: stepsKey(sessionId ?? '-'),
+    queryFn: () => fetchAllSteps(api, sessionId!),
+    enabled: !!sessionId,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+export function useManySessionSteps(sessionIds: readonly string[]) {
+  const api = useApi();
+  return useQueries({
+    queries: sessionIds.map((sid) => ({
+      queryKey: stepsKey(sid),
+      queryFn: () => fetchAllSteps(api, sid),
+      staleTime: Number.POSITIVE_INFINITY,
+    })),
+  });
+}
+
+/** Apply one live event to the query cache. Exported for tests. */
+export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
+  const inv = (...ops: OperationId[]) => {
+    for (const o of ops) qc.invalidateQueries({ queryKey: [o] });
+  };
+  switch (e.type) {
+    case 'step.created': {
+      const key = stepsKey(e.step.session_id);
+      if (qc.getQueryData(key)) qc.setQueryData<Step[]>(key, (old) => upsertStep(old ?? [], e.step));
+      break;
+    }
+    case 'run.updated':
+      inv('listRuns', 'getRun');
+      break;
+    case 'job.updated':
+      inv('getJob', 'getRun', 'listJobSessions', 'listAgents');
+      break;
+    case 'finding.updated':
+      inv('listFindings', 'getFinding');
+      break;
+    case 'agent.updated':
+      inv('listAgents');
+      break;
+    case 'map.updated':
+      inv('getMap', 'getScreen', 'listUncertainPairs', 'listCorrections', 'listObservations');
+      break;
+    case 'usage.recorded':
+      inv('getUsageSummary', 'listUsageRecords');
+      break;
+  }
+}
+
+/** Subscribe to the project's live feed for the lifetime of the app. */
+export function LiveBridge() {
+  const { api, projectId } = useApiCtx();
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!projectId) return;
+    return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
+  }, [api, projectId, qc]);
+  return null;
+}
+
+// ------------------------------------------------------------------ agents → current session
+
+export interface AgentContext {
+  agentId: string;
+  job: Job | null;
+  session: AgentSession | null;
+}
+
+/** For each agent with a job: the job and its latest session (via the job's run). */
+export function useAgentSessions(): { rows: AgentContext[]; agents: ApiResponse<'listAgents'>; loading: boolean } {
+  const api = useApi();
+  const agents = useQ('listAgents', {});
+  const list = agents.data ?? [];
+  const jobs = useQueries({
+    queries: list
+      .filter((a) => a.current_job_id)
+      .map((a) => ({
+        queryKey: qk('getJob', { params: { job_id: a.current_job_id! } }),
+        queryFn: () => api.call('getJob', { params: { job_id: a.current_job_id! } }),
+      })),
+  });
+  // Sessions per job (works for repro jobs too, which have no run).
+  const jobIds = list.map((a) => a.current_job_id).filter((x): x is string => !!x);
+  const sessions = useQueries({
+    queries: jobIds.map((id) => ({
+      queryKey: qk('listJobSessions', { params: { job_id: id } }),
+      queryFn: () => api.call('listJobSessions', { params: { job_id: id } }),
+    })),
+  });
+  const rows = list.map((a) => {
+    const job = jobs.map((j) => j.data).find((j) => j?.id === a.current_job_id) ?? null;
+    const own = sessions.flatMap((r) => r.data ?? []).filter((s) => s.job_id === job?.id);
+    const session = own.sort((x, y) => y.index - x.index)[0] ?? null;
+    return { agentId: a.id, job, session };
+  });
+  return { rows, agents: list, loading: agents.isLoading || jobs.some((j) => j.isLoading) || sessions.some((r) => r.isLoading) };
+}

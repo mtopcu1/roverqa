@@ -1,0 +1,60 @@
+/* Rover design tokens (dark theme, M1). Names mirror the design variables: group/name → --group-name. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("@geist-fonts/geist-sans/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("@geist-fonts/geist-mono/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg-app: #0e1014;
+  --bg-surface: #161920;
+  --bg-raised: #1d212a;
+  --bg-hover: #242935;
+  --border-default: #2a2f3a;
+  --border-strong: #3a4150;
+  --text-primary: #e7e9ee;
+  --text-secondary: #9aa1b0;
+  --text-muted: #6b7282;
+  --accent-default: #4ade9b;
+  --accent-subtle: #173a2b;
+  --status-info: #6cb6ff;
+  --status-info-subtle: #16273d;
+  --status-warn: #f5b14c;
+  --status-warn-subtle: #3a2c14;
+  --status-danger: #ff6b6b;
+  --status-danger-subtle: #3d1a1c;
+  --status-violet: #b69cff;
+  --status-violet-subtle: #29213f;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-pill: 999px;
+
+  --sidebar-width: 224px;
+  --content-padding: 28px;
+
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --size-title: 22px;
+  --size-card-title: 12px;
+  --size-body: 13px;
+  --size-meta: 11px;
+  --size-meta-lg: 12px;
+}

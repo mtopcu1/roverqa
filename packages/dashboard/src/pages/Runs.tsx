@@ -1,0 +1,244 @@
+import type { Run } from '@roverqa/shared';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { StepDetail, StepList } from '../components/StepViewer.js';
+import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
+import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
+import { useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+
+const RUN_TONE: Record<Run['status'], Tone> = {
+  queued: 'warn',
+  running: 'accent',
+  paused: 'warn',
+  stopping: 'neutral',
+  completed: 'info',
+  failed: 'danger',
+  cancelled: 'neutral',
+};
+
+export function Runs() {
+  const { runId } = useParams();
+  const [params] = useSearchParams();
+  const session = params.get('session');
+  if (runId || session) return <RunReplay runId={runId ?? null} sessionParam={session} stepParam={params.get('step')} />;
+  return <RunList />;
+}
+
+function RunList() {
+  const projectId = useProjectId();
+  const navigate = useNavigate();
+  const now = useNow(10_000);
+  const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
+  const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
+  const items = runs.data?.items ?? [];
+  return (
+    <>
+      <PageHead
+        title="Runs"
+        sub="Every fleet launch, with its report and a step-by-step replay"
+        actions={
+          <button type="button" className="btn primary" onClick={() => navigate('/personas#fleet')}>
+            New run
+          </button>
+        }
+      />
+      <ErrorNote error={runs.error} />
+      <Card testId="runs-table">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th>Status</th>
+              <th>Started</th>
+              <th>Duration</th>
+              <th>Fleet</th>
+              <th>Build</th>
+              <th>Steps</th>
+              <th>Screens</th>
+              <th>Findings</th>
+              <th>Tokens (brain / vision)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((r) => {
+              const start = toMs(r.started_at);
+              const end = toMs(r.ended_at) ?? (r.status === 'running' ? now : null);
+              return (
+                <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
+                  <td>
+                    #{runNumber(r, items)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                  </td>
+                  <td>
+                    <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
+                  </td>
+                  <td>{fmtDateTime(r.started_at ?? r.created_at)}</td>
+                  <td>{start && end ? fmtSpan(end - start) : '—'}</td>
+                  <td className="ellipsis" style={{ maxWidth: 220 }}>
+                    {r.fleet.map((f) => `${f.count}× ${personaName(project.data?.personas ?? [], f.persona_id)}`).join(', ')}
+                  </td>
+                  <td className="mono secondary">{r.build_id ?? '—'}</td>
+                  <td>{r.report?.steps ?? '—'}</td>
+                  <td>{r.report ? `${r.report.screens_visited}/${r.report.screens_discovered}` : '—'}</td>
+                  <td>{r.report?.findings_reported ?? '—'}</td>
+                  <td className="secondary">
+                    {r.report
+                      ? `${fmtTokens(r.report.brain_tokens.input + r.report.brain_tokens.output)} / ${fmtTokens(r.report.vision_tokens.input + r.report.vision_tokens.output)}`
+                      : '—'}
+                  </td>
+                </tr>
+              );
+            })}
+            {!items.length && !runs.isLoading && (
+              <tr>
+                <td colSpan={10} className="muted">
+                  No runs yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
+    </>
+  );
+}
+
+function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; sessionParam: string | null; stepParam: string | null }) {
+  const projectId = useProjectId();
+  const now = useNow(1000);
+  const [, setParams] = useSearchParams();
+  const detail = useQ('getRun', runId ? { params: { run_id: runId } } : null);
+  const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
+  const agents = useQ('listAgents', {});
+  const sessions = detail.data?.sessions ?? [];
+  const sessionId = sessionParam ?? sessions[0]?.id ?? null;
+  const steps = [...(useSessionSteps(sessionId).data ?? [])].sort((a, b) => a.seq - b.seq);
+  const [pos, setPos] = useState(0);
+  const [sub, setSub] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+
+  // Jump to the step from the URL once steps are loaded; otherwise start at the first step.
+  const stepIds = steps.map((s) => s.id).join(',');
+  useEffect(() => {
+    const ids = stepIds ? stepIds.split(',') : [];
+    const i = stepParam ? ids.indexOf(stepParam) : -1;
+    setPos(Math.max(i, 0));
+    setSub(null);
+  }, [stepParam, stepIds]);
+
+  useEffect(() => {
+    if (!playing) return;
+    const t = setInterval(() => {
+      setPos((p) => {
+        if (p >= steps.length - 1) {
+          setPlaying(false);
+          return p;
+        }
+        return p + 1;
+      });
+      setSub(null);
+    }, 1500);
+    return () => clearInterval(t);
+  }, [playing, steps.length]);
+
+  const run = detail.data?.run;
+  const step = steps[pos] ?? null;
+  const title = run && runs.data ? `Run #${runNumber(run, runs.data.items)}` : 'Session replay';
+
+  return (
+    <>
+      <PageHead
+        title={title}
+        sub={
+          run ? (
+            <>
+              {runKindLabel(run)} · {run.status} · {fmtDateTime(run.started_at ?? run.created_at)}
+              {run.report?.mission_outcome ? ` · ${run.report.mission_outcome}` : ''}
+            </>
+          ) : (
+            'Steps of one agent session'
+          )
+        }
+        actions={
+          <Link to="/runs" className="btn">
+            All runs
+          </Link>
+        }
+      />
+      <div className="row" style={{ marginBottom: 20, gap: 16 }}>
+        <div className="chips">
+          {sessions.map((s) => {
+            const job = detail.data?.jobs.find((j) => j.id === s.job_id);
+            const agent = agents.data?.find((a) => a.id === s.agent_id);
+            return (
+              <button
+                type="button"
+                key={s.id}
+                className={`chip ${s.id === sessionId ? 'active' : ''}`}
+                onClick={() => setParams({ session: s.id })}
+                title={job?.outcome_summary ?? undefined}
+              >
+                {agent?.name ?? s.agent_id} · session {s.index}
+              </button>
+            );
+          })}
+        </div>
+        <div className="replay-bar" style={{ flex: 1 }}>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={pos === 0}
+            onClick={() => setPos((p) => Math.max(0, p - 1))}
+            aria-label="Previous step"
+          >
+            ‹
+          </button>
+          <button type="button" className="btn sm" disabled={!steps.length} onClick={() => setPlaying((v) => !v)}>
+            {playing ? 'Pause' : 'Play'}
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={pos >= steps.length - 1}
+            onClick={() => setPos((p) => Math.min(steps.length - 1, p + 1))}
+            aria-label="Next step"
+          >
+            ›
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, steps.length - 1)}
+            value={pos}
+            onChange={(e) => {
+              setPos(Number(e.target.value));
+              setSub(null);
+            }}
+            aria-label="Replay position"
+          />
+          <span className="meta" style={{ minWidth: 80, textAlign: 'right' }}>
+            {steps.length ? `${pos + 1} / ${steps.length}` : '—'}
+          </span>
+        </div>
+      </div>
+      {!sessionId && !detail.isLoading ? (
+        <Empty>This run has no sessions yet.</Empty>
+      ) : (
+        <div className="feed-grid">
+          <StepDetail step={step} subIndex={sub} />
+          <StepList
+            steps={steps.slice(0, pos + 1)}
+            selectedId={step?.id ?? null}
+            subIndex={sub}
+            now={now}
+            onSelect={(id, s) => {
+              const i = steps.findIndex((x) => x.id === id);
+              if (i >= 0) setPos(i);
+              setSub(s);
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+}
