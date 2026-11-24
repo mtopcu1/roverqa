@@ -187,7 +187,7 @@ export const DiscoveryMode = named(
     kind: z.literal('discovery'),
     end: DiscoveryEnd,
     /** Share of steering decisions that pick a random target instead of least-visited first. */
-    randomness: z.number().min(0).max(1).default(0.15),
+    randomness: z.number().min(0).max(1).default(0.2),
   }),
 );
 
