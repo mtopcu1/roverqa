@@ -406,7 +406,9 @@ export class Supervisor {
       Cmd: ['run', '--once'],
       Env: [
         ...Object.entries(a.env).map(([k, v]) => `${k}=${v}`),
-        `ROVERQA_CONTROL_URL=${this.o.agentControlUrl ?? a.control_url}`,
+        // The URL this supervisor reaches control on (and the doctor checks), not control's advertised public URL:
+        // that one is often the dashboard's address (localhost, a proxy) and unreachable from an agent container.
+        `ROVERQA_CONTROL_URL=${this.o.agentControlUrl ?? this.o.controlUrl}`,
         `ROVERQA_AGENT_TOKEN=${a.agent_token}`,
         `ROVERQA_AGENT_NAME=${a.agent_name}`,
       ],
