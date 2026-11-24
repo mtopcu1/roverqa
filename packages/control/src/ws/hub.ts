@@ -207,7 +207,9 @@ export class AgentHub implements AgentLink {
     }
     const db = this.d.db;
     const now = this.now();
-    let agentId = h.agent_id;
+    // An agent started by a host supervisor has no id yet; control pre-registered one for its per-job token.
+    let agentId =
+      h.agent_id ?? one<{ id: string }>(db, 'SELECT id FROM agents WHERE token_id = ? AND host_id IS NOT NULL', c.tokenId)?.id ?? null;
     const existing = agentId ? one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId) : undefined;
     if (existing?.token_id && existing.token_id !== c.tokenId) {
       this.reject(c, 'bad_token', `agent ${agentId} belongs to another token`, CloseCode.badToken);
