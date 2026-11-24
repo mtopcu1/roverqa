@@ -44,19 +44,24 @@ flowchart LR
    ```
    - `<GITHUB_TOKEN>`: the fine-grained token above. Use `secret:<NAME>` in the project config instead once the token is in the secret store.
 
-2. Add the GitHub target, reset hook and known limits to the project (bash, any machine that can reach control):
+2. Add the GitHub target, reset hook and known limits to the project (bash with `jq`, any machine that can reach control). Read the project, change it and write it back whole:
 
    ```bash
-   curl -X PATCH "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" \
-     -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
-     -d '{"github":{"repo":"<OWNER>/<REPO>","evidence_branch":"rover-evidence","labels":["rover"],"token_ref":"env:GITHUB_TOKEN","auto_file":false},
-          "target":{"platform":"web","ready":{"kind":"url","url":"<APP_URL>"},"reset_url":"<RESET_URL>"},
-          "known_limits":["<KNOWN_LIMIT>"]}'
+   curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" -H "authorization: Bearer <API_TOKEN>" \
+     | jq 'del(.id, .created_at)
+           | .github = {repo: "<OWNER>/<REPO>", evidence_branch: "rover-evidence", labels: ["rover"], token_ref: "env:GITHUB_TOKEN", auto_file: false}
+           | .target.reset_url = "<RESET_URL>"
+           | .known_limits = ["<KNOWN_LIMIT>"]' \
+     | curl -s -X PATCH "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" \
+         -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d @- | jq '.github, .target.reset_url'
    ```
    - `<CONTROL_URL>`, `<API_TOKEN>`, `<PROJECT_ID>`: your control, an API token, the project.
    - `<OWNER>/<REPO>`: where issues and the evidence branch go.
-   - `<APP_URL>`: the app's start URL. `<RESET_URL>`: called with POST (GET if POST gives 405) before each repro attempt; leave it out if every agent container starts the app fresh anyway.
+   - `<RESET_URL>`: called with POST (GET if POST gives 405) before each repro attempt; drop that line if every agent container starts the app fresh anyway.
    - `<KNOWN_LIMIT>`: a by-design limit in plain words, e.g. "Exports are disabled in the demo build". Matching suspects close as `known_limit`.
+
+   > [!WARNING]
+   > Send the whole project back. A partial PATCH body resets fields it leaves out (personas, pinning) to their defaults.
 
 3. File a confirmed finding from the dashboard (**Findings → File issue**), or set `"auto_file": true` to file every confirmed finding automatically.
 
