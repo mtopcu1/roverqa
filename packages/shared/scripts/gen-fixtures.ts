@@ -18,6 +18,9 @@ import type {
   MapCorrection,
   Persona,
   ProjectConfig,
+  ReproAnalysis,
+  ReproHypothesis,
+  ReproStep,
   Run,
   Screen,
   ScreenDescription,
@@ -1850,6 +1853,89 @@ function main() {
   const f2At = stepById(t2.stepId).ended_at;
   const r2 = sessionById('ses_repro2');
   const f3At = stepById(t3.stepId).ended_at;
+  const firstStep = (instruction: string) => {
+    const s = steps.find((x) => x.instruction === instruction) as Step;
+    return { stepId: s.id, sessionId: s.session_id };
+  };
+  const t4 = firstStep('open the first task in the list');
+  const t5 = firstStep('click the Labels tab');
+  const f4At = stepById(t4.stepId).ended_at;
+  const f5At = stepById(t5.stepId).ended_at;
+
+  // Repro cause analysis (docs/findings.md#shortest-repro-path): one finding per layer.
+  const REPLAYED = new Set<Step['tool']>(['act', 'route_to', 'scroll']);
+  /** Every replayable step of the reporting session up to the trigger. */
+  const fullPathOf = (t: { stepId: string; sessionId: string }): ReproStep[] => {
+    const upTo = stepById(t.stepId).seq;
+    return steps
+      .filter((s) => s.session_id === t.sessionId && s.seq <= upTo && REPLAYED.has(s.tool))
+      .map((s) => ({
+        instruction: s.instruction ?? s.tool,
+        transition_id: null,
+        expected_screen_id: s.screen_at_capture.screen_id,
+        trigger: s.id === t.stepId,
+        source_step_id: s.id,
+        actions: [],
+        expected_after: s.screenshot_after,
+        role: s.id === t.stepId ? ('trigger' as const) : ('step' as const),
+        relevance: null,
+        reason: null,
+      }));
+  };
+  /** Mark steps of a full path: relevance + reason by source step id. */
+  const mark = (path: ReproStep[], marks: Record<string, [ReproStep['relevance'], string | null, ReproStep['role']?]>) =>
+    path.map((s) => {
+      const m = s.source_step_id ? marks[s.source_step_id] : undefined;
+      return m ? { ...s, relevance: m[0], reason: m[1], role: m[2] ?? s.role } : s;
+    });
+  /** The short path of a direct repro: the map route from sign-in (preamble), routes, the trigger. */
+  const shortPath = (edgeKey: string, t: { stepId: string }, relevance: ReproStep['relevance']): ReproStep[] =>
+    reproPath(edgeKey).map((s, i, all) => ({
+      ...s,
+      source_step_id: i === all.length - 1 ? t.stepId : null,
+      actions: [],
+      expected_after: null,
+      role: i === all.length - 1 ? ('trigger' as const) : i === 0 ? ('preamble' as const) : ('route' as const),
+      relevance: i === all.length - 1 ? relevance : null,
+      reason: null,
+    }));
+  const replayable = (t: { stepId: string; sessionId: string }) =>
+    fullPathOf(t)
+      .filter((s) => !s.trigger)
+      .map((s) => s.source_step_id as string);
+  let hypN = 0;
+  const hyp = (
+    over: Partial<ReproHypothesis> & Pick<ReproHypothesis, 'layer' | 'rank' | 'summary' | 'status' | 'attempts' | 'reproduced'>,
+    at: string,
+    path: ReproStep[] = [],
+  ): ReproHypothesis => ({
+    id: `hyp_tb${pad(++hypN, 4)}`,
+    causes: [],
+    setup: [],
+    path,
+    job_id: null,
+    note: null,
+    created_at: at,
+    ended_at: plus(at, 90_000),
+    ...over,
+  });
+  const analysis = (
+    o: Pick<ReproAnalysis, 'layer' | 'verified' | 'flaky' | 'cause' | 'short_path' | 'full_path' | 'hypotheses' | 'note'>,
+    at: string,
+  ): ReproAnalysis => ({
+    status: 'done',
+    stage: null,
+    ...o,
+    metrics: {
+      replays: o.hypotheses.reduce((s, h) => s + h.attempts, 0),
+      analyses: new Set(o.hypotheses.filter((h) => h.layer !== 'direct').map((h) => h.layer)).size,
+      steps_before: o.full_path.length,
+      steps_after: o.short_path.length,
+    },
+    started_at: at,
+    ended_at: plus(at, o.hypotheses.length * 100_000),
+  });
+
   const findings: Finding[] = [
     {
       id: 'fnd_tb0001',
@@ -1884,6 +1970,33 @@ function main() {
         { kind: 'step', step_id: lastStepOf('ses_repro1').id, caption: 'Repro trigger step' },
       ],
       repro_path: reproPath('new:save_empty'),
+      repro_analysis: analysis(
+        {
+          layer: 'direct',
+          verified: true,
+          flaky: false,
+          cause: null,
+          short_path: shortPath('new:save_empty', t1, 'verified'),
+          full_path: mark(fullPathOf(t1), { [t1.stepId]: ['verified', null] }),
+          hypotheses: [
+            hyp(
+              {
+                layer: 'direct',
+                rank: 1,
+                summary: 'Needs no history: open New task and click Save with an empty title',
+                status: 'reproduced',
+                job_id: 'job_repro1',
+                attempts: 3,
+                reproduced: 3,
+              },
+              plus(r1.ended_at as string, 10_000),
+              shortPath('new:save_empty', t1, 'verified'),
+            ),
+          ],
+          note: null,
+        },
+        plus(r1.ended_at as string, 10_000),
+      ),
       repro_attempts: [
         {
           id: 'rep_tb0001',
@@ -1952,6 +2065,76 @@ function main() {
         },
       ],
       repro_path: reproPath('tasks:filter_urgent'),
+      repro_analysis: (() => {
+        const at = plus(r2.ended_at as string, 5_000);
+        const seq = (n: number) => (steps.find((s) => s.session_id === t2.sessionId && s.seq === n) as Step).id;
+        const [del, confirm] = [seq(5), seq(6)];
+        const causes = [
+          { step_id: del, reason: 'Opens the first task, the only one labelled "urgent", and starts deleting it' },
+          { step_id: confirm, reason: 'Confirms the delete; the label filter still offers "urgent" but its index lost the other tasks' },
+        ];
+        const full = mark(fullPathOf(t2), {
+          [del]: ['verified', causes[0]!.reason, 'cause'],
+          [confirm]: ['verified', causes[1]!.reason, 'cause'],
+          [t2.stepId]: ['verified', null],
+        });
+        const direct = shortPath('tasks:filter_urgent', t2, 'likely');
+        const fromFull = (id: string) => full.find((s) => s.source_step_id === id) as ReproStep;
+        const short: ReproStep[] = [...direct.slice(0, -1), fromFull(del), fromFull(confirm), { ...direct.at(-1)!, relevance: 'verified' }];
+        return analysis(
+          {
+            layer: 'recorded',
+            verified: true,
+            flaky: false,
+            cause: 'Deleting the "urgent" task breaks the label filter for the remaining tasks',
+            short_path: short,
+            full_path: full,
+            hypotheses: [
+              hyp(
+                {
+                  layer: 'direct',
+                  rank: 1,
+                  summary: 'Needs no history: filter the task list by "urgent"',
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                at,
+                direct,
+              ),
+              hyp(
+                {
+                  layer: 'recorded',
+                  rank: 1,
+                  summary: 'Deleting a labelled task leaves the label filter with a stale index',
+                  causes,
+                  status: 'reproduced',
+                  attempts: 3,
+                  reproduced: 3,
+                },
+                plus(at, 100_000),
+                short,
+              ),
+              hyp(
+                {
+                  layer: 'recorded',
+                  rank: 2,
+                  summary: 'Saving a new task right before filtering resets the filter index',
+                  causes: [{ step_id: seq(10), reason: 'Saves a new task; the filter runs on the list it reloaded' }],
+                  status: 'skipped',
+                  attempts: 0,
+                  reproduced: 0,
+                  note: 'the best candidate reproduced',
+                  ended_at: null,
+                },
+                plus(at, 100_000),
+              ),
+            ],
+            note: null,
+          },
+          at,
+        );
+      })(),
       repro_attempts: [
         {
           id: 'rep_tb0002',
@@ -2009,6 +2192,262 @@ function main() {
       history: [ev(f3At, null, 'suspect', 'agent')],
       updated_at: f3At,
     },
+    (() => {
+      // Layer 3: nothing recorded explains it; it needs a minute of idle time before the click.
+      const confirmedAt = plus(f4At, 600_000);
+      const at = plus(confirmedAt, 5_000);
+      const full = mark(fullPathOf(t4), { [t4.stepId]: ['verified', null] });
+      const direct = shortPath('tasks:open', t4, 'likely');
+      const wait: ReproStep = {
+        instruction: 'Wait 60 seconds without touching the app',
+        transition_id: null,
+        expected_screen_id: screenId('tasks'),
+        trigger: false,
+        source_step_id: null,
+        actions: [],
+        expected_after: null,
+        setup: { kind: 'wait', instruction: 'Wait 60 seconds without touching the app', wait_ms: 60_000, scroll: null },
+        role: 'setup',
+        relevance: 'verified',
+        reason: 'The session token is refreshed only on activity; after a minute idle the detail request fails',
+      };
+      const short: ReproStep[] = [...direct.slice(0, -1), wait, { ...direct.at(-1)!, relevance: 'verified' }];
+      const others = replayable(t4);
+      return {
+        id: 'fnd_tb0004',
+        project_id: PROJECT,
+        status: 'filed' as const,
+        title: 'Opening a task after a minute idle shows a blank detail page',
+        severity: 'S2' as const,
+        expected: 'The task detail page with the title, description and comments.',
+        actual: 'The detail page stays blank with a spinner in the header.',
+        reported_steps: 'Browsed the board and projects, came back to Tasks a while later and opened the first task.',
+        symptom_check: 'Is the task detail page blank apart from a spinner in the header?',
+        screen_id: screenId('task_detail'),
+        reported_step_id: t4.stepId,
+        reported_session_id: t4.sessionId,
+        reported_at: f4At,
+        dedupe_key: sha('tasks|detail|none|blank detail page after idle').slice(0, 16),
+        dedupe_embedding: { table: 'vec_findings', rowid: 4, model: 'Xenova/multilingual-e5-small', dims: 384 },
+        duplicate_of: null,
+        evidence: [
+          { kind: 'screenshot', image: images.get('task_detail') as ImageRef, step_id: t4.stepId, caption: 'After opening the task' },
+        ],
+        repro_path: full,
+        repro_analysis: analysis(
+          {
+            layer: 'inferred',
+            verified: true,
+            flaky: false,
+            cause: 'needed: 60 s wait before the click',
+            short_path: short,
+            full_path: full,
+            hypotheses: [
+              hyp(
+                {
+                  layer: 'direct',
+                  rank: 1,
+                  summary: 'Needs no history: open the first task',
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                at,
+                direct,
+              ),
+              hyp(
+                {
+                  layer: 'recorded',
+                  rank: 1,
+                  summary: 'Visiting another area first leaves a stale list behind',
+                  causes: others.slice(-1).map((step_id) => ({ step_id, reason: 'Leaves Tasks for another area before coming back' })),
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                plus(at, 100_000),
+              ),
+              hyp(
+                {
+                  layer: 'inferred',
+                  rank: 1,
+                  summary: 'A double click on the task opens it twice and the second request cancels the first',
+                  setup: [
+                    {
+                      before_step_id: null,
+                      action: { kind: 'act', instruction: 'Double-click the first task within 300 ms', wait_ms: null, scroll: null },
+                    },
+                  ],
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                plus(at, 200_000),
+              ),
+              hyp(
+                {
+                  layer: 'inferred',
+                  rank: 2,
+                  summary: 'The session goes stale after a minute without activity',
+                  setup: [{ before_step_id: null, action: wait.setup! }],
+                  status: 'reproduced',
+                  attempts: 3,
+                  reproduced: 3,
+                },
+                plus(at, 300_000),
+                short,
+              ),
+            ],
+            note: null,
+          },
+          at,
+        ),
+        repro_attempts: [],
+        issue: {
+          repo: 'example-org/taskboard',
+          number: 43,
+          url: 'https://github.com/example-org/taskboard/issues/43',
+          evidence_commit_sha: sha('evidence-f4').slice(0, 40),
+          evidence_paths: ['rover/fnd_tb0004/after.png'],
+          seen_again_count: 0,
+          last_seen_again_comment_at: null,
+          labels: ['rover', 'rover:repro-inferred'],
+        },
+        history: [
+          ev(f4At, null, 'suspect', 'agent'),
+          ev(plus(f4At, 2000), 'suspect', 'repro_queued', 'control'),
+          ev(plus(f4At, 60_000), 'repro_queued', 'repro_running', 'control'),
+          ev(plus(f4At, 540_000), 'repro_running', 'reproduced', 'control', '3/3 attempts reproduced'),
+          ev(confirmedAt, 'reproduced', 'confirmed', 'control', 'reproduced on a fresh app; no duplicate'),
+          ev(plus(confirmedAt, 3_000), 'confirmed', 'filed', 'control', 'issue #43'),
+        ],
+        updated_at: plus(at, 400_000),
+      } satisfies Finding;
+    })(),
+    (() => {
+      // Unexplained: no shorter path reproduced; the full recording stands.
+      const confirmedAt = plus(f5At, 600_000);
+      const at = plus(confirmedAt, 5_000);
+      const full = fullPathOf(t5);
+      const others = replayable(t5);
+      const direct = shortPath('profile:labels', t5, 'likely');
+      return {
+        id: 'fnd_tb0005',
+        project_id: PROJECT,
+        status: 'confirmed' as const,
+        title: 'The Labels tab lists every label twice',
+        severity: 'S3' as const,
+        expected: 'Each label once.',
+        actual: 'Every label row appears twice, one under the other.',
+        reported_steps: 'Opened Settings, switched to the Labels tab.',
+        symptom_check: 'Does the Labels tab show each label row twice?',
+        screen_id: screenId('settings_labels'),
+        reported_step_id: t5.stepId,
+        reported_session_id: t5.sessionId,
+        reported_at: f5At,
+        dedupe_key: sha('settings|list|none|labels listed twice').slice(0, 16),
+        dedupe_embedding: { table: 'vec_findings', rowid: 5, model: 'Xenova/multilingual-e5-small', dims: 384 },
+        duplicate_of: null,
+        evidence: [
+          {
+            kind: 'screenshot',
+            image: images.get('settings_labels') as ImageRef,
+            step_id: t5.stepId,
+            caption: 'The Labels tab',
+          },
+        ],
+        repro_path: full,
+        repro_analysis: analysis(
+          {
+            layer: 'unexplained',
+            verified: false,
+            flaky: false,
+            cause: null,
+            short_path: full,
+            full_path: full,
+            hypotheses: [
+              hyp(
+                {
+                  layer: 'direct',
+                  rank: 1,
+                  summary: 'Needs no history: open the Labels tab',
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                at,
+                direct,
+              ),
+              ...others.slice(-2).map((step_id, i) =>
+                hyp(
+                  {
+                    layer: 'recorded',
+                    rank: i + 1,
+                    summary:
+                      i === 0
+                        ? 'Visiting the profile first loads the labels once more'
+                        : 'The earlier navigation registers a second listener',
+                    causes: [{ step_id, reason: 'Loads settings data before the Labels tab' }],
+                    status: 'not_reproduced',
+                    attempts: 3,
+                    reproduced: 0,
+                  },
+                  plus(at, 100_000 * (i + 1)),
+                ),
+              ),
+              hyp(
+                {
+                  layer: 'inferred',
+                  rank: 1,
+                  summary: 'Switching tabs twice quickly renders the list twice',
+                  setup: [
+                    {
+                      before_step_id: null,
+                      action: {
+                        kind: 'act',
+                        instruction: 'Click the Profile tab and then the Labels tab within one second',
+                        wait_ms: null,
+                        scroll: null,
+                      },
+                    },
+                  ],
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                plus(at, 300_000),
+              ),
+              hyp(
+                {
+                  layer: 'inferred',
+                  rank: 2,
+                  summary: 'A reload between Profile and Labels keeps the cached rows',
+                  setup: [
+                    { before_step_id: null, action: { kind: 'reload', instruction: 'Reload the page', wait_ms: null, scroll: null } },
+                  ],
+                  status: 'not_reproduced',
+                  attempts: 3,
+                  reproduced: 0,
+                },
+                plus(at, 400_000),
+              ),
+            ],
+            note: 'Nothing shorter reproduced: the full recorded path stands',
+          },
+          at,
+        ),
+        repro_attempts: [],
+        issue: null,
+        history: [
+          ev(f5At, null, 'suspect', 'agent'),
+          ev(plus(f5At, 2000), 'suspect', 'repro_queued', 'control'),
+          ev(plus(f5At, 60_000), 'repro_queued', 'repro_running', 'control'),
+          ev(plus(f5At, 540_000), 'repro_running', 'reproduced', 'control', '3/3 attempts reproduced'),
+          ev(confirmedAt, 'reproduced', 'confirmed', 'control', 'reproduced on a fresh app; no duplicate'),
+        ],
+        updated_at: plus(at, 600_000),
+      } satisfies Finding;
+    })(),
   ];
 
   // ---------------- runs reports, claims, limits

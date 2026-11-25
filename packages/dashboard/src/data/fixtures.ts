@@ -15,6 +15,7 @@ import {
   type LiveEvent,
   type MapCorrection,
   type OperationId,
+  reproLogEntry,
   type SecretMeta,
   Settings,
   type Step,
@@ -845,10 +846,21 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       ),
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
     syncIssues: () => ({ checked: data.findings.filter((f) => f.status === 'filed').length, intended: 0, finished: 0, errors: [] }),
+    exportReproLog: () => ({
+      project_id: data.project.id,
+      exported_at: new Date(now()).toISOString(),
+      findings: data.findings.flatMap((f) => reproLogEntry(f) ?? []),
+    }),
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
+      if (a.body!.action === 'analyze_repro') {
+        if (f.status !== 'confirmed' && f.status !== 'filed')
+          throw new ApiRequestError(409, 'conflict', 'only confirmed or filed findings can be analysed');
+        return f;
+      }
+      const action = a.body!.action;
       const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const)[
-        a.body!.action
+        action
       ];
       const at = new Date(now()).toISOString();
       if (to === 'filed') {

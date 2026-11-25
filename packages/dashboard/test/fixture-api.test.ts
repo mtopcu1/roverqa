@@ -47,6 +47,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listUncertainPairs: { params: { project_id: P } },
   listFindings: { params: { project_id: P } },
   getFinding: { params: { finding_id: 'fnd_tb0001' } },
+  exportReproLog: { params: { project_id: P } },
   listUsageRecords: { params: { project_id: P }, query: { limit: 50 } },
   getUsageSummary: { query: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-25T00:00:00.000Z', bucket: 'day' } },
   listSecrets: {},
@@ -121,7 +122,7 @@ describe('fixture adapter: contract', () => {
     const filed = await api.call('findingAction', { params: { finding_id: 'fnd_tb0002' }, body: { action: 'file_issue', note: null } });
     check('findingAction', filed);
     expect(filed.status).toBe('filed');
-    expect(filed.issue?.number).toBe(43);
+    expect(filed.issue?.number).toBe(44);
     await expect(
       api.call('findingAction', { params: { finding_id: 'fnd_tb0002' }, body: { action: 'file_issue', note: null } }),
     ).rejects.toMatchObject({
