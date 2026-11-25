@@ -146,6 +146,20 @@ describe('screen identification', () => {
     await engine.rebuild('prj_taskboard');
     expect(derived(env.db)).toEqual(incremental);
 
+    // Re-open the pair: the review's merge is undone, obs_m3 is back on B and the pair is open again.
+    const reopened = await engine.reopenPair(pair.id);
+    expect(reopened).toMatchObject({ id: pair.id, status: 'open', resolution_correction_id: null });
+    expect(engine.identifyResult('obs_m3').screen!.screen_id).toBe(B);
+    const undone = env.db.prepare('SELECT undone_at FROM corrections WHERE id = ?').get(resolved.resolution_correction_id) as {
+      undone_at: string | null;
+    };
+    expect(undone.undone_at).not.toBeNull();
+    await expect(engine.reopenPair(pair.id)).rejects.toMatchObject({ code: 'conflict' });
+    // "Different" makes no correction here (obs_m3 already sits on its own screen); re-opening just drops the decision.
+    expect((await engine.resolvePair(pair.id, false, 'test')).status).toBe('resolved_different');
+    expect((await engine.reopenPair(pair.id)).status).toBe('open');
+    expect(engine.identifyResult('obs_m3').screen!.screen_id).toBe(B);
+
     // Undo the merge: C comes back as its own screen.
     const mergeId = (env.db.prepare("SELECT id FROM corrections WHERE kind = 'merge' ORDER BY created_at LIMIT 1").get() as { id: string })
       .id;

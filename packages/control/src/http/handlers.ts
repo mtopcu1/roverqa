@@ -426,6 +426,7 @@ export const handlers: Handlers = {
     return all<Row>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(pairFromRow);
   },
   resolveUncertainPair: (ctl, req) => ctl.map.resolvePair(req.params.pair_id!, req.body.same, callerName(req)),
+  reopenUncertainPair: (ctl, { params }) => ctl.map.reopenPair(params.pair_id!),
   recomputeMap: (ctl, { params }) => {
     projectExists(ctl, params.project_id!);
     return ctl.map.rebuild(params.project_id!, 'manual');
