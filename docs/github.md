@@ -53,7 +53,7 @@ sequenceDiagram
 4. **Done.** You're back on **Settings → GitHub & issues** with "GitHub App installed". The card reads:
 
    ```text
-   Connected as rover-qa-<name>[bot] · repo <OWNER>/<REPO> · token valid
+   Connected as rover-qa-<APP_NAME>[bot] · repo <OWNER>/<REPO> · token valid
    ```
 
 5. **Send a test issue.** Click **Send test issue**. Rover files "Rover QA connection test" in the repo, closes it at once and shows the link.
