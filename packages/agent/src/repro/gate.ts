@@ -145,7 +145,7 @@ export interface GateInput {
     targetRect?: Rect | null;
     /** The screen right before the last act, for the before/after comparison. */
     before?: { png: Buffer; ref: ImageRef } | null;
-    /** Second click: the screen after the act's first try (the retry on the same element changed it afterwards). */
+    /** Second click or no reaction: the screen at the end of the grace period after the act's first try. */
     firstTry?: { png: Buffer; ref: ImageRef };
   } | null;
   /** See SymptomCheckOptions.decisionOnFull. */
@@ -157,7 +157,9 @@ export interface GateInput {
 export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
   const size = pngSize(i.png);
   const region = i.lastAct?.targetRect ? symptomCrop(i.lastAct.targetRect, size) : null;
-  // A "needs two clicks" symptom shows after the first try, not on the current screen (the retry was the 2nd click).
+  // A "needs two clicks" or "no reaction" symptom shows after the first try, not on the current screen (the retry was
+  // the 2nd click). `firstTry` is the frame at the END of the grace period (still no change after grace_ms), never the
+  // first after-screenshot: a screen that is only slow to render must not confirm "the app ignores the first click".
   // Each check compares with the screen before the act (a symptom already there is not the act's doing), but only
   // when the checked screen differs from it: the first try changed nothing by definition, so comparing it with the
   // before screen would always answer "already visible" and hide every second-click bug.
