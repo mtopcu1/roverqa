@@ -27,6 +27,10 @@ flowchart LR
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
+<img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
+
+Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
+
 ## Before you start
 
 - A GitHub repo for issues (the app's own repo or a separate one).
