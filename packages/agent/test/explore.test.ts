@@ -394,7 +394,7 @@ describe('shortlist flow (spec §21.2)', () => {
     await host.call('look', {});
     const s = await host.call('shortlist', {});
     expect(renderToolOutput('shortlist', s)).toMatch(
-      /Diversity brake: Tasks has 31%[\s\S]*- t1: "Invite" \(button\) on Members › List — untried/,
+      /Move on \(diversity brake\): Tasks has 31% of your steps \(limit 25%\)\. Leave Tasks now[\s\S]*- t1: "Invite" \(button\) on Members › List — untried/,
     );
     const p = await host.call('pick_target', { target_id: 't1', why: 'members are barely explored' });
     expect(calls[0]).toMatchObject({
@@ -428,6 +428,46 @@ describe('shortlist flow (spec §21.2)', () => {
     const p = await host.call('pick_target', { target_id: 't1', why: 'suggested' });
     expect(p.kind).toBe('shortlist');
     expect((await host.call('act', { instruction: 'press Escape' })).shortlist).toBeFalsy();
+  });
+
+  /** rpcs() with the brake on `area` (null: no brake). */
+  const brakedOn = (calls: unknown[], area: () => string | null) => {
+    const r = rpcs(calls) as unknown as Record<string, (p: unknown) => Record<string, unknown>>;
+    return {
+      ...r,
+      'steer.shortlist': (p: unknown) => ({ ...r['steer.shortlist']!(p), brake: area() ? { area: area(), share: 0.31 } : null }),
+    } as unknown as ConstructorParameters<typeof FakeLink>[0];
+  };
+
+  it('says "move on" on every act while the brain works in the braked area (spec §21.8)', async () => {
+    let area: string | null = null;
+    const { host } = make(
+      SCREENS.list,
+      [],
+      brakedOn([], () => area),
+    );
+    area = (await host.call('look', {})).location.name!.split(' › ')[0]!;
+    await host.call('shortlist', {});
+    for (let i = 0; i < 2; i++) {
+      const next = await host.call('act', { instruction: 'press Escape' });
+      expect(next.shortlist?.brake).toMatchObject({ area });
+      expect(renderToolOutput('act', next)).toMatch(
+        /Move on \(diversity brake\): .+ has 31% of your steps \(limit 25%\)[\s\S]*- t1: "Invite"/,
+      );
+    }
+  });
+
+  it('a brake on another area, or none, pushes the shortlist every few acts only', async () => {
+    for (const area of ['Members', null]) {
+      const { host } = make(
+        SCREENS.list,
+        [],
+        brakedOn([], () => area),
+      );
+      await host.call('look', {});
+      await host.call('shortlist', {});
+      expect((await host.call('act', { instruction: 'press Escape' })).shortlist).toBeFalsy();
+    }
   });
 
   it('records implicit picks when the brain acts on a shown shortlist without pick_target()', async () => {
