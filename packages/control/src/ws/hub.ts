@@ -390,6 +390,9 @@ export class AgentHub implements AgentLink {
       case 'repro.result':
         await findings.storeReproResult(msg.payload.finding_id, msg.payload.attempt);
         return;
+      case 'repro.analysis':
+        await findings.flow.onReproAnalysis?.(msg.payload);
+        return;
       case 'usage':
         usage.ingest(msg.payload.records);
         return;

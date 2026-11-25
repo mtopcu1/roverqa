@@ -4,6 +4,7 @@ import {
   canTransition,
   type Finding,
   type FindingStatus,
+  type ReproAnalysisResult,
   type ReproAttempt as ReproAttemptSchema,
   type SuspectReport,
 } from '@roverqa/shared';
@@ -31,6 +32,12 @@ export interface FindingsFlow {
   onReproResult(finding: Finding, attempt: ReproAttempt): void | Promise<void>;
   /** The user asked to file a confirmed finding now. Must file the issue and move it to `filed`. */
   fileIssue(finding: Finding, note: string | null): Finding | Promise<Finding>;
+  /** The user asked to (re-)run the repro cause analysis of a confirmed or filed finding. */
+  analyzeRepro?(finding: Finding): Finding | Promise<Finding>;
+  /** Repro jobs of the repro cause analysis: their attempts are stored apart from the confirmation attempts. */
+  isLayerJob?(jobId: string): boolean;
+  /** The brain's answer to a repro cause analysis job (`repro.analysis`). */
+  onReproAnalysis?(result: ReproAnalysisResult): void | Promise<void>;
 }
 
 export const noopFindingsFlow: FindingsFlow = {
@@ -132,6 +139,7 @@ export class Findings {
       duplicate_of?: string | null;
       occurrences?: number;
       reproRounds?: number;
+      repro_analysis?: Finding['repro_analysis'];
     },
   ): Finding {
     const sets: string[] = [];
@@ -141,6 +149,7 @@ export class Findings {
     if (p.duplicate_of !== undefined) sets.push('duplicate_of = ?') && args.push(p.duplicate_of);
     if (p.occurrences !== undefined) sets.push('occurrences = ?') && args.push(p.occurrences);
     if (p.reproRounds !== undefined) sets.push('repro_rounds = ?') && args.push(p.reproRounds);
+    if (p.repro_analysis !== undefined) sets.push('repro_analysis_json = ?') && args.push(p.repro_analysis ? json(p.repro_analysis) : null);
     if (sets.length === 0) return this.get(id);
     this.db.prepare(`UPDATE findings SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, this.now(), id);
     const f = this.get(id);
@@ -177,7 +186,13 @@ export class Findings {
     action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro',
     note: string | null,
   ): Promise<Finding> {
-    if (action === 'analyze_repro') throw new ControlError('conflict', 'the repro cause analysis is not available on this control yet');
+    if (action === 'analyze_repro') {
+      const cur = this.get(id);
+      if (cur.status !== 'confirmed' && cur.status !== 'filed')
+        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only confirmed or filed findings are analysed`);
+      if (!this.flow.analyzeRepro) throw new ControlError('conflict', 'the repro cause analysis is not available on this control');
+      return this.flow.analyzeRepro(cur);
+    }
     if (action === 'file_issue') {
       const cur = this.get(id);
       if (!canTransition(cur.status, 'filed'))
@@ -196,8 +211,8 @@ export class Findings {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json,
-           attempt_index, mode, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           attempt_index, mode, note, purpose)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         a.id,
@@ -211,6 +226,7 @@ export class Findings {
         a.index ?? null,
         a.mode ?? null,
         a.note ?? null,
+        this.flow.isLayerJob?.(a.job_id) ? 'shorten' : 'confirm',
       );
     const f = this.get(findingId);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });

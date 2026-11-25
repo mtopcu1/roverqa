@@ -137,8 +137,8 @@ export async function seedFixtures(ctl: Control, b: FixtureBundle, opts: { blobs
     for (const f of b.findings) {
       db.prepare(
         `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
-           reported_step_id, reported_session_id, reported_at, dedupe_key, duplicate_of, evidence_json, repro_path_json, issue_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           reported_step_id, reported_session_id, reported_at, dedupe_key, duplicate_of, evidence_json, repro_path_json, issue_json, updated_at, repro_analysis_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       ).run(
         f.id,
         f.project_id,
@@ -159,6 +159,7 @@ export async function seedFixtures(ctl: Control, b: FixtureBundle, opts: { blobs
         json(f.repro_path),
         f.issue ? json(f.issue) : null,
         f.updated_at,
+        f.repro_analysis ? json(f.repro_analysis) : null,
       );
       if (!one(db, 'SELECT 1 FROM finding_events WHERE finding_id = ?', f.id)) {
         for (const e of f.history) {
