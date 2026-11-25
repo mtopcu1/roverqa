@@ -20,6 +20,7 @@ import {
   ReproLayer,
   SetupAction,
   Severity,
+  SymptomKind,
 } from './model/findings.js';
 import { ScreenDescription, ScrollState } from './model/map.js';
 import { StepTool } from './model/runs.js';
@@ -106,6 +107,8 @@ export const ReproAnalysisRequest = named(
       expected: z.string(),
       actual: z.string(),
       symptom_check: z.string(),
+      /** static or change; missing = static. */
+      symptom_kind: SymptomKind.optional(),
       reported_steps: z.string(),
     }),
     /** Every recorded step of the reporting session up to and including the trigger. */
