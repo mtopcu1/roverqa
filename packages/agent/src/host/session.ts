@@ -4,6 +4,7 @@
 import {
   type ActVerification,
   type ArrivalChecklist,
+  BrainConfig,
   type ElementOutcome,
   type ImageRef,
   type InteractivityConfidence,
@@ -121,6 +122,17 @@ export interface SessionContext {
   mode: 'mission' | 'discovery' | 'repro';
   cost: VisionCostPolicy;
   timeouts: Pick<Timeouts, 'act_ms' | 'settle_ms'>;
+  /** Brain switches the session host acts on (Round A). Absent: the schema defaults. */
+  brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
+  /** The persona's prompt and habits, for persona-aware steering hints. */
+  persona?: { name: string; system_prompt: string; hints: readonly string[] };
+}
+
+const BRAIN_DEFAULTS = BrainConfig.parse({});
+
+/** The session's brain switches, with schema defaults for whatever the context leaves out. */
+export function brainSwitches(ctx: Pick<SessionContext, 'brain'>): NonNullable<SessionContext['brain']> {
+  return { ...BRAIN_DEFAULTS, ...ctx.brain };
 }
 
 interface LastObservation {
