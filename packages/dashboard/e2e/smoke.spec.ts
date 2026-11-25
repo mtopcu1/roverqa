@@ -68,7 +68,8 @@ test('live feed shows the screenshot, thinking and expandable sub-steps', async 
 test('findings detail shows the lifecycle and the steps to reproduce', async ({ page }) => {
   await page.goto('/findings/fnd_tb0002');
   await expect(page.getByTestId('lifecycle').getByText('Confirmed')).toBeVisible();
-  await expect(page.getByTestId('evidence-step')).toHaveCount(4);
+  // The verified short path (5 steps) plus the symptom check.
+  await expect(page.getByTestId('evidence-step')).toHaveCount(6);
   await expect(page.getByRole('button', { name: 'Create GitHub issue' })).toBeEnabled();
 });
 

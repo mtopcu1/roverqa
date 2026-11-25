@@ -1,19 +1,24 @@
 // Pure view-model derivations shared by the pages (and by the fixture adapter for aggregates control computes).
-import type {
-  AccountLimitSample,
-  Agent,
-  ApiResponse,
-  Finding,
-  FindingStatus,
-  Job,
-  Mode,
-  Persona,
-  Run,
-  Screen,
-  Step,
-  Transition,
-  UncertainPair,
-  UsageRecord,
+import {
+  type AccountLimitSample,
+  type Agent,
+  type ApiResponse,
+  type Finding,
+  type FindingStatus,
+  type Job,
+  type Mode,
+  type Persona,
+  REPRO_LAYER_UI,
+  REPRO_STATE_UI,
+  type ReproLayerState,
+  type ReproStep,
+  type Run,
+  reproLayerState,
+  type Screen,
+  type Step,
+  type Transition,
+  type UncertainPair,
+  type UsageRecord,
 } from '@roverqa/shared';
 import { capitalize, toMs } from './format.js';
 
@@ -123,6 +128,104 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
     tone: 'info',
   });
   return stages;
+}
+
+// ------------------------------------------------------------------ repro cause analysis
+
+/**
+ * Badge per repro layer state (docs/findings.md#shortest-repro-path). Direct accent, recorded info, inferred violet
+ * (with its one-line cause), unexplained warn; analysing and not-analysed-yet neutral. Not analysed is never shown as
+ * unexplained.
+ */
+export const REPRO_BADGE: Record<ReproLayerState, { label: string; tone: Tone }> = {
+  direct: { label: REPRO_LAYER_UI.direct.label, tone: 'accent' },
+  recorded: { label: REPRO_LAYER_UI.recorded.label, tone: 'info' },
+  inferred: { label: REPRO_LAYER_UI.inferred.label, tone: 'violet' },
+  unexplained: { label: REPRO_LAYER_UI.unexplained.label, tone: 'warn' },
+  analysing: { label: REPRO_STATE_UI.analysing.label, tone: 'neutral' },
+  not_analysed: { label: REPRO_STATE_UI.not_analysed.label, tone: 'neutral' },
+};
+
+export interface ReproBadge {
+  state: ReproLayerState;
+  label: string;
+  tone: Tone;
+  /** One line: the cause (inferred, recorded) or null. */
+  cause: string | null;
+  verified: boolean;
+  flaky: boolean;
+}
+
+/** The finding's repro badge; null for findings that are not confirmed or filed and have no analysis. */
+export function reproBadge(f: Pick<Finding, 'status' | 'repro_analysis'>): ReproBadge | null {
+  const state = reproLayerState(f);
+  if (!state) return null;
+  const a = f.repro_analysis;
+  const done = a?.status === 'done' && !!a.layer;
+  return {
+    state,
+    ...REPRO_BADGE[state],
+    cause: done ? (a.cause ?? null) : null,
+    verified: done ? a.verified : false,
+    flaky: done ? a.flaky : false,
+  };
+}
+
+export type ReproView = 'short' | 'full';
+
+/**
+ * The paths for the Short/Full toggle. `short` exists once a layer below unexplained won (the verified or likely
+ * short path); `full` is everything Rover did up to the trigger (the analysis' full path, else the recorded repro
+ * path). `relevant` marks the full path's steps that are in the short path or were picked as causes.
+ */
+export function reproPaths(f: Pick<Finding, 'repro_path' | 'repro_analysis'>): {
+  short: ReproStep[] | null;
+  full: ReproStep[];
+  initial: ReproView;
+} {
+  const a = f.repro_analysis;
+  const full = a?.full_path.length ? a.full_path : f.repro_path;
+  const short = a?.status === 'done' && a.layer && a.layer !== 'unexplained' && a.short_path.length ? a.short_path : null;
+  return { short, full, initial: short ? 'short' : 'full' };
+}
+
+/** Role label shown next to a path step ("" for plain recorded steps). */
+export const STEP_ROLE_LABEL: Record<NonNullable<ReproStep['role']>, string> = {
+  preamble: 'start',
+  route: 'route',
+  step: '',
+  cause: 'cause',
+  setup: 'setup',
+  trigger: 'trigger',
+};
+
+/** Repro filters beside the status groups: their own count, never mixed up with each other. */
+export const REPRO_FILTERS = [
+  { key: 'unexplained', label: 'Cause not found' },
+  { key: 'not_analysed', label: 'Not analysed yet' },
+] as const;
+export type ReproFilterKey = (typeof REPRO_FILTERS)[number]['key'];
+
+export function countByRepro(findings: readonly Pick<Finding, 'status' | 'repro_analysis'>[]): Record<ReproFilterKey, number> {
+  const out: Record<ReproFilterKey, number> = { unexplained: 0, not_analysed: 0 };
+  for (const f of findings) {
+    const s = reproLayerState(f);
+    if (s === 'unexplained' || s === 'not_analysed') out[s]++;
+  }
+  return out;
+}
+
+export function matchesRepro(f: Pick<Finding, 'status' | 'repro_analysis'>, key: ReproFilterKey): boolean {
+  return reproLayerState(f) === key;
+}
+
+/** Hypothesis status → tone in the log panel. */
+export function hypothesisTone(status: string): Tone {
+  if (status === 'reproduced') return 'accent';
+  if (status === 'partial') return 'warn';
+  if (status === 'running' || status === 'pending') return 'info';
+  if (status === 'error') return 'danger';
+  return 'neutral';
 }
 
 /** Actions a user may take on a finding, from the contract's allowed transitions. */
@@ -531,6 +634,10 @@ export interface FlowLane {
   finding_id: string | null;
   steps: { screen_id: string; step_id: string | null }[];
   loops: FlowLoop[];
+  /** Repro lanes: the finding's repro badge (layer), when it has one. */
+  repro?: ReproBadge | null;
+  /** Repro lanes showing a short path: the full journey, drawn faded behind it. */
+  behind?: { steps: FlowLane['steps']; loops: FlowLoop[]; count: number } | null;
 }
 
 /**
@@ -597,24 +704,34 @@ export function journeyLanes(
 
 /** A finding's repro path as a flow, from app start to the symptom. */
 export function reproLane(
-  f: Pick<Finding, 'id' | 'title' | 'repro_path'>,
+  f: Pick<Finding, 'id' | 'title' | 'status' | 'repro_path' | 'repro_analysis'>,
   known: ReadonlySet<string>,
   nameOf: (screenId: string) => string,
 ): FlowLane | null {
-  const seq = f.repro_path
-    .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
-    .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null }));
-  const { steps, loops } = laneSteps(seq, nameOf);
+  const lane = (path: readonly ReproStep[]) =>
+    laneSteps(
+      path
+        .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
+        .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null })),
+      nameOf,
+    );
+  const { short, full } = reproPaths(f);
+  const shown = short ?? full;
+  const { steps, loops } = lane(shown);
   if (!steps.length) return null;
+  const back = short ? lane(full) : null;
+  const n = (k: number) => `${k} repro step${k === 1 ? '' : 's'}`;
   return {
     id: `r:${f.id}`,
     kind: 'repro',
     title: `Repro · ${f.title}`,
-    sub: `${f.repro_path.length} repro step${f.repro_path.length === 1 ? '' : 's'}`,
+    sub: short ? `${n(short.length)} · shortened from ${full.length}` : n(shown.length),
     session_id: null,
     finding_id: f.id,
     steps,
     loops,
+    repro: reproBadge(f),
+    behind: back?.steps.length ? { ...back, count: full.length } : null,
   };
 }
 
