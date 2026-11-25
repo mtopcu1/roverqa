@@ -4,6 +4,7 @@
 import {
   type ActVerification,
   type ArrivalChecklist,
+  BrainConfig,
   type ElementOutcome,
   type ImageRef,
   type InteractivityConfidence,
@@ -121,6 +122,17 @@ export interface SessionContext {
   mode: 'mission' | 'discovery' | 'repro';
   cost: VisionCostPolicy;
   timeouts: Pick<Timeouts, 'act_ms' | 'settle_ms'>;
+  /** Brain switches the session host acts on (Round A). Absent: the schema defaults. */
+  brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
+  /** The persona's prompt and habits, for persona-aware steering hints. */
+  persona?: { name: string; system_prompt: string; hints: readonly string[] };
+}
+
+const BRAIN_DEFAULTS = BrainConfig.parse({});
+
+/** The session's brain switches, with schema defaults for whatever the context leaves out. */
+export function brainSwitches(ctx: Pick<SessionContext, 'brain'>): NonNullable<SessionContext['brain']> {
+  return { ...BRAIN_DEFAULTS, ...ctx.brain };
 }
 
 interface LastObservation {
@@ -191,6 +203,8 @@ export class SessionHost {
   private unansweredShortlist: ShortlistTarget[] | null = null;
   /** Acts refused in a row by the diversity brake (see brakeRefusal()). */
   private brakeRefusals = 0;
+  /** Agent counters not yet attached to a step (see count()). */
+  private readonly pendingCounters = new Map<string, number>();
 
   constructor(
     readonly ctx: SessionContext,
@@ -304,6 +318,27 @@ export class SessionHost {
   }
 
   // ------------------------------------------------ steps ------------------------------------------------------
+
+  /**
+   * Count something for the run metrics (`RunMetrics.agent_counters`). Counters ride on the next step this session
+   * finishes (`Step.result.counters`), so work between steps (a gate check, a brain restart) is attributed too.
+   */
+  count(name: string, n = 1): void {
+    if (!(n > 0)) return;
+    this.pendingCounters.set(name, (this.pendingCounters.get(name) ?? 0) + Math.round(n));
+  }
+
+  /** Counters waiting for the next step (for tests and the session log). */
+  get pendingCounterSnapshot(): Record<string, number> {
+    return Object.fromEntries(this.pendingCounters);
+  }
+
+  private drainCounters(): Record<string, number> | null {
+    if (this.pendingCounters.size === 0) return null;
+    const out = Object.fromEntries([...this.pendingCounters.entries()].sort(([a], [b]) => a.localeCompare(b)));
+    this.pendingCounters.clear();
+    return out;
+  }
 
   private beginStep(): StepDraft {
     const now = Date.now();
@@ -536,6 +571,7 @@ export class SessionHost {
     result: Step['result'],
   ): Step {
     const ended = new Date();
+    const counters = this.drainCounters();
     const step = Step.parse({
       id: draft.id,
       project_id: this.ctx.projectId,
@@ -562,7 +598,7 @@ export class SessionHost {
       screenshot_after: after,
       observation_ids: draft.observationIds,
       screen_at_capture: atCapture,
-      result,
+      result: counters ? { ...result, counters } : result,
       vision_tokens: { ...draft.visionTokens, cache_read: 0, cache_write: 0 },
     });
     this.link.sendDurable('step', { step });
