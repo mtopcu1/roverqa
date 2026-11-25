@@ -1,27 +1,63 @@
 # Rover QA
 
-A vision-only AI tester with memory. Rover uses your app the way a user does, by looking at the screen. It remembers every screen and route it has seen, and reports bugs as GitHub issues with screenshots and repro steps.
+A fleet of AI testers that use your app by looking at the screen, remember every screen they've seen, and report confirmed bugs as GitHub issues with screenshots and replay steps.
 
-> **Status:** planning / pre-alpha. Nothing usable yet. See [SPEC.md](SPEC.md) for the M1 design.
+<!-- DEMO: dashboard Live feed with an agent exploring the sample app (1600×900 PNG, docs/images/live-feed.png) -->
+
+> **Status:** M1 in progress. Web apps in a browser, Docker Compose or agent hosts on Linux. Expect rough edges.
 
 ## What it does
-- **Explores** any app (web or desktop) purely through the screen, so it works with any tech stack.
-- **Remembers:** it builds a map of screens, routes and flows that you can view and correct in a dashboard.
-- **Runs continuously**, in fleets of configurable personas, in mission mode (a goal in plain text) or discovery mode.
-- **Reports, never fixes:** confirmed, deduplicated bugs become GitHub issues with evidence, ready for a developer or a coding agent to pick up.
 
-## What it uses
-- **Brain:** Claude Code, on your own Claude subscription (official CLI, your own login).
-- **Eyes and hands:** [Midscene.js](https://github.com/web-infra-dev/midscene) with any OpenAI-compatible vision model, local (Ollama, vLLM) or cloud.
+- **Explores** your app through the screen only: no selectors, no test scripts, any tech stack.
+- **Remembers** a shared map of screens, routes and flows. You can see and correct it in the dashboard.
+- **Runs fleets** of personas (curious first-timer, keyboard-only user, chaos monkey, ...) on a mission (a goal in plain text) or in open discovery.
+- **Reports, never fixes:** every suspect is checked, replayed 3 times on a fresh app and deduplicated before it becomes an issue.
+
+<!-- DEMO: the map view with screens and transitions (docs/images/map.png) -->
+<!-- DEMO: a filed GitHub issue with evidence screenshots (docs/images/issue.png) -->
+
+## How it works
+
+```mermaid
+flowchart LR
+  Brain["Brain<br/>Claude Code"] -- "text tools" --> Agent
+  Agent -- screenshots --> Vision["Vision model<br/>(your GPU or hosted)"]
+  Agent -- "clicks and types" --> App["Your app"]
+  Agent -- "steps, screens, suspects" --> Control["Control + dashboard"]
+  Control -- "confirmed bugs" --> GitHub["GitHub issues"]
+```
+
+- **Brain:** Claude Code (official `claude` CLI) on your own Claude subscription.
+- **Eyes and hands:** [Midscene.js](https://github.com/web-infra-dev/midscene) with any OpenAI-compatible vision model: self-hosted vLLM, OpenRouter or another endpoint.
+
+## Quickstart
+
+1. **Clone and configure:** `git clone`, then copy `deploy/.env.example` to `deploy/.env` and set an admin password, a key and your vision endpoint.
+2. **Start:** `docker compose -f deploy/docker-compose.yml up -d --build`, handing it your Claude token once.
+3. **Watch:** open `http://localhost:8640` → **Live feed**. An agent explores the TaskBoard sample app.
+
+Full steps: [docs/quickstart.md](docs/quickstart.md). Then [vision model setup](docs/vision-model-setup.md) and [add your own app](docs/add-your-app.md).
 
 ## Important
-- **Claude subscription mode** runs the official `claude` CLI with *your* login token, which you create yourself. You are responsible for using it within Anthropic's terms.
-- **Use test credentials only.** Never give Rover real accounts. Evidence (screenshots, steps) may end up in issues, and issues can be public.
 
-## Try it
-One command starts control + dashboard, the TaskBoard sample app and one agent: see [docs/quickstart.md](docs/quickstart.md).
+> [!IMPORTANT]
+> **Your Claude subscription:** Rover runs the official `claude` CLI with a token **you** create (`claude setup-token`) and store in **Settings → Secrets**. You are responsible for using it within Anthropic's terms. See the [FAQ](docs/faq.md#can-i-use-my-claude-subscription).
+
+> [!WARNING]
+> **Test credentials only.** Never give Rover real accounts or real data. Screenshots and steps end up in issues, and issues can be public.
+
+Rover is **not** a regression test suite, a DOM/API tester or a fixer: [what Rover is not](docs/faq.md#what-rover-is-not).
+
+## Docs
+
+| Start here | Then |
+|---|---|
+| [Quickstart](docs/quickstart.md) | [All docs](docs/index.md) |
+| [Vision model setup](docs/vision-model-setup.md) | [Troubleshooting](docs/troubleshooting.md) |
+| [Add your own app](docs/add-your-app.md) | [FAQ](docs/faq.md) |
 
 ## Development
+
 Requires Node 22 and pnpm (version pinned in `package.json`).
 
 ```sh
@@ -33,18 +69,16 @@ pnpm gen        # regenerate packages/shared/openapi.json and the sample fixture
 
 | Package | What |
 |---|---|
-| [`packages/shared`](packages/shared) | The contract: zod schemas and types for config, data model, agent protocol, REST API (+ `openapi.json`), MCP tools; synthetic sample fixtures |
-| [`packages/control`](packages/control) | Control server (stub) and the SQLite schema (`migrations/`) |
-| [`packages/agent`](packages/agent) | Supervisor, agent and MCP server (stub) |
-| [`packages/dashboard`](packages/dashboard) | React + Vite dashboard (stub) |
+| [`packages/shared`](packages/shared) | The contract: zod schemas and types for config, data model, agent and host protocols, REST API (+ `openapi.json`), MCP tools; synthetic sample fixtures |
+| [`packages/control`](packages/control) | Control server: API, map, steering, findings, health, and the SQLite schema (`migrations/`) |
+| [`packages/agent`](packages/agent) | The agent (`roverqa-agent run`, `mcp`, `doctor`): brain, Midscene executor, gate and repro |
+| [`packages/host`](packages/host) | The agent-host supervisor (`roverqa-host`) |
+| [`packages/dashboard`](packages/dashboard) | React + Vite dashboard |
 | [`deploy`](deploy) | Docker Compose stack, images, first-start bootstrap |
 | [`e2e`](e2e) | End-to-end test of the whole stack (fake brain, mock vision) |
 
-See [docs/architecture.md](docs/architecture.md) for the data flow and protocol, and [docs/decisions.md](docs/decisions.md) for builder decisions.
+Internals: [architecture](docs/reference/architecture.md), [decisions](docs/reference/decisions.md), [spec](SPEC.md). Writing docs: [docs/STYLE.md](docs/STYLE.md).
 
 ## Licence
+
 Apache-2.0
-
-## Contributing to docs
-
-See [docs/STYLE.md](docs/STYLE.md): short sections, copy-paste instructions, diagrams.

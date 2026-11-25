@@ -1,6 +1,6 @@
 # Rover QA: M1 specification
 
-Status: M1 specification, draft v2 (2026-11-24): includes the results of the first spike (§20). Where §20 conflicts with earlier sections, §20 wins. Contract and scaffold: see [docs/architecture.md](docs/architecture.md) and [docs/decisions.md](docs/decisions.md).
+Status: M1 specification, draft v2 (2026-11-24): includes the results of the first spike (§20). Where §20 conflicts with earlier sections, §20 wins. Contract and scaffold: see [docs/reference/architecture.md](docs/reference/architecture.md) and [docs/reference/decisions.md](docs/reference/decisions.md).
 Licence: Apache-2.0. CLI: `roverqa`.
 
 ## 1. What Rover QA is
@@ -282,7 +282,7 @@ Control and dashboard ship as one container. Code and docs must be readable by p
 ## 17. Left to the builder
 Issue layout, labels, severity, dedupe and match thresholds, throttling, retry/drop policy, endpoint names and payloads, WebSocket vs long-poll, exact table schema, claim semantics, the randomness share in discovery, persona defaults, and the default mission timeout.
 
-The choices made so far are recorded in [docs/decisions.md](docs/decisions.md), one line each with the reason.
+The choices made so far are recorded in [docs/reference/decisions.md](docs/reference/decisions.md), one line each with the reason.
 
 ## 18. Deferred / later milestones
 - OpenAI-compatible brain loop.
@@ -342,4 +342,4 @@ Configurable per persona; default **1280×720** at device scale 1, so the app re
 Screenshots are viewport-only (no full-page captures, which are tall, token-heavy and unlike what a user sees). The screen description includes `scrollable: {vertical, horizontal}` and "more content below/right". The agent scrolls like a human, and the screen map treats the scroll position as part of the same screen (it doesn't create new screens). Long screens get a `regions_seen` coverage mark, so steering can send an agent back to unscrolled parts. Overlays (dialogs, menus) are captured as they appear. Hover-only content needs explicit hover actions.
 
 ### vLLM reference measurements
-RTX 5080 16 GB, WSL2, Qwen3-VL-8B-Instruct-FP8, fp8 KV cache, `--kv-cache-memory` 2.53 GiB, max model length 24,000, max 8 concurrent sequences. One describe call (1280×800 screenshot, 1,053 prompt tokens, 300 output tokens) took **4.1 s**, versus 9.6 s p50 for Ollama with the thinking variant. With 4 and 8 parallel requests, each still took 4.0-4.2 s, so batching scales cleanly; at 12 parallel, the requests above 8 queue (8.0 s). Caveat: these were identical images, so prefix caching helped; real fleets send different screenshots, but prefill is cheap. The serve recipe and pitfalls (build tools for Triton, CUDA toolkit for fp8 KV in WSL, image-size hints in `--limit-mm-per-prompt`, `--kv-cache-memory`, keeping `--gpu-memory-utilization` within the free share) go into `docs/vision-model-setup.md`.
+RTX 5080 16 GB, WSL2, Qwen3-VL-8B-Instruct-FP8, fp8 KV cache, `--kv-cache-memory` 2.53 GiB, max model length 24,000, max 8 concurrent sequences. One describe call (1280×800 screenshot, 1,053 prompt tokens, 300 output tokens) took **4.1 s**, versus 9.6 s p50 for Ollama with the thinking variant. With 4 and 8 parallel requests, each still took 4.0-4.2 s, so batching scales cleanly; at 12 parallel, the requests above 8 queue (8.0 s). Caveat: these were identical images, so prefix caching helped; real fleets send different screenshots, but prefill is cheap. The serve recipe and pitfalls (build tools for Triton, CUDA toolkit for fp8 KV in WSL, image-size hints in `--limit-mm-per-prompt`, `--kv-cache-memory`, keeping `--gpu-memory-utilization` within the free share) go into `docs/reference/vision.md`.
