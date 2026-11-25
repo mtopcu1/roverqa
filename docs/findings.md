@@ -8,13 +8,15 @@ How Rover turns "this looks broken" into a confirmed GitHub issue with evidence,
 
 Deeper: [reference/findings.md](reference/findings.md) (state machine, gate, repro, dedupe, every setting, evidence layout). The issue itself: [issue-format.md](issue-format.md). GitHub access: [github.md](github.md).
 
+How clean a repro is depends on where your app runs: **App at a URL**, **App next to Rover** or **App inside the agent** ([app modes](app-modes.md)).
+
 ## How it works
 
 ```mermaid
 flowchart LR
   S["Agent reports<br/>a suspect"] --> G{"Gate: did the click land,<br/>is the symptom visible?"}
   G -- no --> X["rejected_at_gate"]
-  G -- yes --> R["Repro: 3 attempts<br/>on a fresh app"]
+  G -- yes --> R["Repro: 3 attempts,<br/>reset before each"]
   R -- "≥ 2 of 3" --> C["confirmed"]
   R -- "1 of 3" --> F["flaky"]
   R -- "0 of 3" --> N["not_reproduced"]
@@ -26,7 +28,7 @@ flowchart LR
 | Stage | What Rover does |
 |---|---|
 | Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. |
-| Repro | Replays the recorded steps on a fresh app, 3 times. A symptom that was already visible before the last step doesn't count. |
+| Repro | Replays the recorded steps 3 times, resetting the app before each attempt ([below](#how-each-repro-attempt-starts)). A symptom that was already visible before the last step doesn't count. |
 | Dedupe | Same screen and same symptom = same bug. The duplicate links to the original and raises its count. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
@@ -34,6 +36,22 @@ flowchart LR
 <img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
 
 Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
+
+## How each repro attempt starts
+
+### App at a URL
+
+The agent calls the project's reset URL before each attempt. Without one, an attempt starts wherever the last attempt, another agent or a person left the app.
+
+### App next to Rover
+
+Same as **App at a URL**: the agent calls the reset URL on the app's service. All agents in the stack share that one app.
+
+### App inside the agent
+
+On [agent hosts](agent-hosts.md), the repro job runs in a fresh container with its own app. Its attempts share that container, so the agent calls a reset URL on `localhost` between them.
+
+Set the reset URL: [add-your-app.md](add-your-app.md#set-up-the-project).
 
 ## Before you start
 
@@ -144,7 +162,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
-| Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#steps)) and pin clock and seed. |
+| Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
 | Attempts end `unclear`: "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |

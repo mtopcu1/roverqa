@@ -46,13 +46,17 @@ No. A hosted OpenAI-compatible endpoint such as OpenRouter works ([vision-model-
 
 Screenshots go to your vision endpoint (self-hosted or the provider you chose) and, as evidence, to your GitHub repo when Rover files an issue. Claude, the brain, gets text only: screen descriptions and step results, never images. Control runs on your machine.
 
+## Does my app have to run in Docker?
+
+No. Rover itself (control and the agents) runs in Docker today. Your app has three [app modes](app-modes.md). It runs anywhere the agents reach (**App at a URL**), in Rover's compose stack (**App next to Rover**), or in each agent container (**App inside the agent**). A native Windows agent for desktop apps is planned.
+
 ## Why did Rover miss a bug I can see?
 
 It explores where the map is thin and what its personas would try. A short run covers a few screens. Point it with a mission goal or a persona ([personas.md](personas.md)), or run longer.
 
 ## Why is a finding "flaky" or "not reproduced"?
 
-Rover replays the steps on a fresh app 3 times. If the app doesn't start from the same state each time, the replay diverges. Add a reset and pin the clock and data seed ([add-your-app.md](add-your-app.md)).
+Rover replays the steps 3 times and resets the app before each attempt. If the app doesn't start from the same state each time, the replay diverges. Set a reset URL and pin the clock and data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). With **App at a URL** and **App next to Rover**, other agents share the app; **App inside the agent** gives each job its own copy ([app modes](app-modes.md)).
 
 ## It reported something that is by design
 
