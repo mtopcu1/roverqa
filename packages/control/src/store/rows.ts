@@ -384,7 +384,11 @@ export function findingFromRow(db: Db, r: Row): Finding {
     actor: e.actor,
     note: e.note,
   }));
-  const attempts = all<Row>(db, 'SELECT * FROM repro_attempts WHERE finding_id = ? ORDER BY started_at, id', r.id).map((a) => ({
+  const attempts = all<Row>(
+    db,
+    "SELECT * FROM repro_attempts WHERE finding_id = ? AND purpose = 'confirm' ORDER BY started_at, id",
+    r.id,
+  ).map((a) => ({
     id: a.id,
     job_id: a.job_id,
     started_at: a.started_at,
@@ -419,6 +423,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     evidence: j(r.evidence_json),
     repro_path: j(r.repro_path_json),
     repro_attempts: attempts,
+    ...(r.repro_analysis_json ? { repro_analysis: j<Finding['repro_analysis']>(r.repro_analysis_json) } : {}),
     issue: j(r.issue_json),
     history,
     updated_at: r.updated_at,

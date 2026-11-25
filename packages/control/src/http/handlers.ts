@@ -457,7 +457,7 @@ export const handlers: Handlers = {
   },
   backfillReproAnalysis: (ctl, { params }) => {
     projectExists(ctl, params.project_id!);
-    throw new ControlError('conflict', 'the repro cause analysis is not available on this control yet');
+    return ctl.findingsFlow.backfillReproAnalysis(params.project_id!);
   },
   getFindingReproPdf: async (ctl, { c, params }) => {
     const f = ctl.findings.get(params.finding_id!);
