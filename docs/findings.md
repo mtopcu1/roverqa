@@ -4,13 +4,15 @@ How Rover turns "this looks broken" into a confirmed GitHub issue with evidence,
 
 Deeper: [reference/findings.md](reference/findings.md) (state machine, gate, repro, dedupe, every setting, evidence layout). The issue itself: [issue-format.md](issue-format.md).
 
+How clean a repro is depends on where your app runs: **App at a URL**, **App next to Rover** or **App inside the agent** ([app modes](app-modes.md)).
+
 ## How it works
 
 ```mermaid
 flowchart LR
   S["Agent reports<br/>a suspect"] --> G{"Gate: did the click land,<br/>is the symptom visible?"}
   G -- no --> X["rejected_at_gate"]
-  G -- yes --> R["Repro: 3 attempts<br/>on a fresh app"]
+  G -- yes --> R["Repro: 3 attempts,<br/>reset before each"]
   R -- "≥ 2 of 3" --> C["confirmed"]
   R -- "1 of 3" --> F["flaky"]
   R -- "0 of 3" --> N["not_reproduced"]
@@ -22,10 +24,26 @@ flowchart LR
 | Stage | What Rover does |
 |---|---|
 | Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. |
-| Repro | Replays the recorded steps on a fresh app, 3 times. A symptom that was already visible before the last step doesn't count. |
+| Repro | Replays the recorded steps 3 times, resetting the app before each attempt ([below](#how-each-repro-attempt-starts)). A symptom that was already visible before the last step doesn't count. |
 | Dedupe | Same screen and same symptom = same bug. The duplicate links to the original and raises its count. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
+
+## How each repro attempt starts
+
+### App at a URL
+
+The agent calls the project's reset URL before each attempt. Without one, an attempt starts wherever the last attempt, another agent or a person left the app.
+
+### App next to Rover
+
+Same as **App at a URL**: the agent calls the reset URL on the app's service. All agents in the stack share that one app.
+
+### App inside the agent
+
+On [agent hosts](agent-hosts.md), the repro job runs in a fresh container with its own app. Its attempts share that container, so the agent calls a reset URL on `localhost` between them.
+
+Set the reset URL: [add-your-app.md](add-your-app.md#set-up-the-project).
 
 ## Before you start
 

@@ -63,6 +63,16 @@ Rules for code blocks:
 - No prompts (`$`, `>`) in blocks, so a paste works directly.
 - Show the expected output when it helps the reader confirm success.
 
+## Where the app runs
+
+Steps that depend on where the app runs use the three mode names and sub-headings in this order: App at a URL, App next to Rover, App inside the agent. The modes are defined once, in [app-modes.md](app-modes.md).
+
+- Spell the names exactly, with that capitalisation. Vale's `Rover.ModeNames` rule catches near-misses.
+- A step that is the same for every mode is written once, with "Same for all three modes."
+- If a mode can't do something, say so plainly; don't invent steps.
+- A short difference fits a table with one row per mode, in the same order.
+- Link [app-modes.md](app-modes.md) near the top of every page that depends on the mode.
+
 ## Illustrations
 
 - **Diagrams:** Mermaid (GitHub renders it, and it stays editable as text):

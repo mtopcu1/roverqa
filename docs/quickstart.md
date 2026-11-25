@@ -4,6 +4,8 @@ From `git clone` to an agent exploring the sample app (TaskBoard) and the first 
 
 Deeper: [reference/architecture.md](reference/architecture.md) (what each part does and how they talk).
 
+This quickstart uses **App next to Rover**: TaskBoard runs as a container in the compose stack. The other modes, **App at a URL** and **App inside the agent**, are in [app modes](app-modes.md).
+
 ```mermaid
 flowchart LR
   subgraph compose["docker compose (one machine)"]
@@ -126,7 +128,9 @@ Measured on a 4-core VPS with 15 GB RAM:
 | `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the five default personas), test credentials, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
-Next: [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
+TaskBoard has a reset route (`POST /__reset`), but bootstrap doesn't set it as the project's reset URL. To set it, follow [Set up the project](add-your-app.md#set-up-the-project) with `http://taskboard:8080/__reset`.
+
+Next: [pick an app mode](app-modes.md) and [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
 
 ## Troubleshooting
 

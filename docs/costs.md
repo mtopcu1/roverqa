@@ -22,6 +22,7 @@ flowchart LR
 | Vision, self-hosted | Electricity and the GPU you already have | No per-call cost |
 | Vision, hosted (OpenRouter) | Per token, per call | Each step sends at least one screenshot (~900 image tokens at 1280×720) |
 | Control, agents | Your machines | One agent container needs about 1 GB `/dev/shm` plus Chromium |
+| Your app | Your machines | Depends on the [app mode](app-modes.md). **App at a URL** and **App next to Rover**: one shared copy. **App inside the agent**: one copy per agent container, so add its CPU and memory to each agent |
 
 ## Measured
 

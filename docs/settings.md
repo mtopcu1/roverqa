@@ -14,8 +14,8 @@ Everything is in the dashboard under **Settings**:
 | **Secrets** | Claude token, vision API key, GitHub token. Write-only: a value is never shown again |
 | **Vision models** | Vision endpoints: base URL, model, family, API key (a secret), max parallel, context. See [vision-model-setup.md](vision-model-setup.md) |
 | **Brain (Claude)** | Claude model and the token's secret |
-| **Agents & hosts** | Machines that run agents. See [agent-hosts.md](agent-hosts.md) |
-| **Target app** | The app under test: URL, reset, clock and seed, known limits. See [add-your-app.md](add-your-app.md) |
+| **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
+| **Target app** | The app under test: ready URL, reset command, clock and seed, known limits. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
 | **GitHub & issues** | Repo, labels, token for filing issues. See [findings.md](findings.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account |
 | **Data & retention** | How long raw data is kept |

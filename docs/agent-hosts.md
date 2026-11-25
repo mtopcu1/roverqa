@@ -4,6 +4,8 @@ Turn a machine with Docker into an agent host, so Rover can run more agents than
 
 Deeper: [reference/hosts.md](reference/hosts.md) (protocol, status machine, container settings, every variable).
 
+The agent image and the app URL depend on where your app runs: **App at a URL**, **App next to Rover** or **App inside the agent** ([app modes](app-modes.md)).
+
 ```mermaid
 flowchart LR
   Dashboard -- "Add host: join token" --> Control
@@ -28,7 +30,7 @@ flowchart LR
 |---|---|
 | Docker 24 or newer on the host | `docker version` |
 | The host can reach control's URL | `curl <CONTROL_URL>/api/v1/health` |
-| An agent image for your app (`FROM roverqa/agent`, see [add-your-app.md](add-your-app.md)) that the host can pull or already has | `docker image inspect <AGENT_IMAGE>` |
+| An agent image the host can pull or already has ([which one](#set-the-agent-image)) | `docker image inspect <AGENT_IMAGE>` |
 | The Claude token and vision key in **Settings → Secrets** ([settings.md](settings.md)) | **Settings → Health** |
 
 ## Steps
@@ -57,7 +59,51 @@ flowchart LR
    - `<CONTROL_URL>`: control's URL as this host reaches it, e.g. `http://control.example.internal:8640`.
    - `<JOIN_TOKEN>`: the `rqj_…` token from step 2. On first start the supervisor swaps it for its own credential, kept in the `roverqa-host` volume.
 
-4. **Watch the checklist in the dialog.** It ticks off: connected → Docker reachable + image present → resources and slots → doctor. When everything is green, the host shows **online** and takes jobs.
+4. **Set the agent image** ([below](#set-the-agent-image)). Until then the host shows **degraded**: "no agent image is set".
+
+5. **Watch the checklist in the dialog.** It ticks off: connected → Docker reachable + image present → resources and slots → doctor. When everything is green, the host shows **online** and takes jobs.
+
+## Set the agent image
+
+The dashboard has no field for it yet, so set it with the API (bash). Same for all three modes; only `<AGENT_IMAGE>` differs:
+
+```bash
+curl -s -X PATCH "<CONTROL_URL>/api/v1/hosts/<HOST_ID>" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d '{"agent_image": "<AGENT_IMAGE>"}' | jq .agent_image
+```
+- `<HOST_ID>`: the host's id (`hst_…`), from `GET /api/v1/hosts`.
+- `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
+- `<AGENT_IMAGE>`: per mode, below.
+
+Each agent container gets **Ready when this URL answers** (**Settings → Target app**) as its app URL.
+
+### App at a URL
+
+- `<AGENT_IMAGE>`: Rover's agent image, `ghcr.io/mtopcu1/roverqa/agent:<VERSION>` (`<VERSION>`: the same release as control).
+- **Ready when this URL answers**: the app's URL as this host's containers reach it. They run on Docker's default bridge, without `host.docker.internal` on Linux: use a LAN or tailnet name or IP.
+
+### App next to Rover
+
+Works only for a host on the machine that runs the compose stack. Agent hosts on other machines can't reach the stack's services: publish the app's port and use **App at a URL** instead.
+
+- `<AGENT_IMAGE>`: Rover's agent image, as above.
+- Run the supervisor in step 3 on the stack's network instead (bash), so it and its agent containers reach `control` and `myapp` by name:
+
+  ```bash
+  docker run -d --name roverqa-host --restart unless-stopped --network roverqa_default \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v roverqa-host:/var/lib/roverqa-host \
+    -e ROVERQA_CONTROL_URL='http://control:8640' \
+    -e ROVERQA_AGENT_NETWORK=roverqa_default \
+    -e ROVERQA_JOIN_TOKEN='<JOIN_TOKEN>' \
+    roverqa/host:latest
+  ```
+  - `roverqa_default`: the compose stack's network (project `roverqa`). Check with `docker network ls`.
+- **Ready when this URL answers**: `http://myapp:<APP_PORT>`, as in [add-your-app.md](add-your-app.md#app-next-to-rover).
+
+### App inside the agent
+
+- `<AGENT_IMAGE>`: your image with the app in it ([add-your-app.md](add-your-app.md#app-inside-the-agent)), pushed to a registry this host can pull from.
+- **Ready when this URL answers**: `http://localhost:<APP_PORT>`.
 
 ## Check it works
 
@@ -97,6 +143,7 @@ Each host row in **Settings → Agents & hosts** has a menu:
 | `this host was revoked in the dashboard` | Remove the container and volume, then add the host again. |
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
 | **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
+| **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |

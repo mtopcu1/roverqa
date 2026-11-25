@@ -29,7 +29,7 @@ Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses
    ```
    - `<CONTROL_URL>`: where control runs, e.g. `http://localhost:8640`.
    - `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
-   - `<APP_URL>`: the app under test.
+   - `<APP_URL>`: the app under test, as the agents reach it. It depends on the [app mode](app-modes.md): **App at a URL**, **App next to Rover** or **App inside the agent**.
    - `<ENDPOINT_ID>`: a vision endpoint id (`vep_…`) from **Settings → Vision models**.
 
 2. Change a persona's prompt or habits. You can also do this in the dashboard under **Personas**.
