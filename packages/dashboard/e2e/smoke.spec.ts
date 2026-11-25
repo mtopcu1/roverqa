@@ -63,11 +63,41 @@ test('live feed shows the screenshot, thinking and expandable sub-steps', async 
   expect(errors).toEqual([]);
 });
 
-test('findings detail shows the lifecycle and repro strip', async ({ page }) => {
+test('findings detail shows the lifecycle and the steps to reproduce', async ({ page }) => {
   await page.goto('/findings/fnd_tb0002');
   await expect(page.getByTestId('lifecycle').getByText('Confirmed')).toBeVisible();
-  await expect(page.locator('.repro-step')).toHaveCount(4);
+  await expect(page.getByTestId('evidence-step')).toHaveCount(4);
   await expect(page.getByRole('button', { name: 'Create GitHub issue' })).toBeEnabled();
+});
+
+test('evidence viewer: open, step through, close, download a step and the PDF', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/findings/fnd_tb0001');
+  const previews = page.getByTestId('evidence-preview');
+  await expect(previews.first()).toBeVisible();
+  const total = await previews.count();
+  expect(total).toBeGreaterThan(1);
+  await expect(page.getByTestId('evidence-download').first()).toHaveAttribute('download', /^finding-fnd_tb0001-step-01\.png$/);
+
+  await previews.first().click();
+  const viewer = page.getByTestId('viewer');
+  await expect(viewer).toHaveAttribute('aria-modal', 'true');
+  await expect(page.getByTestId('viewer-counter')).toHaveText(/^Step 1 of \d+/);
+  await expect(page.getByTestId('viewer-img')).toBeVisible();
+  for (let i = 1; i < total; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('viewer-counter')).toHaveText(/^Step (\d+) of \1( · .+)?$/);
+  await expect(page.getByTestId('viewer-caption')).toContainText('Check:');
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(previews.first()).toBeFocused();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('repro-pdf').click()]);
+  expect(download.suggestedFilename()).toBe('finding-fnd_tb0001-repro.pdf');
+  const pdf = (await (await download.createReadStream()).toArray()).map((c) => Buffer.from(c)).join('');
+  expect(pdf.startsWith('%PDF-')).toBe(true);
+  const steps = await page.getByTestId('evidence-step').count();
+  expect(pdf.match(/\/Type \/Page\b/g)?.length).toBe(steps + 1); // cover + one per step
+  expect(errors).toEqual([]);
 });
 
 test('settings health shows the warning with its fix, also in the sidebar', async ({ page }) => {

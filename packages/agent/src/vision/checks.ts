@@ -2,12 +2,15 @@
 import type { Rect } from '@roverqa/shared';
 import { cropPng, pngSize, rectAround } from '../image/png.js';
 import { extractJson, type VisionCaller } from './client.js';
+import { parseVisualChecks, type VisualChecks } from './describe.js';
 
 export interface SymptomAnswer {
   answer: 'yes' | 'no' | 'unclear';
   explanation: string;
   usage: { input: number; output: number };
   ms: number;
+  /** Clipping / contrast answers, when asked (`vision_cost.ask_clipping_contrast`). */
+  visual?: VisualChecks;
 }
 
 /**
@@ -15,24 +18,47 @@ export interface SymptomAnswer {
  * answered "no" to `Does the footer read "Showing 1-6 of 5"?` and explained "The footer reads 'Showing 1-6 of 5',
  * which is incorrect": the screen looked wrong, so it said no. In R2, 9 of 21 gate rejections were such answers.
  */
-export function symptomPrompt(question: string): string {
+export function symptomPrompt(question: string, opts: { visualChecks?: boolean } = {}): string {
+  // The extra questions come AFTER the answer, so they can't sway it.
+  const extra = opts.visualChecks
+    ? `, "clipping": "<is any content cut off, clipped or overlapping? 'no', or what>", "low_contrast": "<is any text hard to read (low contrast)? 'no', or which>"`
+    : '';
   return `Answer a yes/no question about this screenshot. Judge only what is visible.
 Question: ${question}
 First describe what the screenshot shows for this question, then answer. The answer is "yes" when the screenshot shows what the question describes, even if that looks wrong or like a bug; "no" only when it shows something else.
-Return ONLY JSON: {"explanation": "<one short sentence: what is visible>", "answer": "yes" | "no" | "unclear"}`;
+Return ONLY JSON: {"explanation": "<one short sentence: what is visible>", "answer": "yes" | "no" | "unclear"${extra}}`;
+}
+
+/** Clipping / contrast answers as a suffix for a check's explanation (the yes/no answer is never changed). */
+export function visualNote(v: VisualChecks | undefined): string {
+  if (!v) return '';
+  const parts = [
+    v.clipping ? `clipped or overlapping: ${v.clipping}` : null,
+    v.low_contrast ? `hard to read: ${v.low_contrast}` : null,
+  ].filter(Boolean);
+  return parts.length ? ` (also seen: ${parts.join('; ')})` : '';
 }
 
 /** "Does the screen show X?" on one (optionally cropped) image (SPEC §20, findings). */
-export async function checkSymptom(vision: VisionCaller, png: Buffer, question: string, crop?: Rect | null): Promise<SymptomAnswer> {
+export async function checkSymptom(
+  vision: VisionCaller,
+  png: Buffer,
+  question: string,
+  crop?: Rect | null,
+  opts: { visualChecks?: boolean } = {},
+): Promise<SymptomAnswer> {
   const image = crop ? cropPng(png, crop, 24).png : png;
-  const r = await vision.call(image, symptomPrompt(question), { json: true, maxTokens: 200 });
-  const j = (extractJson(r.text) ?? {}) as { answer?: string; explanation?: string };
-  const a = String(j.answer ?? '').toLowerCase();
+  const r = await vision.call(image, symptomPrompt(question, opts), { json: true, maxTokens: opts.visualChecks ? 260 : 200 });
+  const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
+  const a = String(j.answer ?? '')
+    .toLowerCase()
+    .trim();
   return {
     answer: a === 'yes' || a === 'no' ? a : 'unclear',
     explanation: String(j.explanation ?? r.text).slice(0, 500),
     usage: r.usage,
     ms: r.ms,
+    ...(opts.visualChecks ? { visual: parseVisualChecks(j) } : {}),
   };
 }
 

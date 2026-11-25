@@ -16,7 +16,12 @@ export interface DescribeVocabulary {
   overlays?: string[];
 }
 
-export function describePrompt(vocabulary: string[] | DescribeVocabulary = []): string {
+/** Round A (`vision_cost.ask_clipping_contrast`): one explicit question each, answered in a short structured field. */
+export const VISUAL_CHECK_FIELDS = ` "clipping": "<is any content cut off, clipped or overlapping? 'no', or a short phrase naming what, e.g. 'last table column cut off at the right edge'>",
+ "low_contrast": "<is any text hard to read (low contrast against its background)? 'no', or a short phrase naming which text>",
+`;
+
+export function describePrompt(vocabulary: string[] | DescribeVocabulary = [], opts: { visualChecks?: boolean } = {}): string {
   const v: DescribeVocabulary = Array.isArray(vocabulary) ? { areas: vocabulary } : vocabulary;
   const areas = v.areas?.length ? `\nKnown app areas (reuse these exact names when one fits): ${v.areas.slice(0, 40).join(', ')}.` : '';
   const overlays = v.overlays?.length ? `\nKnown overlay names (reuse when one fits): ${v.overlays.slice(0, 30).join(', ')}.` : '';
@@ -34,7 +39,7 @@ Return ONLY a JSON object, no prose:
  "more_content": {"below": <true if content continues below the visible area>, "right": <true if content continues to the right>},
  "counters": ["<up to 6 visible count or total displays verbatim, e.g. pagination or footer text like 'Showing 1-16 of 41', 'Page 2 of 5', '3 selected', a badge count>"],
  "occlusions": ["<elements that overlap, cover or cut off other elements, e.g. 'floating help button covers the Next link', 'last table column cut off at the right edge'. Empty list if none>"],
- "elements": ["<up to ${MAX_PROMPT_ELEMENTS} CONTROLS a user could click, type into or toggle, as 'label|type|region|confidence'. Include the navigation items. Controls only: no plain text, no data values, no dates, no ids, no names. label = the control's own visible label (or a short generic description for icons); type = one of ${CONTROL_TYPES}; region = one of your regions; confidence that it reacts to a click = high, medium or low. Repeated rows or cards count ONCE with a generic label, e.g. 'task title link|link|main list|high', never one entry per record>"]}`;
+${opts.visualChecks ? VISUAL_CHECK_FIELDS : ''} "elements": ["<up to ${MAX_PROMPT_ELEMENTS} CONTROLS a user could click, type into or toggle, as 'label|type|region|confidence'. Include the navigation items. Controls only: no plain text, no data values, no dates, no ids, no names. label = the control's own visible label (or a short generic description for icons); type = one of ${CONTROL_TYPES}; region = one of your regions; confidence that it reacts to a click = high, medium or low. Repeated rows or cards count ONCE with a generic label, e.g. 'task title link|link|main list|high', never one entry per record>"]}`;
 }
 
 const str = (v: unknown): string | null => {
@@ -220,13 +225,66 @@ export function normaliseOverlay(overlay: string | null): string | null {
   return s === '' ? overlay.trim() : s;
 }
 
+/** Answers of the clipping / contrast questions: null = "no" (or not asked), else a short phrase. */
+export interface VisualChecks {
+  clipping: string | null;
+  low_contrast: string | null;
+}
+
+const NEGATIVE = /^(no|none|nothing|not\b|n\/a|false|neither|all (text|content)\b|everything\b)/i;
+
+/**
+ * One yes/no-or-what answer, tolerant of how small models reply: `"no"`, `false`, `"Yes, the footer is cut off."`,
+ * `{"answer": "yes", "what": "..."}`, or a sentence of prose. Returns null for no, else a short phrase (≤ 120 chars).
+ */
+export function parseYesWhat(v: unknown): string | null {
+  if (v == null || v === false) return null;
+  if (v === true) return 'yes';
+  if (Array.isArray(v)) {
+    const parts = v.map(parseYesWhat).filter((x): x is string => x !== null);
+    return parts.length ? parts.join('; ').slice(0, 120) : null;
+  }
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    const ans = o.answer ?? o.value ?? o.result;
+    const what = o.what ?? o.where ?? o.detail ?? o.details ?? o.description ?? o.explanation;
+    if (ans === false || (typeof ans === 'string' && NEGATIVE.test(ans.trim()))) return null;
+    return parseYesWhat(what ?? ans);
+  }
+  let t = String(v)
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '');
+  if (t === '' || NEGATIVE.test(t)) return null;
+  t = t.replace(/^yes\b[\s,.:;!-]*/i, '');
+  if (t === '') return 'yes';
+  // Extra prose: keep the first sentence.
+  const first = t.split(/(?<=[.!?])\s+/)[0]!.replace(/[.!?]+$/, '');
+  return first.slice(0, 120);
+}
+
+export function parseVisualChecks(o: Record<string, unknown>): VisualChecks {
+  return {
+    clipping: parseYesWhat(o.clipping ?? o.clipped ?? o.cut_off),
+    low_contrast: parseYesWhat(o.low_contrast ?? o.contrast ?? o.hard_to_read),
+  };
+}
+
+/** Visual check answers become anomalies with a fixed prefix (no schema change; anomalies don't affect identity). */
+export function visualAnomalies(c: VisualChecks): string[] {
+  return [
+    c.clipping ? `Clipped or overlapping: ${c.clipping}` : null,
+    c.low_contrast ? `Hard to read (low contrast): ${c.low_contrast}` : null,
+  ].filter((x): x is string => x !== null);
+}
+
 /** Coerce a model reply into a valid ScreenDescription. Missing or malformed fields get safe defaults. */
-export function parseDescription(raw: string): { description: ScreenDescription; parsed: boolean } {
+export function parseDescription(raw: string): { description: ScreenDescription; parsed: boolean; visual: VisualChecks } {
   const j = (extractJson(raw) ?? repairTruncatedJson(raw)) as Record<string, unknown> | null;
   const o = j ?? {};
   const scroll = (o.scrollable ?? {}) as Record<string, unknown>;
   const more = (o.more_content ?? {}) as Record<string, unknown>;
   const elements = cleanElements(parseElements(o.elements));
+  const visual = parseVisualChecks(o);
   const description = ScreenDescription.parse({
     app_area: str(o.app_area) ?? 'unknown',
     screen_kind: toKind(o.screen_kind),
@@ -235,14 +293,14 @@ export function parseDescription(raw: string): { description: ScreenDescription;
     overlay: normaliseOverlay(str(o.overlay)),
     regions: strList(o.regions, 6),
     primary_controls: o.primary_controls ? strList(o.primary_controls, 8) : primaryFrom(elements),
-    anomalies: strList(o.anomalies, 20),
+    anomalies: [...strList(o.anomalies, 20), ...visualAnomalies(visual)],
     scrollable: { vertical: bool(scroll.vertical), horizontal: bool(scroll.horizontal) },
     more_content: { below: bool(more.below), right: bool(more.right) },
     elements,
     counters: strList(o.counters, 12),
     occlusions: strList(o.occlusions, 8),
   });
-  return { description, parsed: j !== null };
+  return { description, parsed: j !== null, visual };
 }
 
 /** Without primary_controls in the reply (prompt v2), derive them from the confident buttons and tabs. */
@@ -292,6 +350,8 @@ export function identityKey(d: ScreenDescription): IdentityKey {
 
 export interface DescribeResult {
   description: ScreenDescription;
+  /** Clipping / contrast answers (null fields when not asked or "no"). */
+  visual: VisualChecks;
   parsed: boolean;
   ms: number;
   usage: { input: number; output: number };
@@ -302,9 +362,13 @@ export interface DescribeResult {
 export async function describeScreen(
   vision: VisionCaller,
   png: Buffer,
-  opts: { temperature?: number; vocabulary?: string[] | DescribeVocabulary } = {},
+  opts: { temperature?: number; vocabulary?: string[] | DescribeVocabulary; visualChecks?: boolean } = {},
 ): Promise<DescribeResult> {
-  const r = await vision.call(png, describePrompt(opts.vocabulary), { temperature: opts.temperature ?? 0, json: true, maxTokens: 700 });
-  const { description, parsed } = parseDescription(r.text);
-  return { description, parsed, ms: r.ms, usage: r.usage, model: r.model };
+  const r = await vision.call(png, describePrompt(opts.vocabulary, { visualChecks: opts.visualChecks }), {
+    temperature: opts.temperature ?? 0,
+    json: true,
+    maxTokens: opts.visualChecks ? 760 : 700,
+  });
+  const { description, parsed, visual } = parseDescription(r.text);
+  return { description, parsed, visual, ms: r.ms, usage: r.usage, model: r.model };
 }
