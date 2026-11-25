@@ -9,7 +9,8 @@ Every doc in one table. Start with the [quickstart](quickstart.md); come back he
 ```mermaid
 flowchart LR
   Q["Quickstart"] --> V["Vision model setup"]
-  Q --> A["Add your own app"]
+  Q --> M["App modes"]
+  M --> A["Add your own app"]
   A --> F["Findings and GitHub issues"]
   A --> H["Agent hosts"]
   Q -. "deeper" .-> R["Reference"]
@@ -21,6 +22,7 @@ flowchart LR
 |---|---|---|
 | [quickstart.md](quickstart.md) | Everyone, first | How do I get Rover running against the sample app with Docker Compose? |
 | [vision-model-setup.md](vision-model-setup.md) | Everyone | Which vision model, and how do I connect self-hosted vLLM, OpenRouter or another endpoint? |
+| [app-modes.md](app-modes.md) | Teams testing their own app | Where should my app run: **App at a URL**, **App next to Rover** or **App inside the agent**? |
 | [add-your-app.md](add-your-app.md) | Teams testing their own app | How do I point Rover at my app, reset it and give it test accounts? |
 | [personas.md](personas.md) | Teams testing their own app | Who do the agents pretend to be, and how do I change that? |
 | [agent-hosts.md](agent-hosts.md) | Anyone running more agents | How do I add a machine that runs agents for control? |
