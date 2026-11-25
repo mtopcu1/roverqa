@@ -30,9 +30,10 @@ flowchart TD
 | Summary | One bold sentence: what goes wrong, and where | Everyone |
 | Facts | Severity, Screen, Reproduced (`3 / 3 on a fresh app`), Found (`run #14 · persona "…" · date`), Build | Triage |
 | Steps / Expected / Actual | Numbered steps with visible labels in **bold** and typed text as `code`, exactly as typed; short sentences. The shortest verified path when Rover found one, with one line naming its layer ([below](#steps-to-reproduce)) | The developer fixing it |
+| Response time | Slow response, no reaction and "ignores the first click" only: the time measured at discovery and on each replay, the grace period and the limit | The developer fixing it |
 | Key screenshot | The image the symptom check confirmed | Everyone |
 | **What Rover actually did** | The full recorded path, the steps that matter marked `cause`, `setup` or `trigger` with `verified` or `likely`. Only when the steps above are shorter | Someone who wants the whole story |
-| **Evidence** | **Full repro as PDF** link; a table Step · Screenshot · What Rover saw; before/after images; **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |
+| **Evidence** | **Full repro as PDF** link; a table Step · Screenshot · What Rover saw; before/after images; for timed findings the three captioned frames (before the click, after the wait, after the second click); **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |
 | **For agents** | Replay YAML, Midscene sub-steps with pixel points, environment table, ids line | Coding agents, Rover itself |
 
 ## Rules
@@ -65,6 +66,8 @@ flowchart TD
 | `rover` | Every Rover issue (the project's `github.labels`) |
 | `severity:S1` … `severity:S4` | Always |
 | `area:<area>` | The map area of the screen, lower-case with dashes (`area:tasks`) |
+| `rover:performance` | A **Slow response**: the screen changed later than `timeouts.slow_response_ms` ([findings.md](findings.md#slow-response-and-no-reaction)) |
+| `rover:no-reaction` | A **No reaction**: nothing changed within `timeouts.grace_ms`, also not after a second click |
 | `rover:flaky` | Reproduced only 1 of 3 times, or the shortest path reproduced on some replays only |
 | `rover:repro-direct` | The bug needs no history: sign-in, the route to the screen, the trigger |
 | `rover:repro-recorded` | Recorded steps cause it: the steps to reproduce are those steps and the trigger |

@@ -9,7 +9,7 @@ What a Rover run costs, per agent-hour, for each vision option. For anyone decid
 Deeper: [reference/settings.md](reference/settings.md#run-metrics) (run metrics fields) and [reference/vision.md](reference/vision.md#measured) (vision latency).
 
 > [!NOTE]
-> The numbers below are **placeholders** until the maintainers fill in measured values. Rows marked `TBD` are not measured yet.
+> Measured on the bundled sample app (TaskBoard), two agents, November 2026. Prices are OpenRouter list prices at that time: check the model page for today's prices.
 
 ## Where the cost comes from
 
@@ -30,11 +30,20 @@ flowchart LR
 
 ## Measured
 
-| Setup | Steps per agent-hour | Vision calls per agent-hour | Vision cost per agent-hour | Claude 7-day window per agent-hour |
+**Discovery** (agents exploring), per agent-hour:
+
+| Vision setup | Steps | Vision calls | Vision tokens | Vision cost |
 |---|---|---|---|---|
-| Self-hosted vLLM, Qwen3-VL-8B-Instruct-FP8 | TBD | TBD | $0 (hardware only) | TBD |
-| OpenRouter, `qwen/qwen3-vl-8b-instruct` | TBD | TBD | TBD | TBD |
-| Other hosted endpoint | TBD | TBD | TBD | TBD |
+| OpenRouter, `qwen/qwen3-vl-8b-instruct` ($0.25 / $0.75 per million input / output tokens) | 216 | 408 | 4.6 M in, 0.1 M out | **$1.23** |
+| OpenRouter, `qwen/qwen3-vl-235b-a22b-instruct` ($0.21 / $1.90) | same | same | same (estimate) | **about $1.20** (estimate from the same token volume) |
+| Self-hosted vLLM, Qwen3-VL-8B-Instruct-FP8 | not measured with this version | | | $0 (hardware only) |
+
+**Verification** (replaying a finding on a fresh app), per agent-hour: 95 steps, 157 vision calls, 1.5 M input and 42 k output tokens. With the 235B: **about $0.40**.
+
+**Brain (Claude):** about 80 brain turns per agent-hour while exploring, about 13 while verifying. Rover records the API list-price equivalent (about $2.90 per exploring agent-hour). On a Claude subscription nothing is billed per call: it uses your 5-hour and 7-day usage windows. The share of the 7-day window per agent-hour is not measured yet: watch **Usage** in the dashboard.
+
+> [!TIP]
+> Use the 235B for hosted vision. It costs about the same as the 8B and found 20 of 20 click targets in our test (the 8B: 16 of 20). It also has more providers on OpenRouter, so fewer rate limits.
 
 ## Check your own numbers
 
