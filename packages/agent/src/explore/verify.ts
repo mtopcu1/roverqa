@@ -1,7 +1,7 @@
 // Act-outcome check (spec §22): after every act, did the intended effect happen? Midscene's own "ok" is never
 // trusted alone. A pixel diff decides first; when the expected screen or state is known (a route edge, an element
 // whose outcome memory knows), a one-question vision check on the after-shot (or a crop) settles disagreements.
-import type { ActVerification, Rect, SubStep } from '@roverqa/shared';
+import type { ActVerification, Rect, ResponseTiming, SubStep } from '@roverqa/shared';
 import { checkSymptom } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 
@@ -98,10 +98,39 @@ export async function verifyAct(vision: VisionCaller | null, v: VerifyInput): Pr
   };
 }
 
-/** Note on an act whose first click did nothing and whose same-target retry worked (see `secondClickTarget`). */
-export const SECOND_CLICK_NOTE =
-  'second click: the first click on this element changed nothing; the retry on the SAME element worked. The app may ' +
-  'ignore first clicks: if so, report_suspect about the first click (the gate checks the screen after it).';
+const waited = (graceMs: number) => (graceMs > 0 ? ` for ${graceMs} ms` : '');
+
+/**
+ * Note on an act whose first click changed nothing for the whole grace period and whose second click on the SAME
+ * element worked (see `secondClickTarget`). A screen that is only slow changes within the grace period and never
+ * gets here.
+ */
+export function secondClickNote(graceMs: number): string {
+  return (
+    `second click: the first click on this element changed nothing${waited(graceMs)}; a second click on the SAME ` +
+    'element worked. The app ignores the first click: report_suspect it, with a symptom_check about the screen ' +
+    'after the first click (e.g. "Is the dialog still closed?"; the gate checks the screen at the end of the wait).'
+  );
+}
+
+/** Note on an act where neither the first click (for the grace period) nor a second click on the same element did anything. */
+export function noReactionNote(graceMs: number): string {
+  return (
+    `no reaction: nothing changed${waited(graceMs)} after the click, and a second click on the SAME element changed ` +
+    'nothing either. If this element should do something (a button, a link, a control), report_suspect it as an ' +
+    'element that does not react, with a symptom_check about the unchanged screen (e.g. "Is the dialog still ' +
+    'closed?"). If it only looks clickable, move on.'
+  );
+}
+
+/** Note on an act whose screen changed only during the grace period. */
+export function responseNote(r: Pick<ResponseTiming, 'response_ms' | 'slow_response_ms'>): string {
+  const ms = r.response_ms ?? 0;
+  return ms > r.slow_response_ms
+    ? `slow response: the screen changed ${ms} ms after the action (limit ${r.slow_response_ms} ms). Rover records a ` +
+        'Slow response finding itself; do not report it.'
+    : `the screen changed ${ms} ms after the action.`;
+}
 
 /** The element the last finished pointer action of these sub-steps hit. */
 function lastTapRect(substeps: readonly SubStep[]): Rect | null {

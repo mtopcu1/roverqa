@@ -40,12 +40,17 @@ export function symptomCheck(f: Finding) {
 
 export function evidenceSteps(f: Finding, src: EvidenceStepSources = {}): EvidenceStep[] {
   const lastAttempt = f.repro_attempts.length || null;
+  // The recorded screenshot of a trigger the app ignored for the grace period was taken after the second click:
+  // never show it as the first click's result.
+  const reaction = f.timing?.discovery.reaction;
+  const secondClick = reaction === 'second_click' || reaction === 'none';
   const steps: EvidenceStep[] = f.repro_path.map((p, i) => {
     const live = src.sessionShots?.[i] ?? null;
     const image = live ?? p.expected_after ?? (p.expected_screen_id ? src.screenThumb?.(p.expected_screen_id) : null) ?? null;
+    const note = secondClick && p.trigger && !live && image === p.expected_after ? ' (screenshot after the second click)' : '';
     return {
       n: i + 1,
-      action: maskCredRefs(p.instruction),
+      action: `${maskCredRefs(p.instruction)}${note}`,
       expected: null,
       actual: null,
       image,
