@@ -1,34 +1,18 @@
 import type { Screen, UncertainPair } from '@roverqa/shared';
-import { Background, type Edge, Handle, type Node, type NodeProps, Position, ReactFlow } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-import { useMemo, useState } from 'react';
+import { type KeyboardEvent, useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { type FlowFilters, FlowsView } from '../components/map/FlowsView.js';
+import { ScreensView } from '../components/map/ScreensView.js';
 import { BlobImg, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
-import { layoutMap, screenFlags } from '../data/derive.js';
+import { screenLabel } from '../data/derive.js';
 import { capitalize, relTime } from '../data/format.js';
 import { useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 
-type ScreenNodeData = { screen: Screen; review: boolean; unvisited: boolean; selected: boolean };
-type ScreenNode = Node<ScreenNodeData, 'screen'>;
-
-function ScreenNodeView({ data }: NodeProps<ScreenNode>) {
-  const { screen, review, unvisited, selected } = data;
-  return (
-    <div
-      className={`screen-node ${review ? 'review' : ''} ${unvisited ? 'unvisited' : ''} ${selected ? 'selected' : ''}`}
-      data-testid="map-node"
-      title={screen.name}
-    >
-      <Handle type="target" position={Position.Left} />
-      <span className={`dot ${review || unvisited ? 'warn' : ''}`} />
-      <span className="name">{screen.name}</span>
-      <span className="count">{screen.visit_count}</span>
-      <Handle type="source" position={Position.Right} />
-    </div>
-  );
-}
-
-const nodeTypes = { screen: ScreenNodeView };
+type View = 'screens' | 'flows';
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'screens', label: 'Screens' },
+  { id: 'flows', label: 'Flows' },
+];
 
 export function MapPage() {
   const projectId = useProjectId();
@@ -42,31 +26,32 @@ export function MapPage() {
   const transitions = map.data?.transitions ?? [];
   const openPairs = pairs.data ?? [];
   const selectedId = params.get('screen') ?? null;
+  const view: View = params.get('view') === 'flows' ? 'flows' : 'screens';
+  const filters: FlowFilters = {
+    run: params.get('run'),
+    agent: params.get('agent'),
+    persona: params.get('persona'),
+    finding: params.get('finding'),
+  };
 
-  const layout = useMemo(() => layoutMap(screens, transitions), [screens, transitions]);
-  const nodes: ScreenNode[] = useMemo(
-    () =>
-      screens.map((s) => ({
-        id: s.id,
-        type: 'screen',
-        position: layout.positions.get(s.id) ?? { x: 0, y: 0 },
-        data: { screen: s, ...screenFlags(s, openPairs), selected: s.id === selectedId },
-      })),
-    [screens, layout, openPairs, selectedId],
+  /** Update URL params, dropping empty ones (selection, view and flow filters live in the URL). */
+  const patch = useCallback(
+    (p: Record<string, string | null>) =>
+      setParams((cur) => {
+        const n = new URLSearchParams(cur);
+        for (const [k, v] of Object.entries(p)) v ? n.set(k, v) : n.delete(k);
+        return n;
+      }),
+    [setParams],
   );
-  const edges: Edge[] = useMemo(
-    () =>
-      transitions
-        .filter((t) => t.from_screen_id !== t.to_screen_id && (allEdges || layout.treeEdges.has(t.id)))
-        .map((t) => ({
-          id: t.id,
-          source: t.from_screen_id,
-          target: t.to_screen_id,
-          style: t.nondeterministic ? { stroke: 'var(--status-danger)' } : undefined,
-          animated: false,
-        })),
-    [transitions, layout, allEdges],
-  );
+  const select = useCallback((id: string | null) => patch({ screen: id }), [patch]);
+
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const next = view === 'screens' ? 'flows' : 'screens';
+    patch({ view: next === 'screens' ? null : next });
+    document.getElementById(`map-tab-${next}`)?.focus();
+  };
 
   const exportMap = () => {
     if (!map.data) return;
@@ -79,12 +64,13 @@ export function MapPage() {
   };
 
   const selected = screens.find((s) => s.id === selectedId) ?? null;
+  const cardCount = screens.filter((s) => !s.identity_key.overlay).length;
 
   return (
     <>
       <PageHead
         title="Map"
-        sub={`${screens.length} screens · ${transitions.length} transitions · ${openPairs.length} pair${openPairs.length === 1 ? '' : 's'} need${openPairs.length === 1 ? 's' : ''} your review`}
+        sub={`${cardCount} screens · ${screens.length - cardCount} overlays · ${transitions.length} transitions · ${openPairs.length} pair${openPairs.length === 1 ? '' : 's'} need${openPairs.length === 1 ? 's' : ''} your review`}
         actions={
           <>
             <button
@@ -102,27 +88,43 @@ export function MapPage() {
         }
       />
       <ErrorNote error={map.error} />
+      <div className="map-tabs" role="tablist" aria-label="Map views">
+        {VIEWS.map((v) => (
+          <button
+            key={v.id}
+            id={`map-tab-${v.id}`}
+            type="button"
+            role="tab"
+            className={`chip ${view === v.id ? 'active' : ''}`}
+            aria-selected={view === v.id}
+            aria-controls="map-view-panel"
+            tabIndex={view === v.id ? 0 : -1}
+            onKeyDown={onTabKey}
+            onClick={() => patch({ view: v.id === 'screens' ? null : v.id })}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
       <div className="map-grid">
-        <Card className="map-canvas" testId="map-canvas">
-          {screens.length > 0 && (
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              fitView
-              fitViewOptions={{ padding: '24px', maxZoom: 1 }}
-              minZoom={0.3}
-              maxZoom={1.5}
-              nodesDraggable={false}
-              nodesConnectable={false}
-              onNodeClick={(_, n) => setParams({ screen: n.id })}
-              onPaneClick={() => setParams({})}
-            >
-              <Background gap={24} size={1} color="var(--bg-raised)" />
-            </ReactFlow>
-          )}
-          {!screens.length && !map.isLoading && <Empty>No screens yet. Start a run or code discovery.</Empty>}
-          <div className="map-legend">
+        <Card className={`map-canvas ${view === 'flows' ? 'flows' : ''}`} testId="map-canvas">
+          <div id="map-view-panel" role="tabpanel" aria-labelledby={`map-tab-${view}`} className="map-view-panel">
+            {view === 'screens' && screens.length > 0 && (
+              <ScreensView
+                screens={screens}
+                transitions={transitions}
+                openPairs={openPairs}
+                selectedId={selectedId}
+                allEdges={allEdges}
+                onSelect={select}
+              />
+            )}
+            {view === 'flows' && screens.length > 0 && (
+              <FlowsView screens={screens} selectedId={selectedId} filters={filters} onFilter={(f) => patch(f)} onSelect={select} />
+            )}
+            {!screens.length && !map.isLoading && <Empty>No screens yet. Start a run or code discovery.</Empty>}
+          </div>
+          <div className="map-legend" data-testid="map-legend">
             <span className="legend-item">
               <span className="dot" /> visited
             </span>
@@ -130,14 +132,29 @@ export function MapPage() {
               <span className="dot warn" /> needs review / never visited
             </span>
             <span className="muted">number = visits</span>
-            <button
-              type="button"
-              className={`chip ${allEdges ? 'active' : ''}`}
-              style={{ height: 22 }}
-              onClick={() => setAllEdges((v) => !v)}
-            >
-              All transitions
-            </button>
+            {view === 'screens' ? (
+              <>
+                <span className="legend-item">
+                  <span className="legend-edge return" /> other routes (hover a screen)
+                </span>
+                <button
+                  type="button"
+                  className={`chip ${allEdges ? 'active' : ''}`}
+                  style={{ height: 22 }}
+                  aria-pressed={allEdges}
+                  onClick={() => setAllEdges((v) => !v)}
+                >
+                  All transitions
+                </button>
+              </>
+            ) : (
+              <span className="legend-item">
+                <span className="legend-loop" aria-hidden>
+                  ↺
+                </span>{' '}
+                loop: back to a screen already in the flow
+              </span>
+            )}
           </div>
         </Card>
         <div className="map-side">
@@ -165,6 +182,10 @@ function ScreenPanel({ screen, screens }: { screen: Screen; screens: Screen[] })
   const d = detail.data;
   const anchor = screen.canonical_observation_id ?? d?.observations[0]?.observation.id ?? null;
   const k = screen.identity_key;
+  // Same page with other data (e.g. the board filtered to another project): distinct headings of its observations.
+  const variants = [
+    ...new Set((d?.observations ?? []).map((v) => v.observation.description.title?.trim()).filter((t): t is string => !!t)),
+  ];
 
   const submit = (change: Parameters<typeof correct.mutate>[0]['body']) => {
     if (!projectId || !change) return;
@@ -234,8 +255,14 @@ function ScreenPanel({ screen, screens }: { screen: Screen; screens: Screen[] })
           </div>
         )}
       </div>
+      {variants.length > 1 && (
+        <div className="meta variant-note" data-testid="variant-note" style={{ marginBottom: 6 }}>
+          Seen in {variants.length} variants (filter or query): {variants.slice(0, 4).join(', ')}
+          {variants.length > 4 ? ', …' : ''}
+        </div>
+      )}
       <div className="meta" style={{ marginBottom: 10 }}>
-        area: {capitalize(k.area)} · kind: {k.kind}
+        {screenLabel(screen).full} · area: {capitalize(k.area)} · kind: {k.kind}
         {k.overlay ? ` · overlay: ${capitalize(k.overlay)}` : ''}
         {screen.has_unseen_scroll ? ' · unscrolled parts' : ''}
         {screen.seed_only ? ' · from code discovery' : ''}

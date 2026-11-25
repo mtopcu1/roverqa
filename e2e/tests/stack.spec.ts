@@ -187,8 +187,10 @@ test('dashboard (real API): overview, map, live feed and findings show the run',
 
   await page.goto('/map');
   await expect(page.getByTestId('map-canvas')).toBeVisible();
-  await expect.poll(() => page.getByTestId('map-node').count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(MIN_SCREENS);
-  await page.getByTestId('map-node').first().click();
+  // Overlays are badges on their parent card, not cards of their own.
+  const shown = async () => (await page.getByTestId('map-node').count()) + (await page.getByTestId('overlay-badge').count());
+  await expect.poll(shown, { timeout: 20_000 }).toBeGreaterThanOrEqual(MIN_SCREENS);
+  await page.getByTestId('map-node').first().locator('.screen-main').click();
   await expect(page.getByTestId('screen-panel')).toBeVisible();
 
   await page.goto('/live');

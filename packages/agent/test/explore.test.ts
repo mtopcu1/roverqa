@@ -350,7 +350,7 @@ describe('hover pre-check and arrival checklist (spec §21.4, §21.6)', () => {
   });
 
   it('tracks tried elements, input classes, Escape and double-click', async () => {
-    const { host } = make(SCREENS.list, [{ after: SCREENS.listNoise }]);
+    const { host } = make(SCREENS.list, [{ after: SCREENS.list }]);
     await host.call('look', {});
     let c = await host.call('checklist', {});
     expect(c.untried_elements.map((e) => e.label)).toContain('Archive');

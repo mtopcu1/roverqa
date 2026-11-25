@@ -1,4 +1,4 @@
-import { ScreenObservation, Step, SuspectReport, UsageRecord } from '@roverqa/shared';
+import { ScreenObservation, Step, SuspectReport, UsageRecord, VisionCostPolicy } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost, StopRequested } from '../src/host/session.js';
 import { perceptualHash } from '../src/image/png.js';
@@ -22,9 +22,16 @@ function make(
   start: Buffer,
   script: ConstructorParameters<typeof FakeHands>[1] = [],
   link = new FakeLink({ 'screen.identify': memoryMatcher().identify }),
+  cost: Partial<VisionCostPolicy> = {},
 ) {
   const hands = new FakeHands(start, script);
-  const host = new SessionHost(sessionContext(), hands, new VisionClient(visionEndpoint(vision.url)), link, async () => {});
+  const host = new SessionHost(
+    sessionContext({ cost: VisionCostPolicy.parse(cost) }),
+    hands,
+    new VisionClient(visionEndpoint(vision.url)),
+    link,
+    async () => {},
+  );
   return { host, hands, link };
 }
 
@@ -79,8 +86,44 @@ describe('session host: automatic recording', () => {
     expect(usage.flatMap((u) => u.records).map((r) => UsageRecord.parse(r).purpose)).toEqual(['describe']);
   });
 
-  it('skips the describe call when the screenshot is near-identical (cost rule 1)', async () => {
-    const { host, link } = make(SCREENS.list, [{ after: SCREENS.listNoise }]);
+  it('describes again when even a few pixels changed (exact match by default)', async () => {
+    const { host } = make(SCREENS.list, [{ after: SCREENS.listNoise }]);
+    await host.call('look', {});
+    const before = describes();
+    const out = await host.call('act', { instruction: 'click the empty area' });
+    expect(describes()).toBe(before + 1);
+    expect(host.pendingCounterSnapshot).not.toHaveProperty('describe_reused');
+    expect(out.screen.unchanged).toBe(true); // the act's own pixel check still calls it "no visible change"
+  });
+
+  it('phash mode keeps the older coarse match', async () => {
+    const { host } = make(SCREENS.list, [{ after: SCREENS.listNoise }], undefined, { identical_match: 'phash' });
+    await host.call('look', {});
+    const before = describes();
+    await host.call('act', { instruction: 'click the empty area' });
+    expect(describes()).toBe(before);
+  });
+
+  it('reuses an older description for a screenshot seen a few steps ago, and still identifies it', async () => {
+    const link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
+    const { host } = make(SCREENS.list, [{ after: SCREENS.detail }, { after: SCREENS.list }], link);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'open the first task' });
+    const before = describes();
+    const identifies = () => link.rpcCalls.filter((c) => c.method === 'screen.identify').length;
+    const identified = identifies();
+    const out = await host.call('act', { instruction: 'go back to the list' });
+    expect(describes()).toBe(before);
+    expect(identifies()).toBe(identified + 1);
+    expect(out.screen.unchanged).toBe(false);
+    const obs = (link.of('observation') as { observation: ScreenObservation }[]).map((o) => o.observation);
+    expect(obs.at(-1)!.description_from).toBe(obs[0]!.id);
+    const steps = (link.of('step') as { step: Step }[]).map((x) => x.step);
+    expect(steps.at(-1)!.result.counters).toMatchObject({ describe_reused: 1 });
+  });
+
+  it('near-exact tolerance reuses within identical_max_changed_pixels', async () => {
+    const { host, link } = make(SCREENS.list, [{ after: SCREENS.listNoise }], undefined, { identical_max_changed_pixels: 4 });
     await host.call('look', {});
     const before = describes();
     const out = await host.call('act', { instruction: 'click the empty area' });
