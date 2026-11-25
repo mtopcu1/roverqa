@@ -30,6 +30,7 @@ import {
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
+import { applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
 
 export interface FixtureOptions {
   /** Real-time clock (injected in tests). */
@@ -879,6 +880,12 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         a.query,
       ),
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
+    getPipeline: () => fixturePipeline(data, iso()),
+    setFindingPriority: (a) => {
+      find(data.findings, a.params?.finding_id, 'finding');
+      applyFixturePriority(data.findings, a.params!.finding_id, a.body!.position);
+      return fixturePipeline(data, iso());
+    },
     syncIssues: () => ({ checked: data.findings.filter((f) => f.status === 'filed').length, intended: 0, finished: 0, errors: [] }),
     exportReproLog: () => ({
       project_id: data.project.id,

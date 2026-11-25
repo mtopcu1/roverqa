@@ -29,6 +29,7 @@ import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservatio
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
+import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';
 
@@ -220,6 +221,8 @@ export const LiveEvent = named(
     z.object({ type: z.literal('health.updated'), summary: HealthSummary }),
     /** A usage cap was reached or cleared. Global: sent to every project's feed. */
     z.object({ type: z.literal('usage.cap'), trip: UsageCapTrip, state: UsageCapState.shape.state }),
+    /** The project's pipeline changed (a job queued, started or ended, an attempt landed, a finding moved). */
+    z.object({ type: z.literal('pipeline.updated'), pipeline: Pipeline }),
   ]),
   'Server-sent event payload on the live feed (event name = type).',
 );
@@ -893,6 +896,25 @@ export const API_ROUTES = [
         skipped: z.number().int().nonnegative(),
       }),
     ),
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/pipeline'),
+    operationId: 'getPipeline',
+    summary: 'Everything running and queued, grouped by finding (stage, state, queue position); explore jobs listed apart',
+    tag: 'findings',
+    params: P.project,
+    response: Pipeline,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/findings/{finding_id}/priority'),
+    operationId: 'setFindingPriority',
+    summary: 'Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow',
+    tag: 'findings',
+    params: z.object({ project_id: id('project'), finding_id: id('finding') }),
+    body: FindingPriorityRequest,
+    response: Pipeline,
   },
   {
     method: 'post',

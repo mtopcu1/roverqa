@@ -2489,7 +2489,8 @@
                 "rejected_at_gate",
                 "flaky",
                 "not_reproduced",
-                "finished"
+                "finished",
+                "inconclusive"
               ]
             }
           },
@@ -2747,6 +2748,109 @@
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/pipeline": {
+      "get": {
+        "operationId": "getPipeline",
+        "summary": "Everything running and queued, grouped by finding (stage, state, queue position); explore jobs listed apart",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Everything running and queued, grouped by finding (stage, state, queue position); explore jobs listed apart",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/findings/{finding_id}/priority": {
+      "post": {
+        "operationId": "setFindingPriority",
+        "summary": "Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindingPriorityRequest"
               }
             }
           }
@@ -5033,6 +5137,37 @@
               "id",
               "ts",
               "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "repro.progress"
+              },
+              "payload": {
+                "$ref": "#/components/schemas/ReproProgress"
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
               "type",
               "payload"
             ],
@@ -8104,6 +8239,17 @@
               }
             ]
           },
+          "inconclusive_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "issue": {
             "anyOf": [
               {
@@ -8248,6 +8394,33 @@
         ],
         "additionalProperties": false
       },
+      "FindingPriorityRequest": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "next",
+                  "up",
+                  "down",
+                  "default"
+                ]
+              },
+              {
+                "type": "integer",
+                "minimum": -1000,
+                "maximum": 1000
+              }
+            ]
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "additionalProperties": false
+      },
       "FindingsPolicy": {
         "type": "object",
         "properties": {
@@ -8337,7 +8510,8 @@
           "rejected_at_gate",
           "flaky",
           "not_reproduced",
-          "finished"
+          "finished",
+          "inconclusive"
         ]
       },
       "FindingTiming": {
@@ -10052,7 +10226,8 @@
           "not_reproduced",
           "path_failed",
           "skipped",
-          "error"
+          "error",
+          "inconclusive"
         ]
       },
       "IdentityKey": {
@@ -10334,6 +10509,11 @@
           },
           "status": {
             "$ref": "#/components/schemas/JobStatus"
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           },
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
@@ -10654,6 +10834,12 @@
                       }
                     ]
                   },
+                  "setup": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ReproStep"
+                    }
+                  },
                   "response_check": {
                     "anyOf": [
                       {
@@ -10934,6 +11120,23 @@
               "type",
               "trip",
               "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "pipeline.updated"
+              },
+              "pipeline": {
+                "$ref": "#/components/schemas/Pipeline"
+              }
+            },
+            "required": [
+              "type",
+              "pipeline"
             ],
             "additionalProperties": false
           }
@@ -11400,6 +11603,445 @@
           "expected_to_vary"
         ],
         "additionalProperties": false
+      },
+      "Pipeline": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "generated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineFinding"
+            }
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineJob"
+            }
+          }
+        },
+        "required": [
+          "project_id",
+          "generated_at",
+          "findings",
+          "jobs"
+        ],
+        "additionalProperties": false
+      },
+      "PipelineAttempt": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "reproduced",
+                  "not_reproduced",
+                  "inconclusive",
+                  "path_failed",
+                  "error"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "outcome",
+          "reason",
+          "ended_at"
+        ],
+        "additionalProperties": false
+      },
+      "PipelineFinding": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "stage": {
+            "$ref": "#/components/schemas/PipelineStage"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PipelineState"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^job_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineAttempt"
+            }
+          },
+          "log": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineLogEntry"
+            }
+          }
+        },
+        "required": [
+          "finding_id",
+          "title",
+          "severity",
+          "status",
+          "priority",
+          "stage",
+          "state",
+          "position",
+          "job_id",
+          "agent_id",
+          "queued_at",
+          "started_at",
+          "attempts",
+          "log"
+        ],
+        "additionalProperties": false
+      },
+      "PipelineJob": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^run_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "persona_id": {
+            "type": "string",
+            "pattern": "^per_[0-9A-Za-z]{4,40}$"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PipelineState"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "kind",
+          "run_id",
+          "persona_id",
+          "state",
+          "position",
+          "agent_id",
+          "created_at",
+          "started_at"
+        ],
+        "additionalProperties": false
+      },
+      "PipelineLogEntry": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "PipelineStage": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "triage",
+              "repro",
+              "analysis",
+              "filing"
+            ]
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ask_brain",
+                  "replay"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "of": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "index",
+                  "of"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hypothesis": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "of": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "index",
+                  "of",
+                  "summary"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "of": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expected_screen": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "phase": {
+                    "$ref": "#/components/schemas/ReproPhase"
+                  }
+                },
+                "required": [
+                  "index",
+                  "of",
+                  "expected_screen",
+                  "phase"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "stage",
+          "action",
+          "attempt",
+          "hypothesis",
+          "step"
+        ],
+        "additionalProperties": false
+      },
+      "PipelineState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "waiting",
+          "queued",
+          "control"
+        ]
       },
       "Point": {
         "type": "array",
@@ -11950,7 +12592,7 @@
           "stage": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/CandidateLayer"
+                "$ref": "#/components/schemas/ReproStage"
               },
               {
                 "type": "null"
@@ -12290,6 +12932,7 @@
                 "enum": [
                   "reproduced",
                   "not_reproduced",
+                  "inconclusive",
                   "path_failed",
                   "error"
                 ]
@@ -12297,6 +12940,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "failed_at_step": {
@@ -12725,6 +13374,77 @@
         ],
         "additionalProperties": false
       },
+      "ReproPhase": {
+        "type": "string",
+        "enum": [
+          "reset",
+          "setup",
+          "replay",
+          "ai_steps",
+          "brain",
+          "check"
+        ]
+      },
+      "ReproProgress": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "attempts": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ReproPhase"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expected_screen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "finding_id",
+          "attempt",
+          "attempts",
+          "phase",
+          "step",
+          "steps",
+          "expected_screen"
+        ],
+        "additionalProperties": false
+      },
       "ReproResponse": {
         "type": "object",
         "properties": {
@@ -12758,6 +13478,15 @@
         ],
         "additionalProperties": false
       },
+      "ReproStage": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "recorded",
+          "inferred",
+          "full"
+        ]
+      },
       "ReproStep": {
         "type": "object",
         "properties": {
@@ -12784,6 +13513,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "expected_screen_name": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "trigger": {

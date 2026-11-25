@@ -336,6 +336,10 @@ describe('API contract', () => {
       hypotheses: [expect.objectContaining({ layer: 'direct' })],
     });
     await op('exportReproLog', '/api/v1/projects/prj_nothere1/findings/repro-log', { expect: 404 });
+    // The pipeline view and finding priorities: contract only on this control (409), 404 for an unknown project.
+    await op('getPipeline', `/api/v1/projects/${P}/pipeline`, { expect: 409 });
+    await op('getPipeline', '/api/v1/projects/prj_nothere1/pipeline', { expect: 404 });
+    await op('setFindingPriority', `/api/v1/projects/${P}/findings/${suspect.id}/priority`, { body: { position: 'next' }, expect: 409 });
   });
 
   it('usage', async () => {

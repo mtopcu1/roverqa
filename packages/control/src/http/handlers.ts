@@ -466,6 +466,14 @@ export const handlers: Handlers = {
       findings: rows.flatMap((r) => reproLogEntry(findingFromRow(ctl.db, r)) ?? []),
     };
   },
+  getPipeline: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    throw new ControlError('conflict', 'the pipeline view is not available on this control yet');
+  },
+  setFindingPriority: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    throw new ControlError('conflict', 'finding priorities are not available on this control yet');
+  },
   backfillReproAnalysis: (ctl, { params }) => {
     projectExists(ctl, params.project_id!);
     return ctl.findingsFlow.backfillReproAnalysis(params.project_id!);
