@@ -6,6 +6,7 @@ import type { HealthStatus, ProjectConfig, VisionEndpoint } from '@roverqa/share
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
+import type { GitHubAuth, GitHubTokenProvider } from '../github/token.js';
 import type { SettingsStore } from '../settings.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -37,6 +38,8 @@ export interface CheckDeps {
   fetch: FetchFn;
   validateClaudeToken: ClaudeTokenValidator;
   githubApi: string;
+  /** GitHub credentials per project (app installation token, else PAT). */
+  githubTokens: Pick<GitHubTokenProvider, 'getGitHubToken' | 'app' | 'invalidate'>;
 }
 
 /**
@@ -363,49 +366,79 @@ export async function checkTarget(d: CheckDeps, p: ProjectConfig): Promise<Check
 // ------------------------------------------------------------------------------------------- GitHub
 
 const TOKEN_FIX = (repo: string) =>
-  `Create a fine-grained token for ${repo} with Issues: read/write and Contents: read/write, then replace the secret in Settings → Secrets`;
+  `Connect GitHub in Settings → GitHub & issues, or create a fine-grained token for ${repo} with Issues: read/write and Contents: read/write and replace the secret in Settings → Secrets`;
+const APP_FIX = (slug: string, repo: string) =>
+  `Install the app on ${repo} (https://github.com/apps/${slug}/installations/new) and allow Issues: write, Contents: write; or Reconnect in Settings → GitHub & issues`;
+/** Installation permissions the app needs (docs/github.md). */
+const APP_NEEDS: Record<string, 'read' | 'write'> = { issues: 'write', contents: 'write', metadata: 'read' };
 
 export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<CheckResult> {
   const gh = p.github!;
-  const token = d.secrets.resolve(gh.token_ref);
-  if (!token) return { status: 'fail', detail: `${gh.token_ref} is not set`, metric: null, fix: TOKEN_FIX(gh.repo) };
+  let auth: GitHubAuth;
+  try {
+    auth = await d.githubTokens.getGitHubToken(p);
+  } catch (e) {
+    const app = d.githubTokens.app();
+    return { status: 'fail', detail: errText(e), metric: null, fix: app ? APP_FIX(app.slug, gh.repo) : TOKEN_FIX(gh.repo) };
+  }
+  const fix = auth.app ? APP_FIX(auth.app.slug, gh.repo) : TOKEN_FIX(gh.repo);
+  const via = auth.app ? `GitHub App ${auth.app.bot}` : `personal token ${gh.token_ref}`;
   let res: Response;
   try {
     res = await d.fetch(`${d.githubApi}/repos/${gh.repo}`, {
-      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'roverqa-health' },
+      headers: { authorization: `Bearer ${auth.token}`, accept: 'application/vnd.github+json', 'user-agent': 'roverqa-health' },
       signal: AbortSignal.timeout(8000),
     });
   } catch (e) {
-    return { status: 'fail', detail: `GitHub unreachable: ${errText(e)}`, metric: null, fix: `curl -sI ${d.githubApi}` };
+    return { status: 'fail', detail: `GitHub unreachable: ${errText(e)}`, metric: via, fix: `curl -sI ${d.githubApi}` };
   }
-  if (res.status === 401) return { status: 'fail', detail: 'token rejected (invalid or expired)', metric: null, fix: TOKEN_FIX(gh.repo) };
+  if (res.status === 401) {
+    if (auth.kind === 'app') d.githubTokens.invalidate(gh.repo);
+    return { status: 'fail', detail: `${via}: token rejected (invalid or expired)`, metric: via, fix };
+  }
   if (res.status === 404 || res.status === 403)
-    return { status: 'fail', detail: `no access to ${gh.repo} (${res.status})`, metric: null, fix: TOKEN_FIX(gh.repo) };
-  if (!res.ok) return { status: 'warn', detail: `GitHub answered ${res.status}`, metric: null, fix: null };
+    return { status: 'fail', detail: `${via}: no access to ${gh.repo} (${res.status})`, metric: via, fix };
+  if (!res.ok) return { status: 'warn', detail: `GitHub answered ${res.status}`, metric: via, fix: null };
   const repo = (await res.json()) as { has_issues?: boolean; permissions?: { push?: boolean } };
-  const scopes = res.headers.get('x-oauth-scopes');
   const problems: string[] = [];
-  if (repo.permissions && repo.permissions.push === false) problems.push('no write access (evidence branch, issues)');
-  if (scopes !== null && scopes !== '' && !/\b(public_)?repo\b/.test(scopes)) problems.push(`classic token scopes "${scopes}" lack repo`);
+  if (auth.app) {
+    const missing = Object.entries(APP_NEEDS).filter(([k, need]) => {
+      const have = auth.app!.permissions[k];
+      return have !== 'write' && !(need === 'read' && have === 'read');
+    });
+    if (missing.length) problems.push(`app lacks ${missing.map(([k, need]) => `${k}: ${need}`).join(', ')}`);
+  } else {
+    const scopes = res.headers.get('x-oauth-scopes');
+    if (repo.permissions && repo.permissions.push === false) problems.push('no write access (evidence branch, issues)');
+    if (scopes !== null && scopes !== '' && !/\b(public_)?repo\b/.test(scopes)) problems.push(`classic token scopes "${scopes}" lack repo`);
+  }
   if (repo.has_issues === false) problems.push('issues are disabled on the repo');
 
-  let expiry: string | null = null;
   let days: number | null = null;
-  const exp = res.headers.get('github-authentication-token-expiration');
-  if (exp) {
-    const t = Date.parse(exp.replace(' UTC', 'Z').replace(' ', 'T'));
+  let expiresIn: string;
+  if (auth.kind === 'app') {
+    // Installation tokens live an hour and are renewed automatically 5 minutes before they expire.
+    const mins = auth.expires_at ? Math.max(0, Math.round((Date.parse(auth.expires_at) - d.clock.now().getTime()) / 60_000)) : null;
+    expiresIn = mins !== null ? `token renews in ${Math.max(0, mins - 5)} min` : 'token renews hourly';
+  } else {
+    const exp = res.headers.get('github-authentication-token-expiration');
+    const t = exp ? Date.parse(exp.replace(' UTC', 'Z').replace(' ', 'T')) : Number.NaN;
     if (Number.isFinite(t)) {
-      expiry = new Date(t).toISOString();
       days = Math.floor((t - d.clock.now().getTime()) / 86_400_000);
-      if (gh.token_ref.startsWith('secret:')) d.secrets.setExpiry(gh.token_ref.slice(7), expiry);
+      if (gh.token_ref.startsWith('secret:')) d.secrets.setExpiry(gh.token_ref.slice(7), new Date(t).toISOString());
     }
+    expiresIn = days !== null ? `expires in ${days} days` : 'no expiry';
   }
-  const metric = [problems.length ? 'token scope missing' : 'token scope OK', days !== null ? `expires in ${days} days` : 'no expiry'].join(
-    ' · ',
-  );
-  const detail = `issues + evidence branch ${gh.evidence_branch} on ${gh.repo}${problems.length ? ` · ${problems.join(' · ')}` : ''}`;
-  if (problems.length) return { status: 'fail', detail, metric, fix: TOKEN_FIX(gh.repo) };
-  if (days !== null && days < 14) return { status: days < 0 ? 'fail' : 'warn', detail, metric, fix: TOKEN_FIX(gh.repo) };
+  const metric = [
+    auth.app ? `app ${auth.app.bot}` : 'personal token',
+    problems.length ? 'token scope missing' : 'token scope OK',
+    expiresIn,
+  ].join(' · ');
+  const notes = auth.note ? [...problems, auth.note] : problems;
+  const detail = `issues + evidence branch ${gh.evidence_branch} on ${gh.repo} via ${via}${notes.length ? ` · ${notes.join(' · ')}` : ''}`;
+  if (problems.length) return { status: 'fail', detail, metric, fix };
+  if (auth.note) return { status: 'warn', detail, metric, fix };
+  if (days !== null && days < 14) return { status: days < 0 ? 'fail' : 'warn', detail, metric, fix };
   return { status: 'ok', detail, metric };
 }
 

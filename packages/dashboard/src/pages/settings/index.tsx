@@ -3,10 +3,11 @@ import { Navigate, useParams } from 'react-router';
 import { AppearanceSection } from './Appearance.js';
 import { BrainSection } from './Brain.js';
 import { DataSection } from './Data.js';
+import { GitHubSection } from './GitHub.js';
 import { HealthSection } from './Health.js';
 import { HostsSection } from './Hosts.js';
 import { LimitsSection } from './Limits.js';
-import { GitHubSection, TargetSection } from './Project.js';
+import { TargetSection } from './Project.js';
 import { SecretsSection } from './Secrets.js';
 import { VisionSection } from './Vision.js';
 

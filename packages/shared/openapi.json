@@ -2439,6 +2439,49 @@
         }
       }
     },
+    "/api/v1/findings/{finding_id}/repro.pdf": {
+      "get": {
+        "operationId": "getFindingReproPdf",
+        "summary": "The repro as one PDF: a cover page and one page per step with its screenshot (cached by evidence hash)",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The repro as one PDF: a cover page and one page per step with its screenshot (cached by evidence hash)",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/findings/{finding_id}/actions": {
       "post": {
         "operationId": "findingAction",

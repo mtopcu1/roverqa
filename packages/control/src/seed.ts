@@ -234,6 +234,14 @@ export async function seedFixtures(ctl: Control, b: FixtureBundle, opts: { blobs
     shas.add(s.screenshot_after.sha256);
     if (s.screenshot_before) shas.add(s.screenshot_before.sha256);
   }
+  // Finding evidence: crops and the symptom checks' before/after images (the step viewer and the repro PDF show them).
+  for (const f of b.findings) {
+    for (const e of f.evidence) if (e.kind === 'screenshot' || e.kind === 'crop') shas.add(e.image.sha256);
+    for (const a of f.repro_attempts) {
+      if (a.vision_check) shas.add(a.vision_check.image.sha256);
+      if (a.vision_check?.before_image) shas.add(a.vision_check.before_image.sha256);
+    }
+  }
   let blobs = 0;
   for (const sha of shas) {
     const file = join(blobsDir, `${sha}.png`);
