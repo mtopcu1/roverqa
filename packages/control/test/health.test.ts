@@ -1,7 +1,8 @@
 // Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
 // embedder. No network.
 import { HealthReport, HealthSummary, type LiveEvent, VisionEndpoint } from '@roverqa/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { writeAppSecret } from '../src/github/app/credentials.js';
 import type { CheckDeps } from '../src/health/checks.js';
 import {
   checkAgents,
@@ -16,6 +17,7 @@ import {
 import { ManualClock } from '../src/util/clock.js';
 import { testControl, VISION } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
+import { GitHubAppMock } from './helpers/github-app-mock.js';
 
 type Route = (init: RequestInit | undefined) => Response | Promise<Response>;
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -65,13 +67,19 @@ function vllm(over: { maxLen?: number | null; reasoning?: string; models?: strin
 let t: ReturnType<typeof testControl>;
 afterEach(() => t?.close());
 
-function setup(routes: Record<string, Route>, validate: CheckDeps['validateClaudeToken'] = async () => ({ ok: true, detail: 'ok' })) {
+function setup(
+  routes: Record<string, Route>,
+  validate: CheckDeps['validateClaudeToken'] = async () => ({ ok: true, detail: 'ok' }),
+  app?: GitHubAppMock,
+) {
   const clock = new ManualClock('2026-11-24T12:00:00.000Z');
   const f = fakeFetch(routes);
   const validations: string[] = [];
+  if (app) app.now = () => clock.now().getTime();
   t = testControl({
     clock,
     fetch: f,
+    ...(app ? { githubFetch: app.fetch } : {}),
     githubApi: 'https://gh.test',
     validateClaudeToken: async (token, model) => {
       validations.push(token);
@@ -253,7 +261,8 @@ describe('GitHub check', () => {
     expect((await checkGitHub(deps, p())).status).toBe('fail'); // not set yet
     put('GITHUB_TOKEN', 'github_pat_abcdef123456');
     const r = await checkGitHub(deps, p());
-    expect(r).toMatchObject({ status: 'ok', metric: 'token scope OK · expires in 74 days' });
+    expect(r).toMatchObject({ status: 'ok', metric: 'personal token · token scope OK · expires in 74 days' });
+    expect(r.detail).toBe('issues + evidence branch rover-evidence on example-org/taskboard via personal token secret:GITHUB_TOKEN');
     expect(f.calls.at(-1)!.auth).toBe('Bearer github_pat_abcdef123456');
     expect(t.ctl.secrets.getSecret('GITHUB_TOKEN')!.expires_at).toBe('2027-02-06T12:00:00.000Z');
   });
@@ -273,7 +282,66 @@ describe('GitHub check', () => {
     t.close();
     const rejected = setup(repo({ message: 'Bad credentials' }, {}, 401));
     rejected.put('GITHUB_TOKEN', 'ghp_abcdef123456');
-    expect(await checkGitHub(rejected.deps, p())).toMatchObject({ status: 'fail', detail: 'token rejected (invalid or expired)' });
+    expect(await checkGitHub(rejected.deps, p())).toMatchObject({
+      status: 'fail',
+      detail: 'personal token secret:GITHUB_TOKEN: token rejected (invalid or expired)',
+    });
+  });
+});
+
+describe('GitHub check with the GitHub App', () => {
+  const p = () => fixtures().project;
+  const repoOk = { 'https://gh.test/repos/example-org/taskboard': () => json({ has_issues: true, permissions: { push: true } }) };
+  const connect = (gh: GitHubAppMock) => {
+    writeAppSecret(t.ctl.secrets, 'id', gh.appId);
+    writeAppSecret(t.ctl.secrets, 'slug', gh.slug);
+    writeAppSecret(t.ctl.secrets, 'pem', gh.pem);
+  };
+
+  it('reports the app, its permissions and when the token renews', async () => {
+    const gh = new GitHubAppMock();
+    const { deps, f } = setup(repoOk, undefined, gh);
+    connect(gh);
+    const r = await checkGitHub(deps, p());
+    expect(r).toMatchObject({
+      status: 'ok',
+      detail: 'issues + evidence branch rover-evidence on example-org/taskboard via GitHub App rover-qa-test[bot]',
+      metric: 'app rover-qa-test[bot] · token scope OK · token renews in 55 min',
+    });
+    expect(f.calls.at(-1)!.auth).toBe(`Bearer ${gh.minted[0]}`);
+  });
+
+  it('fails with an install hint when a permission is missing or the app is not installed', async () => {
+    const gh = new GitHubAppMock();
+    gh.permissions = { issues: 'read', metadata: 'read' };
+    const { deps } = setup(repoOk, undefined, gh);
+    connect(gh);
+    const r = await checkGitHub(deps, p());
+    expect(r.status).toBe('fail');
+    expect(r.detail).toContain('app lacks issues: write, contents: write');
+    expect(r.fix).toContain('https://github.com/apps/rover-qa-test/installations/new');
+    t.close();
+    const none = new GitHubAppMock();
+    none.installedOn.clear();
+    vi.stubEnv('GITHUB_TOKEN', '');
+    const s = setup(repoOk, undefined, none);
+    connect(none);
+    const r2 = await checkGitHub(s.deps, p());
+    expect(r2).toMatchObject({ status: 'fail', detail: expect.stringContaining('is not installed on example-org/taskboard') });
+    expect(r2.fix).toContain('Install the app on example-org/taskboard');
+    vi.unstubAllEnvs();
+  });
+
+  it('warns when the PAT stands in for an app that cannot serve the repo', async () => {
+    const gh = new GitHubAppMock();
+    gh.installedOn.clear();
+    vi.stubEnv('GITHUB_TOKEN', 'github_pat_abcdef123456');
+    const { deps } = setup(repoOk, undefined, gh);
+    connect(gh);
+    const r = await checkGitHub(deps, p());
+    expect(r.status).toBe('warn');
+    expect(r.detail).toContain('using the personal token env:GITHUB_TOKEN');
+    vi.unstubAllEnvs();
   });
 });
 
