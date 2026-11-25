@@ -66,7 +66,7 @@ describe('getGitHubToken: fallback order', () => {
     expect(e.message).toBe(
       'no GitHub credentials for example-org/taskboard: connect GitHub in Settings → GitHub & issues, or set env:GITHUB_TOKEN',
     );
-    await expect(tokens.getGitHubToken({ ...project, github: null })).rejects.toThrow('has no GitHub target configured');
+    await expect(tokens.getGitHubToken({ ...project, github: null })).rejects.toThrow('no GitHub repository is connected');
   });
 
   it('prefers an installation token for the repo when an app is connected', async () => {

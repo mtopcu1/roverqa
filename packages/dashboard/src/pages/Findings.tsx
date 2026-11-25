@@ -431,11 +431,22 @@ function FindingDetail({
             Open issue #{f.issue.number}
           </a>
         ) : (
-          allowed.file && (
-            <button type="button" className="btn primary" disabled={action.isPending} onClick={() => act('file_issue')}>
+          allowed.file &&
+          (project_ && !project_.github ? (
+            // No repository to file to: say how to connect one instead of letting the click fail.
+            <span className="row file-issue-off" data-testid="file-issue-disabled">
+              <button type="button" className="btn primary" disabled aria-describedby="file-issue-hint">
+                Create GitHub issue
+              </button>
+              <span id="file-issue-hint" className="meta">
+                <Link to="/settings/github">Connect a GitHub repository in Settings</Link> to file issues
+              </span>
+            </span>
+          ) : (
+            <button type="button" className="btn primary" disabled={action.isPending || !project_} onClick={() => act('file_issue')}>
               Create GitHub issue
             </button>
-          )
+          ))
         )}
         <ReproPdfButton
           api={api}
