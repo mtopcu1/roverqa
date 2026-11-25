@@ -732,6 +732,15 @@ export const API_ROUTES = [
   },
   {
     method: 'post',
+    path: v1('/uncertain-pairs/{pair_id}/reopen'),
+    operationId: 'reopenUncertainPair',
+    summary: 'Re-open a resolved pair: drops the decision and undoes its merge or split',
+    tag: 'map',
+    params: z.object({ pair_id: id('uncertainPair') }),
+    response: UncertainPair,
+  },
+  {
+    method: 'post',
     path: v1('/projects/{project_id}/map/recompute'),
     operationId: 'recomputeMap',
     summary: 'Recompute the derived layer from raw observations and corrections',

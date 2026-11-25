@@ -207,6 +207,9 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     return data.observations.map((o) => ({ observation: o, member: members.get(o.id) ?? null }));
   }
 
+  /** The map before a pair was resolved as "same" (a merge), so re-opening the pair can restore it. */
+  const mapBefore = new Map<string, Pick<typeof data, 'screens' | 'screen_members' | 'transitions'>>();
+
   function applyCorrection(change: ApiBody<'createCorrection'>): MapCorrection {
     const c: MapCorrection = {
       id: nextId('cor'),
@@ -802,6 +805,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     resolveUncertainPair: (a) => {
       const p = find(data.uncertain_pairs, a.params?.pair_id, 'uncertain pair');
       if (a.body!.same) {
+        // Control undoes the merge by replaying without it; the fixture keeps the map as it was instead.
+        mapBefore.set(p.id, clone({ screens: data.screens, screen_members: data.screen_members, transitions: data.transitions }));
         const c = applyCorrection({
           kind: 'merge',
           anchor_observation_ids: [
@@ -813,6 +818,18 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         });
         Object.assign(p, { status: 'resolved_same', resolution_correction_id: c.id });
       } else p.status = 'resolved_different';
+      return p;
+    },
+    reopenUncertainPair: (a) => {
+      const p = find(data.uncertain_pairs, a.params?.pair_id, 'uncertain pair');
+      if (p.status === 'open') throw new ApiRequestError(409, 'conflict', `uncertain pair ${p.id} is already open`);
+      const c = data.corrections.find((x) => x.id === p.resolution_correction_id);
+      if (c && !c.undone_at) c.undone_at = new Date(now()).toISOString();
+      const before = mapBefore.get(p.id);
+      if (before) Object.assign(data, before);
+      mapBefore.delete(p.id);
+      Object.assign(p, { status: 'open', resolution_correction_id: null });
+      bumpMap('correction');
       return p;
     },
     recomputeMap: () => {

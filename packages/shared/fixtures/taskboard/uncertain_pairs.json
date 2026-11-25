@@ -24,5 +24,31 @@
   "resolution_correction_id": null,
   "created_at": "2026-11-20T09:07:50.205Z",
   "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "unc_tb0003",
+  "project_id": "prj_taskboard",
+  "observation_id": "obs_tb0014",
+  "candidate_screen_id": "scr_tasks",
+  "assigned_screen_id": "scr_tasksempty",
+  "similarity": 0.976,
+  "grey_zone_choice": "none",
+  "status": "open",
+  "resolution_correction_id": null,
+  "created_at": "2026-11-20T09:03:53.029Z",
+  "derivation_id": "drv_taskboard0007"
+ },
+ {
+  "id": "unc_tb0004",
+  "project_id": "prj_taskboard",
+  "observation_id": "obs_tb0106",
+  "candidate_screen_id": "scr_tasknew",
+  "assigned_screen_id": "scr_taskedit",
+  "similarity": 0.974,
+  "grey_zone_choice": "none",
+  "status": "open",
+  "resolution_correction_id": null,
+  "created_at": "2026-11-21T14:05:31.762Z",
+  "derivation_id": "drv_taskboard0007"
  }
 ]

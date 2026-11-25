@@ -1712,6 +1712,28 @@ function main() {
       created_at: labelsObs.captured_at,
       derivation_id: DRV,
     });
+  // Two more look-alikes for the review pass: an empty task list vs the list, an edit dialog vs the new-task dialog.
+  const lookAlikes: [string, string, number][] = [
+    ['tasks_empty', 'tasks', 0.976],
+    ['task_edit', 'task_new', 0.974],
+  ];
+  lookAlikes.forEach(([own, candidate, similarity], i) => {
+    const o = observations.filter((x) => members.find((m) => m.observation_id === x.id)?.screen_id === screenId(own))[1];
+    if (!o) return;
+    uncertain.push({
+      id: `unc_tb000${i + 3}`,
+      project_id: PROJECT,
+      observation_id: o.id,
+      candidate_screen_id: screenId(candidate),
+      assigned_screen_id: screenId(own),
+      similarity,
+      grey_zone_choice: 'none',
+      status: 'open',
+      resolution_correction_id: null,
+      created_at: o.captured_at,
+      derivation_id: DRV,
+    });
+  });
 
   const screens: Screen[] = SCREENS.filter((d) => seenScreens.has(d.key)).map((d) => {
     const mine = members.filter((m) => m.screen_id === screenId(d.key));
