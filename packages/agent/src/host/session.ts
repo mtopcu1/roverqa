@@ -49,7 +49,7 @@ import {
 } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import { CredentialFieldMasker } from '../masking/index.js';
-import { runSuspectGate } from '../repro/gate.js';
+import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { ActOutcome, Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
@@ -94,6 +94,8 @@ export const HINT_EVERY_ACTS = 3;
 export const CLAIM_RENEW_EVERY_STEPS = 3;
 /** Acts the diversity brake refuses in a row before it lets one through (a dialog may need closing first). */
 export const MAX_BRAKE_REFUSALS = 2;
+/** Acts and scrolls kept for the suspect gate's walk-back (see walkBackTrigger()). */
+export const STEP_HISTORY = 20;
 
 /** The refusal the brain gets for an act inside the braked area that isn't a shortlist target. */
 export function brakeHint(brake: { area: string; share: number }, elsewhere: ShortlistTarget[]): string {
@@ -217,6 +219,8 @@ export class SessionHost {
     instruction?: string;
     screenName?: string | null;
   } | null = null;
+  /** The session's latest acts and scrolls, oldest first, for the gate's walk-back to the step that first showed a symptom. */
+  private readonly stepHistory: RecordedStep[] = [];
   /** Slow-response findings raised in this session (screen + instruction), so a slow element is reported once. */
   private readonly slowRaised = new Set<string>();
   readonly ledger = new ExplorationLedger();
@@ -1074,6 +1078,14 @@ export class SessionHost {
       instruction,
       screenName: prevObs?.location.name ?? null,
     };
+    this.recordStep({
+      stepId: draft.id,
+      verification,
+      instruction,
+      before: { png: before.png, ref: before.ref },
+      after: { png: after.png, ref: after.ref },
+      screenId: o?.location.screen_id ?? run.cheapCheck?.screenId ?? null,
+    });
     this.renewClaim();
     if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
       this.raiseSlowResponse(draft.id, instruction, prevObs, response, before, quiet, after);
@@ -1377,6 +1389,7 @@ export class SessionHost {
 
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
     const draft = this.beginStep();
+    const prior = this.lastScreenshot;
     const t0 = Date.now();
     await this.hands.scroll(direction, amount);
     const actMs = Date.now() - t0;
@@ -1435,7 +1448,22 @@ export class SessionHost {
         error: null,
       },
     );
+    // A scroll can cause a bug too (lazy loading, sticky headers) or reveal one: the walk-back may make it the trigger.
+    if (prior)
+      this.recordStep({
+        stepId: draft.id,
+        verification: null,
+        instruction: `scroll ${direction} ${amount}`,
+        before: { png: prior.png, ref: prior.ref },
+        after: { png: shot.png, ref: shot.ref },
+        screenId: o.location.screen_id,
+      });
     return this.view(o, draft.seq);
+  }
+
+  private recordStep(s: RecordedStep): void {
+    this.stepHistory.push(s);
+    if (this.stepHistory.length > STEP_HISTORY) this.stepHistory.shift();
   }
 
   /**
@@ -1749,7 +1777,12 @@ export class SessionHost {
       decisionOnFull: this.ctx.cost.symptom_decision_on_full,
       visualChecks: this.ctx.cost.ask_clipping_contrast,
       kind: a.symptom_kind ?? 'static',
+      history: this.stepHistory,
+      screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
     });
+    // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
+    const moved = g.triggerStepId && g.triggerStepId !== this.lastStepId ? g.triggerStepId : null;
+    const stepId = moved ?? this.lastStepId!;
     this.count('check_calls', g.symptom.calls.length);
     this.count(
       'check_input_tokens',
@@ -1769,12 +1802,19 @@ export class SessionHost {
     // with three frames, and a "no reaction" is its own kind (docs/findings.md#no-reaction).
     const last = this.lastActVerification;
     const reaction = last?.stepId === this.lastStepId ? last.verification.response?.reaction : undefined;
-    const timed = (reaction === 'second_click' || reaction === 'none') && last?.firstTry && last.before && last.after ? last : null;
+    const timed =
+      !moved && (reaction === 'second_click' || reaction === 'none') && last?.firstTry && last.before && last.after ? last : null;
     const kind: FindingKind = timed && reaction === 'none' ? 'no_reaction' : 'bug';
-    let evidence: SuspectReport['evidence'] = [
-      { kind: 'screenshot', image: shot.ref, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
-      { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
-    ];
+    let evidence: SuspectReport['evidence'] = moved
+      ? [
+          { kind: 'screenshot', image: g.symptom.check.image, step_id: stepId, caption: 'Screen right after the step that caused it' },
+          { kind: 'screenshot', image: shot.ref, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+          { kind: 'step', step_id: stepId, caption: 'Step that led here' },
+        ]
+      : [
+          { kind: 'screenshot', image: shot.ref, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+          { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
+        ];
     let timing: FindingTiming | null = null;
     if (timed) {
       const r = timed.verification.response!;
@@ -1799,7 +1839,7 @@ export class SessionHost {
         project_id: this.ctx.projectId,
         job_id: this.ctx.jobId,
         session_id: this.ctx.sessionId,
-        step_id: this.lastStepId!,
+        step_id: stepId,
         screen_id: this.lastObs?.location.screen_id ?? null,
         ...(kind !== 'bug' ? { kind } : {}),
         title: mask(a.title),
@@ -1809,7 +1849,7 @@ export class SessionHost {
         actual: mask(a.actual),
         reported_steps: mask(a.steps),
         symptom_check: mask(a.symptom_check),
-        ...(a.symptom_kind ? { symptom_kind: a.symptom_kind } : {}),
+        symptom_kind: a.symptom_kind ?? 'static',
         evidence,
         reported_at: nowIso(),
         gate: g.gate,

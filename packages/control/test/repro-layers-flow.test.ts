@@ -100,7 +100,7 @@ const waitStatus = (id: string, ...s: FindingStatus[]) => waitFor(id, (f) => s.i
 const waitDone = (id: string) => waitFor(id, (f) => f.repro_analysis?.status === 'done');
 
 /** Discovery job with the first `n` recorded steps of a fixture session. */
-async function exploreSteps(n = 10): Promise<Step[]> {
+async function exploreSteps(n = 10, tail: (steps: Step[]) => Step[] = (x) => x): Promise<Step[]> {
   const run = await api('POST', '/api/v1/projects/prj_taskboard/runs', {
     fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
   });
@@ -125,6 +125,7 @@ async function exploreSteps(n = 10): Promise<Step[]> {
     .sort((a, c) => a.seq - c.seq)
     .slice(0, n)
     .map((s) => ({ ...s, job_id: job.id, run_id: run.body.id, session_id: SESSION }));
+  steps.push(...tail(steps).slice(steps.length));
   let last = 0;
   for (const s of steps) {
     const obs: ScreenObservation[] = b.observations.filter((o) => o.step_id === s.id).map((o) => ({ ...o, session_id: SESSION }));
@@ -229,9 +230,11 @@ async function playAnalysis(candidates: ReproCandidate[] | null, error: string |
 }
 
 /** A suspect on the first `n` steps: its verification starts with layer 1, no full-path round first. */
-async function verifying(n = 10): Promise<{ f: Finding; steps: Step[] }> {
-  const steps = await exploreSteps(n);
+async function verifying(n = 10, tail?: (steps: Step[]) => Step[]): Promise<{ f: Finding; steps: Step[] }> {
+  const steps = await exploreSteps(n, tail);
   const s = suspect(steps);
+  // A scroll has no act verification: the agent's gate sends no act for it.
+  if (steps.at(-1)!.tool === 'scroll') s.gate = { ...s.gate!, act: null };
   agent.durable('finding.suspect', { suspect: s });
   const f = await waitFor(s.finding_id, (x) => x.status === 'repro_queued' && x.repro_analysis?.status === 'running');
   return { f, steps };
@@ -349,6 +352,40 @@ describe('verification: the layers are the repro', () => {
     expect(a.note).toMatch(/1 more candidates ignored \(cap 2\)/);
     expect(a.metrics).toMatchObject({ replays: 6, analyses: 1 });
     expect(a.full_path.find((s) => s.source_step_id === cause.id)).toMatchObject({ relevance: 'verified', reason: 'deletes a task' });
+  });
+
+  it('regression: a scroll that only reveals an older bug is the trigger; layer 2 adds the filter back → confirmed', async () => {
+    // The gate's walk-back made "scroll down" the trigger (the bug was below the fold); the filter that caused it is an
+    // earlier step. Layer 1 (scroll alone on a fresh app) can't show it; layer 2 replays the filter, then the scroll.
+    const scrollAfter = (steps: Step[]): Step[] => {
+      const prev = steps.at(-1)!;
+      const scroll: Step = {
+        ...prev,
+        id: 'stp_scrollrev01',
+        seq: prev.seq + 1,
+        tool: 'scroll',
+        instruction: 'scroll down page',
+        substeps: [],
+        screenshot_before: prev.screenshot_after,
+        result: { status: 'ok', summary: null, error: null },
+      };
+      return [...steps, scroll];
+    };
+    const { f, steps } = await verifying(12, scrollAfter);
+    const trigger = steps.at(-1)!;
+    expect(trigger.tool).toBe('scroll');
+    const direct = await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
+    expect(direct.repro!.path.find((s) => s.trigger)).toMatchObject({ source_step_id: trigger.id });
+    const filter = steps.findLast((s) => /filter the task list/.test(s.instruction ?? ''))!;
+    await playAnalysis([
+      { summary: 'The filter makes the range wrong', causes: [{ step_id: filter.id, reason: 'filters the list' }], setup: [] },
+    ]);
+    const replay = await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    expect(replay.repro!.path.filter((s) => s.role === 'cause').map((s) => s.source_step_id)).toEqual([filter.id]);
+    expect(replay.repro!.path.find((s) => s.trigger)).toMatchObject({ source_step_id: trigger.id });
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.repro_analysis).toMatchObject({ layer: 'recorded', verified: true });
   });
 
   it('layer 3: recorded fails, the brain gets what was tried and a setup wait reproduces → Inferred', async () => {

@@ -28,7 +28,7 @@ flowchart LR
 
 | Stage | What Rover does |
 |---|---|
-| Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. A click that gets no reaction at all is the exception ([below](#slow-response-and-no-reaction)). |
+| Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. A click that gets no reaction at all is the exception ([below](#slow-response-and-no-reaction)). A bug reported a few steps late (after a scroll or a second look) is moved back to the step where it first showed. |
 | Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
 | Repro | Tries the shortest path first, then longer ones, then the full recorded path, 3 attempts each on a reset app ([below](#shortest-repro-path)). A symptom that was already visible before the last step doesn't count. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
