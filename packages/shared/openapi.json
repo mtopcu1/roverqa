@@ -8149,6 +8149,9 @@
           "symptom_check": {
             "type": "string"
           },
+          "symptom_kind": {
+            "$ref": "#/components/schemas/SymptomKind"
+          },
           "screen_id": {
             "anyOf": [
               {
@@ -8200,6 +8203,23 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "sightings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingSighting"
+            }
+          },
+          "path_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "gate": {
             "anyOf": [
@@ -8418,6 +8438,56 @@
         },
         "required": [
           "position"
+        ],
+        "additionalProperties": false
+      },
+      "FindingSighting": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+          },
+          "step_id": {
+            "type": "string",
+            "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+          },
+          "reported_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "symptom_check": {
+            "type": "string"
+          },
+          "symptom_kind": {
+            "$ref": "#/components/schemas/SymptomKind"
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "first",
+              "same_screen_symptom",
+              "semantic"
+            ]
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "finding_id",
+          "session_id",
+          "step_id",
+          "reported_at",
+          "symptom_check",
+          "rule",
+          "score"
         ],
         "additionalProperties": false
       },
@@ -10738,6 +10808,9 @@
                   "symptom_check": {
                     "type": "string"
                   },
+                  "symptom_kind": {
+                    "$ref": "#/components/schemas/SymptomKind"
+                  },
                   "crop_hint": {
                     "anyOf": [
                       {
@@ -11141,6 +11214,54 @@
             "additionalProperties": false
           }
         ]
+      },
+      "LocatedAction": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "action_type": {
+            "type": "string"
+          },
+          "locate_prompt": {
+            "type": "string"
+          },
+          "center": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "rect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "step",
+          "action_type",
+          "locate_prompt",
+          "center",
+          "rect"
+        ],
+        "additionalProperties": false
       },
       "Location": {
         "type": "object",
@@ -12740,6 +12861,9 @@
               "symptom_check": {
                 "type": "string"
               },
+              "symptom_kind": {
+                "$ref": "#/components/schemas/SymptomKind"
+              },
               "reported_steps": {
                 "type": "string"
               }
@@ -12979,6 +13103,12 @@
                 "type": "null"
               }
             ]
+          },
+          "located": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocatedAction"
+            }
           }
         },
         "required": [
@@ -13561,6 +13691,55 @@
                 "type": "null"
               }
             ]
+          },
+          "from_screen": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "screen_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "phash": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{16}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "screen_id",
+                  "name",
+                  "phash"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_before": {
+            "type": "boolean"
           },
           "setup": {
             "anyOf": [
@@ -16718,6 +16897,9 @@
           "symptom_check": {
             "type": "string"
           },
+          "symptom_kind": {
+            "$ref": "#/components/schemas/SymptomKind"
+          },
           "evidence": {
             "minItems": 1,
             "type": "array",
@@ -16756,6 +16938,13 @@
           "reported_at"
         ],
         "additionalProperties": false
+      },
+      "SymptomKind": {
+        "type": "string",
+        "enum": [
+          "static",
+          "change"
+        ]
       },
       "TargetApp": {
         "type": "object",
@@ -18032,6 +18221,9 @@
                 "type": "null"
               }
             ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SymptomKind"
           }
         },
         "required": [
