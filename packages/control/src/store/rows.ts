@@ -114,6 +114,7 @@ export const jobFromRow = (r: Row): Job => ({
   started_at: r.started_at,
   ended_at: r.ended_at,
   outcome_summary: r.outcome_summary,
+  ...(r.priority ? { priority: r.priority } : {}),
   ...(r.app_instance_json ? { app_instance: j(r.app_instance_json) } : {}),
 });
 export const jobToRow = (x: Job): Row => ({
@@ -130,6 +131,7 @@ export const jobToRow = (x: Job): Row => ({
   started_at: x.started_at,
   ended_at: x.ended_at,
   outcome_summary: x.outcome_summary,
+  priority: x.priority ?? 0,
   app_instance_json: x.app_instance ? json(x.app_instance) : null,
 });
 
@@ -443,6 +445,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     ...(r.sightings_json ? { sightings: j<NonNullable<Finding['sightings']>>(r.sightings_json) } : {}),
     ...(r.path_source ? { path_source: r.path_source } : {}),
     ...(r.inconclusive_reason ? { inconclusive_reason: r.inconclusive_reason } : {}),
+    ...(r.priority ? { priority: r.priority } : {}),
   };
 }
 
