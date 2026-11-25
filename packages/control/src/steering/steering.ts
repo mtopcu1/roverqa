@@ -36,6 +36,7 @@ import {
   type FrontierInput,
   type FrontierScreen,
   type FrontierTarget,
+  mergeAreas,
   scoreOpenExits,
   seededRng,
   shortlist,
@@ -322,7 +323,7 @@ export class Steering {
     return dist;
   }
 
-  /** This job's steps per area (the screen each step ended on). */
+  /** This job's steps per area (the screen each step ended on), "Task" and "Tasks" merged (`mergeAreas`). */
   areaSteps(jobIds: string[]): Map<string, number> {
     const out = new Map<string, number>();
     if (jobIds.length === 0) return out;
@@ -336,7 +337,7 @@ export class Steering {
     )) {
       out.set(r.area, r.n);
     }
-    return out;
+    return mergeAreas(out);
   }
 
   private activeTargetClaims(projectId: string): Row[] {

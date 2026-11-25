@@ -366,16 +366,22 @@ export class Runs {
     this.saveJob({ ...job, status: 'starting', started_at: job.started_at ?? this.now() });
   }
 
-  onJobRejected(agentId: string, jobId: string, _reason: string): void {
+  onJobRejected(agentId: string, jobId: string, reason: string): void {
     const job = this.store.job(jobId);
     if (job.agent_id !== agentId) return;
-    const set = this.rejectedBy.get(jobId) ?? new Set();
-    set.add(agentId);
-    this.rejectedBy.set(jobId, set);
+    // A paused agent takes the job after "resume": don't rule it out for this job, just stop offering it work.
+    const paused = reason === 'agent paused';
+    if (!paused) {
+      const set = this.rejectedBy.get(jobId) ?? new Set();
+      set.add(agentId);
+      this.rejectedBy.set(jobId, set);
+    }
     this.placer?.release(jobId);
     this.db.transaction(() => {
       this.store.putJob({ ...job, status: 'queued', agent_id: null });
-      this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
+      this.db
+        .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
+        .run(paused ? 'paused' : 'online', agentId, jobId);
     })();
     this.emitJob(this.store.job(jobId));
     this.emitAgent(agentId);

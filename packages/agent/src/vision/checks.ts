@@ -10,16 +10,22 @@ export interface SymptomAnswer {
   ms: number;
 }
 
+/**
+ * The symptom question's prompt. What is visible comes first, then the answer: with the answer first, a small model
+ * answered "no" to `Does the footer read "Showing 1-6 of 5"?` and explained "The footer reads 'Showing 1-6 of 5',
+ * which is incorrect": the screen looked wrong, so it said no. In R2, 9 of 21 gate rejections were such answers.
+ */
+export function symptomPrompt(question: string): string {
+  return `Answer a yes/no question about this screenshot. Judge only what is visible.
+Question: ${question}
+First describe what the screenshot shows for this question, then answer. The answer is "yes" when the screenshot shows what the question describes, even if that looks wrong or like a bug; "no" only when it shows something else.
+Return ONLY JSON: {"explanation": "<one short sentence: what is visible>", "answer": "yes" | "no" | "unclear"}`;
+}
+
 /** "Does the screen show X?" on one (optionally cropped) image (SPEC §20, findings). */
 export async function checkSymptom(vision: VisionCaller, png: Buffer, question: string, crop?: Rect | null): Promise<SymptomAnswer> {
   const image = crop ? cropPng(png, crop, 24).png : png;
-  const r = await vision.call(
-    image,
-    `Answer a yes/no question about this screenshot. Judge only what is visible.
-Question: ${question}
-Return ONLY JSON: {"answer": "yes" | "no" | "unclear", "explanation": "<one short sentence>"}`,
-    { json: true, maxTokens: 200 },
-  );
+  const r = await vision.call(image, symptomPrompt(question), { json: true, maxTokens: 200 });
   const j = (extractJson(r.text) ?? {}) as { answer?: string; explanation?: string };
   const a = String(j.answer ?? '').toLowerCase();
   return {

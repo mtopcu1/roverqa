@@ -214,6 +214,30 @@ describe('agent WebSocket: lost jobs', () => {
   });
 });
 
+describe('agent WebSocket: pause', () => {
+  it('a paused agent that refuses a job gets it again after resume, and nothing meanwhile', async () => {
+    await startDiscoveryRun();
+    const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    await agent.connect();
+    const assign = (await agent.waitFor((m) => m.type === 'job.assign', { includePast: true })) as Extract<
+      ControlMessage,
+      { type: 'job.assign' }
+    >;
+    const jobId = assign.payload.job.id;
+    await agent.acked(agent.durable('job.rejected', { job_id: jobId, reason: 'agent paused' }));
+    expect(srv.control.store.job(jobId)).toMatchObject({ status: 'queued', agent_id: null });
+    expect(srv.control.store.agent(agent.agentId!)?.status).toBe('paused');
+    await agent.heartbeat('paused');
+    expect(srv.control.store.job(jobId).status).toBe('queued');
+    // Resumed: the next idle heartbeat makes it available, and the same job comes back to it.
+    const again = agent.waitFor((m) => m.type === 'job.assign' && m.payload.job.id === jobId);
+    await agent.heartbeat('idle');
+    await again;
+    expect(srv.control.store.job(jobId).agent_id).toBe(agent.agentId);
+    await agent.close();
+  });
+});
+
 describe('agent WebSocket: handshake', () => {
   it('rejects a bad token with 4001', async () => {
     const agent = new FakeAgent({ url: srv.url, token: 'nope' });
