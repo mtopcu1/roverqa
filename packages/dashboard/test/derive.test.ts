@@ -56,7 +56,7 @@ describe('findings', () => {
     expect(lifecycle({ ...base, status: 'known_limit' }).map((s) => s.label)).toEqual(['Suspect', 'Known limit']);
   });
   it('counts filter groups', () => {
-    expect(countByGroup(b.findings)).toEqual({ all: 3, suspect: 1, repro: 0, confirmed: 1, filed: 1, dismissed: 0 });
+    expect(countByGroup(b.findings)).toEqual({ all: 5, suspect: 1, repro: 0, confirmed: 2, filed: 2, dismissed: 0 });
   });
   it('offers only actions the contract allows', () => {
     expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false });

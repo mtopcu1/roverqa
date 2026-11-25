@@ -12,6 +12,7 @@ import {
   PROTOCOL_VERSION,
   ProjectConfig,
   type Run,
+  reproLogEntry,
   reproPdfFileName,
   type Screen,
 } from '@roverqa/shared';
@@ -444,6 +445,15 @@ export const handlers: Handlers = {
     );
   },
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id!),
+  exportReproLog: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    const rows = all<Row>(ctl.db, 'SELECT * FROM findings WHERE project_id = ? ORDER BY reported_at, id', params.project_id);
+    return {
+      project_id: params.project_id!,
+      exported_at: ctl.clock.now().toISOString(),
+      findings: rows.flatMap((r) => reproLogEntry(findingFromRow(ctl.db, r)) ?? []),
+    };
+  },
   getFindingReproPdf: async (ctl, { c, params }) => {
     const f = ctl.findings.get(params.finding_id!);
     const pdf = await ctl.reproPdf.render(f);

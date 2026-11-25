@@ -93,6 +93,8 @@ function reproAssignment(over: Partial<NonNullable<JobAssignment['repro']>> = {}
       symptom_check: 'Does the dialog show an error?',
       crop_hint: null,
       attempts: 3,
+      purpose: 'confirm',
+      hypothesis_id: null,
       reset: { url: null, command: null },
       title: 't',
       expected: 'e',

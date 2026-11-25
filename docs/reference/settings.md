@@ -190,6 +190,21 @@ From the `RunMetrics` schema in `packages/shared/src/model/runs.ts`.
 | `picks.random` | `integer` |
 | `picks.shortlist` | `integer` |
 | `project_id` | `string` |
+| `repro_layers.analysed` | `integer` |
+| `repro_layers.avg_steps_after` | `number` |
+| `repro_layers.avg_steps_before` | `number` |
+| `repro_layers.direct` | `integer` |
+| `repro_layers.findings[].finding_id` | `string` |
+| `repro_layers.findings[].layer` | `"direct" \| "recorded" \| "inferred" \| "unexplained" \| null` |
+| `repro_layers.findings[].replays` | `integer` |
+| `repro_layers.findings[].steps_after` | `integer` |
+| `repro_layers.findings[].steps_before` | `integer` |
+| `repro_layers.flaky` | `integer` |
+| `repro_layers.inferred` | `integer` |
+| `repro_layers.pending` | `integer` |
+| `repro_layers.recorded` | `integer` |
+| `repro_layers.replays` | `integer` |
+| `repro_layers.unexplained` | `integer` |
 | `run_id` | `string` |
 | `steps` | `integer` |
 | `steps_per_hour` | `number` |
@@ -282,6 +297,10 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `findings.known_limit_threshold` | `number` | `0.9` |
 | `findings.repro_attempts` | `integer` | `3` |
 | `findings.repro_confirm_min` | `integer` | `2` |
+| `findings.repro_layers.enabled` | `boolean` | `true` |
+| `findings.repro_layers.inferred` | `boolean` | `true` |
+| `findings.repro_layers.max_candidates` | `integer` | `2` |
+| `findings.repro_layers.max_hypotheses` | `integer` | `5` |
 | `findings.retry_unconfirmed_after_hours` | `number` | `24` |
 | `findings.seen_again_throttle_hours` | `number` | `24` |
 | `timeouts.act_ms` | `integer` | `180000` |

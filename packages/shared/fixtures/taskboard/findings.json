@@ -128,6 +128,478 @@
     }
    }
   ],
+  "repro_analysis": {
+   "status": "done",
+   "stage": null,
+   "layer": "direct",
+   "verified": true,
+   "flaky": false,
+   "cause": null,
+   "short_path": [
+    {
+     "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+     "transition_id": "trn_tb0001",
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "role": "preamble",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": "trn_tb0011",
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "role": "route",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Save with an empty title",
+     "transition_id": "trn_tb0016",
+     "expected_screen_id": "scr_tasknew",
+     "trigger": true,
+     "source_step_id": "stp_run1a1x021",
+     "actions": [],
+     "expected_after": null,
+     "role": "trigger",
+     "relevance": "verified",
+     "reason": null
+    }
+   ],
+   "full_path": [
+    {
+     "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x002",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Projects",
+     "transition_id": null,
+     "expected_screen_id": "scr_projects",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x003",
+     "actions": [],
+     "expected_after": {
+      "sha256": "3bbc0ca8962f1fdd5f3eb785fc9195a836c4a883ab2901f10729ff83c211804c",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x004",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"report\" into the search box and press Enter, then open the first result",
+     "transition_id": null,
+     "expected_screen_id": "scr_taskdetail",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x005",
+     "actions": [],
+     "expected_after": {
+      "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Back",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x006",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x007",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Tasks in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x008",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x009",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Tasks in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x010",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x011",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x012",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x013",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x014",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x015",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x016",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x017",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Members",
+     "transition_id": null,
+     "expected_screen_id": "scr_members",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x018",
+     "actions": [],
+     "expected_after": {
+      "sha256": "12c36113a917e9b85c5034faff62e738e9f946863e069888ef9e246ac4a6ea45",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x019",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x020",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Save with an empty title",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": true,
+     "source_step_id": "stp_run1a1x021",
+     "actions": [],
+     "expected_after": {
+      "sha256": "67af7f4d2c498bb753735826634cd05e7fe23b5a80e098c865ac89a2cb21510c",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "trigger",
+     "relevance": "verified",
+     "reason": null
+    }
+   ],
+   "hypotheses": [
+    {
+     "id": "hyp_tb0001",
+     "layer": "direct",
+     "rank": 1,
+     "summary": "Needs no history: open New task and click Save with an empty title",
+     "causes": [],
+     "setup": [],
+     "path": [
+      {
+       "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+       "transition_id": "trn_tb0001",
+       "expected_screen_id": "scr_board",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "preamble",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click New task",
+       "transition_id": "trn_tb0011",
+       "expected_screen_id": "scr_tasknew",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "route",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click Save with an empty title",
+       "transition_id": "trn_tb0016",
+       "expected_screen_id": "scr_tasknew",
+       "trigger": true,
+       "source_step_id": "stp_run1a1x021",
+       "actions": [],
+       "expected_after": null,
+       "role": "trigger",
+       "relevance": "verified",
+       "reason": null
+      }
+     ],
+     "status": "reproduced",
+     "job_id": "job_repro1",
+     "attempts": 3,
+     "reproduced": 3,
+     "note": null,
+     "created_at": "2026-11-20T11:31:18.900Z",
+     "ended_at": "2026-11-20T11:32:48.900Z"
+    }
+   ],
+   "metrics": {
+    "replays": 3,
+    "analyses": 0,
+    "steps_before": 20,
+    "steps_after": 3
+   },
+   "note": null,
+   "started_at": "2026-11-20T11:31:18.900Z",
+   "ended_at": "2026-11-20T11:32:58.900Z"
+  },
   "issue": {
    "repo": "example-org/taskboard",
    "number": 42,
@@ -295,6 +767,453 @@
     }
    }
   ],
+  "repro_analysis": {
+   "status": "done",
+   "stage": null,
+   "layer": "recorded",
+   "verified": true,
+   "flaky": false,
+   "cause": "Deleting the \"urgent\" task breaks the label filter for the remaining tasks",
+   "short_path": [
+    {
+     "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+     "transition_id": "trn_tb0001",
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "role": "preamble",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Tasks in the sidebar",
+     "transition_id": "trn_tb0008",
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "role": "route",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open the first task in the list, then click Delete",
+     "transition_id": null,
+     "expected_screen_id": "scr_taskdelete",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x005",
+     "actions": [],
+     "expected_after": {
+      "sha256": "b0aa9c56cc63dde9f6a8a77da5226e11e0128132226d3fa221abf1a8af45a85f",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "cause",
+     "relevance": "verified",
+     "reason": "Opens the first task, the only one labelled \"urgent\", and starts deleting it"
+    },
+    {
+     "instruction": "click Delete to confirm",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x006",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "cause",
+     "relevance": "verified",
+     "reason": "Confirms the delete; the label filter still offers \"urgent\" but its index lost the other tasks"
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": "trn_tb0009",
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": true,
+     "source_step_id": "stp_run2a1x011",
+     "actions": [],
+     "expected_after": null,
+     "role": "trigger",
+     "relevance": "verified",
+     "reason": null
+    }
+   ],
+   "full_path": [
+    {
+     "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x002",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x003",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Cancel",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x004",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open the first task in the list, then click Delete",
+     "transition_id": null,
+     "expected_screen_id": "scr_taskdelete",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x005",
+     "actions": [],
+     "expected_after": {
+      "sha256": "b0aa9c56cc63dde9f6a8a77da5226e11e0128132226d3fa221abf1a8af45a85f",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "cause",
+     "relevance": "verified",
+     "reason": "Opens the first task, the only one labelled \"urgent\", and starts deleting it"
+    },
+    {
+     "instruction": "click Delete to confirm",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x006",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "cause",
+     "relevance": "verified",
+     "reason": "Confirms the delete; the label filter still offers \"urgent\" but its index lost the other tasks"
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x007",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Cancel, then click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x008",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x009",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run2a1x010",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": true,
+     "source_step_id": "stp_run2a1x011",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "trigger",
+     "relevance": "verified",
+     "reason": null
+    }
+   ],
+   "hypotheses": [
+    {
+     "id": "hyp_tb0002",
+     "layer": "direct",
+     "rank": 1,
+     "summary": "Needs no history: filter the task list by \"urgent\"",
+     "causes": [],
+     "setup": [],
+     "path": [
+      {
+       "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+       "transition_id": "trn_tb0001",
+       "expected_screen_id": "scr_board",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "preamble",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click Tasks in the sidebar",
+       "transition_id": "trn_tb0008",
+       "expected_screen_id": "scr_tasks",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "route",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "filter the task list by label \"urgent\"",
+       "transition_id": "trn_tb0009",
+       "expected_screen_id": "scr_tasksempty",
+       "trigger": true,
+       "source_step_id": "stp_run2a1x011",
+       "actions": [],
+       "expected_after": null,
+       "role": "trigger",
+       "relevance": "likely",
+       "reason": null
+      }
+     ],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-21T16:11:15.681Z",
+     "ended_at": "2026-11-21T16:12:45.681Z"
+    },
+    {
+     "id": "hyp_tb0003",
+     "layer": "recorded",
+     "rank": 1,
+     "summary": "Deleting a labelled task leaves the label filter with a stale index",
+     "causes": [
+      {
+       "step_id": "stp_run2a1x005",
+       "reason": "Opens the first task, the only one labelled \"urgent\", and starts deleting it"
+      },
+      {
+       "step_id": "stp_run2a1x006",
+       "reason": "Confirms the delete; the label filter still offers \"urgent\" but its index lost the other tasks"
+      }
+     ],
+     "setup": [],
+     "path": [
+      {
+       "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+       "transition_id": "trn_tb0001",
+       "expected_screen_id": "scr_board",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "preamble",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click Tasks in the sidebar",
+       "transition_id": "trn_tb0008",
+       "expected_screen_id": "scr_tasks",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "route",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "open the first task in the list, then click Delete",
+       "transition_id": null,
+       "expected_screen_id": "scr_taskdelete",
+       "trigger": false,
+       "source_step_id": "stp_run2a1x005",
+       "actions": [],
+       "expected_after": {
+        "sha256": "b0aa9c56cc63dde9f6a8a77da5226e11e0128132226d3fa221abf1a8af45a85f",
+        "mime": "image/png",
+        "width": 1280,
+        "height": 720,
+        "masked": false
+       },
+       "role": "cause",
+       "relevance": "verified",
+       "reason": "Opens the first task, the only one labelled \"urgent\", and starts deleting it"
+      },
+      {
+       "instruction": "click Delete to confirm",
+       "transition_id": null,
+       "expected_screen_id": "scr_tasks",
+       "trigger": false,
+       "source_step_id": "stp_run2a1x006",
+       "actions": [],
+       "expected_after": {
+        "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+        "mime": "image/png",
+        "width": 1280,
+        "height": 720,
+        "masked": false
+       },
+       "role": "cause",
+       "relevance": "verified",
+       "reason": "Confirms the delete; the label filter still offers \"urgent\" but its index lost the other tasks"
+      },
+      {
+       "instruction": "filter the task list by label \"urgent\"",
+       "transition_id": "trn_tb0009",
+       "expected_screen_id": "scr_tasksempty",
+       "trigger": true,
+       "source_step_id": "stp_run2a1x011",
+       "actions": [],
+       "expected_after": null,
+       "role": "trigger",
+       "relevance": "verified",
+       "reason": null
+      }
+     ],
+     "status": "reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 3,
+     "note": null,
+     "created_at": "2026-11-21T16:12:55.681Z",
+     "ended_at": "2026-11-21T16:14:25.681Z"
+    },
+    {
+     "id": "hyp_tb0004",
+     "layer": "recorded",
+     "rank": 2,
+     "summary": "Saving a new task right before filtering resets the filter index",
+     "causes": [
+      {
+       "step_id": "stp_run2a1x010",
+       "reason": "Saves a new task; the filter runs on the list it reloaded"
+      }
+     ],
+     "setup": [],
+     "path": [],
+     "status": "skipped",
+     "job_id": null,
+     "attempts": 0,
+     "reproduced": 0,
+     "note": "the best candidate reproduced",
+     "created_at": "2026-11-21T16:12:55.681Z",
+     "ended_at": null
+    }
+   ],
+   "metrics": {
+    "replays": 6,
+    "analyses": 1,
+    "steps_before": 10,
+    "steps_after": 5
+   },
+   "note": null,
+   "started_at": "2026-11-21T16:11:15.681Z",
+   "ended_at": "2026-11-21T16:16:15.681Z"
+  },
   "issue": null,
   "history": [
    {
@@ -384,5 +1303,2502 @@
    }
   ],
   "updated_at": "2026-11-24T10:03:47.788Z"
+ },
+ {
+  "id": "fnd_tb0004",
+  "project_id": "prj_taskboard",
+  "status": "filed",
+  "title": "Opening a task after a minute idle shows a blank detail page",
+  "severity": "S2",
+  "expected": "The task detail page with the title, description and comments.",
+  "actual": "The detail page stays blank with a spinner in the header.",
+  "reported_steps": "Browsed the board and projects, came back to Tasks a while later and opened the first task.",
+  "symptom_check": "Is the task detail page blank apart from a spinner in the header?",
+  "screen_id": "scr_taskdetail",
+  "reported_step_id": "stp_run1a1x043",
+  "reported_session_id": "ses_run1a1",
+  "reported_at": "2026-11-20T09:11:57.142Z",
+  "dedupe_key": "0572d95c9e3ecab5",
+  "dedupe_embedding": {
+   "table": "vec_findings",
+   "rowid": 4,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "duplicate_of": null,
+  "evidence": [
+   {
+    "kind": "screenshot",
+    "image": {
+     "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "step_id": "stp_run1a1x043",
+    "caption": "After opening the task"
+   }
+  ],
+  "repro_path": [
+   {
+    "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x002",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "open Projects",
+    "transition_id": null,
+    "expected_screen_id": "scr_projects",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x003",
+    "actions": [],
+    "expected_after": {
+     "sha256": "3bbc0ca8962f1fdd5f3eb785fc9195a836c4a883ab2901f10729ff83c211804c",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x004",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "type \"report\" into the search box and press Enter, then open the first result",
+    "transition_id": null,
+    "expected_screen_id": "scr_taskdetail",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x005",
+    "actions": [],
+    "expected_after": {
+     "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Back",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x006",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x007",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Tasks in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x008",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x009",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Tasks in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x010",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "filter the task list by label \"urgent\"",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasksempty",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x011",
+    "actions": [],
+    "expected_after": {
+     "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Clear filters",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x012",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "filter the task list by label \"urgent\"",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasksempty",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x013",
+    "actions": [],
+    "expected_after": {
+     "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Clear filters",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x014",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x015",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "type \"Write release notes\" into Title and click Save",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x016",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x017",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "open Members",
+    "transition_id": null,
+    "expected_screen_id": "scr_members",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x018",
+    "actions": [],
+    "expected_after": {
+     "sha256": "12c36113a917e9b85c5034faff62e738e9f946863e069888ef9e246ac4a6ea45",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x019",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x020",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Save with an empty title",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x021",
+    "actions": [],
+    "expected_after": {
+     "sha256": "67af7f4d2c498bb753735826634cd05e7fe23b5a80e098c865ac89a2cb21510c",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "type \"Write release notes\" into Title and click Save, then click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x022",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x023",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Cancel, then filter the task list by label \"urgent\"",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasksempty",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x024",
+    "actions": [],
+    "expected_after": {
+     "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Clear filters, then click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x025",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "open Settings, then click the Labels tab",
+    "transition_id": null,
+    "expected_screen_id": "scr_settingslabels",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x028",
+    "actions": [],
+    "expected_after": {
+     "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click the Profile tab",
+    "transition_id": null,
+    "expected_screen_id": "scr_settingsprofile",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x029",
+    "actions": [],
+    "expected_after": {
+     "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x030",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "open Settings",
+    "transition_id": null,
+    "expected_screen_id": "scr_settingsprofile",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x032",
+    "actions": [],
+    "expected_after": {
+     "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x033",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "type \"report\" into the search box and press Enter",
+    "transition_id": null,
+    "expected_screen_id": "scr_search",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x034",
+    "actions": [],
+    "expected_after": {
+     "sha256": "16360a660fad200ac50e834c4548931572b589d32e976321c2c76a679f419d00",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar, then click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x035",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "type \"Write release notes\" into Title and click Save",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x036",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x037",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Cancel",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x038",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "scroll down one page",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x039",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x040",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Cancel",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x041",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "filter the task list by label \"urgent\", then click Clear filters",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a1x042",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "open the first task in the list",
+    "transition_id": null,
+    "expected_screen_id": "scr_taskdetail",
+    "trigger": true,
+    "source_step_id": "stp_run1a1x043",
+    "actions": [],
+    "expected_after": {
+     "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "trigger",
+    "relevance": "verified",
+    "reason": null
+   }
+  ],
+  "repro_attempts": [],
+  "repro_analysis": {
+   "status": "done",
+   "stage": null,
+   "layer": "inferred",
+   "verified": true,
+   "flaky": false,
+   "cause": "needed: 60 s wait before the click",
+   "short_path": [
+    {
+     "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+     "transition_id": "trn_tb0001",
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "role": "preamble",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Tasks in the sidebar",
+     "transition_id": "trn_tb0008",
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "role": "route",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "Wait 60 seconds without touching the app",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": null,
+     "actions": [],
+     "expected_after": null,
+     "setup": {
+      "kind": "wait",
+      "instruction": "Wait 60 seconds without touching the app",
+      "wait_ms": 60000,
+      "scroll": null
+     },
+     "role": "setup",
+     "relevance": "verified",
+     "reason": "The session token is refreshed only on activity; after a minute idle the detail request fails"
+    },
+    {
+     "instruction": "open the first task in the list",
+     "transition_id": "trn_tb0023",
+     "expected_screen_id": "scr_taskdetail",
+     "trigger": true,
+     "source_step_id": "stp_run1a1x043",
+     "actions": [],
+     "expected_after": null,
+     "role": "trigger",
+     "relevance": "verified",
+     "reason": null
+    }
+   ],
+   "full_path": [
+    {
+     "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x002",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Projects",
+     "transition_id": null,
+     "expected_screen_id": "scr_projects",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x003",
+     "actions": [],
+     "expected_after": {
+      "sha256": "3bbc0ca8962f1fdd5f3eb785fc9195a836c4a883ab2901f10729ff83c211804c",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x004",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"report\" into the search box and press Enter, then open the first result",
+     "transition_id": null,
+     "expected_screen_id": "scr_taskdetail",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x005",
+     "actions": [],
+     "expected_after": {
+      "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Back",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x006",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x007",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Tasks in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x008",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x009",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Tasks in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x010",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x011",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x012",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x013",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x014",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x015",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x016",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x017",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Members",
+     "transition_id": null,
+     "expected_screen_id": "scr_members",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x018",
+     "actions": [],
+     "expected_after": {
+      "sha256": "12c36113a917e9b85c5034faff62e738e9f946863e069888ef9e246ac4a6ea45",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x019",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x020",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Save with an empty title",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x021",
+     "actions": [],
+     "expected_after": {
+      "sha256": "67af7f4d2c498bb753735826634cd05e7fe23b5a80e098c865ac89a2cb21510c",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save, then click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x022",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x023",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Cancel, then filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x024",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters, then click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x025",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Settings, then click the Labels tab",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingslabels",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x028",
+     "actions": [],
+     "expected_after": {
+      "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click the Profile tab",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingsprofile",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x029",
+     "actions": [],
+     "expected_after": {
+      "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x030",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Settings",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingsprofile",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x032",
+     "actions": [],
+     "expected_after": {
+      "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x033",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"report\" into the search box and press Enter",
+     "transition_id": null,
+     "expected_screen_id": "scr_search",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x034",
+     "actions": [],
+     "expected_after": {
+      "sha256": "16360a660fad200ac50e834c4548931572b589d32e976321c2c76a679f419d00",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar, then click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x035",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x036",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x037",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Cancel",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x038",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "scroll down one page",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x039",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x040",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Cancel",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x041",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\", then click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a1x042",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open the first task in the list",
+     "transition_id": null,
+     "expected_screen_id": "scr_taskdetail",
+     "trigger": true,
+     "source_step_id": "stp_run1a1x043",
+     "actions": [],
+     "expected_after": {
+      "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "trigger",
+     "relevance": "verified",
+     "reason": null
+    }
+   ],
+   "hypotheses": [
+    {
+     "id": "hyp_tb0005",
+     "layer": "direct",
+     "rank": 1,
+     "summary": "Needs no history: open the first task",
+     "causes": [],
+     "setup": [],
+     "path": [
+      {
+       "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+       "transition_id": "trn_tb0001",
+       "expected_screen_id": "scr_board",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "preamble",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click Tasks in the sidebar",
+       "transition_id": "trn_tb0008",
+       "expected_screen_id": "scr_tasks",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "route",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "open the first task in the list",
+       "transition_id": "trn_tb0023",
+       "expected_screen_id": "scr_taskdetail",
+       "trigger": true,
+       "source_step_id": "stp_run1a1x043",
+       "actions": [],
+       "expected_after": null,
+       "role": "trigger",
+       "relevance": "likely",
+       "reason": null
+      }
+     ],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:22:02.142Z",
+     "ended_at": "2026-11-20T09:23:32.142Z"
+    },
+    {
+     "id": "hyp_tb0006",
+     "layer": "recorded",
+     "rank": 1,
+     "summary": "Visiting another area first leaves a stale list behind",
+     "causes": [
+      {
+       "step_id": "stp_run1a1x042",
+       "reason": "Leaves Tasks for another area before coming back"
+      }
+     ],
+     "setup": [],
+     "path": [],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:23:42.142Z",
+     "ended_at": "2026-11-20T09:25:12.142Z"
+    },
+    {
+     "id": "hyp_tb0007",
+     "layer": "inferred",
+     "rank": 1,
+     "summary": "A double click on the task opens it twice and the second request cancels the first",
+     "causes": [],
+     "setup": [
+      {
+       "before_step_id": null,
+       "action": {
+        "kind": "act",
+        "instruction": "Double-click the first task within 300 ms",
+        "wait_ms": null,
+        "scroll": null
+       }
+      }
+     ],
+     "path": [],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:25:22.142Z",
+     "ended_at": "2026-11-20T09:26:52.142Z"
+    },
+    {
+     "id": "hyp_tb0008",
+     "layer": "inferred",
+     "rank": 2,
+     "summary": "The session goes stale after a minute without activity",
+     "causes": [],
+     "setup": [
+      {
+       "before_step_id": null,
+       "action": {
+        "kind": "wait",
+        "instruction": "Wait 60 seconds without touching the app",
+        "wait_ms": 60000,
+        "scroll": null
+       }
+      }
+     ],
+     "path": [
+      {
+       "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+       "transition_id": "trn_tb0001",
+       "expected_screen_id": "scr_board",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "preamble",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click Tasks in the sidebar",
+       "transition_id": "trn_tb0008",
+       "expected_screen_id": "scr_tasks",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "route",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "Wait 60 seconds without touching the app",
+       "transition_id": null,
+       "expected_screen_id": "scr_tasks",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "setup": {
+        "kind": "wait",
+        "instruction": "Wait 60 seconds without touching the app",
+        "wait_ms": 60000,
+        "scroll": null
+       },
+       "role": "setup",
+       "relevance": "verified",
+       "reason": "The session token is refreshed only on activity; after a minute idle the detail request fails"
+      },
+      {
+       "instruction": "open the first task in the list",
+       "transition_id": "trn_tb0023",
+       "expected_screen_id": "scr_taskdetail",
+       "trigger": true,
+       "source_step_id": "stp_run1a1x043",
+       "actions": [],
+       "expected_after": null,
+       "role": "trigger",
+       "relevance": "verified",
+       "reason": null
+      }
+     ],
+     "status": "reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 3,
+     "note": null,
+     "created_at": "2026-11-20T09:27:02.142Z",
+     "ended_at": "2026-11-20T09:28:32.142Z"
+    }
+   ],
+   "metrics": {
+    "replays": 12,
+    "analyses": 2,
+    "steps_before": 39,
+    "steps_after": 4
+   },
+   "note": null,
+   "started_at": "2026-11-20T09:22:02.142Z",
+   "ended_at": "2026-11-20T09:28:42.142Z"
+  },
+  "issue": {
+   "repo": "example-org/taskboard",
+   "number": 43,
+   "url": "https://github.com/example-org/taskboard/issues/43",
+   "evidence_commit_sha": "e6cb37a58e50afd0b7638713ecf4afac610a376d",
+   "evidence_paths": [
+    "rover/fnd_tb0004/after.png"
+   ],
+   "seen_again_count": 0,
+   "last_seen_again_comment_at": null,
+   "labels": [
+    "rover",
+    "rover:repro-inferred"
+   ]
+  },
+  "history": [
+   {
+    "at": "2026-11-20T09:11:57.142Z",
+    "from": null,
+    "to": "suspect",
+    "actor": "agent",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:11:59.142Z",
+    "from": "suspect",
+    "to": "repro_queued",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:12:57.142Z",
+    "from": "repro_queued",
+    "to": "repro_running",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:20:57.142Z",
+    "from": "repro_running",
+    "to": "reproduced",
+    "actor": "control",
+    "note": "3/3 attempts reproduced"
+   },
+   {
+    "at": "2026-11-20T09:21:57.142Z",
+    "from": "reproduced",
+    "to": "confirmed",
+    "actor": "control",
+    "note": "reproduced on a fresh app; no duplicate"
+   },
+   {
+    "at": "2026-11-20T09:22:00.142Z",
+    "from": "confirmed",
+    "to": "filed",
+    "actor": "control",
+    "note": "issue #43"
+   }
+  ],
+  "updated_at": "2026-11-20T09:28:42.142Z"
+ },
+ {
+  "id": "fnd_tb0005",
+  "project_id": "prj_taskboard",
+  "status": "confirmed",
+  "title": "The Labels tab lists every label twice",
+  "severity": "S3",
+  "expected": "Each label once.",
+  "actual": "Every label row appears twice, one under the other.",
+  "reported_steps": "Opened Settings, switched to the Labels tab.",
+  "symptom_check": "Does the Labels tab show each label row twice?",
+  "screen_id": "scr_settingslabels",
+  "reported_step_id": "stp_run1a2x011",
+  "reported_session_id": "ses_run1a2",
+  "reported_at": "2026-11-20T09:15:19.759Z",
+  "dedupe_key": "796ad658013b9597",
+  "dedupe_embedding": {
+   "table": "vec_findings",
+   "rowid": 5,
+   "model": "Xenova/multilingual-e5-small",
+   "dims": 384
+  },
+  "duplicate_of": null,
+  "evidence": [
+   {
+    "kind": "screenshot",
+    "image": {
+     "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "step_id": "stp_run1a2x011",
+    "caption": "The Labels tab"
+   }
+  ],
+  "repro_path": [
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x002",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click New task",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasknew",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x003",
+    "actions": [],
+    "expected_after": {
+     "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "type \"Write release notes\" into Title and click Save",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x004",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "filter the task list by label \"urgent\"",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasksempty",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x005",
+    "actions": [],
+    "expected_after": {
+     "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Clear filters",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x006",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "scroll down one page",
+    "transition_id": null,
+    "expected_screen_id": "scr_tasks",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x007",
+    "actions": [],
+    "expected_after": {
+     "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click Board in the sidebar",
+    "transition_id": null,
+    "expected_screen_id": "scr_board",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x009",
+    "actions": [],
+    "expected_after": {
+     "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "open Settings",
+    "transition_id": null,
+    "expected_screen_id": "scr_settingsprofile",
+    "trigger": false,
+    "source_step_id": "stp_run1a2x010",
+    "actions": [],
+    "expected_after": {
+     "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "step",
+    "relevance": null,
+    "reason": null
+   },
+   {
+    "instruction": "click the Labels tab",
+    "transition_id": null,
+    "expected_screen_id": "scr_settingslabels",
+    "trigger": true,
+    "source_step_id": "stp_run1a2x011",
+    "actions": [],
+    "expected_after": {
+     "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+     "mime": "image/png",
+     "width": 1280,
+     "height": 720,
+     "masked": false
+    },
+    "role": "trigger",
+    "relevance": null,
+    "reason": null
+   }
+  ],
+  "repro_attempts": [],
+  "repro_analysis": {
+   "status": "done",
+   "stage": null,
+   "layer": "unexplained",
+   "verified": false,
+   "flaky": false,
+   "cause": null,
+   "short_path": [
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x002",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x003",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x004",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x005",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x006",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "scroll down one page",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x007",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x009",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Settings",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingsprofile",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x010",
+     "actions": [],
+     "expected_after": {
+      "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click the Labels tab",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingslabels",
+     "trigger": true,
+     "source_step_id": "stp_run1a2x011",
+     "actions": [],
+     "expected_after": {
+      "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "trigger",
+     "relevance": null,
+     "reason": null
+    }
+   ],
+   "full_path": [
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x002",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click New task",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasknew",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x003",
+     "actions": [],
+     "expected_after": {
+      "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "type \"Write release notes\" into Title and click Save",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x004",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "filter the task list by label \"urgent\"",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasksempty",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x005",
+     "actions": [],
+     "expected_after": {
+      "sha256": "195fa4479f9ee067f916ecaa826e8d47e583d683cd52f335bcff92b7354cac33",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Clear filters",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x006",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "scroll down one page",
+     "transition_id": null,
+     "expected_screen_id": "scr_tasks",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x007",
+     "actions": [],
+     "expected_after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click Board in the sidebar",
+     "transition_id": null,
+     "expected_screen_id": "scr_board",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x009",
+     "actions": [],
+     "expected_after": {
+      "sha256": "1aeb5debe5d2ce79c9f1a7f8df015cfc2733ac560c962bb82b2c8bb1a8a0e212",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "open Settings",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingsprofile",
+     "trigger": false,
+     "source_step_id": "stp_run1a2x010",
+     "actions": [],
+     "expected_after": {
+      "sha256": "48976f33cb848650b2b9f2668dd764e21ae415b4c13e0e991a2fafb43af8de23",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "step",
+     "relevance": null,
+     "reason": null
+    },
+    {
+     "instruction": "click the Labels tab",
+     "transition_id": null,
+     "expected_screen_id": "scr_settingslabels",
+     "trigger": true,
+     "source_step_id": "stp_run1a2x011",
+     "actions": [],
+     "expected_after": {
+      "sha256": "b6015ca85306eb0d5e733f0ffc6b9b6ad6cd684c6c24ea228509e08ea0bb3348",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+     },
+     "role": "trigger",
+     "relevance": null,
+     "reason": null
+    }
+   ],
+   "hypotheses": [
+    {
+     "id": "hyp_tb0009",
+     "layer": "direct",
+     "rank": 1,
+     "summary": "Needs no history: open the Labels tab",
+     "causes": [],
+     "setup": [],
+     "path": [
+      {
+       "instruction": "sign in with email {{cred:demo-user.email}} and password {{cred:demo-user.password}}",
+       "transition_id": "trn_tb0001",
+       "expected_screen_id": "scr_board",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "preamble",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "open Settings",
+       "transition_id": "trn_tb0018",
+       "expected_screen_id": "scr_settingsprofile",
+       "trigger": false,
+       "source_step_id": null,
+       "actions": [],
+       "expected_after": null,
+       "role": "route",
+       "relevance": null,
+       "reason": null
+      },
+      {
+       "instruction": "click the Labels tab",
+       "transition_id": "trn_tb0019",
+       "expected_screen_id": "scr_settingslabels",
+       "trigger": true,
+       "source_step_id": "stp_run1a2x011",
+       "actions": [],
+       "expected_after": null,
+       "role": "trigger",
+       "relevance": "likely",
+       "reason": null
+      }
+     ],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:25:24.759Z",
+     "ended_at": "2026-11-20T09:26:54.759Z"
+    },
+    {
+     "id": "hyp_tb0010",
+     "layer": "recorded",
+     "rank": 1,
+     "summary": "Visiting the profile first loads the labels once more",
+     "causes": [
+      {
+       "step_id": "stp_run1a2x009",
+       "reason": "Loads settings data before the Labels tab"
+      }
+     ],
+     "setup": [],
+     "path": [],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:27:04.759Z",
+     "ended_at": "2026-11-20T09:28:34.759Z"
+    },
+    {
+     "id": "hyp_tb0011",
+     "layer": "recorded",
+     "rank": 2,
+     "summary": "The earlier navigation registers a second listener",
+     "causes": [
+      {
+       "step_id": "stp_run1a2x010",
+       "reason": "Loads settings data before the Labels tab"
+      }
+     ],
+     "setup": [],
+     "path": [],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:28:44.759Z",
+     "ended_at": "2026-11-20T09:30:14.759Z"
+    },
+    {
+     "id": "hyp_tb0012",
+     "layer": "inferred",
+     "rank": 1,
+     "summary": "Switching tabs twice quickly renders the list twice",
+     "causes": [],
+     "setup": [
+      {
+       "before_step_id": null,
+       "action": {
+        "kind": "act",
+        "instruction": "Click the Profile tab and then the Labels tab within one second",
+        "wait_ms": null,
+        "scroll": null
+       }
+      }
+     ],
+     "path": [],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:30:24.759Z",
+     "ended_at": "2026-11-20T09:31:54.759Z"
+    },
+    {
+     "id": "hyp_tb0013",
+     "layer": "inferred",
+     "rank": 2,
+     "summary": "A reload between Profile and Labels keeps the cached rows",
+     "causes": [],
+     "setup": [
+      {
+       "before_step_id": null,
+       "action": {
+        "kind": "reload",
+        "instruction": "Reload the page",
+        "wait_ms": null,
+        "scroll": null
+       }
+      }
+     ],
+     "path": [],
+     "status": "not_reproduced",
+     "job_id": null,
+     "attempts": 3,
+     "reproduced": 0,
+     "note": null,
+     "created_at": "2026-11-20T09:32:04.759Z",
+     "ended_at": "2026-11-20T09:33:34.759Z"
+    }
+   ],
+   "metrics": {
+    "replays": 15,
+    "analyses": 2,
+    "steps_before": 9,
+    "steps_after": 9
+   },
+   "note": "Nothing shorter reproduced: the full recorded path stands",
+   "started_at": "2026-11-20T09:25:24.759Z",
+   "ended_at": "2026-11-20T09:33:44.759Z"
+  },
+  "issue": null,
+  "history": [
+   {
+    "at": "2026-11-20T09:15:19.759Z",
+    "from": null,
+    "to": "suspect",
+    "actor": "agent",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:15:21.759Z",
+    "from": "suspect",
+    "to": "repro_queued",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:16:19.759Z",
+    "from": "repro_queued",
+    "to": "repro_running",
+    "actor": "control",
+    "note": null
+   },
+   {
+    "at": "2026-11-20T09:24:19.759Z",
+    "from": "repro_running",
+    "to": "reproduced",
+    "actor": "control",
+    "note": "3/3 attempts reproduced"
+   },
+   {
+    "at": "2026-11-20T09:25:19.759Z",
+    "from": "reproduced",
+    "to": "confirmed",
+    "actor": "control",
+    "note": "reproduced on a fresh app; no duplicate"
+   }
+  ],
+  "updated_at": "2026-11-20T09:35:24.759Z"
  }
 ]

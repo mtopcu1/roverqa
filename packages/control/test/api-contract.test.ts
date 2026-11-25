@@ -287,7 +287,7 @@ describe('API contract', () => {
 
   it('findings', async () => {
     const page = await op('listFindings', `/api/v1/projects/${P}/findings`);
-    expect(page.items).toHaveLength(3);
+    expect(page.items).toHaveLength(5);
     const suspect = page.items.find((f: { status: string }) => f.status === 'suspect');
     expect((await op('listFindings', `/api/v1/projects/${P}/findings?status=suspect`)).items).toHaveLength(1);
     expect((await op('getFinding', `/api/v1/findings/${suspect.id}`)).id).toBe(suspect.id);
@@ -313,6 +313,9 @@ describe('API contract', () => {
     const confirmed = page.items.find((f: { status: string }) => f.status === 'confirmed');
     await op('findingAction', `/api/v1/findings/${confirmed.id}/actions`, { body: { action: 'file_issue' }, expect: 503 });
     await op('syncIssues', `/api/v1/projects/${P}/findings/sync-issues`, { expect: 503 });
+    const log = await op('exportReproLog', `/api/v1/projects/${P}/findings/repro-log`);
+    expect(log.project_id).toBe(P);
+    await op('exportReproLog', '/api/v1/projects/prj_nothere1/findings/repro-log', { expect: 404 });
   });
 
   it('usage', async () => {
