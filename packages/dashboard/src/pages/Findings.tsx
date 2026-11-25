@@ -63,6 +63,7 @@ export function FindingsPage() {
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
+  const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? id;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const sync = useM('syncIssues', ['listFindings', 'getFinding', 'getProject']);
@@ -159,6 +160,11 @@ export function FindingsPage() {
                 <ReproBadge badge={reproBadge(f)} />
               </span>
               <span>{f.title}</span>
+              {f.duplicate_of && (
+                <span className="meta c-warn" data-testid="merged-into">
+                  Merged into "{titleOf(f.duplicate_of)}"
+                </span>
+              )}
               <span className="meta status-line" data-testid="status-line">
                 {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
               </span>
@@ -180,6 +186,7 @@ export function FindingsPage() {
             key={selected.id}
             finding={selected}
             agent={agentOf.get(selected.id)}
+            mergedInto={selected.duplicate_of ? titleOf(selected.duplicate_of) : null}
             status={findingStatusLine(selected, entryOfFinding(pipeline, selected.id), agentName)}
           />
         ) : (
@@ -190,7 +197,18 @@ export function FindingsPage() {
   );
 }
 
-function FindingDetail({ finding: f, agent, status }: { finding: Finding; agent: string | undefined; status: string }) {
+function FindingDetail({
+  finding: f,
+  agent,
+  status,
+  mergedInto,
+}: {
+  finding: Finding;
+  agent: string | undefined;
+  status: string;
+  /** The cluster head's title when this finding is merged into it. */
+  mergedInto: string | null;
+}) {
   const projectId = useProjectId();
   const api = useApi();
   const step = useQ('getStep', { params: { step_id: f.reported_step_id } });
@@ -246,7 +264,7 @@ function FindingDetail({ finding: f, agent, status }: { finding: Finding; agent:
   const hasReplay = f.evidence.some((e) => e.kind === 'replay') || f.repro_path.length > 0;
   const branch = project_?.github?.evidence_branch ?? null;
 
-  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro') =>
+  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro' | 'unmerge') =>
     action.mutate({ params: { finding_id: f.id }, body: { action: a, note: null } });
 
   return (
@@ -351,8 +369,8 @@ function FindingDetail({ finding: f, agent, status }: { finding: Finding; agent:
         <div className="check">
           <div className="k">Duplicate check</div>
           {f.duplicate_of ? (
-            <Link to={`/findings/${f.duplicate_of}`} className="c-warn">
-              Same bug as an existing finding
+            <Link to={`/findings/${f.duplicate_of}`} className="c-warn" data-testid="merged-into-link">
+              Merged into "{mergedInto ?? f.duplicate_of}"
             </Link>
           ) : f.status === 'confirmed' || f.status === 'filed' ? (
             <>
@@ -430,6 +448,17 @@ function FindingDetail({ finding: f, agent, status }: { finding: Finding; agent:
             run: run && runs.data ? `run #${runNumber(run, runs.data.items)}` : null,
           }}
         />
+        {allowed.unmerge && (
+          <button
+            type="button"
+            className="btn"
+            disabled={action.isPending}
+            title="A different bug: take it out of the cluster and verify it on its own"
+            onClick={() => act('unmerge')}
+          >
+            Unmerge
+          </button>
+        )}
         {allowed.retry && (
           <button type="button" className="btn" disabled={action.isPending} onClick={() => act('retry_repro')}>
             Re-run repro

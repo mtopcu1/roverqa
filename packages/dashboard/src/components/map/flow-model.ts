@@ -179,7 +179,7 @@ export const reposOf = (fs: readonly Finding[]): string[] => [...new Set(fs.map(
 
 // ------------------------------------------------------------------ finding picker
 
-const PICKER_RANK: Record<string, number> = { confirmed: 0, filed: 0, repro: 1, suspect: 2, dismissed: 3 };
+const PICKER_RANK: Record<string, number> = { confirmed: 0, filed: 0, repro: 1, suspect: 2, merged: 2, dismissed: 3 };
 
 /** Confirmed and filed first, then in repro, suspect, dismissed; alphabetical by title inside each. */
 export function sortForPicker<F extends Pick<Finding, 'status' | 'title'>>(fs: readonly F[]): F[] {
