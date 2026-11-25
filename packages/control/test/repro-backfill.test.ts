@@ -2,7 +2,7 @@
 // "not analysed yet", and the backfill picks exactly the confirmed/filed findings that have no analysis.
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { type Finding, reproLayerState } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR, migrate, openDb } from '../src/db/migrate.js';
@@ -12,10 +12,10 @@ import { fixtures } from './helpers/env.js';
 
 describe('migration 0008 keeps old findings valid', () => {
   it('reads a pre-0008 finding as not analysed, with its repro attempts', () => {
-    // Migrate to 0007 only, from a copy of the migrations without 0008.
+    // Migrate to 0007 only, from a copy of the migrations before 0008 (later ones may build on 0008).
     const dir = mkdtempSync(join(tmpdir(), 'rq-mig-'));
     try {
-      cpSync(MIGRATIONS_DIR, dir, { recursive: true, filter: (src) => !src.endsWith('0008_repro_layers.sql') });
+      cpSync(MIGRATIONS_DIR, dir, { recursive: true, filter: (src) => !src.endsWith('.sql') || basename(src) < '0008' });
       const db = openDb(':memory:');
       expect(migrate(db, dir)).not.toContain('0008_repro_layers.sql');
 
@@ -55,7 +55,7 @@ describe('migration 0008 keeps old findings valid', () => {
       }
 
       // Upgrade: 0008 applies on top of the old rows.
-      expect(migrate(db)).toEqual(['0008_repro_layers.sql']);
+      expect(migrate(db)).toContain('0008_repro_layers.sql');
       const row = one<Row>(db, 'SELECT * FROM findings WHERE id = ?', f.id)!;
       expect(row.repro_analysis_json).toBeNull();
       const old = findingFromRow(db, row);
