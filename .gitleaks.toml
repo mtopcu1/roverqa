@@ -1,0 +1,11 @@
+# gitleaks config for this repo: the default rules, plus an allowlist for obviously fake test fixtures.
+# Used by the `gitleaks` job (.github/workflows/secret-scan.yml) and by a local `gitleaks git .`.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake tokens in unit tests"
+regexes = [
+  '''ghp_abcdef123456''',
+  '''sk-ant-oat01-[a-z0-9-]*(test|abcdef|expired|tokenvalue)[a-z0-9-]*''',
+]
