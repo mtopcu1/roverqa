@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Docs style
 
 Every doc in this repo follows these rules. Short version: **scannable, copy-pasteable, illustrated.**
@@ -17,6 +21,10 @@ Every doc in this repo follows these rules. Short version: **scannable, copy-pas
 ## Structure of a doc
 
 ```markdown
+---
+reviewed: 2026-11-25        ← user docs only: the day someone last checked the page against main
+---
+
 # Title
 
 One or two sentences: what this is and who it's for.
@@ -99,6 +107,7 @@ pnpm docs:lint
 | Vale | `pnpm docs:vale` | Prose: the rules on this page (`.vale/styles/Rover/`) | Errors only. Warnings are annotations on the PR. |
 | markdownlint | `pnpm docs:markdownlint` | Markdown structure: headings, lists, fences (`.markdownlint-cli2.jsonc`) | Any issue |
 | docs-gen-drift | `pnpm docs:gen:check` | Generated reference tables match the code | Any difference |
+| review-dates | `pnpm docs:review-dates` | Every user doc has a `reviewed:` date | A missing date. Older than 90 days is a warning. |
 
 The Vale rules:
 
@@ -131,11 +140,32 @@ pnpm docs:gen
 
 Check it works: `pnpm docs:gen:check` prints `Generated docs are up to date.` Don't edit between the markers: write prose around them. `scripts/docs/gen.ts` lists which region comes from which code.
 
+## Review dates
+
+Every page in `docs/` (not `reference/`) starts with front matter that says when someone last checked it against the code on `main`:
+
+```markdown
+---
+reviewed: <YYYY-MM-DD>
+---
+```
+
+- `<YYYY-MM-DD>`: the day of the review, e.g. `2026-11-25`.
+
+| Situation | What happens |
+|---|---|
+| Date older than 90 days | `review-dates` prints a warning on the PR. Nothing fails. |
+| No date, or not `YYYY-MM-DD` | `review-dates` fails. |
+| Weekly docs review checks a page | It sets the date to that day, in a PR labelled `needs-maintainer-review`. |
+
+Update the date only when you checked the whole page, not for a typo fix. A PR labelled `needs-maintainer-review` enters the merge queue only after the maintainer approves it (`.mergify.yml`).
+
 ## Troubleshooting the checks
 
 | Error | Fix |
 |---|---|
 | `Generated docs are out of date` | Run `pnpm docs:gen` and commit the changed `docs/reference/*.md`. |
+| `missing or invalid front matter` | Add the `reviewed:` block above to the top of the page. |
 | `missing region markers` | A page lost its `<!-- generated:… -->` markers: restore them from `main`. |
 | `Rover.Headings` hits a product name | Add the name to `exceptions` in `.vale/styles/Rover/Headings.yml`. |
 | A rule hits a quoted UI string or error message | Put it in backticks: Vale skips code. |

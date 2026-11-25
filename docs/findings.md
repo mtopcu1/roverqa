@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Findings and GitHub issues
 
 How Rover turns "this looks broken" into a confirmed GitHub issue with evidence, how to connect your repo, and how to tell Rover something is by design. For people running Rover against their own app.

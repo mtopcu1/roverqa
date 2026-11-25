@@ -34,7 +34,7 @@ CI runs these on every pull request. Run them locally before you push.
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
 | `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
 | `gitleaks` | `gitleaks git .` (optional locally) | Secret scan over the PR's commits, rules in `.gitleaks.toml` |
-| `vale`, `markdownlint`, `docs-gen-drift` | `pnpm docs:lint && pnpm docs:gen:check` | Docs prose style, Markdown structure, and reference tables generated from the code (`pnpm docs:gen` rewrites them). See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
+| `vale`, `markdownlint`, `docs-gen-drift`, `review-dates` | `pnpm docs:lint && pnpm docs:gen:check && pnpm docs:review-dates` | Docs prose style, Markdown structure, reference tables generated from the code (`pnpm docs:gen` rewrites them), and each user doc's `reviewed:` date. See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
 
 `pnpm lint:fix` fixes most lint and format issues.
 
@@ -43,7 +43,7 @@ CI runs these on every pull request. Run them locally before you push.
 - Target `main`. Keep a PR to one topic; small PRs get reviewed and merged faster.
 - Write the title as `area: what changes`, e.g. `agent: retry a busy vision endpoint`.
 - Add or update tests with behaviour changes, and docs with user-facing changes (docs follow [docs/STYLE.md](docs/STYLE.md)).
-- A maintainer merges through the merge queue; please don't merge yourself.
+- A maintainer merges through the merge queue; please don't merge yourself. PRs labelled `needs-maintainer-review` (for example the weekly docs review) need the maintainer's approval before they can be queued.
 
 ### Contract changes go first, on their own
 

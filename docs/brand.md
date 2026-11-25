@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Brand
 
 How Rover QA looks: the logo, colours and fonts, where each file lives and how to rebuild the PNGs. For anyone making a slide, a screenshot, a page or a change to the dashboard.
