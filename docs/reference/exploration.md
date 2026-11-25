@@ -89,6 +89,20 @@ Questions are rejected the same way: `act()` does things, `look()` finds things 
 3. The final stop is described and identified as usual.
 4. A hop that lands elsewhere is sent as `route.edge_broken` and the replay stops there.
 
+## Describe reuse
+
+`observe()` skips the describe call when the screenshot was already described moments ago (`vision_cost.skip_identical`, default on).
+
+| `identical_match` | Reused when | Then |
+|---|---|---|
+| `pixels` (default) | Same size and at most `identical_max_changed_pixels` (default `0`) pixels differ in any RGB channel, against the last `reuse_recent_descriptions` (default `4`) described screenshots | Same as the last one: description and location reused, no identify. An older one (back on a list after a detail): description reused, the screen is identified again so the map records the visit. |
+| `phash` | 64-bit dHash within `identical_phash_distance` of the last screenshot only | Description and location reused (the behaviour before Round A) |
+
+> [!IMPORTANT]
+> Reuse never applies to act checks (pixel diff + `verifyAct`), suspect-gate symptom checks or repro checks: they always see the real screenshot. `phash` mode can hide a small change (a toast, a changed counter) from the brain; keep `pixels` unless you are measuring.
+
+Counters: `describe_calls`, `describe_reused`. **Quality effect: none expected** in `pixels` mode with tolerance `0` (only byte-identical screenshots are reused). Measure `describe_reused / (describe_calls + describe_reused)` and the run's screens and findings against a run with `skip_identical: false`.
+
 ## Describe prompt v2
 
 The screen description adds three lists, so details that hid bugs in earlier runs reach the brain:
@@ -115,4 +129,5 @@ Targets under ~50 px get a second, cropped locate pass. The refined point must s
 | Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
+| `describe_reused` stays near 0 | Animated or blinking content (a caret, a spinner, a clock) changes pixels every shot; raise `identical_max_changed_pixels` a little (e.g. `50`) and compare. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

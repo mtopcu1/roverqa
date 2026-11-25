@@ -31,8 +31,8 @@ describe('agent counters', () => {
     await host.call('look', {});
     await host.call('look', {});
     const steps = (link.of('step') as { step: unknown }[]).map((p) => Step.parse(p.step));
-    expect(steps[0]!.result.counters).toEqual({ brain_resets: 1, describe_reused: 2 });
-    expect(steps[1]!.result.counters).toBeUndefined();
+    expect(steps[0]!.result.counters).toEqual({ brain_resets: 1, describe_calls: 1, describe_reused: 2 });
+    expect(steps[1]!.result.counters).toEqual({ describe_reused: 1 });
     expect(host.pendingCounterSnapshot).toEqual({});
   });
 

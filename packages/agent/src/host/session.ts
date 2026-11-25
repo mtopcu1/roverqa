@@ -26,6 +26,7 @@ import {
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
+import { RecentShots } from '../explore/reuse.js';
 import { type ShortlistResult, Steering } from '../explore/steering.js';
 import { type Expectation, mayBeInvisible, SECOND_CLICK_NOTE, secondClickTarget, verifyAct } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
@@ -205,6 +206,8 @@ export class SessionHost {
   private brakeRefusals = 0;
   /** Agent counters not yet attached to a step (see count()). */
   private readonly pendingCounters = new Map<string, number>();
+  /** Recently described screenshots for describe reuse (vision_cost.identical_match: pixels). */
+  private readonly recentShots: RecentShots<LastObservation>;
 
   constructor(
     readonly ctx: SessionContext,
@@ -214,6 +217,7 @@ export class SessionHost {
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {
     this.steering = new Steering(link);
+    this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
   }
 
   private maskerInst: CredentialFieldMasker | null = null;
@@ -419,7 +423,20 @@ export class SessionHost {
       build_id: this.ctx.buildId,
     };
     const prev = this.lastObs;
-    if (this.ctx.cost.skip_identical && prev && hammingDistance(prev.phash, phash) <= this.ctx.cost.identical_phash_distance) {
+    const cost = this.ctx.cost;
+    // Describe reuse. `pixels` (default): the screenshot equals (up to identical_max_changed_pixels) the last one or
+    // one of the last few described ones. `phash`: the older coarse dHash match against the last one only.
+    let older: LastObservation | null = null;
+    let sameAsLast = false;
+    if (cost.skip_identical && cost.identical_match === 'phash') {
+      sameAsLast = !!prev && hammingDistance(prev.phash, phash) <= cost.identical_phash_distance;
+    } else if (cost.skip_identical) {
+      const hit = this.recentShots.find(shot.png, cost.identical_max_changed_pixels);
+      if (hit && hit.age === 0 && prev && prev.description === hit.value.description) sameAsLast = true;
+      else if (hit) older = hit.value;
+    }
+    if (sameAsLast && prev) {
+      this.count('describe_reused');
       const observation: ScreenObservation = {
         ...base,
         description_from: prev.id,
@@ -435,10 +452,34 @@ export class SessionHost {
       return { observation, location, atCapture, unchanged: true, describeMs: null, identifyMs: null };
     }
 
+    if (older) {
+      // Seen moments ago (e.g. back on a list after a detail): reuse the description, but identify again so the
+      // map records the visit and the transition as usual.
+      this.count('describe_reused');
+      const reused = older;
+      const observation: ScreenObservation = {
+        ...base,
+        description_from: reused.id,
+        description: reused.description,
+        identity_key: identityKey(reused.description),
+        canonical_text: canonicalText(reused.description),
+      };
+      this.link.sendDurable('observation', { observation });
+      draft.observationIds.push(obsId);
+      const t0 = Date.now();
+      const { location, atCapture } = await this.identify(draft, observation, shot.png, predictedScreenId);
+      const identifyMs = Date.now() - t0;
+      this.lastObs = { id: obsId, phash, description: reused.description, location, atCapture };
+      this.recentShots.touch(reused, (v) => ({ ...v, location, atCapture }));
+      this.currentScreen = location.screen_id ? { id: location.screen_id, name: location.name ?? location.screen_id } : null;
+      return { observation, location, atCapture, unchanged: false, describeMs: null, identifyMs };
+    }
+
     const d = await describeScreen(this.vision, shot.png, {
       temperature: this.ctx.cost.describe_temperature,
       vocabulary: await this.vocabulary(),
     });
+    this.count('describe_calls');
     this.usage(draft, 'describe', d.usage, d.ms);
     const observation: ScreenObservation = {
       ...base,
@@ -455,6 +496,7 @@ export class SessionHost {
     const { location, atCapture } = await this.identify(draft, observation, shot.png, predictedScreenId);
     const identifyMs = Date.now() - t0;
     this.lastObs = { id: obsId, phash, description: d.description, location, atCapture };
+    if (cost.skip_identical && cost.identical_match === 'pixels') this.recentShots.add(shot.png, this.lastObs);
     this.currentScreen = location.screen_id ? { id: location.screen_id, name: location.name ?? location.screen_id } : null;
     return { observation, location, atCapture, unchanged: false, describeMs: d.ms, identifyMs };
   }
