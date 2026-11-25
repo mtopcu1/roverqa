@@ -10,19 +10,18 @@ flowchart LR
   Gate -- no --> RG[rejected_at_gate]
   Gate -- yes --> KL{Known limit?}
   KL -- yes --> K[known_limit]
-  KL -- no --> D1{"Same as a confirmed bug?"}
-  D1 -- yes --> Dup["duplicate<br/>occurrences +1"]
-  D1 -- no --> Repro["Repro job:<br/>3 attempts on a fresh app"]
-  Repro -- "≥ 2/3" --> D2{Duplicate?}
-  Repro -- "1/3" --> F[flaky]
-  Repro -- "0/3" --> NR[not_reproduced]
+  KL -- no --> D1{"Same bug as a<br/>known cluster?"}
+  D1 -- yes --> Dup["duplicate:<br/>a sighting of the cluster"]
+  D1 -- no --> V["Verification:<br/>layer 1 → 2 → 3 → full path,<br/>3 attempts each, fresh app"]
+  V -- "≥ 2/3 reached + seen" --> D2{Duplicate?}
+  V -- "some, fewer" --> F[flaky]
+  V -- "reached, never seen" --> NR[not_reproduced]
+  V -- "never reached the trigger" --> I["inconclusive<br/>+ reason, retried"]
   D2 -- yes --> Dup
   D2 -- no --> C[confirmed]
   C -- "File issue / auto-file" --> Filed["filed:<br/>evidence branch + issue"]
   Filed -- "label rover:intended" --> K
   Filed -- "closed without the label" --> Fin[finished]
-  C -. "after confirming and filing" .-> RL["Repro cause analysis:<br/>shortest path, layer badge"]
-  RL -. "verified shorter path" .-> Filed
 ```
 
 ## State machine
@@ -34,11 +33,11 @@ The allowed transitions are `FINDING_TRANSITIONS` in `packages/shared/src/model/
 | `suspect` | `repro_queued`, `known_limit`, `rejected`, `duplicate` |
 | `rejected_at_gate` | `repro_queued` (**Retry repro** overrides the gate), `rejected` |
 | `repro_queued` | `repro_running`, `rejected` |
-| `repro_running` | `reproduced`, `flaky`, `not_reproduced`, `unconfirmed`, `repro_queued` |
+| `repro_running` | `reproduced`, `flaky`, `not_reproduced`, `inconclusive`, `unconfirmed`, `repro_queued` |
 | `reproduced` | `confirmed`, `duplicate`, `rejected` |
 | `confirmed` | `filed`, `duplicate` |
 | `filed` | `finished` (issue closed), `known_limit` (`rover:intended`) |
-| `flaky`, `not_reproduced`, `unconfirmed` | `repro_queued` (retry after 24 h), `dropped`, `rejected` |
+| `flaky`, `not_reproduced`, `inconclusive`, `unconfirmed` | `repro_queued` (retry after 24 h), `dropped`, `rejected` |
 | `dropped`, `rejected`, `known_limit` | `repro_queued` |
 | `finished`, `duplicate` | none (final) |
 
@@ -78,51 +77,67 @@ Question rules:
 
 ## Repro
 
-A repro job runs on a fresh app (reset before each attempt via `target.reset_url` or `target.reset_command`).
+The verification layers ARE the repro: there is no separate full-path round first. A suspect is verified by the shortest path that shows the bug, and the full recorded path runs only when no layer does. "Steps to reproduce" is the path that verified it. User guide: [findings.md](../findings.md#shortest-repro-path).
 
 ```mermaid
 flowchart LR
-  A["Replay recorded steps<br/>(exact actions, typed text)"] -- "screen differs from<br/>recording (phash)" --> B["AI-located steps<br/>from the break"]
-  B -- breaks too --> C["One brain-guided attempt"]
-  A --> S{"Symptom check<br/>+ before/after"}
-  B --> S
-  C --> S
+  S[suspect] --> L1["Layer 1 direct:<br/>route + trigger, 3×"]
+  L1 -- "not confirmed" --> L2["Layer 2 recorded:<br/>brain-picked causes, 3×"]
+  L2 -- "not confirmed" --> L3["Layer 3 inferred:<br/>causes + setup, 3×"]
+  L3 -- "not confirmed" --> Full["Full recorded path, 3×<br/>(last safety net)"]
+  L1 -- "≥ 2/3" --> C[confirmed]
+  L2 -- "≥ 2/3" --> C
+  L3 -- "≥ 2/3" --> C
+  Full -- "≥ 2/3" --> C
+  Full -- "otherwise" --> V{"Any attempt<br/>reached the trigger?"}
+  V -- "some reproduced" --> Fl[flaky]
+  V -- "yes, none reproduced" --> NR[not_reproduced]
+  V -- no --> I[inconclusive + reason]
 ```
 
 | Rule | Value |
 |---|---|
-| Attempts per job | 3 (`findings.repro_attempts`) |
-| Verdict | ≥ 2 → `reproduced`, 1 → `flaky`, 0 → `not_reproduced` |
+| Fresh app | Every verification job, and every attempt in it, starts from a reset app (`target.reset_url` or `target.reset_command`). One app instance per job. |
+| Attempts | 3 per layer (`findings.repro_attempts`); each restarts the deterministic path. A brain-guided step after a reset signs in first (`ReproPlan.setup`, the recorded preamble). |
+| Paths | Built when the job is assigned, from the current map. A hypothesis whose path can't be built any more runs its stored path and says so. |
+| Routes | Map hops located by content description (`locate_prompt`, `center: null`), never by position. No browser Back. A route that only exists from app start is no route in the middle of a path. |
+| Trigger | Carries `from_screen`: the screen it was done on. The agent checks it before the trigger; a different screen ends the attempt as `inconclusive` ("route ended on the wrong screen"). Layer 1 routes to this screen. |
+| No route | Layer 1 is `skipped` with "layer 1 not possible: no route: …", then layer 2 (or the full path) runs |
+| Counting | Only attempts that reached the trigger count (`reproduced`, `not_reproduced`). `error`, `path_failed` and `inconclusive` say nothing about the bug. |
+| Verdict | ≥ `repro_confirm_min` (2) reproduced → `reproduced`; fewer → the next layer; after the full path: some reproduced → `flaky`, reached but never seen → `not_reproduced`, never reached → `inconclusive` with the most common reason |
+| Lost jobs | A crashed or stopped job is `inconclusive` ("no attempt finished (the repro jobs were lost)"), never `not_reproduced` |
+| Retries | `inconclusive` is retried like `flaky` (24 h, `drop_after_unconfirmed_attempts`). Each retry builds the paths from the next sighting's recording (`path_source`). |
+| Turned off | `findings.repro_layers.enabled: false`: only the full recorded path is replayed |
 | Timed findings | The plan's `response_check` comes from the finding (`control/src/findings/timing.ts`). `slow_response`: an attempt reproduces when the first change comes at or after `slow_response_ms`, or never; `no_reaction`: when nothing changes within `grace_ms`. Both skip the vision check and the brain fallback, store `response.response_ms` per attempt, and need at least 2 reproduced attempts (`TIMING_CONFIRM_MIN`), whatever `repro_confirm_min` says. `first_click` (an "ignores the first click" bug): wait like discovery did, then ask the symptom question |
 | Long sessions | Over 25 steps: the last 25 behind the shortest known route, keeping the recorded sign-in in front |
 | Drags | Recorded start and end points, replayed as mouse down → move → up |
 | Path shown in the issue | Trimmed to state-changing steps (inputs, keys, drags, steps that changed the screen, the trigger); `replay.json` keeps all |
 
-Code: `packages/control/src/findings/repro-plan.ts`, `packages/agent/src/repro/`.
+`Finding.inconclusive_reason` holds the reason while the finding is `inconclusive`; `ReproAttempt.reason` holds it per attempt.
 
-## Repro cause analysis
+Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts`; agent side `packages/agent/src/repro/`.
 
-After a finding is confirmed (and filed, with `auto_file`), control looks for the shortest path that still reproduces it. User guide: [findings.md](../findings.md#shortest-repro-path). Code: `packages/control/src/findings/repro-layers.ts`, agent side `packages/agent/src/repro/analysis.ts`.
+## Layers
 
-It classifies the bug, not the steps: the winning layer says what the bug needs.
+The winning layer says what the bug needs, not which steps were recorded. Code: `packages/control/src/findings/repro-layers.ts`, agent side `packages/agent/src/repro/analysis.ts`.
 
 | Layer | Candidate path | Brain | Candidates |
 |---|---|---|---|
-| 1 `direct` | Preamble (recorded sign-in) + the shortest map route to the trigger's screen + the trigger, verbatim | no | 1 |
+| 1 `direct` | Preamble (recorded sign-in) + the shortest map route to the trigger's from-screen + the trigger, verbatim | no | 1 |
 | 2 `recorded` | The recorded steps the brain picks as causes, map routes between them, the trigger | 1 call | `max_candidates` (2) |
 | 3 `inferred` | Layer 2's steps plus setup actions (`wait`, `reload`, `scroll`, `act`) at given places; the brain gets everything layers 1 and 2 tried | 1 call | `max_hypotheses` (5) |
-| `unexplained` | None reproduced: the full path stands | | |
+| `unexplained` | Only the full recorded path reproduced it | | |
 
 ### Rules
 
 | Rule | Value |
 |---|---|
-| When | After confirmation and auto-filing, never before. Confirmation and filing don't wait for it. |
-| Replay | One ordinary repro job per candidate, `purpose: 'shorten'`, `findings.repro_attempts` (3) attempts on a fresh app |
-| Verdict | Every attempt → the layer wins (`verified: true`). Some → kept, `flaky: true`, no escalation. None → the next candidate, then the next layer. |
+| When | During verification: the layers are the repro. Confirmed or filed findings without an analysis (from before) get one through the backfill or `analyze_repro`. |
+| Replay | One ordinary repro job per candidate, `purpose: 'shorten'` (exact replay, no brain fallback), `findings.repro_attempts` (3) attempts on a fresh app. The full path is `purpose: 'confirm'`. |
+| Verdict | ≥ `repro_confirm_min` → the layer wins; `verified` when every attempt that reached the trigger reproduced. Fewer → the next candidate, then the next layer; the best partial path is kept if nothing better confirms (`flaky`). |
 | Cap | Layer 3 stops after `max_hypotheses` replays, never after a time limit |
 | Duplicates | A candidate path equal to one already tried is `skipped` |
-| Attempts | Stored with `purpose = 'shorten'`; `Finding.repro_attempts` stays the confirmation rounds |
+| Attempts | While verifying: stored with `purpose = 'confirm'`, so they are `Finding.repro_attempts`. Backfill and re-runs: `purpose = 'shorten'`, the verification's attempts stay. |
 | Re-run | `analyze_repro` cancels the open jobs, replaces the log and starts again; late results are ignored |
 | Agents | Layers 2 and 3 are repro jobs with `repro: null` and a `repro_analysis` request. The agent asks its brain once (no tools, 10 min) and answers with `repro.analysis`. An agent that rejects the job fails it, and the layer counts as not reproduced. |
 | Setup steps | The agent performs them (`wait` in 1 s slices, `reload`, `scroll`, `act` through the vision agent); exact replay for every other step |
@@ -133,7 +148,7 @@ It classifies the bug, not the steps: the winning layer says what the bug needs.
 
 | Field | Meaning |
 |---|---|
-| `status`, `stage` | `queued` / `running` / `done` / `error`; the layer being tried |
+| `status`, `stage` | `queued` / `running` / `done` / `error`; the layer being tried, or `full` |
 | `layer`, `verified`, `flaky`, `cause` | The result; `cause` is one line for `recorded` and `inferred` |
 | `short_path`, `full_path` | `ReproStep[]` with `role` (`preamble`, `route`, `step`, `cause`, `setup`, `trigger`), `relevance` (`verified` / `likely`) and `reason` |
 | `hypotheses` | The hypothesis log: every candidate with its layer, rank, causes or setup, path, status, replay counts and job |
@@ -168,7 +183,8 @@ The filer shows `issueView(finding)`: the short path when it is verified and no 
 | Same screen + same symptom | Screen id or identity key equal, symptom equal by key or cosine ≥ 0.9 |
 | Slow response, no reaction | Only against the same kind, and only by `dedupe_key` (screen key + kind + element): two slow controls on one screen stay two findings. No embedding rule |
 | Semantic | Embedding of screen + symptom + intent ≥ `findings.dedupe_threshold` (0.92) |
-| When | Suspects against confirmed/filed findings before a repro job; reproduced ones against reproduced/confirmed/filed |
+| When | Before any verification: a suspect is clustered onto a finding being verified, waiting for a retry, or confirmed/filed (`CLUSTER_STATUSES`), and gets no job of its own. Reproduced ones are checked again against reproduced/confirmed/filed. |
+| Inconclusive head | A new sighting of an `inconclusive` cluster verifies it again at once, with paths from the new recording |
 | Sightings | The cluster head lists every report of the bug in `sightings` (itself first); `path_source` is the sighting its verification paths are built from |
 | Effect | `duplicate`, pointing at the root; the root's `occurrences` goes up; at most one "seen again" comment per issue per 24 h |
 | Known limits | ≥ 70 % of the limit's content words in the suspect, or embedding cosine ≥ `findings.known_limit_threshold` (0.9) |
