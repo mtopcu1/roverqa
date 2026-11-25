@@ -47,6 +47,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Area** | The app section a screen belongs to (e.g. "Tasks"), from the description. |
 | **Identity key** | Area + screen kind + overlay: the exact-match pre-filter when matching screens. |
 | **Layout key** | Identity key plus the page's structure (nav, regions, control labels), without title or content. Same layout key = same screen with other data (a filter or query variant). |
+| **Layout signature** | A coarse edge grid of a screenshot, computed by control. Same area and a close signature = the same page with other data (identity v3). |
 | **Grey zone** | A match score between `grey_zone_floor` and the match threshold: the vision model picks among candidates. |
 | **Recompute** | Rebuilding the derived map from observations and corrections. |
 
