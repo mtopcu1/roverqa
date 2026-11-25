@@ -19,7 +19,8 @@ flowchart TD
   A["Bold one-sentence summary"] --> B["Facts table<br/>severity · screen · reproduced · found · build"]
   B --> C["Steps to reproduce · Expected · Actual"]
   C --> D["One key screenshot"]
-  D --> E["▸ Evidence (collapsed)<br/>repro PDF · step screenshots · checks"]
+  D --> W["▸ What Rover actually did (collapsed)<br/>the full path, when the steps are shorter"]
+  W --> E["▸ Evidence (collapsed)<br/>repro PDF · step screenshots · checks"]
   E --> F["▸ For agents (collapsed)<br/>replay YAML · sub-steps · environment · ids"]
   F --> G["Footer: how to mark it intended"]
 ```
@@ -28,8 +29,9 @@ flowchart TD
 |---|---|---|
 | Summary | One bold sentence: what goes wrong, and where | Everyone |
 | Facts | Severity, Screen, Reproduced (`3 / 3 on a fresh app`), Found (`run #14 · persona "…" · date`), Build | Triage |
-| Steps / Expected / Actual | Numbered steps with visible labels in **bold** and typed text as `code`, exactly as typed; short sentences | The developer fixing it |
+| Steps / Expected / Actual | Numbered steps with visible labels in **bold** and typed text as `code`, exactly as typed; short sentences. The shortest verified path when Rover found one, with one line naming its layer ([below](#steps-to-reproduce)) | The developer fixing it |
 | Key screenshot | The image the symptom check confirmed | Everyone |
+| **What Rover actually did** | The full recorded path, the steps that matter marked `cause`, `setup` or `trigger` with `verified` or `likely`. Only when the steps above are shorter | Someone who wants the whole story |
 | **Evidence** | **Full repro as PDF** link; a table Step · Screenshot · What Rover saw; before/after images; **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |
 | **For agents** | Replay YAML, Midscene sub-steps with pixel points, environment table, ids line | Coding agents, Rover itself |
 
@@ -63,8 +65,14 @@ flowchart TD
 | `rover` | Every Rover issue (the project's `github.labels`) |
 | `severity:S1` … `severity:S4` | Always |
 | `area:<area>` | The map area of the screen, lower-case with dashes (`area:tasks`) |
-| `rover:flaky` | Reproduced only 1 of 3 times |
+| `rover:flaky` | Reproduced only 1 of 3 times, or the shortest path reproduced on some replays only |
+| `rover:repro-direct` | The bug needs no history: sign-in, the route to the screen, the trigger |
+| `rover:repro-recorded` | Recorded steps cause it: the steps to reproduce are those steps and the trigger |
+| `rover:repro-inferred` | It needs a setup step Rover inferred (a wait, a reload, …) |
+| `rover:repro-unexplained` | Rover couldn't find the cause: the recorded path is the repro |
 | `rover:intended` | Set by a **human**: the behaviour is by design |
+
+A `rover:repro-*` label appears once the [shortest repro path](findings.md#shortest-repro-path) analysis has finished, usually some minutes after filing.
 
 > [!TIP]
 > Not a bug? Add the label `rover:intended`. Rover stores the finding as a known limit and won't report it again. Closing the issue without that label marks the finding `finished`.
@@ -151,6 +159,49 @@ expect_symptom: "Does the dialog show \"{title} is required\"?"
 <sub>Filed by Rover QA. Not a bug? Add the label `rover:intended` and Rover won't report it again.</sub>
 ````
 
+## Steps to reproduce
+
+**Steps to reproduce** shows the shortest path that reproduced the bug on every replay. Until the analysis finds one, it shows the recorded path without the steps that changed nothing.
+
+| Analysis result | Steps to reproduce | Line under the steps |
+|---|---|---|
+| Not finished | The recorded path | none |
+| A verified shorter path | The short path; setup steps end with _(setup)_ | `_Shortest path, reproduced on every replay (Recorded cause: …): 4 steps instead of 6._` |
+| A path that reproduced only sometimes | The recorded path | `_A 4 steps path (…) reproduced only on some replays; …_` |
+| Cause not found | The recorded path | `_Cause not found: Rover could not shorten this path, …_` |
+
+When the steps are shorter than the full path, **What Rover actually did** lists the full path, collapsed:
+
+```markdown
+<details>
+<summary><b>What Rover actually did</b>: the full path, 6 steps</summary>
+
+1. Sign in with **‹secret›**
+2. Open **Projects**
+3. Click **Board** in the sidebar
+4. Type **report** into the search box _(cause, verified: an active search keeps the deleted task)_
+5. Click **Tasks** in the sidebar
+6. Delete the first task _(trigger, verified)_
+
+</details>
+```
+
+The replay YAML, the step screenshots and the repro PDF follow the steps to reproduce. Snapshot: `packages/control/test/__snapshots__/issue-body-short-path.md`.
+
+## When Rover updates an issue
+
+Rover never opens a second issue for the same finding. When the analysis of a filed finding finishes:
+
+| Result | What changes on the issue |
+|---|---|
+| A verified shorter path | The body is rebuilt in the same format, with a new evidence commit. The note added when filing stays. One comment says the steps changed. The `rover:repro-*` label is set. |
+| Anything else | Only the `rover:repro-*` label (and `rover:flaky` for a partial result). The body stays. |
+
+Labels people added stay. An older `rover:repro-*` label is replaced.
+
+> [!WARNING]
+> A rebuilt body replaces edits made to the issue body by hand, except the filing note. Write comments instead of editing the body.
+
 ## Repro PDF
 
 The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as **Download all as PDF** on the finding in the dashboard ([findings.md](findings.md#download-the-repro-as-pdf)).
@@ -181,7 +232,7 @@ The exact actions (pixel points, typed text as `{{cred:<NAME>}}` references) are
 ```bash
 pnpm --filter @roverqa/control exec vitest run test/findings-unit.test.ts
 ```
-The snapshot test passes. After a change to the format, update the snapshot with `-u` and review the diff of `issue-body.md`.
+The snapshot tests pass. After a change to the format, update the snapshots with `-u` and review the diff of `issue-body.md` and `issue-body-short-path.md`.
 
 ## Troubleshooting
 
@@ -192,3 +243,5 @@ The snapshot test passes. After a change to the format, update the snapshot with
 | Screen shows `unknown` | The finding has no screen id; name the screen in the dashboard map |
 | `Found` has no run number | The finding came from a repro-only job; that's expected |
 | A label is missing | Rover creates labels on first use; the token needs **Issues** write access |
+| No `rover:repro-*` label yet | The shortest-path analysis is still running, or the finding was filed before it existed: **Analyse N older findings** on **Findings** |
+| The steps changed after filing | Rover found a shorter verified path; the comment on the issue says so, and the full path is under **What Rover actually did** |

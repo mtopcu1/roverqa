@@ -6,6 +6,8 @@ import {
   FINDING_TRANSITIONS,
   type Finding,
   type FindingStatus,
+  type ReproAnalysis,
+  type ReproStep,
   type Step,
   type SuspectReport,
 } from '@roverqa/shared';
@@ -22,18 +24,24 @@ import {
   buildEvidence,
   codeSpan,
   emptyContext,
+  fullPathSection,
   type IssueContext,
   issueBody,
   issueLabels,
   issueTitle,
+  issueView,
   maskSecrets,
   replayYaml,
+  reproLine,
+  showsShortPath,
 } from '../src/github/evidence.js';
+import { filingNote, IssueFiler, withNote } from '../src/github/filer.js';
 import { resolveSecretRef } from '../src/github/token.js';
 import { ManualClock } from '../src/util/clock.js';
 import { ControlError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
 import { fixtures, seedParents } from './helpers/env.js';
+import { GitHubMock } from './helpers/github-mock.js';
 
 const b = fixtures();
 const fixtureSteps = b.steps.filter((s) => s.session_id === 'ses_run1a1').sort((x, y) => x.seq - y.seq);
@@ -378,9 +386,10 @@ describe('evidence and issue formatting', () => {
     screen_names: new Map(),
     closest: { number: 7, similarity: 0.41 },
   };
-  // The sample finding with recorded actions, as a real filing has them.
+  // The sample finding with recorded actions, as a real filing has them, before any repro cause analysis.
   const sample: Finding = {
     ...f,
+    repro_analysis: null,
     repro_path: f.repro_path.map((s, i) => ({
       ...s,
       instruction: ['sign in with "{{cred:admin_email}}"', 'click "New task"', 'click "Save" with an empty title'][i] ?? s.instruction,
@@ -577,6 +586,179 @@ describe('evidence and issue formatting', () => {
     );
     expect(issueTitle({ title: 'Settings: the toggle resets', severity: 'S4' }, 'Settings')).toBe('[S4] Settings: the toggle resets');
     expect(emptyContext().screen).toBeNull();
+  });
+});
+
+describe('issue format after the repro cause analysis', () => {
+  const base: Finding = { ...b.findings.find((x) => x.status === 'filed')!, repro_analysis: null };
+  const step = (instruction: string, extra: Partial<ReproStep> = {}): ReproStep => ({
+    instruction,
+    transition_id: null,
+    expected_screen_id: null,
+    trigger: false,
+    ...extra,
+  });
+  const full = [
+    step('sign in with "{{cred:admin_email}}"', { role: 'preamble' }),
+    step('open "Projects"', { role: 'step' }),
+    step('click "Board" in the sidebar', { role: 'step' }),
+    step('type "report" into the search box', { role: 'cause', relevance: 'verified', reason: 'an active search keeps the deleted task' }),
+    step('click "Tasks" in the sidebar', { role: 'step' }),
+    step('delete the first task', { role: 'trigger', trigger: true, relevance: 'verified' }),
+  ];
+  const short = [full[0]!, step('click "Board" in the sidebar', { role: 'route' }), full[3]!, full[5]!];
+  const recorded = [
+    step('sign in with "{{cred:admin_email}}"'),
+    step('open "Projects"', { actions: [] }),
+    step('click "Board" in the sidebar'),
+    step('type "report" into the search box'),
+    step('delete the first task', { trigger: true }),
+  ];
+  const analysis = (o: Partial<ReproAnalysis> = {}): ReproAnalysis => ({
+    status: 'done',
+    stage: null,
+    layer: 'recorded',
+    verified: true,
+    flaky: false,
+    cause: 'an active search keeps the deleted task',
+    short_path: short,
+    full_path: full,
+    hypotheses: [],
+    metrics: { replays: 6, analyses: 1, steps_before: full.length, steps_after: short.length },
+    note: null,
+    started_at: '2026-11-20T10:00:00.000Z',
+    ended_at: '2026-11-20T10:20:00.000Z',
+    ...o,
+  });
+  const analysed: Finding = { ...base, repro_path: recorded, repro_analysis: analysis() };
+
+  it('issue body with a verified short path matches the approved format (snapshot)', async () => {
+    const shown = issueView(analysed);
+    const body = issueBody(
+      shown,
+      emptyContext(),
+      [],
+      (p) => `https://github.com/example-org/sample-app/raw/0123abcd/${p}`,
+      'rover-evidence@0123abcd',
+    );
+    await expect(body).toMatchFileSnapshot('__snapshots__/issue-body-short-path.md');
+    // Steps to reproduce: the short path; the full path collapsed, above the evidence, with the steps that matter marked.
+    const at = (x: string) => body.indexOf(x);
+    expect(at('4. Delete the first task')).toBeGreaterThan(at('### Steps to reproduce'));
+    expect(
+      at('_Shortest path, reproduced on every replay (Recorded cause: an active search keeps the deleted task): 4 steps instead of 6._'),
+    ).toBeGreaterThan(at('4. Delete'));
+    expect(at('<summary><b>What Rover actually did</b>: the full path, 6 steps</summary>')).toBeGreaterThan(at('### Actual'));
+    expect(at('<summary><b>Evidence</b>')).toBeGreaterThan(at('What Rover actually did'));
+    expect(body).toContain('4. Type `report` into the search box _(cause, verified: an active search keeps the deleted task)_');
+    expect(body).toContain('6. Delete the first task _(trigger, verified)_');
+    expect(body).not.toContain('admin_email');
+  });
+
+  it('the issue shows the short path only when it is verified and no longer than the recorded path', () => {
+    expect(issueView(analysed).repro_path).toBe(short);
+    expect(showsShortPath(issueView(analysed))).toBe(true);
+    // Flaky, unexplained, running, longer than the recorded path: the recorded path (no-op steps left out) stays.
+    const cases: Partial<ReproAnalysis>[] = [
+      { verified: false, flaky: true },
+      { layer: 'unexplained', verified: false, short_path: full, cause: null },
+      { status: 'running', layer: null },
+      { short_path: [...full, ...full] },
+    ];
+    for (const o of cases) {
+      const v = issueView({ ...analysed, repro_analysis: analysis(o) });
+      expect(v.repro_path.map((x) => x.instruction)).toEqual(recorded.map((x) => x.instruction));
+      expect(showsShortPath(v)).toBe(false);
+    }
+    expect(issueView(base).repro_path).toEqual(trimToStateChanges(base.repro_path));
+  });
+
+  it('one layer line under the steps; none while the analysis runs', () => {
+    const line = (o: Partial<ReproAnalysis>) => reproLine(issueView({ ...analysed, repro_analysis: analysis(o) }));
+    expect(line({ layer: 'unexplained', verified: false, short_path: full, cause: null })).toBe(
+      '_Cause not found: Rover could not shorten this path, so it shows every step that reproduced the bug._',
+    );
+    expect(line({ verified: false, flaky: true })).toMatch(/^_A 4 steps path \(Recorded cause: .+\) reproduced only on some replays;/);
+    expect(line({ layer: 'direct', cause: null, short_path: [...full, ...full] })).toBe(
+      '_Repro layer: Direct. No shorter path than the one above._',
+    );
+    expect(line({ status: 'running', layer: null })).toBeNull();
+    expect(reproLine(base)).toBeNull();
+  });
+
+  it('labels: the winning layer, flaky for a partial result, nothing while running', () => {
+    expect(issueLabels(['rover'], analysed)).toContain('rover:repro-recorded');
+    const flaky = issueLabels(['rover'], { ...analysed, repro_analysis: analysis({ verified: false, flaky: true }) });
+    expect(flaky).toEqual(expect.arrayContaining(['rover:repro-recorded', 'rover:flaky']));
+    expect(issueLabels(['rover'], { ...analysed, repro_analysis: analysis({ layer: 'unexplained', verified: false }) })).toContain(
+      'rover:repro-unexplained',
+    );
+    expect(issueLabels(['rover'], { ...analysed, repro_analysis: analysis({ status: 'running', layer: null }) }).join()).not.toMatch(
+      /rover:repro-/,
+    );
+  });
+
+  it('no "What Rover actually did" when the steps already are the full path', () => {
+    expect(fullPathSection({ ...analysed, repro_path: full })).toBeNull();
+    expect(fullPathSection(base)).toBeNull();
+  });
+
+  it('the filing note survives a body rewrite', () => {
+    const body = issueBody(issueView(base), emptyContext(), [], (p) => p);
+    expect(filingNote(body)).toBeNull();
+    expect(filingNote(withNote(body, 'Seen on staging too.\nAsk the web team.'))).toBe('Seen on staging too.\nAsk the web team.');
+  });
+
+  describe('updating a filed issue', () => {
+    const project = { ...b.project, github: { ...b.project.github!, token_ref: 'env:T', labels: ['rover'] } };
+    const setup = (body: string, labels: string[]) => {
+      const gh = new GitHubMock();
+      gh.issues.push({ number: 1, title: 't', body, labels, state: 'open' });
+      const filer = new IssueFiler({
+        resolveSecret: () => 'test-token',
+        readBlob: () => Buffer.from('png'),
+        fetch: gh.fetch,
+        now: () => new Date('2026-11-25T10:00:00.000Z'),
+      });
+      return { gh, filer };
+    };
+    const issue = { ...base.issue!, number: 1 };
+
+    it('unexplained: only the label changes, the older layer label goes, labels people added stay', async () => {
+      const { gh, filer } = setup('the old body', ['rover', 'rover:repro-direct', 'team:web']);
+      const f = { ...analysed, issue, repro_analysis: analysis({ layer: 'unexplained', verified: false, short_path: full, cause: null }) };
+      expect(await filer.updateRepro(project, f)).toBeNull();
+      expect(gh.issues[0]!.body).toBe('the old body');
+      expect(gh.issues[0]!.labels).toEqual(expect.arrayContaining(['rover', 'team:web', 'rover:repro-unexplained']));
+      expect(gh.issues[0]!.labels).not.toContain('rover:repro-direct');
+      expect(gh.comments).toEqual([]);
+      expect(gh.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/issues'))).toEqual([]);
+    });
+
+    it('a verified shorter path: new evidence commit, same issue, note kept, one comment', async () => {
+      const { gh, filer } = setup(
+        withNote(
+          issueBody(issueView(base), emptyContext(), [], (p) => p),
+          'Seen on staging too.',
+        ),
+        ['rover'],
+      );
+      const link = await filer.updateRepro(project, { ...analysed, issue });
+      expect(link).toMatchObject({ number: 1, evidence_commit_sha: gh.refs.get(project.github.evidence_branch) });
+      expect(gh.issues).toHaveLength(1);
+      expect(gh.issues[0]!.body).toContain('_Shortest path, reproduced on every replay');
+      expect(gh.issues[0]!.body).toContain('> Seen on staging too.');
+      expect(gh.issues[0]!.labels).toContain('rover:repro-recorded');
+      expect(gh.comments).toHaveLength(1);
+      expect(gh.comments[0]!.body).toMatch(/^Rover found a shorter path .*: 4 steps instead of 6\./);
+    });
+
+    it('not filed or not analysed: nothing to do, no GitHub call', async () => {
+      const { gh, filer } = setup('x', []);
+      expect(await filer.updateRepro(project, { ...analysed, issue: null })).toBeNull();
+      expect(await filer.updateRepro(project, { ...base, issue })).toBeNull();
+      expect(gh.calls).toEqual([]);
+    });
   });
 });
 
