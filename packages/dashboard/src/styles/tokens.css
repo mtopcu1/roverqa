@@ -1,4 +1,4 @@
-/* Rover design tokens (dark theme, M1). Names mirror the design variables: group/name → --group-name. */
+/* Rover design tokens (dark themes). Names mirror the design variables: group/name → --group-name. */
 
 @font-face {
   font-family: "Geist";
@@ -16,7 +16,14 @@
   font-display: swap;
 }
 
-:root {
+/* Colour tokens per theme. Mission is the default; [data-theme] on <html> (set before first paint by index.html) picks
+   another. The same attribute on any element scopes a theme to it (the Appearance previews). Components use only these
+   variables, never raw colours: test/tokens.test.ts enforces it and checks contrast.
+   Mars, Signal and Terrain derive raised, hover and border-strong from their surface and border with Mission's HSL
+   lightness steps, text-muted as 68 % secondary over bg, and the *-subtle tints as 15–18 % of the colour over bg. */
+
+:root,
+[data-theme="mission"] {
   --bg-app: #0e1014;
   --bg-surface: #161920;
   --bg-raised: #1d212a;
@@ -36,6 +43,86 @@
   --status-danger-subtle: #3d1a1c;
   --status-violet: #b69cff;
   --status-violet-subtle: #29213f;
+  --text-on-accent: #0e1014;
+}
+
+[data-theme="mars"] {
+  --bg-app: #141110;
+  --bg-surface: #1e1917;
+  --bg-raised: #28211e;
+  --bg-hover: #322a26;
+  --border-default: #352c27;
+  --border-strong: #4b3e37;
+  --text-primary: #f2e9e1;
+  --text-secondary: #b3a69b;
+  --text-muted: #80766f;
+  --text-on-accent: #141110;
+  --accent-default: #f0783c;
+  --accent-subtle: #3c2418;
+  --status-info: #f2c46d;
+  --status-info-subtle: #352c1e;
+  --status-warn: #f2c46d;
+  --status-warn-subtle: #3c3121;
+  --status-danger: #ff6b6b;
+  --status-danger-subtle: #3c201f;
+  --status-violet: #b69cff;
+  --status-violet-subtle: #302939;
+}
+
+[data-theme="signal"] {
+  --bg-app: #0d0f1a;
+  --bg-surface: #161a2b;
+  --bg-raised: #1c2136;
+  --bg-hover: #222842;
+  --border-default: #2a3050;
+  --border-strong: #373f69;
+  --text-primary: #e8eaf6;
+  --text-secondary: #a1a7c4;
+  --text-muted: #72768e;
+  --text-on-accent: #0d0f1a;
+  --accent-default: #8b7cff;
+  --accent-subtle: #242343;
+  --status-info: #5eead4;
+  --status-info-subtle: #193036;
+  --status-warn: #f5b14c;
+  --status-warn-subtle: #372c23;
+  --status-danger: #ff6b8a;
+  --status-danger-subtle: #361f2d;
+  --status-violet: #b69cff;
+  --status-violet-subtle: #2a2741;
+}
+
+[data-theme="terrain"] {
+  --bg-app: #0f1513;
+  --bg-surface: #17201d;
+  --bg-raised: #1e2a26;
+  --bg-hover: #26342f;
+  --border-default: #2a3833;
+  --border-strong: #3a4e47;
+  --text-primary: #e6eeea;
+  --text-secondary: #9db0a8;
+  --text-muted: #707e78;
+  --text-on-accent: #0f1513;
+  --accent-default: #f5b14c;
+  --accent-subtle: #38311d;
+  --status-info: #2dd4bf;
+  --status-info-subtle: #14322d;
+  --status-warn: #f5b14c;
+  --status-warn-subtle: #38311d;
+  --status-danger: #ff6b6b;
+  --status-danger-subtle: #382422;
+  --status-violet: #b69cff;
+  --status-violet-subtle: #2b2c3b;
+}
+
+/* The same in every theme. */
+:root {
+  color-scheme: dark;
+  --text-strong: #ffffff;
+  --bg-thumb: #f2f2f4;
+  --shadow-popover: 0 8px 24px rgb(0 0 0 / 0.35);
+  --shadow-dialog: 0 16px 48px rgb(0 0 0 / 0.45);
+  --overlay-scrim: rgb(0 0 0 / 0.55);
 
   --space-1: 4px;
   --space-2: 8px;
