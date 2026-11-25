@@ -59,9 +59,23 @@ Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
    - `<CONTROL_URL>`, `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
    - `<PROJECT_ID>`: the project id (`prj_…`).
 
+## Look at the evidence
+
+**Findings** lists the steps to reproduce top to bottom: number, action, expected / actual, and the screenshot as a large preview. On the symptom step, "before the trigger" and "after" sit side by side on wide screens and stack on narrow ones.
+
+| To | Do |
+|---|---|
+| See a screenshot full size | Click it. The viewer opens at the fitted size; click or scroll up to zoom to 100 % |
+| Step through | ← / → (or the arrows). The counter reads "Step 3 of 9 · attempt 2" |
+| Close | Esc, **X**, or a click outside the image |
+| Save one screenshot | The download icon on the preview or in the viewer: `finding-<id>-step-03.png` |
+| Save everything | **Download all as PDF** |
+
+The viewer is shared with other dashboard pages: [components/viewer](../packages/dashboard/src/components/viewer/README.md).
+
 ## Download the repro as PDF
 
-Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline.
+Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline. In the dashboard: **Download all as PDF** on the finding.
 
 | Page | Content |
 |---|---|

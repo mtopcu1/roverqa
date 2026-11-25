@@ -101,6 +101,20 @@ The screen description adds three lists, so details that hid bugs in earlier run
 
 Area and overlay names reuse the map's vocabulary and never carry content (record titles, ids, counts, theme words).
 
+### Clipping and contrast questions
+
+With `vision_cost.ask_clipping_contrast` on (default), two explicit questions are added. Small vision models rarely report these by themselves.
+
+| Prompt | Fields | Placement | Effect |
+|---|---|---|---|
+| Describe | `clipping`, `low_contrast` | Before `elements`, so a long element list can't cut them off | A "yes" becomes an anomaly: `Clipped or overlapping: …` / `Hard to read (low contrast): …` |
+| Suspect-gate symptom check | `clipping`, `low_contrast` | After `answer` | Noted in the gate explanation as `(also seen: …)`; the yes/no answer is unchanged |
+
+Each field is `"no"` or a short phrase. Parsing accepts prose (`"Yes, the last column is cut off. Maybe intended."` → `the last column is cut off`), booleans and `{answer, what}` objects; anything that reads as a no adds nothing. Repro checks don't ask.
+
+> [!NOTE]
+> Quality effect: unknown. Measure `describe_clipping` + `describe_low_contrast` per run (see [settings.md](settings.md#agent-counters)) and how many layout findings get confirmed vs. dismissed, with the switch on and off.
+
 ## Setup-chain hint
 
 Some bugs show only on a screen *other* than the one where a preference was set: a page that ignores dark mode, a language switch that misses a dialog. With `brain.setup_chain_hints` on (default), the act output carries a `Hint:` line that walks the brain through a chain.
@@ -196,5 +210,6 @@ Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the b
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
 | `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
+| Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
 | With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |
