@@ -491,9 +491,12 @@ export class SessionHost {
     const d = await describeScreen(this.vision, shot.png, {
       temperature: this.ctx.cost.describe_temperature,
       vocabulary: await this.vocabulary(),
+      visualChecks: this.ctx.cost.ask_clipping_contrast,
     });
     this.count('describe_calls');
     this.usage(draft, 'describe', d.usage, d.ms);
+    if (d.visual.clipping) this.count('describe_clipping');
+    if (d.visual.low_contrast) this.count('describe_low_contrast');
     const observation: ScreenObservation = {
       ...base,
       description_from: null,
@@ -1553,7 +1556,12 @@ export class SessionHost {
       shot: shot.ref,
       question: mask(a.symptom_check),
       lastAct: this.lastActForGate(),
+      visualChecks: this.ctx.cost.ask_clipping_contrast,
     });
+    for (const c of g.symptom.calls) {
+      if (c.visual?.clipping) this.count('check_clipping');
+      if (c.visual?.low_contrast) this.count('check_low_contrast');
+    }
     if (g.symptom.check.image.sha256 !== shot.ref.sha256)
       this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
     const beforeRef = g.symptom.check.before_image;

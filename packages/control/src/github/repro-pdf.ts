@@ -72,7 +72,8 @@ export async function buildReproPdf(input: ReproPdfInput): Promise<Uint8Array> {
     const page = doc.addPage([W, H]);
     stepPage(page, t, input, s, await embed(s.image), s.before ? await embed(s.before) : null);
   }
-  return doc.save({ useObjectStreams: true });
+  // No object streams: page objects stay plain text, so a page count is a grep (the dashboard e2e uses that).
+  return doc.save({ useObjectStreams: false });
 }
 
 function cover(page: PDFPage, t: Typesetter, input: ReproPdfInput) {

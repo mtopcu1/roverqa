@@ -98,6 +98,7 @@ pnpm docs:lint
 |---|---|---|---|
 | Vale | `pnpm docs:vale` | Prose: the rules on this page (`.vale/styles/Rover/`) | Errors only. Warnings are annotations on the PR. |
 | markdownlint | `pnpm docs:markdownlint` | Markdown structure: headings, lists, fences (`.markdownlint-cli2.jsonc`) | Any issue |
+| docs-gen-drift | `pnpm docs:gen:check` | Generated reference tables match the code | Any difference |
 
 The Vale rules:
 
@@ -112,8 +113,30 @@ The Vale rules:
 
 `pnpm docs:vale` downloads a pinned Vale release once and checks its checksum. Set `VALE_BIN` to use your own Vale binary instead.
 
+## Generated reference tables
+
+Some reference tables come from the code, so they can't go stale: settings and defaults, health checks, run metrics fields, API routes, CLI commands and environment variables. They sit between markers:
+
+```markdown
+<!-- generated:settings:start -->
+…
+<!-- generated:settings:end -->
+```
+
+After you change one of those in the code, regenerate and commit the result (bash, repo root):
+
+```bash
+pnpm docs:gen
+```
+
+Check it works: `pnpm docs:gen:check` prints `Generated docs are up to date.` Don't edit between the markers: write prose around them. `scripts/docs/gen.ts` lists which region comes from which code.
+
+## Troubleshooting the checks
+
 | Error | Fix |
 |---|---|
+| `Generated docs are out of date` | Run `pnpm docs:gen` and commit the changed `docs/reference/*.md`. |
+| `missing region markers` | A page lost its `<!-- generated:… -->` markers: restore them from `main`. |
 | `Rover.Headings` hits a product name | Add the name to `exceptions` in `.vale/styles/Rover/Headings.yml`. |
 | A rule hits a quoted UI string or error message | Put it in backticks: Vale skips code. |
 | `No pinned Vale build for …` | Install Vale 3.27.0 and set `VALE_BIN=<PATH_TO_VALE>`. |
