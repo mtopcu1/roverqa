@@ -156,13 +156,21 @@ export class GitHubClient {
     await this.req('POST', this.r(`/issues/${issue}/comments`), { body });
   }
 
-  /** State and label names of one issue. */
-  async getIssue(issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
-    const d = (await this.req<{ state: string; labels: (string | { name: string })[] }>('GET', this.r(`/issues/${issue}`))).data;
+  /** State, label names and body of one issue. */
+  async getIssue(issue: number): Promise<{ state: 'open' | 'closed'; labels: string[]; body: string }> {
+    const d = (
+      await this.req<{ state: string; labels: (string | { name: string })[]; body?: string | null }>('GET', this.r(`/issues/${issue}`))
+    ).data;
     return {
       state: d.state === 'closed' ? 'closed' : 'open',
       labels: (d.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name)),
+      body: d.body ?? '',
     };
+  }
+
+  /** Replace an issue's body and labels (the same issue: no new one is opened). */
+  async updateIssue(issue: number, p: { body: string; labels: string[] }): Promise<void> {
+    await this.req('PATCH', this.r(`/issues/${issue}`), p);
   }
 
   async closeIssue(issue: number): Promise<void> {

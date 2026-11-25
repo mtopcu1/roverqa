@@ -8,6 +8,8 @@ From `git clone` to an agent exploring the sample app (TaskBoard) and the first 
 
 Deeper: [reference/architecture.md](reference/architecture.md) (what each part does and how they talk).
 
+This quickstart uses **App next to Rover**: TaskBoard runs as a container in the compose stack. The other modes, **App at a URL** and **App inside the agent**, are in [app modes](app-modes.md).
+
 ```mermaid
 flowchart LR
   subgraph compose["docker compose (one machine)"]
@@ -79,6 +81,9 @@ flowchart LR
    read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/docker-compose.yml up -d --build
    ```
 
+   > [!NOTE]
+   > **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the five default personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
+
    Bootstrap saves it as the secret `CLAUDE_CODE_OAUTH_TOKEN` in control. Later starts don't need it: run `docker compose -f deploy/docker-compose.yml up -d`. The first build takes a few minutes. Later starts take seconds.
 
    > [!TIP]
@@ -127,7 +132,9 @@ Measured on a 4-core VPS with 15 GB RAM:
 | `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the five default personas), test credentials, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
-Next: [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
+TaskBoard has a reset route (`POST /__reset`), but bootstrap doesn't set it as the project's reset URL. To set it, follow [Set up the project](add-your-app.md#set-up-the-project) with `http://taskboard:8080/__reset`.
+
+Next: [pick an app mode](app-modes.md) and [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
 
 ## Troubleshooting
 

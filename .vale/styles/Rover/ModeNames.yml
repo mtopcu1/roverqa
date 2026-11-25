@@ -1,0 +1,21 @@
+# docs/STYLE.md "Where the app runs": the three app modes have fixed names (docs/app-modes.md).
+# Only near-misses of the names are flagged; lowercase prose ("the app runs next to Rover") is fine.
+extends: substitution
+message: "Use the app mode name '%s', not '%s' (docs/app-modes.md)."
+level: error
+ignorecase: false
+swap:
+  App at an URL: App at a URL
+  App at URL: App at a URL
+  App at the URL: App at a URL
+  App on a URL: App at a URL
+  App At a URL: App at a URL
+  App next to rover: App next to Rover
+  App Next to Rover: App next to Rover
+  App beside Rover: App next to Rover
+  App alongside Rover: App next to Rover
+  App in the agent: App inside the agent
+  App inside agent: App inside the agent
+  App inside the agents: App inside the agent
+  App inside an agent: App inside the agent
+  App Inside the Agent: App inside the agent

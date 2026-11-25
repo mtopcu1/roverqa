@@ -10,7 +10,17 @@
 //   rover/<finding_id>/repro-<n>.png      the symptom check image of each reproduced attempt
 //   rover/<finding_id>/steps/<nn>.png     the recorded screenshot after each repro step
 //   rover/<finding_id>/repro.pdf          the full repro as one PDF: a cover and one page per step (repro-pdf.ts)
-import { CRED_REF_PATTERN, type Finding, SEVERITY_MEANING, type SessionEnvironment, type Severity } from '@roverqa/shared';
+import {
+  CRED_REF_PATTERN,
+  type Finding,
+  REPRO_LAYER_UI,
+  type ReproLayer,
+  type ReproStep,
+  SEVERITY_MEANING,
+  type SessionEnvironment,
+  type Severity,
+} from '@roverqa/shared';
+import { trimToStateChanges } from '../findings/repro-plan.js';
 import type { EvidenceFile } from './client.js';
 
 /** Recorded step screenshots committed at most (the last ones, nearest the symptom). */
@@ -19,6 +29,8 @@ export const REPLAY_FORMAT = 'roverqa-replay/1';
 export const TITLE_MAX = 90;
 export const INTENDED_LABEL = 'rover:intended';
 export const FLAKY_LABEL = 'rover:flaky';
+/** `rover:repro-direct`, `-recorded`, `-inferred`, `-unexplained`: the layer that explained the finding. */
+export const REPRO_LABELS: readonly string[] = Object.values(REPRO_LAYER_UI).map((x) => x.issue_label);
 export const FOOTER = `<sub>Filed by Rover QA. Not a bug? Add the label \`${INTENDED_LABEL}\` and Rover won't report it again.</sub>`;
 
 /** Facts about where and how the finding was found; everything is optional (older data, repro-only jobs). */
@@ -149,6 +161,41 @@ export function buildEvidence(
   return { files, images, pdf };
 }
 
+// ------------------------------------------------------------------------------------------------ which path
+
+/** The finding's repro cause analysis when it has finished with a layer. */
+function doneAnalysis(f: Finding) {
+  const a = f.repro_analysis;
+  return a?.status === 'done' && a.layer ? a : null;
+}
+
+/**
+ * The finding as its issue shows it (docs/issue-format.md#steps-to-reproduce): the verified short path of the repro
+ * cause analysis when there is one and it is no longer than the recorded path, else the recorded repro path with the
+ * steps that changed nothing left out (decision F16). Flaky and unexplained results keep the recorded path.
+ */
+export function issueView(f: Finding): Finding {
+  const trimmed = trimToStateChanges(f.repro_path);
+  const a = doneAnalysis(f);
+  const short = a && a.layer !== 'unexplained' && a.verified && a.short_path.length > 0 && a.short_path.length <= trimmed.length;
+  return { ...f, repro_path: short ? a.short_path : trimmed };
+}
+
+const sameSteps = (x: readonly ReproStep[], y: readonly ReproStep[]) =>
+  x.length === y.length && x.every((s, i) => s.instruction === y[i]!.instruction && !!s.trigger === !!y[i]!.trigger);
+
+/** True when the issue's steps are the analysis' short path (`f` as returned by `issueView`). */
+export function showsShortPath(f: Finding): boolean {
+  const a = doneAnalysis(f);
+  return !!a && a.layer !== 'unexplained' && a.verified && sameSteps(f.repro_path, a.short_path);
+}
+
+/** The repro layer label of a finding whose analysis has finished, else null. */
+export function reproLabel(f: Finding): string | null {
+  const a = doneAnalysis(f);
+  return a ? REPRO_LAYER_UI[a.layer as ReproLayer].issue_label : null;
+}
+
 // ------------------------------------------------------------------------------------------------ title, labels
 
 const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
@@ -181,6 +228,9 @@ export function issueLabels(base: readonly string[], f: Finding | Pick<Finding, 
   if ('repro_attempts' in f) {
     const { reproduced, attempts } = reproSummary(f);
     if (attempts > 0 && reproduced === 1) labels.push(FLAKY_LABEL);
+    const layer = reproLabel(f);
+    if (layer) labels.push(layer);
+    if (f.repro_analysis?.status === 'done' && f.repro_analysis.flaky) labels.push(FLAKY_LABEL);
   }
   return [...new Set(labels)];
 }
@@ -192,6 +242,17 @@ export const SEVERITY_COLORS: Record<string, string> = {
   'severity:S4': 'c5def5',
   [FLAKY_LABEL]: 'bfd4f2',
   [INTENDED_LABEL]: 'ededed',
+  'rover:repro-direct': '0e8a16',
+  'rover:repro-recorded': '1d76db',
+  'rover:repro-inferred': '8a63d2',
+  'rover:repro-unexplained': 'e4a11b',
+};
+
+const REPRO_LABEL_MEANING: Record<string, string> = {
+  'rover:repro-direct': 'Shortest repro: the map route to the screen, then the trigger',
+  'rover:repro-recorded': 'Shortest repro: the recorded steps that cause the bug, then the trigger',
+  'rover:repro-inferred': 'Shortest repro needs a setup step Rover inferred (a wait, a reload, ...)',
+  'rover:repro-unexplained': 'Rover could not find the cause: the full recorded path is the repro',
 };
 
 export function labelDescription(name: string): string {
@@ -199,6 +260,7 @@ export function labelDescription(name: string): string {
   if (name.startsWith('area:')) return `App area ${name.slice(5)}`;
   if (name === FLAKY_LABEL) return 'Reproduced 1 of 3 times';
   if (name === INTENDED_LABEL) return 'Set by a human: Rover records it as a known limit and stops flagging it';
+  if (REPRO_LABEL_MEANING[name]) return REPRO_LABEL_MEANING[name]!;
   return 'Found by Rover QA';
 }
 
@@ -281,7 +343,43 @@ function keyCheck(f: Finding) {
 
 function stepLines(f: Finding): string[] {
   if (!f.repro_path.length) return [maskSecrets(f.reported_steps)];
-  return f.repro_path.map((s, i) => `${i + 1}. ${sentence(boldLabels(s.instruction, typedIn(s))).replace(/\.$/, '')}`);
+  return f.repro_path.map(
+    (s, i) => `${i + 1}. ${sentence(boldLabels(s.instruction, typedIn(s))).replace(/\.$/, '')}${s.setup ? ' _(setup)_' : ''}`,
+  );
+}
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+/** One italic line under "Steps to reproduce" saying where the steps come from; null before the analysis is done. */
+export function reproLine(f: Finding): string | null {
+  const a = doneAnalysis(f);
+  if (!a) return null;
+  const label = REPRO_LAYER_UI[a.layer as ReproLayer].label;
+  const cause = a.cause ? `: ${cell(mdEscape(maskSecrets(a.cause)))}` : '';
+  if (showsShortPath(f))
+    return `_Shortest path, reproduced on every replay (${label}${cause}): ${plural(a.short_path.length, 'step')} instead of ${a.metrics.steps_before}._`;
+  if (a.layer === 'unexplained')
+    return '_Cause not found: Rover could not shorten this path, so it shows every step that reproduced the bug._';
+  if (a.flaky)
+    return `_A ${plural(a.short_path.length, 'step')} path (${label}${cause}) reproduced only on some replays; the path above reproduced on every one._`;
+  return `_Repro layer: ${label}${cause}. No shorter path than the one above._`;
+}
+
+const ROLE_MARK: Partial<Record<NonNullable<ReproStep['role']>, string>> = { cause: 'cause', setup: 'setup', trigger: 'trigger' };
+
+/** "What Rover actually did" (collapsed): the full recorded path, the steps that matter marked; null when not needed. */
+export function fullPathSection(f: Finding): string[] | null {
+  const a = doneAnalysis(f);
+  if (!a || a.full_path.length === 0) return null;
+  if (sameSteps(f.repro_path, a.full_path)) return null;
+  const out = ['<details>', `<summary><b>What Rover actually did</b>: the full path, ${plural(a.full_path.length, 'step')}</summary>`, ''];
+  a.full_path.forEach((s, i) => {
+    const marks = [s.role ? ROLE_MARK[s.role] : undefined, s.relevance ?? undefined].filter(Boolean).join(', ');
+    const line = `${i + 1}. ${sentence(boldLabels(s.instruction, typedIn(s))).replace(/\.$/, '')}`;
+    out.push(marks ? `${line} _(${marks}${s.reason ? `: ${cell(mdEscape(maskSecrets(s.reason)))}` : ''})_` : line);
+  });
+  out.push('', '</details>');
+  return out;
 }
 
 function viewportText(env: SessionEnvironment | null): string {
@@ -393,6 +491,7 @@ export function issueBody(
     '',
     '### Steps to reproduce',
     ...stepLines(f),
+    ...(reproLine(f) ? ['', reproLine(f)!] : []),
     '',
     '### Expected',
     mdEscape(sentence(maskSecrets(f.expected))),
@@ -401,6 +500,8 @@ export function issueBody(
     mdEscape(sentence(maskSecrets(f.actual))),
   ];
   if (key) out.push('', `![${cell(mdEscape(key.caption))}](${link(key.path)})`);
+  const full = fullPathSection(f);
+  if (full) out.push('', ...full);
 
   // Evidence (collapsed)
   out.push('', '<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', '');

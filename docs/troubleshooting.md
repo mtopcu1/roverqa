@@ -8,6 +8,8 @@ The most common problems in one place, by symptom. Each guide has its own table 
 
 Deeper: [reference/settings.md](reference/settings.md#system-health) (what each health check tests).
 
+Problems with your app depend on where it runs: see [Your app](#your-app), grouped by **App at a URL**, **App next to Rover** and **App inside the agent** ([app modes](app-modes.md)).
+
 ## Start here
 
 ```mermaid
@@ -49,13 +51,46 @@ Every health row has a copyable fix. Most problems show up there first.
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
 | Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
 
+## Your app
+
+Same for all three modes:
+
+| Symptom | Fix |
+|---|---|
+| Agents still test TaskBoard | Pass your override file (`-f deploy/my-app.yml`) on every compose command ([add-your-app.md](add-your-app.md#troubleshooting)). |
+| Every repro attempt is `path_failed` | The reset URL doesn't put the app back to its seed. Call it from inside an agent container and check. |
+| Agent types `{{cred:email}}` literally | The credential doesn't exist in this project: `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
+
+### App at a URL
+
+| Symptom | Fix |
+|---|---|
+| Agent can't reach the app: `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` (compose) or a LAN name, make the app listen on `0.0.0.0`, and open its port. |
+| Health: target `not reachable from control` | Expected when only the agents reach the app. |
+| Repros differ while other agents run | All agents share the app. Use fewer agents for repro, or move to **App inside the agent**. |
+
+### App next to Rover
+
+| Symptom | Fix |
+|---|---|
+| `ENOTFOUND myapp` | The service isn't in the stack: pass both `-f` files and check `docker compose … ps`. |
+| Host agents can't reach the app | Only agents on the compose machine reach the stack. Run the supervisor on `roverqa_default` ([agent-hosts.md](agent-hosts.md#app-next-to-rover)) or use **App at a URL**. |
+
+### App inside the agent
+
+| Symptom | Fix |
+|---|---|
+| Host **degraded**: "no agent image is set" | [Set the agent image](agent-hosts.md#set-the-agent-image). |
+| Jobs fail with "never connected" | The app in the image didn't start, so the agent didn't either: `docker run --rm <AGENT_IMAGE> doctor` on the host. |
+| Health: target `warn` | Expected: control can't reach an app inside the agent. |
+
 ## Exploring and findings
 
 | Symptom | Fix |
 |---|---|
 | Many `act_failed` (missed clicks) | Check locate accuracy with `roverqa-agent doctor` ([reference/exploration.md](reference/exploration.md#troubleshooting)). |
 | Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
-| Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset hook, frozen clock, data seed ([add-your-app.md](add-your-app.md)). |
+| Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
 | By-design behaviour keeps coming back | Label the issue `rover:intended`, or add a known limit. |
 
@@ -65,7 +100,7 @@ Every health row has a copyable fix. Most problems show up there first.
 |---|---|
 | Join token rejected or expired | Tokens work once, for 60 minutes ([agent-hosts.md](agent-hosts.md#troubleshooting)). |
 | Jobs fail with "never connected" | Agent containers can't reach control: `ROVERQA_AGENT_NETWORK` or `ROVERQA_AGENT_CONTROL_URL`. |
-| Host **degraded** | Docker socket not mounted, or the agent image isn't on the host. |
+| Host **degraded** | Docker socket not mounted, or the agent image isn't set or isn't on the host ([set it](agent-hosts.md#set-the-agent-image)). |
 
 ## Start over
 

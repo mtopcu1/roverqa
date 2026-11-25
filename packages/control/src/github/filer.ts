@@ -11,9 +11,13 @@ import {
   issueBody,
   issueLabels,
   issueTitle,
+  issueView,
   labelColor,
   labelDescription,
+  REPRO_LABELS,
+  reproLabel,
   seenAgainComment,
+  showsShortPath,
 } from './evidence.js';
 
 type IssueLink = NonNullable<Finding['issue']>;
@@ -40,7 +44,11 @@ export class IssueFiler {
     return new GitHubClient(token, gh.repo, this.d.fetch, this.d.apiBase);
   }
 
-  /** Throws a ControlError with a readable message when GitHub refuses (see errors.ts). */
+  /**
+   * Commit the evidence and open the issue. `f` is the finding as stored: the issue shows `issueView(f)` (the verified
+   * short path when the repro cause analysis found one, else the recorded path without no-op steps). Throws a
+   * ControlError with a readable message when GitHub refuses (see errors.ts).
+   */
   async file(project: ProjectConfig, f: Finding, note: string | null, ctx: IssueContext = emptyContext()): Promise<IssueLink> {
     const client = this.client(project);
     return withGitHubErrors(client.repo, () => this.fileWith(client, project, f, note, ctx));
@@ -54,25 +62,76 @@ export class IssueFiler {
     ctx: IssueContext,
   ): Promise<IssueLink> {
     const gh = project.github!;
-    const ev = buildEvidence(f, this.d.readBlob, ctx, { pdf: await this.pdf(f) });
-    const sha = await client.commitFiles(gh.evidence_branch, ev.files, `rover: evidence for ${f.id}\n\n${f.title}`);
-    const body = issueBody(f, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf);
-    const labels = issueLabels(gh.labels, f, ctx.area);
+    const shown = issueView(f);
+    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${f.title}`);
+    const labels = issueLabels(gh.labels, shown, ctx.area);
     await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
-    const issue = await client.createIssue({
-      title: issueTitle(f, ctx.screen),
-      body: note ? body.replace('\n<details>', `\n> ${note.replace(/\n/g, '\n> ')}\n\n<details>`) : body,
-      labels,
-    });
+    const issue = await client.createIssue({ title: issueTitle(f, ctx.screen), body: withNote(body, note), labels });
     return {
       repo: gh.repo,
       number: issue.number,
       url: issue.html_url,
       evidence_commit_sha: sha,
-      evidence_paths: ev.files.map((x) => x.path),
+      evidence_paths: files,
       seen_again_count: 0,
       last_seen_again_comment_at: null,
     };
+  }
+
+  private async evidence(project: ProjectConfig, client: GitHubClient, shown: Finding, ctx: IssueContext, message: string) {
+    const gh = project.github!;
+    const ev = buildEvidence(shown, this.d.readBlob, ctx, { pdf: await this.pdf(shown) });
+    const sha = await client.commitFiles(gh.evidence_branch, ev.files, message);
+    const body = issueBody(shown, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf);
+    return { sha, body, files: ev.files.map((x) => x.path) };
+  }
+
+  /**
+   * The repro cause analysis of a filed finding finished (docs/issue-format.md#when-rover-updates-an-issue). A
+   * verified shorter path rewrites the same issue's body in the same format (new evidence commit, the filing note kept)
+   * and says so in one comment; any result sets the `rover:repro-*` label. Labels people added stay. Returns the
+   * updated issue link, or null when there was nothing to change. GitHub errors are readable, as for `file`.
+   */
+  async updateRepro(project: ProjectConfig, f: Finding, ctx: IssueContext = emptyContext()): Promise<IssueLink | null> {
+    const link = f.issue;
+    const layer = reproLabel(f);
+    if (!link || !layer) return null;
+    const client = this.client(project);
+    return withGitHubErrors(client.repo, () => this.updateReproWith(client, project, f, link, layer, ctx));
+  }
+
+  private async updateReproWith(
+    client: GitHubClient,
+    project: ProjectConfig,
+    f: Finding,
+    link: IssueLink,
+    layer: string,
+    ctx: IssueContext,
+  ): Promise<IssueLink | null> {
+    const shown = issueView(f);
+    const current = await client.getIssue(link.number);
+    // Our labels for this finding now, plus every label already on the issue except an older repro layer.
+    const ours = issueLabels(project.github!.labels, shown, ctx.area);
+    const labels = [...new Set([...current.labels.filter((l) => !REPRO_LABELS.includes(l) || l === layer), ...ours])];
+    await client.ensureLabels(
+      ours
+        .filter((l) => !current.labels.includes(l))
+        .map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })),
+    );
+    if (!showsShortPath(shown)) {
+      const same = labels.length === current.labels.length && labels.every((l) => current.labels.includes(l));
+      if (!same) await client.updateIssue(link.number, { body: current.body, labels });
+      return null;
+    }
+    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: shorter repro path for ${f.id}\n\n${f.title}`);
+    await client.updateIssue(link.number, { body: withNote(body, filingNote(current.body)), labels });
+    const a = shown.repro_analysis!;
+    await client.comment(
+      link.number,
+      `Rover found a shorter path that reproduces this bug on every replay: ${a.short_path.length} steps instead of ${a.metrics.steps_before}. ` +
+        'The steps to reproduce above are updated; the full path is under "What Rover actually did".',
+    );
+    return { ...link, evidence_commit_sha: sha, evidence_paths: files };
   }
 
   /** The repro PDF, or null when it can't be built: the issue is filed without it rather than not at all. */
@@ -93,7 +152,8 @@ export class IssueFiler {
   /** Current state and labels of the finding's issue. */
   async issueState(project: ProjectConfig, issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
     const client = this.client(project);
-    return withGitHubErrors(client.repo, () => client.getIssue(issue));
+    const { state, labels } = await withGitHubErrors(client.repo, () => client.getIssue(issue));
+    return { state, labels };
   }
 
   /**
@@ -113,4 +173,16 @@ export class IssueFiler {
     }
     return next;
   }
+}
+
+/** The filing note goes as a quote right above the first collapsed section. */
+export function withNote(body: string, note: string | null): string {
+  return note ? body.replace('\n<details>', `\n> ${note.replace(/\n/g, '\n> ')}\n\n<details>`) : body;
+}
+
+/** The note a person added when filing, read back from the issue body (the quote right above the first `<details>`). */
+export function filingNote(body: string): string | null {
+  const head = body.split('\n<details>')[0] ?? '';
+  const m = /\n\n((?:> [^\n]*\n?)+)\s*$/.exec(head);
+  return m ? m[1]!.trimEnd().replace(/^> /gm, '') : null;
 }
