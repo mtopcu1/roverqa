@@ -25,7 +25,9 @@
     "gen": "pnpm --filter @roverqa/shared gen",
     "docs:vale": "node scripts/docs/vale.mjs",
     "docs:markdownlint": "pnpm dlx markdownlint-cli2@0.24.0",
-    "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint"
+    "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint",
+    "docs:gen": "tsx --conditions=@roverqa/source scripts/docs/gen.ts",
+    "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
