@@ -69,8 +69,9 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Symptom check** | The yes/no question about a suspect's symptom, written at report time and asked by the gate and every verification attempt. Kind `static` (one frame) or `change` (before vs after the trigger). |
 | **Sighting** | One report of a bug. Sightings of the same bug form a cluster that is verified once; the others count as occurrences. |
 | **Gate** | The agent's check before a suspect is stored: did the last click land, is the symptom visible. |
-| **Repro** | Replaying the recorded steps on a fresh app, 3 times by default. |
-| **Repro layer** | What a bug needs, found by the repro cause analysis: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained`. [findings.md](findings.md#repro-cause-analysis) |
+| **Repro** | Verifying a suspect on a fresh app: the layers (shortest path first), then the full recorded path, 3 attempts each by default. [findings.md](findings.md#repro) |
+| **Inconclusive** | A repro round where no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in, no route). Says nothing about the bug; retried. |
+| **Repro layer** | What a bug needs, the path that verified the bug: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained` (only the full recorded path). [findings.md](findings.md#layers) |
 | **Short path / full path** | The shortest path that reproduced on every replay / everything the agent did up to the trigger. |
 | **Direct path** | The short path of the winning layer, shown first in every view. None while not computed, and none for **cause not found**. |
 | **Status line** | One line saying where a finding is: in the pipeline (`Queued · position 4`, `Repro · layer 1 · attempt 2/3 · running on agent-1`), else its status and direct path. [findings.md](../findings.md#the-status-line) |

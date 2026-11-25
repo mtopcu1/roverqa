@@ -410,6 +410,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     ...(a.mode ? { mode: a.mode } : {}),
     ...(a.note != null ? { note: a.note } : {}),
     ...(a.response_json ? { response: j<Finding['repro_attempts'][number]['response']>(a.response_json) } : {}),
+    ...(a.reason != null ? { reason: a.reason } : {}),
   }));
   const hasVec = one<Row>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
   return {
@@ -440,6 +441,10 @@ export function findingFromRow(db: Db, r: Row): Finding {
     issue: j(r.issue_json),
     history,
     updated_at: r.updated_at,
+    ...(r.symptom_kind ? { symptom_kind: r.symptom_kind } : {}),
+    ...(r.sightings_json ? { sightings: j<NonNullable<Finding['sightings']>>(r.sightings_json) } : {}),
+    ...(r.path_source ? { path_source: r.path_source } : {}),
+    ...(r.inconclusive_reason ? { inconclusive_reason: r.inconclusive_reason } : {}),
     ...(r.priority ? { priority: r.priority } : {}),
   };
 }

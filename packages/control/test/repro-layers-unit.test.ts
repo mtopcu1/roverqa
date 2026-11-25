@@ -136,7 +136,7 @@ describe('candidate paths', () => {
     expect(buildCandidatePath({ steps, memory: none, phashOf: null }).path).not.toBeNull();
     const projects = byInstr('open Projects');
     const r = buildCandidatePath({ steps, memory: broken, phashOf: null, causes: [{ step_id: projects.id, reason: 'p' }] });
-    expect(r).toEqual({ path: null, note: 'no known route to the screen before "click Tasks in the sidebar"' });
+    expect(r).toEqual({ path: null, note: 'no route: no known route to the screen before "click Tasks in the sidebar"' });
   });
 
   it('setup at the trigger goes right before it; nothing replayable → no path', () => {
@@ -167,16 +167,34 @@ describe('candidate paths', () => {
 });
 
 describe('verdicts and marks', () => {
+  const r = (...o: (string | null)[]) => o.map((outcome) => ({ outcome: outcome as never, reason: null }));
   it.each([
-    [['reproduced', 'reproduced', 'reproduced'], 3, 'reproduced', 3, 3],
-    [['reproduced', 'not_reproduced', 'reproduced'], 3, 'partial', 3, 2],
-    [['reproduced', 'error', 'reproduced'], 3, 'partial', 2, 2],
-    [['not_reproduced', 'path_failed', 'not_reproduced'], 3, 'not_reproduced', 3, 0],
-    [['path_failed', 'path_failed', 'path_failed'], 3, 'path_failed', 3, 0],
-    [['error', null], 3, 'error', 0, 0],
-    [['reproduced'], 1, 'reproduced', 1, 1],
-  ] as const)('%j (need %i) → %s', (outcomes, need, status, attempts, reproduced) => {
-    expect(replayVerdict([...outcomes], need)).toEqual({ status, attempts, reproduced });
+    // [outcomes, need, status, finished attempts, reproduced, reached, verified]
+    [['reproduced', 'reproduced', 'reproduced'], 2, 'reproduced', 3, 3, 3, true],
+    [['reproduced', 'not_reproduced', 'reproduced'], 2, 'reproduced', 3, 2, 3, false],
+    [['reproduced', 'not_reproduced', 'not_reproduced'], 2, 'partial', 3, 1, 3, false],
+    [['reproduced', 'error', 'reproduced'], 2, 'reproduced', 2, 2, 2, true],
+    [['reproduced', 'inconclusive', 'reproduced'], 2, 'reproduced', 3, 2, 2, true],
+    [['not_reproduced', 'path_failed', 'not_reproduced'], 2, 'not_reproduced', 3, 0, 2, false],
+    [['inconclusive', 'path_failed', 'inconclusive'], 2, 'inconclusive', 3, 0, 0, false],
+    [['error', null], 2, 'error', 0, 0, 0, false],
+    [['reproduced'], 1, 'reproduced', 1, 1, 1, true],
+  ] as const)('%j (need %i) → %s', (outcomes, need, status, attempts, reproduced, reached, verified) => {
+    expect(replayVerdict(r(...outcomes), need)).toMatchObject({ status, attempts, reproduced, reached, verified });
+  });
+
+  it('inconclusive: only attempts that reached the trigger count; the most common reason is kept', () => {
+    const v = replayVerdict(
+      [
+        { outcome: 'inconclusive', reason: 'route ended on the wrong screen' },
+        { outcome: 'inconclusive', reason: "couldn't get past sign-in" },
+        { outcome: 'inconclusive', reason: 'route ended on the wrong screen' },
+      ],
+      2,
+    );
+    expect(v).toMatchObject({ status: 'inconclusive', reached: 0, reason: 'route ended on the wrong screen' });
+    // A broken replay that never got to the trigger is never "not reproduced".
+    expect(replayVerdict([{ outcome: 'path_failed', reason: null }], 1).status).toBe('inconclusive');
   });
 
   const hyp = (over: Partial<ReproHypothesis>): ReproHypothesis => ({
