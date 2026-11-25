@@ -57,6 +57,13 @@ export class Runs {
   link: AgentLink | null = null;
   /** Repro plan for repro jobs (findings flow). */
   reproPlan: ((job: Job) => JobAssignment['repro']) | null = null;
+  /** Repro cause analysis request of a layer-2/3 analysis job (findings/repro-layers.ts). */
+  reproAnalysis: ((job: Job) => JobAssignment['repro_analysis']) | null = null;
+  /**
+   * Jobs that fail instead of going back to the queue when an agent rejects them. Repro cause analysis jobs: an
+   * agent without the analysis rejects them, and requeueing would offer them to every agent (and host) in turn.
+   */
+  failOnReject: ((job: Job, reason: string) => boolean) | null = null;
   placer: JobPlacer | null = null;
   /** Usage caps (usage/caps.ts): evaluated on every tick, and asked before each assignment. */
   caps: { evaluate(): unknown; canDispatch(job: Job): boolean } | null = null;
@@ -312,6 +319,7 @@ export class Runs {
       credentials: this.secrets.values(job.project_id),
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
       repro: job.kind === 'repro' ? (this.reproPlan?.(job) ?? null) : null,
+      repro_analysis: job.kind === 'repro' ? (this.reproAnalysis?.(job) ?? null) : null,
     };
   }
 
@@ -377,8 +385,13 @@ export class Runs {
       this.rejectedBy.set(jobId, set);
     }
     this.placer?.release(jobId);
+    const fail = !paused && (this.failOnReject?.(job, reason) ?? false);
     this.db.transaction(() => {
-      this.store.putJob({ ...job, status: 'queued', agent_id: null });
+      this.store.putJob(
+        fail
+          ? { ...job, status: 'failed', ended_at: this.now(), outcome_summary: `rejected: ${reason}`.slice(0, 500) }
+          : { ...job, status: 'queued', agent_id: null },
+      );
       this.db
         .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
         .run(paused ? 'paused' : 'online', agentId, jobId);
