@@ -341,7 +341,12 @@ interface LayerJobRow {
 }
 
 const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
-const NEXT: Record<CandidateLayer, 'recorded' | 'inferred' | null> = { direct: 'recorded', recorded: 'inferred', inferred: null };
+const NEXT: Record<ReproAnalysis['stage'] & string, 'recorded' | 'inferred' | null> = {
+  direct: 'recorded',
+  recorded: 'inferred',
+  inferred: null,
+  full: null,
+};
 
 export class ReproLayers {
   constructor(private readonly d: ReproLayersDeps) {}
