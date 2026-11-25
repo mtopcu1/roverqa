@@ -50,10 +50,10 @@ export interface Hands {
   parkPointer(): Promise<void>;
   scroll(direction: ScrollDirection, amount: ScrollAmount): Promise<void>;
   /**
-   * Browser-level actions Midscene can't do: history Back, a narrow (mobile) window and restoring the persona's size.
-   * Optional: hands without it leave such instructions to Midscene.
+   * Browser-level actions Midscene can't do: history Back, a page reload (repro setup steps), a narrow (mobile) window
+   * and restoring the persona's size. Optional: hands without it leave such instructions to Midscene.
    */
-  browserAction?(action: 'back' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }>;
+  browserAction?(action: 'back' | 'reload' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }>;
   stats(): VisionCallStats;
   close(): Promise<void>;
 }
