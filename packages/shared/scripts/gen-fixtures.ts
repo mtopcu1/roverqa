@@ -1350,6 +1350,11 @@ function main() {
     key: 'task_new_err',
     rect: cropF1,
   });
+  // The same region before the trigger (the symptom check compares before vs after).
+  storeImage('crop_f1_before', (canvases.get('task_new') as Canvas).crop(cropF1.left, cropF1.top, cropF1.width, cropF1.height), {
+    key: 'task_new',
+    rect: cropF1,
+  });
   const cropF2 = { left: 250, top: 380, width: 1000, height: 120 };
   storeImage('crop_f2', (canvases.get('tasks_empty') as Canvas).crop(cropF2.left, cropF2.top, cropF2.width, cropF2.height), {
     key: 'tasks_empty',
@@ -1870,6 +1875,7 @@ function main() {
             answer: 'yes',
             explanation: 'The red text under the Title field reads "{TITLE} IS REQUIRED".',
             image: images.get('crop_f1') as ImageRef,
+            before_image: images.get('crop_f1_before') as ImageRef,
           },
         },
       ],

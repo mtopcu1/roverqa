@@ -24,6 +24,8 @@ export interface FilerDeps {
   fetch?: FetchLike;
   apiBase?: string;
   now: () => Date;
+  /** The repro PDF (repro-pdf-service.ts), committed with the evidence and linked in the issue. */
+  reproPdf?: (f: Finding) => Promise<{ bytes: Uint8Array }>;
 }
 
 export class IssueFiler {
@@ -40,9 +42,9 @@ export class IssueFiler {
   async file(project: ProjectConfig, f: Finding, note: string | null, ctx: IssueContext = emptyContext()): Promise<IssueLink> {
     const gh = project.github!;
     const client = this.client(project);
-    const ev = buildEvidence(f, this.d.readBlob, ctx);
+    const ev = buildEvidence(f, this.d.readBlob, ctx, { pdf: await this.pdf(f) });
     const sha = await client.commitFiles(gh.evidence_branch, ev.files, `rover: evidence for ${f.id}\n\n${f.title}`);
-    const body = issueBody(f, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`);
+    const body = issueBody(f, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf);
     const labels = issueLabels(gh.labels, f, ctx.area);
     await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
     const issue = await client.createIssue({
@@ -59,6 +61,16 @@ export class IssueFiler {
       seen_again_count: 0,
       last_seen_again_comment_at: null,
     };
+  }
+
+  /** The repro PDF, or null when it can't be built: the issue is filed without it rather than not at all. */
+  private async pdf(f: Finding): Promise<Uint8Array | null> {
+    if (!this.d.reproPdf) return null;
+    try {
+      return (await this.d.reproPdf(f)).bytes;
+    } catch {
+      return null;
+    }
   }
 
   /** Throws `unavailable` when the project has no GitHub target or its token is not set. */
