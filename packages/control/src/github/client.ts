@@ -17,8 +17,30 @@ export class GitHubError extends Error {
     readonly path: string,
     message: string,
   ) {
-    super(`GitHub ${status} on ${path}: ${message}`);
+    super(`GitHub ${status} on ${path}: ${redactTokens(message)}`);
+    /** GitHub's own message (the `message` field of its JSON error body when there is one), tokens redacted. */
+    this.detail = redactTokens(githubMessage(message));
   }
+  readonly detail: string;
+}
+
+/** The repo has no commits yet: GitHub answers git data calls with 409 "Git Repository is empty.". */
+export const isEmptyRepoError = (e: unknown): e is GitHubError =>
+  e instanceof GitHubError && e.status === 409 && /repository is empty/i.test(e.message);
+
+/** GitHub token shapes (classic, fine-grained, app installation, OAuth, refresh) and bearer headers. */
+export function redactTokens(s: string): string {
+  return s
+    .replace(/\b(?:gh[opusr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|v1\.[0-9a-f]{40})\b/g, '‹token›')
+    .replace(/\b(bearer|token)\s+[A-Za-z0-9._-]{8,}/gi, '$1 ‹token›');
+}
+
+function githubMessage(text: string): string {
+  try {
+    const m = (JSON.parse(text) as { message?: unknown }).message;
+    if (typeof m === 'string' && m) return m;
+  } catch {}
+  return text.trim() || 'no details';
 }
 
 export interface EvidenceFile {
@@ -48,7 +70,7 @@ export class GitHubClient {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     if (!res.ok && !okStatuses.includes(res.status)) {
-      const text = await res.text().catch(() => '');
+      const text = (await res.text().catch(() => '')).split(this.token).join('‹token›');
       throw new GitHubError(res.status, path, text.slice(0, 300));
     }
     const data = res.status === 204 ? (null as T) : ((await res.json().catch(() => null)) as T);
@@ -59,18 +81,47 @@ export class GitHubClient {
     return `/repos/${this.repo}${path}`;
   }
 
-  /** Head commit sha of a branch, or null if the branch doesn't exist. */
+  /** Head commit sha of a branch, or null if the branch doesn't exist (or the repo has no commits at all). */
   async branchHead(branch: string): Promise<string | null> {
-    const { status, data } = await this.req<{ object: { sha: string } }>('GET', this.r(`/git/ref/heads/${branch}`), undefined, [404]);
-    return status === 404 ? null : data.object.sha;
+    try {
+      const { status, data } = await this.req<{ object: { sha: string } }>('GET', this.r(`/git/ref/heads/${branch}`), undefined, [404]);
+      return status === 404 ? null : data.object.sha;
+    } catch (e) {
+      if (isEmptyRepoError(e)) return null;
+      throw e;
+    }
   }
 
   /**
    * Commit files onto `branch` (created as an orphan branch with only Rover's evidence if it doesn't exist).
    * Returns the new commit sha; image links use raw/<sha>/<path> so they stay valid when the branch moves on.
+   *
+   * An empty repo (no commits) rejects the git data API with 409, so Rover first gives it a root commit on `branch`
+   * through the contents API (the documented way to create the first commit), then commits on top of it as usual.
    */
   async commitFiles(branch: string, files: EvidenceFile[], message: string): Promise<string> {
-    const head = await this.branchHead(branch);
+    try {
+      return await this.commitOnto(branch, await this.branchHead(branch), files, message);
+    } catch (e) {
+      if (!isEmptyRepoError(e)) throw e;
+      return this.commitOnto(branch, await this.seedEmptyRepo(branch), files, message);
+    }
+  }
+
+  /** Root commit with one README on `branch` in a repo with no commits; returns its sha. */
+  async seedEmptyRepo(branch: string): Promise<string> {
+    const readme = Buffer.from(
+      '# Rover QA evidence\n\nScreenshots, replays and repro PDFs that Rover QA links from its issues. Rover only writes here.\n',
+    );
+    const { data } = await this.req<{ commit: { sha: string } }>('PUT', this.r('/contents/rover/README.md'), {
+      message: 'rover: start the evidence branch',
+      content: readme.toString('base64'),
+      branch,
+    });
+    return data.commit.sha;
+  }
+
+  private async commitOnto(branch: string, head: string | null, files: EvidenceFile[], message: string): Promise<string> {
     let baseTree: string | undefined;
     if (head) baseTree = (await this.req<{ tree: { sha: string } }>('GET', this.r(`/git/commits/${head}`))).data.tree.sha;
     const tree: { path: string; mode: '100644'; type: 'blob'; sha: string }[] = [];

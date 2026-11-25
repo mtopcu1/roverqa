@@ -17,8 +17,12 @@ import { noopFindingsFlow } from '../src/findings/findings.js';
 import { evaluateGate } from '../src/findings/gate.js';
 import { matchKnownLimit } from '../src/findings/known-limits.js';
 import { buildReproPath, MAX_REPRO_STEPS, replayActions, trimToStateChanges } from '../src/findings/repro-plan.js';
+import { GitHubClient, GitHubError, redactTokens } from '../src/github/client.js';
+import { githubControlError } from '../src/github/errors.js';
 import {
+  boldLabels,
   buildEvidence,
+  codeSpan,
   emptyContext,
   fullPathSection,
   type IssueContext,
@@ -480,6 +484,84 @@ describe('evidence and issue formatting', () => {
     expect(out).not.toContain('admin_password');
     expect(out).toContain('‹secret›');
     expect(out).toContain('the **Password** field');
+  });
+  it('typed values and labels are safe Markdown, whatever they contain', () => {
+    // The live bug: the apostrophe closed the quote, so the bold ran into the middle of the name.
+    expect(boldLabels('Type "Alex Morgan-O\'Neil" into "Full name"')).toBe("Type `Alex Morgan-O'Neil` into **Full name**");
+    expect(boldLabels("click 'Save'")).toBe('click **Save**');
+    expect(boldLabels("don't click “Delete”")).toBe("don't click **Delete**");
+    expect(boldLabels('enter "<b>bold</b>" in Name')).toBe('enter `<b>bold</b>` in Name');
+    expect(boldLabels('type "a`b``c" in Notes')).toBe('type ```a`b``c``` in Notes');
+    expect(boldLabels('type "`x`" in Notes')).toBe('type `` `x` `` in Notes');
+    expect(boldLabels('type "**not bold** | pipe" in Bio')).toBe('type `**not bold** | pipe` in Bio');
+    expect(boldLabels('click "<img src=x>" then *star* _under_ [link](x)')).toBe(
+      'click **&lt;img src=x&gt;** then \\*star\\* \\_under\\_ \\[link\\](x)',
+    );
+    // A recorded Input text is a typed value even without a typing verb.
+    expect(boldLabels('Name: "Zoë *"', ['Zoë *'])).toBe('Name: `Zoë *`');
+    expect(codeSpan('')).toBe('` `');
+    expect(codeSpan('a\nb')).toBe('`a b`');
+  });
+  it('nasty typed values keep the issue body intact (steps, tables, replay fence)', () => {
+    const nasty = 'O\'Neil "**x**" `y` <b>z</b> | w ```';
+    const g = {
+      ...f,
+      title: 'Name *field* <b>breaks</b>',
+      repro_path: [
+        {
+          ...f.repro_path[0]!,
+          instruction: `Type "${nasty}" into Full name`,
+          expected_after: image,
+          actions: [{ action_type: 'Input', center: [1, 2], text: nasty, key: null, scroll: null, locate_prompt: 'Full | name' }],
+        },
+      ],
+    } as Finding;
+    const out = issueBody(g, ctx, buildEvidence(g, () => Buffer.from('png'), ctx).images, (p) => p);
+    expect(out).not.toContain('<b>breaks');
+    expect(out).toContain('**Name \\*field\\* &lt;b&gt;breaks&lt;/b&gt;');
+    const step = out.split('\n').find((l) => l.startsWith('1. '))!;
+    expect(step).toBe(`1. Type \`\`\`\` O'Neil "**x**" \`y\` <b>z</b> | w \`\`\` \`\`\`\` into Full name`);
+    // Table rows: pipes escaped, so the row keeps its 5 columns.
+    const row = out.split('\n').find((l) => l.startsWith('| 1.1 |'))!;
+    expect(row.split(/(?<!\\)\|/).length - 2).toBe(5);
+    // The replay fence is longer than any backtick run in the YAML.
+    expect(out).toContain('````yaml');
+  });
+  it('GitHub errors: readable, mapped per status, never a token', () => {
+    const err = (status: number, body: string, path = '/repos/o/r/git/blobs') =>
+      githubControlError(new GitHubError(status, path, body), 'o/r')!;
+    expect(err(401, '{"message":"Bad credentials"}').message).toBe(
+      'GitHub: the token for o/r was rejected (401 Bad credentials): reconnect GitHub in Settings → Issue repo, or set a new token',
+    );
+    expect(err(403, '{"message":"Resource not accessible by integration"}').message).toContain(
+      'no permission on o/r while writing the evidence branch',
+    );
+    expect(err(403, '{"message":"API rate limit exceeded"}').message).toContain('rate limit');
+    expect(err(404, '{"message":"Not Found"}', '/repos/o/r/issues').message).toContain('no access to o/r (404 while creating the issue)');
+    expect(err(409, '{"message":"Git Repository is empty."}').message).toContain('the repository o/r is empty');
+    expect(err(409, '{"message":"Git Repository is empty."}').code).toBe('conflict');
+    expect(err(422, '{"message":"Validation Failed"}', '/repos/o/r/issues').message).toBe(
+      'GitHub: o/r rejected the request while creating the issue (422 Validation Failed)',
+    );
+    expect(err(502, 'bad gateway').message).toContain('retry in a minute');
+    expect(githubControlError(new TypeError('fetch failed'), 'o/r')!.message).toContain("can't reach api.github.com");
+    expect(githubControlError(new Error('other'), 'o/r')).toBeNull();
+    expect(redactTokens('x ghs_abcdefghijklmnop y github_pat_11ABCDEFG_xyz Bearer abc.def-123456')).toBe(
+      'x ‹token› y ‹token› Bearer ‹token›',
+    );
+  });
+  it('the client never puts its token into an error, even when GitHub echoes it', async () => {
+    const token = 'plain-secret-value-123';
+    const client = new GitHubClient(token, 'o/r', async () => ({
+      status: 403,
+      ok: false,
+      json: async () => ({}),
+      text: async () => JSON.stringify({ message: `token ${token} lacks scope` }),
+    }));
+    const e = await client.createIssue({ title: 't', body: 'b', labels: [] }).catch((x) => x);
+    expect(e).toBeInstanceOf(GitHubError);
+    expect(e.message).not.toContain(token);
+    expect(githubControlError(e, 'o/r')!.message).not.toContain(token);
   });
   it('bundle skips missing blobs and always has replay + report', () => {
     const key = f.repro_attempts.find((a) => a.vision_check)?.vision_check?.image.sha256 ?? image.sha256;

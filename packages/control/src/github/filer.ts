@@ -3,6 +3,7 @@
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
 import { ControlError } from '../util/errors.js';
 import { type FetchLike, GitHubClient } from './client.js';
+import { withGitHubErrors } from './errors.js';
 import {
   buildEvidence,
   emptyContext,
@@ -45,11 +46,22 @@ export class IssueFiler {
 
   /**
    * Commit the evidence and open the issue. `f` is the finding as stored: the issue shows `issueView(f)` (the verified
-   * short path when the repro cause analysis found one, else the recorded path without no-op steps).
+   * short path when the repro cause analysis found one, else the recorded path without no-op steps). Throws a
+   * ControlError with a readable message when GitHub refuses (see errors.ts).
    */
   async file(project: ProjectConfig, f: Finding, note: string | null, ctx: IssueContext = emptyContext()): Promise<IssueLink> {
-    const gh = project.github!;
     const client = this.client(project);
+    return withGitHubErrors(client.repo, () => this.fileWith(client, project, f, note, ctx));
+  }
+
+  private async fileWith(
+    client: GitHubClient,
+    project: ProjectConfig,
+    f: Finding,
+    note: string | null,
+    ctx: IssueContext,
+  ): Promise<IssueLink> {
+    const gh = project.github!;
     const shown = issueView(f);
     const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${f.title}`);
     const labels = issueLabels(gh.labels, shown, ctx.area);
@@ -78,13 +90,24 @@ export class IssueFiler {
    * The repro cause analysis of a filed finding finished (docs/issue-format.md#when-rover-updates-an-issue). A
    * verified shorter path rewrites the same issue's body in the same format (new evidence commit, the filing note kept)
    * and says so in one comment; any result sets the `rover:repro-*` label. Labels people added stay. Returns the
-   * updated issue link, or null when there was nothing to change.
+   * updated issue link, or null when there was nothing to change. GitHub errors are readable, as for `file`.
    */
   async updateRepro(project: ProjectConfig, f: Finding, ctx: IssueContext = emptyContext()): Promise<IssueLink | null> {
     const link = f.issue;
     const layer = reproLabel(f);
     if (!link || !layer) return null;
     const client = this.client(project);
+    return withGitHubErrors(client.repo, () => this.updateReproWith(client, project, f, link, layer, ctx));
+  }
+
+  private async updateReproWith(
+    client: GitHubClient,
+    project: ProjectConfig,
+    f: Finding,
+    link: IssueLink,
+    layer: string,
+    ctx: IssueContext,
+  ): Promise<IssueLink | null> {
     const shown = issueView(f);
     const current = await client.getIssue(link.number);
     // Our labels for this finding now, plus every label already on the issue except an older repro layer.
@@ -128,7 +151,8 @@ export class IssueFiler {
 
   /** Current state and labels of the finding's issue. */
   async issueState(project: ProjectConfig, issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
-    const { state, labels } = await this.client(project).getIssue(issue);
+    const client = this.client(project);
+    const { state, labels } = await withGitHubErrors(client.repo, () => client.getIssue(issue));
     return { state, labels };
   }
 
@@ -143,7 +167,8 @@ export class IssueFiler {
     const next: IssueLink = { ...issue, seen_again_count: issue.seen_again_count + 1 };
     const last = issue.last_seen_again_comment_at ? Date.parse(issue.last_seen_again_comment_at) : null;
     if (last === null || now.getTime() - last >= policy.seen_again_throttle_hours * 3_600_000) {
-      await this.client(project).comment(issue.number, seenAgainComment(dup, (original.occurrences ?? 1) + 1));
+      const client = this.client(project);
+      await withGitHubErrors(client.repo, () => client.comment(issue.number, seenAgainComment(dup, (original.occurrences ?? 1) + 1)));
       next.last_seen_again_comment_at = now.toISOString();
     }
     return next;
