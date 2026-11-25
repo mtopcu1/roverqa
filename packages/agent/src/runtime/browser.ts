@@ -276,7 +276,7 @@ export class BrowserHands implements Hands {
   /** Narrow window for the "resize" action kind: a common phone size. */
   static readonly NARROW = { width: 390, height: 844 };
 
-  async browserAction(action: 'back' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }> {
+  async browserAction(action: 'back' | 'reload' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }> {
     if (!this.page) throw new Error('browser not started');
     const settle = () => this.page!.waitForTimeout(Math.max(300, this.opts.timeouts.settle_ms));
     if (action === 'back') {
@@ -286,6 +286,13 @@ export class BrowserHands implements Hands {
       return r === null && this.page.url() === this.opts.appUrl
         ? { ok: true, detail: 'browser Back (no earlier page in history, or a single-page app route)' }
         : { ok: true, detail: 'browser Back' };
+    }
+    if (action === 'reload') {
+      const r = await this.page.reload({ waitUntil: 'load', timeout: 30_000 }).catch((e: Error) => e);
+      await settle();
+      return r instanceof Error
+        ? { ok: false, detail: `reload failed: ${r.message.slice(0, 200)}` }
+        : { ok: true, detail: 'page reloaded' };
     }
     const v = this.opts.persona.viewport;
     const size = action === 'resize_narrow' ? BrowserHands.NARROW : { width: v.width, height: v.height };
