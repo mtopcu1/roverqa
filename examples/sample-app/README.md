@@ -80,6 +80,18 @@ sequenceDiagram
 - **Deterministic:** fixed seed, fixed app date (`2026-11-20`), no random data, so the same steps always lead to the same screens.
 - **Realistic:** about 20 screens and dialogs, a light and a dark theme, and validation and empty states, like a real product.
 
+## Timing controls
+
+Two controls on every task page behave the same way every time, so Rover's grace-period checks ([findings.md](../../docs/findings.md#slow-response-and-no-reaction)) have a known answer:
+
+| Control | Behaviour | Rover should report |
+|---|---|---|
+| **History** | Opens its dialog 2 s after the click, with no spinner meanwhile | **Slow response** (over the 1 s default limit) |
+| **Watch** | Never reacts, however often it is clicked | **No reaction** |
+
+> [!NOTE]
+> These are planted on purpose. Don't "fix" them: the end-to-end test expects both findings.
+
 ## Develop locally
 
 1. Install dependencies (bash, in `examples/sample-app`):
