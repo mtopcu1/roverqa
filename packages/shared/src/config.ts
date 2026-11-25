@@ -90,7 +90,7 @@ export const VisionCostPolicy = named(
      * in-place change such as a ticked box can keep the hash).
      */
     identical_match: z.enum(['pixels', 'phash']).default('pixels'),
-    /** `identical_match: pixels`: pixels that may differ (any channel by more than 24) and still count as identical. */
+    /** `identical_match: pixels`: pixels that may differ (in any RGB channel at all) and still count as identical. */
     identical_max_changed_pixels: z.number().int().min(0).max(10_000).default(0),
     /** Recent described screenshots `skip_identical` compares with (1 = only the last one). */
     reuse_recent_descriptions: z.number().int().min(1).max(16).default(4),
