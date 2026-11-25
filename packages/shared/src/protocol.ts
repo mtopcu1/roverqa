@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
-import { EvidenceItem, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
+import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import {
@@ -178,8 +178,12 @@ export const SuspectReport = named(
     session_id: id('session'),
     step_id: id('step'),
     screen_id: id('screen').nullable(),
+    /** Missing = `bug`. Timing kinds are raised from measurements (docs/findings.md#slow-response-and-no-reaction). */
+    kind: FindingKind.optional(),
     title: z.string().min(1),
     severity: Severity,
+    /** Timing kinds: what was acted on and the measured response. */
+    timing: FindingTiming.nullable().optional(),
     expected: z.string(),
     actual: z.string(),
     reported_steps: z.string(),
@@ -331,6 +335,22 @@ export const JobAssignment = named(
         purpose: z.enum(['confirm', 'shorten']).default('confirm'),
         /** shorten: the hypothesis-log entry this job replays. */
         hypothesis_id: id('hypothesis').nullable().default(null),
+        /**
+         * Measure the trigger's response on the fresh app: pixel checks every `check_ms` for up to `grace_ms` after
+         * the trigger's actions, instead of a fixed settle. `slow_response`: an attempt reproduces when the first
+         * change comes at or after `slow_response_ms` (or never); `no_reaction`: when nothing changes within
+         * `grace_ms` (no vision check for either); `first_click`: wait for the first change (or the end of the grace
+         * period), then ask the symptom question as usual. null or missing = the usual settle and symptom question.
+         */
+        response_check: z
+          .object({
+            kind: z.enum(['slow_response', 'no_reaction', 'first_click']),
+            grace_ms: z.number().int().nonnegative(),
+            check_ms: z.number().int().positive(),
+            slow_response_ms: z.number().int().positive(),
+          })
+          .nullable()
+          .optional(),
       })
       .nullable(),
     /**
