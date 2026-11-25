@@ -1,10 +1,10 @@
 // The agent half of the suspect gate (SPEC §22): before a report is sent, check the claimed symptom with one
 // yes/no vision question on the full screenshot (or, legacy, the relevant crop first), and attach the last act's verification. Control decides with
 // these facts whether the report becomes a `suspect` or `rejected_at_gate`.
-import type { ActVerification, ImageRef, Rect, SuspectGate } from '@roverqa/shared';
+import type { ActVerification, ImageRef, Rect, SuspectGate, SymptomKind } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
-import { cropPng, imageRefFor, pngSize } from '../image/png.js';
-import { checkSymptom, type SymptomAnswer, visualNote } from '../vision/checks.js';
+import { cropPng, imageRefFor, pngSize, sideBySide } from '../image/png.js';
+import { checkChangeSymptom, checkSymptom, type SymptomAnswer, visualNote } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 
 /** Smallest crop around the acted-on element: big enough to keep its label, message or row in view. */
@@ -104,6 +104,28 @@ export async function checkSymptomOn(
   return compareBefore(vision, result, before, question, used);
 }
 
+/**
+ * A change symptom: one question about the before and after screens together (before | after, side by side). There is
+ * no "already visible before" rule here: an after screen that looks like the before screen (a count that didn't drop,
+ * still signed in) is the evidence, not a missed click.
+ */
+export async function checkChangeOn(
+  vision: VisionCaller,
+  after: { png: Buffer; ref: ImageRef },
+  before: { png: Buffer; ref: ImageRef },
+  question: string,
+): Promise<SymptomCheckResult> {
+  const a = await checkChangeSymptom(vision, sideBySide(before.png, after.png), question);
+  return {
+    check: { question, answer: a.answer, explanation: a.explanation, image: after.ref, before_image: before.ref, kind: 'change' },
+    png: after.png,
+    beforePng: before.png,
+    calls: [a],
+    crops: 0,
+    cropFallbacks: 0,
+  };
+}
+
 async function compareBefore(
   vision: VisionCaller,
   after: SymptomCheckResult,
@@ -152,9 +174,20 @@ export interface GateInput {
   decisionOnFull?: boolean;
   /** Also ask the clipping / contrast questions (noted in the explanation; the yes/no answer is unaffected). */
   visualChecks?: boolean;
+  /** static (default) or change: before vs after the last act in one question. */
+  kind?: SymptomKind;
 }
 
 export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
+  // A change symptom compares the screen before the last act with the current one in one question. Before == after is
+  // the evidence (the count didn't drop), so it is never filtered out as "no change" or "already visible".
+  if (i.kind === 'change' && i.lastAct?.before) {
+    const symptom = await checkChangeOn(i.vision, { png: i.png, ref: i.shot }, i.lastAct.before, i.question);
+    return {
+      gate: { act: { step_id: i.lastAct.stepId, verification: i.lastAct.verification }, symptom: symptom.check },
+      symptom,
+    };
+  }
   const size = pngSize(i.png);
   const region = i.lastAct?.targetRect ? symptomCrop(i.lastAct.targetRect, size) : null;
   // A "needs two clicks" or "no reaction" symptom shows after the first try, not on the current screen (the retry was
