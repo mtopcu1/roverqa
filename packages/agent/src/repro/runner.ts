@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process';
 import type { JobAssignment, ReproAttempt, ReproStep, SetupAction, UsageRecord } from '@roverqa/shared';
 import type { z } from 'zod';
+import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import type { Hands } from '../runtime/hands.js';
@@ -37,6 +38,22 @@ export interface ReproDeps {
   settleMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
+  /** Clock and sleep for response measurements (tests pass fake ones). */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+type ResponseCheck = NonNullable<Plan['response_check']>;
+
+/**
+ * Did one replay reproduce a timing finding? `slow_response`: the first change came at or after the threshold (or
+ * never, within the grace period); `no_reaction`: nothing changed within the grace period. `first_click` (and no
+ * check) are decided by the symptom question instead: null.
+ */
+export function responseReproduces(check: ResponseCheck, responseMs: number | null): boolean | null {
+  if (check.kind === 'slow_response') return responseMs === null || responseMs >= check.slow_response_ms;
+  if (check.kind === 'no_reaction') return responseMs === null;
+  return null;
 }
 
 export interface ReproJobResult {
@@ -67,6 +84,8 @@ export class ReproRunner {
   private beforeTrigger: Buffer | null = null;
   /** Set once replay and AI steps both broke: later attempts go straight to the brain (no point re-trying). */
   private brainFrom: number | null = null;
+  /** The trigger's measured response in the current attempt (plans with a response_check). */
+  private measured: Attempt['response'] = null;
   private plan: Plan;
 
   constructor(private readonly d: ReproDeps) {
@@ -86,7 +105,28 @@ export class ReproRunner {
    * cause analysis: reproducing from the reported steps instead would prove nothing about that path.
    */
   private get brain(): BrainRepro | null {
-    return this.plan.purpose === 'shorten' ? null : (this.d.brain ?? null);
+    // Timing findings are decided by measuring the trigger, which a brain-guided attempt can't do.
+    const timing = this.plan.response_check?.kind === 'slow_response' || this.plan.response_check?.kind === 'no_reaction';
+    return this.plan.purpose === 'shorten' || timing ? null : (this.d.brain ?? null);
+  }
+
+  private now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
+  /**
+   * Measure the trigger's response like the agent's grace period: compare the screen with the one before the trigger
+   * every `check_ms`, from `t0` (the trigger's click) until it changes or `grace_ms` have passed.
+   */
+  private async measure(h: ReplayDriver, before: Buffer, t0: number, c: ResponseCheck): Promise<number | null> {
+    const sleep = this.d.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    for (;;) {
+      const frame = await h.screenshot();
+      const elapsed = Math.max(0, Math.round(this.now() - t0));
+      if (classifyChange(pixelDiff(before, frame)) !== 'none') return elapsed;
+      if (elapsed >= c.grace_ms) return null;
+      await sleep(Math.min(c.check_ms, c.grace_ms - elapsed));
+    }
   }
 
   /** A layer-3 setup action (wait, reload, scroll, act): performed as described, never replayed from a recording. */
@@ -126,17 +166,36 @@ export class ReproRunner {
       await h.scroll(scroll.direction, scroll.amount);
       return null;
     }
+    // The trigger of a timing finding or a second-click suspect: measure its response instead of a fixed settle.
+    const check = s.trigger && this.beforeTrigger ? (this.plan.response_check ?? null) : null;
     const actions = s.actions ?? [];
     if (!ai && actions.length > 0) {
-      for (const a of actions) await h.perform(a, this.creds);
-      if (this.d.settleMs) await new Promise((r) => setTimeout(r, this.d.settleMs));
+      let t0 = this.now();
+      for (const a of actions) {
+        t0 = this.now();
+        await h.perform(a, this.creds);
+      }
+      if (check)
+        this.measured = {
+          response_ms: await this.measure(h, this.beforeTrigger!, t0, check),
+          grace_ms: check.grace_ms,
+          check_ms: check.check_ms,
+        };
+      else if (this.d.settleMs) await new Promise((r) => setTimeout(r, this.d.settleMs));
       return null;
     }
     const out = await h.act(substituteCredentials(s.instruction, this.creds), {
       timeoutMs: this.d.assignment.timeouts.act_ms,
       credentials: this.creds,
     });
-    return out.status === 'failed' ? `AI step failed: ${out.error ?? 'unknown'}` : null;
+    if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
+    if (check)
+      this.measured = {
+        response_ms: await this.measure(h, this.beforeTrigger!, this.now(), check),
+        grace_ms: check.grace_ms,
+        check_ms: check.check_ms,
+      };
+    return null;
   }
 
   /**
@@ -146,6 +205,7 @@ export class ReproRunner {
   private async drive(h: ReplayDriver, aiFrom: number | null): Promise<StepRun> {
     const path = this.plan.path;
     this.beforeTrigger = null;
+    this.measured = null;
     let diverged: { at: number; why: string } | null = null;
     for (let i = 0; i < path.length; i++) {
       if (this.d.isStopped?.()) return { ok: false, at: i, why: 'stopped' };
@@ -193,6 +253,23 @@ export class ReproRunner {
     };
   }
 
+  /**
+   * The verdict of a driven path: a timing finding by its measurement (no vision call), anything else by the symptom
+   * question on the final screen.
+   */
+  private async verdict(h: Hands): Promise<Pick<Attempt, 'outcome' | 'vision_check' | 'response'>> {
+    const c = this.plan.response_check ?? null;
+    const m = this.measured;
+    this.measured = null;
+    const byTime = c && m ? responseReproduces(c, m.response_ms) : null;
+    if (c && byTime !== null) {
+      this.beforeTrigger = null;
+      return { outcome: byTime ? 'reproduced' : 'not_reproduced', vision_check: null, response: m };
+    }
+    const vc = await this.check(h);
+    return { outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced', vision_check: vc, ...(m ? { response: m } : {}) };
+  }
+
   /** Symptom question on the final screen (full screenshot; legacy: crop first when the region is known). */
   private async check(h: Hands): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
@@ -221,7 +298,7 @@ export class ReproRunner {
   async attempt(index: number): Promise<Attempt> {
     const started = nowIso();
     const base = { id: newId('reproAttempt'), job_id: this.d.assignment.job.id, index, started_at: started };
-    const done = (p: Pick<Attempt, 'mode' | 'note' | 'outcome' | 'failed_at_step' | 'vision_check'>): Attempt => ({
+    const done = (p: Pick<Attempt, 'mode' | 'note' | 'outcome' | 'failed_at_step' | 'vision_check' | 'response'>): Attempt => ({
       ...base,
       ...p,
       ended_at: nowIso(),
@@ -247,8 +324,8 @@ export class ReproRunner {
         if (this.brainFrom !== null && this.brain) return await viaBrain(h, this.brainFrom);
         const r = await this.drive(h, mode === 'ai_steps' ? this.aiFrom : null);
         if (r.ok) {
-          const vc = await this.check(h);
-          if (vc?.answer !== 'yes' && r.diverged && (mode === 'replay' || (this.brain && this.brainFrom === null))) {
+          const v = await this.verdict(h);
+          if (v.outcome !== 'reproduced' && r.diverged && (mode === 'replay' || (this.brain && this.brainFrom === null))) {
             // Not seen, and the path went off the recording: treat it as a break and fall back.
             lastBreak = r.diverged;
             this.log(`${mode} diverged at step ${r.diverged.at + 1} and the symptom wasn't seen: ${r.diverged.why}`);
@@ -267,13 +344,7 @@ export class ReproRunner {
             : r.diverged
               ? `${r.diverged.why}; went on`
               : null;
-          return done({
-            mode,
-            note,
-            outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced',
-            failed_at_step: null,
-            vision_check: vc,
-          });
+          return done({ mode, note, failed_at_step: null, ...v });
         }
         if (r.why === 'stopped') return done({ mode, note: 'stopped', outcome: 'error', failed_at_step: r.at, vision_check: null });
         lastBreak = r;
