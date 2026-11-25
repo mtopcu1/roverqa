@@ -21,6 +21,8 @@ export interface SymptomCheckResult {
   /** Calls asked on a crop, and crops that didn't show the symptom and fell back to the full screenshot. */
   crops: number;
   cropFallbacks: number;
+  /** Static: the symptom was already on the screen before the last act (the answer is then "unclear"). */
+  alreadyVisible?: boolean;
 }
 
 export interface SymptomCheckOptions {
@@ -143,6 +145,7 @@ async function compareBefore(
   return {
     ...after,
     beforePng: img.png,
+    alreadyVisible: already,
     check: {
       ...after.check,
       answer: already ? 'unclear' : 'yes',
@@ -176,9 +179,74 @@ export interface GateInput {
   visualChecks?: boolean;
   /** static (default) or change: before vs after the last act in one question. */
   kind?: SymptomKind;
+  /**
+   * The session's recorded steps (acts and scrolls), oldest first, and the screen the report is about. A static
+   * symptom already visible before the last act walks back through them to the step that first showed it.
+   */
+  history?: RecordedStep[];
+  screenId?: string | null;
 }
 
-export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
+/** One recorded step of the session that can change the screen (an act or a scroll), for the walk-back. */
+export interface RecordedStep {
+  stepId: string;
+  /** The act's verification; null for a scroll. */
+  verification: ActVerification | null;
+  instruction?: string;
+  before: { png: Buffer; ref: ImageRef };
+  after: { png: Buffer; ref: ImageRef };
+  /** Screen after the step (null when unknown). */
+  screenId: string | null;
+}
+
+export interface WalkBack {
+  /** The earliest step whose after frame shows the symptom; null when the newest one doesn't show it. */
+  step: RecordedStep | null;
+  /** The symptom was on the first captured frame of this screen: the step is the one that arrived here. */
+  onArrival: boolean;
+  calls: SymptomAnswer[];
+}
+
+/**
+ * A static symptom that was already on the screen before the last act was not caused by that act. It moves the
+ * trigger instead of rejecting the report: ask the same question on the after frames of the session's recorded steps,
+ * newest first, only while they are on the report's screen and only until the first frame where it is absent (one
+ * vision call per step, the cheapest walk). The earliest step whose after frame shows it is the trigger, whatever kind
+ * of step it is (click, select, typing, scroll, navigation). Visible on the first captured frame of this screen: the
+ * trigger is the step that arrived here (a stateless case for layer 1). Earlier state changes it depends on are added
+ * back by the repro layers (layer 2), so a scroll that only reveals an older bug is a valid trigger too.
+ */
+export async function walkBackTrigger(
+  vision: VisionCaller,
+  question: string,
+  steps: RecordedStep[],
+  screenId: string | null,
+): Promise<WalkBack> {
+  const calls: SymptomAnswer[] = [];
+  let earliest = -1;
+  let onArrival = true;
+  for (let k = steps.length - 1; k >= 0; k--) {
+    const s = steps[k]!;
+    if (screenId && s.screenId && s.screenId !== screenId) break;
+    const a = await checkSymptom(vision, s.after.png, question);
+    calls.push(a);
+    if (a.answer !== 'yes') {
+      onArrival = false;
+      break;
+    }
+    earliest = k;
+  }
+  return earliest < 0 ? { step: null, onArrival: false, calls } : { step: steps[earliest]!, onArrival, calls };
+}
+
+export interface GateOutcome {
+  gate: SuspectGate;
+  symptom: SymptomCheckResult;
+  /** Set when the walk-back moved the trigger to an earlier step. */
+  triggerStepId?: string;
+}
+
+export async function runSuspectGate(i: GateInput): Promise<GateOutcome> {
   // A change symptom compares the screen before the last act with the current one in one question. Before == after is
   // the evidence (the count didn't drop), so it is never filtered out as "no change" or "already visible".
   if (i.kind === 'change' && i.lastAct?.before) {
@@ -211,6 +279,44 @@ export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate;
           cropFallbacks: symptom.cropFallbacks + now.cropFallbacks,
         }
       : now;
+  }
+  // Static: "already visible before the trigger" is never a rejection; it moves the trigger to an earlier step.
+  if (symptom.alreadyVisible) {
+    const w = i.history?.length ? await walkBackTrigger(i.vision, i.question, i.history, i.screenId ?? null) : null;
+    const calls = [...symptom.calls, ...(w?.calls ?? [])];
+    const t = w?.step;
+    if (!t) {
+      // No recorded step shows it (or none recorded): keep the last act as the trigger; the repro decides.
+      symptom = {
+        ...symptom,
+        calls,
+        alreadyVisible: false,
+        check: { ...symptom.check, answer: 'yes', explanation: `${symptom.check.explanation} (kept the last act as the trigger)` },
+      };
+    } else {
+      const at = t.instruction ? ` "${t.instruction.slice(0, 80)}"` : '';
+      symptom = {
+        ...symptom,
+        calls,
+        png: t.after.png,
+        beforePng: t.before.png,
+        alreadyVisible: false,
+        check: {
+          question: i.question,
+          answer: 'yes',
+          explanation: w.onArrival
+            ? `Visible as soon as the screen was reached: the trigger is the step that arrived here${at}.`
+            : `First visible after an earlier step${at}: the trigger moved there (not visible before it).`,
+          image: t.after.ref,
+          before_image: t.before.ref,
+        },
+      };
+      return {
+        gate: { act: t.verification ? { step_id: t.stepId, verification: t.verification } : null, symptom: symptom.check },
+        symptom,
+        triggerStepId: t.stepId,
+      };
+    }
   }
   return {
     gate: { act: i.lastAct ? { step_id: i.lastAct.stepId, verification: i.lastAct.verification } : null, symptom: symptom.check },

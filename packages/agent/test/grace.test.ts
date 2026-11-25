@@ -111,6 +111,7 @@ const report = (host: SessionHost) =>
     actual: 'nothing happens',
     steps: 'click Edit',
     symptom_check: 'Is the edit dialog still closed?',
+    symptom_kind: 'static',
   });
 
 describe('act loop: grace period', () => {

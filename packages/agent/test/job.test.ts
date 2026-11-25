@@ -84,7 +84,15 @@ describe('job runner against a mock control', () => {
         tools: [
           {
             name: 'report_suspect',
-            args: { title: 'Broken', severity: 'S3', expected: 'x', actual: 'y', steps: 'z', symptom_check: 'Is X shown?' },
+            args: {
+              title: 'Broken',
+              severity: 'S3',
+              expected: 'x',
+              actual: 'y',
+              steps: 'z',
+              symptom_check: 'Is X shown?',
+              symptom_kind: 'static',
+            },
           },
           { name: 'done', args: { outcome: 'completed', summary: 'Opened the first task.' } },
         ],
