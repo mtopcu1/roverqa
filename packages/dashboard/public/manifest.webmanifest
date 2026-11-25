@@ -1,0 +1,14 @@
+{
+  "name": "Rover QA",
+  "short_name": "Rover QA",
+  "description": "An AI that explores your app and files the bugs it finds.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E1014",
+  "theme_color": "#0E1014",
+  "icons": [
+    { "src": "/rover-app-icon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" }
+  ]
+}

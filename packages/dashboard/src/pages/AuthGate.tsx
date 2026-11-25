@@ -1,6 +1,7 @@
 // Shows the admin login when control answers 401; renders the app otherwise. Fixture mode is always signed in.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useState } from 'react';
+import { BrandLockup } from '../components/Brand.js';
 import { type Api, ApiRequestError } from '../data/api.js';
 
 export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
@@ -26,9 +27,8 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
   return (
     <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
       <form className="card stack" style={{ width: 320 }} onSubmit={submit}>
-        <div className="brand" style={{ padding: 0, margin: 0 }}>
-          <span className="brand-dot" />
-          Rover QA
+        <div className="brand login-brand">
+          <BrandLockup size={22} />
         </div>
         <label className="field">
           Admin password
