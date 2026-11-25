@@ -1,8 +1,17 @@
 // The Queue view and the Live feed's Watch live header: optimistic queue moves and the texts they show.
 // The stage and status texts themselves come from @roverqa/shared (stageText, statusLine), so the Queue view, the
 // finding list, the finding page and the Live feed header say the same thing.
-import { type FindingPriorityRequest, type Pipeline, type PipelineAttempt, type PipelineFinding, stageName } from '@roverqa/shared';
-import type { Tone } from './derive.js';
+import {
+  type Finding,
+  type FindingPriorityRequest,
+  type Pipeline,
+  type PipelineAttempt,
+  type PipelineFinding,
+  type ReproLayer,
+  stageName,
+  statusLine,
+} from '@roverqa/shared';
+import { FINDING_UI, findingReason, type Tone } from './derive.js';
 
 /** The queued findings in queue order. */
 export const queuedFindings = (p: Pipeline): PipelineFinding[] =>
@@ -65,3 +74,38 @@ export function reproChipLabel(entry: PipelineFinding | null): string {
 /** The pipeline entry an agent works on, if any. */
 export const entryOfAgent = (p: Pipeline | undefined, agentId: string | null): PipelineFinding | null =>
   (agentId && p?.findings.find((f) => f.agent_id === agentId)) || null;
+
+/** What the status line says about the repro path once the analysis is done. */
+export const LAYER_LINE: Record<ReproLayer, string> = {
+  direct: 'direct path · layer 1',
+  recorded: 'direct path · layer 2, recorded cause',
+  inferred: 'direct path · layer 3, inferred cause',
+  unexplained: 'cause not found',
+};
+
+/**
+ * The one status line every finding shows (finding list, finding page, Flows lane, Queue view). While the finding is
+ * in the pipeline it is the pipeline's line ("Repro · layer 1 · attempt 2/3 · running on agent-1"); otherwise it is
+ * built from the finding: its status, its issue and where its direct path stands ("Confirmed · direct path · layer
+ * 2, recorded cause", "Filed · issue #12 · cause not found", "Confirmed · direct path not computed yet").
+ */
+export function findingStatusLine(
+  f: Pick<Finding, 'status' | 'repro_attempts' | 'history' | 'gate' | 'repro_analysis' | 'issue' | 'inconclusive_reason'>,
+  entry: PipelineFinding | null,
+  agentName?: (id: string) => string,
+): string {
+  if (entry) return statusLine(entry, agentName);
+  const a = f.repro_analysis;
+  const parts = [FINDING_UI[f.status].label];
+  if (f.issue) parts.push(`issue #${f.issue.number}`);
+  if (a?.status === 'queued' || a?.status === 'running') parts.push('finding the direct path');
+  else if (a?.status === 'done' && a.layer) parts.push(LAYER_LINE[a.layer]);
+  else if (a?.status === 'error') parts.push('direct path analysis failed');
+  else if (f.status === 'confirmed' || f.status === 'filed') parts.push('direct path not computed yet');
+  else return findingReason(f) ?? parts.join(' · ');
+  return parts.join(' · ');
+}
+
+/** The pipeline entry of a finding, if it is running or queued. */
+export const entryOfFinding = (p: Pipeline | undefined, findingId: string): PipelineFinding | null =>
+  p?.findings.find((f) => f.finding_id === findingId) ?? null;
