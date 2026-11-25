@@ -35,6 +35,8 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 |---|---|---|
 | Shortlist size | 5 targets, at most 2 per screen | `DEFAULT_FRONTIER.limit`, `per_screen` |
 | Diversity brake: an area above this share of the agent's steps is left out of the shortlist | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
+| Diversity brake in the agent: inside the braked area, an act that isn't a shortlist target (or an override `pick_target`) is refused with a hint; Escape and Back always pass | at most 2 refusals in a row | `MAX_BRAKE_REFUSALS` (agent) |
+| Area names: "Task" and "Tasks" (case, plural "s") count as one area for the brake and the run metrics | always | `areaKey`, `mergeAreas` |
 | Random share: slots drawn score-weighted at random | the run's discovery `randomness` (default 20 %) | `DiscoveryMode.randomness` |
 | Free exploration offered | every 10th shortlist, or when nothing is open | `SteeringOptions.free_every` |
 | Target lease | `timeouts.claim_lease_ms`, renewed by `claim.renew` | settings |
@@ -65,4 +67,5 @@ curl -s -H "authorization: Bearer <API_TOKEN>" "<CONTROL_URL>/api/v1/runs/<RUN_I
 |---|---|
 | Shortlist is empty and `free_exploration.offered` is true | Memory has no open exits: every element was tried, or the describe calls don't list `elements`. |
 | `brake` is set on every shortlist | One area holds more than 25 % of this agent's steps; the shortlist sends it elsewhere until the share drops. |
+| Acts come back "Refused by the diversity brake" | Expected while the agent is in an area above 25 %: it should `pick_target` a listed target elsewhere. After 2 refusals in a row the next act passes, so a dialog can be closed. |
 | Many `override` picks | Claude prefers its own targets. Compare findings per pick type in **Runs → Run metrics** before changing weights. |

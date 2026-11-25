@@ -7,6 +7,7 @@ import {
   type FrontierElement,
   type FrontierInput,
   type FrontierScreen,
+  mergeAreas,
   scoreOpenExits,
   seededRng,
   shortlist,
@@ -212,6 +213,25 @@ describe('diversity brake (spec §21.8)', () => {
     );
     expect(r2.brake?.area).toBe('tasks');
     expect(new Set(r2.targets.map((t) => t.area))).toEqual(new Set(['members']));
+  });
+
+  it('"Task" and "Tasks" are one area: their steps add up and neither is offered while braked', () => {
+    // R2: the list screens were "tasks", the record screens "task"; each alone stayed under the limit, and the
+    // shortlist kept sending the agent from the braked list to the records.
+    const mixed = [screen('t1', 'tasks', 0), screen('d1', 'Task', 0), screen('m1', 'members', 9)];
+    const els = [el('t1', 'A'), el('d1', 'Edit'), el('m1', 'A')];
+    const area_steps = new Map([
+      ['tasks', 6],
+      ['Task', 4],
+      ['members', 5],
+      ['board', 5],
+      ['settings', 5],
+      ['reports', 5],
+    ]);
+    expect(mergeAreas(area_steps).get('tasks')).toBe(10);
+    const r = shortlist(input({ screens: mixed, elements: els, area_steps }));
+    expect(r.brake).toEqual({ area: 'tasks', share: 10 / 30 });
+    expect(new Set(r.targets.map((t) => t.area))).toEqual(new Set(['members']));
   });
 
   it('waits for enough steps, and never empties the shortlist', () => {
