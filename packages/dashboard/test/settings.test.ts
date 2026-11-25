@@ -11,6 +11,7 @@ import {
   hostAgents,
   hostBadge,
   hostLoad,
+  hostSlotRows,
   hostsSummary,
   joinTokenExpiry,
   lastSeen,
@@ -128,6 +129,68 @@ describe('settings view: hosts', () => {
     expect(joinTokenExpiry({ created_at: iso(T), join_expires_at: null })).toBe(T + JOIN_TOKEN_TTL_MS);
     expect(joinTokenExpiry({ created_at: iso(T), join_expires_at: iso(T + 3 * JOIN_TOKEN_TTL_MS) })).toBe(T + 3 * JOIN_TOKEN_TTL_MS);
     expect(hostsSummary([host({ status: 'pending', created_at: iso(T - 2 * JOIN_TOKEN_TTL_MS) })], T).pendingExpiresIn).toBeNull();
+  });
+
+  it('lists the containers on a host with their job, and counts them as slots in use', () => {
+    const slot = (over: Partial<NonNullable<Host['slots']>[number]>) => ({
+      job_id: 'job_01JJOBAAAAAAAAAAAAAAAAAAAA',
+      agent_id: 'agt_01JAGTAAAAAAAAAAAAAAAAAAAA',
+      state: 'running' as const,
+      container_id: '3f2a9c1d7e5b8a6f4c2d1e0f9a8b7c6d',
+      started_at: iso(T - 90_000),
+      project_id: 'prj_taskboard',
+      run_id: 'run_01JRUNAAAAAAAAAAAAAAAAAAAA',
+      kind: 'discovery' as const,
+      persona_id: 'per_explorer',
+      finding_id: null,
+      label: 'Discovery',
+      ...over,
+    });
+    const h = host({
+      status: 'online',
+      max_agents: 2,
+      agents_running: 1,
+      doctor: null,
+      draining: false,
+      slots: [
+        slot({}),
+        slot({
+          job_id: 'job_01JJOBBBBBBBBBBBBBBBBBBBBB',
+          state: 'stopping',
+          kind: 'repro',
+          finding_id: 'fnd_01JFNDAAAAAAAAAAAAAAAAAAAA',
+          label: 'Verify: Saving a task twice duplicates it',
+          container_id: null,
+        }),
+      ],
+    });
+    expect(hostSlotRows(h, T)).toEqual([
+      {
+        key: 'job_01JJOBAAAAAAAAAAAAAAAAAAAA',
+        state: 'Running',
+        tone: 'accent',
+        kind: 'Discovery',
+        label: 'Discovery',
+        href: '/runs/run_01JRUNAAAAAAAAAAAAAAAAAAAA',
+        container: '3f2a9c1d7e5b',
+        age: 90_000,
+      },
+      {
+        key: 'job_01JJOBBBBBBBBBBBBBBBBBBBBB',
+        state: 'Finishing',
+        tone: 'neutral',
+        kind: 'Verification',
+        label: 'Verify: Saving a task twice duplicates it',
+        href: '/findings/fnd_01JFNDAAAAAAAAAAAAAAAAAAAA',
+        container: 'not started yet',
+        age: 90_000,
+      },
+    ]);
+    // A finishing container still holds its slot.
+    expect(hostAgents(h)).toBe('2 / 2 running');
+    expect(hostsSummary([h], T).slotsUsed).toBe(2);
+    // Older controls send no slots.
+    expect(hostSlotRows(host({ slots: undefined }), T)).toEqual([]);
   });
 
   it('builds the connection checklist from the host', () => {
