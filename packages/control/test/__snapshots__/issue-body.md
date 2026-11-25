@@ -24,14 +24,20 @@ The message under the Title field reads "{title} is required".
 <details>
 <summary><b>Evidence</b>: all screenshots and checks</summary>
 
+**[Full repro as PDF](https://github.com/example-org/sample-app/raw/0123abcd/rover/fnd_tb0001/repro.pdf)**: a cover and one page per step, with its screenshot
+
 | Step | Screenshot | What Rover saw |
 |---|---|---|
 | 1 | ![](https://github.com/example-org/sample-app/raw/0123abcd/rover/fnd_tb0001/steps/01.png) | Tasks |
 | 2 | ![](https://github.com/example-org/sample-app/raw/0123abcd/rover/fnd_tb0001/steps/02.png) | Tasks › New task |
 | 3 | ![](https://github.com/example-org/sample-app/raw/0123abcd/rover/fnd_tb0001/steps/03.png) | Tasks › New task (symptom) |
 
+| Before the trigger | After |
+|---|---|
+| ![](https://github.com/example-org/sample-app/raw/0123abcd/rover/fnd_tb0001/symptom-before.png) | ![](https://github.com/example-org/sample-app/raw/0123abcd/rover/fnd_tb0001/symptom.png) |
+
 **Checks**
-- Vision check: "Does the dialog show the text "{title} is required" with literal curly braces?" → **yes** (1/1)
+- Vision check (before vs after): "Does the dialog show the text "{title} is required" with literal curly braces?" → **yes** (1/1)
 - Act check: no act before the symptom (seen on the screen as it was)
 - Duplicates: none (closest: #7, similarity 0.41)
 

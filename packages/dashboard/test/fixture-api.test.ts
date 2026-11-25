@@ -9,7 +9,8 @@ import { loadBundle, loadHosts } from './load.js';
 
 const bundle = loadBundle();
 const hosts = loadHosts();
-const NOT_SERVED: OperationId[] = ['getBlob', 'streamEvents', 'agentPutBlob', 'agentWebSocket', 'hostWebSocket'];
+// Binary and streaming routes: not answered through `call` (the repro PDF is downloaded by its URL).
+const NOT_SERVED: OperationId[] = ['getBlob', 'getFindingReproPdf', 'streamEvents', 'agentPutBlob', 'agentWebSocket', 'hostWebSocket'];
 
 function make(start = 0) {
   let t = start;
