@@ -311,8 +311,10 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `timeouts.act_replan_limit` | `integer` | `8` |
 | `timeouts.app_ready_ms` | `integer` | `120000` |
 | `timeouts.claim_lease_ms` | `integer` | `600000` |
+| `timeouts.grace_ms` | `integer` | `3000` |
 | `timeouts.heartbeat_ms` | `integer` | `15000` |
 | `timeouts.settle_ms` | `integer` | `600` |
+| `timeouts.slow_response_ms` | `integer` | `1000` |
 | `timeouts.stop_grace_ms` | `integer` | `60000` |
 | `usage_caps.day_max_agent_hours` | `number \| null` | `null` |
 | `usage_caps.day_max_claude_pct` | `number \| null` | `null` |
