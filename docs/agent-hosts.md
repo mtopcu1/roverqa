@@ -1,0 +1,114 @@
+# Agent hosts
+
+Turn a machine with Docker into an agent host, so Rover can run more agents than the one in the quickstart. One small supervisor container connects **out** to control and starts a fresh agent container for each job. For anyone scaling Rover past one machine.
+
+Deeper: [reference/hosts.md](reference/hosts.md) (protocol, status machine, container settings, every variable).
+
+```mermaid
+flowchart LR
+  Dashboard -- "Add host: join token" --> Control
+  Sup["roverqa-host (supervisor)"] -- "dials out: WebSocket" --> Control
+  Sup -- "Docker socket" --> Docker[Docker Engine]
+  Docker --> A1["agent container (job 1)"]
+  Docker --> A2["agent container (job 2)"]
+  A1 -- "own agent token" --> Control
+  A2 -- "own agent token" --> Control
+```
+
+- The supervisor never listens on a port. It only needs to reach control.
+- The Claude token, the vision key and the job data go straight from control to each agent, never through the supervisor.
+- When a job ends, its container is removed.
+
+> [!WARNING]
+> **Access to the Docker socket is root access on the host.** Anyone who controls the supervisor (or control, which tells it what to start) can run any container on this machine. Use dedicated test machines only: no production workloads, no personal data.
+
+## Before you start
+
+| You need | Check with |
+|---|---|
+| Docker 24 or newer on the host | `docker version` |
+| The host can reach control's URL | `curl <CONTROL_URL>/api/v1/health` |
+| An agent image for your app (`FROM roverqa/agent`, see [add-your-app.md](add-your-app.md)) that the host can pull or already has | `docker image inspect <AGENT_IMAGE>` |
+| The Claude token and vision key in **Settings → Secrets** ([settings.md](settings.md)) | **Settings → Health** |
+
+## Steps
+
+1. **Build the supervisor image** (bash, in a checkout of this repo, on the host or on a machine that pushes to your registry):
+
+   ```bash
+   docker build -f deploy/host/Dockerfile -t roverqa/host .
+   ```
+
+   Using a registry: tag and push it, then start control with `ROVERQA_HOST_IMAGE=<REGISTRY>/roverqa/host:<VERSION>` so the dashboard's command uses that image.
+
+2. **Add the host in the dashboard.** Go to **Settings → Agents & hosts → + Add host**, pick **Docker host**, enter a name and the max agents, then **Create join token**. The dashboard shows a command with the token filled in. The token works **once** and expires after **60 minutes**.
+
+3. **Run the command on the host** (bash). It looks like this:
+
+   ```bash
+   docker run -d --name roverqa-host --restart unless-stopped \
+     -v /var/run/docker.sock:/var/run/docker.sock \
+     -v roverqa-host:/var/lib/roverqa-host \
+     -e ROVERQA_CONTROL_URL='<CONTROL_URL>' \
+     -e ROVERQA_JOIN_TOKEN='<JOIN_TOKEN>' \
+     roverqa/host:latest
+   ```
+
+   - `<CONTROL_URL>`: control's URL as this host reaches it, e.g. `http://control.example.internal:8640`.
+   - `<JOIN_TOKEN>`: the `rqj_…` token from step 2. On first start the supervisor swaps it for its own credential, kept in the `roverqa-host` volume.
+
+4. **Watch the checklist in the dialog.** It ticks off: connected → Docker reachable + image present → resources and slots → doctor. When everything is green, the host shows **online** and takes jobs.
+
+## Check it works
+
+```bash
+docker logs roverqa-host 2>&1 | grep -E '"(joined control|connected to control)"'
+```
+
+You should see `joined control` (first start only) and `connected to control`. While a run is going, `docker ps --filter label=io.roverqa.kind=agent` lists one container per job.
+
+## Day-to-day
+
+Each host row in **Settings → Agents & hosts** has a menu:
+
+| Action | What happens |
+|---|---|
+| Set max agents | The new limit applies at once. Running jobs are never stopped. `0` takes no jobs. |
+| Run doctor | Host checks plus `roverqa-agent doctor` in a throwaway agent container. The first failing check shows up as the fix hint. |
+| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). |
+| Drain | Running jobs finish; no new ones start here. |
+| Revoke & remove | The credential stops working at once; the host's jobs fail. On the host: `docker rm -f roverqa-host && docker volume rm roverqa-host`. |
+
+## Other ways to run agents
+
+| Way | When | How |
+|---|---|---|
+| Compose agent | One machine, trying Rover | Already in the [quickstart](quickstart.md) |
+| Manual agent | You start containers yourself | **Add host → Manual** creates an agent token; run your agent image with `ROVERQA_CONTROL_URL`, `ROVERQA_AGENT_TOKEN`, `ROVERQA_APP_URL`. It shows up under the **manual** host |
+| Windows | Desktop apps on Windows | Planned. The dashboard lists it, but the native installer is not released yet |
+
+## Troubleshooting
+
+| Error / symptom | Fix |
+|---|---|
+| `join failed: unknown or already used join token` | Each token works once. Get a new one (below) and run the command again. |
+| `join failed: the join token expired` | Tokens last 60 minutes. Get a new one (below). |
+| `no host credential stored and no ROVERQA_JOIN_TOKEN set` | The `roverqa-host` volume is new or was deleted. Get a new join token (below) and run step 3 again. |
+| `this host was revoked in the dashboard` | Remove the container and volume, then add the host again. |
+| `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
+| **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
+| **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
+| Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
+| Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
+| `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |
+| Agent steps fail with vision `401` | The vision key isn't a secret yet. Store it in **Settings → Secrets** and pick it in **Settings → Vision models** ([settings.md](settings.md)). |
+
+New join token for an existing host (bash), or remove the host and add it again:
+
+```bash
+curl -s -X POST "<CONTROL_URL>/api/v1/hosts/<HOST_ID>/join-token" -H "authorization: Bearer <API_TOKEN>" | jq
+```
+- `<HOST_ID>`: the host's id (`hst_…`), from `GET /api/v1/hosts`.
+- `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
+
+More: [troubleshooting.md](troubleshooting.md).
