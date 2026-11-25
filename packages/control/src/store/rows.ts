@@ -114,6 +114,7 @@ export const jobFromRow = (r: Row): Job => ({
   started_at: r.started_at,
   ended_at: r.ended_at,
   outcome_summary: r.outcome_summary,
+  ...(r.priority ? { priority: r.priority } : {}),
   ...(r.app_instance_json ? { app_instance: j(r.app_instance_json) } : {}),
 });
 export const jobToRow = (x: Job): Row => ({
@@ -130,6 +131,7 @@ export const jobToRow = (x: Job): Row => ({
   started_at: x.started_at,
   ended_at: x.ended_at,
   outcome_summary: x.outcome_summary,
+  priority: x.priority ?? 0,
   app_instance_json: x.app_instance ? json(x.app_instance) : null,
 });
 
@@ -407,6 +409,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     ...(a.attempt_index != null ? { index: a.attempt_index } : {}),
     ...(a.mode ? { mode: a.mode } : {}),
     ...(a.note != null ? { note: a.note } : {}),
+    ...(a.response_json ? { response: j<Finding['repro_attempts'][number]['response']>(a.response_json) } : {}),
   }));
   const hasVec = one<Row>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
   return {
@@ -428,6 +431,8 @@ export function findingFromRow(db: Db, r: Row): Finding {
     duplicate_of: r.duplicate_of,
     occurrences: r.occurrences ?? 1,
     gate: r.gate_json ? j(r.gate_json) : null,
+    ...(r.kind && r.kind !== 'bug' ? { kind: r.kind } : {}),
+    ...(r.timing_json ? { timing: j<Finding['timing']>(r.timing_json) } : {}),
     evidence: j(r.evidence_json),
     repro_path: j(r.repro_path_json),
     repro_attempts: attempts,
@@ -435,6 +440,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     issue: j(r.issue_json),
     history,
     updated_at: r.updated_at,
+    ...(r.priority ? { priority: r.priority } : {}),
   };
 }
 

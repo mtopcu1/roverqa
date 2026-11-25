@@ -66,6 +66,7 @@ export const LIVE_EVENT_TYPES = [
   'usage.recorded',
   'health.updated',
   'usage.cap',
+  'pipeline.updated',
 ] as const satisfies readonly LiveEvent['type'][];
 
 export interface HttpApiOptions {

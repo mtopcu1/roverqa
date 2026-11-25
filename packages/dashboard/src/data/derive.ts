@@ -3,8 +3,10 @@ import {
   type AccountLimitSample,
   type Agent,
   type ApiResponse,
+  FINDING_KIND_UI,
   type Finding,
   type FindingStatus,
+  findingKind,
   type Job,
   type Mode,
   type Persona,
@@ -41,6 +43,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   rejected_at_gate: { label: 'Rejected at gate', tone: 'neutral' },
   flaky: { label: 'Flaky', tone: 'warn' },
   not_reproduced: { label: 'Not reproduced', tone: 'neutral' },
+  inconclusive: { label: 'Inconclusive', tone: 'warn' },
   finished: { label: 'Finished', tone: 'neutral' },
 };
 
@@ -48,7 +51,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
 export const FINDING_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
   { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced'] },
+  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'inconclusive'] },
   { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
   { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
   { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit', 'rejected_at_gate'] },
@@ -100,7 +103,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
   let reproState: StageState = 'pending';
   if (reproduced > 0) reproState = 'done';
   else if (reached('repro_queued', 'repro_running')) reproState = 'current';
-  else if (reached('unconfirmed', 'not_reproduced', 'flaky', 'dropped')) reproState = 'failed';
+  else if (reached('unconfirmed', 'not_reproduced', 'inconclusive', 'flaky', 'dropped')) reproState = 'failed';
   stages.push({ key: 'repro', label: s === 'dropped' ? 'Dropped' : reproLabel, state: reproState, tone: 'violet' });
 
   let visionState: StageState = 'pending';
@@ -952,4 +955,46 @@ export function seesChips(d: {
   chips.push({ label: `scroll: ${more || (d.scrollable.vertical || d.scrollable.horizontal ? 'at end' : 'none')}`, tone: 'neutral' });
   for (const a of d.anomalies) chips.push({ label: `anomaly: ${a}`, tone: 'danger' });
   return chips;
+}
+
+// ------------------------------------------------------------------------------------------------ response time
+
+/** "1.8 s" for a time in ms. */
+export const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+/**
+ * The kind badge of a slow response ("Slow response 1.8 s") or no reaction ("No reaction"); null for a bug
+ * (docs/findings.md#slow-response-and-no-reaction).
+ */
+export function kindBadge(f: Pick<Finding, 'kind' | 'timing'>): { label: string; tone: Tone } | null {
+  const kind = findingKind(f);
+  if (kind === 'bug') return null;
+  const ms = f.timing?.discovery.response_ms;
+  if (kind === 'slow_response') return { label: `${FINDING_KIND_UI[kind].label}${ms != null ? ` ${secondsText(ms)}` : ''}`, tone: 'warn' };
+  return { label: FINDING_KIND_UI[kind].label, tone: 'danger' };
+}
+
+/** One row per measurement: discovery, then each finished replay. Empty when the finding was not timed. */
+export function responseRows(
+  f: Pick<Finding, 'timing' | 'repro_attempts'>,
+): { run: string; measured: string; reproduced: boolean | null }[] {
+  const d = f.timing?.discovery;
+  if (!d) return [];
+  const at = (ms: number | null) => (ms == null ? `no change within ${secondsText(d.grace_ms)}` : `first change after ${ms} ms`);
+  const discovery =
+    d.reaction === 'second_click'
+      ? `no change within ${secondsText(d.grace_ms)}; a second click worked`
+      : d.reaction === 'none'
+        ? `no change within ${secondsText(d.grace_ms)}, also not after a second click`
+        : at(d.response_ms);
+  return [
+    { run: 'Discovery', measured: discovery, reproduced: null },
+    ...f.repro_attempts
+      .filter((a) => a.outcome !== null && a.outcome !== 'error')
+      .map((a, i) => ({
+        run: `Replay ${(a.index ?? i) + 1}`,
+        measured: a.response ? at(a.response.response_ms) : 'not measured',
+        reproduced: a.outcome === 'reproduced',
+      })),
+  ];
 }

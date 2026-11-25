@@ -132,10 +132,13 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
       inv('listRuns', 'getRun');
       break;
     case 'job.updated':
-      inv('getJob', 'getRun', 'listJobSessions', 'listAgents');
+      inv('getJob', 'getRun', 'listJobSessions', 'listAgents', 'getPipeline');
       break;
     case 'finding.updated':
-      inv('listFindings', 'getFinding');
+      inv('listFindings', 'getFinding', 'getPipeline');
+      break;
+    case 'pipeline.updated':
+      qc.setQueryData(qk('getPipeline', { params: { project_id: e.pipeline.project_id } }), e.pipeline);
       break;
     case 'agent.updated':
       inv('listAgents');
@@ -165,6 +168,14 @@ export function LiveBridge() {
     return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
   }, [api, projectId, qc]);
   return null;
+}
+
+// ------------------------------------------------------------------ pipeline
+
+/** The project's pipeline (running and queued work by finding), kept current by `pipeline.updated`. */
+export function usePipeline() {
+  const projectId = useProjectId();
+  return useQ('getPipeline', projectId ? { params: { project_id: projectId } } : null, { refetchInterval: 30_000 });
 }
 
 // ------------------------------------------------------------------ agents → current session

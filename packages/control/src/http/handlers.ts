@@ -466,6 +466,14 @@ export const handlers: Handlers = {
       findings: rows.flatMap((r) => reproLogEntry(findingFromRow(ctl.db, r)) ?? []),
     };
   },
+  getPipeline: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    return ctl.pipeline.build(params.project_id!);
+  },
+  setFindingPriority: (ctl, { params, body }) => {
+    projectExists(ctl, params.project_id!);
+    return ctl.pipeline.setPriority(params.project_id!, params.finding_id!, body.position);
+  },
   backfillReproAnalysis: (ctl, { params }) => {
     projectExists(ctl, params.project_id!);
     return ctl.findingsFlow.backfillReproAnalysis(params.project_id!);

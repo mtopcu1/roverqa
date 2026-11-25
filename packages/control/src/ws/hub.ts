@@ -15,6 +15,7 @@ import {
   DURABLE_AGENT_MESSAGES,
   MISSED_HEARTBEATS_OFFLINE,
   PROTOCOL_VERSION,
+  type ReproProgress,
   RPC_METHODS,
   type RpcMethod,
   SUPPORTED_PROTOCOL_VERSIONS,
@@ -50,6 +51,8 @@ export interface HubDeps {
   runs: Runs;
   heartbeatMs: () => number;
   helloTimeoutMs?: number;
+  /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
+  reproProgress?: (p: ReproProgress) => void;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
@@ -201,6 +204,9 @@ export class AgentHub implements AgentLink {
         return this.onRpc(c, msg.payload.request_id, msg.payload.method, msg.payload.params);
       case 'log':
         this.log(msg.payload.level, `agent: ${msg.payload.message}`, { agent_id: c.agentId, job_id: msg.payload.job_id });
+        return;
+      case 'repro.progress':
+        this.d.reproProgress?.(msg.payload);
         return;
     }
   }

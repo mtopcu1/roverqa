@@ -3,7 +3,7 @@
 // output contains an ImageRef, Sha256 or blob field.
 import { z } from 'zod';
 import { id, named, Timestamp } from './common.js';
-import { ActVerification, FindingStatus, Severity } from './model/findings.js';
+import { ActVerification, FindingStatus, Severity, SymptomKind } from './model/findings.js';
 import { ScreenDescription, ScreenKind } from './model/map.js';
 import { ArrivalChecklist, ShortlistTarget } from './model/steering.js';
 
@@ -184,8 +184,11 @@ export const MCP_TOOLS = {
         .string()
         .min(1)
         .describe(
-          'A yes/no question a vision model can answer from one screenshot, e.g. "Does the list show an error banner saying Failed to load?"',
+          'A yes/no question, "yes" = the bug is there. Never use numbers, names or items that only exist in your session (say "the deleted task", not "17 tasks" or "Buy milk"). static: about one screenshot, a relation that is wrong on screen, no history ("Is the upper number in \'Showing X–Y of Z\' larger than Z?"). change: about two screenshots, before and after your last action ("Image 1 is before the delete, image 2 after: is the total task count the same in both?").',
         ),
+      symptom_kind: SymptomKind.optional().describe(
+        "static (default): the bug is visible in one screenshot (wrong text, contradiction, layout, error). change: the bug is the app's reaction to your last action (a count that did not drop, still signed in after Sign out, a status that did not change).",
+      ),
     }),
     output: z.object({
       finding_id: id('finding'),

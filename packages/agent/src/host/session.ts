@@ -5,7 +5,11 @@ import {
   type ActVerification,
   type ArrivalChecklist,
   BrainConfig,
+  DEFAULT_TIMEOUTS,
   type ElementOutcome,
+  type FindingKind,
+  type FindingTiming,
+  GRACE_CHECK_MS,
   type ImageRef,
   type InteractivityConfidence,
   MCP_TOOLS,
@@ -13,12 +17,14 @@ import {
   type McpToolName,
   type McpToolOutput,
   type Rect,
+  type ResponseTiming,
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
   type ShortlistTarget,
   Step,
   type SubStep,
+  type SuspectReport,
   type Timeouts,
   type UsageRecord,
   type VisionCostPolicy,
@@ -32,7 +38,15 @@ import { RecentShots } from '../explore/reuse.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import { type ShortlistResult, Steering } from '../explore/steering.js';
-import { type Expectation, mayBeInvisible, SECOND_CLICK_NOTE, secondClickTarget, verifyAct } from '../explore/verify.js';
+import {
+  type Expectation,
+  mayBeInvisible,
+  noReactionNote,
+  responseNote,
+  secondClickNote,
+  secondClickTarget,
+  verifyAct,
+} from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import { CredentialFieldMasker } from '../masking/index.js';
 import { runSuspectGate } from '../repro/gate.js';
@@ -128,7 +142,8 @@ export interface SessionContext {
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
   cost: VisionCostPolicy;
-  timeouts: Pick<Timeouts, 'act_ms' | 'settle_ms'>;
+  /** `grace_ms` missing = no grace period (the second click follows the first after-screenshot at once). */
+  timeouts: Pick<Timeouts, 'act_ms' | 'settle_ms'> & Partial<Pick<Timeouts, 'grace_ms' | 'slow_response_ms'>>;
   /** Brain switches the session host acts on (Round A). Absent: the schema defaults. */
   brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
   /** The persona's prompt and habits, for persona-aware steering hints. */
@@ -191,9 +206,19 @@ export class SessionHost {
     targetRect?: Rect | null;
     /** The screen right before the act, for the gate's before/after comparison. */
     before?: { png: Buffer; ref: ImageRef } | null;
-    /** Second click (see act()): the screen after the first try, where its symptom shows. */
+    /**
+     * Second click or no reaction (see act()): the screen at the end of the grace period after the first try, where
+     * its symptom shows. Kept in memory; stored as a blob only when a report uses it.
+     */
     firstTry?: { png: Buffer; ref: ImageRef };
+    /** The screen after the whole act (after the second click, when there was one). */
+    after?: { png: Buffer; ref: ImageRef };
+    /** What was acted on and where (for timing findings). */
+    instruction?: string;
+    screenName?: string | null;
   } | null = null;
+  /** Slow-response findings raised in this session (screen + instruction), so a slow element is reported once. */
+  private readonly slowRaised = new Set<string>();
   readonly ledger = new ExplorationLedger();
   /** Kinds of actions tried per screen (Round A, `brain.action_coverage_hints`). */
   readonly actionCoverage = new ActionCoverage();
@@ -233,6 +258,8 @@ export class SessionHost {
     private readonly vision: VisionCaller,
     private readonly link: ControlLink,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+    /** Clock for response times (tests pass a fake one that `sleep` advances). */
+    private readonly now: () => number = Date.now,
   ) {
     this.steering = new Steering(link);
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
@@ -410,6 +437,39 @@ export class SessionHost {
     const ref = imageRefFor(png, { masked });
     this.link.putBlob(ref.sha256, png, ref.mime);
     return { png, ref, ms: Date.now() - t0 };
+  }
+
+  /** A masked screenshot kept in memory only (grace-period checks): stored as a blob only if a report uses it. */
+  private async peek(): Promise<{ png: Buffer; ref: ImageRef }> {
+    const { png, masked } = this.masker.shot(await this.hands.screenshot());
+    return { png, ref: imageRefFor(png, { masked }) };
+  }
+
+  private store(shot: { png: Buffer; ref: ImageRef }): void {
+    this.link.putBlob(shot.ref.sha256, shot.png, shot.ref.mime);
+  }
+
+  /**
+   * The grace period: check the screen every GRACE_CHECK_MS (local pixel diffs against `before`, no vision calls)
+   * until it changes or `grace_ms` after the act have passed. Returns the first changed frame with the time it was
+   * seen, and the last frame that still showed no change.
+   */
+  private async graceWait(
+    before: Buffer,
+    actEnd: number,
+  ): Promise<{ changed: { png: Buffer; ref: ImageRef } | null; quiet: { png: Buffer; ref: ImageRef } | null; responseMs: number | null }> {
+    const grace = this.ctx.timeouts.grace_ms ?? 0;
+    let quiet: { png: Buffer; ref: ImageRef } | null = null;
+    for (;;) {
+      const elapsed = this.now() - actEnd;
+      if (elapsed >= grace) return { changed: null, quiet, responseMs: null };
+      await this.sleep(Math.min(GRACE_CHECK_MS, grace - elapsed));
+      const frame = await this.peek();
+      if (classifyChange(pixelDiff(before, frame.png)) !== 'none') {
+        return { changed: frame, quiet, responseMs: Math.max(0, Math.round(this.now() - actEnd)) };
+      }
+      quiet = frame;
+    }
   }
 
   /**
@@ -837,20 +897,54 @@ export class SessionHost {
     let { passed: passedThrough, refHash } = await this.planShots(draft, outcome.mapped, beforeHash, 0);
 
     this.masker.endAct();
+    const actEnd = this.now();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
-    let after = await this.capture();
+    let after: { png: Buffer; ref: ImageRef; ms: number } = await this.capture();
     let diff: PixelDiff = pixelDiff(before.png, after.png);
     let change = classifyChange(diff);
     let retried = false;
-    // Second click: the retry hit the same element and only then something changed. Keeps the screen after the
+    // Acts whose effect must show: not a hover, Escape or wait (may be invisible) and not a browser action (Back,
+    // resize: retrying one through Midscene would do something else). Only these are timed and retried.
+    const timed = !mayBeInvisible(instruction) && !browser;
+    const graceMs = this.ctx.timeouts.grace_ms ?? 0;
+    const slowMs = this.ctx.timeouts.slow_response_ms ?? DEFAULT_TIMEOUTS.slow_response_ms;
+    const timing = (reaction: ResponseTiming['reaction'], responseMs: number | null, graceUsed: boolean): ResponseTiming => ({
+      reaction,
+      response_ms: responseMs,
+      grace_used: graceUsed,
+      grace_ms: graceMs,
+      check_ms: GRACE_CHECK_MS,
+      slow_response_ms: slowMs,
+    });
+    let response: ResponseTiming | null = null;
+    // Last frame of the grace period that still showed no change (in memory; evidence for timing findings).
+    let quiet: { png: Buffer; ref: ImageRef } | null = null;
+    if (timed && change !== 'none') {
+      response = timing('immediate', Math.max(0, Math.round(this.now() - actEnd)), false);
+    } else if (timed && graceMs > 0) {
+      // Grace period: a dialog or page that takes longer than settle_ms to render is not an ignored click.
+      this.count('grace_used');
+      const g = await this.graceWait(before.png, actEnd);
+      quiet = g.quiet ?? { png: after.png, ref: after.ref };
+      if (g.changed) {
+        // The first changed frame is the act's after-screenshot.
+        this.store(g.changed);
+        after = { ...g.changed, ms: after.ms };
+        diff = pixelDiff(before.png, after.png);
+        change = classifyChange(diff);
+        response = timing('within_grace', g.responseMs, true);
+        this.count('grace_changed');
+      }
+    }
+    // Second click (the retry hit the same element): keeps the screen at the end of the grace period after the
     // first try, which is what such a symptom shows, and how many sub-steps the first try had (for the repro).
     let firstTry: { png: Buffer; ref: ImageRef; substeps: number } | null = null;
-    // Act-outcome check, part 1 (spec §22): nothing visible changed, whatever Midscene said. Retry once with
-    // deep-locate (crop + re-locate every target): R1's false positives were clicks that missed small row links.
-    // A browser action (Back, resize) is not a click: retrying it through Midscene would do something else.
-    if (change === 'none' && !mayBeInvisible(instruction) && !browser) {
+    // Act-outcome check, part 1 (spec §22): nothing visible changed within the grace period, whatever Midscene said.
+    // Retry once with deep-locate (crop + re-locate every target): R1's false positives were clicks that missed
+    // small row links.
+    if (change === 'none' && timed) {
       retried = true;
-      const firstAfter = after;
+      const firstAfter = quiet ?? { png: after.png, ref: after.ref };
       const second = await this.hands.act(text, { ...actOpts, deepLocate: true });
       const offset = substeps.length;
       for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
@@ -867,8 +961,11 @@ export class SessionHost {
       after = await this.capture();
       diff = pixelDiff(before.png, after.png);
       change = classifyChange(diff);
-      if (change !== 'none' && secondClickTarget(substeps.slice(0, offset), substeps.slice(offset)))
-        firstTry = { png: firstAfter.png, ref: firstAfter.ref, substeps: offset };
+      // Same element both times: the app ignored the first click for the whole grace period (second_click), or
+      // didn't react at all (none). A retry elsewhere corrected a missed first click: not an app bug.
+      const same = secondClickTarget(substeps.slice(0, offset), substeps.slice(offset));
+      response = timing(!same ? 'retry_elsewhere' : change !== 'none' ? 'second_click' : 'none', null, graceMs > 0);
+      if (same) firstTry = { png: firstAfter.png, ref: firstAfter.ref, substeps: offset };
     }
     this.lastScreenshot = after;
 
@@ -932,13 +1029,20 @@ export class SessionHost {
           changedBox: diff.box ? padRect(diff.box, 24, this.hands.viewport) : null,
         });
     if (v.vision) this.usage(draft, 'symptom_check', v.vision.usage, v.vision.ms);
-    const verification: ActVerification = firstTry
-      ? {
-          ...v.verification,
-          note: v.verification.note ? `${SECOND_CLICK_NOTE} ${v.verification.note}` : SECOND_CLICK_NOTE,
-          first_try_substeps: firstTry.substeps,
-        }
-      : v.verification;
+    let verification: ActVerification = response ? { ...v.verification, response } : v.verification;
+    if (firstTry && response?.reaction === 'second_click') {
+      const n = secondClickNote(graceMs);
+      verification = {
+        ...verification,
+        note: v.verification.note ? `${n} ${v.verification.note}` : n,
+        first_try_substeps: firstTry.substeps,
+      };
+    } else if (firstTry && response?.reaction === 'none') {
+      verification = { ...verification, note: noReactionNote(graceMs), first_try_substeps: firstTry.substeps };
+    } else if (response?.reaction === 'within_grace') {
+      const n = responseNote(response);
+      verification = { ...verification, note: v.verification.note ? `${n} ${v.verification.note}` : n };
+    }
 
     // Classification by trying (spec §21.3): report what the element did.
     if (prevObs && tool === 'act') this.reportElementOutcome(draft.id, prevObs, instruction, substeps, outcomeClass, verification, o);
@@ -966,8 +1070,14 @@ export class SessionHost {
       targetRect: pointer?.rect ?? null,
       before: { png: before.png, ref: before.ref },
       ...(firstTry ? { firstTry: { png: firstTry.png, ref: firstTry.ref } } : {}),
+      after: { png: after.png, ref: after.ref },
+      instruction,
+      screenName: prevObs?.location.name ?? null,
     };
     this.renewClaim();
+    if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
+      this.raiseSlowResponse(draft.id, instruction, prevObs, response, before, quiet, after);
+    }
 
     const screen: ScreenView = o
       ? this.view(o, draft.seq)
@@ -1558,6 +1668,71 @@ export class SessionHost {
       : null;
   }
 
+  /**
+   * A first visible change later than `slow_response_ms` (docs/findings.md#slow-response): Rover raises the
+   * suspect itself, confirmed by measurement (no vision check), once per element and screen in a session. The repro
+   * measures it again on a fresh app before anything is filed.
+   */
+  private raiseSlowResponse(
+    stepId: string,
+    instruction: string,
+    prevObs: LastObservation | null,
+    response: ResponseTiming,
+    before: { png: Buffer; ref: ImageRef },
+    quiet: { png: Buffer; ref: ImageRef } | null,
+    changed: { png: Buffer; ref: ImageRef },
+  ): void {
+    const key = `${this.screenKey(prevObs)}|${instruction.trim().toLowerCase()}`;
+    if (this.slowRaised.has(key)) return;
+    this.slowRaised.add(key);
+    this.count('slow_response_suspects');
+    const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    const what = mask(instruction);
+    const ms = response.response_ms ?? 0;
+    const screen = prevObs?.location.name ?? null;
+    const secs = (n: number) => `${(n / 1000).toFixed(1)} s`;
+    const question = `Did the screen take longer than ${response.slow_response_ms} ms to react to "${what}"?`;
+    const image = quiet ?? before;
+    for (const shot of [before, image, changed]) this.store(shot);
+    const timing: FindingTiming = { element: what, screen_name: screen, discovery: response };
+    this.journalSuspects.push(`Slow response: ${what}`.slice(0, 120));
+    this.link.sendDurable('finding.suspect', {
+      suspect: {
+        finding_id: newId('finding'),
+        project_id: this.ctx.projectId,
+        job_id: this.ctx.jobId,
+        session_id: this.ctx.sessionId,
+        step_id: stepId,
+        screen_id: prevObs?.location.screen_id ?? null,
+        kind: 'slow_response',
+        title: `Slow response: "${what.slice(0, 60)}" took ${secs(ms)}${screen ? ` on ${screen}` : ''}`,
+        severity: 'S4',
+        timing,
+        expected: `The screen reacts within ${secs(response.slow_response_ms)} of "${what}".`,
+        actual: `The first visible change came ${ms} ms after the action (checked every ${response.check_ms} ms).`,
+        reported_steps: what,
+        symptom_check: question,
+        evidence: [
+          { kind: 'screenshot', image: before.ref, step_id: stepId, caption: 'Before the click' },
+          ...(quiet ? [{ kind: 'screenshot' as const, image: quiet.ref, step_id: stepId, caption: 'After the click: no change yet' }] : []),
+          { kind: 'screenshot', image: changed.ref, step_id: stepId, caption: `First change after ${ms} ms` },
+          { kind: 'step', step_id: stepId, caption: 'Step that led here' },
+        ],
+        reported_at: nowIso(),
+        gate: {
+          act: { step_id: stepId, verification: this.lastActVerification!.verification },
+          // Confirmed by measurement, not by vision: the answer comes from the pixel checks.
+          symptom: {
+            question,
+            answer: 'yes',
+            explanation: `Measured: the first visible change came ${ms} ms after the action (threshold ${response.slow_response_ms} ms, checked every ${response.check_ms} ms). No vision check: slow responses are confirmed by measuring again.`,
+            image: image.ref,
+          },
+        },
+      },
+    });
+  }
+
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
@@ -1589,6 +1764,34 @@ export class SessionHost {
       this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
     const beforeRef = g.symptom.check.before_image;
     if (beforeRef && g.symptom.beforePng) this.link.putBlob(beforeRef.sha256, g.symptom.beforePng, beforeRef.mime);
+    // A report right after an ignored first click or an element that didn't react: its evidence explains itself
+    // with three frames, and a "no reaction" is its own kind (docs/findings.md#no-reaction).
+    const last = this.lastActVerification;
+    const reaction = last?.stepId === this.lastStepId ? last.verification.response?.reaction : undefined;
+    const timed = (reaction === 'second_click' || reaction === 'none') && last?.firstTry && last.before && last.after ? last : null;
+    const kind: FindingKind = timed && reaction === 'none' ? 'no_reaction' : 'bug';
+    let evidence: SuspectReport['evidence'] = [
+      { kind: 'screenshot', image: shot.ref, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+      { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
+    ];
+    let timing: FindingTiming | null = null;
+    if (timed) {
+      const r = timed.verification.response!;
+      const waited = r.grace_ms > 0 ? `After the click, waited ${r.grace_ms} ms: no change` : 'After the click: no change';
+      for (const x of [timed.before!, timed.firstTry!, timed.after!]) this.store(x);
+      evidence = [
+        { kind: 'screenshot', image: timed.before!.ref, step_id: this.lastStepId, caption: 'Before the click' },
+        { kind: 'screenshot', image: timed.firstTry!.ref, step_id: this.lastStepId, caption: waited },
+        {
+          kind: 'screenshot',
+          image: timed.after!.ref,
+          step_id: this.lastStepId,
+          caption: reaction === 'none' ? 'After the second click: still no change' : 'After the second click',
+        },
+        { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here (its screenshot is after the second click)' },
+      ];
+      timing = { element: mask(timed.instruction ?? ''), screen_name: timed.screenName ?? null, discovery: r };
+    }
     this.link.sendDurable('finding.suspect', {
       suspect: {
         finding_id: findingId,
@@ -1597,16 +1800,15 @@ export class SessionHost {
         session_id: this.ctx.sessionId,
         step_id: this.lastStepId!,
         screen_id: this.lastObs?.location.screen_id ?? null,
+        ...(kind !== 'bug' ? { kind } : {}),
         title: mask(a.title),
         severity: a.severity,
+        ...(timing ? { timing } : {}),
         expected: mask(a.expected),
         actual: mask(a.actual),
         reported_steps: mask(a.steps),
         symptom_check: mask(a.symptom_check),
-        evidence: [
-          { kind: 'screenshot', image: shot.ref, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
-          { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
-        ],
+        evidence,
         reported_at: nowIso(),
         gate: g.gate,
       },

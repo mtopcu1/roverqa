@@ -19,6 +19,7 @@ import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId, sha256Hex } from '../util/ids.js';
 import { evaluateGate } from './gate.js';
+import { timingDedupeText } from './timing.js';
 
 export type Actor = 'agent' | 'control' | 'user';
 
@@ -98,8 +99,8 @@ export class Findings {
       this.db
         .prepare(
           `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
-             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at, gate_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at, gate_json, kind, timing_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           s.finding_id,
@@ -115,10 +116,12 @@ export class Findings {
           s.step_id,
           s.session_id,
           s.reported_at,
-          dedupeKey(key, s.actual),
+          dedupeKey(key, timingDedupeText(s) ?? s.actual),
           json(evidence),
           this.now(),
           json(gate),
+          s.kind ?? 'bug',
+          s.timing ? json(s.timing) : null,
         );
       this.db
         .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, ?, 'agent', ?)")
@@ -211,8 +214,8 @@ export class Findings {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json,
-           attempt_index, mode, note, purpose)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           attempt_index, mode, note, purpose, response_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         a.id,
@@ -227,6 +230,7 @@ export class Findings {
         a.mode ?? null,
         a.note ?? null,
         this.flow.isLayerJob?.(a.job_id) ? 'shorten' : 'confirm',
+        a.response ? json(a.response) : null,
       );
     const f = this.get(findingId);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });

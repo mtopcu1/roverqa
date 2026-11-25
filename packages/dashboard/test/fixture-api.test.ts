@@ -35,6 +35,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   getRunMetrics: { params: { run_id: 'run_tb0003' } },
   listRunMetrics: { params: { project_id: P }, query: { run_ids: 'run_tb0003,run_tb0001' } },
   getJob: { params: { job_id: 'job_run3a' } },
+  getPipeline: { params: { project_id: P } },
   listJobSessions: { params: { job_id: 'job_repro1' } },
   listSessionSteps: { params: { session_id: 'ses_run1a1' } },
   getStep: { params: { step_id: 'stp_run1a1x002' } },

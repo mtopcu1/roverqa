@@ -64,8 +64,13 @@ export class RawStore {
     return runFromRow(r);
   }
 
+  /** A job of a finding without its own priority takes the finding's (Finding.priority: all its jobs follow it). */
   putJob(j: Job): void {
-    upsert(this.db, 'jobs', jobToRow(j));
+    const inherited =
+      j.priority === undefined && j.finding_id
+        ? (one<{ priority: number }>(this.db, 'SELECT priority FROM findings WHERE id = ?', j.finding_id)?.priority ?? 0)
+        : undefined;
+    upsert(this.db, 'jobs', jobToRow(inherited ? { ...j, priority: inherited } : j));
   }
   job(id: string): Job {
     const r = one<Row>(this.db, 'SELECT * FROM jobs WHERE id = ?', id);

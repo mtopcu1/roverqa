@@ -1,12 +1,13 @@
 // Findings lifecycle (spec §9 + §20 + §22):
 //   [gate] suspect → repro_queued → repro_running → reproduced (≥ 2 of 3 attempts) → confirmed (deduped) → filed
 // side exits: rejected_at_gate (the agent's act wasn't verified or the symptom vision check said no: never a
-// suspect); flaky (1 of 3 attempts reproduced) and not_reproduced (0 of 3), both retried later → dropped;
+// suspect); flaky (1 of 3 attempts reproduced), not_reproduced (attempts reached the trigger, none saw the symptom)
+// and inconclusive (no attempt reached the trigger: see `inconclusive_reason`), all retried later → dropped;
 // rejected (false positive); duplicate (same bug as an earlier finding: its occurrence count goes up instead);
 // known_limit (matches a by-design limit of the target, never filed). `unconfirmed` is the M1-W1 name for
 // not_reproduced and is kept for stored data only.
 import { z } from 'zod';
-import { BlobRef, ImageRef, id, named, Timestamp } from '../common.js';
+import { BlobRef, ImageRef, id, named, Rect, Timestamp } from '../common.js';
 import { EmbeddingRef } from './map.js';
 
 export const FINDING_STATUSES = [
@@ -25,6 +26,7 @@ export const FINDING_STATUSES = [
   'flaky',
   'not_reproduced',
   'finished',
+  'inconclusive',
 ] as const;
 export const FindingStatus = named('FindingStatus', z.enum(FINDING_STATUSES));
 export type FindingStatus = z.infer<typeof FindingStatus>;
@@ -34,7 +36,7 @@ export const FINDING_TRANSITIONS: Record<FindingStatus, readonly FindingStatus[]
   /** A suspect that matches a confirmed/filed finding (same screen + symptom) is a duplicate without a repro. */
   suspect: ['repro_queued', 'known_limit', 'rejected', 'duplicate'],
   repro_queued: ['repro_running', 'rejected'],
-  repro_running: ['reproduced', 'flaky', 'not_reproduced', 'unconfirmed', 'repro_queued'],
+  repro_running: ['reproduced', 'flaky', 'not_reproduced', 'inconclusive', 'unconfirmed', 'repro_queued'],
   reproduced: ['confirmed', 'duplicate', 'rejected'],
   confirmed: ['filed', 'duplicate'],
   /** Issue sync: closed without `rover:intended` → finished; labelled `rover:intended` → known_limit. */
@@ -44,6 +46,8 @@ export const FINDING_TRANSITIONS: Record<FindingStatus, readonly FindingStatus[]
   duplicate: [],
   flaky: ['repro_queued', 'dropped', 'rejected'],
   not_reproduced: ['repro_queued', 'dropped', 'rejected'],
+  /** No attempt got to the trigger (sign-in failed, replay broke before it): says nothing about the bug; retried. */
+  inconclusive: ['repro_queued', 'dropped', 'rejected'],
   unconfirmed: ['repro_queued', 'dropped', 'rejected'],
   dropped: ['repro_queued'],
   rejected: ['repro_queued'],
@@ -184,8 +188,27 @@ export const EvidenceItem = named(
 export type EvidenceItem = z.infer<typeof EvidenceItem>;
 
 /**
- * One recorded atomic action, replayed deterministically (no model call): pixel coordinates, exact typed text,
- * key names. Taken from the step's Midscene sub-steps. `locate_prompt` lets the agent re-locate when replay breaks.
+ * How a finding's symptom shows (docs/reference/findings.md#symptom-check), chosen by the brain at report time. The symptom
+ * check (one yes/no question, "yes" = the bug is there) is reused by the gate and by every verification attempt.
+ * - `static`: visible in one frame (wrong text, a contradiction, layout, an error). One image. The question states a
+ *   relation ("is the upper number in 'Showing X–Y of Z' larger than Z?"), never values only the agent's session had.
+ * - `change`: the bug is the app's reaction to the trigger (a count that doesn't drop after a delete, still signed in
+ *   after Sign out). Two images, before and after the trigger, compared in one question. A before frame that looks
+ *   like the after frame is the evidence, never a reason to reject.
+ */
+export const SYMPTOM_KINDS = ['static', 'change'] as const;
+export const SymptomKind = named('SymptomKind', z.enum(SYMPTOM_KINDS));
+export type SymptomKind = z.infer<typeof SymptomKind>;
+
+/** Perceptual hash (64-bit dHash, hex) of a screenshot. */
+const Phash = z.string().regex(/^[0-9a-f]{16}$/);
+
+/**
+ * One recorded atomic action, with exact typed text and key names. Taken from the step's Midscene sub-steps.
+ * Clicks (and other pointer actions) are replayed by locating `locate_prompt`, a content description of the target
+ * (type + visible text + context, "the Delete button in the row of task WEB-6 'Set up analytics events'"); `center`
+ * is where it was recorded and is kept as data only, never used to navigate. Keys, scrolls and typing into the
+ * focused field need no locate.
  */
 export const ReplayAction = named(
   'ReplayAction',
@@ -197,6 +220,7 @@ export const ReplayAction = named(
     text: z.string().nullable(),
     key: z.string().nullable(),
     scroll: z.object({ direction: z.enum(['up', 'down', 'left', 'right']), distance_px: z.number().nullable() }).nullable(),
+    /** Content description of the target; null for actions without a visual target (keys, scroll, focused typing). */
     locate_prompt: z.string().nullable(),
     /** DragAndDrop: where the drag ended (`center` is where it started). Replayed as mouse down → move → up. */
     to: z.tuple([z.number(), z.number()]).nullable().optional(),
@@ -207,9 +231,9 @@ export const ReplayAction = named(
 export type ReplayAction = z.infer<typeof ReplayAction>;
 
 /**
- * Repro cause analysis (docs/findings.md#shortest-repro-path): after a finding is confirmed, control looks for the
- * shortest path that still reproduces it, cheapest layer first, and stops at the first layer whose path passes the
- * full replay (every attempt reproduced).
+ * Repro cause analysis (docs/findings.md#shortest-repro-path): the layers ARE the repro. For a suspect that passed the
+ * gate, control replays the cheapest candidate path first and stops at the first layer that reproduces it; the full
+ * recorded path is replayed only last, as the safety net. The winning layer is recorded on the finding.
  *
  * - `direct`: the bug needs no history; the shortest map route to the trigger's screen + the trigger.
  * - `recorded`: some recorded steps create the needed state; the brain picked them (one reason each).
@@ -277,6 +301,8 @@ export const ReproStep = named(
     instruction: z.string(),
     transition_id: id('transition').nullable(),
     expected_screen_id: id('screen').nullable(),
+    /** Name of `expected_screen_id` when the path was built (live follow-along: "step 3 of 7: Reports"). */
+    expected_screen_name: z.string().nullable().optional(),
     /** True for the actions that trigger the symptom (after the navigation path). */
     trigger: z.boolean(),
     /** The recorded step this was taken from. */
@@ -286,11 +312,27 @@ export const ReproStep = named(
     /** The recorded screenshot after this step; replay counts as broken when the screen differs too much. */
     expected_after: ImageRef.nullable().optional(),
     /** Perceptual hash (64-bit dHash, hex) of expected_after, so the agent can check progress without the image. */
-    expected_phash: z
-      .string()
-      .regex(/^[0-9a-f]{16}$/)
+    expected_phash: Phash.nullable().optional(),
+    /**
+     * The trigger step: the screen the app has to be on right before it (the recorded screen before the trigger).
+     * The agent checks it before the trigger (waiting up to the grace period); on another screen the attempt is
+     * `inconclusive` ("route ended on the wrong screen"), never `not_reproduced`.
+     */
+    from_screen: z
+      .object({
+        screen_id: id('screen').nullable(),
+        name: z.string().nullable(),
+        /** dHash of the recorded screenshot before the trigger. */
+        phash: Phash.nullable(),
+      })
       .nullable()
       .optional(),
+    /**
+     * Change symptoms: take the "before" image of the symptom check right after this step (a visit to the symptom's
+     * screen before the state change, when the bug shows on another screen than the trigger). No step marked: the
+     * screen right before the trigger.
+     */
+    capture_before: z.boolean().optional(),
     /**
      * Layer-3 setup action: the agent performs it (AI-driven) instead of replaying `actions`. Agents that predate
      * setup steps run `instruction` as an AI step.
@@ -316,6 +358,8 @@ export const HYPOTHESIS_STATUSES = [
   'path_failed',
   'skipped',
   'error',
+  /** No attempt reached the trigger (see the attempts' `reason`): says nothing about the candidate. */
+  'inconclusive',
 ] as const;
 export const HypothesisStatus = named('HypothesisStatus', z.enum(HYPOTHESIS_STATUSES));
 export type HypothesisStatus = z.infer<typeof HypothesisStatus>;
@@ -353,6 +397,14 @@ export const ReproHypothesis = named(
 );
 export type ReproHypothesis = z.infer<typeof ReproHypothesis>;
 
+/**
+ * Where the layered repro is: a candidate layer (`direct`, `recorded`, `inferred`), or `full` = the full recorded path,
+ * replayed last as the safety net (with the AI-step and brain-guided fallbacks).
+ */
+export const REPRO_STAGES = [...CANDIDATE_LAYERS, 'full'] as const;
+export const ReproStage = named('ReproStage', z.enum(REPRO_STAGES));
+export type ReproStage = z.infer<typeof ReproStage>;
+
 /** Analysis state: `queued`/`running` while layers are tried; `done` with a layer; `error` = gave up (see note). */
 export const ReproAnalysisStatus = named('ReproAnalysisStatus', z.enum(['queued', 'running', 'done', 'error']));
 export type ReproAnalysisStatus = z.infer<typeof ReproAnalysisStatus>;
@@ -362,8 +414,8 @@ export const ReproAnalysis = named(
   'ReproAnalysis',
   z.object({
     status: ReproAnalysisStatus,
-    /** The layer being tried while queued/running. */
-    stage: CandidateLayer.nullable(),
+    /** The layer (or the full-path safety net) being tried while queued/running. */
+    stage: ReproStage.nullable(),
     /** The winning layer; null until done. */
     layer: ReproLayer.nullable(),
     /** The short path passed the full replay (every attempt). False for unexplained and partial results. */
@@ -400,9 +452,10 @@ export const ReproAnalysis = named(
 export type ReproAnalysis = z.infer<typeof ReproAnalysis>;
 
 /**
- * The vision check of the claimed symptom (spec §20). With `before_image` it is a comparison ("did X change?") of the
- * same crop before and after the trigger, so a missed trigger click can't confirm a symptom that was already there.
- * Without it (W2 data, or no trigger act) it is a state check on one (cropped) image.
+ * The vision check of the claimed symptom (spec §20).
+ * - `kind: change`: one question about two images, `before_image` (before the trigger) and `image` (after it).
+ * - `kind: static` (or missing): a state check on `image`. With `before_image`, the same question was also asked on
+ *   the screen before the trigger, so a missed trigger click can't confirm a symptom that was already there.
  */
 export const VisionCheck = named(
   'VisionCheck',
@@ -414,8 +467,27 @@ export const VisionCheck = named(
     image: ImageRef,
     /** The same region before the trigger; set when the check compared before vs after. */
     before_image: ImageRef.nullable().optional(),
+    /** The symptom kind the question was asked as. Missing = static. */
+    kind: SymptomKind.optional(),
   }),
 );
+
+/**
+ * Where a content-located action of a verification attempt landed. Stored as data only (which clicks worked on a
+ * passing run); replays always locate by `locate_prompt` again, never by these coordinates.
+ */
+export const LocatedAction = named(
+  'LocatedAction',
+  z.object({
+    /** 0-based index into the plan's path. */
+    step: z.number().int().nonnegative(),
+    action_type: z.string(),
+    locate_prompt: z.string(),
+    center: z.tuple([z.number(), z.number()]),
+    rect: Rect.nullable(),
+  }),
+);
+export type LocatedAction = z.infer<typeof LocatedAction>;
 
 export const ReproAttempt = named(
   'ReproAttempt',
@@ -432,12 +504,23 @@ export const ReproAttempt = named(
     note: z.string().nullable().optional(),
     started_at: Timestamp,
     ended_at: Timestamp.nullable(),
-    outcome: z.enum(['reproduced', 'not_reproduced', 'path_failed', 'error']).nullable(),
+    /**
+     * `reproduced`: the attempt reached the trigger and the symptom check said yes. `not_reproduced`: it reached the
+     * trigger and the check said no. `inconclusive`: it never got there (ended on the sign-in or start screen, never
+     * reached the finding's screen, or the replay broke before the trigger); `reason` says why. Only `reproduced` and
+     * `not_reproduced` count for the verdict. `path_failed` is the pre-inconclusive name of a broken replay (stored
+     * data). `error`: crash or stop.
+     */
+    outcome: z.enum(['reproduced', 'not_reproduced', 'inconclusive', 'path_failed', 'error']).nullable(),
+    /** Why the attempt was inconclusive, e.g. "couldn't get past sign-in", "replay broke at step 4: no stored action". */
+    reason: z.string().nullable().optional(),
     /** Index of the repro step that failed (path_failed). */
     failed_at_step: z.number().int().nonnegative().nullable(),
     vision_check: VisionCheck.nullable(),
     /** The trigger's measured response (timing findings and second-click suspects); missing = not measured. */
     response: ReproResponse.nullable().optional(),
+    /** Where the attempt's content-located actions landed (data only, see LocatedAction). */
+    located: z.array(LocatedAction).optional(),
   }),
 );
 
@@ -516,6 +599,23 @@ export const IssueLink = named(
   }),
 );
 
+/** One report of a bug in a cluster (Finding.sightings). */
+export const FindingSighting = named(
+  'FindingSighting',
+  z.object({
+    finding_id: id('finding'),
+    session_id: id('session'),
+    step_id: id('step'),
+    reported_at: Timestamp,
+    symptom_check: z.string(),
+    symptom_kind: SymptomKind.optional(),
+    /** Why it joined the cluster: the head itself (`first`), or the dedupe rule and its score. */
+    rule: z.enum(['first', 'same_screen_symptom', 'semantic']),
+    score: z.number().nullable(),
+  }),
+);
+export type FindingSighting = z.infer<typeof FindingSighting>;
+
 export const Finding = named(
   'Finding',
   z.object({
@@ -535,6 +635,8 @@ export const Finding = named(
     reported_steps: z.string(),
     /** Yes/no question for the repro vision check, written by the brain when reporting. */
     symptom_check: z.string(),
+    /** How the symptom shows: one frame, or before vs after the trigger. Missing = static. */
+    symptom_kind: SymptomKind.optional(),
     screen_id: id('screen').nullable(),
     reported_step_id: id('step'),
     reported_session_id: id('session'),
@@ -549,6 +651,17 @@ export const Finding = named(
     duplicate_of: id('finding').nullable(),
     /** How often this bug was reported: 1 + its duplicates. Missing = 1. */
     occurrences: z.number().int().positive().optional(),
+    /**
+     * The cluster head's sightings (docs/reference/findings.md#dedupe-and-known-limits): every report of this bug, itself first. Sightings are
+     * clustered before any verification runs, so the cluster is verified once and the others are its occurrences
+     * (their own status is `duplicate`, `duplicate_of` = this finding). Missing = only itself.
+     */
+    sightings: z.array(FindingSighting).optional(),
+    /**
+     * The sighting whose recorded session the verification paths are built from (the head itself, or another
+     * sighting after an inconclusive round). Missing or null = this finding.
+     */
+    path_source: id('finding').nullable().optional(),
     /** The suspect gate's verdict; missing/null for findings stored before the gate existed. */
     gate: GateResult.nullable().optional(),
     evidence: z.array(EvidenceItem),
@@ -559,6 +672,13 @@ export const Finding = named(
      * existed or while it was turned off. That is not `unexplained`; see `reproLayerState`.
      */
     repro_analysis: ReproAnalysis.nullable().optional(),
+    /** Set while the finding is `inconclusive`: why no attempt reached the trigger (the most common reason). */
+    inconclusive_reason: z.string().nullable().optional(),
+    /**
+     * Queue priority of every job of this finding (higher runs first; ties in queue order). Set from the dashboard's
+     * Queue view (`POST /projects/{project_id}/findings/{finding_id}/priority`). Missing = 0.
+     */
+    priority: z.number().int().optional(),
     issue: IssueLink.nullable(),
     history: z.array(FindingEvent).min(1),
     updated_at: Timestamp,

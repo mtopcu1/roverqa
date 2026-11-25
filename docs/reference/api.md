@@ -64,6 +64,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `PUT` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `putCredential` | Set a test credential value (write-only) |
 | `GET` | `/api/v1/projects/{project_id}/events` | session or API token | `streamEvents` | Live feed (Server-Sent Events). Each event data is a LiveEvent. |
 | `GET` | `/api/v1/projects/{project_id}/findings` | session or API token | `listFindings` | Findings, newest first |
+| `POST` | `/api/v1/projects/{project_id}/findings/{finding_id}/priority` | session or API token | `setFindingPriority` | Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow |
 | `POST` | `/api/v1/projects/{project_id}/findings/analyze-repro` | session or API token | `backfillReproAnalysis` | Start the repro cause analysis for every confirmed or filed finding that has none yet (after an upgrade). Runs in the background with the same replay jobs and usage caps as new findings; 409 when the analysis is off. |
 | `GET` | `/api/v1/projects/{project_id}/findings/repro-log` | session or API token | `exportReproLog` | Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset) |
 | `POST` | `/api/v1/projects/{project_id}/findings/sync-issues` | session or API token | `syncIssues` | Read the labels and state of Rover-filed issues now (also runs periodically) |
@@ -73,6 +74,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/projects/{project_id}/observations` | session or API token | `listObservations` | Raw observations with their current assignment |
 | `DELETE` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `deletePersona` | Delete a persona |
 | `PUT` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `putPersona` | Create or replace a persona |
+| `GET` | `/api/v1/projects/{project_id}/pipeline` | session or API token | `getPipeline` | Everything running and queued, grouped by finding (stage, state, queue position); explore jobs listed apart |
 | `GET` | `/api/v1/projects/{project_id}/run-metrics` | session or API token | `listRunMetrics` | Stored metrics of the project's runs, newest run first; run_ids picks runs to compare |
 | `GET` | `/api/v1/projects/{project_id}/runs` | session or API token | `listRuns` | List runs, newest first |
 | `POST` | `/api/v1/projects/{project_id}/runs` | session or API token | `startRun` | Start a run with a fleet |
