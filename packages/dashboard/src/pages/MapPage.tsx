@@ -118,7 +118,7 @@ export function MapPage() {
               onNodeClick={(_, n) => setParams({ screen: n.id })}
               onPaneClick={() => setParams({})}
             >
-              <Background gap={24} size={1} color="#1d212a" />
+              <Background gap={24} size={1} color="var(--bg-raised)" />
             </ReactFlow>
           )}
           {!screens.length && !map.isLoading && <Empty>No screens yet. Start a run or code discovery.</Empty>}

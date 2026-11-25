@@ -1,5 +1,6 @@
 // Settings router: /settings/:section → the section page; unknown sections go to Health.
 import { Navigate, useParams } from 'react-router';
+import { AppearanceSection } from './Appearance.js';
 import { BrainSection } from './Brain.js';
 import { DataSection } from './Data.js';
 import { HealthSection } from './Health.js';
@@ -19,6 +20,7 @@ const PAGES = {
   github: GitHubSection,
   limits: LimitsSection,
   data: DataSection,
+  appearance: AppearanceSection,
 } as const;
 
 export function SettingsRoute() {

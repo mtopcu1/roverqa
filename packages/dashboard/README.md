@@ -60,7 +60,7 @@ Run the unit tests and the browser smoke test (builds the app on the sample data
 pnpm --filter @roverqa/dashboard test && pnpm --filter @roverqa/dashboard test:e2e
 ```
 
-You should see all Vitest tests pass, then `26 passed` from Playwright in well under a minute.
+You should see all Vitest tests pass, then `28 passed` from Playwright in well under a minute.
 
 > [!NOTE]
 > The first Playwright run needs a browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`.
@@ -76,6 +76,7 @@ You should see all Vitest tests pass, then `26 passed` from Playwright in well u
 | Playwright: `port 4179 is already in use` | Stop the other `vite preview`, or let the test reuse it (it does outside CI). |
 | Live feed stays on "No steps yet" | No agent has a running job. Start one with **Runs → New run**. |
 | The app opens the setup wizard instead of the overview | No project or no vision endpoint is configured yet. Finish the wizard; afterwards everything is under **Settings**. |
+| A component colour doesn't change with the theme | It uses a raw colour. Use a `var(--…)` token from `tokens.css`; `pnpm test` lists every raw colour it finds. |
 | Sidebar shows a warning under **System** | A health check failed. Open **Settings › Health**; each failing row has a copyable fix. |
 
 ## Reference
@@ -86,7 +87,7 @@ You should see all Vitest tests pass, then `26 passed` from Playwright in well u
 | `dev:fixtures` | Dev server on the sample dataset |
 | `build` | Typecheck and build for control (`dist/`) |
 | `build:fixtures` | Build on the sample dataset (`dist-fixtures/`) |
-| `test` | Vitest: data adapters, formatters, contract checks |
+| `test` | Vitest: data adapters, formatters, contract checks, theme tokens (no raw colours, contrast) |
 | `test:e2e` | Playwright smoke test on the `build:fixtures` output |
 | `brand:png` | Re-renders the favicon, app icons and social preview PNGs from the SVGs in `public/` |
 
@@ -101,7 +102,8 @@ You should see all Vitest tests pass, then `26 passed` from Playwright in well u
 | `src/data/api.ts` | `Api` interface, typed HTTP client, SSE subscription |
 | `src/data/fixtures.ts` | Fixture adapter: every route on the sample dataset, replay clock |
 | `src/data/derive.ts`, `format.ts`, `settings-view.ts` | Pure view models and formatters (unit-tested) |
-| `src/styles/tokens.css` | Design tokens as CSS variables |
+| `src/styles/tokens.css` | Design tokens as CSS variables, one `[data-theme]` block per theme (Mission is the default) |
+| `src/theme/theme.ts` | Theme ids, stored choice (`localStorage`), `useTheme()`; `index.html` applies it before first paint |
 | `src/pages/` | One file per page |
 | `src/components/Brand.tsx` | The Rover mark and wordmark, coloured by the theme accent |
 | `public/` | Favicon, app icons, `manifest.webmanifest` (PNGs made by `brand:png`) |
