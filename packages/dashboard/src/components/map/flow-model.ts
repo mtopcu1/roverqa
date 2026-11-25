@@ -59,12 +59,16 @@ export function pathTrack(path: readonly ReproStep[], known: ReadonlySet<string>
 export interface FindingLane {
   id: string;
   finding: Finding;
-  /** What the lane shows by default: the layer's short path, else the full path (unexplained) or the repro path. */
+  /**
+   * What the lane shows by default: `direct` (a layer won: its short path), `unexplained` (cause not found: no direct
+   * path, the lane says so) or `pending` (no direct path computed yet: the lane shows the status line).
+   */
+  mainKind: 'direct' | 'unexplained' | 'pending';
+  /** The direct path; empty unless `mainKind` is `direct`. */
   main: Track;
-  mainKind: 'short' | 'full' | 'repro';
-  /** The whole recorded journey (analysis full path), when it differs from `main`. */
+  /** The full path (analysis full path, else the recorded repro path), collapsed under the lane; null when empty. */
   full: Track | null;
-  /** Number of repro steps behind `main` (before screens collapse). */
+  /** Repro steps behind `main` and `full` (before screens collapse). */
   mainSteps: number;
   fullSteps: number;
 }
@@ -72,19 +76,21 @@ export interface FindingLane {
 export function findingLane(f: Finding, known: ReadonlySet<string>, nameOf: (id: string) => string): FindingLane {
   const a = f.repro_analysis;
   const { short, full: fullPath } = reproPaths(f);
-  const done = a?.status === 'done' && !!a.layer;
-  const mainPath = short ?? fullPath;
-  const mainKind: FindingLane['mainKind'] = short ? 'short' : done ? 'full' : 'repro';
+  const mainKind: FindingLane['mainKind'] = short
+    ? 'direct'
+    : a?.status === 'done' && a.layer === 'unexplained'
+      ? 'unexplained'
+      : 'pending';
   // A finding with no path yet (still in repro) keeps its lane: the view says so instead of hiding it.
-  const main = pathTrack(mainPath, known, nameOf);
-  const full = short ? pathTrack(fullPath, known, nameOf) : null;
+  const main = pathTrack(short ?? [], known, nameOf);
+  const full = pathTrack(fullPath, known, nameOf);
   return {
     id: `r:${f.id}`,
     finding: f,
-    main,
     mainKind,
-    full: full?.steps.length ? full : null,
-    mainSteps: mainPath.length,
+    main,
+    full: full.steps.length ? full : null,
+    mainSteps: short?.length ?? 0,
     fullSteps: fullPath.length,
   };
 }

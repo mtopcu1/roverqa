@@ -177,9 +177,10 @@ export function reproBadge(f: Pick<Finding, 'status' | 'repro_analysis'>): Repro
 export type ReproView = 'short' | 'full';
 
 /**
- * The paths for the Short/Full toggle. `short` exists once a layer below unexplained won (the verified or likely
- * short path); `full` is everything Rover did up to the trigger (the analysis' full path, else the recorded repro
- * path). `relevant` marks the full path's steps that are in the short path or were picked as causes.
+ * A finding's paths. `short` is the direct path, there once a layer below unexplained won (the verified or likely
+ * short path): every view shows it by default. `full` is everything Rover did up to the trigger (the analysis' full
+ * path, else the recorded repro path): every view keeps it collapsed. The full path's steps that are in the direct
+ * path or were picked as causes carry a `relevance`.
  */
 export function reproPaths(f: Pick<Finding, 'repro_path' | 'repro_analysis'>): {
   short: ReproStep[] | null;
@@ -249,7 +250,10 @@ export function confirmedFirst<T extends Pick<Finding, 'status'>>(findings: read
  * Why a finding has no action to take right now, as one line for the finding page ("Waiting for repro · attempt
  * 2/3"). Null when there is nothing worth saying (confirmed: the button says it; filed: the issue link says it).
  */
-export function findingReason(f: Pick<Finding, 'status' | 'repro_attempts' | 'history' | 'gate'>, attemptsPerRepro = 3): string | null {
+export function findingReason(
+  f: Pick<Finding, 'status' | 'repro_attempts' | 'history' | 'gate' | 'inconclusive_reason'>,
+  attemptsPerRepro = 3,
+): string | null {
   const done = f.repro_attempts.filter((a) => a.outcome !== null).length;
   const note = f.history.at(-1)?.note?.trim() || null;
   const withNote = (s: string) => (note ? `${s}: ${note}` : s);
@@ -264,6 +268,9 @@ export function findingReason(f: Pick<Finding, 'status' | 'repro_attempts' | 'hi
       return 'Reproduced · checking for duplicates';
     case 'rejected_at_gate':
       return `Rejected at the gate: ${f.gate?.reason ?? note ?? 'no reason recorded'}`;
+    case 'inconclusive':
+      // No attempt reached the trigger: a warning, not a verdict. The reason says what got in the way.
+      return `Inconclusive: ${f.inconclusive_reason?.trim() || note || 'no attempt reached the trigger'}`;
     case 'confirmed':
     case 'filed':
       return null;

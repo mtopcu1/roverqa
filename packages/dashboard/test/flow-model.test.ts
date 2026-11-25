@@ -61,30 +61,33 @@ describe('loop arrows', () => {
 });
 
 describe('finding lanes', () => {
-  it('a recorded-cause finding shows its short path, the full journey behind it', () => {
+  it('a recorded-cause finding shows its direct path, the full path collapsed behind it', () => {
     const lane = findingLane(byId('fnd_tb0002'), known, nameOf);
-    expect(lane.mainKind).toBe('short');
+    expect(lane.mainKind).toBe('direct');
     expect(lane.mainSteps).toBe(byId('fnd_tb0002').repro_analysis!.short_path.length);
     expect(lane.full).not.toBeNull();
     expect(lane.fullSteps).toBe(byId('fnd_tb0002').repro_analysis!.full_path.length);
     expect(lane.full!.steps.length).toBeGreaterThanOrEqual(lane.main.steps.length);
   });
 
-  it('an unexplained finding shows its full path (nothing shorter reproduced), no second track', () => {
+  it('an unexplained finding has no direct path: cause not found, the full path behind it', () => {
     const lane = findingLane(byId('fnd_tb0005'), known, nameOf);
-    expect(lane.mainKind).toBe('full');
-    expect(lane.full).toBeNull();
-  });
-
-  it('a finding with no path yet keeps an empty lane (the view says so)', () => {
-    const lane = findingLane(byId('fnd_tb0003'), known, nameOf);
+    expect(lane.mainKind).toBe('unexplained');
     expect(lane.main.steps).toEqual([]);
+    expect(lane.full).not.toBeNull();
   });
 
-  it('a finding without an analysis shows its repro path', () => {
-    const lane = findingLane(byId('fnd_tb0006'), known, nameOf);
-    expect(lane.mainKind).toBe('repro');
+  it('a finding with no path yet keeps an empty lane (the view shows its status line)', () => {
+    const lane = findingLane(byId('fnd_tb0003'), known, nameOf);
+    expect(lane.mainKind).toBe('pending');
+    expect(lane.main.steps).toEqual([]);
     expect(lane.full).toBeNull();
+  });
+
+  it('a finding without an analysis has no direct path yet; its repro path is the full path', () => {
+    const lane = findingLane(byId('fnd_tb0006'), known, nameOf);
+    expect(lane.mainKind).toBe('pending');
+    expect(lane.fullSteps).toBe(byId('fnd_tb0006').repro_path.length);
   });
 
   it('every lane merges its loops: never two arrows to the same step', () => {
