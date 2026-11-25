@@ -13,6 +13,12 @@ import { newId } from '../util/ids.js';
 /** Findings the brain should know about (not closed as false/duplicate/limit). */
 const OPEN_FINDING_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
 
+/** memory.route options that are not part of the RPC (control-internal callers). */
+export interface RouteOptions {
+  /** Leave out browser Back transitions (repro paths: a fresh app has no history). */
+  noBack?: boolean;
+}
+
 export class Memory {
   /** Frontier, shortlist, picks, target claims, session brief and run metrics (spec §21). */
   readonly steering: Steering;
@@ -191,13 +197,15 @@ export class Memory {
    * actions. Edges that broke during a replay (`route.edge_broken`, newer than their last traversal) are avoided;
    * they are used only when no other path exists.
    */
-  route(p: RpcParams<'memory.route'>): RpcResult<'memory.route'> {
+  route(p: RpcParams<'memory.route'>, opts: RouteOptions = {}): RpcResult<'memory.route'> {
     const target = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', p.to_screen_id);
     if (!target) throw notFound('screen', p.to_screen_id);
     const projectId = target.project_id as string;
     const all_ = all<Row>(this.db, 'SELECT * FROM transitions WHERE project_id = ?', projectId)
       .map(transitionFromRow)
       .filter((t) => t.from_screen_id !== t.to_screen_id)
+      // Repro paths never use browser Back: on a fresh app there is no history to go back through.
+      .filter((t) => !(opts.noBack && t.action_kind === 'back'))
       .sort((a, b) => Number(a.nondeterministic) - Number(b.nondeterministic) || b.traversals - a.traversals || (a.id < b.id ? -1 : 1));
     const broken = this.steering.brokenEdges(projectId);
     const healthy = all_.filter((t) => !broken.has(t.id));

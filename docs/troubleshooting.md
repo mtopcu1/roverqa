@@ -58,7 +58,7 @@ Same for all three modes:
 | Symptom | Fix |
 |---|---|
 | Agents still test TaskBoard | Pass your override file (`-f deploy/my-app.yml`) on every compose command ([add-your-app.md](add-your-app.md#troubleshooting)). |
-| Every repro attempt is `path_failed` | The reset URL doesn't put the app back to its seed. Call it from inside an agent container and check. |
+| Every repro attempt is `inconclusive` ("replay broke at step N") | The reset URL doesn't put the app back to its seed. Call it from inside an agent container and check. |
 | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project: `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
 
 ### App at a URL
