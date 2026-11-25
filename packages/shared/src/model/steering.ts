@@ -96,6 +96,8 @@ export const ArrivalChecklist = named(
     unscrolled: z.boolean(),
     /** Checklist exhausted: nothing left here. */
     done: z.boolean(),
+    /** Short steering hints for this screen (one line each), e.g. kinds of actions not tried here yet. */
+    hints: z.array(z.string()).optional(),
   }),
 );
 export type ArrivalChecklist = z.infer<typeof ArrivalChecklist>;

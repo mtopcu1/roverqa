@@ -115,6 +115,7 @@ Each run has one metrics row in SQLite (`run_metrics`). It is written every 3 mi
 | `picks` | Steering picks: shortlist, random, override (Claude chose its own), free; `override_ratio` |
 | `findings` | Reported, suspects, rejected at gate, confirmed, filed, flaky, not reproduced, duplicates, known limits |
 | `vision_calls`, `brain`, `vision` | Calls and tokens; cost when known |
+| `agent_counters` | Sum of the agents' per-step counters, by name (see [Agent counters](#agent-counters)) |
 
 Compare two runs (bash):
 
@@ -124,6 +125,49 @@ curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/run-metrics?run_ids=<RUN_A>,
 ```
 - `<CONTROL_URL>`, `<API_TOKEN>`, `<PROJECT_ID>`: see [Get an API token](../settings.md#get-an-api-token).
 - `<RUN_A>`, `<RUN_B>`: run ids (`run_…`) from **Runs**.
+
+## Agent counters
+
+Agents attach counters to the next step they finish (`Step.result.counters`). Run metrics sum them per run in `agent_counters`. Names are open-ended: a new switch reports itself without a schema change. Runs from older agents have `{}`.
+
+| Counter | Counted when | Switch |
+|---|---|---|
+| `brain_resets` | The brain's Claude session restarted with a compact brief | `brain.context_reset` |
+| `autopilot_steps` | A step ran without waiting for a brain decision | `brain.autopilot_obvious_steps` |
+| `describe_calls`, `describe_reused` | A screenshot was described / an identical one reused its description | `vision_cost.skip_identical`, `identical_match` |
+| `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate and repro symptom checks | `vision_cost.symptom_decision_on_full` |
+| `action_kind.<kind>`, `action_hints` | A kind of action was tried on a screen / the brain got a "not tried here yet" hint | `brain.action_coverage_hints` |
+| `describe_clipping`, `describe_low_contrast` | The describer saw clipped content / hard-to-read text | `vision_cost.ask_clipping_contrast` |
+| `setup_chain_hints`, `preference_toggles` | The brain got the setup-chain hint / toggled a preference | `brain.setup_chain_hints` |
+
+> [!NOTE]
+> A counter appears once the agent change that feeds it is deployed. Until then the setting exists but does nothing.
+
+### Round A switches
+
+All switches are fields of the global settings (`brain`, `vision_cost`). Defaults favour finding quality: the brain-cost switches are off until measured.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `brain.context_reset.enabled` | `false` | Restart the brain's session with a compact brief |
+| `brain.context_reset.after_steps` | `20` | Steps in a session before a restart is due |
+| `brain.context_reset.at_area_change` | `true` | Wait for the next step in another area (a natural boundary) |
+| `brain.autopilot_obvious_steps` | `false` | Route to an obvious next target without a brain decision |
+| `brain.action_coverage_hints` | `true` | Per-screen "not tried here yet" hint on kinds of actions |
+| `brain.setup_chain_hints` | `true` | On preference screens: toggle, visit 2–3 screens, toggle back |
+| `vision_cost.identical_match` | `pixels` | `pixels`: reuse a description only for a (near-)exact match; `phash`: the older 64-bit hash |
+| `vision_cost.identical_max_changed_pixels` | `0` | Pixels allowed to differ for `pixels` |
+| `vision_cost.reuse_recent_descriptions` | `4` | Recent described screenshots compared |
+| `vision_cost.symptom_decision_on_full` | `true` | Gate and repro decide on the full screenshot; crops only for certain regions |
+| `vision_cost.ask_clipping_contrast` | `true` | Describe and symptom prompts ask about clipping and low contrast |
+
+Compare two runs' counters (bash):
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/run-metrics?run_ids=<RUN_A>,<RUN_B>" \
+  -H "authorization: Bearer <API_TOKEN>" | jq '.items[] | {run_id, steps, agent_counters}'
+```
+- Placeholders: as in [Run metrics](#run-metrics).
 
 ## API
 
