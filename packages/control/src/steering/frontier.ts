@@ -275,15 +275,40 @@ function screenTarget(s: FrontierScreen, kind: 'scroll' | 'screen', key: string 
   };
 }
 
-/** The braked area (largest share above the limit), if the agent has enough steps to judge. */
+/**
+ * Areas that differ only in case or a plural "s" are one area for the brake and the metrics: describers name the
+ * same part of an app "Tasks" on the list and "Task" on a record (the agent's "move on" check compares the same way).
+ */
+export const areaKey = (area: string): string => area.trim().toLowerCase().replace(/s$/, '');
+
+/** Steps per area with `areaKey` variants merged under the variant that has the most steps. */
+export function mergeAreas(areaSteps: Map<string, number>): Map<string, number> {
+  const groups = new Map<string, [string, number][]>();
+  for (const [area, n] of areaSteps) {
+    const k = areaKey(area);
+    groups.set(k, [...(groups.get(k) ?? []), [area, n]]);
+  }
+  const out = new Map<string, number>();
+  for (const variants of groups.values()) {
+    variants.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    out.set(
+      variants[0]![0],
+      variants.reduce((sum, v) => sum + v[1], 0),
+    );
+  }
+  return out;
+}
+
+/** The braked area (largest share above the limit), if the agent has enough steps to judge. `over` holds `areaKey`s. */
 export function brakeOf(areaSteps: Map<string, number>, cfg: FrontierConfig): { area: string; share: number; over: Set<string> } | null {
-  const total = [...areaSteps.values()].reduce((a, b) => a + b, 0);
+  const merged = mergeAreas(areaSteps);
+  const total = [...merged.values()].reduce((a, b) => a + b, 0);
   if (total < cfg.brake_min_steps) return null;
-  const over = [...areaSteps.entries()]
+  const over = [...merged.entries()]
     .map(([area, n]) => ({ area, share: n / total }))
     .filter((x) => x.share > cfg.brake_share)
     .sort((a, b) => b.share - a.share || a.area.localeCompare(b.area));
-  return over.length > 0 ? { area: over[0]!.area, share: over[0]!.share, over: new Set(over.map((x) => x.area)) } : null;
+  return over.length > 0 ? { area: over[0]!.area, share: over[0]!.share, over: new Set(over.map((x) => areaKey(x.area))) } : null;
 }
 
 const byScore = (a: FrontierTarget, b: FrontierTarget) => b.score - a.score || (a.target_id < b.target_id ? -1 : 1);
@@ -294,7 +319,7 @@ export function shortlist(input: FrontierInput): FrontierResult {
   let pool = all.filter((t) => !input.claimed_targets.has(t.target_id));
   const brake = brakeOf(input.area_steps, input.cfg);
   if (brake) {
-    const other = pool.filter((t) => !brake.over.has(t.area));
+    const other = pool.filter((t) => !brake.over.has(areaKey(t.area)));
     // When every open exit is in a braked area there is nothing else to send the agent to: keep them.
     if (other.length > 0) pool = other;
   }
