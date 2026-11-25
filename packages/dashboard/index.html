@@ -10,6 +10,13 @@
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // Applies the stored theme before first paint (no flash). Same key and ids as src/theme/theme.ts.
+      try {
+        const t = localStorage.getItem('roverqa.theme');
+        if (t === 'mission' || t === 'mars' || t === 'signal' || t === 'terrain') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
