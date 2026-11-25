@@ -1,6 +1,7 @@
+import { VisionEndpoint } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { guardOpenAIClient, newVisionStats, trimToLatestImage } from '../src/runtime/vision-guard.js';
-import { countImages } from '../src/vision/client.js';
+import { countImages, VISION_RETRY_WAITS_MS, VisionClient } from '../src/vision/client.js';
 
 const img = (n: number) => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${'A'.repeat(n)}` } });
 
@@ -36,5 +37,39 @@ describe('one image per Midscene call (vision cost rule 2)', () => {
     await guarded.chat.completions.create({ messages: [{ role: 'user', content: [img(1)] }] });
     expect(seen).toEqual([1, 1]);
     expect(stats).toMatchObject({ calls: 2, maxImagesSeen: 3, trimmed: 1, maxPromptTokens: 9000 });
+  });
+});
+
+describe('Rover vision client', () => {
+  const endpoint = VisionEndpoint.parse({
+    id: 'vep_test0001',
+    name: 'mock',
+    base_url: 'http://vision.test/v1',
+    api_key_ref: 'env:X',
+    model: 'm',
+    family: 'qwen3-vl',
+  });
+  const ok = () => new Response(JSON.stringify({ choices: [{ message: { content: 'yes' } }] }), { status: 200 });
+  const busy = (status: number, headers: Record<string, string> = {}) => new Response('busy', { status, headers });
+
+  it('retries a busy endpoint (429/5xx) twice, honouring Retry-After', async () => {
+    const answers = [busy(429, { 'retry-after': '2' }), busy(503), ok()];
+    const waits: number[] = [];
+    const c = new VisionClient(endpoint, {}, (async () => answers.shift()!) as typeof fetch, async (ms) => {
+      waits.push(ms);
+    });
+    expect((await c.call(Buffer.from('png'), 'q')).text).toBe('yes');
+    expect(waits).toEqual([2_000, VISION_RETRY_WAITS_MS[1]]);
+  });
+
+  it('gives up after the retries and does not retry other errors', async () => {
+    let calls = 0;
+    const always = (status: number) =>
+      new VisionClient(endpoint, {}, (async () => (calls++, busy(status))) as typeof fetch, async () => {});
+    await expect(always(429).call(Buffer.from('png'), 'q')).rejects.toThrow('vision endpoint 429');
+    expect(calls).toBe(1 + VISION_RETRY_WAITS_MS.length);
+    calls = 0;
+    await expect(always(401).call(Buffer.from('png'), 'q')).rejects.toThrow('vision endpoint 401');
+    expect(calls).toBe(1);
   });
 });
