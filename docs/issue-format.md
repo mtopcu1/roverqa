@@ -41,7 +41,7 @@ flowchart TD
 ## Title and labels
 
 ```text
-[<SEVERITY>] <Screen>: <what happens> when <action>
+[<SEVERITY>] <SCREEN>: <WHAT_HAPPENS> when <ACTION>
 ```
 - At most 90 characters, no ending period. Longer titles end with `…`.
 

@@ -1,0 +1,11 @@
+# STYLE.md: plain words, no filler. These words add nothing or talk down to the reader.
+extends: existence
+message: "Drop '%s': it adds nothing (docs/STYLE.md)."
+level: error
+ignorecase: true
+tokens:
+  - simply
+  - just
+  - easily
+  - obviously
+  - please note
