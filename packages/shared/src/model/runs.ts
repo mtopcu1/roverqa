@@ -134,6 +134,8 @@ export const RunMetrics = named(
     vision_calls: count,
     brain: ModelUsage,
     vision: ModelUsage,
+    /** Sum of the steps' agent counters (`Step.result.counters`), by name. Empty on runs from older agents. */
+    agent_counters: z.record(z.string(), count).default({}),
   }),
 );
 export type RunMetrics = z.infer<typeof RunMetrics>;
@@ -357,6 +359,11 @@ export const Step = named(
       error: z.string().nullable(),
       /** act / route_to: the act-outcome check. Absent on older steps and on look / scroll. */
       verification: ActVerification.nullable().optional(),
+      /**
+       * Agent counters attributed to this step (e.g. `describe_reused`, `brain_resets`), summed per run into
+       * `RunMetrics.agent_counters`. Names are open-ended so a new switch can report itself without a schema change.
+       */
+      counters: z.record(z.string(), z.number().int().nonnegative()).optional(),
     }),
     /** Aggregate Midscene (plan/locate) and describe tokens for this step. */
     vision_tokens: TokenUsage,
