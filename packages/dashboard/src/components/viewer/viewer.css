@@ -147,7 +147,7 @@
 .viewer-img-btn img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: scale-down; /* fit, but never blow a small crop up */
   -webkit-user-drag: none;
 }
 .viewer-stage.zoomed .viewer-img-btn {
