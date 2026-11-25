@@ -9,6 +9,7 @@
 //   rover/<finding_id>/symptom-before.png the same region before the trigger (before/after checks)
 //   rover/<finding_id>/repro-<n>.png      the symptom check image of each reproduced attempt
 //   rover/<finding_id>/steps/<nn>.png     the recorded screenshot after each repro step
+//   rover/<finding_id>/repro.pdf          the full repro as one PDF: a cover and one page per step (repro-pdf.ts)
 import { CRED_REF_PATTERN, type Finding, SEVERITY_MEANING, type SessionEnvironment, type Severity } from '@roverqa/shared';
 import type { EvidenceFile } from './client.js';
 
@@ -60,6 +61,8 @@ export interface EvidencePlan {
   files: EvidenceFile[];
   /** Images in display order. */
   images: EvidenceImage[];
+  /** Path of the repro PDF, when one was built. */
+  pdf: string | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -99,8 +102,14 @@ export function reproSummary(f: Finding): { reproduced: number; attempts: number
   return { reproduced: done.filter((a) => a.outcome === 'reproduced').length, attempts: done.length };
 }
 
-export function buildEvidence(f: Finding, readBlob: (sha: string) => Buffer | null, ctx: IssueContext = emptyContext()): EvidencePlan {
+export function buildEvidence(
+  f: Finding,
+  readBlob: (sha: string) => Buffer | null,
+  ctx: IssueContext = emptyContext(),
+  extra: { pdf?: Uint8Array | null } = {},
+): EvidencePlan {
   const dir = evidenceDir(f);
+  const pdf = extra.pdf ? `${dir}/repro.pdf` : null;
   const files: EvidenceFile[] = [];
   const images: EvidenceImage[] = [];
   const addImage = (sha: string, img: EvidenceImage) => {
@@ -133,10 +142,11 @@ export function buildEvidence(f: Finding, readBlob: (sha: string) => Buffer | nu
       role: 'step',
       step: i,
     });
+  if (pdf && extra.pdf) files.push({ path: pdf, content: Buffer.from(extra.pdf) });
   files.push({ path: `${dir}/replay.json`, content: Buffer.from(replayScript(f)) });
   files.push({ path: `${dir}/replay.yaml`, content: Buffer.from(replayYaml(f, ctx)) });
-  files.push({ path: `${dir}/report.md`, content: Buffer.from(issueBody(f, ctx, images, (p) => p.slice(dir.length + 1))) });
-  return { files, images };
+  files.push({ path: `${dir}/report.md`, content: Buffer.from(issueBody(f, ctx, images, (p) => p.slice(dir.length + 1), null, pdf)) });
+  return { files, images, pdf };
 }
 
 // ------------------------------------------------------------------------------------------------ title, labels
@@ -290,7 +300,8 @@ function actCheckLine(f: Finding): string {
 
 /**
  * The issue body (docs/issue-format.md). `link(path)` turns an evidence path into a URL: `raw/<sha>/<path>` for the
- * issue, a relative path for report.md. `evidence` is `<branch>@<sha>` once the evidence is committed.
+ * issue, a relative path for report.md. `evidence` is `<branch>@<sha>` once the evidence is committed. `pdf` is the
+ * path of the repro PDF on the evidence branch, linked at the top of the collapsed evidence.
  */
 export function issueBody(
   f: Finding,
@@ -298,6 +309,7 @@ export function issueBody(
   images: readonly EvidenceImage[],
   link: (path: string) => string,
   evidence: string | null = null,
+  pdf: string | null = null,
 ): string {
   const { reproduced, attempts } = reproSummary(f);
   const check = keyCheck(f);
@@ -335,6 +347,7 @@ export function issueBody(
 
   // Evidence (collapsed)
   out.push('', '<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', '');
+  if (pdf) out.push(`**[Full repro as PDF](${link(pdf)})**: a cover and one page per step, with its screenshot`, '');
   const steps = images.filter((im) => im.role === 'step');
   if (steps.length) {
     out.push('| Step | Screenshot | What Rover saw |', '|---|---|---|');

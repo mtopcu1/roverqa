@@ -214,8 +214,11 @@ describe('findings flow', () => {
     const files = gh.filesAt(issue.evidence_commit_sha);
     const dir = `rover/${s.finding_id}`;
     expect([...files.keys()]).toEqual(
-      expect.arrayContaining([`${dir}/symptom.png`, `${dir}/repro-1.png`, `${dir}/replay.json`, `${dir}/report.md`]),
+      expect.arrayContaining([`${dir}/symptom.png`, `${dir}/repro-1.png`, `${dir}/replay.json`, `${dir}/report.md`, `${dir}/repro.pdf`]),
     );
+    // The full repro as one PDF, the same file the dashboard's "Download all as PDF" serves.
+    expect(files.get(`${dir}/repro.pdf`)!.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(files.get(`${dir}/report.md`)!.toString()).toContain('[Full repro as PDF](repro.pdf)');
     expect([...files.keys()].filter((k) => k.startsWith(`${dir}/steps/`)).length).toBeGreaterThan(3);
     const replay = JSON.parse(files.get(`${dir}/replay.json`)!.toString());
     expect(replay.format).toBe('roverqa-replay/1');
@@ -230,6 +233,11 @@ describe('findings flow', () => {
     expect(body).toContain(`https://github.com/example-org/taskboard/raw/${issue.evidence_commit_sha}/rover/${s.finding_id}/symptom.png`);
     expect(body).toContain('| Reproduced | 2 / 3 on a fresh app');
     expect(body).toContain('**Ids**: finding');
+    expect(body).toContain(
+      `**[Full repro as PDF](https://github.com/example-org/taskboard/raw/${issue.evidence_commit_sha}/rover/${s.finding_id}/repro.pdf)**`,
+    );
+    // Collapsed, inside the evidence section: the top of the issue keeps the approved format.
+    expect(body.indexOf('Full repro as PDF')).toBeGreaterThan(body.indexOf('<summary><b>Evidence</b>'));
     expect([...gh.labels].slice(0, 2)).toEqual(['rover', 'severity:S3']);
 
     // The same bug reported again on the same screen: duplicate of the filed one, seen-again comment, count 2.
