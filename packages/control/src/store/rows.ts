@@ -115,6 +115,7 @@ export const jobFromRow = (r: Row): Job => ({
   ended_at: r.ended_at,
   outcome_summary: r.outcome_summary,
   ...(r.priority ? { priority: r.priority } : {}),
+  ...(r.app_instance_json ? { app_instance: j(r.app_instance_json) } : {}),
 });
 export const jobToRow = (x: Job): Row => ({
   id: x.id,
@@ -131,6 +132,7 @@ export const jobToRow = (x: Job): Row => ({
   ended_at: x.ended_at,
   outcome_summary: x.outcome_summary,
   priority: x.priority ?? 0,
+  app_instance_json: x.app_instance ? json(x.app_instance) : null,
 });
 
 export const sessionFromRow = (r: Row): AgentSession => ({
@@ -145,6 +147,9 @@ export const sessionFromRow = (r: Row): AgentSession => ({
   end_reason: r.end_reason,
   continuations: r.continuations,
   peak_context_tokens: r.peak_context_tokens,
+  ...(r.started_fresh === null || r.started_fresh === undefined
+    ? {}
+    : { started_fresh: r.started_fresh === 1, app_reset_at: r.app_reset_at ?? null, app_instance_id: r.app_instance_id ?? null }),
 });
 export const sessionToRow = (x: AgentSession): Row => ({
   id: x.id,
@@ -158,6 +163,9 @@ export const sessionToRow = (x: AgentSession): Row => ({
   end_reason: x.end_reason,
   continuations: x.continuations,
   peak_context_tokens: x.peak_context_tokens,
+  started_fresh: x.started_fresh === undefined ? null : x.started_fresh ? 1 : 0,
+  app_reset_at: x.app_reset_at ?? null,
+  app_instance_id: x.app_instance_id ?? null,
 });
 
 export const stepFromRow = (r: Row): Step => ({
