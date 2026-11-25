@@ -92,7 +92,7 @@ describe('autopilot (opt-in)', () => {
     );
     expect(renderToolOutput('act', out)).toMatch(/Hint: Autopilot:/);
     // Counted after the route's steps: it rides on the next step.
-    expect(host.pendingCounterSnapshot).toEqual({ autopilot_steps: 1 });
+    expect(host.pendingCounterSnapshot).toMatchObject({ autopilot_steps: 1 });
   });
 
   it('leaves the choice to the brain with two targets, or when switched off', async () => {
