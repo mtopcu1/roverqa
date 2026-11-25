@@ -6,8 +6,10 @@ import type { JobResult, JobRunnerDeps } from '../job.js';
 import { JobRunner } from '../job.js';
 import type { Hands } from '../runtime/hands.js';
 import type { PayloadOf } from '../transport/outbox.js';
+import { runReproAnalysisJob } from './analysis.js';
 import { type BrainRepro, ReproRunner } from './runner.js';
 
+export { runReproAnalysisJob } from './analysis.js';
 export { runSuspectGate } from './gate.js';
 export { ReproRunner } from './runner.js';
 
@@ -89,6 +91,19 @@ function keepOpen(h: Hands): Hands {
 
 export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean): Promise<JobResult> {
   const a = deps.assignment;
+  if (!a.repro && a.repro_analysis) {
+    // Repro cause analysis (layer 2 or 3): one brain call, no browser.
+    const r = await runReproAnalysisJob({
+      assignment: a,
+      link: deps.link,
+      agentId: deps.agentId,
+      claudeBin: deps.claudeBin,
+      ...(deps.env ? { env: deps.env } : {}),
+      ...(deps.log ? { log: deps.log } : {}),
+      isStopped,
+    });
+    return { status: r.status, detail: r.detail, sessions: 0, brain: null, steps: 0 };
+  }
   if (!a.repro) {
     deps.link.sendDurable('job.rejected', { job_id: a.job.id, reason: 'repro job without a repro plan' });
     return { status: 'cancelled', detail: 'no repro plan', sessions: 0, brain: null, steps: 0 };
