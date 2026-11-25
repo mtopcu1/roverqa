@@ -19,7 +19,7 @@ flowchart TD
   A["Bold one-sentence summary"] --> B["Facts table<br/>severity · screen · reproduced · found · build"]
   B --> C["Steps to reproduce · Expected · Actual"]
   C --> D["One key screenshot"]
-  D --> W["▸ What Rover actually did (collapsed)<br/>the full path, when the steps are shorter"]
+  D --> W["▸ Full path (collapsed)<br/>when the steps are shorter"]
   W --> E["▸ Evidence (collapsed)<br/>repro PDF · step screenshots · checks"]
   E --> F["▸ For agents (collapsed)<br/>replay YAML · sub-steps · environment · ids"]
   F --> G["Footer: how to mark it intended"]
@@ -32,7 +32,7 @@ flowchart TD
 | Steps / Expected / Actual | Numbered steps with visible labels in **bold** and typed text as `code`, exactly as typed; short sentences. The shortest verified path when Rover found one, with one line naming its layer ([below](#steps-to-reproduce)) | The developer fixing it |
 | Response time | Slow response, no reaction and "ignores the first click" only: the time measured at discovery and on each replay, the grace period and the limit | The developer fixing it |
 | Key screenshot | The image the symptom check confirmed | Everyone |
-| **What Rover actually did** | The full recorded path, the steps that matter marked `cause`, `setup` or `trigger` with `verified` or `likely`. Only when the steps above are shorter | Someone who wants the whole story |
+| **Full path (N steps)** | Everything Rover did up to the trigger, the steps that matter marked `cause`, `setup` or `trigger` with `verified` or `likely`. Only when the steps above are shorter | Someone who wants the whole story |
 | **Evidence** | **Full repro as PDF** link; a table Step · Screenshot · What Rover saw; before/after images; for timed findings the three captioned frames (before the click, after the wait, after the second click); **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |
 | **For agents** | Replay YAML, Midscene sub-steps with pixel points, environment table, ids line | Coding agents, Rover itself |
 
@@ -173,11 +173,11 @@ expect_symptom: "Does the dialog show \"{title} is required\"?"
 | A path that reproduced only sometimes | The recorded path | `_A 4 steps path (…) reproduced only on some replays; …_` |
 | Cause not found | The recorded path | `_Cause not found: Rover could not shorten this path, …_` |
 
-When the steps are shorter than the full path, **What Rover actually did** lists the full path, collapsed:
+When the steps are the direct path, **Full path (N steps)** lists everything Rover did up to the trigger, collapsed:
 
 ```markdown
 <details>
-<summary><b>What Rover actually did</b>: the full path, 6 steps</summary>
+<summary><b>Full path (6 steps)</b>: everything Rover did up to the trigger</summary>
 
 1. Sign in with **‹secret›**
 2. Open **Projects**
@@ -247,4 +247,4 @@ The snapshot tests pass. After a change to the format, update the snapshots with
 | `Found` has no run number | The finding came from a repro-only job; that's expected |
 | A label is missing | Rover creates labels on first use; the token needs **Issues** write access |
 | No `rover:repro-*` label yet | The shortest-path analysis is still running, or the finding was filed before it existed: **Analyse N older findings** on **Findings** |
-| The steps changed after filing | Rover found a shorter verified path; the comment on the issue says so, and the full path is under **What Rover actually did** |
+| The steps changed after filing | Rover found a shorter verified path; the comment on the issue says so, and the full path is under **Full path** |

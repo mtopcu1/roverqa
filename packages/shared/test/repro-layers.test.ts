@@ -6,8 +6,11 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentMessage,
   DURABLE_AGENT_MESSAGES,
+  directPath,
   Finding,
   FindingsPolicy,
+  fullPath,
+  fullPathAppendix,
   JobAssignment,
   REPRO_LAYER_UI,
   REPRO_LAYERS,
@@ -249,5 +252,26 @@ describe('repro cause analysis: protocol and settings', () => {
       max: 2,
     });
     expect(req.tried).toEqual([]);
+  });
+});
+
+describe('direct path, full path and the appendix', () => {
+  const fnd = (id: string) => findings.find((f) => f.id === id)!;
+
+  it("the direct path is the winning layer's short path; none for cause not found or before the analysis", () => {
+    expect(directPath(fnd('fnd_tb0002'))).toEqual(fnd('fnd_tb0002').repro_analysis!.short_path);
+    expect(directPath(fnd('fnd_tb0005'))).toBeNull();
+    expect(directPath(fnd('fnd_tb0006'))).toBeNull();
+    expect(fullPath(fnd('fnd_tb0006'))).toEqual(fnd('fnd_tb0006').repro_path);
+  });
+
+  it('the appendix lists the full path with its marks, only when something shorter is shown', () => {
+    const f = fnd('fnd_tb0002');
+    const appendix = fullPathAppendix(f, directPath(f)!)!;
+    expect(appendix.map((s) => s.n)).toEqual(f.repro_analysis!.full_path.map((_, i) => i + 1));
+    expect(appendix.some((s) => s.note?.includes('verified'))).toBe(true);
+    expect(appendix.every((s) => !/\{\{cred:/.test(s.action))).toBe(true);
+    expect(fullPathAppendix(f, f.repro_analysis!.full_path)).toBeNull();
+    expect(fullPathAppendix(fnd('fnd_tb0006'), fnd('fnd_tb0006').repro_path)).toBeNull();
   });
 });
