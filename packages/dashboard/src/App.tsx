@@ -10,6 +10,7 @@ import { LiveFeed } from './pages/LiveFeed.js';
 import { MapPage } from './pages/MapPage.js';
 import { Overview } from './pages/Overview.js';
 import { Personas } from './pages/Personas.js';
+import { Queue } from './pages/Queue.js';
 import { Runs } from './pages/Runs.js';
 import { Setup } from './pages/Setup.js';
 import { SettingsRoute } from './pages/settings/index.js';
@@ -30,6 +31,7 @@ const router = createBrowserRouter([
       },
       { path: 'live', element: <LiveFeed /> },
       { path: 'map', element: <MapPage /> },
+      { path: 'queue', element: <Queue /> },
       { path: 'findings', element: <FindingsPage /> },
       { path: 'findings/:findingId', element: <FindingsPage /> },
       { path: 'runs', element: <Runs /> },
