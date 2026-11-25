@@ -92,6 +92,34 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 
 The viewer is shared with other dashboard pages: [components/viewer](../packages/dashboard/src/components/viewer/README.md).
 
+## Shortest repro path
+
+Once a finding is confirmed, Rover looks for the shortest path that still reproduces it, in layers. The winning layer is a badge on the finding, in the **Findings** list and on its lane in **Map → Flows**.
+
+| Badge | Means |
+|---|---|
+| **Direct** | Needs no history: the shortest route to the screen plus the trigger reproduce it |
+| **Recorded cause** | Some recorded steps create the state the bug needs. The short path keeps only those |
+| **Inferred cause** | The cause isn't a recorded step (a wait, click speed, a scroll, a reload). A tested hypothesis reproduced it; it shows next to the badge |
+| **Cause not found: full path shown** | Nothing shorter reproduced. The strongest look (warning colour). Look at it by hand |
+| **Not analysed yet** | Confirmed before the analysis existed, or it is turned off. Never shown as "cause not found" |
+| **Finding the shortest path** | The analysis is still replaying candidates |
+
+A layer badge also says **✓ verified** (the short path passed the full replay), **likely** (picked, not proven yet) or **flaky** (it reproduced only part of the time).
+
+On the finding, **Steps to reproduce** shows the analysis:
+
+| Element | What it does |
+|---|---|
+| **Short N** / **Full M** | Switches between the short path and everything Rover did up to the trigger. In the full path, steps not needed for the bug are faded |
+| `✓ verified` / `likely` on a step | The step is a cause, a setup step or the trigger, with the reason |
+| **Hypothesis log** | Collapsed. Every candidate tried and its replay result. **Export the project's log (JSON)** saves `repro-log-<PROJECT_ID>.json` |
+| **Find shortest path** / **Analyse again** | Runs the analysis in the background. Confirmed or filed findings only |
+
+Next to the status groups, **Cause not found** and **Not analysed yet** filter the list, each with its own count. **Analyse N older findings** starts the analysis for every finding that hasn't had one.
+
+In **Map → Flows**, each finding's lane shows the same short path with its badge, the full journey faded behind it. Lanes not analysed yet offer **Analyse** ([map-views.md](reference/map-views.md#flows-tab)).
+
 ## Download the repro as PDF
 
 Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline. In the dashboard: **Download all as PDF** on the finding.
@@ -153,5 +181,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
+| **Find shortest path** is missing | Only `confirmed` and `filed` findings can be analysed, and not while an analysis runs. |
+| A finding stays on **Cause not found** | No shorter path reproduced it in replays. Use the full path, and read the hypothesis log for what was tried. |
 
 More: [troubleshooting.md](troubleshooting.md).
