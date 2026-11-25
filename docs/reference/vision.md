@@ -9,6 +9,7 @@ Reference for people self-hosting the vision model on a Windows PC with an NVIDI
 - with **Ollama**: `qwen3-vl:8b-instruct` (Q4, about 6 GB). Fine for a single agent. `qwen3-vl:8b` is the *thinking* variant; don't use it.
 
 ## vLLM on Windows (WSL2), tested recipe
+
 1. **Dedicated distro** (PowerShell): `wsl --install -d Ubuntu-24.04 --name vllm`, then `wsl -d vllm`.
 2. **GPU check:** in WSL, `nvidia-smi` must show the GPU. Never install a Linux NVIDIA *driver*; the Windows driver provides it.
 3. **Build tools:** vLLM's GPU kernels compile small helpers at startup (Triton needs a C compiler):
@@ -57,6 +58,7 @@ Reference for people self-hosting the vision model on a Windows PC with an NVIDI
    | `Could not find nvcc` | step 5 |
    | `… KV cache is needed, which is larger than the available KV cache memory` | image-size hints, then `--kv-cache-memory`; last resort: lower `--max-model-len` |
    | `Free memory on device … is less than desired GPU memory utilization` | lower `--gpu-memory-utilization`; stop other GPU users (e.g. Ollama) |
+
 7. **Reachable from other machines:** in `%USERPROFILE%\.wslconfig` under `[wsl2]` set `networkingMode=mirrored`, then allow the port through the WSL (Hyper-V) firewall as Administrator:
    ```powershell
    New-NetFirewallHyperVRule -Name vllm -DisplayName "vLLM 8000" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 8000
@@ -64,6 +66,7 @@ Reference for people self-hosting the vision model on a Windows PC with an NVIDI
    Then `wsl --shutdown`. `.wslconfig` applies to all WSL distros. Test from the other machine: `curl http://<GPU_HOST>:8000/v1/models`.
 
 ## Measured
+
 **vLLM, Qwen3-VL-8B-Instruct-FP8, RTX 5080** (one screenshot of 1280×800 per call):
 
 | Test | Result |
