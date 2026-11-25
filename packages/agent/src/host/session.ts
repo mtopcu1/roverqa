@@ -28,6 +28,7 @@ import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, per
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
+import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import { type ShortlistResult, Steering } from '../explore/steering.js';
 import { type Expectation, mayBeInvisible, SECOND_CLICK_NOTE, secondClickTarget, verifyAct } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
@@ -213,6 +214,8 @@ export class SessionHost {
   private brakeRefusals = 0;
   /** Agent counters not yet attached to a step (see count()). */
   private readonly pendingCounters = new Map<string, number>();
+  /** Setup-chain hint state (brain.setup_chain_hints). */
+  private readonly setupChain = new SetupChain();
   /** What happened so far, for the compact brief of an opt-in brain context reset. */
   private readonly journalAreas = new Map<string, number>();
   private readonly journalScreens = new Set<string>();
@@ -974,6 +977,16 @@ export class SessionHost {
     }
     const hint = tool === 'act' ? this.actionHint(!!checklist) : null;
     if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
+    const hints: string[] = hint ? [hint] : [];
+    if (tool === 'act' && brainSwitches(this.ctx).setup_chain_hints && this.lastObs) {
+      const toggled = outcome.status === 'ok' ? preferenceToggleOf(instruction) : null;
+      if (toggled) this.count('preference_toggles');
+      const chainHint = this.setupChain.step(this.screenKey(this.lastObs), this.lastObs.description, toggled);
+      if (chainHint) {
+        hints.push(chainHint);
+        this.count('setup_chain_hints');
+      }
+    }
     const out: McpToolOutput<'act'> = {
       status: outcome.status,
       summary: outcome.summary,
@@ -985,7 +998,7 @@ export class SessionHost {
       rejected: null,
       checklist,
       shortlist,
-      ...(hint ? { hints: [hint] } : {}),
+      ...(hints.length ? { hints } : {}),
     };
     return shortlist && tool === 'act' ? this.autopilot(out, shortlist) : out;
   }

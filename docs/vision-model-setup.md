@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Vision model setup
 
 Rover's eyes and hands (Midscene) need a vision model behind an **OpenAI-compatible endpoint**. Pick one of three options. For anyone setting up Rover.

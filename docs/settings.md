@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Settings and secrets
 
 Where Rover keeps its configuration and secrets, and how to add the Claude token, the vision key and GitHub access. For anyone running Rover.
