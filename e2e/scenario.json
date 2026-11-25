@@ -216,6 +216,51 @@
       ]
     },
     {
+      "id": "history",
+      "match": "open the history",
+      "to": "task",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the History button",
+            "selector": ".task-page .toolbar button:has-text('History')",
+            "bbox": [745, 150, 806, 201]
+          }
+        }
+      ]
+    },
+    {
+      "id": "close-history",
+      "match": "close the history",
+      "to": "task",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the Close button of the History dialog",
+            "selector": "[role=dialog] button[aria-label=Close]",
+            "bbox": [629, 423, 648, 459]
+          }
+        }
+      ]
+    },
+    {
+      "id": "watch",
+      "match": "click watch",
+      "to": "task",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the Watch button",
+            "selector": ".task-page .toolbar button:has-text('Watch')",
+            "bbox": [812, 150, 868, 201]
+          }
+        }
+      ]
+    },
+    {
       "id": "projects",
       "match": "open projects",
       "to": "projects",
@@ -343,6 +388,35 @@
       "tool": "act",
       "args": {
         "instruction": "Open the first task in the list"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Open the History of this task"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Close the History dialog"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Click Watch on this task"
+      }
+    },
+    {
+      "tool": "report_suspect",
+      "args": {
+        "title": "Watch does nothing",
+        "severity": "S3",
+        "expected": "Clicking Watch subscribes to the task and shows that it is watched.",
+        "actual": "Nothing changes, also not after a second click.",
+        "steps": "Open a task, click Watch.",
+        "symptom_check": "Does the Watch button look unchanged, with no message or state change?"
       }
     },
     {

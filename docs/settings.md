@@ -21,7 +21,7 @@ Everything is in the dashboard under **Settings**:
 | **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
 | **Target app** | The app under test: ready URL, reset command, clock and seed, known limits. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
 | **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, repo, labels, **Send test issue**. See [github.md](github.md) |
-| **Limits & usage caps** | Caps per run, per day and on the Claude account |
+| **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | How long raw data is kept |
 | **Appearance** | The dashboard's colour theme, in this browser only |
 
@@ -107,6 +107,31 @@ curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_
 | Per run (agent-hours, Claude %, vision calls) | off | The run stops (`end_reason: usage_cap`) |
 | Per day (same three) | off | Fleet pauses until the next UTC day |
 
+## Set the grace period and slow-response limit
+
+After a click, Rover waits `settle_ms` and compares the screen with the one before. If nothing changed, it keeps checking for up to `grace_ms` before it clicks again. See [findings.md](findings.md#slow-response-and-no-reaction).
+
+| Setting | Default | What it does |
+|---|---|---|
+| `timeouts.settle_ms` | `600` | Wait after an action before the first screenshot |
+| `timeouts.grace_ms` | `3000` | Longest wait for a change before a second click. Checked every 250 ms with local pixel diffs, no vision calls. `0` turns the grace period off |
+| `timeouts.slow_response_ms` | `1000` | A change that comes later than this is a **Slow response** finding (severity S4) |
+
+In **Settings → Limits & usage caps → Timeouts**, or with the API (bash):
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" \
+  | jq '{timeouts: (.timeouts + {grace_ms: <GRACE_MS>, slow_response_ms: <SLOW_MS>})}' \
+  | curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d @- | jq .timeouts
+```
+- `<GRACE_MS>`: the longest wait for a reaction, e.g. `3000`. Raise it for an app that is slow on purpose.
+- `<SLOW_MS>`: the slow-response limit, e.g. `1000`. Keep it below `<GRACE_MS>`: a change after the grace period is never measured.
+
+> [!NOTE]
+> The command sends the whole `timeouts` object back. A `PATCH` with only some of its fields resets the others to their defaults.
+
+Running jobs keep their values; the next job uses the new ones.
+
 ## Check it works
 
 ```bash
@@ -119,6 +144,7 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 
 | Error | Fix |
 |---|---|
+| Many **Slow response** findings on an app that is slow everywhere | Raise `timeouts.slow_response_ms` ([above](#set-the-grace-period-and-slow-response-limit)). |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` in `deploy/.env`, or `ROVER_SECRET_KEY` / `ROVER_SECRET_KEY_FILE` for a standalone control. |
 | `The secret-store key does not match the key this database was created with.` | Start with the original key. |
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |

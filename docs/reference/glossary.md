@@ -68,6 +68,8 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | Term | Meaning |
 |---|---|
 | **Suspect** | Something an agent reported as possibly broken. Not yet a finding anyone should read. |
+| **Symptom check** | The yes/no question about a suspect's symptom, written at report time and asked by the gate and every verification attempt. Kind `static` (one frame) or `change` (before vs after the trigger). |
+| **Sighting** | One report of a bug. Sightings of the same bug form a cluster that is verified once; the others count as occurrences. |
 | **Gate** | The agent's check before a suspect is stored: did the last click land, is the symptom visible. |
 | **Repro** | Replaying the recorded steps on a fresh app, 3 times by default. |
 | **Repro layer** | What a bug needs, found by the repro cause analysis: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained`. [findings.md](findings.md#repro-cause-analysis) |

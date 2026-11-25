@@ -336,6 +336,11 @@ describe('API contract', () => {
       hypotheses: [expect.objectContaining({ layer: 'direct' })],
     });
     await op('exportReproLog', '/api/v1/projects/prj_nothere1/findings/repro-log', { expect: 404 });
+    // The pipeline view and finding priorities (test/pipeline.test.ts covers the ordering).
+    await op('getPipeline', `/api/v1/projects/${P}/pipeline`);
+    await op('getPipeline', '/api/v1/projects/prj_nothere1/pipeline', { expect: 404 });
+    await op('setFindingPriority', `/api/v1/projects/${P}/findings/${suspect.id}/priority`, { body: { position: 'next' } });
+    await op('setFindingPriority', `/api/v1/projects/${P}/findings/${suspect.id}/priority`, { body: { position: 'default' } });
   });
 
   it('usage', async () => {

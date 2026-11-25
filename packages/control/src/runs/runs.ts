@@ -240,7 +240,7 @@ export class Runs {
 
   private assignQueued(): void {
     if (!this.link) return;
-    const queued = all<Row>(this.db, "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at, id").map((r) =>
+    const queued = all<Row>(this.db, "SELECT id FROM jobs WHERE status = 'queued' ORDER BY priority DESC, created_at, id").map((r) =>
       this.store.job(r.id),
     );
     let idle = this.idleAgents();

@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
-import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
+import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import {
@@ -33,6 +33,7 @@ import {
   SteerShortlistResult,
 } from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
+import { ReproProgress } from './pipeline.js';
 import { ReproAnalysisRequest, ReproAnalysisResult } from './repro-analysis.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -189,6 +190,8 @@ export const SuspectReport = named(
     reported_steps: z.string(),
     /** Yes/no question for the repro vision check. */
     symptom_check: z.string(),
+    /** static (one frame) or change (before vs after the trigger). Missing = static. */
+    symptom_kind: SymptomKind.optional(),
     evidence: z.array(EvidenceItem).min(1),
     reported_at: Timestamp,
     /** What the agent verified before reporting (spec §22). Missing or failed → control stores rejected_at_gate. */
@@ -266,6 +269,8 @@ export const AgentMessage = named(
     durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
     /** Answer to a repro-analysis job (JobAssignment.repro_analysis): the brain's candidates, best first. */
     durableMessage('repro.analysis', ReproAnalysisResult),
+    /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
+    message('repro.progress', ReproProgress),
     durableMessage('usage', z.object({ records: z.array(UsageRecord).min(1) })),
     durableMessage('account_limits', z.object({ sample: AccountLimitSample })),
     message('log', z.object({ level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string(), job_id: id('job').nullable() })),
@@ -340,6 +345,11 @@ export const JobAssignment = named(
         finding_id: id('finding'),
         path: z.array(ReproStep).min(1),
         symptom_check: z.string(),
+        /**
+         * change: ask `symptom_check` about the before image (right after the step marked `capture_before`, else
+         * right before the trigger) and the final screen together. Missing = static.
+         */
+        symptom_kind: SymptomKind.optional(),
         /** Crop the check to this region when known (vision cost rule 3). */
         crop_hint: ImageRef.shape.crop_of.unwrap().nullable(),
         /** Attempts in this job, each on a fresh app (reset in between). */
@@ -358,6 +368,12 @@ export const JobAssignment = named(
         purpose: z.enum(['confirm', 'shorten']).default('confirm'),
         /** shorten: the hypothesis-log entry this job replays. */
         hypothesis_id: id('hypothesis').nullable().default(null),
+        /**
+         * The project's sign-in / setup: the reporting session's recorded preamble (sign-in with its credentials). The
+         * agent performs it after every reset before AI-located steps or a brain-guided attempt start from that fresh
+         * app, so a fallback never starts logged out. [] when the session needed none.
+         */
+        setup: z.array(ReproStep).optional(),
         /**
          * Measure the trigger's response on the fresh app: pixel checks every `check_ms` for up to `grace_ms` after
          * the trigger's actions, instead of a fixed settle. `slow_response`: an attempt reproduces when the first

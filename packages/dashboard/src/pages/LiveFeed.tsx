@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
+import { WatchHeader } from '../components/pipeline/WatchHeader.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
 import { Empty, PageHead } from '../components/ui.js';
 import { modeLabel } from '../data/derive.js';
-import { useAgentSessions, useM, useNow, useSessionSteps } from '../data/hooks.js';
+import { useAgentSessions, useM, useNow, usePipeline, useSessionSteps } from '../data/hooks.js';
+import { entryOfAgent, reproChipLabel } from '../data/pipeline-view.js';
 
 export function LiveFeed() {
   const [params, setParams] = useSearchParams();
@@ -16,6 +18,9 @@ export function LiveFeed() {
   const steps = useSessionSteps(ctx?.session?.id).data ?? [];
   const [pick, setPick] = useState<{ stepId: string; sub: number | null } | null>(null);
   const command = useM('commandAgent', ['listAgents']);
+  const pipeline = usePipeline().data;
+  const watching = entryOfAgent(pipeline, agentId);
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   const latest = [...steps].sort((a, b) => b.seq - a.seq)[0] ?? null;
   const selected = (pick && steps.find((s) => s.id === pick.stepId)) || latest;
@@ -54,7 +59,11 @@ export function LiveFeed() {
         {agents.map((a) => {
           const r = rows.find((x) => x.agentId === a.id);
           const active = a.id === agentId;
-          const mode = r?.job ? modeLabel(r.job.mode, r.job.kind) : null;
+          const mode = r?.job
+            ? r.job.kind === 'repro'
+              ? reproChipLabel(entryOfAgent(pipeline, a.id))
+              : modeLabel(r.job.mode, r.job.kind)
+            : null;
           const showMode = mode && (active || mode !== 'Discovery');
           return (
             <button
@@ -77,6 +86,7 @@ export function LiveFeed() {
           </button>
         )}
       </div>
+      {watching && <WatchHeader entry={watching} agentName={agentName} />}
       {!agents.length ? (
         <Empty>No agents connected.</Empty>
       ) : (
