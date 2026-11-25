@@ -12,6 +12,7 @@ import {
   PROTOCOL_VERSION,
   ProjectConfig,
   type Run,
+  reproPdfFileName,
   type Screen,
 } from '@roverqa/shared';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -443,6 +444,25 @@ export const handlers: Handlers = {
     );
   },
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id!),
+  getFindingReproPdf: async (ctl, { c, params }) => {
+    const f = ctl.findings.get(params.finding_id!);
+    const pdf = await ctl.reproPdf.render(f);
+    const etag = `"${pdf.hash}"`;
+    const headers = {
+      etag,
+      'cache-control': 'private, no-cache',
+      'x-pdf-pages': String(pdf.pages),
+    };
+    if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers });
+    return new Response(pdf.bytes, {
+      headers: {
+        ...headers,
+        'content-type': 'application/pdf',
+        'content-length': String(pdf.bytes.byteLength),
+        'content-disposition': `attachment; filename="${reproPdfFileName(f.id)}"`,
+      },
+    });
+  },
   findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id!, body.action, body.note),
 
   // --- usage

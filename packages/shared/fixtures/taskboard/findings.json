@@ -108,6 +108,22 @@
        }
       },
       "masked": false
+     },
+     "before_image": {
+      "sha256": "e7232b2bf3f2c515de73978ca2cb152e0f5b52ccc2da135f02597f32ecf40680",
+      "mime": "image/png",
+      "width": 520,
+      "height": 44,
+      "crop_of": {
+       "sha256": "95aff614c0d560e04fc64bff2e971a86abe02a5673ca37f2a961cc0fc37a6912",
+       "rect": {
+        "left": 380,
+        "top": 290,
+        "width": 520,
+        "height": 44
+       }
+      },
+      "masked": false
      }
     }
    }
