@@ -23,6 +23,7 @@ import {
   type UsageRecord,
   type VisionCostPolicy,
 } from '@roverqa/shared';
+import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, personaStyle } from '../explore/actions.js';
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
@@ -33,7 +34,7 @@ import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/
 import { CredentialFieldMasker } from '../masking/index.js';
 import { runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
-import type { Hands } from '../runtime/hands.js';
+import type { ActOutcome, Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
 import { checkSymptom, pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -70,6 +71,8 @@ export const NAVIGATION_PHASH_DISTANCE = 10;
 export const HOVER_PROBES_PER_SCREEN = 3;
 /** Push the shortlist into the act result after this many acts without a pick (the brain rarely asks itself). */
 export const PUSH_SHORTLIST_EVERY_ACTS = 6;
+/** Default personas get the action-coverage hint again after this many acts on the same screen. */
+export const HINT_EVERY_ACTS = 3;
 /** Renew the claim on the picked target every this many steps. */
 export const CLAIM_RENEW_EVERY_STEPS = 3;
 /** Acts the diversity brake refuses in a row before it lets one through (a dialog may need closing first). */
@@ -189,6 +192,10 @@ export class SessionHost {
     firstTry?: { png: Buffer; ref: ImageRef };
   } | null = null;
   readonly ledger = new ExplorationLedger();
+  /** Kinds of actions tried per screen (Round A, `brain.action_coverage_hints`). */
+  readonly actionCoverage = new ActionCoverage();
+  /** Acts per screen key since its last action-coverage hint. */
+  private readonly actsSinceHint = new Map<string, number>();
   private readonly steering: Steering;
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
   /** The diversity brake from the latest shortlist: while the agent works in that area, every act says "move on". */
@@ -730,7 +737,12 @@ export class SessionHost {
     const actOpts = { timeoutMs: this.ctx.timeouts.act_ms, credentials: this.ctx.credentials };
     const text = this.substituteCredentials(instruction);
 
-    let outcome = run.replay?.length ? await this.hands.replay(run.replay, actOpts) : await this.hands.act(text, actOpts);
+    const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
+    let outcome = browser
+      ? await this.browserAct(browser)
+      : run.replay?.length
+        ? await this.hands.replay(run.replay, actOpts)
+        : await this.hands.act(text, actOpts);
     // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
     if (run.replay?.length && outcome.status === 'failed') outcome = await this.hands.act(text, actOpts);
     const substeps = [...outcome.mapped.substeps];
@@ -750,7 +762,8 @@ export class SessionHost {
     let firstTry: { png: Buffer; ref: ImageRef; substeps: number } | null = null;
     // Act-outcome check, part 1 (spec §22): nothing visible changed, whatever Midscene said. Retry once with
     // deep-locate (crop + re-locate every target): R1's false positives were clicks that missed small row links.
-    if (change === 'none' && !mayBeInvisible(instruction)) {
+    // A browser action (Back, resize) is not a click: retrying it through Midscene would do something else.
+    if (change === 'none' && !mayBeInvisible(instruction) && !browser) {
       retried = true;
       const firstAfter = after;
       const second = await this.hands.act(text, { ...actOpts, deepLocate: true });
@@ -844,6 +857,10 @@ export class SessionHost {
 
     // Classification by trying (spec §21.3): report what the element did.
     if (prevObs && tool === 'act') this.reportElementOutcome(draft.id, prevObs, instruction, substeps, outcomeClass, verification, o);
+    if (prevObs && tool === 'act') {
+      for (const k of actionKindsOf(instruction, substeps, browser)) this.count(`action_kind.${k}`);
+      this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, substeps, browser));
+    }
 
     const result: Step['result'] = { status: outcome.status, summary: outcome.summary, error: outcome.error, verification };
     this.finishStep(
@@ -917,13 +934,15 @@ export class SessionHost {
         }
       }
     }
-    const hints: string[] = [];
+    const hint = tool === 'act' ? this.actionHint(!!checklist) : null;
+    if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
+    const hints: string[] = hint ? [hint] : [];
     if (tool === 'act' && brainSwitches(this.ctx).setup_chain_hints && this.lastObs) {
       const toggled = outcome.status === 'ok' ? preferenceToggleOf(instruction) : null;
       if (toggled) this.count('preference_toggles');
-      const hint = this.setupChain.step(this.screenKey(this.lastObs), this.lastObs.description, toggled);
-      if (hint) {
-        hints.push(hint);
+      const chainHint = this.setupChain.step(this.screenKey(this.lastObs), this.lastObs.description, toggled);
+      if (chainHint) {
+        hints.push(chainHint);
         this.count('setup_chain_hints');
       }
     }
@@ -940,6 +959,68 @@ export class SessionHost {
       shortlist,
       ...(hints.length ? { hints } : {}),
     };
+  }
+
+  /** The browser action an act asks for, when action-coverage is on and the hands can do it. */
+  private browserActionFor(instruction: string): BrowserAction | null {
+    if (!brainSwitches(this.ctx).action_coverage_hints || !this.hands.browserAction) return null;
+    return browserActionOf(instruction);
+  }
+
+  /** Run a browser action as one recorded sub-step. */
+  private async browserAct(a: BrowserAction): Promise<ActOutcome> {
+    const t0 = Date.now();
+    const r = await this.hands.browserAction!(a).catch((e: Error) => ({ ok: false, detail: e.message.slice(0, 300) }));
+    const ms = Date.now() - t0;
+    const sub: SubStep = {
+      index: 0,
+      kind: 'action',
+      status: r.ok ? 'finished' : 'failed',
+      started_at: new Date(t0).toISOString(),
+      duration_ms: ms,
+      thought: null,
+      output: r.detail,
+      yaml_flow: null,
+      screenshot: null,
+      observation_id: null,
+      locate_prompt: null,
+      center: null,
+      rect: null,
+      action_type: a === 'back' ? 'GoBack' : 'Resize',
+      typed_text: null,
+      key_name: null,
+      scroll: null,
+      tokens: null,
+      error: r.ok ? null : r.detail,
+    };
+    return {
+      status: r.ok ? 'ok' : 'failed',
+      summary: r.ok ? r.detail : null,
+      error: r.ok ? null : r.detail,
+      mapped: { substeps: [sub], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+      ms,
+    };
+  }
+
+  /**
+   * One short "not tried here yet" line about kinds of actions on the current screen (Round A). The chaos-monkey and
+   * keyboard-only personas get it after every act; others on arrival and then every HINT_EVERY_ACTS acts.
+   */
+  private actionHint(arrival: boolean): string | null {
+    const here = this.lastObs;
+    if (!here || !brainSwitches(this.ctx).action_coverage_hints) return null;
+    const key = this.screenKey(here);
+    const style = personaStyle(this.ctx.persona);
+    const since = (this.actsSinceHint.get(key) ?? HINT_EVERY_ACTS) + 1;
+    if (style === 'default' && !arrival && since <= HINT_EVERY_ACTS) {
+      this.actsSinceHint.set(key, since);
+      return null;
+    }
+    const hint = this.actionCoverage.hint(key, here.description, style);
+    if (!hint) return null;
+    this.actsSinceHint.set(key, 0);
+    this.count('action_hints');
+    return hint;
   }
 
   /**
@@ -1273,7 +1354,13 @@ export class SessionHost {
     if (obs) await this.hoverPrecheck(obs);
     const key = this.screenKey(obs ?? { location: view.location, description: view.description });
     this.arrivals.add(key);
-    return this.ledger.checklist({ id: view.location.screen_id, name: view.location.name, key }, view.description);
+    const c = this.ledger.checklist({ id: view.location.screen_id, name: view.location.name, key }, view.description);
+    if (!brainSwitches(this.ctx).action_coverage_hints) return c;
+    const hint = this.actionCoverage.hint(key, view.description, personaStyle(this.ctx.persona));
+    if (!hint) return c;
+    this.actsSinceHint.set(key, 0);
+    this.count('action_hints');
+    return { ...c, hints: [...(c.hints ?? []), hint] };
   }
 
   /**

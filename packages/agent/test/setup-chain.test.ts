@@ -78,7 +78,7 @@ describe('in the session', () => {
   const make = (on: boolean) => {
     const hands = new FakeHands(SCREENS.list, [{ after: SCREENS.detail }, { after: SCREENS.dialog }]);
     const link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
-    const ctx = { ...sessionContext({ mode: 'discovery' }), brain: { setup_chain_hints: on } as never };
+    const ctx = { ...sessionContext({ mode: 'discovery' }), brain: { setup_chain_hints: on, action_coverage_hints: false } as never };
     return new SessionHost(ctx, hands, new VisionClient(visionEndpoint(vision.url)), link, async () => {});
   };
 
