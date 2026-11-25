@@ -7,6 +7,8 @@
 import { z } from 'zod';
 import { ImageRef, id, named, Pagination, SecretName, Sha256, Timestamp } from './common.js';
 import {
+  AppInstance,
+  AppMode,
   BrainConfig,
   CredentialMeta,
   EmbedderConfig,
@@ -24,7 +26,7 @@ import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from 
 import { Finding, FindingStatus, Severity } from './model/findings.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
-import { Agent, AgentSession, Job, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
+import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
@@ -223,6 +225,49 @@ export const LiveEvent = named(
 );
 export type LiveEvent = z.infer<typeof LiveEvent>;
 
+/** A project's app instances and which job holds each (docs/app-modes.md#one-app-per-agent). */
+export const AppInstanceList = named(
+  'AppInstanceList',
+  z.object({
+    /** The target's mode (missing in the config = `at_url`). */
+    mode: AppMode,
+    /**
+     * `inside_agent`: empty (every agent has its own app). Otherwise the instances control hands out; one `implicit`
+     * instance from the ready URL when none are configured.
+     */
+    instances: z.array(
+      z.object({
+        instance: AppInstance,
+        /** Derived from `ready.url` and the project's reset (no `instances` configured). */
+        implicit: z.boolean(),
+        /** The active job holding it, or null when free. */
+        job: z.object({ id: id('job'), kind: JobKind, agent_id: id('agent').nullable(), run_id: id('run').nullable() }).nullable(),
+      }),
+    ),
+    /** Queued jobs that wait for a free instance of this project. */
+    waiting_jobs: z.number().int().nonnegative(),
+  }),
+);
+export type AppInstanceList = z.infer<typeof AppInstanceList>;
+
+/** Result of the dashboard's "Check": control resets the instance and then loads its URL. */
+export const AppInstanceCheck = named(
+  'AppInstanceCheck',
+  z.object({
+    instance_id: z.string(),
+    /** ok: reset answered 2xx and the app answered afterwards. warn: control could not check it (see detail). */
+    status: z.enum(['ok', 'warn', 'fail']),
+    detail: z.string(),
+    /** HTTP status of the reset URL, null when it wasn't called. */
+    reset_status: z.number().int().nullable(),
+    /** HTTP status of the app URL after the reset, null when it didn't answer. */
+    app_status: z.number().int().nullable(),
+    duration_ms: z.number().int().nonnegative(),
+    checked_at: Timestamp,
+  }),
+);
+export type AppInstanceCheck = z.infer<typeof AppInstanceCheck>;
+
 // ----------------------------------------------- route table ---------------------------------------------------
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -420,6 +465,25 @@ export const API_ROUTES = [
     tag: 'projects',
     params: z.object({ project_id: id('project'), name: CredentialMeta.shape.name }),
     response: Ok,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/app-instances'),
+    operationId: 'listAppInstances',
+    summary: 'App instances control hands out (one job per instance at a time) and the job holding each',
+    tag: 'projects',
+    params: P.project,
+    response: AppInstanceList,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/app-instances/{instance_id}/check'),
+    operationId: 'checkAppInstance',
+    summary:
+      'Reset one app instance from control and load its URL. 409 while a job uses it (the reset would pull the app from under the agent)',
+    tag: 'projects',
+    params: z.object({ project_id: id('project'), instance_id: z.string().min(1) }),
+    response: AppInstanceCheck,
   },
   { method: 'get', path: v1('/settings'), operationId: 'getSettings', summary: 'Global settings', tag: 'settings', response: Settings },
   {

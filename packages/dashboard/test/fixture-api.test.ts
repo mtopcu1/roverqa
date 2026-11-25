@@ -26,6 +26,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listProjects: {},
   getProject: { params: { project_id: P } },
   listCredentials: { params: { project_id: P } },
+  listAppInstances: { params: { project_id: P } },
   getSettings: {},
   getVisionHealth: { params: { endpoint_id: 'vep_localgpu' } },
   getCodeDiscovery: { params: { project_id: P } },
@@ -75,6 +76,10 @@ describe('fixture adapter: contract', () => {
   it('mutations answer with schema-valid responses and change the data', async () => {
     const { api } = make();
     const check = (op: OperationId, v: unknown) => expect(schemaOf(op).safeParse(v).success, op).toBe(true);
+
+    const checked = await api.call('checkAppInstance', { params: { project_id: P, instance_id: 'default' } });
+    check('checkAppInstance', checked);
+    expect(checked.instance_id).toBe('default');
 
     const pair = await api.call('resolveUncertainPair', { params: { pair_id: 'unc_tb0002' }, body: { same: true } });
     check('resolveUncertainPair', pair);
