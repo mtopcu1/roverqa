@@ -1,0 +1,14 @@
+# The product is "Rover QA" (short form "Rover"). Package and path names in code are fine.
+extends: substitution
+message: "Write '%s', not '%s'."
+level: error
+ignorecase: false
+swap:
+  RoverQA: Rover QA
+  Rover-QA: Rover QA
+  Rover Qa: Rover QA
+  Rover qa: Rover QA
+  rover QA: Rover QA
+  rover qa: Rover QA
+  ROVER QA: Rover QA
+  Roverqa: Rover QA

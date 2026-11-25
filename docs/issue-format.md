@@ -4,6 +4,8 @@ How Rover writes a GitHub issue for a confirmed finding. For maintainers of the 
 
 Deeper: [reference/findings.md](reference/findings.md) (the pipeline behind the issue).
 
+<img src="images/issue.png" width="800" alt="An issue Rover filed for the sample app: summary, replay steps and the evidence screenshots">
+
 ## Layout
 
 The issue is ordered by attention: what a human needs first is on top, and everything else is collapsed.
@@ -41,7 +43,7 @@ flowchart TD
 ## Title and labels
 
 ```text
-[<SEVERITY>] <Screen>: <what happens> when <action>
+[<SEVERITY>] <SCREEN>: <WHAT_HAPPENS> when <ACTION>
 ```
 - At most 90 characters, no ending period. Longer titles end with `…`.
 

@@ -1,0 +1,22 @@
+// markdownlint-cli2: Markdown structure checks. Run them with `pnpm docs:markdownlint`.
+// Tuned to the house style in docs/STYLE.md; prose rules live in Vale (.vale.ini).
+{
+  "config": {
+    "default": true,
+    // Long lines are fine: one paragraph per line, no hard wraps.
+    "MD013": false,
+    // Tables use the compact `|---|---|` delimiter row.
+    "MD060": false,
+    // Placeholders are explained in a list right below the code block (STYLE.md), without a blank line.
+    "MD031": false,
+    "MD032": false,
+    // Two callouts in a row (`> [!NOTE]`, blank line, `> [!WARNING]`) are two separate blockquotes.
+    "MD028": false,
+    // HTML only where Markdown can't: the README lockup header and image previews in tables.
+    "MD033": {
+      "allowed_elements": ["h1", "p", "picture", "source", "img", "strong", "br", "a", "details", "summary", "kbd", "sub", "sup"]
+    }
+  },
+  "globs": ["README.md", "CONTRIBUTING.md", "docs/**/*.md"],
+  "ignores": ["node_modules/**", "**/node_modules/**", "CHANGELOG.md"]
+}
