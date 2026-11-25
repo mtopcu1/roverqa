@@ -101,6 +101,32 @@ The screen description adds three lists, so details that hid bugs in earlier run
 
 Area and overlay names reuse the map's vocabulary and never carry content (record titles, ids, counts, theme words).
 
+## Setup-chain hint
+
+Some bugs show only on a screen *other* than the one where a preference was set: a page that ignores dark mode, a language switch that misses a dialog. With `brain.setup_chain_hints` on (default), the act output carries a `Hint:` line that walks the brain through a chain.
+
+```mermaid
+flowchart LR
+  A[Screen with a preference control] -->|offer, once per screen| B[Brain changes it]
+  B --> C[Visits other screens]
+  C -->|1 of 3, 2 of 3| C
+  C -->|3 screens| D[Done: change it back]
+  B -->|changed back right away| E[Reminder: check other screens first]
+```
+
+| Detected | How |
+|---|---|
+| Preference controls | Element and primary-control labels: theme / dark mode / appearance, language / locale, density / compact, font or text size, units / currency / date format, time zone. A bare `Dark` counts only on a toggle-like element. |
+| A change | The act instruction has a change verb (switch, set, select, toggle, ...) and names a preference kind, and the act succeeded. |
+
+| Counter | Meaning |
+|---|---|
+| `setup_chain_hints` | Hint lines shown |
+| `preference_toggles` | Acts that changed a preference |
+
+> [!NOTE]
+> Quality effect: unknown. Measure `preference_toggles` per run and findings on screens visited after a toggle, with the switch on and off.
+
 ## Deep-locate
 
 Targets under ~50 px get a second, cropped locate pass. The refined point must stay inside the first pass's box; otherwise the first pass is kept. Steps record the point that was actually tapped.
@@ -115,4 +141,5 @@ Targets under ~50 px get a second, cropped locate pass. The refined point must s
 | Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
+| `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

@@ -26,6 +26,7 @@ import {
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
+import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import { type ShortlistResult, Steering } from '../explore/steering.js';
 import { type Expectation, mayBeInvisible, SECOND_CLICK_NOTE, secondClickTarget, verifyAct } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
@@ -205,6 +206,8 @@ export class SessionHost {
   private brakeRefusals = 0;
   /** Agent counters not yet attached to a step (see count()). */
   private readonly pendingCounters = new Map<string, number>();
+  /** Setup-chain hint state (brain.setup_chain_hints). */
+  private readonly setupChain = new SetupChain();
 
   constructor(
     readonly ctx: SessionContext,
@@ -914,6 +917,16 @@ export class SessionHost {
         }
       }
     }
+    const hints: string[] = [];
+    if (tool === 'act' && brainSwitches(this.ctx).setup_chain_hints && this.lastObs) {
+      const toggled = outcome.status === 'ok' ? preferenceToggleOf(instruction) : null;
+      if (toggled) this.count('preference_toggles');
+      const hint = this.setupChain.step(this.screenKey(this.lastObs), this.lastObs.description, toggled);
+      if (hint) {
+        hints.push(hint);
+        this.count('setup_chain_hints');
+      }
+    }
     return {
       status: outcome.status,
       summary: outcome.summary,
@@ -925,6 +938,7 @@ export class SessionHost {
       rejected: null,
       checklist,
       shortlist,
+      ...(hints.length ? { hints } : {}),
     };
   }
 
