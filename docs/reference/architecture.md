@@ -1,31 +1,38 @@
-# Architecture overview
+# Architecture
 
-Rover QA is a TypeScript monorepo (pnpm workspaces). This page explains the packages, how data flows between them and how the agent talks to control. The design reasons are in [SPEC.md](../SPEC.md); detailed choices are in [decisions.md](decisions.md).
+Reference for contributors and coding agents. Rover QA is a TypeScript monorepo (pnpm workspaces). This page explains the packages, how data flows between them and how agents and hosts talk to control. The design reasons are in [SPEC.md](../../SPEC.md); detailed choices are in [decisions.md](decisions.md); terms are in the [glossary](glossary.md).
 
 ## Packages
 
-| Package | Runs where | Contains | State in M1 step 2 |
-|---|---|---|---|
-| `@roverqa/shared` | everywhere | zod schemas + TS types: config, data model, agent protocol, REST routes, MCP tools; `openapi.json`; synthetic fixtures | **the contract** (this step) |
-| `@roverqa/control` | one container | HTTP API, agent WebSocket, SQLite + sqlite-vec memory, matcher/embedder, job queue, findings flow, evidence store | stub + SQLite migration |
-| `@roverqa/agent` | each test machine | `roverqa supervise \| run \| mcp \| doctor`: supervisor, Claude Code runner with continuation loop, MCP server, Midscene | stub |
-| `@roverqa/dashboard` | browser (served by control) | React + Vite UI: setup, map, agents, live feed, findings, usage | stub |
+| Package | Runs where | Contains |
+|---|---|---|
+| `@roverqa/shared` | everywhere | **The contract.** zod schemas + TS types: config, data model, agent protocol, host protocol, REST routes, MCP tools; `openapi.json`; synthetic fixtures |
+| `@roverqa/control` | one container | HTTP API, agent and host WebSockets, SQLite + sqlite-vec memory, matcher/embedder, steering, job queue, findings flow, GitHub filing, secret store, health checks, usage caps, run metrics |
+| `@roverqa/agent` | each agent container | `roverqa-agent run \| mcp \| doctor`: job runner, Claude Code runner with continuation loop, MCP server, Midscene, repro runner |
+| `@roverqa/host` | each agent host | `roverqa-host`: the supervisor that joins control and starts one agent container per job ([hosts.md](hosts.md)) |
+| `@roverqa/dashboard` | browser (served by control) | React + Vite UI: setup, overview, live feed, map, findings, runs, personas, usage, settings |
 
-Rule: `control`, `agent` and `dashboard` never import each other. They share only `@roverqa/shared`. Any change to what crosses a boundary is a change in `shared` first.
+Rule: `control`, `agent`, `host` and `dashboard` never import each other. They share only `@roverqa/shared`. Any change to what crosses a boundary is a change in `shared` first.
 
 ## Where things run
 
-```
-┌─ test machine (container or Windows VM) ─────────────────────────────────────┐
-│ app under test ◄── screen ── Midscene (library) ◄── roverqa mcp ◄─MCP─ claude │
-│                                                        │  (brain, text only)  │
-│                                     vision model ◄─────┤ (OpenAI-compatible)  │
-└────────────────────────────────────────────────────────┼─────────────────────┘
-                                                         │ HTTPS + one WebSocket (agent dials out)
-┌─ control (one container) ──────────────────────────────▼─────────────────────┐
-│ API /api/v1 · agent WS · SQLite + sqlite-vec · e5 embedder · queue · blobs   │
-│ dashboard (static files) ◄── REST + SSE ── browser                           │
-└──────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph agentbox["agent container (one per job)"]
+    Claude["claude CLI<br/>(brain, text only)"] -- MCP stdio --> Mcp["roverqa-agent mcp"]
+    Mcp --> Run["roverqa-agent run"]
+    Run -- "Playwright + Midscene" --> App["app under test"]
+  end
+  Run -- "one image per call" --> Vision["vision model<br/>(OpenAI-compatible)"]
+  Claude -- "text" --> Anthropic["Claude (your subscription)"]
+  Run -- "HTTPS + one WebSocket<br/>(agent dials out)" --> Control
+  Sup["roverqa-host<br/>(supervisor, optional)"] -- "WebSocket (dials out)" --> Control
+  Sup -- "Docker API: start / remove" --> agentbox
+  subgraph Control["control (one container)"]
+    API["API /api/v1 · agent + host WS"] --> DB[("SQLite + sqlite-vec<br/>blobs")]
+    Emb["e5 embedder"] --> DB
+  end
+  Browser["browser"] -- "REST + SSE" --> Control
 ```
 
 Screenshots go from the agent to the vision model and to control's blob store. They never go to Claude.
@@ -49,18 +56,31 @@ SQLite schema: `packages/control/migrations/0001_init.sql`. Vectors live in sqli
 
 ## Findings flow
 
-`report_suspect` → the agent's **gate** (symptom vision check on a crop + the last act's verification) → `finding.suspect` (durable) → control stores `suspect` or `rejected_at_gate` → known limit? → duplicate of a confirmed bug? → **repro job** on a fresh app: the recorded steps replayed N times, symptom check per attempt → `reproduced` (≥ 2/3), `flaky` (1/3) or `not_reproduced` (0/3) → dedupe → `confirmed` → evidence branch + GitHub issue with `raw/<sha>/` image links → `filed`. The allowed transitions are in `FINDING_TRANSITIONS`; details and setup in [findings.md](findings.md).
+`report_suspect` → the agent's **gate** (symptom vision check on a crop + the last act's verification) → `finding.suspect` (durable) → control stores `suspect` or `rejected_at_gate` → known limit? → duplicate of a confirmed bug? → **repro job** on a fresh app: the recorded steps replayed N times, symptom check per attempt → `reproduced` (≥ 2/3), `flaky` (1/3) or `not_reproduced` (0/3) → dedupe → `confirmed` → evidence branch + GitHub issue with `raw/<sha>/` image links → `filed`. The allowed transitions are in `FINDING_TRANSITIONS`; details in [findings.md](findings.md), setup in [docs/findings.md](../findings.md).
 
 ## Agent ↔ control protocol
 
-Defined in `shared/src/protocol.ts` (`AgentMessage`, `ControlMessage`, `RPC_METHODS`).
+Defined in `shared/src/protocol.ts` (`AgentMessage`, `ControlMessage`, `RPC_METHODS`). The supervisor's protocol is in `shared/src/host-protocol.ts` ([hosts.md](hosts.md)).
 
 - **Connect:** the agent opens `wss://<control>/api/v1/agent/ws` with `Authorization: Bearer <agent token>`, then sends `hello` (protocol version, identity, capabilities, resume state). Control replies `welcome` (agent id, resume token, heartbeat interval, last agent seq stored) or `reject` and closes (4001 bad token, 4002 version, ...).
 - **Every frame:** `{ v, id, ts, type, payload }`. **Durable frames** also carry `seq`.
 - **Agent → control:** `heartbeat`, `ack`, `rpc.request`, and durable `job.accepted/rejected/status`, `session.started/ended`, `observation`, `step`, `finding.suspect`, `repro.result`, `usage`, `account_limits`; plus `log`.
-- **Control → agent:** `welcome`, `reject`, `heartbeat.ack`, `ack`, `rpc.response`, and durable `job.assign` (job, persona, brain and vision config, briefing, credentials, repro plan), `job.stop` (graceful, grace period), `agent.command` (pause/resume/wipe/reset/update), `vision.update`.
+- **Control → agent:** `welcome`, `reject`, `heartbeat.ack`, `ack`, `rpc.response`, and durable `job.assign` (job, persona, brain and vision config, briefing, credentials, resolved `secret:` refs such as the Claude token and the vision key, repro plan), `job.stop` (graceful, grace period), `agent.command` (pause/resume/wipe/reset/update), `vision.update`.
 - **Resume:** each side persists unacked durable frames. On reconnect, `hello.resume.last_control_seq` and `welcome.last_agent_seq` say where to restart. Receivers drop seqs they have already processed, and records are upserted by id. While control is unreachable, the agent keeps working and buffers to disk.
 - **Heartbeat:** every 15 s; 3 missed = offline.
+
+## Secrets on the wire
+
+```mermaid
+flowchart LR
+  UI["Settings → Secrets"] -- "PUT /settings/secrets/NAME" --> Store[("secrets table<br/>AES-256-GCM")]
+  Store -- "resolved at job start" --> Assign["job.assign (in memory)"]
+  Assign -- WebSocket --> Agent
+  Agent -- "env of the claude child only" --> Claude["claude CLI"]
+  Agent -- "Authorization header" --> Vision["vision endpoint"]
+```
+
+Config never holds a value, only a ref: `secret:NAME` (control's store) or `env:NAME` (the process's own env). The supervisor on a host never sees secrets: they go from control to the agent inside `job.assign`. Details: [settings.md](settings.md#secrets).
 
 ## Dashboard API
 

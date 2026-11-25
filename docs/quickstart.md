@@ -2,6 +2,8 @@
 
 From `git clone` to an agent exploring the sample app (TaskBoard) and the first live step in the dashboard. For anyone trying Rover QA on one Linux machine.
 
+Deeper: [reference/architecture.md](reference/architecture.md) (what each part does and how they talk).
+
 ```mermaid
 flowchart LR
   subgraph compose["docker compose (one machine)"]
@@ -10,7 +12,7 @@ flowchart LR
     Agent["agent<br/>Chromium + claude CLI"]
     App["TaskBoard sample app<br/>:8080"]
   end
-  Vision["Vision model<br/>(your GPU host)"]
+  Vision["Vision model<br/>(self-hosted or OpenRouter)"]
   Boot -- "API: project, personas, agent token" --> Control
   Agent -- "WebSocket: steps, screens" --> Control
   Agent -- "clicks and screenshots" --> App
@@ -24,7 +26,7 @@ flowchart LR
 |---|---|
 | Linux with Docker Engine and the Compose plugin (v2.17 or newer) | `docker compose version` |
 | ~6 GB free disk (images ~2.5 GB, embedder model ~0.5 GB) | `df -h` |
-| An OpenAI-compatible vision endpoint with an **instruct** VL model, context ≥ 24k ([setup](vision-model-setup.md)) | `curl http://<GPU_HOST>:8000/v1/models` |
+| A vision endpoint: self-hosted, OpenRouter or another OpenAI-compatible one ([pick one](vision-model-setup.md)) | `curl <VISION_BASE_URL>/models` |
 | A Claude subscription and the `claude` CLI on any machine, to create a token | `claude --version` |
 
 ## Steps
@@ -54,15 +56,17 @@ flowchart LR
    ```bash
    ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD>
    ROVERQA_ENCRYPTION_KEY=<ENCRYPTION_KEY>
-   ROVER_VISION_BASE_URL=http://<GPU_HOST>:8000/v1
+   ROVER_VISION_BASE_URL=<VISION_BASE_URL>
    ROVER_VISION_MODEL=<VISION_MODEL>
+   ROVERQA_VISION_API_KEY=<VISION_KEY>
    ROVERQA_START_RUN_MINUTES=15
    ```
 
    - `<ADMIN_PASSWORD>`: the dashboard login.
    - `<ENCRYPTION_KEY>`: any long random string, e.g. from `openssl rand -hex 32`. Keep it.
-   - `<GPU_HOST>`: IP or name of the vision server **as the containers see it** (not `localhost`; see Troubleshooting).
-   - `<VISION_MODEL>`: the model name exactly as `/v1/models` lists it, e.g. `Qwen/Qwen3-VL-8B-Instruct-FP8`.
+   - `<VISION_BASE_URL>`: the endpoint, ending in `/v1`. Self-hosted: `http://<GPU_HOST>:8000/v1`, with `<GPU_HOST>` as **the containers see it** (not `localhost`). OpenRouter: `https://openrouter.ai/api/v1`.
+   - `<VISION_MODEL>`: the model exactly as `/models` lists it, e.g. `Qwen/Qwen3-VL-8B-Instruct-FP8` (vLLM) or `qwen/qwen3-vl-8b-instruct` (OpenRouter).
+   - `<VISION_KEY>`: the endpoint's key; `none` for a self-hosted server. Bootstrap stores it in **Settings → Secrets**.
    - `ROVERQA_START_RUN_MINUTES`: starts a 15-minute discovery run right away. Use `0` to start runs from the dashboard.
 
 5. Build and start everything, handing the Claude token to bootstrap once (bash, in the repo). `read -s` keeps the token out of your shell history and off the screen; paste it when asked:
@@ -90,7 +94,7 @@ docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docke
 You should see `control`, `taskboard` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
 
 ```text
-bootstrap-1  | [bootstrap] created project prj_… (Sample app) with personas: per_curious0001, per_impatient01, per_keyboard001, per_chaosmonkey, per_carefuladmn
+bootstrap-1  | [bootstrap] created project prj_… (TaskBoard sample) with personas: per_curious0001, per_impatient01, per_keyboard001, per_chaosmonkey, per_carefuladmn
 bootstrap-1  | [bootstrap] secret CLAUDE_CODE_OAUTH_TOKEN stored (Settings → Secrets)
 bootstrap-1  | [bootstrap] started discovery run run_… for 15 min
 agent-1      | [roverqa-agent …] connected to control as agt_…
@@ -116,10 +120,10 @@ Measured on a 4-core VPS with 15 GB RAM:
 |---|---|---|---|
 | `control` | `roverqa/control` (`deploy/control.Dockerfile`) | 8640 | API, agent WebSocket, map, dashboard |
 | `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app under test, reset on every start |
-| `bootstrap` | `roverqa/control` | none | Runs once: vision endpoint, project (control seeds the five default personas), credentials, Claude token secret, agent token |
+| `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the five default personas), test credentials, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
-To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile` (or run it as its own service) and point `ROVERQA_APP_URL` at it.
+Next: [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
 
 ## Troubleshooting
 
@@ -128,25 +132,34 @@ To test your own app, put it into the stage-2 file `deploy/agent-app.Dockerfile`
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | You skipped step 3/4: create `deploy/.env` from `deploy/.env.example`. |
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
+| Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 5 again. |
 | Live feed: `claude exited with code 1`, no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then start the run from **Runs** (or repeat step 5). |
-| Vision card in the sidebar is orange: `context … below the 24576 minimum` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts can overflow otherwise. |
+| **Settings → Health**, vision row: `context <N> < 24000` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish. Check `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
-| Start over with empty data | `docker compose -f deploy/docker-compose.yml down -v` removes the volumes (map, steps, token). |
+| Start over with empty data | `docker compose -f deploy/docker-compose.yml down -v` removes the volumes (map, steps, secrets, agent token). |
+
+More: [troubleshooting.md](troubleshooting.md).
 
 ## Reference
 
 | Variable in `deploy/.env` | Default | Meaning |
 |---|---|---|
 | `ROVERQA_ADMIN_PASSWORD` | required | Dashboard login; bootstrap uses it for the API |
-| `ROVERQA_ENCRYPTION_KEY` | required | Encrypts test credentials at rest |
+| `ROVERQA_ENCRYPTION_KEY` | required | Secret-store key: encrypts secrets and test credentials at rest |
 | `ROVER_VISION_BASE_URL`, `ROVER_VISION_MODEL` | required | Vision endpoint (OpenAI-compatible) |
-| `ROVERQA_VISION_API_KEY` | `none` | The vision key (local servers accept anything). Bootstrap stores it in Settings → Secrets; agents get it per job |
-| `ROVER_VISION_API_KEY_REF` | `secret:ROVERQA_VISION_API_KEY` | Where agents find the key; `env:<VAR>` only for agents that have it in their own env |
-| `ROVER_VISION_FAMILY` | `qwen3-vl` | Midscene model family |
+| `ROVERQA_VISION_API_KEY` | `none` | The vision key. Bootstrap stores it as the secret `ROVERQA_VISION_API_KEY` on every `up`; agents get it per job |
+| `ROVER_VISION_API_KEY_REF` | empty = `secret:ROVERQA_VISION_API_KEY` | Where agents find the key; `env:<VAR>` only for agents that have it in their own env |
+| `ROVER_VISION_FAMILY` | `qwen3-vl` | Midscene model family ([options](vision-model-setup.md#c-other-openai-compatible-endpoints)) |
+| `ROVER_VISION_CONTEXT` | `32768` | The server's context length, if it differs |
 | `ROVERQA_BRAIN_MODEL` | `sonnet` | `claude --model` value |
-| `ROVERQA_START_RUN_MINUTES` | `0` | Start a discovery run of this length after bootstrap |
+| `ROVERQA_START_RUN_MINUTES` | `0` | Start a discovery run of this length after bootstrap (needs the Claude token secret) |
+| `ROVERQA_PROJECT_NAME` | `TaskBoard sample` | Project bootstrap creates or updates |
 | `ROVERQA_CRED_EMAIL`, `ROVERQA_CRED_PASSWORD` | TaskBoard demo account | Test credentials, typed by the agent as `{{cred:email}}` / `{{cred:password}}` |
+| `ROVERQA_PUBLIC_URL` | `http://localhost:8640` | Control's URL as users and hosts reach it (used in **Add host** commands) |
+| `ROVERQA_AGENT_NAME` | `compose-agent-1` | The compose agent's name in the dashboard |
 | `ROVERQA_PORT`, `TASKBOARD_PORT` | `8640`, `8080` | Host ports |
+
+The Claude token is never a variable here: it lives in **Settings → Secrets** only.

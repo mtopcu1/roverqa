@@ -1,0 +1,48 @@
+# Docs
+
+Every doc in one table. Start with the [quickstart](quickstart.md); come back here when you need something specific.
+
+```mermaid
+flowchart LR
+  Q["Quickstart"] --> V["Vision model setup"]
+  Q --> A["Add your own app"]
+  A --> F["Findings and GitHub issues"]
+  A --> H["Agent hosts"]
+  Q -. "deeper" .-> R["Reference"]
+```
+
+## Use Rover
+
+| Doc | For | Answers |
+|---|---|---|
+| [quickstart.md](quickstart.md) | Everyone, first | How do I get Rover running against the sample app with Docker Compose? |
+| [vision-model-setup.md](vision-model-setup.md) | Everyone | Which vision model, and how do I connect self-hosted vLLM, OpenRouter or another endpoint? |
+| [add-your-app.md](add-your-app.md) | Teams testing their own app | How do I point Rover at my app, reset it and give it test accounts? |
+| [personas.md](personas.md) | Teams testing their own app | Who do the agents pretend to be, and how do I change that? |
+| [agent-hosts.md](agent-hosts.md) | Anyone running more agents | How do I add a machine that runs agents for control? |
+| [settings.md](settings.md) | Admins | Where do secrets go, how do I get an API token, how do I cap usage? |
+| [findings.md](findings.md) | Teams testing their own app | How does a suspect become a GitHub issue, and how do I mark one as by design? |
+| [issue-format.md](issue-format.md) | Anyone reading Rover's issues | What's in an issue Rover files? |
+| [costs.md](costs.md) | Anyone sizing a fleet | What does an agent-hour cost? |
+| [troubleshooting.md](troubleshooting.md) | Anyone stuck | Something is wrong: where do I look? |
+| [faq.md](faq.md) | Anyone evaluating Rover | Can I use my Claude subscription? What isn't Rover? |
+
+## Reference
+
+| Doc | For | Answers |
+|---|---|---|
+| [reference/glossary.md](reference/glossary.md) | Everyone | What does this word mean here? |
+| [reference/architecture.md](reference/architecture.md) | Contributors, coding agents | What runs where, one step end to end, the agent ↔ control protocol |
+| [reference/data-model.md](reference/data-model.md) | Contributors, coding agents | Which records exist, their statuses and ids |
+| [reference/exploration.md](reference/exploration.md) | Contributors, coding agents | How an agent explores: loop, act check, routes, deep-locate |
+| [reference/steering.md](reference/steering.md) | Contributors, coding agents | How control scores and shortlists targets |
+| [reference/findings.md](reference/findings.md) | Contributors, coding agents | Finding state machine, gate, repro, dedupe, issue sync |
+| [reference/settings.md](reference/settings.md) | Contributors, scripters | Secrets internals, masking, health checks, caps, run metrics, API |
+| [reference/hosts.md](reference/hosts.md) | Contributors, host admins | Host enrollment, messages, statuses, agent containers |
+| [reference/vision.md](reference/vision.md) | GPU owners | vLLM on Windows (WSL2), measurements, why the vision rules |
+| [reference/decisions.md](reference/decisions.md) | Contributors | Why things are built the way they are |
+| [../SPEC.md](../SPEC.md) | Contributors | The full product spec |
+
+## Writing docs
+
+[STYLE.md](STYLE.md): how every doc here is written.

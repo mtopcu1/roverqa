@@ -25,7 +25,8 @@ flowchart LR
 ## Before you start
 
 - Node 22 and pnpm (see the repo root `README.md`).
-- The Claude Code CLI, logged in with your own subscription (`claude setup-token`, then `CLAUDE_CODE_OAUTH_TOKEN`). Rover never logs in for you.
+- The Claude Code CLI (`claude`) installed. The token comes from control with each job: store it once in **Settings → Secrets** as `CLAUDE_CODE_OAUTH_TOKEN` ([docs/settings.md](../../docs/settings.md#steps)). Rover never logs in for you.
+- An agent token from control (`scope: "agent"`, see below).
 - An OpenAI-compatible vision endpoint serving an **instruct** VL model with ≥ 24k context (see [docs/vision-model-setup.md](../../docs/vision-model-setup.md)).
 
 ## Steps
@@ -46,8 +47,8 @@ flowchart LR
    export ROVERQA_VISION_MODEL=<VISION_MODEL>
    ```
 
-   - `<CONTROL_URL>`: the control URL from setup, e.g. `https://rover.example.com`.
-   - `<AGENT_TOKEN>`: the agent token generated in setup.
+   - `<CONTROL_URL>`: control's URL as this machine reaches it, e.g. `http://localhost:8640`.
+   - `<AGENT_TOKEN>`: an agent token. Create one like an [API token](../../docs/settings.md#get-an-api-token), with `"scope":"agent"` instead of `"api"`.
    - `<APP_URL>`: where the app under test answers, e.g. `http://localhost:3000`.
    - `<VISION_BASE_URL>`, `<VISION_MODEL>`: only for `doctor`; jobs get the vision config from control.
 
@@ -98,18 +99,18 @@ pnpm --filter @roverqa/agent test
 | Tried elements are reported as exit / local / inert / dead-control candidate | `src/host/session.ts` `reportElementOutcome()` |
 | Routes replay recorded flows; intermediate stops get one yes/no check instead of a describe | `src/host/session.ts` `routeTo()` |
 
-How the exploration loop works (shortlist → pick → route → checklist): [docs/exploration.md](../../docs/exploration.md).
+How the exploration loop works (shortlist → pick → route → checklist): [docs/reference/exploration.md](../../docs/reference/exploration.md). Agents on hosts: [docs/agent-hosts.md](../../docs/agent-hosts.md).
 
 ## Troubleshooting
 
 | Error | Fix |
 |---|---|
 | `run: the agent token is missing` | Set `ROVERQA_AGENT_TOKEN` (or the variable named in `agent_token_ref`). |
-| `control rejected the agent: bad_token` | The token was revoked or mistyped; create a new one in the dashboard. |
+| `control rejected the agent: bad_token` | The token was revoked or mistyped; create a new one (`POST /api/v1/tokens` with `"scope":"agent"`). |
 | `control disconnected (...); buffering locally` | Control is unreachable. The agent keeps working and resends from `ROVERQA_BUFFER_DIR` once it is back. |
 | `Vision model is instruct (no thinking)` fails in doctor | Serve an Instruct VL model; thinking variants cost seconds per call. |
 | `Vision context` fails in doctor | Raise the server context to 32k (vLLM `--max-model-len`, Ollama `OLLAMA_CONTEXT_LENGTH`). |
-| Brain text shows `act_failed` often | The clicks miss: check locate accuracy in `doctor`, keep `crop_when_region_known` on. See [docs/exploration.md](../../docs/exploration.md). |
+| Brain text shows `act_failed` often | The clicks miss: check locate accuracy in `doctor`, keep `crop_when_region_known` on. See [docs/reference/exploration.md](../../docs/reference/exploration.md). |
 | `Rejected: this act() has N goals` | Expected for chained instructions; the brain retries with one goal. |
 | `Cannot find package '@playwright/test'` | Import Midscene from `@midscene/web/playwright/agent`, not `@midscene/web/playwright`. |
 | Infobar visible in screenshots | Chromium runs with `--no-sandbox --test-type`; don't remove `--test-type`. |
@@ -125,6 +126,8 @@ How the exploration loop works (shortlist → pick → route → checklist): [do
 | `ROVERQA_BUFFER_DIR` | `./rover-buffer` | Disk buffer for unacked frames and blobs |
 | `ROVERQA_CLAUDE_BIN` | `claude` | Path to the Claude CLI |
 | `ROVERQA_HEADFUL` | unset | `1` shows the browser window |
-| `ROVERQA_VISION_*` | none | `BASE_URL`, `MODEL`, `API_KEY`, `FAMILY` for `doctor` and the smoke run |
+| `ROVERQA_VISION_*` | none | `BASE_URL`, `MODEL`, `API_KEY`, `FAMILY`, `CONTEXT` for `doctor` and the smoke run |
+| `ROVERQA_DOCTOR_PER_JOB` | unset | `1`: doctor skips what control hands out per job (vision, Claude token). Set by agent hosts |
+| `CLAUDE_CODE_OAUTH_TOKEN` | unset | Fallback for agents started by hand when control has no Claude secret. Prefer **Settings → Secrets** |
 
 Known gaps in this version: the `stop_hook` continuation mode runs as `resume`.

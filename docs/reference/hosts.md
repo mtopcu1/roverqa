@@ -1,0 +1,105 @@
+# Agent hosts: supervisor reference
+
+Reference for contributors, coding agents and admins scripting hosts. The user guide is [docs/agent-hosts.md](../agent-hosts.md). Code: `packages/host/` (supervisor), `packages/control/src/hosts/`, protocol in `packages/shared/src/host-protocol.ts`.
+
+## Enrollment and connection
+
+```mermaid
+sequenceDiagram
+  participant D as Dashboard
+  participant C as Control
+  participant S as roverqa-host
+  participant A as agent container
+  D->>C: Add host (name, max agents, image)
+  C-->>D: docker run command with join token rqj_… (once, 60 min)
+  S->>C: POST /api/v1/host/join (join token)
+  C-->>S: host credential rqh_… (stored hashed in control)
+  S->>C: WebSocket /api/v1/host/ws, host.hello
+  C-->>S: host.welcome, host.config
+  C->>S: agents.start (job, per-job agent token, env)
+  S->>A: docker create + start (labels, shm, network)
+  A->>C: own WebSocket /api/v1/agent/ws (agent token)
+  C->>A: job.assign (job, secrets in memory)
+```
+
+- The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600).
+- The host socket is not durable: every `host.status` carries the full container list, and control reconciles (missing containers → job failed, unknown containers → stopped).
+- Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
+
+## Messages
+
+| Direction | Message | Meaning |
+|---|---|---|
+| supervisor → control | `host.hello` | Identity, version, Docker info, containers |
+| supervisor → control | `host.status` | Resources, slots, `draining`, full container list |
+| supervisor → control | `agents.started`, `agent.exited` | Container lifecycle per job |
+| supervisor → control | `doctor.result`, `update.result`, `log` | Answers and logs |
+| control → supervisor | `host.welcome` / `host.reject` | Handshake (`bad_token`, `version_unsupported`, `revoked`, `protocol_error`) |
+| control → supervisor | `host.config` | Max agents, agent image, draining |
+| control → supervisor | `agents.start`, `agents.stop` | Start one container per job; stop with a grace period |
+| control → supervisor | `doctor.run`, `host.update` | Run the doctor; pull images and replace the supervisor (best effort) |
+
+## Host status
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: Add host
+  pending --> online: joined, checks pass
+  online --> degraded: Docker or image problem
+  degraded --> online: fixed
+  online --> offline: socket lost
+  offline --> online: reconnected
+  online --> revoked: Revoke & remove
+  degraded --> revoked
+  offline --> revoked
+  revoked --> [*]
+```
+
+## Agent containers
+
+| Setting | Value |
+|---|---|
+| Command | `run --once` (one job, then the container exits and is removed) |
+| Env | `ROVERQA_CONTROL_URL` (the supervisor's URL, or `ROVERQA_AGENT_CONTROL_URL`), `ROVERQA_AGENT_TOKEN` (per job), `ROVERQA_AGENT_NAME`, `ROVERQA_APP_URL` (the project's ready URL) |
+| `/dev/shm` | `ROVERQA_AGENT_SHM_MB`, default 1024 MB |
+| Network | `ROVERQA_AGENT_NETWORK`, default Docker's bridge |
+| Start timeout | 3 min (`START_TIMEOUT_MS`): a container that never appears, or whose agent never says hello, fails its job and is stopped |
+
+Labels on the containers the supervisor creates:
+
+| Label | Value |
+|---|---|
+| `io.roverqa.kind` | `agent` or `doctor` |
+| `io.roverqa.host-id` | the host's id (`hst_...`) |
+| `io.roverqa.job-id` | the job's id (agent containers) |
+
+On every connect, the supervisor removes agent and doctor containers with its host id whose job control no longer expects.
+
+## Supervisor environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ROVERQA_CONTROL_URL` | (required) | Control's URL as this host reaches it |
+| `ROVERQA_JOIN_TOKEN` | (none) | Single-use join token; only needed until the credential is stored |
+| `ROVERQA_STATE_DIR` | `/var/lib/roverqa-host` | Where the host credential is kept. Mount a volume here |
+| `ROVERQA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket inside the supervisor container |
+| `ROVERQA_AGENT_CONTROL_URL` | `ROVERQA_CONTROL_URL` | Control URL for agent containers (and the doctor), if it differs |
+| `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers |
+| `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers (Chromium needs more than Docker's 64 MB) |
+
+Control side: `ROVERQA_HOST_IMAGE` (default `roverqa/host:latest`) is the image the **Add host** command uses.
+
+The supervisor talks to the Docker Engine API directly and negotiates the API version, so Docker 29 (minimum API 1.44) works.
+
+## Doctor on a host
+
+**Doctor** runs host checks plus `roverqa-agent doctor` in a throwaway container of the agent image with `ROVERQA_DOCTOR_PER_JOB=1`. That skips what control hands out per job (vision endpoint, Claude token) and checks control on the same URL the agents use.
+
+## Platforms
+
+| Platform | State |
+|---|---|
+| `docker` | Supported |
+| `manual` | Agents you start yourself with an agent token; shown under the **manual** pseudo-host |
+| `windows-native` | Planned. The dashboard shows the option (1 agent per machine), but the native installer is not released yet |
+| `linux-native` | Planned |

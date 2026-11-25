@@ -26,11 +26,11 @@ flowchart LR
 | Memory | `src/memory/` | `recall`, `find_screen`, shortest `route` (around broken edges), claims. |
 | Steering | `src/steering/` | Element candidates and outcomes, scored shortlist, picks, target claims, session brief, run metrics (spec §21). |
 | Runs | `src/runs/` | Runs, jobs, `JobAssignment`, timeouts, graceful stop. |
-| Findings | `src/findings/` | Suspect gate, `FINDING_TRANSITIONS`, known limits, repro jobs and verdicts, dedupe, retry sweep ([docs/findings.md](../../docs/findings.md)). |
+| Findings | `src/findings/` | Suspect gate, `FINDING_TRANSITIONS`, known limits, repro jobs and verdicts, dedupe, retry sweep ([docs/reference/findings.md](../../docs/reference/findings.md)). |
 | GitHub | `src/github/` | Evidence branch commits (git data API), issues with `raw/<sha>/` images, seen-again comments. |
-| Usage | `src/usage/` | `UsageRecord` ingest, the four-chart summary and usage caps (per run, per day, account). See [docs/settings.md](../../docs/settings.md#usage-caps). |
-| Health | `src/health/` | One check per dependency with fix hints, every 60 s and on demand. See [docs/settings.md](../../docs/settings.md#system-health). |
-| Secrets | `src/credentials/` | Write-only secret store (AES-256-GCM), `secret:NAME` resolution at the point of use, log redaction. See [docs/settings.md](../../docs/settings.md). |
+| Usage | `src/usage/` | `UsageRecord` ingest, the four-chart summary and usage caps (per run, per day, account). See [docs/reference/settings.md](../../docs/reference/settings.md#usage-caps). |
+| Health | `src/health/` | One check per dependency with fix hints, every 60 s and on demand. See [docs/reference/settings.md](../../docs/reference/settings.md#system-health). |
+| Secrets | `src/credentials/` | Write-only secret store (AES-256-GCM), `secret:NAME` resolution at the point of use, log redaction. See [docs/reference/settings.md](../../docs/reference/settings.md#secrets). |
 
 ## Before you start
 
@@ -88,7 +88,7 @@ You should see `{"ok":true,"version":"0.1.0","protocol_version":1}`. Then sign i
 2. Start it (bash):
 
    ```bash
-   docker run -d --name roverqa-control -p 8640:8640 -v roverqa-data:/data -e ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> -e ROVER_SECRET_KEY=<SECRET_KEY> roverqa-control
+   docker run -d --name roverqa-control -p 127.0.0.1:8640:8640 -v roverqa-data:/data -e ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> -e ROVER_SECRET_KEY=<SECRET_KEY> roverqa-control
    ```
    - `<ADMIN_PASSWORD>`: the dashboard login.
    - `<SECRET_KEY>`: output of `openssl rand -base64 32`; it encrypts secrets and test credentials. Keep it: losing it makes them unreadable.
@@ -138,47 +138,7 @@ The printed `screens` count drops when the old map had theme, id or scroll split
 
 ## Steering
 
-Control knows where to explore next. Code grounds the data, Claude judges: control returns a short list of scored targets, Claude picks one or overrides it with its own reason.
-
-```mermaid
-flowchart LR
-  D[describe v2<br/>elements + confidence] --> C[element candidates<br/>per screen]
-  O[element.outcome<br/>exit / local / inert / dead] --> C
-  C --> F[frontier scoring]
-  F --> S[steer.shortlist<br/>~5 targets + reasons]
-  S --> P[steer.pick<br/>shortlist / random / override / free]
-  P --> L[target claim<br/>lease, renewed]
-  P --> R[memory.route<br/>replayable path]
-```
-
-| Score part | Effect |
-|---|---|
-| Untried element, by type | links, tabs, rows and menu items rank first; inputs and toggles last (the arrival checklist covers them) |
-| Interactivity confidence | high > medium > low; medium/low are offered as `hover` checks first |
-| Few visits to the screen | `0.6 / (1 + visits)` |
-| Changed in this build, persona fit, seed-map hint | bonus each |
-| Same control elsewhere | a nav link known to lead to X ranks down; a control that did nothing on a sibling screen ranks down; one that opened a screen elsewhere ranks up |
-| Distance | a step per hop from the current screen |
-| Claimed by another agent | the exact target is never offered; a claimed area ranks down |
-
-Hard limits stay in code:
-
-| Rule | Default | Where |
-|---|---|---|
-| Diversity brake: an area above this share of the agent's steps is left out of the shortlist | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
-| Random share: slots drawn score-weighted at random | the run's discovery `randomness` | `DiscoveryMode.randomness` |
-| Free exploration offered | every 10th shortlist, or when nothing is open | `SteeringOptions.free_every` |
-| Target lease | `timeouts.claim_lease_ms`, renewed by `claim.renew` | settings |
-
-Run metrics (coverage, area shares, picks and findings per pick type) come with `GET /api/v1/runs/{run_id}` as `run.steering`.
-
-Check it works (bash, with a running control and an API token):
-
-```bash
-curl -s -H "Authorization: Bearer <API_TOKEN>" http://localhost:8640/api/v1/runs/<RUN_ID> | jq .run.steering.coverage
-```
-- `<API_TOKEN>`: from the seed output or the dashboard.
-- `<RUN_ID>`: a run id from `GET /api/v1/projects/<PROJECT_ID>/runs`.
+Control decides where to explore next: it returns a short list of scored targets, and Claude picks one or overrides it with its own reason. Scores, hard limits, picks and run metrics: [docs/reference/steering.md](../../docs/reference/steering.md).
 
 ## Run the tests
 
@@ -202,9 +162,9 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | `brake` is set on every shortlist | One area holds more than 25 % of this agent's steps; the shortlist sends it elsewhere until the share drops. |
 | Log line `identity keys re-derived` on start | Expected once after an upgrade that changed `IDENTITY_VERSION`; the map was rebuilt. |
 | `401 login required` with `first_start: true` | No admin password yet: the first `POST /api/v1/auth/login` sets it, or start with `ROVERQA_ADMIN_PASSWORD`. |
-| `400 vision endpoint vep_… is not configured` on start run | Add the endpoint in settings (`PATCH /api/v1/settings`) with the id the project's `vision_roles` uses. |
+| `400 vision endpoint vep_… is not configured` on start run | Add the endpoint in **Settings → Vision models** (or `PATCH /api/v1/settings`) with the id the project's `vision_roles` uses. |
 | Agent closes with 4006 `seq gap` | The agent lost part of its buffer. Its next connect resends from `welcome.last_agent_seq`; if it keeps happening, the agent's outbox is corrupt. |
-| `503 GitHub token env:GITHUB_TOKEN is not set` on File issue | Set the token variable named in the project's `github.token_ref` for control and restart it. |
+| `503 GitHub token … is not set` on File issue | Add the secret named in the project's `github.token_ref` (the dashboard uses `secret:GITHUB_TOKEN`) in **Settings → Secrets**. An `env:` ref needs the variable on control and a restart. |
 | `409 … only confirmed findings can be filed` | Only `confirmed` findings can be filed; wait for the repro job or use Retry repro. |
 | Map in the dashboard looks stale after `rebuild-map` | The running server caches the matching state. With the server up, recompute through the API instead: `POST /api/v1/projects/<PROJECT_ID>/map/recompute`. |
 
@@ -218,9 +178,9 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | Public URL | `ROVERQA_PUBLIC_URL` | `http://localhost:<port>` |
 | Dashboard build dir | `ROVERQA_DASHBOARD_DIR` / `--dashboard-dir` | not served |
 | Admin password at first start | `ROVERQA_ADMIN_PASSWORD` | set by the first login |
-| Secret-store key (32 bytes, hex or base64) | `ROVER_SECRET_KEY`, or a file via `ROVER_SECRET_KEY_FILE`; older setups: `ROVERQA_ENCRYPTION_KEY` (via `encryption_key_ref`) | none: control refuses to start |
+| Secret-store key (32 bytes, hex or base64) | `ROVER_SECRET_KEY`, or a file via `ROVER_SECRET_KEY_FILE`; or the config's `encryption_key_ref` (default `env:ROVERQA_ENCRYPTION_KEY`, what the compose stack sets) | none: control refuses to start |
 | Embedder | `ROVERQA_EMBEDDER` / `--embedder` (`e5`, `hash`) | `e5` |
 | claude CLI for the brain check | `ROVERQA_CLAUDE_BIN` | `claude` |
-| GitHub token for issues | the variable in `github.token_ref` | `GITHUB_TOKEN` |
+| GitHub token for issues | the ref in `github.token_ref` | `env:GITHUB_TOKEN` (the dashboard sets `secret:GITHUB_TOKEN`) |
 
-Design choices specific to control are listed in [docs/decisions.md](../../docs/decisions.md) (section "Control").
+Design choices specific to control are listed in [docs/reference/decisions.md](../../docs/reference/decisions.md) (section "Control").

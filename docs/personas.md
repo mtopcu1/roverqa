@@ -1,6 +1,8 @@
 # Personas
 
-A persona is who the agent pretends to be: a short prompt, plus behaviour hints the brain gets as "Your habits". New projects start with five defaults. You can edit or delete them.
+A persona is who the agent pretends to be: a short prompt, plus behaviour hints the brain gets as "Your habits". New projects start with five defaults. You can edit or delete them under **Personas** in the dashboard, or with the API below. For anyone tuning what agents try.
+
+Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses the persona while it explores).
 
 ## Defaults
 
@@ -26,9 +28,9 @@ A persona is who the agent pretends to be: a short prompt, plus behaviour hints 
      | jq '.personas[].name'
    ```
    - `<CONTROL_URL>`: where control runs, e.g. `http://localhost:8640`.
-   - `<API_TOKEN>`: a token from **Settings → Tokens**.
+   - `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
    - `<APP_URL>`: the app under test.
-   - `<ENDPOINT_ID>`: a vision endpoint id from **Settings → Vision**.
+   - `<ENDPOINT_ID>`: a vision endpoint id (`vep_…`) from **Settings → Vision models**.
 
 2. Change a persona's prompt or habits. You can also do this in the dashboard under **Personas**.
 

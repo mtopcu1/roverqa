@@ -28,6 +28,18 @@ One or two sentences: what this is and who it's for.
 ## Reference                 ← optional: all options in a table
 ```
 
+## Two layers
+
+| Layer | Where | For | Rules |
+|---|---|---|---|
+| User docs | `docs/*.md` | People installing and running Rover | Everything on this page, strictly. Short. |
+| Reference | `docs/reference/*.md` | Contributors, coding agents, the curious | Same tone and formatting, but may be long and complete: internals, protocol, state machines, defaults, decisions. |
+
+- Every user doc has a `Deeper:` line under its intro that links its reference page(s).
+- A reference page links back to its user doc in its intro.
+- Every doc is listed in [index.md](index.md).
+- Terms come from [reference/glossary.md](reference/glossary.md): one term per concept.
+
 ## Instructions: copy, paste, change values
 
 Every step is something the reader can paste as-is. Values they must change are `<UPPER_CASE>` placeholders, explained right below the block.
@@ -36,6 +48,14 @@ Every step is something the reader can paste as-is. Values they must change are 
 curl http://<GPU_HOST>:8000/v1/models
 ```
 - `<GPU_HOST>`: name or IP of the machine running the model.
+
+Standard placeholders, the same in every doc:
+
+| Placeholder | Means |
+|---|---|
+| `<CONTROL_URL>` | Control's URL, e.g. `http://localhost:8640` |
+| `<API_TOKEN>` | An API token ([how to get one](settings.md#get-an-api-token)) |
+| `<PROJECT_ID>` | A project id, `prj_…` |
 
 Rules for code blocks:
 - One block per step, never more than one task per block.
@@ -60,3 +80,8 @@ Rules for code blocks:
 
 - A how-to fits on one screen per section. If a section grows past ~30 lines, split it or move details to a **Reference** section.
 - Link instead of repeating. One fact lives in one place.
+- Docs describe what the code on `main` does. Check commands and flags against the code, not memory.
+
+## Links
+
+Relative links only, with anchors where they help. CI checks every link offline (`links` job): a moved file or renamed heading fails the build.

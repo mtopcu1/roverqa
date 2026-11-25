@@ -1,0 +1,72 @@
+# Troubleshooting
+
+The most common problems in one place, by symptom. Each guide has its own table for its topic; this page links there. For anyone whose Rover isn't doing what they expect.
+
+Deeper: [reference/settings.md](reference/settings.md#system-health) (what each health check tests).
+
+## Start here
+
+```mermaid
+flowchart TD
+  A["Something is wrong"] --> H["Open Settings → Health"]
+  H -- "a row is red or orange" --> F["Copy that row's fix"]
+  H -- "all green" --> L["Read the logs:<br/>docker compose logs bootstrap agent"]
+```
+
+Every health row has a copyable fix. Most problems show up there first.
+
+## Starting the stack
+
+| Symptom | Fix |
+|---|---|
+| `required variable ROVERQA_ADMIN_PASSWORD is missing` | Create `deploy/.env` from `deploy/.env.example` ([quickstart](quickstart.md) step 3). |
+| `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
+| `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
+| Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
+| `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
+
+## No steps in the Live feed
+
+| Symptom | Fix |
+|---|---|
+| `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Secrets**, then **Runs → New run**. |
+| `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
+| Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
+| Live feed says "No steps yet" | No run is going. **Runs → New run**. |
+| The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
+
+## Vision model
+
+| Symptom | Fix |
+|---|---|
+| `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name. Use the IP ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
+| `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
+| `402 … requires more credits` | Top up the hosted account. |
+| `429 … rate-limited upstream` | The provider is busy; Rover retries. |
+| Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
+
+## Exploring and findings
+
+| Symptom | Fix |
+|---|---|
+| Many `act_failed` (missed clicks) | Check locate accuracy with `roverqa-agent doctor` ([reference/exploration.md](reference/exploration.md#troubleshooting)). |
+| Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
+| Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset hook, frozen clock, data seed ([add-your-app.md](add-your-app.md)). |
+| Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
+| By-design behaviour keeps coming back | Label the issue `rover:intended`, or add a known limit. |
+
+## Agent hosts
+
+| Symptom | Fix |
+|---|---|
+| Join token rejected or expired | Tokens work once, for 60 minutes ([agent-hosts.md](agent-hosts.md#troubleshooting)). |
+| Jobs fail with "never connected" | Agent containers can't reach control: `ROVERQA_AGENT_NETWORK` or `ROVERQA_AGENT_CONTROL_URL`. |
+| Host **degraded** | Docker socket not mounted, or the agent image isn't on the host. |
+
+## Start over
+
+```bash
+docker compose -f deploy/docker-compose.yml down -v
+```
+
+This removes all volumes: map, steps, findings, secrets and the agent token. Then follow the [quickstart](quickstart.md) from step 5.

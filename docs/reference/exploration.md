@@ -1,6 +1,6 @@
 # Exploration (agent side)
 
-How a Rover agent explores an app: it asks memory where to go, routes there without thinking per step, works through a checklist on arrival, and checks every action's effect itself. For people running or tuning agents.
+Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: it asks memory where to go, routes there without thinking per step, works through a checklist on arrival, and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
 
 ## The loop
 
@@ -112,7 +112,7 @@ Targets under ~50 px get a second, cropped locate pass. The refined point must s
 
 | Symptom | Fix |
 |---|---|
-| Many `act_failed` on small links | Check the vision model's locate accuracy (`doctor`); keep `crop_when_region_known` on so deep-locate runs. |
+| Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
-| `shortlist()` is always empty | Control doesn't serve `steer.shortlist` yet, or is offline; the agent falls back to free exploration. |
+| `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |
