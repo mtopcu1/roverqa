@@ -28,7 +28,7 @@
    "screens_visited": 12,
    "flows_covered": 3,
    "steps": 76,
-   "findings_reported": 1,
+   "findings_reported": 3,
    "brain_tokens": {
     "input": 21303,
     "output": 5004,

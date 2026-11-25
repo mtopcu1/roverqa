@@ -2576,6 +2576,48 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/findings/repro-log": {
+      "get": {
+        "operationId": "exportReproLog",
+        "summary": "Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset)",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproLogExport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/findings/sync-issues": {
       "post": {
         "operationId": "syncIssues",
@@ -4835,6 +4877,43 @@
               },
               "type": {
                 "type": "string",
+                "const": "repro.analysis"
+              },
+              "payload": {
+                "$ref": "#/components/schemas/ReproAnalysisResult"
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
                 "const": "usage"
               },
               "payload": {
@@ -5069,6 +5148,301 @@
           "stopping",
           "updating"
         ]
+      },
+      "AnalysisAction": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scroll": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "up",
+                      "down",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "distance_px": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "direction",
+                  "distance_px"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "type",
+          "target",
+          "text",
+          "key",
+          "scroll",
+          "offset_ms",
+          "duration_ms"
+        ],
+        "additionalProperties": false
+      },
+      "AnalysisStep": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "step_id": {
+            "type": "string",
+            "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+          },
+          "tool": {
+            "$ref": "#/components/schemas/StepTool"
+          },
+          "instruction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thought": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replayable": {
+            "type": "boolean"
+          },
+          "trigger": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "gap_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "wait_before_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalysisAction"
+            }
+          },
+          "screen_before": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "screen_after": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenDescription"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenDescription"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scroll_after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScrollState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "exit",
+                  "local",
+                  "inert"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "failed",
+                  "partial"
+                ]
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "n",
+          "step_id",
+          "tool",
+          "instruction",
+          "thought",
+          "replayable",
+          "trigger",
+          "started_at",
+          "gap_ms",
+          "duration_ms",
+          "wait_before_ms",
+          "actions",
+          "screen_before",
+          "screen_after",
+          "before",
+          "after",
+          "scroll_after",
+          "outcome",
+          "result"
+        ],
+        "additionalProperties": false
       },
       "ApiError": {
         "type": "object",
@@ -5477,6 +5851,14 @@
         ],
         "additionalProperties": false
       },
+      "CandidateLayer": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "recorded",
+          "inferred"
+        ]
+      },
       "Claim": {
         "type": "object",
         "properties": {
@@ -5744,7 +6126,13 @@
               "dedupe_threshold": 0.92,
               "seen_again_throttle_hours": 24,
               "dedupe_recent_closed_days": 30,
-              "known_limit_threshold": 0.9
+              "known_limit_threshold": 0.9,
+              "repro_layers": {
+                "enabled": true,
+                "max_candidates": 2,
+                "max_hypotheses": 5,
+                "inferred": true
+              }
             },
             "$ref": "#/components/schemas/FindingsPolicy"
           }
@@ -7257,6 +7645,16 @@
               "$ref": "#/components/schemas/ReproAttempt"
             }
           },
+          "repro_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproAnalysis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "issue": {
             "anyOf": [
               {
@@ -7313,7 +7711,8 @@
               "retry_repro",
               "reject",
               "mark_known_limit",
-              "file_issue"
+              "file_issue",
+              "analyze_repro"
             ]
           },
           "note": {
@@ -7440,6 +7839,15 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1
+          },
+          "repro_layers": {
+            "default": {
+              "enabled": true,
+              "max_candidates": 2,
+              "max_hypotheses": 5,
+              "inferred": true
+            },
+            "$ref": "#/components/schemas/ReproLayersPolicy"
           }
         },
         "required": [
@@ -7450,7 +7858,8 @@
           "dedupe_threshold",
           "seen_again_throttle_hours",
           "dedupe_recent_closed_days",
-          "known_limit_threshold"
+          "known_limit_threshold",
+          "repro_layers"
         ],
         "additionalProperties": false
       },
@@ -9153,6 +9562,19 @@
         ],
         "additionalProperties": false
       },
+      "HypothesisStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "running",
+          "reproduced",
+          "partial",
+          "not_reproduced",
+          "path_failed",
+          "skipped",
+          "error"
+        ]
+      },
       "IdentityKey": {
         "type": "object",
         "properties": {
@@ -9693,6 +10115,26 @@
                   "reported_steps": {
                     "default": "",
                     "type": "string"
+                  },
+                  "purpose": {
+                    "default": "confirm",
+                    "type": "string",
+                    "enum": [
+                      "confirm",
+                      "shorten"
+                    ]
+                  },
+                  "hypothesis_id": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^hyp_[0-9A-Za-z]{4,40}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -9705,9 +10147,21 @@
                   "title",
                   "expected",
                   "actual",
-                  "reported_steps"
+                  "reported_steps",
+                  "purpose",
+                  "hypothesis_id"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repro_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproAnalysisRequest"
               },
               {
                 "type": "null"
@@ -10907,6 +11361,305 @@
         ],
         "additionalProperties": false
       },
+      "ReproAnalysis": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/ReproAnalysisStatus"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "flaky": {
+            "type": "boolean"
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "short_path": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          },
+          "full_path": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          },
+          "hypotheses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproHypothesis"
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "replays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "analyses": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steps_before": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steps_after": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "replays",
+              "analyses",
+              "steps_before",
+              "steps_after"
+            ],
+            "additionalProperties": false
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "stage",
+          "layer",
+          "verified",
+          "flaky",
+          "cause",
+          "short_path",
+          "full_path",
+          "hypotheses",
+          "metrics",
+          "note",
+          "started_at",
+          "ended_at"
+        ],
+        "additionalProperties": false
+      },
+      "ReproAnalysisRequest": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "inferred"
+            ]
+          },
+          "finding": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "severity": {
+                "$ref": "#/components/schemas/Severity"
+              },
+              "expected": {
+                "type": "string"
+              },
+              "actual": {
+                "type": "string"
+              },
+              "symptom_check": {
+                "type": "string"
+              },
+              "reported_steps": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "severity",
+              "expected",
+              "actual",
+              "symptom_check",
+              "reported_steps"
+            ],
+            "additionalProperties": false
+          },
+          "steps": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalysisStep"
+            }
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "viewport": {
+                "type": "object",
+                "properties": {
+                  "width": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "locale": {
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "app_clock": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "viewport",
+              "locale",
+              "timezone",
+              "app_clock"
+            ],
+            "additionalProperties": false
+          },
+          "tried": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriedCandidate"
+            }
+          },
+          "max": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "finding_id",
+          "layer",
+          "finding",
+          "steps",
+          "environment",
+          "tried",
+          "max"
+        ],
+        "additionalProperties": false
+      },
+      "ReproAnalysisResult": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "inferred"
+            ]
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproCandidate"
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "finding_id",
+          "job_id",
+          "layer",
+          "candidates",
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "ReproAnalysisStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "error"
+        ]
+      },
       "ReproAttempt": {
         "type": "object",
         "properties": {
@@ -11000,6 +11753,361 @@
         ],
         "additionalProperties": false
       },
+      "ReproCandidate": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "causes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step_id": {
+                  "type": "string",
+                  "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "step_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "setup": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "before_step_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "action": {
+                  "$ref": "#/components/schemas/SetupAction"
+                }
+              },
+              "required": [
+                "before_step_id",
+                "action"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "summary",
+          "causes",
+          "setup"
+        ],
+        "additionalProperties": false
+      },
+      "ReproHypothesis": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^hyp_[0-9A-Za-z]{4,40}$"
+          },
+          "layer": {
+            "$ref": "#/components/schemas/CandidateLayer"
+          },
+          "rank": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "summary": {
+            "type": "string"
+          },
+          "causes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step_id": {
+                  "type": "string",
+                  "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "step_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "setup": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "before_step_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "action": {
+                  "$ref": "#/components/schemas/SetupAction"
+                }
+              },
+              "required": [
+                "before_step_id",
+                "action"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/HypothesisStatus"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^job_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reproduced": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "layer",
+          "rank",
+          "summary",
+          "causes",
+          "setup",
+          "path",
+          "status",
+          "job_id",
+          "attempts",
+          "reproduced",
+          "note",
+          "created_at",
+          "ended_at"
+        ],
+        "additionalProperties": false
+      },
+      "ReproLayer": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "recorded",
+          "inferred",
+          "unexplained"
+        ]
+      },
+      "ReproLayersPolicy": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "max_candidates": {
+            "default": 2,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 5
+          },
+          "max_hypotheses": {
+            "default": 5,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 20
+          },
+          "inferred": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "max_candidates",
+          "max_hypotheses",
+          "inferred"
+        ],
+        "additionalProperties": false
+      },
+      "ReproLogEntry": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "flaky": {
+            "type": "boolean"
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "replays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "analyses": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steps_before": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steps_after": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "replays",
+              "analyses",
+              "steps_before",
+              "steps_after"
+            ],
+            "additionalProperties": false
+          },
+          "hypotheses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproHypothesis"
+            }
+          }
+        },
+        "required": [
+          "finding_id",
+          "title",
+          "severity",
+          "status",
+          "layer",
+          "verified",
+          "flaky",
+          "cause",
+          "metrics",
+          "hypotheses"
+        ],
+        "additionalProperties": false
+      },
+      "ReproLogExport": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "exported_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproLogEntry"
+            }
+          }
+        },
+        "required": [
+          "project_id",
+          "exported_at",
+          "findings"
+        ],
+        "additionalProperties": false
+      },
       "ReproStep": {
         "type": "object",
         "properties": {
@@ -11068,6 +12176,35 @@
                 "type": "null"
               }
             ]
+          },
+          "setup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/ReproStepRole"
+          },
+          "relevance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StepRelevance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -11077,6 +12214,17 @@
           "trigger"
         ],
         "additionalProperties": false
+      },
+      "ReproStepRole": {
+        "type": "string",
+        "enum": [
+          "preamble",
+          "route",
+          "step",
+          "cause",
+          "setup",
+          "trigger"
+        ]
       },
       "ResolvePairRequest": {
         "type": "object",
@@ -11671,6 +12819,22 @@
               "minimum": 0,
               "maximum": 9007199254740991
             }
+          },
+          "repro_layers": {
+            "default": {
+              "analysed": 0,
+              "pending": 0,
+              "direct": 0,
+              "recorded": 0,
+              "inferred": 0,
+              "unexplained": 0,
+              "flaky": 0,
+              "replays": 0,
+              "avg_steps_before": 0,
+              "avg_steps_after": 0,
+              "findings": []
+            },
+            "$ref": "#/components/schemas/RunReproLayers"
           }
         },
         "required": [
@@ -11689,7 +12853,8 @@
           "vision_calls",
           "brain",
           "vision",
-          "agent_counters"
+          "agent_counters",
+          "repro_layers"
         ],
         "additionalProperties": false
       },
@@ -11781,6 +12946,118 @@
           "brain_tokens",
           "vision_tokens",
           "mission_outcome"
+        ],
+        "additionalProperties": false
+      },
+      "RunReproLayers": {
+        "type": "object",
+        "properties": {
+          "analysed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "direct": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "recorded": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "inferred": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "unexplained": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "flaky": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "replays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "avg_steps_before": {
+            "type": "number",
+            "minimum": 0
+          },
+          "avg_steps_after": {
+            "type": "number",
+            "minimum": 0
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "finding_id": {
+                  "type": "string",
+                  "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+                },
+                "layer": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ReproLayer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "replays": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "steps_before": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "steps_after": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "finding_id",
+                "layer",
+                "replays",
+                "steps_before",
+                "steps_after"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "analysed",
+          "pending",
+          "direct",
+          "recorded",
+          "inferred",
+          "unexplained",
+          "flaky",
+          "replays",
+          "avg_steps_before",
+          "avg_steps_after",
+          "findings"
         ],
         "additionalProperties": false
       },
@@ -12984,6 +14261,75 @@
         ],
         "additionalProperties": false
       },
+      "SetupAction": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "wait",
+              "reload",
+              "scroll",
+              "act"
+            ]
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1
+          },
+          "wait_ms": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 600000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scroll": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "up",
+                      "down",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  "to_end": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "direction",
+                  "to_end"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "instruction",
+          "wait_ms",
+          "scroll"
+        ],
+        "additionalProperties": false
+      },
       "Severity": {
         "type": "string",
         "enum": [
@@ -13478,6 +14824,13 @@
           "page"
         ],
         "additionalProperties": false
+      },
+      "StepRelevance": {
+        "type": "string",
+        "enum": [
+          "verified",
+          "likely"
+        ]
       },
       "StepTimings": {
         "type": "object",
@@ -14239,6 +15592,52 @@
         ],
         "additionalProperties": false
       },
+      "TriedCandidate": {
+        "type": "object",
+        "properties": {
+          "layer": {
+            "$ref": "#/components/schemas/CandidateLayer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/HypothesisStatus"
+          },
+          "reproduced": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "layer",
+          "summary",
+          "steps",
+          "status",
+          "reproduced",
+          "attempts",
+          "note"
+        ],
+        "additionalProperties": false
+      },
       "UncertainPair": {
         "type": "object",
         "properties": {
@@ -14782,7 +16181,8 @@
               "grey_zone",
               "symptom_check",
               "mission_split",
-              "embed"
+              "embed",
+              "repro_analysis"
             ]
           },
           "model": {

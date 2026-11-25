@@ -154,7 +154,7 @@ export class ReproRunner {
     };
   }
 
-  /** Symptom question on the final screen (crop first when the region is known). */
+  /** Symptom question on the final screen (full screenshot; legacy: crop first when the region is known). */
   private async check(h: Hands): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
     const shot = imageRefFor(png);
@@ -162,7 +162,10 @@ export class ReproRunner {
     const bpng = this.beforeTrigger;
     this.beforeTrigger = null;
     const before = bpng ? { png: bpng, ref: imageRefFor(bpng) } : null;
-    const r = await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, before);
+    const decisionOnFull = this.d.assignment.vision.cost.symptom_decision_on_full;
+    const r = await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, before, {
+      decisionOnFull,
+    });
     if (r.check.image.sha256 !== shot.sha256) this.d.link.putBlob(r.check.image.sha256, r.png, r.check.image.mime);
     const b = r.check.before_image;
     if (b && r.beforePng) this.d.link.putBlob(b.sha256, r.beforePng, b.mime);

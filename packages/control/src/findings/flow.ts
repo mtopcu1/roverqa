@@ -207,6 +207,8 @@ export class FindingsPipeline implements FindingsFlow {
       expected: f.expected,
       actual: f.actual,
       reported_steps: f.reported_steps,
+      purpose: 'confirm',
+      hypothesis_id: null,
     };
   }
 

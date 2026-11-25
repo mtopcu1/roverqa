@@ -15,6 +15,7 @@ import {
   type LiveEvent,
   type MapCorrection,
   type OperationId,
+  reproLogEntry,
   type SecretMeta,
   Settings,
   type Step,
@@ -44,6 +45,8 @@ export interface FixtureOptions {
   latencyMs?: number;
   /** Interval for the live replay ticker, in real ms. Default 500. */
   tickMs?: number;
+  /** When set, filing an issue fails with this message, as control answers a GitHub failure (503). */
+  fileIssueError?: string;
 }
 
 export interface SettingsFixtures {
@@ -845,14 +848,26 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       ),
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
     syncIssues: () => ({ checked: data.findings.filter((f) => f.status === 'filed').length, intended: 0, finished: 0, errors: [] }),
+    exportReproLog: () => ({
+      project_id: data.project.id,
+      exported_at: new Date(now()).toISOString(),
+      findings: data.findings.flatMap((f) => reproLogEntry(f) ?? []),
+    }),
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
+      if (a.body!.action === 'analyze_repro') {
+        if (f.status !== 'confirmed' && f.status !== 'filed')
+          throw new ApiRequestError(409, 'conflict', 'only confirmed or filed findings can be analysed');
+        return f;
+      }
+      const action = a.body!.action;
       const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const)[
-        a.body!.action
+        action
       ];
       const at = new Date(now()).toISOString();
       if (to === 'filed') {
         if (f.status !== 'confirmed') throw new ApiRequestError(409, 'conflict', 'only confirmed findings can be filed');
+        if (opts.fileIssueError) throw new ApiRequestError(503, 'unavailable', opts.fileIssueError);
         const repo = data.project.github?.repo ?? 'example-org/app';
         const number = Math.max(0, ...data.findings.map((x) => x.issue?.number ?? 0)) + 1;
         f.issue = {

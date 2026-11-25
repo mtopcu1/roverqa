@@ -26,7 +26,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   repro_queued: { label: 'Repro', tone: 'violet' },
   repro_running: { label: 'Repro', tone: 'violet' },
   reproduced: { label: 'Repro', tone: 'violet' },
-  confirmed: { label: 'Confirmed', tone: 'danger' },
+  confirmed: { label: 'Confirmed', tone: 'accent' },
   filed: { label: 'Filed', tone: 'info' },
   unconfirmed: { label: 'Unconfirmed', tone: 'neutral' },
   dropped: { label: 'Dropped', tone: 'neutral' },
@@ -42,9 +42,9 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
 /** Filter chips on the findings page, in display order. */
 export const FINDING_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
+  { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
   { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced'] },
   { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
-  { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
   { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
   { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit', 'rejected_at_gate'] },
 ] as const satisfies readonly { key: string; label: string; statuses: readonly FindingStatus[] | null }[];
@@ -114,7 +114,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
     key: 'confirmed',
     label: 'Confirmed',
     state: s === 'confirmed' ? 'current' : s === 'filed' ? 'done' : 'pending',
-    tone: 'danger',
+    tone: 'accent',
   });
   stages.push({
     key: 'issue',
@@ -132,6 +132,38 @@ export function findingActions(status: FindingStatus): { retry: boolean; reject:
   );
   const reject = ['suspect', 'repro_queued', 'unconfirmed', 'flaky', 'not_reproduced', 'reproduced', 'rejected_at_gate'].includes(status);
   return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed' };
+}
+
+/** Confirmed findings first (they need the user), then the rest in their given order. */
+export function confirmedFirst<T extends Pick<Finding, 'status'>>(findings: readonly T[]): T[] {
+  return [...findings.filter((f) => f.status === 'confirmed'), ...findings.filter((f) => f.status !== 'confirmed')];
+}
+
+/**
+ * Why a finding has no action to take right now, as one line for the finding page ("Waiting for repro · attempt
+ * 2/3"). Null when there is nothing worth saying (confirmed: the button says it; filed: the issue link says it).
+ */
+export function findingReason(f: Pick<Finding, 'status' | 'repro_attempts' | 'history' | 'gate'>, attemptsPerRepro = 3): string | null {
+  const done = f.repro_attempts.filter((a) => a.outcome !== null).length;
+  const note = f.history.at(-1)?.note?.trim() || null;
+  const withNote = (s: string) => (note ? `${s}: ${note}` : s);
+  switch (f.status) {
+    case 'suspect':
+      return 'Suspect · waiting for the repro to be queued';
+    case 'repro_queued':
+      return `Waiting for repro · attempt ${Math.min(done + 1, attemptsPerRepro)}/${attemptsPerRepro}`;
+    case 'repro_running':
+      return `Repro running · attempt ${Math.min(Math.max(f.repro_attempts.length, 1), attemptsPerRepro)}/${attemptsPerRepro}`;
+    case 'reproduced':
+      return 'Reproduced · checking for duplicates';
+    case 'rejected_at_gate':
+      return `Rejected at the gate: ${f.gate?.reason ?? note ?? 'no reason recorded'}`;
+    case 'confirmed':
+    case 'filed':
+      return null;
+    default:
+      return withNote(FINDING_UI[f.status].label);
+  }
 }
 
 // ------------------------------------------------------------------ runs and agents

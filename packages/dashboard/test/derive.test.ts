@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import {
   agentBadge,
+  confirmedFirst,
   countByGroup,
   coverageByArea,
   findingActions,
+  findingReason,
   forecast,
   layoutMap,
   lifecycle,
@@ -56,12 +58,26 @@ describe('findings', () => {
     expect(lifecycle({ ...base, status: 'known_limit' }).map((s) => s.label)).toEqual(['Suspect', 'Known limit']);
   });
   it('counts filter groups', () => {
-    expect(countByGroup(b.findings)).toEqual({ all: 3, suspect: 1, repro: 0, confirmed: 1, filed: 1, dismissed: 0 });
+    expect(countByGroup(b.findings)).toEqual({ all: 5, suspect: 1, repro: 0, confirmed: 2, filed: 2, dismissed: 0 });
   });
   it('offers only actions the contract allows', () => {
     expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false });
     expect(findingActions('confirmed').file).toBe(true);
     expect(findingActions('filed')).toEqual({ retry: false, reject: false, knownLimit: false, file: false });
+    expect(confirmedFirst(b.findings).map((f) => f.status)[0]).toBe('confirmed');
+    const base = { repro_attempts: [], history: [], gate: null };
+    expect(findingReason({ ...base, status: 'confirmed' })).toBeNull();
+    expect(findingReason({ ...base, status: 'filed' })).toBeNull();
+    const confirmed = b.findings.find((x) => x.status === 'confirmed')!;
+    expect(findingReason({ ...confirmed, status: 'repro_queued' })).toBe(
+      `Waiting for repro · attempt ${confirmed.repro_attempts.length + 1}/3`,
+    );
+    expect(findingReason({ ...base, status: 'rejected_at_gate', gate: { reason: 'missed click' } } as never)).toBe(
+      'Rejected at the gate: missed click',
+    );
+    expect(findingReason({ ...base, status: 'duplicate', history: [{ note: 'duplicate of fnd_x' }] } as never)).toBe(
+      'Duplicate: duplicate of fnd_x',
+    );
   });
 });
 

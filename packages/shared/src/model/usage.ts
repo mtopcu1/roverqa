@@ -13,7 +13,7 @@ export const UsageRecord = named(
     project_id: id('project'),
     at: Timestamp,
     source: z.enum(['brain', 'vision', 'embedder']),
-    purpose: z.enum(['brain_turn', 'describe', 'plan', 'locate', 'grey_zone', 'symptom_check', 'mission_split', 'embed']),
+    purpose: z.enum(['brain_turn', 'describe', 'plan', 'locate', 'grey_zone', 'symptom_check', 'mission_split', 'embed', 'repro_analysis']),
     model: z.string(),
     agent_id: id('agent').nullable(),
     job_id: id('job').nullable(),

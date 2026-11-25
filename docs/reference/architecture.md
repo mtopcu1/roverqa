@@ -56,7 +56,7 @@ SQLite schema: `packages/control/migrations/0001_init.sql`. Vectors live in sqli
 
 ## Findings flow
 
-`report_suspect` → the agent's **gate** (symptom vision check on a crop + the last act's verification) → `finding.suspect` (durable) → control stores `suspect` or `rejected_at_gate` → known limit? → duplicate of a confirmed bug? → **repro job** on a fresh app: the recorded steps replayed N times, symptom check per attempt → `reproduced` (≥ 2/3), `flaky` (1/3) or `not_reproduced` (0/3) → dedupe → `confirmed` → evidence branch + GitHub issue with `raw/<sha>/` image links → `filed`. The allowed transitions are in `FINDING_TRANSITIONS`; details in [findings.md](findings.md), setup in [docs/findings.md](../findings.md).
+`report_suspect` → the agent's **gate** (symptom vision check on the full screenshot + the last act's verification) → `finding.suspect` (durable) → control stores `suspect` or `rejected_at_gate` → known limit? → duplicate of a confirmed bug? → **repro job** on a fresh app: the recorded steps replayed N times, symptom check per attempt → `reproduced` (≥ 2/3), `flaky` (1/3) or `not_reproduced` (0/3) → dedupe → `confirmed` → evidence branch + GitHub issue with `raw/<sha>/` image links → `filed`. The allowed transitions are in `FINDING_TRANSITIONS`; details in [findings.md](findings.md), setup in [docs/findings.md](../findings.md).
 
 ## Agent ↔ control protocol
 

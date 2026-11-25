@@ -95,8 +95,8 @@ export const VisionCostPolicy = named(
     /** Recent described screenshots `skip_identical` compares with (1 = only the last one). */
     reuse_recent_descriptions: z.number().int().min(1).max(16).default(4),
     /**
-     * Suspect gate and repro checks: the final yes/no is asked on the full screenshot. A crop is only asked when its
-     * region is certain (repro crop hints), and a crop that doesn't show the symptom falls back to the full image.
+     * Suspect gate and repro checks: the yes/no is asked on the full screenshot only, so it never depends on a crop
+     * region being right. Off: the older crop-first order, where a crop "yes" is final and a "no" falls back to full.
      */
     symptom_decision_on_full: z.boolean().default(true),
     /** Describe and symptom prompts also ask "is any content cut off, clipped or overlapping?" and "is any text hard to read?". */
@@ -437,6 +437,20 @@ export const UsageCaps = named(
 );
 export type UsageCaps = z.infer<typeof UsageCaps>;
 
+export const ReproLayersPolicy = named(
+  'ReproLayersPolicy',
+  z.object({
+    enabled: z.boolean().default(true),
+    /** Layer 2: candidates the brain returns and control replays (best + runner-up). */
+    max_candidates: z.number().int().positive().max(5).default(2),
+    /** Layer 3: hypotheses replayed at most per finding (a count, never a time limit). */
+    max_hypotheses: z.number().int().positive().max(20).default(5),
+    /** Try layer 3 (agent-performed setup steps). Off: a finding that layer 1 and 2 can't shorten is unexplained. */
+    inferred: z.boolean().default(true),
+  }),
+);
+export type ReproLayersPolicy = z.infer<typeof ReproLayersPolicy>;
+
 export const FindingsPolicy = named(
   'FindingsPolicy',
   z.object({
@@ -454,6 +468,11 @@ export const FindingsPolicy = named(
     dedupe_recent_closed_days: z.number().int().positive().default(30),
     /** Cosine between a suspect and a known-limit text above which the suspect is closed as known_limit. */
     known_limit_threshold: z.number().min(0).max(1).default(0.9),
+    /**
+     * Repro cause analysis after confirmation (docs/findings.md#shortest-repro-path): look for the shortest path that
+     * still reproduces, layer by layer. Never delays confirmation or filing.
+     */
+    repro_layers: ReproLayersPolicy.default(ReproLayersPolicy.parse({})),
   }),
 );
 export type FindingsPolicy = z.infer<typeof FindingsPolicy>;
