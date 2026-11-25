@@ -129,11 +129,11 @@ function vec(c: number, axis = 1): Float32Array {
   return normalise(v);
 }
 
-function setup(opts: { images?: boolean } = {}) {
-  const env = mapEnv();
-  seedParents(env);
+function setup(opts: { images?: boolean; env?: ReturnType<typeof mapEnv>; shots?: Map<string, Buffer> } = {}) {
+  const env = opts.env ?? mapEnv();
+  if (!opts.env) seedParents(env);
   const table = new Map<string, Float32Array>();
-  const images = new Map<string, Buffer>();
+  const images = opts.shots ?? new Map<string, Buffer>();
   const engine = new MapEngine({
     db: env.db,
     embedder: new TableEmbedder(table),
@@ -173,7 +173,7 @@ function setup(opts: { images?: boolean } = {}) {
     };
   };
   const screenNames = () => (env.db.prepare('SELECT name FROM screens ORDER BY rowid').all() as { name: string }[]).map((r) => r.name);
-  return { env, engine, obs, screenNames };
+  return { env, engine, obs, screenNames, images };
 }
 
 const taskDetail = (title: string): Partial<ScreenDescription> => ({
@@ -255,5 +255,68 @@ describe('identity v3: matching', () => {
     const before = env.db.prepare('SELECT observation_id, screen_id, method FROM screen_members ORDER BY observation_id').all();
     await engine.rebuild(fixtures().project.id);
     expect(env.db.prepare('SELECT observation_id, screen_id, method FROM screen_members ORDER BY observation_id').all()).toEqual(before);
+  });
+});
+
+describe('identity v3: cleanup of an existing map', () => {
+  /** An old map: built without screenshots (text only), so every task page is its own screen. */
+  async function oldMap() {
+    const old = setup({ images: false });
+    const pages = [
+      old.obs(taskDetail('Audit site navigation'), vec(1), shot(detail(0, 120))),
+      old.obs(taskDetail('Fix footer links'), vec(0.95, 2), shot(detail(3, 60))),
+      old.obs({ ...taskDetail('Cookie banner'), app_area: 'Task' }, vec(0.95, 3), shot(detail(1, 90), true)),
+      old.obs({ app_area: 'Tasks', screen_kind: 'list', title: 'Tasks' }, vec(0.5, 4), shot(list(9))),
+    ];
+    for (const o of pages) await old.engine.ingestObservation(o);
+    expect(old.screenNames()).toEqual(['Tasks › Detail', 'Tasks › Detail (2)', 'Task › Detail', 'Tasks › List']);
+    return old;
+  }
+
+  it('merges the duplicates once, as undoable corrections that hold under a text-only replay', async () => {
+    const old = await oldMap();
+    // The upgraded control: same data (stored vectors), screenshots available.
+    const up = setup({ env: old.env, shots: old.images });
+    const r = await up.engine.mergeIdentityDuplicates();
+    expect(r).toEqual([
+      {
+        project_id: fixtures().project.id,
+        before: { screens: 4, open_pairs: 0 },
+        after: { screens: 2, open_pairs: 0 },
+        merged: 1,
+        groups: [['Tasks › Detail', 'Tasks › Detail (2)', 'Task › Detail']],
+      },
+    ]);
+    expect(old.env.db.prepare('SELECT kind, created_by FROM corrections').all()).toEqual([
+      { kind: 'merge', created_by: 'system:identity-v3' },
+    ]);
+    // Once per project.
+    expect(await up.engine.mergeIdentityDuplicates()).toEqual([]);
+    // An older matcher (layout signal off) replays the corrections: the merge holds.
+    old.env.cfg.visual_match_threshold = 1;
+    await up.engine.rebuild(fixtures().project.id);
+    expect(up.screenNames()).toEqual(['Tasks › Detail', 'Tasks › List']);
+  });
+
+  it('never merges screens a user split apart', async () => {
+    const old = await oldMap();
+    const anchors = (old.env.db.prepare('SELECT canonical_observation_id AS o FROM screens ORDER BY rowid').all() as { o: string }[]).map(
+      (r) => r.o,
+    );
+    // The user merged the three task pages, then split the second one out again.
+    await old.engine.createCorrection(
+      fixtures().project.id,
+      { kind: 'merge', anchor_observation_ids: anchors.slice(0, 3), name: null, screen_ids_at_time: [] },
+      'user',
+    );
+    old.env.clock.advance(1000);
+    await old.engine.createCorrection(
+      fixtures().project.id,
+      { kind: 'split', groups: [[anchors[0]!, anchors[2]!], [anchors[1]!]], names: null, screen_id_at_time: 'scr_x' },
+      'user',
+    );
+    const up = setup({ env: old.env, shots: old.images });
+    const r = await up.engine.mergeIdentityDuplicates();
+    expect(r[0]).toMatchObject({ before: { screens: 3 }, after: { screens: 3 }, merged: 0 });
   });
 });

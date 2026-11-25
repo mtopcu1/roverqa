@@ -11,7 +11,7 @@ From the help text each command prints. `control …` runs as `pnpm --filter @ro
 
 | Command | Flags | Usage | Source |
 |---|---|---|---|
-| `control rebuild-map` | `--project` `--data-dir` `--embedder` | `control rebuild-map [--project ID] [--data-dir DIR] [--embedder e5\|hash]` | [control/src/cli/rebuild-map.ts](../../packages/control/src/cli/rebuild-map.ts) |
+| `control rebuild-map` | `--project` `--data-dir` `--embedder` `--no-merge` `--force` | `control rebuild-map [--project ID] [--data-dir DIR] [--embedder e5\|hash] [--no-merge] [--force]` | [control/src/cli/rebuild-map.ts](../../packages/control/src/cli/rebuild-map.ts) |
 | `control seed` | `--dataset` `--data-dir` `--embedder` `--password` | `control seed [--dataset taskboard] [--data-dir DIR] [--embedder e5\|hash] [--password PW]` | [control/src/cli/seed.ts](../../packages/control/src/cli/seed.ts) |
 | `control start` | `--config` `--data-dir` `--dashboard-dir` `--port` `--embedder` | `control start [--config FILE] [--data-dir DIR] [--dashboard-dir DIR] [--port N] [--embedder e5\|hash]` | [control/src/cli/start.ts](../../packages/control/src/cli/start.ts) |
 | `roverqa-agent doctor` | `--config` | `roverqa-agent doctor [--config <file>]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |

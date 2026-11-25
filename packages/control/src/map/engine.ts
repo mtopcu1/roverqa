@@ -395,6 +395,145 @@ export class MapEngine {
     return out;
   }
 
+  /**
+   * One-time cleanup of maps built by an older matcher (identity v3). For each project not done yet (or all, with
+   * `force`):
+   * 1. remember the current screens (which observations each one holds);
+   * 2. re-derive the keys and replay the map with the current matcher (`rebuild`);
+   * 3. every group of old screens the replay joined into one, plus screens that are one page by the v3 rules but the
+   *    replay order left apart (`duplicateGroups`), becomes one ordinary merge correction (`system:identity-v3`).
+   * The corrections keep the merges through any later replay (also by an older control), show in the corrections
+   * list and can be undone one by one; user corrections replay as before. Pairs of screens a user split or reviewed
+   * as "different" are never merged. Returns, per project, the screen and open-pair counts before and after and the
+   * merged groups (old screen names).
+   */
+  async mergeIdentityDuplicates(opts: { projectIds?: string[]; force?: boolean } = {}): Promise<IdentityCleanup[]> {
+    const marker = 'internal:map.identity_merge.v3';
+    const doneRow = one<{ value_json: string }>(this.db, 'SELECT value_json FROM settings WHERE key = ?', marker);
+    const done = new Set<string>(doneRow ? (JSON.parse(doneRow.value_json) as string[]) : []);
+    const projects =
+      opts.projectIds ?? all<{ project_id: string }>(this.db, 'SELECT DISTINCT project_id FROM observations').map((r) => r.project_id);
+    const out: IdentityCleanup[] = [];
+    for (const projectId of projects) {
+      if (done.has(projectId) && !opts.force) continue;
+      const counts = () => ({
+        screens: one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ?', projectId)!.n,
+        open_pairs: one<{ n: number }>(
+          this.db,
+          "SELECT COUNT(*) AS n FROM uncertain_pairs WHERE project_id = ? AND status = 'open'",
+          projectId,
+        )!.n,
+      });
+      const before = counts();
+      // 1. The old map: screen per observation, canonical and name per screen.
+      const oldScreen = new Map(
+        all<{ observation_id: string; screen_id: string }>(
+          this.db,
+          'SELECT m.observation_id, m.screen_id FROM screen_members m JOIN screens s ON s.id = m.screen_id WHERE s.project_id = ?',
+          projectId,
+        ).map((r) => [r.observation_id, r.screen_id]),
+      );
+      const oldInfo = new Map(
+        all<{ id: string; name: string; canonical_observation_id: string | null; rowid: number }>(
+          this.db,
+          'SELECT rowid, id, name, canonical_observation_id FROM screens WHERE project_id = ?',
+          projectId,
+        ).map((r) => [r.id, r]),
+      );
+      // 2. Replay with the current matcher.
+      await this.rebuild(projectId, 'matcher_change');
+      // 3. Old screens the replay joined, then what the replay order left apart.
+      const st = this.state(projectId);
+      const apart = this.keptApart(projectId, (o) => oldScreen.get(o));
+      const groups: { anchors: string[]; screen_ids: string[]; names: string[] }[] = [];
+      for (const sc of st.screens.values()) {
+        const olds = new Set<string>();
+        for (const [obsId, m] of st.members) if (m.screen_id === sc.id && oldScreen.has(obsId)) olds.add(oldScreen.get(obsId)!);
+        const ordered = [...olds]
+          .map((id) => oldInfo.get(id)!)
+          .filter((o) => o?.canonical_observation_id)
+          .sort((a, b) => a.rowid - b.rowid);
+        if (ordered.length < 2) continue;
+        if (ordered.some((a, i) => ordered.slice(i + 1).some((b) => apart.has(pairKey(a.id, b.id))))) continue;
+        groups.push({
+          anchors: ordered.map((o) => o.canonical_observation_id!),
+          screen_ids: ordered.map((o) => o.id),
+          names: ordered.map((o) => o.name),
+        });
+      }
+      for (const g of this.duplicateGroups(projectId)) {
+        groups.push({ anchors: g.map((s) => s.canonicals[0]!), screen_ids: g.map((s) => s.id), names: g.map((s) => s.name) });
+      }
+      if (groups.length > 0)
+        await this.createCorrections(
+          projectId,
+          groups.map((g) => ({ kind: 'merge', anchor_observation_ids: g.anchors, name: null, screen_ids_at_time: g.screen_ids })),
+          'system:identity-v3',
+        );
+      done.add(projectId);
+      upsert(this.db, 'settings', { key: marker, value_json: json([...done]), updated_at: this.now() });
+      out.push({ project_id: projectId, before, after: counts(), merged: groups.length, groups: groups.map((g) => g.names) });
+    }
+    return out;
+  }
+
+  /**
+   * Groups (oldest screen first) of screens in the current map that are one page by the v3 rules
+   * (`MatchState.samePage`), except pairs of screens a user kept apart.
+   */
+  duplicateGroups(projectId: string): ScreenState[][] {
+    const st = this.state(projectId);
+    const cfg = this.d.embedderConfig();
+    const screens = [...st.screens.values()];
+    const apart = this.keptApart(projectId, (o) => st.screenOf(o)?.id);
+    // Union-find over the same-page relation; a group never joins two screens kept apart.
+    const groupOf = new Map<string, ScreenState[]>(screens.map((s) => [s.id, [s]]));
+    for (let i = 0; i < screens.length; i++) {
+      for (let j = i + 1; j < screens.length; j++) {
+        const a = groupOf.get(screens[i]!.id)!;
+        const b = groupOf.get(screens[j]!.id)!;
+        if (a === b || !st.samePage(screens[i]!, screens[j]!, cfg)) continue;
+        if (a.some((x) => b.some((y) => apart.has(pairKey(x.id, y.id))))) continue;
+        const merged = [...a, ...b];
+        for (const s of merged) groupOf.set(s.id, merged);
+      }
+    }
+    const order = new Map(screens.map((s, i) => [s.id, i]));
+    return unique([...groupOf.values()])
+      .filter((g) => g.length > 1)
+      .map((g) => [...g].sort((x, y) => order.get(x.id)! - order.get(y.id)!))
+      .sort((x, y) => order.get(x[0]!.id)! - order.get(y[0]!.id)!);
+  }
+
+  /** Pairs of screens (`pairKey`) a user kept apart: a split put them in different groups, or a review said "different". */
+  private keptApart(projectId: string, screenOf: (observationId: string) => string | undefined): Set<string> {
+    const apart = new Set<string>();
+    for (const r of all<{ change_json: string }>(
+      this.db,
+      "SELECT change_json FROM corrections WHERE project_id = ? AND kind = 'split' AND undone_at IS NULL",
+      projectId,
+    )) {
+      const groups = (JSON.parse(r.change_json) as { groups: string[][] }).groups.map((g) =>
+        unique(g.map(screenOf).filter((x): x is string => !!x)),
+      );
+      for (let i = 0; i < groups.length; i++)
+        for (let j = i + 1; j < groups.length; j++)
+          for (const a of groups[i]!) for (const b of groups[j]!) if (a !== b) apart.add(pairKey(a, b));
+    }
+    for (const r of all<{ observation_id: string; candidate_anchor: string | null }>(
+      this.db,
+      `SELECT p.observation_id, s.canonical_observation_id AS candidate_anchor FROM pair_resolutions r
+         JOIN uncertain_pairs p ON p.observation_id = r.observation_id JOIN screens s ON s.id = p.candidate_screen_id
+        WHERE r.project_id = ? AND r.same = 0`,
+      projectId,
+    )) {
+      const a = screenOf(r.observation_id);
+      const b = r.candidate_anchor ? screenOf(r.candidate_anchor) : undefined;
+      if (a && b && a !== b) apart.add(pairKey(a, b));
+    }
+    return apart;
+  }
+
   /** Groups (oldest screen first) of same-key screens that share a canonical layout key. */
   layoutGroups(projectId: string): ScreenState[][] {
     const st = this.state(projectId);
@@ -600,6 +739,26 @@ export class MapEngine {
     });
     await this.rebuild(projectId, 'correction');
     return c;
+  }
+
+  /** Several corrections at once, replayed with one rebuild (system cleanups). */
+  async createCorrections(projectId: string, changes: MapCorrection['change'][], createdBy: string): Promise<void> {
+    const after = one<{ r: number | null }>(this.db, 'SELECT MAX(rowid) AS r FROM observations WHERE project_id = ?', projectId)?.r ?? 0;
+    this.db.transaction(() => {
+      changes.forEach((change, i) => {
+        upsert(this.db, 'corrections', {
+          id: newId('correction', this.d.clock.now().getTime() + i),
+          project_id: projectId,
+          kind: change.kind,
+          change_json: json(change),
+          created_at: this.now(),
+          created_by: createdBy,
+          undone_at: null,
+          after_observation_rowid: after,
+        });
+      });
+    })();
+    await this.rebuild(projectId, 'correction');
   }
 
   async undoCorrection(correctionId: string): Promise<MapCorrection> {
@@ -1211,6 +1370,25 @@ function cos(a: Float32Array, b: Float32Array): number {
 export function normaliseAction(instruction: string | null): string {
   const s = (instruction ?? '').trim().replace(/\s+/g, ' ');
   return s.length > 0 ? s : 'act';
+}
+
+function unique<T>(xs: T[]): T[] {
+  return [...new Set(xs)];
+}
+
+/** Order-independent key of a pair of screen ids. */
+function pairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** What the identity v3 cleanup did to one project. */
+export interface IdentityCleanup {
+  project_id: string;
+  before: { screens: number; open_pairs: number };
+  after: { screens: number; open_pairs: number };
+  merged: number;
+  /** Names of the old screens in each merge correction, survivor first. */
+  groups: string[][];
 }
 
 function dedupeConsecutive(xs: string[]): string[] {
