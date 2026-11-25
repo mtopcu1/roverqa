@@ -203,8 +203,12 @@ export class MapEngine {
     return sig;
   }
 
-  /** Compute missing layout signatures of a project's observations (before a rebuild reads them). */
-  private ensureVisuals(projectId: string): void {
+  /**
+   * Compute missing layout signatures of a project's observations (before a rebuild reads them). The first rebuild
+   * after an upgrade decodes every stored screenshot (~40 ms each): small batches, yielding in between, so control
+   * keeps answering agents and the dashboard meanwhile.
+   */
+  private async ensureVisuals(projectId: string): Promise<void> {
     if (!this.d.readImage) return;
     const missing = all<{ id: string }>(
       this.db,
@@ -213,10 +217,11 @@ export class MapEngine {
       projectId,
       VISUAL_VERSION,
     );
-    for (let i = 0; i < missing.length; i += 200) {
+    for (let i = 0; i < missing.length; i += 20) {
       this.db.transaction(() => {
-        for (const m of missing.slice(i, i + 200)) this.visualOf(m.id);
+        for (const m of missing.slice(i, i + 20)) this.visualOf(m.id);
       })();
+      if (i + 20 < missing.length) await new Promise((r) => setImmediate(r));
     }
   }
 
@@ -711,7 +716,7 @@ export class MapEngine {
       })();
     }
     await this.ensureIntentVecs(projectId);
-    this.ensureVisuals(projectId);
+    await this.ensureVisuals(projectId);
 
     let drv!: Derivation;
     this.db.transaction(() => {
