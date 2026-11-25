@@ -3,8 +3,10 @@ import {
   type AccountLimitSample,
   type Agent,
   type ApiResponse,
+  FINDING_KIND_UI,
   type Finding,
   type FindingStatus,
+  findingKind,
   type Job,
   type Mode,
   type Persona,
@@ -952,4 +954,46 @@ export function seesChips(d: {
   chips.push({ label: `scroll: ${more || (d.scrollable.vertical || d.scrollable.horizontal ? 'at end' : 'none')}`, tone: 'neutral' });
   for (const a of d.anomalies) chips.push({ label: `anomaly: ${a}`, tone: 'danger' });
   return chips;
+}
+
+// ------------------------------------------------------------------------------------------------ response time
+
+/** "1.8 s" for a time in ms. */
+export const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+/**
+ * The kind badge of a slow response ("Slow response 1.8 s") or no reaction ("No reaction"); null for a bug
+ * (docs/findings.md#slow-response-and-no-reaction).
+ */
+export function kindBadge(f: Pick<Finding, 'kind' | 'timing'>): { label: string; tone: Tone } | null {
+  const kind = findingKind(f);
+  if (kind === 'bug') return null;
+  const ms = f.timing?.discovery.response_ms;
+  if (kind === 'slow_response') return { label: `${FINDING_KIND_UI[kind].label}${ms != null ? ` ${secondsText(ms)}` : ''}`, tone: 'warn' };
+  return { label: FINDING_KIND_UI[kind].label, tone: 'danger' };
+}
+
+/** One row per measurement: discovery, then each finished replay. Empty when the finding was not timed. */
+export function responseRows(
+  f: Pick<Finding, 'timing' | 'repro_attempts'>,
+): { run: string; measured: string; reproduced: boolean | null }[] {
+  const d = f.timing?.discovery;
+  if (!d) return [];
+  const at = (ms: number | null) => (ms == null ? `no change within ${secondsText(d.grace_ms)}` : `first change after ${ms} ms`);
+  const discovery =
+    d.reaction === 'second_click'
+      ? `no change within ${secondsText(d.grace_ms)}; a second click worked`
+      : d.reaction === 'none'
+        ? `no change within ${secondsText(d.grace_ms)}, also not after a second click`
+        : at(d.response_ms);
+  return [
+    { run: 'Discovery', measured: discovery, reproduced: null },
+    ...f.repro_attempts
+      .filter((a) => a.outcome !== null && a.outcome !== 'error')
+      .map((a, i) => ({
+        run: `Replay ${(a.index ?? i) + 1}`,
+        measured: a.response ? at(a.response.response_ms) : 'not measured',
+        reproduced: a.outcome === 'reproduced',
+      })),
+  ];
 }

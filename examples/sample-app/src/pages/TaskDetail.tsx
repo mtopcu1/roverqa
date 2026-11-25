@@ -10,6 +10,9 @@ import type { Task } from '../shared/types.ts';
 import { useToast } from '../toast.tsx';
 import { formatDate, isOverdue, priorityName, statusName } from '../util.ts';
 
+/** Fixed delay before the History dialog opens: a known slow response for Rover's grace-period tests. */
+const HISTORY_DELAY_MS = 2000;
+
 export function TaskDetail({ editing = false }: { editing?: boolean }) {
   const { id = '' } = useParams();
   const { data } = useData();
@@ -35,12 +38,21 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
   const navigate = useNavigate();
   const [status, setStatus] = useState(task.status);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [comment, setComment] = useState('');
   const [commentError, setCommentError] = useState<string | null>(null);
   const project = data.projects.find((p) => p.id === task.projectId);
   const assignee = data.members.find((m) => m.id === task.assigneeId);
 
   useEffect(() => setStatus(task.status), [task.status]);
+
+  // Planted for the grace-period tests: the dialog opens HISTORY_DELAY_MS after the click, with no spinner meanwhile.
+  function openHistory() {
+    window.setTimeout(() => setShowHistory(true), HISTORY_DELAY_MS);
+  }
+
+  // Planted for the grace-period tests: Watch never reacts, however often it is clicked.
+  function watch() {}
 
   async function markDone() {
     setStatus('done');
@@ -88,6 +100,12 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
               Mark as done
             </button>
           )}
+          <button type="button" className="btn" onClick={openHistory}>
+            History
+          </button>
+          <button type="button" className="btn" onClick={watch}>
+            Watch
+          </button>
           <Link to={`/tasks/${task.id}/edit`} className="btn">
             Edit
           </Link>
@@ -176,6 +194,15 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
             navigate(`/tasks/${task.id}`);
           }}
         />
+      )}
+      {showHistory && (
+        <Modal title={`History of ${task.key}`} size="small" onClose={() => setShowHistory(false)}>
+          <ul className="history">
+            <li>Status: {statusName(task.status)}</li>
+            <li>Comments: {task.comments.length}</li>
+            {task.comments.at(-1) && <li>Last comment: {formatDate(task.comments.at(-1)!.createdAt)}</li>}
+          </ul>
+        </Modal>
       )}
       {confirmDelete && (
         <Modal
