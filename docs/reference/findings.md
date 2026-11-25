@@ -110,7 +110,11 @@ flowchart LR
 | Turned off | `findings.repro_layers.enabled: false`: only the full recorded path is replayed |
 | Timed findings | The plan's `response_check` comes from the finding (`control/src/findings/timing.ts`). `slow_response`: an attempt reproduces when the first change comes at or after `slow_response_ms`, or never; `no_reaction`: when nothing changes within `grace_ms`. Both skip the vision check and the brain fallback, store `response.response_ms` per attempt, and need at least 2 reproduced attempts (`TIMING_CONFIRM_MIN`), whatever `repro_confirm_min` says. `first_click` (an "ignores the first click" bug): wait like discovery did, then ask the symptom question |
 | Long sessions | Over 25 steps: the last 25 behind the shortest known route, keeping the recorded sign-in in front |
-| Drags | Recorded start and end points, replayed as mouse down → move → up |
+| Clicks | Every pointer action (tap, double/right click, hover, drag) is located by its content description (`locate_prompt`, drop target `to_locate_prompt`) and done where it is found now. Recorded coordinates are data only. A pointer action without a description runs as an AI step from the step's instruction. Where located clicks landed is stored per attempt (`ReproAttempt.located`) |
+| Waits | After each step the agent waits up to `timeouts.grace_ms` (checked every 250 ms) for the recorded screen, or for any change when nothing was recorded. A description not found yet is looked for again within the same period |
+| Breaks | A step that can't run (description not found, AI step failed) redoes the attempt on a fresh app with AI steps from there; then one brain-guided attempt, signed in first (confirmation jobs only). Nothing left to try → `inconclusive`: "replay broke at step N: …", "couldn't get past sign-in" (a preamble step), "route ended on the wrong screen" |
+| Change symptoms | One question on the before and after screens side by side (image 1 = before, image 2 = after). Before = the screen after the step marked `capture_before`, else right before the trigger. A brain-guided attempt has no before frame: `inconclusive` |
+| Drags | Start and drop target located by description, replayed as mouse down → move → up |
 | Path shown in the issue | Trimmed to state-changing steps (inputs, keys, drags, steps that changed the screen, the trigger); `replay.json` keeps all |
 
 `Finding.inconclusive_reason` holds the reason while the finding is `inconclusive`; `ReproAttempt.reason` holds it per attempt.

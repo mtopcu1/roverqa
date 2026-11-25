@@ -259,7 +259,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
-| Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
+| Every attempt is `inconclusive` ("replay broke at step N") | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
 | Attempts end `unclear`: "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |

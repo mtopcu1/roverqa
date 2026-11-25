@@ -32,6 +32,10 @@ class SetupDriver extends FakeHands implements ReplayDriver {
     readonly canReload = true,
   ) {
     super(list);
+    this.locations = [
+      { match: 'open', rect: { left: 0, top: 0, width: 4, height: 4 } },
+      { match: 'trigger', rect: { left: 0, top: 0, width: 4, height: 4 } },
+    ];
     if (!canReload) (this as { browserAction?: unknown }).browserAction = undefined;
   }
   private settle() {
@@ -89,6 +93,7 @@ function replayRunner(path: ReproStep[], drivers: () => SetupDriver, over: { pur
   const a = assignment('http://127.0.0.1:9/v1');
   const link = new FakeLink();
   const made: SetupDriver[] = [];
+  const clock = { t: 0 };
   const runner = new ReproRunner({
     assignment: {
       ...a,
@@ -118,6 +123,11 @@ function replayRunner(path: ReproStep[], drivers: () => SetupDriver, over: { pur
     },
     resetApp: async () => {},
     brain: over.brain ?? null,
+    // Grace waits on a fake clock (a setup wait still takes its real time).
+    now: () => clock.t,
+    sleep: async (ms) => {
+      clock.t += ms;
+    },
   });
   const attempts = () => (link.of('repro.result') as { attempt: Attempt }[]).map((x) => x.attempt);
   return { runner, made, attempts };
@@ -146,7 +156,11 @@ describe('setup steps in a replay', () => {
     const path = [setupStep({ kind: 'reload', instruction: 'Reload the page' }), tapStep('trigger', true)];
     const t = replayRunner(path, () => new SetupDriver([], false));
     await t.runner.run();
-    expect(t.attempts()[0]).toMatchObject({ outcome: 'path_failed', note: 'these hands cannot reload the page' });
+    expect(t.attempts()[0]).toMatchObject({
+      outcome: 'inconclusive',
+      reason: 'replay broke at step 1: these hands cannot reload the page',
+      note: 'these hands cannot reload the page',
+    });
   });
 
   it('shorten jobs never fall back to the brain; confirmation jobs still do', async () => {
@@ -173,7 +187,7 @@ describe('setup steps in a replay', () => {
     const shorten = replayRunner(path, failing, { purpose: 'shorten', brain });
     await shorten.runner.run();
     expect(calls).toEqual([]);
-    expect(shorten.attempts()[0]).toMatchObject({ outcome: 'path_failed', note: 'setup step failed: not found' });
+    expect(shorten.attempts()[0]).toMatchObject({ outcome: 'inconclusive', note: 'setup step failed: not found' });
 
     const confirm = replayRunner(path, failing, { purpose: 'confirm', brain });
     await confirm.runner.run();
