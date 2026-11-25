@@ -407,6 +407,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     ...(a.attempt_index != null ? { index: a.attempt_index } : {}),
     ...(a.mode ? { mode: a.mode } : {}),
     ...(a.note != null ? { note: a.note } : {}),
+    ...(a.response_json ? { response: j<Finding['repro_attempts'][number]['response']>(a.response_json) } : {}),
   }));
   const hasVec = one<Row>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
   return {
@@ -428,6 +429,8 @@ export function findingFromRow(db: Db, r: Row): Finding {
     duplicate_of: r.duplicate_of,
     occurrences: r.occurrences ?? 1,
     gate: r.gate_json ? j(r.gate_json) : null,
+    ...(r.kind && r.kind !== 'bug' ? { kind: r.kind } : {}),
+    ...(r.timing_json ? { timing: j<Finding['timing']>(r.timing_json) } : {}),
     evidence: j(r.evidence_json),
     repro_path: j(r.repro_path_json),
     repro_attempts: attempts,
