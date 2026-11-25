@@ -2512,6 +2512,251 @@ button.finding-row.selected {
   color: var(--status-danger);
 }
 
+/* ------------------------------------------------------------------ repro cause analysis (shortest repro path) */
+
+.notice.info {
+  background: var(--status-info-subtle);
+  color: var(--status-info);
+}
+
+.chips-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--border-default);
+}
+
+.repro-chip.unexplained.active {
+  border-color: var(--status-warn);
+  color: var(--status-warn);
+}
+
+.row-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.repro-badge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repro-mark {
+  padding-left: 6px;
+  border-left: 1px solid currentColor;
+  font-weight: 400;
+}
+
+.repro-mark.likely,
+.repro-mark.flaky {
+  font-style: italic;
+}
+
+.repro-cause {
+  font-size: var(--size-meta-lg);
+}
+
+.repro-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.repro-head .spacer {
+  flex: 1;
+}
+
+.repro-note {
+  margin: 6px 0 0;
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.seg button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--size-meta-lg);
+  cursor: pointer;
+}
+
+.seg button + button {
+  border-left: 1px solid var(--border-default);
+}
+
+.seg button:hover {
+  background: var(--bg-hover);
+}
+
+.seg button.active {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.seg button:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: -2px;
+}
+
+.step-marks {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+
+.step-role,
+.step-relevance {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--size-meta);
+  font-weight: 500;
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+}
+
+.step-role.cause {
+  background: var(--status-info-subtle);
+  color: var(--status-info);
+}
+
+.step-role.setup {
+  background: var(--status-violet-subtle);
+  color: var(--status-violet);
+}
+
+.step-relevance.verified {
+  background: var(--accent-subtle);
+  color: var(--accent-default);
+}
+
+.step-relevance.likely {
+  background: var(--status-warn-subtle);
+  color: var(--status-warn);
+  font-style: italic;
+}
+
+.step-reason {
+  margin-top: -4px;
+}
+
+.evidence-step.dim {
+  opacity: 0.45;
+}
+
+.evidence-step.dim:hover,
+.evidence-step.dim:focus-within {
+  opacity: 1;
+}
+
+.repro-log {
+  margin-top: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  font-size: var(--size-meta-lg);
+}
+
+.repro-log summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.repro-log[open] summary {
+  margin-bottom: 8px;
+}
+
+.repro-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 8px;
+}
+
+.repro-log-cell {
+  text-align: left;
+  vertical-align: top;
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.repro-log-cell.head {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.repro-log-cell.nowrap {
+  white-space: nowrap;
+}
+
+.repro-log-cell.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Flows: a shortened repro lane, with the full journey faded behind it. */
+.flow-lane.repro.layer-direct {
+  border-color: var(--accent-default);
+}
+
+.flow-lane.repro.layer-recorded {
+  border-color: var(--status-info);
+}
+
+.flow-lane.repro.layer-inferred {
+  border-color: var(--status-violet);
+}
+
+.flow-behind {
+  margin-top: 6px;
+  border-top: 1px dashed var(--border-default);
+  padding-top: 6px;
+}
+
+.flow-behind .flow-track {
+  opacity: 0.35;
+  transition: opacity 0.15s;
+}
+
+.flow-behind:hover .flow-track,
+.flow-behind:focus-within .flow-track {
+  opacity: 0.8;
+}
+
+.flow-behind-label {
+  margin: 0 0 4px;
+  font-size: var(--size-meta);
+  color: var(--text-muted);
+}
+
+.flow-lane-head .repro-badge {
+  flex: none;
+}
+
+@media (max-width: 640px) {
+  .repro-head .seg {
+    order: 10;
+  }
+}
+
+fieldset.seg {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 /* Confirmed findings need the user's attention: accent bar and tint in the list, accent border on the page. */
 .finding-row.confirmed {
   background: var(--accent-subtle);

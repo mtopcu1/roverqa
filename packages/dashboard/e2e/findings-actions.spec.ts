@@ -1,6 +1,6 @@
 // Findings: only actions the status allows are rendered, a reason replaces the rest, confirmed findings stand out,
 // and a filing error shows control's readable message. Sample dataset: fnd_tb0001 filed, fnd_tb0002 confirmed,
-// fnd_tb0003 suspect.
+// fnd_tb0003 suspect. Other confirmed fixtures come and go with other features, so counts are read from the list.
 import { expect, test } from '@playwright/test';
 
 test('a confirmed finding shows Create GitHub issue and stands out', async ({ page }) => {
@@ -10,10 +10,13 @@ test('a confirmed finding shows Create GitHub issue and stands out', async ({ pa
   await expect(detail.getByRole('button', { name: 'Re-run repro' })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
   await expect(detail.getByTestId('finding-reason')).toHaveCount(0);
-  await expect(page.getByTestId('confirmed-count')).toHaveText('1 confirmed, ready to file');
   // Confirmed is the first group: first row of the list, and the first filter chip after All.
-  await expect(page.getByTestId('finding-list').locator('.finding-row').first()).toHaveAttribute('data-status', 'confirmed');
-  await expect(page.locator('.chips .chip').nth(1)).toHaveText(/^Confirmed 1$/);
+  const rows = page.getByTestId('finding-list').locator('.finding-row');
+  await expect(rows.first()).toHaveAttribute('data-status', 'confirmed');
+  const confirmed = await page.getByTestId('finding-list').locator('.finding-row[data-status="confirmed"]').count();
+  expect(confirmed).toBeGreaterThan(0);
+  await expect(page.getByTestId('confirmed-count')).toHaveText(`${confirmed} confirmed, ready to file`);
+  await expect(page.locator('.chips .chip').nth(1)).toHaveText(new RegExp(`^Confirmed ${confirmed}$`));
   // Accent treatment from theme tokens, in all four themes.
   for (const theme of ['mission', 'mars', 'signal', 'terrain']) {
     await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);

@@ -1,12 +1,15 @@
 import { evidenceSteps, type Finding } from '@roverqa/shared';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
+import { ReproBadge } from '../components/repro/ReproBadge.js';
+import { ReproLog } from '../components/repro/ReproLog.js';
 import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
+  countByRepro,
   FINDING_GROUPS,
   FINDING_UI,
   type FindingGroupKey,
@@ -14,8 +17,15 @@ import {
   findingGroup,
   findingReason,
   lifecycle,
+  matchesRepro,
   personaName,
+  REPRO_FILTERS,
+  type ReproFilterKey,
+  type ReproView,
+  reproBadge,
+  reproPaths,
   runNumber,
+  STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
 import { useApi, useM, useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
@@ -28,18 +38,30 @@ export function FindingsPage() {
   const navigate = useNavigate();
   const now = useNow(10_000);
   const group = (params.get('group') ?? 'all') as FindingGroupKey;
+  const repro = (params.get('repro') ?? null) as ReproFilterKey | null;
   const list = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const all = list.data?.items ?? [];
   const counts = countByGroup(all);
+  const reproCounts = countByRepro(all);
   // Confirmed findings need the user: always the first group in the list.
-  const shown = confirmedFirst(group === 'all' ? all : all.filter((f) => findingGroup(f.status) === group));
+  const shown = confirmedFirst(group === 'all' ? all : all.filter((f) => findingGroup(f.status) === group)).filter(
+    (f) => !repro || matchesRepro(f, repro),
+  );
+  const query = (g: FindingGroupKey, r: ReproFilterKey | null) => {
+    const q = new URLSearchParams();
+    if (g !== 'all') q.set('group', g);
+    if (r) q.set('repro', r);
+    return q;
+  };
   const agentOf = useFindingAgents(shown);
   const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const sync = useM('syncIssues', ['listFindings', 'getFinding', 'getProject']);
+  // Backfill: findings confirmed before the repro cause analysis existed get it in the background.
+  const backfill = useM('backfillReproAnalysis', ['listFindings', 'getFinding']);
   const hasGithub = !!project.data?.github;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per project and page load.
   useEffect(() => {
@@ -64,9 +86,23 @@ export function FindingsPage() {
           </>
         }
         actions={
-          <button type="button" className="btn" onClick={() => navigate('/setup?step=target')}>
-            Settings: issue repo
-          </button>
+          <>
+            {reproCounts.not_analysed > 0 && projectId && (
+              <button
+                type="button"
+                className="btn"
+                data-testid="repro-backfill"
+                disabled={backfill.isPending}
+                title="Find the shortest repro path for confirmed and filed findings from before the analysis existed. Runs in the background."
+                onClick={() => backfill.mutate({ params: { project_id: projectId } })}
+              >
+                Analyse {reproCounts.not_analysed} older finding{reproCounts.not_analysed === 1 ? '' : 's'}
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => navigate('/setup?step=target')}>
+              Settings: issue repo
+            </button>
+          </>
         }
       />
       <div className="chips" style={{ marginBottom: 20 }}>
@@ -75,23 +111,46 @@ export function FindingsPage() {
             type="button"
             key={g.key}
             className={`chip ${group === g.key ? 'active' : ''}`}
-            onClick={() => setParams(g.key === 'all' ? {} : { group: g.key })}
+            onClick={() => setParams(query(g.key, repro))}
           >
             {g.label} {counts[g.key]}
           </button>
         ))}
+        <span className="chips-sep" aria-hidden />
+        {REPRO_FILTERS.map((r) => (
+          <button
+            type="button"
+            key={r.key}
+            className={`chip repro-chip ${r.key} ${repro === r.key ? 'active' : ''}`}
+            data-testid={`repro-filter-${r.key}`}
+            aria-pressed={repro === r.key}
+            onClick={() => setParams(query(group, repro === r.key ? null : r.key))}
+          >
+            {r.label} {reproCounts[r.key]}
+          </button>
+        ))}
       </div>
-      <ErrorNote error={list.error} />
+      <ErrorNote error={list.error ?? backfill.error} />
+      {backfill.data && (
+        <div className="notice info" data-testid="repro-backfill-note">
+          {backfill.data.started.length
+            ? `Finding the shortest path for ${backfill.data.started.length} finding${backfill.data.started.length === 1 ? '' : 's'} in the background.`
+            : 'Every confirmed and filed finding is already analysed.'}
+        </div>
+      )}
       <div className="findings-grid">
         <Card className="finding-list" testId="finding-list">
           {shown.map((f) => (
             <Link
               key={f.id}
-              to={`/findings/${f.id}${group === 'all' ? '' : `?group=${group}`}`}
+              to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
               className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
               data-status={f.status}
             >
-              <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+              <span className="row-badges">
+                <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+                <ReproBadge badge={reproBadge(f)} />
+              </span>
               <span>{f.title}</span>
               <span className="meta">
                 {f.issue ? (
@@ -107,7 +166,7 @@ export function FindingsPage() {
           {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
         </Card>
         {selected ? (
-          <FindingDetail finding={selected} agent={agentOf.get(selected.id)} />
+          <FindingDetail key={selected.id} finding={selected} agent={agentOf.get(selected.id)} />
         ) : (
           <Card className="finding-detail">{<Empty>Select a finding.</Empty>}</Card>
         )}
@@ -141,17 +200,34 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
   const reproSteps = (useSessionSteps(reproSessions.data?.[0]?.id).data ?? [])
     .filter((s) => s.tool !== 'look')
     .sort((a, b) => a.seq - b.seq);
-  const steps = evidenceSteps(f, {
-    sessionShots: reproSteps.map((s) => s.screenshot_after),
-    screenThumb: (id) => screens.find((s) => s.id === id)?.thumbnail,
-  });
+  // Short/Full toggle (repro cause analysis): the short path once a layer won, the full path with the relevant
+  // steps marked behind it. Live repro screenshots belong to the confirmation path only.
+  const paths = reproPaths(f);
+  const [view, setView] = useState<ReproView>(paths.initial);
+  const path = view === 'short' && paths.short ? paths.short : paths.full;
+  const live = path === f.repro_path;
+  const steps = evidenceSteps(
+    { ...f, repro_path: path },
+    {
+      ...(live ? { sessionShots: reproSteps.map((s) => s.screenshot_after) } : {}),
+      screenThumb: (id) => screens.find((s) => s.id === id)?.thumbnail,
+    },
+  );
+  const marks = path.map((s) => ({
+    role: s.role ? STEP_ROLE_LABEL[s.role] : '',
+    relevance: s.relevance ?? null,
+    reason: s.reason ?? null,
+    dim: view === 'full' && !!paths.short && !s.relevance,
+  }));
+  const badge = reproBadge(f);
+  const analysis = f.repro_analysis ?? null;
   const screen = screens.find((s) => s.id === f.screen_id);
 
   const shots = f.evidence.filter((e) => e.kind === 'screenshot' || e.kind === 'crop').length;
   const hasReplay = f.evidence.some((e) => e.kind === 'replay') || f.repro_path.length > 0;
   const branch = project_?.github?.evidence_branch ?? null;
 
-  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue') =>
+  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro') =>
     action.mutate({ params: { finding_id: f.id }, body: { action: a, note: null } });
 
   return (
@@ -180,16 +256,58 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
         ))}
       </div>
 
-      <div className="secondary" style={{ fontSize: 12 }}>
-        Steps to reproduce
-        {attempts ? ` · replayed ${reproduced}/${attempts} time${attempts === 1 ? '' : 's'} on a fresh app` : ' · not replayed yet'}
+      <div className="repro-head">
+        <div className="secondary" style={{ fontSize: 12 }}>
+          Steps to reproduce
+          {attempts ? ` · replayed ${reproduced}/${attempts} time${attempts === 1 ? '' : 's'} on a fresh app` : ' · not replayed yet'}
+        </div>
+        <ReproBadge badge={badge} />
+        <span className="spacer" />
+        {paths.short && (
+          <fieldset className="seg" data-testid="repro-toggle">
+            <legend className="sr-only">Steps to reproduce</legend>
+            <button
+              type="button"
+              className={view === 'short' ? 'active' : ''}
+              aria-pressed={view === 'short'}
+              onClick={() => setView('short')}
+            >
+              Short {paths.short.length}
+            </button>
+            <button
+              type="button"
+              className={view === 'full' ? 'active' : ''}
+              aria-pressed={view === 'full'}
+              onClick={() => setView('full')}
+            >
+              Full {paths.full.length}
+            </button>
+          </fieldset>
+        )}
+        {badge && badge.state !== 'analysing' && (
+          <button
+            type="button"
+            className="btn sm"
+            data-testid="repro-analyze"
+            disabled={action.isPending}
+            title="Find the shortest path that still reproduces this bug (runs in the background)"
+            onClick={() => act('analyze_repro')}
+          >
+            {badge.state === 'not_analysed' ? 'Find shortest path' : 'Analyse again'}
+          </button>
+        )}
       </div>
+      {analysis?.note && <p className="meta repro-note">{analysis.note}</p>}
+      {view === 'full' && paths.short && (
+        <p className="meta repro-note">Everything Rover did up to the trigger. Steps not needed for the bug are faded.</p>
+      )}
       {f.repro_path.length === 0 && (
         <p className="meta" style={{ margin: '8px 0 0' }}>
           As reported: {f.reported_steps}
         </p>
       )}
-      <EvidenceSteps findingId={f.id} steps={steps} url={api.blobUrl} />
+      <EvidenceSteps findingId={f.id} steps={steps} url={api.blobUrl} marks={analysis ? marks : undefined} />
+      {analysis && analysis.hypotheses.length > 0 && <ReproLog analysis={analysis} projectId={projectId} />}
 
       <div className="checks">
         <div className="check">

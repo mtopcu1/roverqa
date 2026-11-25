@@ -1,10 +1,12 @@
 // Flows view: every tested flow as a horizontal lane of steps, start screen on the left. Agent journeys are cut at
 // each `route_to` (heading for a newly picked target); every finding's repro path is a lane too. A return to a
 // screen already in the lane is a curved arrow above the lane in the info colour, with a ↺ badge on the target step.
+// A shortened repro lane carries its layer badge and shows the full journey faded behind the short path.
 import type { Finding, Screen } from '@roverqa/shared';
 import { useMemo, useState } from 'react';
 import { type FlowLane, journeyLanes, loopLevels, personaName, reproLane, screenLabel } from '../../data/derive.js';
 import { useManySessionSteps, useProjectId, useQ } from '../../data/hooks.js';
+import { ReproBadge } from '../repro/ReproBadge.js';
 import { Empty } from '../ui.js';
 import { ScreenCard } from './ScreenCard.js';
 
@@ -169,22 +171,17 @@ function LaneView({
   onSelect: (id: string | null) => void;
 }) {
   const [open, setOpen] = useState(true);
-  const levels = loopLevels(lane.loops).map((l) => Math.min(l, MAX_LEVEL));
-  const arcSpace = lane.loops.length ? ARC_BASE + Math.max(...levels) * ARC_STEP + 22 : 12;
-  const width = lane.steps.length * (STEP_W + GAP) - GAP;
-  const height = arcSpace + STEP_H + 8;
-  const loopsInto = new Map<number, number>();
-  for (const l of lane.loops) loopsInto.set(l.to, (loopsInto.get(l.to) ?? 0) + 1);
-  const cx = (i: number) => i * (STEP_W + GAP) + STEP_W / 2;
   const bodyId = `lane-body-${lane.id.replace(/[^a-z0-9]/gi, '-')}`;
+  const layer = lane.repro && lane.repro.state !== 'analysing' && lane.repro.state !== 'not_analysed' ? ` layer-${lane.repro.state}` : '';
 
   return (
-    <section className={`flow-lane ${lane.kind}`} data-testid="flow-lane" data-lane={lane.id} aria-label={lane.title}>
+    <section className={`flow-lane ${lane.kind}${layer}`} data-testid="flow-lane" data-lane={lane.id} aria-label={lane.title}>
       <button type="button" className="flow-lane-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
         <span className="caret" aria-hidden>
           {open ? '▾' : '▸'}
         </span>
         <span className={`badge ${lane.kind === 'repro' ? 'warn' : 'neutral'}`}>{lane.kind === 'repro' ? 'repro' : 'journey'}</span>
+        {lane.repro && <ReproBadge badge={lane.repro} />}
         <span className="title">{lane.title}</span>
         <span className="muted">
           {lane.sub ? `${lane.sub} · ` : ''}
@@ -193,67 +190,122 @@ function LaneView({
       </button>
       {open && (
         <div className="flow-lane-body" id={bodyId}>
-          <div className="flow-track" style={{ width, height }}>
-            <svg className="flow-svg" width={width} height={height} aria-hidden>
-              <defs>
-                <marker id={`fwd-${bodyId}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-                  <path d="M0,0 L8,4 L0,8 z" className="flow-arrowhead" />
-                </marker>
-                <marker id={`loop-${bodyId}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-                  <path d="M0,0 L8,4 L0,8 z" className="flow-loop-head" />
-                </marker>
-              </defs>
-              {lane.steps.slice(1).map((_, i) => (
-                <line
-                  // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional
-                  key={i}
-                  className="flow-fwd"
-                  x1={i * (STEP_W + GAP) + STEP_W + 3}
-                  x2={(i + 1) * (STEP_W + GAP) - 3}
-                  y1={arcSpace + STEP_H / 2}
-                  y2={arcSpace + STEP_H / 2}
-                  markerEnd={`url(#fwd-${bodyId})`}
-                />
-              ))}
-              {lane.loops.map((l, i) => {
-                const h = ARC_BASE + levels[i]! * ARC_STEP;
-                const x1 = cx(l.from) + 10;
-                const x2 = cx(l.to) - 10;
-                const y = arcSpace - 2;
-                return (
-                  <g key={`${l.from}-${l.to}`} className="flow-loop" data-testid="flow-loop">
-                    <path d={`M ${x1} ${y} C ${x1} ${y - h}, ${x2} ${y - h}, ${x2} ${y}`} markerEnd={`url(#loop-${bodyId})`} />
-                    <text x={(x1 + x2) / 2} y={y - h * 0.75 - 5} textAnchor="middle">
-                      ↺ {l.label}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-            <ol className="flow-steps" aria-label={`Steps of ${lane.title}`}>
-              {lane.steps.map((s, i) => {
-                const screen = byId.get(s.screen_id);
-                if (!screen) return null;
-                const back = lane.loops.find((l) => l.from === i);
-                return (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional
-                  <li key={i} className="flow-step" style={{ left: i * (STEP_W + GAP), top: arcSpace, width: STEP_W }}>
-                    <ScreenCard
-                      screen={screen}
-                      size="sm"
-                      selected={screen.id === selectedId}
-                      loops={loopsInto.get(i) ?? 0}
-                      note={back ? `step ${i + 1} · ${back.label}` : `step ${i + 1}`}
-                      onSelect={(id) => onSelect(id)}
-                      testId="flow-step"
-                    />
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
+          <Track
+            steps={lane.steps}
+            loops={lane.loops}
+            title={lane.title}
+            id={bodyId}
+            byId={byId}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
+          {lane.behind && (
+            <div className="flow-behind" data-testid="flow-behind">
+              <p className="flow-behind-label">Full journey · {lane.behind.count} steps</p>
+              <Track
+                steps={lane.behind.steps}
+                loops={lane.behind.loops}
+                title={`${lane.title}, full journey`}
+                id={`${bodyId}-behind`}
+                byId={byId}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                testId="flow-behind-step"
+              />
+            </div>
+          )}
         </div>
       )}
     </section>
+  );
+}
+
+function Track({
+  steps,
+  loops,
+  title,
+  id,
+  byId,
+  selectedId,
+  onSelect,
+  testId = 'flow-step',
+}: {
+  steps: FlowLane['steps'];
+  loops: FlowLane['loops'];
+  title: string;
+  id: string;
+  byId: Map<string, Screen>;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  testId?: string;
+}) {
+  const levels = loopLevels(loops).map((l) => Math.min(l, MAX_LEVEL));
+  const arcSpace = loops.length ? ARC_BASE + Math.max(...levels) * ARC_STEP + 22 : 12;
+  const width = steps.length * (STEP_W + GAP) - GAP;
+  const height = arcSpace + STEP_H + 8;
+  const loopsInto = new Map<number, number>();
+  for (const l of loops) loopsInto.set(l.to, (loopsInto.get(l.to) ?? 0) + 1);
+  const cx = (i: number) => i * (STEP_W + GAP) + STEP_W / 2;
+
+  return (
+    <div className="flow-track" style={{ width, height }}>
+      <svg className="flow-svg" width={width} height={height} aria-hidden>
+        <defs>
+          <marker id={`fwd-${id}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" className="flow-arrowhead" />
+          </marker>
+          <marker id={`loop-${id}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" className="flow-loop-head" />
+          </marker>
+        </defs>
+        {steps.slice(1).map((_, i) => (
+          <line
+            // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional
+            key={i}
+            className="flow-fwd"
+            x1={i * (STEP_W + GAP) + STEP_W + 3}
+            x2={(i + 1) * (STEP_W + GAP) - 3}
+            y1={arcSpace + STEP_H / 2}
+            y2={arcSpace + STEP_H / 2}
+            markerEnd={`url(#fwd-${id})`}
+          />
+        ))}
+        {loops.map((l, i) => {
+          const h = ARC_BASE + levels[i]! * ARC_STEP;
+          const x1 = cx(l.from) + 10;
+          const x2 = cx(l.to) - 10;
+          const y = arcSpace - 2;
+          return (
+            <g key={`${l.from}-${l.to}`} className="flow-loop" data-testid={testId === 'flow-step' ? 'flow-loop' : undefined}>
+              <path d={`M ${x1} ${y} C ${x1} ${y - h}, ${x2} ${y - h}, ${x2} ${y}`} markerEnd={`url(#loop-${id})`} />
+              <text x={(x1 + x2) / 2} y={y - h * 0.75 - 5} textAnchor="middle">
+                ↺ {l.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      <ol className="flow-steps" aria-label={`Steps of ${title}`}>
+        {steps.map((s, i) => {
+          const screen = byId.get(s.screen_id);
+          if (!screen) return null;
+          const back = loops.find((l) => l.from === i);
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional
+            <li key={i} className="flow-step" style={{ left: i * (STEP_W + GAP), top: arcSpace, width: STEP_W }}>
+              <ScreenCard
+                screen={screen}
+                size="sm"
+                selected={screen.id === selectedId}
+                loops={loopsInto.get(i) ?? 0}
+                note={back ? `step ${i + 1} · ${back.label}` : `step ${i + 1}`}
+                onSelect={(sid) => onSelect(sid)}
+                testId={testId}
+              />
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
