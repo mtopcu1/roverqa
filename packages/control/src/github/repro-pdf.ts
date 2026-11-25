@@ -1,7 +1,8 @@
-// The repro of a finding as one PDF (docs/findings.md): a cover page with the facts, then one page per step with the
-// step text above its screenshot (before and after side by side when the symptom check compared both).
+// The repro of a finding as one PDF (docs/findings.md): a cover page with the facts, then one page per step of the
+// direct path with the step text above its screenshot (before and after side by side when the symptom check compared
+// both), then an appendix listing the full path as text, when it is longer than the steps shown.
 // Pure and browser-safe: images come in through `readImage`, so the dashboard's fixture mode can build the same file.
-import type { EvidenceStep, ImageRef, Severity } from '@roverqa/shared';
+import type { AppendixStep, EvidenceStep, ImageRef, Severity } from '@roverqa/shared';
 import { PDFDocument, type PDFFont, type PDFImage, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
 
 export interface ReproPdfInput {
@@ -20,7 +21,10 @@ export interface ReproPdfInput {
     /** The GitHub issue, once filed. */
     issue: string | null;
   };
+  /** The steps shown with their screenshots: the direct path (else the full path) and the symptom check. */
   steps: readonly EvidenceStep[];
+  /** The full path, text only, after the steps; null or absent when the steps already are the full path. */
+  appendix?: readonly AppendixStep[] | null;
   readImage: (sha256: string) => Uint8Array | null;
 }
 
@@ -33,8 +37,12 @@ const MUTED = rgb(0.42, 0.44, 0.48);
 const RULE = rgb(0.82, 0.83, 0.86);
 const FRAME = rgb(0.93, 0.94, 0.95);
 
-/** Number of pages a PDF for `steps` has: the cover plus one per step. */
-export const reproPdfPageCount = (steps: readonly unknown[]) => 1 + steps.length;
+/** Appendix lines per page (each line wraps to at most two lines, plus its note). */
+export const APPENDIX_ROWS_PER_PAGE = 10;
+
+/** Number of pages a PDF has: the cover, one per step, and the appendix pages. */
+export const reproPdfPageCount = (steps: readonly unknown[], appendix?: readonly unknown[] | null) =>
+  1 + steps.length + (appendix?.length ? Math.ceil(appendix.length / APPENDIX_ROWS_PER_PAGE) : 0);
 
 export async function buildReproPdf(input: ReproPdfInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create({ updateMetadata: false });
@@ -72,6 +80,10 @@ export async function buildReproPdf(input: ReproPdfInput): Promise<Uint8Array> {
     const page = doc.addPage([W, H]);
     stepPage(page, t, input, s, await embed(s.image), s.before ? await embed(s.before) : null);
   }
+  const appendix = input.appendix ?? [];
+  for (let i = 0; i < appendix.length; i += APPENDIX_ROWS_PER_PAGE) {
+    appendixPage(doc.addPage([W, H]), t, input, appendix, i);
+  }
   // No object streams: page objects stay plain text, so a page count is a grep (the dashboard e2e uses that).
   return doc.save({ useObjectStreams: false });
 }
@@ -94,6 +106,7 @@ function cover(page: PDFPage, t: Typesetter, input: ReproPdfInput) {
     ['Run', c.run],
     ['Date', c.date.slice(0, 10)],
     ['Steps', String(input.steps.length)],
+    ['Full path', input.appendix?.length ? `${input.appendix.length} steps, in the appendix` : null],
     ['Finding', c.link ?? f.id],
     ['Issue', c.issue],
   ];
@@ -133,6 +146,32 @@ function stepPage(page: PDFPage, t: Typesetter, input: ReproPdfInput, s: Evidenc
     image(page, t, after, M, boxBottom, W - 2 * M, boxTop - boxBottom, null);
   }
   t.text(page, `${input.finding.id} · ${s.n}/${total}`, W - M - 90, M - 22, { size: 8, color: MUTED });
+}
+
+/** One appendix page: the full path from line `from`, numbered, with the analysis' marks. */
+function appendixPage(page: PDFPage, t: Typesetter, input: ReproPdfInput, all: readonly AppendixStep[], from: number) {
+  let y = H - M - 4;
+  const head = `Appendix · Full path (${all.length} steps)${from ? ' · continued' : ''}`;
+  y = t.text(page, head, M, y, { size: 10, font: 'bold', color: MUTED });
+  if (!from) {
+    y -= 4;
+    y = t.paragraph(
+      page,
+      'Everything Rover did up to the trigger. The pages before show the direct path; the steps that matter for the bug are marked here.',
+      M,
+      y,
+      W - 2 * M,
+      { size: 11, leading: 14, color: MUTED, maxLines: 2 },
+    );
+  }
+  y -= 8;
+  for (const s of all.slice(from, from + APPENDIX_ROWS_PER_PAGE)) {
+    t.text(page, `${s.n}.`, M, y, { size: 11, font: 'bold' });
+    y = t.paragraph(page, s.action, M + 30, y, W - 2 * M - 30, { size: 11, leading: 14, maxLines: 2 });
+    if (s.note) y = t.paragraph(page, s.note, M + 30, y, W - 2 * M - 30, { size: 9, leading: 12, color: MUTED, maxLines: 1 });
+    y -= 4;
+  }
+  t.text(page, `${input.finding.id} · appendix`, W - M - 90, M - 22, { size: 8, color: MUTED });
 }
 
 /** Draws an image fitted (aspect kept) into the box, centred at the top; a framed note when there is none. */

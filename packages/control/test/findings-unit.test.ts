@@ -648,8 +648,8 @@ describe('issue format after the repro cause analysis', () => {
     expect(
       at('_Shortest path, reproduced on every replay (Recorded cause: an active search keeps the deleted task): 4 steps instead of 6._'),
     ).toBeGreaterThan(at('4. Delete'));
-    expect(at('<summary><b>What Rover actually did</b>: the full path, 6 steps</summary>')).toBeGreaterThan(at('### Actual'));
-    expect(at('<summary><b>Evidence</b>')).toBeGreaterThan(at('What Rover actually did'));
+    expect(at('<summary><b>Full path (6 steps)</b>: everything Rover did up to the trigger</summary>')).toBeGreaterThan(at('### Actual'));
+    expect(at('<summary><b>Evidence</b>')).toBeGreaterThan(at('<b>Full path (6 steps)</b>'));
     expect(body).toContain('4. Type `report` into the search box _(cause, verified: an active search keeps the deleted task)_');
     expect(body).toContain('6. Delete the first task _(trigger, verified)_');
     expect(body).not.toContain('admin_email');
@@ -698,7 +698,7 @@ describe('issue format after the repro cause analysis', () => {
     );
   });
 
-  it('no "What Rover actually did" when the steps already are the full path', () => {
+  it('no "Full path" section when the steps already are the full path', () => {
     expect(fullPathSection({ ...analysed, repro_path: full })).toBeNull();
     expect(fullPathSection(base)).toBeNull();
   });

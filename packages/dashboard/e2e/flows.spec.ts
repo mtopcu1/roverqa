@@ -20,29 +20,34 @@ function watchErrors(page: Page): string[] {
 const findingLanes = (page: Page) => page.getByTestId('flow-findings').getByTestId('flow-lane');
 const lane = (page: Page, id: string) => page.locator(`[data-lane="r:${id}"]`);
 
-test('default is simplified: short path with the layer badge, full journey faded behind it', async ({ page }) => {
+test('default is simplified: direct path with the layer badge, the full path collapsed under it', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/map?view=flows');
   const recorded = lane(page, 'fnd_tb0002');
-  await expect(recorded).toHaveAttribute('data-path', 'short');
+  await expect(recorded).toHaveAttribute('data-path', 'direct');
   await expect(recorded.getByTestId('repro-badge')).toHaveAttribute('data-layer', 'recorded');
   await expect(recorded.getByTestId('flow-step')).toHaveCount(5);
-  // The full journey sits behind it, faded; the steps on the short path stay bright.
+  // The full path is collapsed; opened, it is faded and the steps on the direct path stay bright.
+  await expect(recorded.getByTestId('full-path')).not.toHaveAttribute('open', '');
+  await expect(recorded.getByTestId('flow-behind')).toHaveCount(0);
+  await recorded.getByTestId('full-path-summary').click();
+  await expect(recorded.getByTestId('full-path-summary')).toHaveText('Full path (10 steps)');
   const behind = recorded.getByTestId('flow-behind');
-  await expect(behind).toContainText('Full journey · 10 steps');
   await expect(behind.locator('[data-on-path="false"]').first()).toBeAttached();
   await expect(behind.locator('[data-on-path="true"]').first()).toBeAttached();
   const faded = behind.locator('.flow-step.faded').first();
   expect(Number(await faded.evaluate((el) => getComputedStyle(el).opacity))).toBeLessThan(0.6);
   // The inferred one: 4 steps instead of 39.
   const inferred = lane(page, 'fnd_tb0004');
-  await expect(inferred).toContainText('short path · 4 of 39 steps');
+  await expect(inferred).toContainText('direct path · 4 of 39 steps');
   await expect(inferred.getByTestId('repro-badge')).toHaveAttribute('data-layer', 'inferred');
-  // Unexplained: the full path, strongest badge, nothing behind it.
+  // Unexplained: no direct path, said plainly, strongest badge; the full path collapsed under it.
   const unexplained = lane(page, 'fnd_tb0005');
-  await expect(unexplained).toHaveAttribute('data-path', 'full');
+  await expect(unexplained).toHaveAttribute('data-path', 'unexplained');
   await expect(unexplained.getByTestId('repro-badge')).toHaveAttribute('data-layer', 'unexplained');
-  await expect(unexplained.getByTestId('flow-behind')).toHaveCount(0);
+  await expect(unexplained.getByTestId('flow-cause-not-found')).toContainText('Cause not found');
+  await expect(unexplained.getByTestId('flow-step')).toHaveCount(0);
+  await expect(unexplained.getByTestId('full-path')).not.toHaveAttribute('open', '');
   await shot(page, 'flows-default');
   expect(errors).toEqual([]);
 });
@@ -51,7 +56,9 @@ test('a finding without an analysis says so and offers Analyse', async ({ page }
   const errors = watchErrors(page);
   await page.goto('/map?view=flows');
   const l = lane(page, 'fnd_tb0006');
-  await expect(l).toHaveAttribute('data-path', 'repro');
+  await expect(l).toHaveAttribute('data-path', 'pending');
+  // No direct path yet: the lane shows the status line instead.
+  await expect(l.getByTestId('flow-no-path').getByTestId('status-line')).toHaveText('Confirmed · direct path not computed yet');
   await expect(l.getByTestId('repro-badge')).toHaveAttribute('data-layer', 'not_analysed');
   await expect(l.getByTestId('repro-badge')).toHaveText('Not analysed yet');
   // Only lanes that were not analysed offer it.
@@ -78,6 +85,7 @@ test('loop arrows: one per target screen with a count, capped; the rest show on 
   }
   // The inferred finding's 39-step journey: 6 arrows, 4 drawn at rest, 2 on hover.
   const inferred = lane(page, 'fnd_tb0004');
+  await inferred.getByTestId('full-path-summary').click();
   const full = inferred.getByTestId('flow-track-full');
   await expect(full.getByTestId('flow-behind-loop')).toHaveCount(6);
   const extra = full.locator('[data-testid="flow-behind-loop"][data-extra="true"]');
@@ -214,7 +222,7 @@ for (const theme of ['mission', 'mars', 'signal', 'terrain']) {
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expect(page.getByTestId('flow-chips')).toBeVisible();
     await expect(lane(page, 'fnd_tb0005').getByTestId('repro-badge')).toBeVisible();
-    await expect(lane(page, 'fnd_tb0002').getByTestId('flow-behind')).toBeVisible();
+    await expect(lane(page, 'fnd_tb0002').getByTestId('full-path')).toBeVisible();
     await shot(page, `flows-sections-${theme}`);
     expect(errors).toEqual([]);
   });

@@ -258,6 +258,7 @@ class SlowDriver extends FakeHands implements ReplayDriver {
     private readonly clock: { t: number },
   ) {
     super(SCREENS.list, []);
+    this.locations = [{ match: 'Edit', rect: { left: 130, top: 40, width: 20, height: 20 } }];
   }
   async perform(): Promise<void> {
     if (this.delay !== null) this.opensAt = this.clock.t + this.delay;

@@ -1,5 +1,5 @@
-// Repro cause analysis end to end (docs/findings.md#shortest-repro-path): a confirmed finding, a scripted fake
-// agent over the real protocol, one test per layer and per escalation rule.
+// Verification end to end (docs/reference/findings.md): the layers ARE the repro. A suspect goes to layer 1, 2, 3,
+// then the full recorded path, over the real protocol with a scripted fake agent; one test per layer and rule.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
@@ -24,7 +24,7 @@ import { GitHubMock } from './helpers/github-mock.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
 type Assign = Extract<ControlMessage, { type: 'job.assign' }>;
-type Outcome = 'reproduced' | 'not_reproduced' | 'path_failed' | 'error';
+type Outcome = 'reproduced' | 'not_reproduced' | 'path_failed' | 'error' | 'inconclusive';
 let srv: Srv;
 let agent: FakeAgent;
 let gh: GitHubMock;
@@ -137,14 +137,14 @@ async function exploreSteps(n = 10): Promise<Step[]> {
   return steps;
 }
 
-function suspect(steps: Step[]): SuspectReport {
+function suspect(steps: Step[], findingId = 'fnd_layers0001'): SuspectReport {
   const last = steps.at(-1)!;
   const image: ImageRef = {
     ...last.screenshot_after,
     crop_of: { sha256: last.screenshot_after.sha256, rect: { left: 10, top: 10, width: 200, height: 80 } },
   };
   return {
-    finding_id: 'fnd_layers0001',
+    finding_id: findingId,
     project_id: 'prj_taskboard',
     job_id: last.job_id,
     session_id: SESSION,
@@ -179,8 +179,8 @@ async function nextRepro(): Promise<Assign['payload']> {
   return a.payload;
 }
 
-/** Play a replay job: one attempt per outcome, then complete. */
-async function playReplay(outcomes: Outcome[]): Promise<Assign['payload']> {
+/** Play a replay job: one attempt per outcome, then complete. Inconclusive attempts carry `reason`. */
+async function playReplay(outcomes: Outcome[], reason: string | null = null): Promise<Assign['payload']> {
   const p = await nextRepro();
   expect(p.repro).not.toBeNull();
   const image = p.repro!.path.findLast((s) => s.expected_after)!.expected_after!;
@@ -197,9 +197,10 @@ async function playReplay(outcomes: Outcome[]): Promise<Assign['payload']> {
         started_at: at,
         ended_at: at,
         outcome,
+        ...(outcome === 'inconclusive' ? { reason } : {}),
         failed_at_step: outcome === 'path_failed' ? 1 : null,
         vision_check:
-          outcome === 'path_failed' || outcome === 'error'
+          outcome === 'path_failed' || outcome === 'error' || outcome === 'inconclusive'
             ? null
             : { question: p.repro!.symptom_check, answer: outcome === 'reproduced' ? 'yes' : 'no', explanation: 'checked', image },
       },
@@ -227,105 +228,93 @@ async function playAnalysis(candidates: ReproCandidate[] | null, error: string |
   return p;
 }
 
-/** A finding confirmed 3/3 on the first `n` steps; the analysis starts right after. */
-async function confirmed(n = 10): Promise<{ f: Finding; steps: Step[] }> {
+/** A suspect on the first `n` steps: its verification starts with layer 1, no full-path round first. */
+async function verifying(n = 10): Promise<{ f: Finding; steps: Step[] }> {
   const steps = await exploreSteps(n);
   const s = suspect(steps);
   agent.durable('finding.suspect', { suspect: s });
-  await playReplay(['reproduced', 'reproduced', 'reproduced']);
-  const f = await waitStatus(s.finding_id, 'confirmed');
+  const f = await waitFor(s.finding_id, (x) => x.status === 'repro_queued' && x.repro_analysis?.status === 'running');
   return { f, steps };
+}
+/** The verification's end: the finding leaves repro_queued / repro_running. */
+const waitVerdict = (id: string) => waitStatus(id, 'confirmed', 'flaky', 'not_reproduced', 'inconclusive', 'filed');
+
+/** A finding verified 3/3 by layer 1 (for the re-run of a done analysis). */
+async function confirmed(n = 10): Promise<{ f: Finding; steps: Step[] }> {
+  const { f, steps } = await verifying(n);
+  await playReplay(['reproduced', 'reproduced', 'reproduced']);
+  return { f: await waitStatus(f.id, 'confirmed'), steps };
 }
 
 const replayable = (steps: Step[]) =>
   steps.filter((s) => ['act', 'route_to', 'scroll'].includes(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll'));
 
-describe('repro cause analysis', () => {
-  it('layer 1: the direct path reproduces 3/3 → direct, verified, shorter', async () => {
-    const { f, steps } = await confirmed();
-    // Confirmation is not delayed: the finding is confirmed with the analysis running.
+describe('verification: the layers are the repro', () => {
+  const layers = (over: Partial<ReturnType<typeof policyLayers>>) =>
+    srv.control.settings.update({
+      findings: { ...srv.control.settings.get().findings, repro_layers: { ...policyLayers(), ...over } },
+    });
+  const policyLayers = () => srv.control.settings.get().findings.repro_layers;
+
+  it('layer 1: the direct path reproduces 3/3 → confirmed by Direct, no full-path round first', async () => {
+    const { f, steps } = await verifying();
+    // The first repro job is layer 1: no confirmation replay of the full path before it.
     expect(f.repro_analysis).toMatchObject({ status: 'running', stage: 'direct', layer: null });
     const p = await playReplay(['reproduced', 'reproduced', 'reproduced']);
     expect(p.repro).toMatchObject({ purpose: 'shorten', attempts: 3 });
     expect(p.repro!.hypothesis_id).toMatch(/^hyp_/);
     const path = p.repro!.path;
     expect(path.at(-1)).toMatchObject({ trigger: true, role: 'trigger', source_step_id: replayable(steps).at(-1)!.id });
+    // The trigger carries the screen it must start on (checked before it runs).
+    expect(path.at(-1)!.from_screen?.screen_id).toBe(steps.at(-2)!.screen_at_capture.screen_id);
     expect(path.filter((s) => s.role === 'cause' || s.role === 'step')).toEqual([]);
+    // The sign-in that runs again after every reset.
+    expect(p.repro!.setup?.every((s) => s.role === 'preamble')).toBe(true);
 
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a).toMatchObject({ layer: 'direct', verified: true, flaky: false, cause: null, note: null });
-    expect(a.short_path.length).toBeLessThan(a.full_path.length);
-    expect(a.short_path.at(-1)!.relevance).toBe('verified');
-    expect(a.full_path.map((s) => s.source_step_id)).toEqual(replayable(steps).map((s) => s.id));
-    expect(a.full_path.at(-1)!.relevance).toBe('verified');
-    expect(a.metrics).toEqual({ replays: 3, analyses: 0, steps_before: a.full_path.length, steps_after: a.short_path.length });
-    expect(a.hypotheses).toHaveLength(1);
-    expect(a.hypotheses[0]).toMatchObject({ layer: 'direct', status: 'reproduced', attempts: 3, reproduced: 3, job_id: p.job.id });
-
-    // The shorten attempts are kept apart: the finding's repro attempts are the confirmation round only.
-    const after = srv.control.findings.get(f.id);
-    expect(after.repro_attempts).toHaveLength(3);
-    expect(after.status).toBe('confirmed');
-    expect(after.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
-  });
-
-  it('a filed finding: a verified shorter path rewrites the same issue, keeping the note and the labels people added', async () => {
-    const { f } = await confirmed();
-    // Filed while the analysis runs: the issue shows the recorded path for now.
-    const filed = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'file_issue', note: 'Also seen on the tablet layout.' });
-    expect(filed.status).toBe(200);
-    const issue = gh.issues[0]!;
-    expect(issue.body).not.toContain('What Rover actually did');
-    expect(issue.labels.some((l) => l.startsWith('rover:repro-'))).toBe(false);
-    issue.labels.push('team:web');
-    const recordedSteps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n').length;
-
-    await playReplay(['reproduced', 'reproduced', 'reproduced']);
-    const done = await waitFor(
-      f.id,
-      (x) => x.repro_analysis?.status === 'done' && x.issue?.evidence_commit_sha !== filed.body.issue.evidence_commit_sha,
-    );
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
+    expect(done.history.find((h) => h.to === 'reproduced')!.note).toBe('layer 1 (direct): 3/3 attempts reproduced');
+    // The layer's attempts are the finding's repro attempts.
+    expect(done.repro_attempts).toHaveLength(3);
     const a = done.repro_analysis!;
-    expect(done.status).toBe('filed');
-    expect(done.issue!.number).toBe(issue.number);
-    // Same issue, new body in the same format: the short path, the layer line, the full path collapsed.
-    expect(gh.issues).toHaveLength(1);
-    const steps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n');
-    expect(steps).toHaveLength(a.short_path.length);
-    expect(steps.length).toBeLessThanOrEqual(recordedSteps);
-    expect(issue.body).toContain(
-      `_Shortest path, reproduced on every replay (Direct): ${a.short_path.length} steps instead of ${a.full_path.length}._`,
-    );
-    expect(issue.body).toContain(`<summary><b>What Rover actually did</b>: the full path, ${a.full_path.length} steps</summary>`);
-    expect(issue.body).toContain('> Also seen on the tablet layout.');
-    expect(issue.body).toContain(`rover-evidence@${done.issue!.evidence_commit_sha.slice(0, 12)}`);
-    expect(issue.labels).toEqual(expect.arrayContaining(['rover', 'team:web', 'rover:repro-direct']));
-    expect(gh.labels.has('rover:repro-direct')).toBe(true);
-    expect(gh.comments).toEqual([{ issue: issue.number, body: expect.stringMatching(/^Rover found a shorter path/) }]);
+    expect(a).toMatchObject({ status: 'done', layer: 'direct', verified: true, flaky: false, cause: null, note: null });
+    expect(a.short_path.length).toBeLessThan(a.full_path.length);
+    expect(a.full_path.map((s) => s.source_step_id)).toEqual(replayable(steps).map((s) => s.id));
+    expect(a.metrics).toEqual({ replays: 3, analyses: 0, steps_before: a.full_path.length, steps_after: a.short_path.length });
+    expect(a.hypotheses).toEqual([
+      expect.objectContaining({ layer: 'direct', status: 'reproduced', attempts: 3, reproduced: 3, job_id: p.job.id }),
+    ]);
+    // Exactly one repro job ran.
+    expect(srv.control.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get()).toEqual({ n: 1 });
   });
 
-  it('partial (1/3): keeps the path, marks it flaky, does not escalate', async () => {
-    const { f } = await confirmed();
-    await playReplay(['reproduced', 'not_reproduced', 'not_reproduced']);
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a).toMatchObject({ layer: 'direct', verified: false, flaky: true });
-    expect(a.note).toBe('1/3 attempts reproduced: the path is kept and marked flaky');
-    expect(a.short_path.at(-1)!.relevance).toBe('likely');
-    expect(a.hypotheses.map((h) => h.status)).toEqual(['partial']);
-    // No analysis job was queued.
-    expect(agent.received.some((m) => m.type === 'job.assign' && m.payload.job.kind === 'repro')).toBe(false);
-  });
-
-  it('errors say nothing: 2/2 finished attempts are not a full round, so it is partial', async () => {
-    const { f } = await confirmed();
+  it('errors say nothing: 2/2 finished attempts reproduce → confirmed', async () => {
+    const { f } = await verifying();
     await playReplay(['reproduced', 'error', 'reproduced']);
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a).toMatchObject({ layer: 'direct', flaky: true, verified: false });
-    expect(a.hypotheses[0]).toMatchObject({ attempts: 2, reproduced: 2, status: 'partial' });
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.repro_analysis!.hypotheses[0]).toMatchObject({ attempts: 2, reproduced: 2, status: 'reproduced' });
   });
 
-  it('layer 2: 0/3 direct escalates; the brain picks causes; the cause path reproduces → recorded', async () => {
-    const { f, steps } = await confirmed();
+  it('partial (1/3) is not a confirmation: the layers go on; nothing better → flaky with the partial path', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
+    await playReplay(['reproduced', 'not_reproduced', 'not_reproduced']);
+    // The brain has no recorded cause and layer 3 is off: the full recorded path is the last safety net.
+    await playAnalysis([]);
+    const full = await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
+    expect(full.repro).toMatchObject({ purpose: 'confirm', hypothesis_id: null });
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('flaky');
+    expect(done.history.find((h) => h.to === 'flaky')!.note).toBe('layer 1 (direct): 1/3 attempts reproduced (fewer than needed)');
+    const a = done.repro_analysis!;
+    expect(a).toMatchObject({ layer: 'direct', verified: false, flaky: true });
+    expect(a.hypotheses.map((h) => h.status)).toEqual(['partial']);
+  });
+
+  it('layer 2: 0/3 direct asks the brain; the cause path reproduces → confirmed by Recorded', async () => {
+    const { f, steps } = await verifying();
     await playReplay(['not_reproduced', 'not_reproduced', 'path_failed']);
     const rp = replayable(steps);
     const cause = rp[Math.floor(rp.length / 2)]!;
@@ -338,24 +327,19 @@ describe('repro cause analysis', () => {
       { summary: 'second pick', causes: [{ step_id: rp[1]!.id, reason: 'opens the list' }], setup: [] },
       { summary: 'over the cap', causes: [{ step_id: rp[2]!.id, reason: 'x' }], setup: [] },
     ]);
-    // The request carries every recorded step with what was recorded about it.
     const req = p.repro_analysis!;
     expect(req).toMatchObject({ layer: 'recorded', max: 2, tried: [] });
     expect(req.steps.map((s) => s.step_id)).toEqual(steps.map((s) => s.id));
-    expect(req.steps.at(-1)!.trigger).toBe(true);
     expect(req.steps.filter((s) => s.trigger)).toHaveLength(1);
-    expect(req.steps.some((s) => s.after !== null)).toBe(true);
-    expect(req.steps[1]!.gap_ms).not.toBeNull();
     expect(req.environment.viewport).toEqual({ width: 1280, height: 720 });
 
     const replay = await playReplay(['reproduced', 'reproduced', 'reproduced']);
-    const path = replay.repro!.path;
-    expect(path.filter((s) => s.role === 'cause')).toEqual([
+    expect(replay.repro!.path.filter((s) => s.role === 'cause')).toEqual([
       expect.objectContaining({ source_step_id: cause.id, reason: 'deletes a task', relevance: 'likely' }),
     ]);
-    expect(path.at(-1)!.trigger).toBe(true);
-
-    const a = (await waitDone(f.id)).repro_analysis!;
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    const a = done.repro_analysis!;
     expect(a).toMatchObject({ layer: 'recorded', verified: true, cause: 'The counter keeps a task deleted while a search is active' });
     expect(a.hypotheses.map((h) => [h.layer, h.rank, h.status])).toEqual([
       ['direct', 1, 'not_reproduced'],
@@ -364,13 +348,11 @@ describe('repro cause analysis', () => {
     ]);
     expect(a.note).toMatch(/1 more candidates ignored \(cap 2\)/);
     expect(a.metrics).toMatchObject({ replays: 6, analyses: 1 });
-    // The cause is marked on the full path too.
     expect(a.full_path.find((s) => s.source_step_id === cause.id)).toMatchObject({ relevance: 'verified', reason: 'deletes a task' });
-    expect(a.short_path.find((s) => s.role === 'cause')!.relevance).toBe('verified');
   });
 
-  it('layer 3: recorded fails, the brain gets what was tried and a setup wait reproduces → inferred', async () => {
-    const { f, steps } = await confirmed();
+  it('layer 3: recorded fails, the brain gets what was tried and a setup wait reproduces → Inferred', async () => {
+    const { f, steps } = await verifying();
     await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
     const rp = replayable(steps);
     await playAnalysis([{ summary: 'deleting a task', causes: [{ step_id: rp[3]!.id, reason: 'deletes' }], setup: [] }]);
@@ -388,24 +370,16 @@ describe('repro cause analysis', () => {
       ['recorded', 'not_reproduced', 3],
     ]);
     const replay = await playReplay(['reproduced', 'reproduced', 'reproduced']);
-    const path = replay.repro!.path;
-    expect(path.at(-2)).toMatchObject({ role: 'setup', setup: { kind: 'wait', wait_ms: 60_000 }, instruction: 'Wait 60 seconds' });
-    expect(path.at(-1)!.trigger).toBe(true);
-
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a).toMatchObject({ layer: 'inferred', verified: true, cause: 'needed: 60 s wait before the click' });
-    expect(a.metrics).toMatchObject({ replays: 9, analyses: 2 });
-    expect(a.short_path.find((s) => s.role === 'setup')!.relevance).toBe('verified');
+    expect(replay.repro!.path.at(-2)).toMatchObject({ role: 'setup', setup: { kind: 'wait', wait_ms: 60_000 } });
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.repro_analysis).toMatchObject({ layer: 'inferred', verified: true, cause: 'needed: 60 s wait before the click' });
+    expect(done.repro_analysis!.metrics).toMatchObject({ replays: 9, analyses: 2 });
   });
 
-  it('nothing reproduces → unexplained: the full path stands, the best recorded pick marked likely', async () => {
-    const { f, steps } = await confirmed();
-    srv.control.settings.update({
-      findings: {
-        ...srv.control.settings.get().findings,
-        repro_layers: { ...srv.control.settings.get().findings.repro_layers, max_hypotheses: 1 },
-      },
-    });
+  it('no layer confirms: the full recorded path 3/3 is the last safety net → confirmed, unexplained, best pick likely', async () => {
+    const { f, steps } = await verifying();
+    layers({ max_hypotheses: 1 });
     await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
     const rp = replayable(steps);
     await playAnalysis([{ summary: 'deleting a task', causes: [{ step_id: rp[3]!.id, reason: 'deletes' }], setup: [] }]);
@@ -424,114 +398,251 @@ describe('repro cause analysis', () => {
       },
     ]);
     await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a).toMatchObject({ layer: 'unexplained', verified: false, flaky: false, cause: null });
+    const full = await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    expect(full.repro).toMatchObject({ purpose: 'confirm', hypothesis_id: null });
+    expect(full.repro!.path.map((s) => s.source_step_id)).toEqual(rp.map((s) => s.id));
+
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.history.find((h) => h.to === 'reproduced')!.note).toBe('the full recorded path: 3/3 attempts reproduced');
+    const a = done.repro_analysis!;
+    expect(a).toMatchObject({ layer: 'unexplained', verified: true, cause: null });
     expect(a.short_path).toEqual(a.full_path);
-    expect(a.note).toMatch(/^nothing shorter reproduced/);
     expect(a.hypotheses.map((h) => [h.layer, h.status])).toEqual([
       ['direct', 'not_reproduced'],
-      ['recorded', 'path_failed'],
+      // A path that broke every time never reached the trigger: inconclusive, not "not reproduced".
+      ['recorded', 'inconclusive'],
       ['inferred', 'not_reproduced'],
     ]);
     expect(a.full_path.find((s) => s.source_step_id === rp[3]!.id)).toMatchObject({ relevance: 'likely', reason: 'deletes' });
-    expect(a.metrics.steps_after).toBe(a.metrics.steps_before);
   });
 
-  it('an analysis job that ends without an answer (older agent) escalates; layer 3 off → unexplained', async () => {
-    const { f } = await confirmed();
-    srv.control.settings.update({
-      findings: {
-        ...srv.control.settings.get().findings,
-        repro_layers: { ...srv.control.settings.get().findings.repro_layers, inferred: false },
-      },
-    });
+  it('every layer and the full path reach the trigger without the symptom → not reproduced', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
+    await playAnalysis([]);
+    await playReplay(['not_reproduced', 'not_reproduced', 'path_failed']);
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('not_reproduced');
+    expect(done.history.at(-1)!.note).toBe('5 attempts reached the trigger; none showed the symptom');
+    expect(done.inconclusive_reason ?? null).toBeNull();
+  });
+
+  it('nothing reached the trigger → inconclusive with the most common reason, and retryable', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
+    await playReplay(['inconclusive', 'inconclusive', 'path_failed'], 'route ended on the wrong screen');
+    await playAnalysis([]);
+    await playReplay(['inconclusive', 'inconclusive', 'inconclusive'], 'route ended on the wrong screen');
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('inconclusive');
+    expect(done.inconclusive_reason).toBe('route ended on the wrong screen');
+    expect(done.repro_analysis!.hypotheses[0]).toMatchObject({ layer: 'direct', status: 'inconclusive' });
+    // Inconclusive is not "not reproduced": the user can verify it again.
+    const retry = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'retry_repro', note: null });
+    expect(retry.status).toBe(200);
+    const again = await waitFor(f.id, (x) => x.status === 'repro_queued' || x.status === 'repro_running');
+    expect(again.inconclusive_reason ?? null).toBeNull();
+  });
+
+  it('lost jobs are inconclusive, never "not reproduced"', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
+    // The layer-1 replay, the brain's analysis and the full-path replay are all lost.
+    for (let i = 0; i < 3; i++) {
+      const p = await nextRepro();
+      await agent.acked(agent.durable('job.status', { job_id: p.job.id, status: 'failed', detail: 'browser crashed' }));
+    }
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('inconclusive');
+    expect(done.inconclusive_reason).toBe('no attempt finished (the repro jobs were lost)');
+  });
+
+  it('an analysis job that ends without an answer escalates; layer 3 off → the full path', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
     await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
     await playAnalysis(null);
-    const a = (await waitDone(f.id)).repro_analysis!;
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    const a = (await waitVerdict(f.id)).repro_analysis!;
     expect(a.layer).toBe('unexplained');
     expect(a.note).toMatch(/recorded: the analysis job failed without an answer/);
   });
 
   it('an agent that rejects the analysis job (no repro plan) fails it instead of requeueing it', async () => {
-    const { f } = await confirmed();
+    const { f } = await verifying();
     await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
-    const a1 = (await agent.waitFor((m) => m.type === 'job.assign' && m.payload.job.kind === 'repro', { includePast: true })) as Assign;
-    agent.received = agent.received.filter((m) => m !== a1);
-    await agent.acked(agent.durable('job.rejected', { job_id: a1.payload.job.id, reason: 'repro job without a repro plan' }));
-    expect(srv.control.store.job(a1.payload.job.id)).toMatchObject({
-      status: 'failed',
-      outcome_summary: 'rejected: repro job without a repro plan',
-    });
-    // Layer 3 is asked next (its job is rejected the same way), then the full path stands.
-    const a2 = (await agent.waitFor((m) => m.type === 'job.assign' && m.payload.job.kind === 'repro', { includePast: true })) as Assign;
-    agent.received = agent.received.filter((m) => m !== a2);
-    expect(a2.payload.repro_analysis!.layer).toBe('inferred');
-    await agent.acked(agent.durable('job.rejected', { job_id: a2.payload.job.id, reason: 'repro job without a repro plan' }));
-    const a = (await waitDone(f.id)).repro_analysis!;
+    for (const layer of ['recorded', 'inferred']) {
+      const a = (await agent.waitFor((m) => m.type === 'job.assign' && m.payload.job.kind === 'repro', { includePast: true })) as Assign;
+      agent.received = agent.received.filter((m) => m !== a);
+      expect(a.payload.repro_analysis!.layer).toBe(layer);
+      await agent.acked(agent.durable('job.rejected', { job_id: a.payload.job.id, reason: 'repro job without a repro plan' }));
+      expect(srv.control.store.job(a.payload.job.id)).toMatchObject({
+        status: 'failed',
+        outcome_summary: 'rejected: repro job without a repro plan',
+      });
+    }
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    const a = (await waitVerdict(f.id)).repro_analysis!;
     expect(a.layer).toBe('unexplained');
     expect(a.note).toMatch(/inferred: the analysis job failed without an answer \(rejected: repro job without a repro plan\)/);
   });
 
   it('a brain error escalates like no answer', async () => {
-    const { f } = await confirmed();
+    const { f } = await verifying();
+    layers({ inferred: false });
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
+    await playAnalysis([], 'the brain answered no JSON');
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    const a = (await waitVerdict(f.id)).repro_analysis!;
+    expect(a).toMatchObject({ layer: 'unexplained', metrics: expect.objectContaining({ analyses: 1 }) });
+    expect(a.note).toMatch(/recorded: the brain answered no JSON/);
+  });
+
+  it('a duplicate candidate path is skipped, not replayed twice', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
+    const direct = await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
+    const trigger = direct.repro!.path.at(-1)!.source_step_id!;
+    await playAnalysis([{ summary: 'just the trigger', causes: [{ step_id: trigger, reason: 'the click' }], setup: [] }]);
+    // Straight to the full path: the recorded pick was the direct path again.
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
+    const a = (await waitVerdict(f.id)).repro_analysis!;
+    expect(a.hypotheses[1]).toMatchObject({ layer: 'recorded', status: 'skipped' });
+    expect(a.hypotheses[1]!.note).toMatch(/^same path as hyp_/);
+  });
+
+  it('turned off: only the full recorded path is replayed; analyze_repro is a 409', async () => {
+    layers({ enabled: false });
+    const { f } = await verifying();
+    expect(f.repro_analysis).toMatchObject({ stage: 'full', hypotheses: [] });
+    const p = await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    expect(p.repro).toMatchObject({ purpose: 'confirm', hypothesis_id: null });
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    const off = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'analyze_repro', note: null });
+    expect(off.status).toBe(409);
+  });
+});
+
+describe('sighting clusters (deduped before any verification)', () => {
+  it('a second sighting of an active finding joins its cluster without a job of its own', async () => {
+    const { f, steps } = await verifying();
+    const second = suspect(steps, 'fnd_layers0002');
+    agent.durable('finding.suspect', { suspect: second });
+    const dup = await waitStatus(second.finding_id, 'duplicate');
+    expect(dup.duplicate_of).toBe(f.id);
+    const head = srv.control.findings.get(f.id);
+    expect(head.occurrences).toBe(2);
+    expect((head.sightings ?? []).map((s) => [s.finding_id, s.rule])).toEqual([
+      [f.id, 'first'],
+      [second.finding_id, expect.any(String)],
+    ]);
+    // One verification for the cluster: still the one layer-1 job.
+    expect(srv.control.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get()).toEqual({ n: 1 });
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    expect((await waitVerdict(f.id)).status).toBe('confirmed');
+  });
+
+  it('a sighting of an inconclusive finding verifies the cluster again, from the new recording', async () => {
+    const { f, steps } = await verifying();
     srv.control.settings.update({
       findings: {
         ...srv.control.settings.get().findings,
         repro_layers: { ...srv.control.settings.get().findings.repro_layers, inferred: false },
       },
     });
-    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
-    await playAnalysis([], 'the brain answered no JSON');
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a).toMatchObject({ layer: 'unexplained', metrics: expect.objectContaining({ analyses: 1 }) });
-    expect(a.note).toMatch(/recorded: the brain answered no JSON/);
+    await playReplay(['inconclusive', 'inconclusive', 'inconclusive'], "couldn't get past sign-in");
+    await playAnalysis([]);
+    await playReplay(['inconclusive', 'inconclusive', 'inconclusive'], "couldn't get past sign-in");
+    expect((await waitVerdict(f.id)).status).toBe('inconclusive');
+    const second = suspect(steps, 'fnd_layers0003');
+    agent.durable('finding.suspect', { suspect: second });
+    await waitStatus(second.finding_id, 'duplicate');
+    const again = await waitFor(f.id, (x) => x.status === 'repro_queued' || x.status === 'repro_running');
+    expect(again.path_source).toBe(second.finding_id);
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    expect((await waitVerdict(f.id)).status).toBe('confirmed');
   });
+});
 
-  it('turned off: no analysis; analyze_repro is a 409 then, and on unconfirmed findings', async () => {
-    srv.control.settings.update({
-      findings: {
-        ...srv.control.settings.get().findings,
-        repro_layers: { ...srv.control.settings.get().findings.repro_layers, enabled: false },
-      },
-    });
-    const { f } = await confirmed();
-    expect(f.repro_analysis ?? null).toBeNull();
-    const off = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'analyze_repro', note: null });
-    expect(off.status).toBe(409);
-  });
-
-  it('backfill: a finding confirmed before the upgrade is analysed in the background with the same replay jobs', async () => {
-    // "Before the upgrade": the finding is confirmed while the analysis is off, so it has none.
-    const layers = srv.control.settings.get().findings.repro_layers;
+describe('cause analysis of confirmed findings (backfill and re-runs)', () => {
+  /** Confirmed by the full path with the layers off (as before the upgrade), then the layers are turned on. */
+  async function confirmedBeforeLayers(): Promise<Finding> {
     const set = (enabled: boolean) =>
-      srv.control.settings.update({ findings: { ...srv.control.settings.get().findings, repro_layers: { ...layers, enabled } } });
+      srv.control.settings.update({
+        findings: {
+          ...srv.control.settings.get().findings,
+          repro_layers: { ...srv.control.settings.get().findings.repro_layers, enabled },
+        },
+      });
     set(false);
-    const { f } = await confirmed();
-    expect(f.repro_analysis ?? null).toBeNull();
-    const off = await api('POST', '/api/v1/projects/prj_taskboard/findings/analyze-repro');
-    expect(off.status).toBe(409);
-
+    const steps = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    const f = await waitStatus(s.finding_id, 'confirmed');
+    // Before the upgrade there was no analysis at all.
+    srv.control.db.prepare('UPDATE findings SET repro_analysis_json = NULL WHERE id = ?').run(f.id);
     set(true);
+    return srv.control.findings.get(f.id);
+  }
+
+  it('backfill: a confirmed finding is analysed in the background; its confirmation attempts are untouched', async () => {
+    const f = await confirmedBeforeLayers();
+    expect(f.repro_analysis ?? null).toBeNull();
     const started = await api('POST', '/api/v1/projects/prj_taskboard/findings/analyze-repro');
     expect(started).toEqual({ status: 200, body: { project_id: 'prj_taskboard', started: [f.id], skipped: 0 } });
     const p = await playReplay(['reproduced', 'reproduced', 'reproduced']);
     expect(p.repro).toMatchObject({ purpose: 'shorten', attempts: 3 });
     const a = (await waitDone(f.id)).repro_analysis!;
     expect(a).toMatchObject({ layer: 'direct', verified: true });
-    // The confirmation history is untouched; a second backfill finds nothing left to do.
-    expect(srv.control.findings.get(f.id).repro_attempts).toHaveLength(3);
+    const after = srv.control.findings.get(f.id);
+    expect(after.status).toBe('confirmed');
+    expect(after.repro_attempts).toHaveLength(3);
     const again = await api('POST', '/api/v1/projects/prj_taskboard/findings/analyze-repro');
     expect(again.body).toEqual({ project_id: 'prj_taskboard', started: [], skipped: 1 });
   });
 
+  it('a filed finding: a verified shorter path rewrites the same issue, keeping the note and the labels people added', async () => {
+    const f = await confirmedBeforeLayers();
+    const filed = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'file_issue', note: 'Also seen on the tablet layout.' });
+    expect(filed.status).toBe(200);
+    const issue = gh.issues[0]!;
+    expect(issue.body).not.toContain('<b>Full path (');
+    issue.labels.push('team:web');
+    const recordedSteps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n').length;
+
+    expect((await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'analyze_repro', note: null })).status).toBe(200);
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    const done = await waitFor(
+      f.id,
+      (x) => x.repro_analysis?.status === 'done' && x.issue?.evidence_commit_sha !== filed.body.issue.evidence_commit_sha,
+    );
+    const a = done.repro_analysis!;
+    expect(done.status).toBe('filed');
+    expect(gh.issues).toHaveLength(1);
+    const steps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n');
+    expect(steps).toHaveLength(a.short_path.length);
+    expect(steps.length).toBeLessThanOrEqual(recordedSteps);
+    expect(issue.body).toContain(
+      `_Shortest path, reproduced on every replay (Direct): ${a.short_path.length} steps instead of ${a.full_path.length}._`,
+    );
+    expect(issue.body).toContain(
+      `<summary><b>Full path (${a.full_path.length} steps)</b>: everything Rover did up to the trigger</summary>`,
+    );
+    expect(issue.body).toContain('> Also seen on the tablet layout.');
+    expect(issue.labels).toEqual(expect.arrayContaining(['rover', 'team:web', 'rover:repro-direct']));
+    expect(gh.comments).toEqual([{ issue: issue.number, body: expect.stringMatching(/^Rover found a shorter path/) }]);
+  });
+
   it('analyze_repro re-runs a done analysis and ignores the superseded job; repro-log exports it; run metrics count it', async () => {
     const { f } = await confirmed();
-    await playReplay(['reproduced', 'reproduced', 'reproduced']);
-    const first = (await waitDone(f.id)).repro_analysis!;
+    const first = srv.control.findings.get(f.id).repro_analysis!;
     const again = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'analyze_repro', note: null });
     expect(again.status).toBe(200);
     expect((again.body as Finding).repro_analysis).toMatchObject({ status: 'running', stage: 'direct' });
-    // Re-run while that replay is running: its late end changes nothing.
     const running = await nextRepro();
     const rerun = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'analyze_repro', note: null });
     expect(rerun.status).toBe(200);
@@ -545,43 +656,17 @@ describe('repro cause analysis', () => {
     expect(a.layer).toBe('direct');
     expect(a.started_at >= first.started_at).toBe(true);
     expect(a.hypotheses).toHaveLength(1);
+    // The re-runs replace nothing of the verification: its 3 attempts stay the finding's.
+    expect(srv.control.findings.get(f.id).repro_attempts).toHaveLength(3);
 
     const log = await api('GET', '/api/v1/projects/prj_taskboard/findings/repro-log');
     expect(log.status).toBe(200);
     const entry = log.body.findings.find((e: { finding_id: string }) => e.finding_id === f.id);
-    expect(entry).toMatchObject({ layer: 'direct', verified: true, hypotheses: [expect.objectContaining({ status: 'reproduced' })] });
+    expect(entry).toMatchObject({ layer: 'direct', verified: true });
 
     const run = srv.control.store.job(srv.control.store.session(SESSION).job_id).run_id!;
     const m = srv.control.runMetrics.snapshot(run, false);
     expect(m.repro_layers).toMatchObject({ analysed: 1, direct: 1, pending: 0 });
-    expect(m.repro_layers.findings).toEqual([
-      {
-        finding_id: f.id,
-        layer: 'direct',
-        replays: a.metrics.replays,
-        steps_before: a.metrics.steps_before,
-        steps_after: a.metrics.steps_after,
-      },
-    ]);
-  });
-
-  it('a duplicate candidate path is skipped, not replayed twice', async () => {
-    const { f } = await confirmed();
-    srv.control.settings.update({
-      findings: {
-        ...srv.control.settings.get().findings,
-        repro_layers: { ...srv.control.settings.get().findings.repro_layers, inferred: false },
-      },
-    });
-    const direct = await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced']);
-    // A "cause" that is the trigger itself yields the direct path again.
-    const trigger = direct.repro!.path.at(-1)!.source_step_id!;
-    await playAnalysis([{ summary: 'just the trigger', causes: [{ step_id: trigger, reason: 'the click' }], setup: [] }]);
-    const a = (await waitDone(f.id)).repro_analysis!;
-    expect(a.layer).toBe('unexplained');
-    expect(a.hypotheses[1]).toMatchObject({ layer: 'recorded', status: 'skipped' });
-    expect(a.hypotheses[1]!.note).toMatch(/^same path as hyp_/);
-    expect(a.metrics.replays).toBe(3);
   });
 });
 

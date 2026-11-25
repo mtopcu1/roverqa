@@ -98,8 +98,10 @@ test('evidence viewer: open, step through, close, download a step and the PDF', 
   expect(download.suggestedFilename()).toBe('finding-fnd_tb0001-repro.pdf');
   const pdf = (await (await download.createReadStream()).toArray()).map((c) => Buffer.from(c)).join('');
   expect(pdf.startsWith('%PDF-')).toBe(true);
+  // Cover + one page per step of the direct path + the full path's appendix (text, 10 steps a page).
   const steps = await page.getByTestId('evidence-step').count();
-  expect(pdf.match(/\/Type \/Page\b/g)?.length).toBe(steps + 1); // cover + one per step
+  const full = Number((await page.getByTestId('full-path-summary').textContent())!.replace(/\D/g, ''));
+  expect(pdf.match(/\/Type \/Page\b/g)?.length).toBe(steps + 1 + Math.ceil(full / 10));
   expect(errors).toEqual([]);
 });
 

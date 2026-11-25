@@ -82,6 +82,9 @@ export function analysisPrompt(r: ReproAnalysisRequest): string {
           `Task: pick the recorded steps that CAUSE the state the trigger needs (data created, a mode switched on, a filter set).`,
           `Return up to ${r.max} candidates, best first. Each candidate lists its cause steps (replayable ones only, never`,
           'the trigger) with one reason each. Leave out pure navigation: Rover adds the shortest route between your steps.',
+          'A chain of state changes needs every link: the steps that create an item AND the step that deletes or edits',
+          'it, every field of a form AND its submit. Rover adds the fields typed on the same form and the steps that',
+          'typed a name your steps act on, but name the links you see.',
           'Leave "setup" empty. If no recorded step is needed, return {"candidates": []}.',
         ]
       : [
@@ -106,6 +109,7 @@ export function analysisPrompt(r: ReproAnalysisRequest): string {
     `Expected: ${f.expected}`,
     `Actual: ${f.actual}`,
     `Symptom check: ${f.symptom_check}`,
+    ...(f.symptom_kind === 'change' ? ['Symptom kind: change (the app reacts wrongly to the trigger: compare before and after it)'] : []),
     `Reported steps: ${f.reported_steps}`,
     `Environment: viewport ${env.viewport.width}x${env.viewport.height}, locale ${env.locale}, timezone ${env.timezone}, app clock ${env.app_clock ?? 'real time'}`,
     '',

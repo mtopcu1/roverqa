@@ -426,12 +426,16 @@ export function reproLine(f: Finding): string | null {
 
 const ROLE_MARK: Partial<Record<NonNullable<ReproStep['role']>, string>> = { cause: 'cause', setup: 'setup', trigger: 'trigger' };
 
-/** "What Rover actually did" (collapsed): the full recorded path, the steps that matter marked; null when not needed. */
+/** "Full path (N steps)" (collapsed): everything Rover did up to the trigger, the steps that matter marked; null when not needed. */
 export function fullPathSection(f: Finding): string[] | null {
   const a = doneAnalysis(f);
   if (!a || a.full_path.length === 0) return null;
   if (sameSteps(f.repro_path, a.full_path)) return null;
-  const out = ['<details>', `<summary><b>What Rover actually did</b>: the full path, ${plural(a.full_path.length, 'step')}</summary>`, ''];
+  const out = [
+    '<details>',
+    `<summary><b>Full path (${plural(a.full_path.length, 'step')})</b>: everything Rover did up to the trigger</summary>`,
+    '',
+  ];
   a.full_path.forEach((s, i) => {
     const marks = [s.role ? ROLE_MARK[s.role] : undefined, s.relevance ?? undefined].filter(Boolean).join(', ');
     const line = `${i + 1}. ${sentence(boldLabels(s.instruction, typedIn(s))).replace(/\.$/, '')}`;
