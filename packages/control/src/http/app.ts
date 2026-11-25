@@ -10,6 +10,7 @@ import { ZodError, type z } from 'zod';
 import { bearer, type Caller } from '../auth.js';
 import type { Control } from '../context.js';
 import { ControlError } from '../util/errors.js';
+import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
 
 export interface Req {
@@ -98,6 +99,9 @@ export function createApp(ctl: Control): Hono {
       }
     });
   }
+
+  // Connect GitHub (manifest flow): outside the /api/v1 contract, see github-app.ts.
+  mountGitHubApp(app, ctl);
 
   app.all(`${API_PREFIX}/*`, (c) => c.json({ error: { code: 'not_found', message: `no route ${c.req.method} ${c.req.path}` } }, 404));
 

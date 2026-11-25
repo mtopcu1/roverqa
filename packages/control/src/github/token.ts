@@ -77,6 +77,11 @@ export class GitHubTokenProvider {
 
   constructor(private readonly d: TokenProviderDeps) {}
 
+  /** The GitHub API transport and base URL (tests inject a mock). */
+  http(): { fetch: FetchLike; apiBase: string } {
+    return { fetch: this.d.fetch, apiBase: this.d.apiBase };
+  }
+
   /** The connected app (id, slug, key), or null. */
   app(): AppCredentials | null {
     return readAppCredentials(this.d.secrets, this.d.redactor);
