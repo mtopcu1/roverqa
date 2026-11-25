@@ -703,6 +703,99 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/app-instances": {
+      "get": {
+        "operationId": "listAppInstances",
+        "summary": "App instances control hands out (one job per instance at a time) and the job holding each",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "App instances control hands out (one job per instance at a time) and the job holding each",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInstanceList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/app-instances/{instance_id}/check": {
+      "post": {
+        "operationId": "checkAppInstance",
+        "summary": "Reset one app instance from control and load its URL. 409 while a job uses it (the reset would pull the app from under the agent)",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reset one app instance from control and load its URL. 409 while a job uses it (the reset would pull the app from under the agent)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInstanceCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "operationId": "getSettings",
@@ -5163,6 +5256,25 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "started_fresh": {
+            "type": "boolean"
+          },
+          "app_reset_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "app_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5571,6 +5683,276 @@
           "revoked_at"
         ],
         "additionalProperties": false
+      },
+      "AppAssignment": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reset": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "command": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "url",
+              "command"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "instance_id",
+          "url",
+          "reset"
+        ],
+        "additionalProperties": false
+      },
+      "AppInstance": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "reset_url": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reset_command": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serves": {
+            "default": "all",
+            "type": "string",
+            "enum": [
+              "all",
+              "discovery",
+              "verification"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "reset_url",
+          "reset_command",
+          "serves"
+        ],
+        "additionalProperties": false
+      },
+      "AppInstanceCheck": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "fail"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "reset_status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "app_status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "checked_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "instance_id",
+          "status",
+          "detail",
+          "reset_status",
+          "app_status",
+          "duration_ms",
+          "checked_at"
+        ],
+        "additionalProperties": false
+      },
+      "AppInstanceList": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/AppMode"
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "instance": {
+                  "$ref": "#/components/schemas/AppInstance"
+                },
+                "implicit": {
+                  "type": "boolean"
+                },
+                "job": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                        },
+                        "kind": {
+                          "$ref": "#/components/schemas/JobKind"
+                        },
+                        "agent_id": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "run_id": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^run_[0-9A-Za-z]{4,40}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "agent_id",
+                        "run_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "instance",
+                "implicit",
+                "job"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "waiting_jobs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "mode",
+          "instances",
+          "waiting_jobs"
+        ],
+        "additionalProperties": false
+      },
+      "AppMode": {
+        "type": "string",
+        "enum": [
+          "at_url",
+          "next_to_rover",
+          "inside_agent"
+        ]
       },
       "ArrivalChecklist": {
         "type": "object",
@@ -9925,6 +10307,16 @@
               "string",
               "null"
             ]
+          },
+          "app_instance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobAppInstance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9941,6 +10333,24 @@
           "started_at",
           "ended_at",
           "outcome_summary"
+        ],
+        "additionalProperties": false
+      },
+      "JobAppInstance": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "id",
+          "url"
         ],
         "additionalProperties": false
       },
@@ -9988,6 +10398,16 @@
           },
           "briefing": {
             "$ref": "#/components/schemas/SessionBriefing"
+          },
+          "app": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppAssignment"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "credentials": {
             "type": "array",
@@ -10984,6 +11404,16 @@
           "target": {
             "type": "object",
             "properties": {
+              "app_mode": {
+                "$ref": "#/components/schemas/AppMode"
+              },
+              "instances": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AppInstance"
+                }
+              },
               "platform": {
                 "type": "string",
                 "enum": [
@@ -15384,6 +15814,16 @@
       "TargetApp": {
         "type": "object",
         "properties": {
+          "app_mode": {
+            "$ref": "#/components/schemas/AppMode"
+          },
+          "instances": {
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppInstance"
+            }
+          },
           "platform": {
             "type": "string",
             "enum": [

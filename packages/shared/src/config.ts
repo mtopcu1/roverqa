@@ -287,9 +287,42 @@ export type CredentialMeta = z.infer<typeof CredentialMeta>;
 // Project (target app) config
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Where the app runs (docs/app-modes.md). Decides whether control hands out app instances. */
+export const AppMode = named('AppMode', z.enum(['at_url', 'next_to_rover', 'inside_agent']));
+export type AppMode = z.infer<typeof AppMode>;
+
+/**
+ * One copy of the app under test that control can hand to exactly one job at a time (App at a URL, App next to
+ * Rover). Every discovery session and every repro attempt resets it first, so a recorded path starts from the same
+ * state every replay starts from. Two instances must never be the same app: they must not share data.
+ */
+export const AppInstance = named(
+  'AppInstance',
+  z.object({
+    /** Stable name, shown in the dashboard, e.g. `app-1`. Unique in the project. */
+    id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/),
+    /** The app's URL as the agents reach it. Never two instances (or two projects' instances) on one URL. */
+    url: z.url(),
+    /** Puts this instance back to its seeded state (POST, then GET on 405). */
+    reset_url: z.url().nullable().default(null),
+    /** Or a shell command the agent runs to reset this instance. Used when reset_url is null. */
+    reset_command: z.string().min(1).nullable().default(null),
+    /** Which jobs may use it: `discovery` = discovery and mission jobs, `verification` = repro jobs. */
+    serves: z.enum(['all', 'discovery', 'verification']).default('all'),
+  }),
+);
+export type AppInstance = z.infer<typeof AppInstance>;
+
 export const TargetApp = named(
   'TargetApp',
   z.object({
+    /** Missing = `at_url` (App at a URL). `inside_agent`: every agent has its own app, control hands out no instance. */
+    app_mode: AppMode.optional(),
+    /**
+     * App instances control hands out, one job per instance at a time (not used for `inside_agent`). Missing or empty
+     * = one instance from `ready.url` with `reset_url` / `reset_command`, so jobs on one URL run one at a time.
+     */
+    instances: z.array(AppInstance).max(64).optional(),
     platform: z.enum(['web', 'linux-desktop', 'windows-desktop']),
     /** Shell command that starts the app (APP_START). */
     start_command: z.string().nullable().default(null),
@@ -300,10 +333,66 @@ export const TargetApp = named(
     ]),
     /** Native installs: script that wipes app data between jobs. */
     reset_command: z.string().nullable().default(null),
-    /** URL that resets the app to its seeded state (POST, then GET on 405). Used between repro attempts. */
+    /**
+     * URL that resets the app to its seeded state (POST, then GET on 405). Used before every discovery session and
+     * every repro attempt; instances bring their own.
+     */
     reset_url: z.url().nullable().optional(),
   }),
 );
+export type TargetApp = z.infer<typeof TargetApp>;
+
+/** Instance id of the implicit single instance (no `instances` configured). */
+export const DEFAULT_APP_INSTANCE_ID = 'default';
+
+/**
+ * The instances control hands out for this target: the configured ones, else one from `ready.url` and the
+ * project's reset. Empty for `inside_agent` (each agent has its own app) and for targets without a URL.
+ */
+export function appInstances(t: TargetApp): AppInstance[] {
+  if (t.app_mode === 'inside_agent') return [];
+  if (t.instances && t.instances.length > 0) return t.instances;
+  if (t.ready.kind !== 'url') return [];
+  return [
+    {
+      id: DEFAULT_APP_INSTANCE_ID,
+      url: t.ready.url,
+      reset_url: t.reset_url ?? null,
+      reset_command: t.reset_command ?? null,
+      serves: 'all',
+    },
+  ];
+}
+
+/** Key that makes two instance URLs the same app: scheme, host and port, lower case (paths ignored). */
+export function appInstanceKey(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}`.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+/** Problems with an instance list (duplicate ids or URLs, an instance serving nobody), for config validation. */
+export function appInstanceProblems(list: readonly AppInstance[]): string[] {
+  const out: string[] = [];
+  const ids = new Set<string>();
+  const keys = new Map<string, string>();
+  for (const i of list) {
+    if (ids.has(i.id)) out.push(`app instance id "${i.id}" is used twice`);
+    ids.add(i.id);
+    const k = appInstanceKey(i.url);
+    const other = keys.get(k);
+    if (other) out.push(`app instances "${other}" and "${i.id}" are the same app (${k}): agents would share it`);
+    else keys.set(k, i.id);
+  }
+  if (list.length > 0 && !list.some((i) => i.serves !== 'verification'))
+    out.push('no app instance serves discovery jobs: add one with serves "all" or "discovery"');
+  if (list.length > 0 && !list.some((i) => i.serves !== 'discovery'))
+    out.push('no app instance serves verification (repro) jobs: add one with serves "all" or "verification"');
+  return out;
+}
 
 /** Non-determinism pinning (spec §7.5). What can't be pinned is listed as expected to vary. */
 export const Pinning = named(

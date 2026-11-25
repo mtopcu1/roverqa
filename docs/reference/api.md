@@ -53,6 +53,8 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/projects` | session or API token | `createProject` | Create a project |
 | `GET` | `/api/v1/projects/{project_id}` | session or API token | `getProject` | Get a project |
 | `PATCH` | `/api/v1/projects/{project_id}` | session or API token | `updateProject` | Update project config: a true partial update (objects deep-merged, arrays replaced only when given) |
+| `GET` | `/api/v1/projects/{project_id}/app-instances` | session or API token | `listAppInstances` | App instances control hands out (one job per instance at a time) and the job holding each |
+| `POST` | `/api/v1/projects/{project_id}/app-instances/{instance_id}/check` | session or API token | `checkAppInstance` | Reset one app instance from control and load its URL. 409 while a job uses it (the reset would pull the app from under the agent) |
 | `GET` | `/api/v1/projects/{project_id}/code-discovery` | session or API token | `getCodeDiscovery` | Status of the code discovery that builds the seed map |
 | `POST` | `/api/v1/projects/{project_id}/code-discovery` | session or API token | `startCodeDiscovery` | Start code discovery on the target repo; seed screens appear in the map |
 | `GET` | `/api/v1/projects/{project_id}/corrections` | session or API token | `listCorrections` | Correction history |
