@@ -4,7 +4,7 @@
 import type { ActVerification, ImageRef, Rect, SuspectGate } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { cropPng, imageRefFor, pngSize } from '../image/png.js';
-import { checkSymptom, type SymptomAnswer } from '../vision/checks.js';
+import { checkSymptom, type SymptomAnswer, visualNote } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 
 /** Smallest crop around the acted-on element: big enough to keep its label, message or row in view. */
@@ -46,13 +46,14 @@ export async function checkSymptomOn(
   question: string,
   region: Rect | null,
   before: { png: Buffer; ref: ImageRef } | null = null,
+  opts: { visualChecks?: boolean } = {},
 ): Promise<SymptomCheckResult> {
   const calls: SymptomAnswer[] = [];
   let result: SymptomCheckResult | null = null;
   let used: Rect | null = null;
   if (region) {
     const crop = cropPng(png, region);
-    const a = await checkSymptom(vision, crop.png, question);
+    const a = await checkSymptom(vision, crop.png, question, null, opts);
     calls.push(a);
     if (a.answer === 'yes') {
       used = crop.rect;
@@ -60,7 +61,7 @@ export async function checkSymptomOn(
         check: {
           question,
           answer: 'yes',
-          explanation: a.explanation,
+          explanation: a.explanation + visualNote(a.visual),
           image: imageRefFor(crop.png, { crop_of: { sha256: shot.sha256, rect: crop.rect } }),
         },
         png: crop.png,
@@ -69,9 +70,9 @@ export async function checkSymptomOn(
     }
   }
   if (!result) {
-    const a = await checkSymptom(vision, png, question);
+    const a = await checkSymptom(vision, png, question, null, opts);
     calls.push(a);
-    result = { check: { question, answer: a.answer, explanation: a.explanation, image: shot }, png, calls };
+    result = { check: { question, answer: a.answer, explanation: a.explanation + visualNote(a.visual), image: shot }, png, calls };
   }
   if (!before || result.check.answer !== 'yes') return result;
   return compareBefore(vision, result, before, question, used);
@@ -121,6 +122,8 @@ export interface GateInput {
     /** Second click: the screen after the act's first try (the retry on the same element changed it afterwards). */
     firstTry?: { png: Buffer; ref: ImageRef };
   } | null;
+  /** Also ask the clipping / contrast questions (noted in the explanation; the yes/no answer is unaffected). */
+  visualChecks?: boolean;
 }
 
 export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate; symptom: SymptomCheckResult }> {
@@ -133,9 +136,10 @@ export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate;
   const before = i.lastAct?.before ?? null;
   const beforeFor = (png: Buffer) => (before && classifyChange(pixelDiff(before.png, png)) !== 'none' ? before : null);
   const first = i.lastAct?.firstTry;
-  let symptom = first ? await checkSymptomOn(i.vision, first.png, first.ref, i.question, region, beforeFor(first.png)) : null;
+  const opts = { visualChecks: !!i.visualChecks };
+  let symptom = first ? await checkSymptomOn(i.vision, first.png, first.ref, i.question, region, beforeFor(first.png), opts) : null;
   if (symptom?.check.answer !== 'yes') {
-    const now = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region, beforeFor(i.png));
+    const now = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region, beforeFor(i.png), opts);
     symptom = symptom ? { ...now, calls: [...symptom.calls, ...now.calls] } : now;
   }
   return {

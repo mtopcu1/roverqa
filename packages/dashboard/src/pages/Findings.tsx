@@ -1,7 +1,9 @@
-import type { Finding, ImageRef } from '@roverqa/shared';
+import { evidenceSteps, type Finding } from '@roverqa/shared';
 import { useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { Badge, BlobImg, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
+import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
+import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import {
   countByGroup,
   FINDING_GROUPS,
@@ -13,8 +15,8 @@ import {
   personaName,
   runNumber,
 } from '../data/derive.js';
-import { relTime, showCredRefs } from '../data/format.js';
-import { useM, useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { relTime } from '../data/format.js';
+import { useApi, useM, useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { useFindingAgents } from '../data/useRun.js';
 
 export function FindingsPage() {
@@ -96,6 +98,7 @@ export function FindingsPage() {
 
 function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string | undefined }) {
   const projectId = useProjectId();
+  const api = useApi();
   const step = useQ('getStep', { params: { step_id: f.reported_step_id } });
   const job = useQ('getJob', step.data ? { params: { job_id: step.data.job_id } } : null);
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
@@ -110,22 +113,18 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
   const screens = map.data?.screens ?? [];
   const project_ = project.data;
 
-  // Repro strip: each path step shows the screen it leads to; the last tile is the symptom (evidence screenshot).
-  const screenshots = f.evidence.flatMap((e) => (e.kind === 'screenshot' ? [e] : []));
-  const symptomShot: ImageRef | null = (screenshots.find((e) => e.step_id !== f.reported_step_id) ?? screenshots[0])?.image ?? null;
-  // Screenshots of the latest repro run: its act steps, in order, line up with the repro path.
+  // Steps to reproduce: each path step with the screen it leads to (the latest repro run's screenshot when there is one),
+  // then the symptom check. The same list makes the PDF (control builds it from the same helper).
   const lastAttempt = f.repro_attempts.at(-1);
   const reproSessions = useQ('listJobSessions', lastAttempt ? { params: { job_id: lastAttempt.job_id } } : null);
   const reproSteps = (useSessionSteps(reproSessions.data?.[0]?.id).data ?? [])
     .filter((s) => s.tool !== 'look')
     .sort((a, b) => a.seq - b.seq);
-  const tiles = f.repro_path.map((p, i) => ({
-    key: `p${i}`,
-    image: reproSteps[i]?.screenshot_after ?? screens.find((s) => s.id === p.expected_screen_id)?.thumbnail ?? null,
-    caption: `${i + 1}. ${showCredRefs(p.instruction)}`,
-    trigger: false,
-  }));
-  tiles.push({ key: 'symptom', image: symptomShot, caption: `${tiles.length + 1}. ${f.actual}`, trigger: true });
+  const steps = evidenceSteps(f, {
+    sessionShots: reproSteps.map((s) => s.screenshot_after),
+    screenThumb: (id) => screens.find((s) => s.id === id)?.thumbnail,
+  });
+  const screen = screens.find((s) => s.id === f.screen_id);
 
   const shots = f.evidence.filter((e) => e.kind === 'screenshot' || e.kind === 'crop').length;
   const hasReplay = f.evidence.some((e) => e.kind === 'replay') || f.repro_path.length > 0;
@@ -164,14 +163,7 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
           As reported: {f.reported_steps}
         </p>
       )}
-      <div className="repro-strip" style={{ gridTemplateColumns: `repeat(${Math.max(4, tiles.length)}, minmax(0, 1fr))` }}>
-        {tiles.map((t) => (
-          <div key={t.key} className={`repro-step ${t.trigger ? 'trigger' : ''}`}>
-            <BlobImg image={t.image} alt={t.caption} className="thumb" />
-            <div className="cap">{t.caption}</div>
-          </div>
-        ))}
-      </div>
+      <EvidenceSteps findingId={f.id} steps={steps} url={api.blobUrl} />
 
       <div className="checks">
         <div className="check">
@@ -234,6 +226,16 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
             Create GitHub issue
           </button>
         )}
+        <ReproPdfButton
+          api={api}
+          finding={f}
+          steps={steps}
+          cover={{
+            area: screen?.identity_key.area ?? null,
+            screen: screen?.name ?? null,
+            run: run && runs.data ? `run #${runNumber(run, runs.data.items)}` : null,
+          }}
+        />
         <button type="button" className="btn" disabled={!allowed.retry || action.isPending} onClick={() => act('retry_repro')}>
           Re-run repro
         </button>

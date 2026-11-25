@@ -214,7 +214,7 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | `describe_calls`, `describe_reused` | A screenshot was described / an identical one reused its description | `vision_cost.skip_identical`, `identical_match` |
 | `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate and repro symptom checks | `vision_cost.symptom_decision_on_full` |
 | `action_kind.<kind>`, `action_hints` | A kind of action was tried on a screen / the brain got a "not tried here yet" hint | `brain.action_coverage_hints` |
-| `describe_clipping`, `describe_low_contrast` | The describer saw clipped content / hard-to-read text | `vision_cost.ask_clipping_contrast` |
+| `describe_clipping`, `describe_low_contrast`, `check_clipping`, `check_low_contrast` | The describer / a suspect-gate check saw clipped content or hard-to-read text | `vision_cost.ask_clipping_contrast` |
 | `setup_chain_hints`, `preference_toggles` | The brain got the setup-chain hint / toggled a preference | `brain.setup_chain_hints` |
 
 > [!NOTE]

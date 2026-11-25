@@ -1,0 +1,140 @@
+/* Finding evidence: steps to reproduce as a vertical list with large previews (theme tokens only). */
+.evidence-steps {
+  list-style: none;
+  margin: 10px 0 24px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.evidence-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 12px;
+}
+.evidence-num {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  font-size: var(--size-meta-lg);
+  font-weight: 600;
+}
+.evidence-step.symptom .evidence-num {
+  border-color: var(--status-danger);
+  color: var(--status-danger);
+}
+.evidence-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.evidence-action {
+  padding-top: 3px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.evidence-ea {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0;
+  font-size: var(--size-meta-lg);
+}
+.evidence-ea dt {
+  color: var(--text-secondary);
+}
+.evidence-ea dd {
+  margin: 0;
+}
+.evidence-shots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 720px;
+}
+.evidence-shots.pair {
+  max-width: 1452px;
+}
+@media (min-width: 1280px) {
+  .evidence-shots.pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.evidence-shot {
+  margin: 0;
+  min-width: 0;
+}
+.evidence-shot-label {
+  margin-bottom: 4px;
+  font-size: var(--size-meta-lg);
+  color: var(--text-secondary);
+}
+.evidence-frame {
+  position: relative;
+}
+.evidence-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-thumb);
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.evidence-step.symptom .evidence-open {
+  border-color: var(--status-danger);
+}
+.evidence-open:hover {
+  border-color: var(--border-strong);
+}
+.evidence-open:focus-visible,
+.evidence-download:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}
+.evidence-open img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.evidence-zoom,
+.evidence-download {
+  position: absolute;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+.evidence-zoom {
+  left: 8px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.evidence-open:hover .evidence-zoom,
+.evidence-open:focus-visible .evidence-zoom {
+  opacity: 1;
+}
+.evidence-download {
+  right: 8px;
+}
+.evidence-download:hover {
+  background: var(--bg-hover);
+}
+.evidence-noshot {
+  max-width: 720px;
+  padding: 24px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-control);
+  font-size: var(--size-meta-lg);
+}
