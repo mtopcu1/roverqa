@@ -9,6 +9,8 @@ import { getCookie } from 'hono/cookie';
 import { ZodError, type z } from 'zod';
 import { bearer, type Caller } from '../auth.js';
 import type { Control } from '../context.js';
+import { GitHubError } from '../github/client.js';
+import { githubControlError } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
@@ -29,6 +31,12 @@ const honoPath = (p: string) => p.replace(/\{(\w+)\}/g, ':$1');
 
 function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
   if (e instanceof ControlError) return c.json(e.toBody(), e.status as 400);
+  // A GitHub call that no handler mapped: still a readable message, never "internal error".
+  if (e instanceof GitHubError) {
+    const mapped = githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo')!;
+    log('warn', 'GitHub call failed', { error: e.message });
+    return c.json(mapped.toBody(), mapped.status as 400);
+  }
   if (e instanceof ZodError) {
     return c.json(
       {
