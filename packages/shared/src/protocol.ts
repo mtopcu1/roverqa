@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
-import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate } from './model/findings.js';
+import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import {
@@ -189,6 +189,8 @@ export const SuspectReport = named(
     reported_steps: z.string(),
     /** Yes/no question for the repro vision check. */
     symptom_check: z.string(),
+    /** static (one frame) or change (before vs after the trigger). Missing = static. */
+    symptom_kind: SymptomKind.optional(),
     evidence: z.array(EvidenceItem).min(1),
     reported_at: Timestamp,
     /** What the agent verified before reporting (spec §22). Missing or failed → control stores rejected_at_gate. */
@@ -317,6 +319,11 @@ export const JobAssignment = named(
         finding_id: id('finding'),
         path: z.array(ReproStep).min(1),
         symptom_check: z.string(),
+        /**
+         * change: ask `symptom_check` about the before image (right after the step marked `capture_before`, else
+         * right before the trigger) and the final screen together. Missing = static.
+         */
+        symptom_kind: SymptomKind.optional(),
         /** Crop the check to this region when known (vision cost rule 3). */
         crop_hint: ImageRef.shape.crop_of.unwrap().nullable(),
         /** Attempts in this job, each on a fresh app (reset in between). */
