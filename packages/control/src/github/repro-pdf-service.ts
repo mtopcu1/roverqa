@@ -1,17 +1,18 @@
-// Builds the repro PDF of a finding from the database (docs/findings.md): the same steps the dashboard shows (the
-// screenshots of the latest repro session, else the recorded ones, else the map's thumbnails), with the facts from
-// the issue context on the cover. Cached in memory by evidence hash: the same evidence gives the same bytes.
+// Builds the repro PDF of a finding from the database (docs/findings.md): the same steps the dashboard shows first
+// (the direct path once one is computed, else the recorded repro path, with the screenshots of the latest repro
+// session, else the recorded ones, else the map's thumbnails), the full path in an appendix when it is longer, and
+// the facts from the issue context on the cover. Cached in memory by evidence hash: the same evidence gives the same bytes.
 import { createHash } from 'node:crypto';
-import { evidenceSteps, type Finding, type ImageRef, type ProjectConfig } from '@roverqa/shared';
+import { directPath, evidenceSteps, type Finding, fullPathAppendix, type ImageRef, type ProjectConfig } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { issueContext } from '../findings/issue-context.js';
 import { all, one, type Row } from '../store/rows.js';
-import { buildReproPdf, type ReproPdfInput } from './repro-pdf.js';
+import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from './repro-pdf.js';
 
 /** PDFs kept in memory (the newest; each is a few hundred KB to a few MB). */
 export const PDF_CACHE_SIZE = 16;
 /** Bump when the layout changes, so cached files are rebuilt. */
-const LAYOUT_VERSION = 1;
+const LAYOUT_VERSION = 2;
 
 export interface ReproPdfDeps {
   db: Db;
@@ -39,7 +40,9 @@ export class ReproPdfService {
     const ctx = issueContext(this.d.db, this.d.project(f.project_id), f);
     const env = ctx.environment;
     const environment = env ? [env.build_id, `${env.viewport.width}×${env.viewport.height}`, env.locale].filter(Boolean).join(' · ') : null;
-    const thumbs = this.thumbs(f);
+    const direct = directPath(f);
+    const shown = direct ?? f.repro_path;
+    const thumbs = this.thumbs([...shown, ...f.repro_path]);
     const run = [ctx.run ? `run #${ctx.run.number}` : null, ctx.persona ? `persona "${ctx.persona}"` : null].filter(Boolean).join(' · ');
     return {
       finding: { id: f.id, title: f.title, severity: f.severity, status: f.status },
@@ -52,7 +55,12 @@ export class ReproPdfService {
         link: `${this.d.publicUrl().replace(/\/+$/, '')}/findings/${f.id}`,
         issue: f.issue?.url ?? null,
       },
-      steps: evidenceSteps(f, { sessionShots: this.sessionShots(f), screenThumb: (id) => thumbs.get(id) ?? null }),
+      // Live repro screenshots line up with the recorded repro path only.
+      steps: evidenceSteps(
+        { ...f, repro_path: shown },
+        { ...(direct ? {} : { sessionShots: this.sessionShots(f) }), screenThumb: (id) => thumbs.get(id) ?? null },
+      ),
+      appendix: fullPathAppendix(f, shown),
     };
   }
 
@@ -65,7 +73,7 @@ export class ReproPdfService {
   async render(f: Finding): Promise<ReproPdf> {
     const input = this.input(f);
     const hash = this.hash(input);
-    const pages = 1 + input.steps.length;
+    const pages = reproPdfPageCount(input.steps, input.appendix);
     const hit = this.cache.get(hash);
     if (hit) {
       // Refresh its place in the LRU order.
@@ -91,8 +99,8 @@ export class ReproPdfService {
       .map((r) => (r.screenshot_after_json ? (JSON.parse(r.screenshot_after_json) as ImageRef) : null));
   }
 
-  private thumbs(f: Finding): Map<string, ImageRef> {
-    const ids = [...new Set(f.repro_path.map((p) => p.expected_screen_id).filter((x): x is string => !!x))];
+  private thumbs(path: Finding['repro_path']): Map<string, ImageRef> {
+    const ids = [...new Set(path.map((p) => p.expected_screen_id).filter((x): x is string => !!x))];
     if (!ids.length) return new Map();
     const rows = all<Row>(this.d.db, `SELECT id, thumbnail_json FROM screens WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
     return new Map(rows.filter((r) => r.thumbnail_json).map((r) => [r.id as string, JSON.parse(r.thumbnail_json) as ImageRef]));

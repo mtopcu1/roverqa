@@ -79,10 +79,10 @@ test("a finding's repro flow has its own link", async ({ page }) => {
   await page.goto('/map?view=flows&finding=fnd_tb0002');
   const repro = page.locator('[data-lane="r:fnd_tb0002"]');
   await expect(repro).toBeVisible();
-  // The recorded-cause short path (5 steps), not the 10-step journey.
-  await expect(repro).toHaveAttribute('data-path', 'short');
+  // The recorded-cause direct path (5 steps), not the 10-step journey, which stays collapsed.
+  await expect(repro).toHaveAttribute('data-path', 'direct');
   await expect(repro.getByTestId('flow-step')).toHaveCount(5);
-  await expect(repro.getByTestId('flow-behind')).toBeVisible();
+  await expect(repro.getByTestId('full-path-summary')).toHaveText('Full path (10 steps)');
   await shot(page, 'flows-finding');
   expect(errors).toEqual([]);
 });

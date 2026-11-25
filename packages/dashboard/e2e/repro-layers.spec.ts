@@ -1,5 +1,6 @@
-// Repro cause analysis on the sample dataset: layer badges in the list, the Short/Full toggle with verified/likely
-// marks, the Unexplained and Not-analysed filters, the hypothesis log, the backfill button and the Flows lane.
+// Repro cause analysis on the sample dataset: layer badges and status lines in the list, the direct path with the full
+// path collapsed under it (verified/likely marks), the Unexplained and Not-analysed filters, the hypothesis log, the
+// backfill button and the Flows lane.
 // Screenshots go to $MAP_SHOTS (e.g. /tmp/map-shots) when set; they are not committed.
 import { expect, type Page, test } from '@playwright/test';
 
@@ -53,27 +54,26 @@ test('unexplained and not-analysed findings have their own filters and counts', 
   expect(errors).toEqual([]);
 });
 
-test('a shortened finding opens on its short path, the full path marks the steps that matter', async ({ page }) => {
+test('a shortened finding shows its direct path; the full path is collapsed and marks the steps that matter', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/findings/fnd_tb0002');
-  const toggle = page.getByTestId('repro-toggle');
-  const short = toggle.getByRole('button', { name: /^Short/ });
-  const full = toggle.getByRole('button', { name: /^Full/ });
-  await expect(short).toHaveAttribute('aria-pressed', 'true');
-  const shortCount = Number((await short.textContent())!.replace(/\D/g, ''));
-  const fullCount = Number((await full.textContent())!.replace(/\D/g, ''));
-  expect(shortCount).toBeLessThan(fullCount);
-  // One row per path step plus the final symptom check.
-  const steps = page.locator('.evidence-step');
-  await expect(steps).toHaveCount(shortCount + 1);
-  await shot(page, 'repro-short');
-  await full.click();
-  await expect(full).toHaveAttribute('aria-pressed', 'true');
-  await expect(steps).toHaveCount(fullCount + 1);
-  // Steps that are not part of the short path are dimmed; the ones that are carry a verified mark.
-  await expect(page.locator('.evidence-step.dim').first()).toBeVisible();
+  const detail = page.getByTestId('finding-detail');
+  await expect(detail.getByTestId('status-line')).toHaveText('Confirmed · direct path · layer 2, recorded cause');
+  // The direct path (5 steps) plus the final symptom check; nothing of the full path until it is opened.
+  const full = detail.getByTestId('full-path');
+  await expect(detail.getByTestId('evidence-step')).toHaveCount(6);
+  await expect(full.getByTestId('full-path-summary')).toHaveText('Full path (10 steps)');
+  await expect(full).not.toHaveAttribute('open', '');
+  await expect(full.getByTestId('evidence-step')).toHaveCount(0);
+  await expect(page.getByTestId('repro-toggle')).toHaveCount(0);
+  await shot(page, 'repro-direct');
+  await full.getByTestId('full-path-summary').click();
+  await expect(full).toHaveAttribute('open', '');
+  await expect(full.getByTestId('evidence-step')).toHaveCount(11);
+  // Steps that are not part of the direct path are dimmed; the ones that are carry a verified mark.
+  await expect(full.locator('.evidence-step.dim').first()).toBeVisible();
   await expect(
-    page
+    full
       .getByTestId('step-relevance')
       .filter({ hasText: /verified/ })
       .first(),
@@ -82,12 +82,51 @@ test('a shortened finding opens on its short path, the full path marks the steps
   expect(errors).toEqual([]);
 });
 
-test('unexplained findings show the full path only, no toggle', async ({ page }) => {
+test('unexplained findings say "cause not found" clearly; the full path stays collapsed', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/findings/fnd_tb0005');
-  await expect(page.getByTestId('finding-detail').getByTestId('repro-badge')).toContainText('Cause not found');
-  await expect(page.getByTestId('repro-toggle')).toHaveCount(0);
-  await expect(page.locator('.evidence-step').first()).toBeVisible();
+  const detail = page.getByTestId('finding-detail');
+  await expect(detail.getByTestId('repro-badge')).toContainText('Cause not found');
+  await expect(detail.getByTestId('status-line')).toHaveText(/cause not found$/);
+  await expect(detail.getByTestId('cause-not-found')).toContainText('Cause not found.');
+  await expect(detail.getByTestId('evidence-step')).toHaveCount(0);
+  const full = detail.getByTestId('full-path');
+  await expect(full).not.toHaveAttribute('open', '');
+  await full.getByTestId('full-path-summary').click();
+  await expect(full.getByTestId('evidence-step').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a finding with no direct path yet shows its status line instead', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/findings/fnd_tb0006');
+  const detail = page.getByTestId('finding-detail');
+  await expect(detail.getByTestId('direct-pending')).toHaveText(/direct path not computed yet$/);
+  await expect(detail.getByTestId('evidence-step')).toHaveCount(0);
+  await expect(detail.getByTestId('full-path')).not.toHaveAttribute('open', '');
+  await page.goto('/findings/fnd_tb0003');
+  await expect(page.getByTestId('finding-detail').getByTestId('direct-pending')).toHaveText(
+    'Direct path not computed yet · Suspect · waiting for the repro to be queued',
+  );
+  expect(errors).toEqual([]);
+});
+
+test('every finding in the list has a status line; queued ones show their place in the queue', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/findings');
+  const rows = page.locator('.finding-row');
+  await expect(row(page, 'fnd_tb0002')).toBeVisible();
+  const n = await rows.count();
+  expect(n).toBeGreaterThan(5);
+  await expect(rows.getByTestId('status-line')).toHaveCount(n);
+  await expect(row(page, 'fnd_tb0002').getByTestId('status-line')).toHaveText('Confirmed · direct path · layer 2, recorded cause');
+  await expect(row(page, 'fnd_tb0005').getByTestId('status-line')).toHaveText(/cause not found$/);
+  await expect(row(page, 'fnd_tbq001').getByTestId('status-line')).toHaveText('Repro · layer 1 · attempt 2/3 · running on repro-agent-1');
+  await expect(row(page, 'fnd_tbq002').getByTestId('status-line')).toHaveText('Queued · position 1');
+  // The finding page says the same.
+  await row(page, 'fnd_tbq002').click();
+  await expect(page.getByTestId('finding-detail').getByTestId('status-line')).toHaveText('Queued · position 1');
+  await shot(page, 'status-lines');
   expect(errors).toEqual([]);
 });
 
@@ -119,20 +158,23 @@ test('older findings can be analysed in bulk and show "not analysed yet" until t
   expect(errors).toEqual([]);
 });
 
-test('flows: the repro lane is the short path with its layer badge, the full journey faded behind', async ({ page }) => {
+test('flows: the repro lane is the direct path with its layer badge, the full path collapsed under it', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/map?view=flows&finding=fnd_tb0002');
   const lane = page.locator('[data-lane="r:fnd_tb0002"]');
   await expect(lane.getByTestId('repro-badge')).toHaveAttribute('data-layer', 'recorded');
   await expect(lane).toHaveClass(/layer-recorded/);
-  await expect(lane.getByTestId('flow-behind')).toContainText(/Full journey · \d+ steps/);
+  await expect(lane.getByTestId('full-path-summary')).toHaveText('Full path (10 steps)');
+  await expect(lane.getByTestId('flow-behind')).toHaveCount(0);
+  await lane.getByTestId('full-path-summary').click();
+  await expect(lane.getByTestId('flow-behind-step').first()).toBeAttached();
   expect(await lane.getByTestId('flow-behind-step').count()).toBeGreaterThanOrEqual(await lane.getByTestId('flow-step').count());
   await shot(page, 'repro-flows');
   expect(errors).toEqual([]);
 });
 
 for (const theme of ['mission', 'mars', 'signal', 'terrain']) {
-  test(`badges and the toggle render in the ${theme} theme`, async ({ page }) => {
+  test(`badges render in the ${theme} theme`, async ({ page }) => {
     const errors = watchErrors(page);
     await page.addInitScript((t) => localStorage.setItem('roverqa.theme', t), theme);
     await page.goto('/findings/fnd_tb0004');
