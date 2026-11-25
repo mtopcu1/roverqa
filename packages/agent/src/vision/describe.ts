@@ -24,7 +24,10 @@ export const VISUAL_CHECK_FIELDS = ` "clipping": "<is any content cut off, clipp
 export function describePrompt(vocabulary: string[] | DescribeVocabulary = [], opts: { visualChecks?: boolean } = {}): string {
   const v: DescribeVocabulary = Array.isArray(vocabulary) ? { areas: vocabulary } : vocabulary;
   const areas = v.areas?.length ? `\nKnown app areas (reuse these exact names when one fits): ${v.areas.slice(0, 40).join(', ')}.` : '';
-  const overlays = v.overlays?.length ? `\nKnown overlay names (reuse when one fits): ${v.overlays.slice(0, 30).join(', ')}.` : '';
+  // Reuse only for the same dialog: a known "delete label dialog" must not name a dialog that deletes a task.
+  const overlays = v.overlays?.length
+    ? `\nKnown overlay names (reuse one only for the same dialog: the same action on the same kind of thing; else name it yourself): ${v.overlays.slice(0, 30).join(', ')}.`
+    : '';
   return `You document the STRUCTURE of an app screen for a navigation map, and every element a user could try.${areas}${overlays}
 Names (app_area, overlay) are generic and stable: never put content in them (no record titles, ids, user names, dates, counts, theme words like dark/light).
 Return ONLY a JSON object, no prose:
