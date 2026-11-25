@@ -11,7 +11,7 @@
 ### Steps to reproduce
 1. Sign in with **‹secret›**
 2. Click **Board** in the sidebar
-3. Type **report** into the search box
+3. Type `report` into the search box
 4. Delete the first task
 
 _Shortest path, reproduced on every replay (Recorded cause: an active search keeps the deleted task): 4 steps instead of 6._
@@ -28,7 +28,7 @@ The message under the Title field reads "{title} is required".
 1. Sign in with **‹secret›**
 2. Open **Projects**
 3. Click **Board** in the sidebar
-4. Type **report** into the search box _(cause, verified: an active search keeps the deleted task)_
+4. Type `report` into the search box _(cause, verified: an active search keeps the deleted task)_
 5. Click **Tasks** in the sidebar
 6. Delete the first task _(trigger, verified)_
 

@@ -650,7 +650,7 @@ describe('issue format after the repro cause analysis', () => {
     ).toBeGreaterThan(at('4. Delete'));
     expect(at('<summary><b>What Rover actually did</b>: the full path, 6 steps</summary>')).toBeGreaterThan(at('### Actual'));
     expect(at('<summary><b>Evidence</b>')).toBeGreaterThan(at('What Rover actually did'));
-    expect(body).toContain('4. Type **report** into the search box _(cause, verified: an active search keeps the deleted task)_');
+    expect(body).toContain('4. Type `report` into the search box _(cause, verified: an active search keeps the deleted task)_');
     expect(body).toContain('6. Delete the first task _(trigger, verified)_');
     expect(body).not.toContain('admin_email');
   });
