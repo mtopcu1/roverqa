@@ -30,9 +30,11 @@ import {
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
-import { applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
+import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
 
 export interface FixtureOptions {
+  /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
+  queueDemo?: boolean;
   /** Real-time clock (injected in tests). */
   clock?: () => number;
   /** Replay speed (virtual ms per real ms). Default 3. */
@@ -104,6 +106,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     : Math.max(0, ...data.steps.map((s) => Date.parse(s.ended_at)));
   const replayStart = lastRunningStart - (opts.leadMs ?? 120_000);
   const now = () => replayStart + (realNow() - t0) * speed;
+  // A repro running and three findings queued, so the Queue view and Watch live have something to show.
+  if (opts.queueDemo !== false) addQueueDemo(data, now());
   // Host timestamps in the sample are newer than the replay start: shift them so the newest sits at "now".
   {
     const stamps = hosts.flatMap((h) => [h.created_at, h.last_seen_at].filter((x): x is string => !!x)).map(Date.parse);

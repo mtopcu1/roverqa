@@ -17,6 +17,7 @@ import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
 import { Findings } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
+import { PipelineView } from './findings/pipeline.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
@@ -86,6 +87,8 @@ export class Control {
   readonly memory: Memory;
   readonly findings: Findings;
   readonly findingsFlow: FindingsPipeline;
+  /** Running and queued work grouped by finding, priority moves, `pipeline.updated` (findings/pipeline.ts). */
+  readonly pipeline: PipelineView;
   /** GitHub credentials per project: app installation token, else PAT (github/token.ts). */
   readonly githubTokens: GitHubTokenProvider;
   readonly reproPdf: ReproPdfService;
@@ -190,6 +193,12 @@ export class Control {
       log: this.log,
     });
     this.findings.flow = this.findingsFlow;
+    this.pipeline = new PipelineView({
+      db: this.db,
+      clock: this.clock,
+      bus: this.bus,
+      attempts: () => this.settings.get().findings.repro_attempts,
+    });
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
     this.runs.failOnReject = (job) => this.findingsFlow.layers.layerJob(job.id)?.kind === 'analysis';
@@ -220,6 +229,7 @@ export class Control {
       heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
       helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
       log: this.log,
+      reproProgress: (p) => this.pipeline.onProgress(p),
       outboxSecrets: {
         persist: (type, payload) => (type === 'job.assign' ? stripAssignmentSecrets(payload as JobAssignment) : payload),
         resend: (type, payload) => (type === 'job.assign' ? hydrateAssignmentSecrets(payload as JobAssignment, this.secrets) : payload),
@@ -286,6 +296,7 @@ export class Control {
 
   close(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.pipeline.close();
     this.hostHub.closeAll();
     this.hub.closeAll();
     this.db.close();

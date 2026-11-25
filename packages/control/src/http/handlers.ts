@@ -468,11 +468,11 @@ export const handlers: Handlers = {
   },
   getPipeline: (ctl, { params }) => {
     projectExists(ctl, params.project_id!);
-    throw new ControlError('conflict', 'the pipeline view is not available on this control yet');
+    return ctl.pipeline.build(params.project_id!);
   },
-  setFindingPriority: (ctl, { params }) => {
+  setFindingPriority: (ctl, { params, body }) => {
     projectExists(ctl, params.project_id!);
-    throw new ControlError('conflict', 'finding priorities are not available on this control yet');
+    return ctl.pipeline.setPriority(params.project_id!, params.finding_id!, body.position);
   },
   backfillReproAnalysis: (ctl, { params }) => {
     projectExists(ctl, params.project_id!);

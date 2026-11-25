@@ -9,6 +9,7 @@ const NAV = [
   ['/', 'Overview'],
   ['/live', 'Live feed'],
   ['/map', 'Map'],
+  ['/queue', 'Queue'],
   ['/findings', 'Findings'],
   ['/runs', 'Runs'],
   ['/personas', 'Personas'],
