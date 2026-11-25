@@ -1,6 +1,6 @@
 // Run metrics in SQLite (spec §23): computed from raw rows with the shared computeRunMetrics, stored as the latest
 // snapshot per run. Snapshots are taken every few minutes while a run is active and once at its end (final).
-import { computeRunMetrics, type FindingStatus, type PickKind, type RunMetrics } from '@roverqa/shared';
+import { computeRunMetrics, type FindingStatus, type PickKind, type ReproAnalysis, type RunMetrics } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { RawStore } from '../store/raw.js';
 import { all, json, one, type Row } from '../store/rows.js';
@@ -48,9 +48,9 @@ export class RunMetricsStore {
     const screens_known =
       one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0', run.project_id)?.n ?? 0;
     const picks = all<{ kind: PickKind }>(this.db, 'SELECT kind FROM picks WHERE run_id = ?', runId);
-    const findings = all<{ status: FindingStatus; duplicate_of: string | null }>(
+    const findings = all<{ id: string; status: FindingStatus; duplicate_of: string | null; repro_analysis_json: string | null }>(
       this.db,
-      `SELECT f.status, f.duplicate_of FROM findings f
+      `SELECT f.id, f.status, f.duplicate_of, f.repro_analysis_json FROM findings f
          JOIN sessions s ON s.id = f.reported_session_id JOIN jobs j ON j.id = s.job_id
         WHERE j.run_id = ?`,
       runId,
@@ -71,7 +71,12 @@ export class RunMetricsStore {
       screens_visited: visited.size,
       area_steps,
       picks,
-      findings,
+      findings: findings.map((f) => ({
+        id: f.id,
+        status: f.status,
+        duplicate_of: f.duplicate_of,
+        repro_analysis: f.repro_analysis_json ? (JSON.parse(f.repro_analysis_json) as ReproAnalysis) : null,
+      })),
       usage,
     });
   }

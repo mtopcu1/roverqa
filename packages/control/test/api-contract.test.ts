@@ -320,9 +320,21 @@ describe('API contract', () => {
     await op('syncIssues', `/api/v1/projects/${P}/findings/sync-issues`, { expect: 503 });
     const log = await op('exportReproLog', `/api/v1/projects/${P}/findings/repro-log`);
     expect(log.project_id).toBe(P);
-    // One analysed fixture finding per layer; fnd_tb0006 predates the analysis and is not in the log.
+    // The fixture findings carry one analysis per layer (direct, recorded, inferred, unexplained).
+    expect(log.findings.map((e: { layer: string }) => e.layer).sort()).toEqual(['direct', 'inferred', 'recorded', 'unexplained']);
+    // fnd_tb0006 predates the analysis: it is not in the log, and the backfill starts it (and only it).
     expect(log.findings.map((e: { finding_id: string }) => e.finding_id)).not.toContain('fnd_tb0006');
-    await op('backfillReproAnalysis', `/api/v1/projects/${P}/findings/analyze-repro`, { expect: 409 });
+    const backfill = await op('backfillReproAnalysis', `/api/v1/projects/${P}/findings/analyze-repro`);
+    expect(backfill).toEqual({ project_id: P, started: ['fnd_tb0006'], skipped: 4 });
+    await op('backfillReproAnalysis', '/api/v1/projects/prj_nothere1/findings/analyze-repro', { expect: 404 });
+    // analyze_repro: only on confirmed or filed findings; it restarts the analysis at layer 1.
+    await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, { body: { action: 'analyze_repro' }, expect: 409 });
+    const analysing = await op('findingAction', `/api/v1/findings/${confirmed.id}/actions`, { body: { action: 'analyze_repro' } });
+    expect(analysing.repro_analysis).toMatchObject({
+      status: 'running',
+      layer: null,
+      hypotheses: [expect.objectContaining({ layer: 'direct' })],
+    });
     await op('exportReproLog', '/api/v1/projects/prj_nothere1/findings/repro-log', { expect: 404 });
   });
 
