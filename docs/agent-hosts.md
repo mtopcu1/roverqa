@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Agent hosts
 
 Turn a machine with Docker into an agent host, so Rover can run more agents than the one in the quickstart. One small supervisor container connects **out** to control and starts a fresh agent container for each job. For anyone scaling Rover past one machine.

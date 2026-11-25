@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Connect GitHub
 
 How Rover gets permission to file issues in your repo: with your **own GitHub App** (recommended), or with a personal access token. For anyone setting up issue filing.

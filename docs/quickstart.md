@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Quickstart: Rover QA with Docker Compose
 
 From `git clone` to an agent exploring the sample app (TaskBoard) and the first live step in the dashboard. For anyone trying Rover QA on one Linux machine.
