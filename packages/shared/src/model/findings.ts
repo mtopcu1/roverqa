@@ -80,6 +80,94 @@ export function severityFromLegacy(v: string): Severity | null {
   return (SEVERITIES as readonly string[]).includes(v) ? (v as Severity) : null;
 }
 
+/**
+ * What kind of problem a finding is (docs/findings.md#slow-response-and-no-reaction). `bug`: anything the brain
+ * reported (missing = bug). `slow_response`: the first visible change after an act came later than
+ * `timeouts.slow_response_ms`. `no_reaction`: an element changed nothing within `timeouts.grace_ms`, also not after a
+ * second click on the same element. Both timing kinds are confirmed by measuring again in the repro, not by vision.
+ */
+export const FINDING_KINDS = ['bug', 'slow_response', 'no_reaction'] as const;
+export const FindingKind = named('FindingKind', z.enum(FINDING_KINDS));
+export type FindingKind = z.infer<typeof FindingKind>;
+
+/** Display text and the extra issue label per kind (dashboard badges, issue labels). */
+export const FINDING_KIND_UI: Record<FindingKind, { label: string; issue_label: string | null; description: string }> = {
+  bug: { label: 'Bug', issue_label: null, description: 'A bug the agent saw and reported' },
+  slow_response: {
+    label: 'Slow response',
+    issue_label: 'rover:performance',
+    description: 'The screen took longer than the slow-response threshold to react, measured again on a fresh app',
+  },
+  no_reaction: {
+    label: 'No reaction',
+    issue_label: 'rover:no-reaction',
+    description: 'An element did nothing within the grace period, also not after a second click, measured again on a fresh app',
+  },
+};
+
+/** The kind of a finding; findings stored before kinds existed are bugs. */
+export function findingKind(f: { kind?: FindingKind | null | undefined }): FindingKind {
+  return f.kind ?? 'bug';
+}
+
+/**
+ * How the screen reacted to an act (the grace period):
+ * - `immediate`: changed by the first after-screenshot (`timeouts.settle_ms`);
+ * - `within_grace`: changed during the grace period, `response_ms` after the act;
+ * - `second_click`: nothing within the grace period; a second click on the SAME element changed it (the app ignored
+ *   the first click for `grace_ms`);
+ * - `none`: nothing within the grace period and nothing after a second click on the same element (no reaction);
+ * - `retry_elsewhere`: nothing within the grace period; the second click hit another element (a missed first click,
+ *   not an app bug), whatever it did.
+ */
+export const REACTIONS = ['immediate', 'within_grace', 'second_click', 'none', 'retry_elsewhere'] as const;
+export const Reaction = named('Reaction', z.enum(REACTIONS));
+export type Reaction = z.infer<typeof Reaction>;
+
+/** The measured response of one act, with the settings it was measured with. */
+export const ResponseTiming = named(
+  'ResponseTiming',
+  z.object({
+    reaction: Reaction,
+    /**
+     * Time from the end of the act to the first visible change, at `check_ms` resolution. null = no change within
+     * `grace_ms` (the first click; a second click is not timed).
+     */
+    response_ms: z.number().int().nonnegative().nullable(),
+    /** The grace period ran (the first after-screenshot showed no change). */
+    grace_used: z.boolean(),
+    grace_ms: z.number().int().nonnegative(),
+    check_ms: z.number().int().positive(),
+    slow_response_ms: z.number().int().positive(),
+  }),
+);
+export type ResponseTiming = z.infer<typeof ResponseTiming>;
+
+/** A timing finding's discovery measurement: what was acted on, where, and how long the screen took. */
+export const FindingTiming = named(
+  'FindingTiming',
+  z.object({
+    /** The act's instruction, e.g. `click "Open report"`. */
+    element: z.string(),
+    /** The screen it was on (map name), when known. */
+    screen_name: z.string().nullable(),
+    discovery: ResponseTiming,
+  }),
+);
+export type FindingTiming = z.infer<typeof FindingTiming>;
+
+/** A response measured by a repro attempt (timing findings and second-click suspects). */
+export const ReproResponse = named(
+  'ReproResponse',
+  z.object({
+    /** First visible change after the trigger; null = none within `grace_ms`. */
+    response_ms: z.number().int().nonnegative().nullable(),
+    grace_ms: z.number().int().nonnegative(),
+    check_ms: z.number().int().positive(),
+  }),
+);
+export type ReproResponse = z.infer<typeof ReproResponse>;
+
 export const EvidenceItem = named(
   'EvidenceItem',
   z.discriminatedUnion('kind', [
@@ -348,6 +436,8 @@ export const ReproAttempt = named(
     /** Index of the repro step that failed (path_failed). */
     failed_at_step: z.number().int().nonnegative().nullable(),
     vision_check: VisionCheck.nullable(),
+    /** The trigger's measured response (timing findings and second-click suspects); missing = not measured. */
+    response: ReproResponse.nullable().optional(),
   }),
 );
 
@@ -370,6 +460,8 @@ export const ActVerification = named(
      * misclick). The number of sub-steps of the first try; a repro of this step as the trigger replays only those.
      */
     first_try_substeps: z.number().int().nonnegative().nullable().optional(),
+    /** How the screen reacted, measured with the grace period. Missing on acts that weren't timed (hover, Back). */
+    response: ResponseTiming.nullable().optional(),
   }),
 );
 export type ActVerification = z.infer<typeof ActVerification>;
@@ -430,8 +522,12 @@ export const Finding = named(
     id: id('finding'),
     project_id: id('project'),
     status: FindingStatus,
+    /** Missing = `bug` (findings stored before kinds existed). */
+    kind: FindingKind.optional(),
     title: z.string().min(1),
     severity: Severity,
+    /** Timing findings: the discovery measurement (the replays' measurements are on `repro_attempts`). */
+    timing: FindingTiming.nullable().optional(),
     /** User-visible symptom, from the brain's report. */
     expected: z.string(),
     actual: z.string(),
