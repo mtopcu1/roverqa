@@ -49,6 +49,11 @@ export interface Hands {
   /** Move the pointer to a neutral spot, so hover effects don't pollute screenshots. */
   parkPointer(): Promise<void>;
   scroll(direction: ScrollDirection, amount: ScrollAmount): Promise<void>;
+  /**
+   * Browser-level actions Midscene can't do: history Back, a narrow (mobile) window and restoring the persona's size.
+   * Optional: hands without it leave such instructions to Midscene.
+   */
+  browserAction?(action: 'back' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }>;
   stats(): VisionCallStats;
   close(): Promise<void>;
 }
