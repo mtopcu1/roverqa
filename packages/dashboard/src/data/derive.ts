@@ -319,6 +319,320 @@ export function layoutMap(
   return { positions, treeEdges, root };
 }
 
+// ------------------------------------------------------------------ map: labels, screens view, flows view
+
+/** Screen kinds that say nothing beyond the area: "Board › Dashboard" is just "Board". */
+const GENERIC_KINDS = new Set(['dashboard', 'list', 'other', 'overview', 'page', 'screen', 'view', 'main']);
+
+export interface ScreenLabel {
+  /** Muted area prefix chip; null when the main label already starts with the area. */
+  chip: string | null;
+  main: string;
+  /** One-line text for titles and accessible names, e.g. "Projects · Detail". */
+  full: string;
+}
+
+/**
+ * Card label of a screen. The name is `Area › Kind[ › overlay]` for auto names; show the area as a chip and the rest
+ * as the label, but never a double noun: a generic kind (or a kind that repeats the area) shows just the area.
+ */
+export function screenLabel(screen: Pick<Screen, 'name' | 'identity_key'>): ScreenLabel {
+  const area = capitalize(screen.identity_key.area.trim() || 'Unknown');
+  const parts = screen.name
+    .split(/\s+›\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const lower = (x: string) => x.toLowerCase();
+  let rest = parts.length > 1 && lower(parts[0]!) === lower(area) ? parts.slice(1) : null;
+  if (rest === null) {
+    // A custom or single-part name ("Board overview", "Sign in"): chip only when it does not name the area itself.
+    const main = parts.join(' · ') || area;
+    const chip = lower(main).startsWith(lower(area)) ? null : area;
+    return { chip, main, full: chip ? `${chip} · ${main}` : main };
+  }
+  // Overlay part is shown as a badge on the parent card, not in the label.
+  if (screen.identity_key.overlay && rest.length > 1) rest = rest.slice(0, -1);
+  const first = lower(rest[0] ?? '').replace(/-/g, ' ');
+  if (rest.length === 1 && (GENERIC_KINDS.has(first) || first === lower(area) || lower(area).includes(first))) {
+    return { chip: null, main: area, full: area };
+  }
+  const main = rest.join(' · ');
+  return { chip: area, main, full: `${area} · ${main}` };
+}
+
+/** Badge text of an overlay screen on its parent card: "+ New task dialog". */
+export function overlayLabel(screen: Pick<Screen, 'name' | 'identity_key'>): string {
+  const parts = screen.name.split(/\s+›\s+/);
+  const last = parts.length > 1 ? parts.at(-1)!.trim() : (screen.identity_key.overlay ?? screen.name);
+  return `+ ${capitalize(last)}`;
+}
+
+/**
+ * Parent screen of every overlay (dialog, menu, drawer) screen: the overlay-free screen it is most often opened from,
+ * else the most-visited overlay-free screen of its area. Overlays without either stay on the map as cards.
+ */
+export function overlayParents(
+  screens: readonly Pick<Screen, 'id' | 'identity_key' | 'visit_count'>[],
+  transitions: readonly Pick<Transition, 'from_screen_id' | 'to_screen_id' | 'traversals'>[],
+): Map<string, string> {
+  const byId = new Map(screens.map((s) => [s.id, s]));
+  const out = new Map<string, string>();
+  for (const s of screens) {
+    if (!s.identity_key.overlay) continue;
+    const from = new Map<string, number>();
+    for (const t of transitions) {
+      const f = byId.get(t.from_screen_id);
+      if (t.to_screen_id === s.id && f && !f.identity_key.overlay) from.set(f.id, (from.get(f.id) ?? 0) + t.traversals);
+    }
+    const best = [...from].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+    const sameArea = screens
+      .filter((o) => !o.identity_key.overlay && o.identity_key.area === s.identity_key.area)
+      .sort((a, b) => b.visit_count - a.visit_count || a.id.localeCompare(b.id))[0]?.id;
+    const parent = best ?? sameArea;
+    if (parent) out.set(s.id, parent);
+  }
+  return out;
+}
+
+export interface FoldedEdge {
+  id: string;
+  from: string;
+  to: string;
+  traversals: number;
+  nondeterministic: boolean;
+}
+
+/** Transitions with overlay screens folded into their parent cards; self-loops dropped, parallel edges merged. */
+export function foldTransitions(
+  transitions: readonly Pick<Transition, 'id' | 'from_screen_id' | 'to_screen_id' | 'traversals' | 'nondeterministic'>[],
+  parentOf: ReadonlyMap<string, string>,
+): FoldedEdge[] {
+  const out = new Map<string, FoldedEdge>();
+  for (const t of transitions) {
+    const from = parentOf.get(t.from_screen_id) ?? t.from_screen_id;
+    const to = parentOf.get(t.to_screen_id) ?? t.to_screen_id;
+    if (from === to) continue;
+    const k = `${from}>${to}`;
+    const e = out.get(k);
+    if (e) {
+      e.traversals += t.traversals;
+      e.nondeterministic ||= t.nondeterministic;
+    } else out.set(k, { id: `e:${k}`, from, to, traversals: t.traversals, nondeterministic: t.nondeterministic });
+  }
+  return [...out.values()];
+}
+
+export interface ScreensLayout {
+  /** Top-left of each card. */
+  positions: Map<string, { x: number; y: number }>;
+  /** Swimlane (row) per area, top to bottom in the order the areas were first reached. */
+  areas: { area: string; label: string; y: number; height: number }[];
+  /** Width of the widest row. */
+  width: number;
+  /** First-reach edges (the hierarchy), drawn by default. */
+  treeEdges: Set<string>;
+  /** Screen that first led to each screen. */
+  parentOf: Map<string, string>;
+  root: string | null;
+}
+
+/**
+ * Screens view layout: one swimlane (row) per area, top to bottom in the order the areas are first reached from the
+ * entry screen. Inside a row, x = first-reach depth (so a screen sits right of the one that first led to it); screens
+ * of one area at the same depth stack. The hierarchy is the BFS first-reach tree from the entry screen. `heights`
+ * gives each card's height (cards with overlay badges are taller).
+ */
+export function layoutScreens(
+  screens: readonly Pick<Screen, 'id' | 'first_seen_at' | 'visit_count' | 'identity_key'>[],
+  edges: readonly Pick<FoldedEdge, 'id' | 'from' | 'to' | 'traversals'>[],
+  opts: { colWidth?: number; labelWidth?: number; pad?: number; gap?: number; heights?: ReadonlyMap<string, number> } = {},
+): ScreensLayout {
+  const colW = opts.colWidth ?? 210;
+  const labelW = opts.labelWidth ?? 96;
+  const pad = opts.pad ?? 12;
+  const gap = opts.gap ?? 12;
+  const positions = new Map<string, { x: number; y: number }>();
+  const treeEdges = new Set<string>();
+  const parentOf = new Map<string, string>();
+  if (!screens.length) return { positions, areas: [], width: 0, treeEdges, parentOf, root: null };
+
+  const ids = new Set(screens.map((s) => s.id));
+  const incoming = new Map<string, number>();
+  for (const e of edges) incoming.set(e.to, (incoming.get(e.to) ?? 0) + 1);
+  const byFirst = [...screens].sort(
+    (a, b) => (a.first_seen_at ?? '9').localeCompare(b.first_seen_at ?? '9') || (incoming.get(a.id) ?? 0) - (incoming.get(b.id) ?? 0),
+  );
+  const root = byFirst[0]!.id;
+  const firstSeen = new Map(screens.map((s) => [s.id, s.first_seen_at ?? '9']));
+  const out = new Map<string, (typeof edges)[number][]>();
+  for (const e of edges) {
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    out.set(e.from, [...(out.get(e.from) ?? []), e]);
+  }
+  // First reach: follow edges in the order their targets were first seen.
+  for (const l of out.values()) l.sort((a, b) => firstSeen.get(a.to)!.localeCompare(firstSeen.get(b.to)!) || b.traversals - a.traversals);
+  const depth = new Map<string, number>([[root, 0]]);
+  const queue = [root];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    for (const e of out.get(cur) ?? []) {
+      if (depth.has(e.to)) continue;
+      depth.set(e.to, depth.get(cur)! + 1);
+      treeEdges.add(e.id);
+      parentOf.set(e.to, cur);
+      queue.push(e.to);
+    }
+  }
+  const unreached = Math.max(...depth.values()) + 1;
+  const d = (id: string) => depth.get(id) ?? unreached;
+  const order = [...screens].sort((a, b) => d(a.id) - d(b.id) || firstSeen.get(a.id)!.localeCompare(firstSeen.get(b.id)!));
+  const rows = new Map<string, string[]>();
+  for (const s of order) {
+    const k = s.identity_key.area;
+    rows.set(k, [...(rows.get(k) ?? []), s.id]);
+  }
+  const h = (id: string) => opts.heights?.get(id) ?? 46;
+  const areas: ScreensLayout['areas'] = [];
+  let y = 0;
+  let width = 0;
+  for (const [area, list] of rows) {
+    // Columns of this row: depth; cards at the same depth stack.
+    const colY = new Map<number, number>();
+    let rowH = 0;
+    for (const id of list) {
+      const col = d(id);
+      const cy = colY.get(col) ?? 0;
+      positions.set(id, { x: labelW + col * colW, y: y + pad + cy });
+      colY.set(col, cy + h(id) + gap);
+      rowH = Math.max(rowH, cy + h(id));
+      width = Math.max(width, labelW + col * colW + colW);
+    }
+    const height = rowH + 2 * pad;
+    areas.push({ area, label: capitalize(area || 'Unknown'), y, height });
+    y += height + gap;
+  }
+  return { positions, areas, width, treeEdges, parentOf, root };
+}
+
+export interface FlowLoop {
+  /** Step index that goes back. */
+  from: number;
+  /** Earlier step index it returns to. */
+  to: number;
+  label: string;
+}
+
+export interface FlowLane {
+  id: string;
+  kind: 'journey' | 'repro';
+  title: string;
+  sub: string;
+  session_id: string | null;
+  finding_id: string | null;
+  steps: { screen_id: string; step_id: string | null }[];
+  loops: FlowLoop[];
+}
+
+/**
+ * Steps of one flow: consecutive repeats of a screen collapse into one step (scrolls, looks); a step whose screen
+ * is already in the lane is a loop back to its first occurrence: "back to Board · step 2", or "loop to start".
+ */
+export function laneSteps(
+  seq: readonly { screen_id: string; step_id: string | null }[],
+  nameOf: (screenId: string) => string,
+): { steps: FlowLane['steps']; loops: FlowLoop[] } {
+  const steps: FlowLane['steps'] = [];
+  for (const s of seq) if (steps.at(-1)?.screen_id !== s.screen_id) steps.push({ ...s });
+  const loops: FlowLoop[] = [];
+  const first = new Map<string, number>();
+  steps.forEach((s, i) => {
+    const j = first.get(s.screen_id);
+    if (j === undefined) first.set(s.screen_id, i);
+    else loops.push({ from: i, to: j, label: j === 0 ? 'loop to start' : `back to ${nameOf(s.screen_id)} · step ${j + 1}` });
+  });
+  return { steps, loops };
+}
+
+/**
+ * Agent journeys as flows: each session's steps in order, cut into segments at every `route_to` (the agent heading
+ * for a newly picked target). Segments that never leave one screen are dropped.
+ */
+export function journeyLanes(
+  steps: readonly Pick<Step, 'id' | 'session_id' | 'seq' | 'tool' | 'screen_at_capture'>[],
+  known: ReadonlySet<string>,
+  nameOf: (screenId: string) => string,
+  sessionTitle: (sessionId: string) => { title: string; sub: string } = (id) => ({ title: id, sub: '' }),
+): FlowLane[] {
+  const bySession = new Map<string, (typeof steps)[number][]>();
+  for (const s of steps) bySession.set(s.session_id, [...(bySession.get(s.session_id) ?? []), s]);
+  const lanes: FlowLane[] = [];
+  for (const [sessionId, list] of bySession) {
+    list.sort((a, b) => a.seq - b.seq);
+    const segments: (typeof list)[] = [[]];
+    for (const s of list) {
+      if (s.tool === 'route_to' && segments.at(-1)!.length > 0) segments.push([]);
+      segments.at(-1)!.push(s);
+    }
+    const head = sessionTitle(sessionId);
+    segments.forEach((seg, i) => {
+      const seq = seg
+        .filter((s) => s.screen_at_capture.screen_id && known.has(s.screen_at_capture.screen_id))
+        .map((s) => ({ screen_id: s.screen_at_capture.screen_id!, step_id: s.id }));
+      const { steps: st, loops } = laneSteps(seq, nameOf);
+      if (new Set(st.map((x) => x.screen_id)).size < 2) return;
+      lanes.push({
+        id: `j:${sessionId}:${i}`,
+        kind: 'journey',
+        title: segments.length > 1 ? `${head.title} · segment ${i + 1}` : head.title,
+        sub: `${head.sub}${head.sub ? ' · ' : ''}steps ${seg[0]!.seq}-${seg.at(-1)!.seq}`,
+        session_id: sessionId,
+        finding_id: null,
+        steps: st,
+        loops,
+      });
+    });
+  }
+  return lanes;
+}
+
+/** A finding's repro path as a flow, from app start to the symptom. */
+export function reproLane(
+  f: Pick<Finding, 'id' | 'title' | 'repro_path'>,
+  known: ReadonlySet<string>,
+  nameOf: (screenId: string) => string,
+): FlowLane | null {
+  const seq = f.repro_path
+    .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
+    .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null }));
+  const { steps, loops } = laneSteps(seq, nameOf);
+  if (!steps.length) return null;
+  return {
+    id: `r:${f.id}`,
+    kind: 'repro',
+    title: `Repro · ${f.title}`,
+    sub: `${f.repro_path.length} repro step${f.repro_path.length === 1 ? '' : 's'}`,
+    session_id: null,
+    finding_id: f.id,
+    steps,
+    loops,
+  };
+}
+
+/** Arc nesting level per loop so overlapping arcs stack instead of crossing (0 = lowest). */
+export function loopLevels(loops: readonly FlowLoop[]): number[] {
+  const order = loops.map((l, i) => ({ i, span: l.from - l.to })).sort((a, b) => a.span - b.span || a.i - b.i);
+  const levels = new Array<number>(loops.length).fill(0);
+  const placed: { from: number; to: number; level: number }[] = [];
+  for (const { i } of order) {
+    const l = loops[i]!;
+    const inside = placed.filter((p) => p.to < l.from && p.from > l.to);
+    const level = inside.length ? Math.max(...inside.map((p) => p.level)) + 1 : 0;
+    levels[i] = level;
+    placed.push({ from: l.from, to: l.to, level });
+  }
+  return levels;
+}
+
 // ------------------------------------------------------------------ usage
 
 type UsageSummary = ApiResponse<'getUsageSummary'>;
