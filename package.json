@@ -2,15 +2,6 @@
   "name": "roverqa",
   "private": true,
   "license": "Apache-2.0",
-  "description": "A vision-only AI tester with memory that explores your app like a user and reports bugs as GitHub issues.",
-  "homepage": "https://github.com/mtopcu1/roverqa#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/mtopcu1/roverqa.git"
-  },
-  "bugs": {
-    "url": "https://github.com/mtopcu1/roverqa/issues"
-  },
   "type": "module",
   "packageManager": "pnpm@12.16.1",
   "engines": {
