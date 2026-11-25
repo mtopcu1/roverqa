@@ -129,7 +129,7 @@ export class IssueFiler {
     await client.comment(
       link.number,
       `Rover found a shorter path that reproduces this bug on every replay: ${a.short_path.length} steps instead of ${a.metrics.steps_before}. ` +
-        'The steps to reproduce above are updated; the full path is under "What Rover actually did".',
+        'The steps to reproduce above are updated; the full path is under "Full path".',
     );
     return { ...link, evidence_commit_sha: sha, evidence_paths: files };
   }

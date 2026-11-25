@@ -73,6 +73,9 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Inconclusive** | A repro round where no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in, no route). Says nothing about the bug; retried. |
 | **Repro layer** | What a bug needs, the path that verified the bug: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained` (only the full recorded path). [findings.md](findings.md#layers) |
 | **Short path / full path** | The shortest path that reproduced on every replay / everything the agent did up to the trigger. |
+| **Direct path** | The short path of the winning layer, shown first in every view. None while not computed, and none for **cause not found**. |
+| **Status line** | One line saying where a finding is: in the pipeline (`Queued · position 4`, `Repro · layer 1 · attempt 2/3 · running on agent-1`), else its status and direct path. [findings.md](../findings.md#the-status-line) |
+| **Queue** | Findings waiting for an agent, in the order agents take them. Reorder with **↑** / **↓** / **Run next**. [findings.md](../findings.md#reorder-the-queue) |
 | **Hypothesis log** | Every candidate path the repro cause analysis tried, with its replay result. |
 | **Finding** | A suspect and its whole history: gate, repro, dedupe, issue (`fnd_…`). Statuses: [findings.md](findings.md#state-machine). |
 | **Duplicate** | A finding on the same screen with the same symptom as an earlier one. |

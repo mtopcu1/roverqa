@@ -23,7 +23,7 @@ A readable validation message such as "Title is required".
 The message under the Title field reads "{title} is required".
 
 <details>
-<summary><b>What Rover actually did</b>: the full path, 6 steps</summary>
+<summary><b>Full path (6 steps)</b>: everything Rover did up to the trigger</summary>
 
 1. Sign in with **‹secret›**
 2. Open **Projects**

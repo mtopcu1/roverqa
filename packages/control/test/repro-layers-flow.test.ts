@@ -610,7 +610,7 @@ describe('cause analysis of confirmed findings (backfill and re-runs)', () => {
     const filed = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'file_issue', note: 'Also seen on the tablet layout.' });
     expect(filed.status).toBe(200);
     const issue = gh.issues[0]!;
-    expect(issue.body).not.toContain('What Rover actually did');
+    expect(issue.body).not.toContain('<b>Full path (');
     issue.labels.push('team:web');
     const recordedSteps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n').length;
 
@@ -628,6 +628,9 @@ describe('cause analysis of confirmed findings (backfill and re-runs)', () => {
     expect(steps.length).toBeLessThanOrEqual(recordedSteps);
     expect(issue.body).toContain(
       `_Shortest path, reproduced on every replay (Direct): ${a.short_path.length} steps instead of ${a.full_path.length}._`,
+    );
+    expect(issue.body).toContain(
+      `<summary><b>Full path (${a.full_path.length} steps)</b>: everything Rover did up to the trigger</summary>`,
     );
     expect(issue.body).toContain('> Also seen on the tablet layout.');
     expect(issue.labels).toEqual(expect.arrayContaining(['rover', 'team:web', 'rover:repro-direct']));
