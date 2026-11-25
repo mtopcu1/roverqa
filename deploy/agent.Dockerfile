@@ -57,3 +57,12 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
   CMD node -e "fetch(process.env.ROVERQA_CONTROL_URL+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["roverqa-agent-entrypoint"]
 CMD ["run"]
+
+# OCI metadata, last so it never invalidates the cached layers above. The release workflow adds version etc.
+LABEL org.opencontainers.image.title="roverqa-agent" \
+      org.opencontainers.image.description="Rover QA agent base image: agent CLI, Chromium and the claude CLI" \
+      org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.vendor="Rover QA"

@@ -1,7 +1,12 @@
 # Rover QA in one command: control + dashboard, the sample app (TaskBoard) and one agent.
-#   cp deploy/.env.example deploy/.env   # then fill in the values
-#   docker compose -f deploy/docker-compose.yml up -d --build
+#   cp deploy/.env.example deploy/.env   # then fill in the values (compose refuses to start while they're empty)
+#   docker compose -f deploy/docker-compose.yml up -d            # pulls the images for ROVERQA_VERSION, builds if absent
+#   docker compose -f deploy/docker-compose.yml up -d --build    # always builds everything from this checkout
+# Images: ${ROVERQA_IMAGE_PREFIX}/{control,agent}:${ROVERQA_VERSION}. Compose pulls them first and falls back to
+# `build:` when the tag isn't published (e.g. the default ROVERQA_VERSION=dev). Pin a release tag in deploy/.env.
 # Dashboard: http://localhost:8640 (sign in with ROVERQA_ADMIN_PASSWORD). See docs/quickstart.md.
+# Ports listen on 127.0.0.1 only. To reach them from other machines, set ROVERQA_BIND (see deploy/.env.example)
+# and put TLS in front: anyone who reaches control can sign in with the admin password.
 name: roverqa
 
 services:
@@ -9,17 +14,22 @@ services:
     build:
       context: ..
       dockerfile: deploy/control.Dockerfile
-    image: roverqa/control
-    # Built here, never pulled: a same-named image on a registry must not replace it.
-    pull_policy: build
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/control:${ROVERQA_VERSION:-dev}
     restart: unless-stopped
     environment:
-      ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD:?set ROVERQA_ADMIN_PASSWORD in deploy/.env}
-      ROVERQA_ENCRYPTION_KEY: ${ROVERQA_ENCRYPTION_KEY:?set ROVERQA_ENCRYPTION_KEY in deploy/.env}
+      # No defaults on purpose: compose stops with this message while either is unset or empty.
+      ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD:?set ROVERQA_ADMIN_PASSWORD in deploy/.env (no default password; e.g. openssl rand -base64 24)}
+      ROVERQA_ENCRYPTION_KEY: ${ROVERQA_ENCRYPTION_KEY:?set ROVERQA_ENCRYPTION_KEY in deploy/.env (no default key; e.g. openssl rand -hex 32)}
       ROVERQA_PUBLIC_URL: ${ROVERQA_PUBLIC_URL:-http://localhost:8640}
       ROVERQA_EMBEDDER: ${ROVERQA_EMBEDDER:-e5}
+      # Supervisor image in the dashboard's "Add host" command; set it to the published one for remote hosts.
+      ROVERQA_HOST_IMAGE: ${ROVERQA_HOST_IMAGE:-roverqa/host:latest}
     ports:
-      - "${ROVERQA_PORT:-8640}:8640"
+      # Localhost only by default. To expose it, set ROVERQA_BIND=0.0.0.0 (or one interface's IP) in deploy/.env.
+      - "${ROVERQA_BIND:-127.0.0.1}:${ROVERQA_PORT:-8640}:8640"
+      # Same as ROVERQA_BIND=0.0.0.0: open on every interface. Docker bypasses host firewalls (ufw), so only do this
+      # behind TLS or on a private network.
+      # - "0.0.0.0:${ROVERQA_PORT:-8640}:8640"
     volumes:
       - control-data:/data
     # The image's HEALTHCHECK polls /api/v1/health.
@@ -28,16 +38,18 @@ services:
     build:
       context: ../examples/sample-app
     image: roverqa/taskboard-sample
+    # The sample app is only built here, never published or pulled.
     pull_policy: build
     restart: unless-stopped
     environment:
       RESET_ENABLED: "1"
     ports:
-      - "${TASKBOARD_PORT:-8080}:8080"
+      - "${ROVERQA_BIND:-127.0.0.1}:${TASKBOARD_PORT:-8080}:8080"
     # The image's HEALTHCHECK polls /healthz.
   # One-shot: vision endpoint, project + persona, agent token (written to the shared volume), optional run.
   bootstrap:
-    image: roverqa/control
+    # Same image as control, which pulls or builds it first.
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/control:${ROVERQA_VERSION:-dev}
     pull_policy: never
     depends_on:
       control:
@@ -67,22 +79,23 @@ services:
       - ./bootstrap.mjs:/deploy/bootstrap.mjs:ro
       - shared:/shared
 
-  # Base image only (`roverqa/agent`); it never runs. The agent service below builds stage 2 on top of it.
+  # Base image only (`agent`); it never runs. The agent service below builds stage 2 on top of it.
   agent-base:
     scale: 0
     build:
       context: ..
       dockerfile: deploy/agent.Dockerfile
-    image: roverqa/agent
-    pull_policy: build
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/agent:${ROVERQA_VERSION:-dev}
 
   agent:
     build:
       context: ..
       dockerfile: deploy/agent-app.Dockerfile
       additional_contexts:
-        # FROM roverqa/agent resolves to the agent-base service build, so one `up --build` builds both.
-        roverqa/agent: service:agent-base
+        # FROM roverqa/agent resolves to the agent-base service, so one `up --build` builds both. To skip the long
+        # base build and use the published base instead, set in deploy/.env:
+        #   ROVERQA_AGENT_BASE=docker-image://ghcr.io/mtopcu1/roverqa/agent:<VERSION>
+        roverqa/agent: ${ROVERQA_AGENT_BASE:-service:agent-base}
     image: roverqa/agent-sample
     pull_policy: build
     restart: unless-stopped
