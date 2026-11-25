@@ -6,7 +6,7 @@ import { noopFindingsFlow } from '../src/findings/findings.js';
 import type { DurableControlType } from '../src/runs/runs.js';
 import { all } from '../src/store/rows.js';
 import { ManualClock } from '../src/util/clock.js';
-import { testControl } from './helpers/control.js';
+import { appPerAgent, testControl } from './helpers/control.js';
 import { fixtures, seedParents } from './helpers/env.js';
 
 const P = 'prj_taskboard';
@@ -26,6 +26,8 @@ beforeEach(() => {
   t.ctl.db.prepare("UPDATE jobs SET status = 'completed' WHERE status NOT IN ('completed', 'failed', 'cancelled')").run();
   t.ctl.db.prepare('UPDATE agents SET current_job_id = NULL').run();
   t.ctl.findings.flow = noopFindingsFlow;
+  // Queue order only: every agent has its own app, so no job waits for an app instance.
+  appPerAgent(t.ctl, P);
   sent = [];
   t.ctl.runs.link = {
     isConnected: () => true,

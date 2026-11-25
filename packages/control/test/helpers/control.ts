@@ -79,3 +79,12 @@ export async function serverControl(
     },
   };
 }
+
+/**
+ * Give the fixture project one app instance per agent (App inside the agent), for tests that run several jobs at
+ * once and aren't about app instances: with its single app URL, the project runs one job at a time.
+ */
+export function appPerAgent(ctl: Control, projectId = fixtures().project.id): void {
+  const p = ctl.store.project(projectId);
+  ctl.store.putProject({ ...p, target: { ...p.target, app_mode: 'inside_agent' } });
+}

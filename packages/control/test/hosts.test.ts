@@ -20,7 +20,7 @@ import type { HostLink } from '../src/hosts/hosts.js';
 import { START_TIMEOUT_MS } from '../src/hosts/hosts.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeAgent } from './fake-agent.js';
-import { serverControl, testControl } from './helpers/control.js';
+import { appPerAgent, serverControl, testControl } from './helpers/control.js';
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read recorded payloads loosely; the hub validates real frames.
 type Sent = { hostId: string; type: HostControlMessage['type']; payload: any };
@@ -69,6 +69,7 @@ function setup() {
   const clock = new ManualClock();
   const t = testControl({ clock });
   cleanup = t.close;
+  appPerAgent(t.ctl);
   const link = new RecordingLink();
   t.ctl.hosts.link = link;
   const now = () => clock.now().toISOString();

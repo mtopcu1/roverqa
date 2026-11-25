@@ -3,8 +3,10 @@
 import type {
   AgentSession,
   ApiBody,
+  AppAssignment,
   ControlMessage,
   Job,
+  JobAppInstance,
   JobAssignment,
   JobStatus as JobStatusSchema,
   Mode,
@@ -40,6 +42,15 @@ export interface JobPlacer {
   /** The job ended or went back to the queue; its host slot is freed once the container is gone. */
   release(jobId: string): void;
 }
+/** App instances, one job per instance at a time (runs/app-instances.ts). */
+export interface InstanceAllocator {
+  /** A free instance for the job; null = it needs none; false = none free (the job stays queued). */
+  pick(job: Job): JobAppInstance | null | false;
+  /** JobAssignment.app for an assigned job. */
+  assignmentApp(job: Job): AppAssignment | null;
+  /** Fail jobs of lost agents that hold an instance. */
+  sweep(): void;
+}
 export type DurableControlType = 'job.assign' | 'job.stop' | 'agent.command' | 'vision.update';
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
 
@@ -67,6 +78,8 @@ export class Runs {
   placer: JobPlacer | null = null;
   /** Usage caps (usage/caps.ts): evaluated on every tick, and asked before each assignment. */
   caps: { evaluate(): unknown; canDispatch(job: Job): boolean } | null = null;
+  /** One app instance per job (docs/app-modes.md#one-app-per-agent). null = no allocation (tests, older setups). */
+  instances: InstanceAllocator | null = null;
 
   constructor(
     private db: Db,
@@ -210,6 +223,7 @@ export class Runs {
   /** Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically. */
   tick(): void {
     this.caps?.evaluate();
+    this.instances?.sweep();
     this.assignQueued();
     this.enforceTimeouts();
   }
@@ -232,11 +246,14 @@ export class Runs {
     let idle = this.idleAgents();
     for (const job of queued) {
       if (this.caps && !this.caps.canDispatch(job)) continue;
+      // No free app instance: the job waits; never two jobs on one app.
+      const instance = this.instances ? this.instances.pick(job) : null;
+      if (instance === false) continue;
       const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
       if (agentId) {
         idle = idle.filter((a) => a !== agentId);
         try {
-          this.assign(job, agentId);
+          this.assign(job, agentId, instance);
         } catch (e) {
           this.failUnassignable(job, e);
           idle.push(agentId);
@@ -247,7 +264,7 @@ export class Runs {
       const placed = this.placer?.place(job);
       if (!placed) continue;
       try {
-        this.assign(job, placed);
+        this.assign(job, placed, instance);
       } catch (e) {
         this.placer!.release(job.id);
         this.failUnassignable(job, e);
@@ -268,8 +285,8 @@ export class Runs {
     });
   }
 
-  private assign(job: Job, agentId: string): void {
-    const assigned: Job = { ...job, agent_id: agentId, status: 'assigned' };
+  private assign(job: Job, agentId: string, instance: JobAppInstance | null = null): void {
+    const assigned: Job = { ...job, agent_id: agentId, status: 'assigned', app_instance: instance };
     const payload = this.assignment(assigned);
     this.db.transaction(() => {
       this.store.putJob(assigned);
@@ -320,6 +337,7 @@ export class Runs {
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
       repro: job.kind === 'repro' ? (this.reproPlan?.(job) ?? null) : null,
       repro_analysis: job.kind === 'repro' ? (this.reproAnalysis?.(job) ?? null) : null,
+      ...(this.instances ? { app: this.instances.assignmentApp(job) } : {}),
     };
   }
 
@@ -390,7 +408,7 @@ export class Runs {
       this.store.putJob(
         fail
           ? { ...job, status: 'failed', ended_at: this.now(), outcome_summary: `rejected: ${reason}`.slice(0, 500) }
-          : { ...job, status: 'queued', agent_id: null },
+          : { ...job, status: 'queued', agent_id: null, app_instance: null },
       );
       this.db
         .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
