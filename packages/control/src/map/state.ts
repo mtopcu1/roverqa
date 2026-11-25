@@ -231,13 +231,14 @@ export class MatchState {
     // 2. Exact identity key (normalised; an overlay ignores the kind of the page beneath).
     const sameKeyBest = scored.find((c) => c.full);
     if (sameKeyBest && sameKeyBest.similarity >= cfg.match_threshold) return matched(sameKeyBest, 'exact_key');
-    // 2a. An overlay is its name over its parent page: same area and overlay name, and the page beneath not clearly
-    // another one (same kind, or a layout above the doubt floor). The text is mostly the record's title here.
+    // 2a. An overlay is its name over its parent page: same area and overlay name, and the page beneath alike (the
+    // layout at the match threshold, or the same kind without screenshots). The text is mostly the record's title.
+    // A modal's own edges make any two pages beneath it look closer, hence the match threshold, not the doubt floor.
     if (obs.key.overlay != null) {
       const ov = scored
         .filter(
           (c) =>
-            c.full && (c.visual != null ? c.visual >= doubtFloor : this.sameKindAs(c.sc, obs.key) && c.similarity >= cfg.grey_zone_floor),
+            c.full && (c.visual != null ? c.visual >= visualMatch : this.sameKindAs(c.sc, obs.key) && c.similarity >= cfg.grey_zone_floor),
         )
         .sort((a, b) => (b.visual ?? 0) - (a.visual ?? 0) || b.similarity - a.similarity)[0];
       if (ov) return matched(ov, 'exact_key');
