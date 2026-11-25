@@ -167,6 +167,8 @@ export class SessionHost {
   readonly ledger = new ExplorationLedger();
   private readonly steering: Steering;
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
+  /** The diversity brake from the latest shortlist: while the agent works in that area, every act says "move on". */
+  private brake: { area: string; share: number } | null = null;
   private picked: Picked | null = null;
   /** Expectation for the next act (set by a pick whose element outcome is known). */
   private nextExpect: Expectation | null = null;
@@ -851,7 +853,7 @@ export class SessionHost {
       const screenDone =
         !!here &&
         this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
-      if (this.actsSincePick >= PUSH_SHORTLIST_EVERY_ACTS || screenDone) {
+      if (this.actsSincePick >= PUSH_SHORTLIST_EVERY_ACTS || screenDone || this.inBrakedArea()) {
         const s = await this.shortlist();
         if (s.targets.length) {
           shortlist = s;
@@ -1086,6 +1088,14 @@ export class SessionHost {
     return { outcome: 'arrived', steps_total: route.path.length, failed_at_step: null, screen: last!.screen };
   }
 
+  /** Spec §21.8 "move on": the current screen is in the area the last shortlist braked. */
+  private inBrakedArea(): boolean {
+    const name = this.lastObs?.location.name;
+    if (!this.brake || !name) return false;
+    const norm = (v: string) => v.trim().toLowerCase().replace(/s$/, '');
+    return norm(name.split(' › ')[0]!) === norm(this.brake.area);
+  }
+
   private currentScreenId(): string | null {
     return this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null;
   }
@@ -1106,6 +1116,7 @@ export class SessionHost {
       };
     }
     this.shortlistState = { id: r.shortlist_id, targets: r.targets };
+    this.brake = r.brake;
     this.unansweredShortlist = r.targets.length ? r.targets : null;
     return { targets: r.targets, brake: r.brake, free_exploration: r.free_exploration };
   }
