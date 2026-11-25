@@ -90,7 +90,7 @@ export const LAYER_LINE: Record<ReproLayer, string> = {
  * 2, recorded cause", "Filed · issue #12 · cause not found", "Confirmed · direct path not computed yet").
  */
 export function findingStatusLine(
-  f: Pick<Finding, 'status' | 'repro_attempts' | 'history' | 'gate' | 'repro_analysis' | 'issue'>,
+  f: Pick<Finding, 'status' | 'repro_attempts' | 'history' | 'gate' | 'repro_analysis' | 'issue' | 'inconclusive_reason'>,
   entry: PipelineFinding | null,
   agentName?: (id: string) => string,
 ): string {

@@ -123,4 +123,12 @@ describe('finding status line', () => {
   it('falls back to the reason for findings still in repro', () => {
     expect(findingStatusLine(fnd('fnd_tb0003'), null)).toBe('Suspect · waiting for the repro to be queued');
   });
+
+  it('gives the reason of an inconclusive finding', () => {
+    const f = { ...fnd('fnd_tb0003'), status: 'inconclusive' as const, repro_analysis: null };
+    expect(findingStatusLine({ ...f, inconclusive_reason: "couldn't get past sign-in" }, null)).toBe(
+      "Inconclusive: couldn't get past sign-in",
+    );
+    expect(findingStatusLine({ ...f, inconclusive_reason: null, history: [] }, null)).toBe('Inconclusive: no attempt reached the trigger');
+  });
 });
