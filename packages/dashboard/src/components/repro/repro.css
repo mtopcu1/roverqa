@@ -1,0 +1,230 @@
+/* Repro cause analysis: layer badges, the steps banner, the Short / Full toggle, the hypothesis log (theme tokens only). */
+.repro-badge-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+.repro-badge.strong {
+  border: 1px solid var(--status-warn);
+  font-weight: 600;
+}
+.repro-badge.strong::before,
+.repro-badge.not_analyzed::before {
+  display: none;
+}
+.repro-badge.not_analyzed {
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+}
+.repro-badge.inferred {
+  border: 1px solid var(--status-violet);
+}
+.repro-cause-line {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--size-meta-lg);
+  color: var(--status-violet);
+}
+.repro-cause-line.error {
+  color: var(--text-secondary);
+}
+
+.repro-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-raised);
+}
+.repro-banner.inferred {
+  border-color: var(--status-violet);
+}
+.repro-banner.unexplained {
+  border-color: var(--status-warn);
+  background: var(--status-warn-subtle);
+}
+.repro-banner .spacer {
+  flex: 1;
+}
+.repro-banner-text {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: var(--size-meta-lg);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.repro-callout {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-meta-lg);
+  line-height: 1.45;
+}
+.repro-callout.warn {
+  color: var(--text-primary);
+  background: var(--status-warn-subtle);
+  border-left: 3px solid var(--status-warn);
+}
+.repro-callout.warn svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--status-warn);
+}
+
+/* Segmented toggle: Short path / Full path. */
+.seg {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--size-meta-lg);
+  cursor: pointer;
+}
+.seg-btn + .seg-btn {
+  border-left: 1px solid var(--border-strong);
+}
+.seg-btn:hover {
+  background: var(--bg-hover);
+}
+.seg-btn.active {
+  background: var(--accent-subtle);
+  color: var(--accent-default);
+  font-weight: 600;
+}
+.seg-btn:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: -2px;
+}
+
+.step-role {
+  font-size: var(--size-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.step-role.cause,
+.step-role.setup,
+.step-role.trigger {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.step-relevance.likely {
+  border: 1px dashed var(--status-info);
+}
+
+.hyp-log {
+  margin: 0 0 20px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+.hyp-log > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+}
+.hyp-log > summary::-webkit-details-marker {
+  display: none;
+}
+.hyp-log > summary .caret::before {
+  content: "▸";
+  color: var(--text-muted);
+}
+.hyp-log[open] > summary .caret::before {
+  content: "▾";
+}
+.hyp-log > summary:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}
+.hyp-log > .btn,
+.hyp-log > p {
+  margin: 0 12px 12px;
+}
+.hyp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hyp {
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+}
+.hyp.reproduced {
+  border-color: var(--accent-default);
+}
+.hyp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.hyp-layer {
+  font-size: var(--size-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.hyp-summary {
+  margin-top: 4px;
+}
+.hyp-detail {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: var(--size-meta-lg);
+}
+
+.unexplained-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.unexplained-chip.has {
+  color: var(--status-warn);
+  border-color: var(--status-warn);
+}
+.unexplained-chip.active.has {
+  background: var(--status-warn-subtle);
+}
+
+/* Findings list row: status badge, then the repro badge (with the inferred cause line under it). */
+.row.finding-badges {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  max-width: 100%;
+}
+.finding-badges .repro-badge-wrap {
+  flex: 1 1 0;
+}

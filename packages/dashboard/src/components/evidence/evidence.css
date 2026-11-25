@@ -138,3 +138,60 @@
   border-radius: var(--radius-control);
   font-size: var(--size-meta-lg);
 }
+.evidence-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.evidence-note {
+  font-size: var(--size-meta-lg);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+/* A step the analysis did not need: quieter, the screenshot smaller. */
+.evidence-step.quiet .evidence-action {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.evidence-step.quiet .evidence-num {
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-muted);
+}
+.evidence-step.quiet .evidence-shots {
+  max-width: 360px;
+}
+.evidence-step.verified .evidence-num {
+  border-color: var(--accent-default);
+  color: var(--accent-default);
+}
+.evidence-step.likely .evidence-num {
+  border-style: dashed;
+  border-color: var(--status-info);
+  color: var(--status-info);
+}
+.evidence-fold {
+  margin-left: 40px;
+}
+.evidence-fold-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--size-meta-lg);
+  cursor: pointer;
+}
+.evidence-fold-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.evidence-fold-toggle:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}

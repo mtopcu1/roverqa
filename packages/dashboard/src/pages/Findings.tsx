@@ -1,8 +1,11 @@
 import { evidenceSteps, type Finding } from '@roverqa/shared';
 import { useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
+import { filterFindings } from '../components/repro/model.js';
+import { ReproBadge } from '../components/repro/ReproBadge.js';
+import { ReproSteps } from '../components/repro/ReproSteps.js';
+import { UnexplainedChip } from '../components/repro/UnexplainedChip.js';
 import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import {
   countByGroup,
@@ -25,12 +28,12 @@ export function FindingsPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const now = useNow(10_000);
-  const group = (params.get('group') ?? 'all') as FindingGroupKey;
+  const group = (params.get('group') ?? 'all') as FindingGroupKey | 'unexplained';
   const list = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const all = list.data?.items ?? [];
   const counts = countByGroup(all);
-  const shown = group === 'all' ? all : all.filter((f) => findingGroup(f.status) === group);
+  const shown = filterFindings(all, group, findingGroup);
   const agentOf = useFindingAgents(shown);
   const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
@@ -65,6 +68,7 @@ export function FindingsPage() {
             {g.label} {counts[g.key]}
           </button>
         ))}
+        <UnexplainedChip findings={all} active={group === 'unexplained'} onSelect={() => setParams({ group: 'unexplained' })} />
       </div>
       <ErrorNote error={list.error} />
       <div className="findings-grid">
@@ -75,7 +79,10 @@ export function FindingsPage() {
               to={`/findings/${f.id}${group === 'all' ? '' : `?group=${group}`}`}
               className={`finding-row ${selected?.id === f.id ? 'selected' : ''}`}
             >
-              <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+              <span className="row finding-badges">
+                <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+                <ReproBadge finding={f} />
+              </span>
               <span>{f.title}</span>
               <span className="meta">
                 {f.status === 'filed' && f.issue
@@ -163,7 +170,7 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
           As reported: {f.reported_steps}
         </p>
       )}
-      <EvidenceSteps findingId={f.id} steps={steps} url={api.blobUrl} />
+      <ReproSteps finding={f} steps={steps} url={api.blobUrl} screenThumb={(id) => screens.find((s) => s.id === id)?.thumbnail} />
 
       <div className="checks">
         <div className="check">

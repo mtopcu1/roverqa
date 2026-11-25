@@ -26,6 +26,7 @@ import usage_caps from '@roverqa/shared/fixtures/taskboard/usage_caps.json';
 import usage_records from '@roverqa/shared/fixtures/taskboard/usage_records.json';
 import type { Api } from './api.js';
 import { createFixtureApi, type FixtureOptions } from './fixtures.js';
+import { withReproStates } from './repro-fixtures.js';
 
 const blobs = import.meta.glob<string>('../../../shared/fixtures/blobs/*.png', { eager: true, query: '?url', import: 'default' });
 const blobBySha = new Map(Object.entries(blobs).map(([path, url]) => [path.split('/').pop()!.replace('.png', ''), url]));
@@ -57,7 +58,7 @@ export function loadFixtureApi(opts: FixtureOptions = {}): Api {
     usage_caps: SettingsFixtureFiles.usage_caps.parse(usage_caps),
     usage_cap_events: SettingsFixtureFiles.usage_cap_events.parse(usage_cap_events),
   };
-  return createFixtureApi(bundle, {
+  return createFixtureApi(withReproStates(bundle), {
     blobUrl: (sha) => blobBySha.get(sha) ?? '',
     hosts: HostFixtureFiles.hosts.parse(hosts),
     settings,

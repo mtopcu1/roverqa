@@ -1,9 +1,10 @@
 // "Steps to reproduce" as a vertical list (docs/findings.md): one row per step with its number, the action, expected /
 // actual where present, and the screenshot as a large preview. Before/after pairs sit side by side on wide screens.
 // A click on a preview opens the shared image viewer (components/viewer); each preview has a download link for the
-// original file.
+// original file. Optional per-step decorations (repro cause analysis marks) and folds (runs of steps hidden behind a
+// toggle) keep this component free of repro knowledge: components/repro builds them.
 import { type EvidenceStep, evidenceFileName, type ImageRef } from '@roverqa/shared';
-import { useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { DownloadIcon, ExpandIcon } from '../viewer/icons.js';
 import { Viewer, type ViewerImage, type ViewerSlide } from '../viewer/Viewer.js';
 import './evidence.css';
@@ -49,73 +50,144 @@ export function evidenceSlides(
   return { slides, shots };
 }
 
+/** Extra content and look for one step row. */
+export interface StepDecoration {
+  /** Added to the row's class list (e.g. `relevant`, `quiet`). */
+  className?: string;
+  /** Shown above the action (badges). */
+  head?: ReactNode;
+  /** Shown under the action (a reason line). */
+  note?: ReactNode;
+  /** Data attributes for tests. */
+  data?: Record<`data-${string}`, string>;
+}
+
+/** A run of steps (indexes into `steps`, inclusive) that can be hidden behind one toggle row. */
+export interface StepFold {
+  start: number;
+  end: number;
+  /** Toggle text, e.g. "4 steps not needed for the bug". */
+  label: string;
+}
+
 export function EvidenceSteps({
   findingId,
   steps,
   url,
+  decorate,
+  folds = [],
+  foldedByDefault = false,
 }: {
   findingId: string;
   steps: readonly EvidenceStep[];
   /** URL of an image by its sha256. */
   url: (sha256: string) => string;
+  decorate?: (s: EvidenceStep, index: number) => StepDecoration | null | undefined;
+  folds?: readonly StepFold[];
+  foldedByDefault?: boolean;
 }) {
   const [open, setOpen] = useState<number | null>(null);
+  const [folded, setFolded] = useState<ReadonlySet<number>>(() => new Set(foldedByDefault ? folds.map((f) => f.start) : []));
   const { slides, shots } = evidenceSlides(findingId, steps, url);
   const indexOf = (s: EvidenceStep, before: boolean) => shots.findIndex((x) => x.step === s && x.before === before);
+  const foldAt = new Map(folds.map((f) => [f.start, f]));
+  const hidden = (i: number) => folds.some((f) => folded.has(f.start) && i >= f.start && i <= f.end);
+  const toggle = (start: number) =>
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (next.has(start)) next.delete(start);
+      else next.add(start);
+      return next;
+    });
 
   return (
     <>
       <ol className="evidence-steps" data-testid="evidence-steps">
-        {steps.map((s) => {
+        {steps.map((s, i) => {
           const pair = !!(s.before && s.image);
+          const d = decorate?.(s, i) ?? null;
+          const fold = foldAt.get(i);
+          const isFolded = fold ? folded.has(fold.start) : false;
+          const foldId = fold ? `fold-${findingId}-${fold.start}` : undefined;
           return (
-            <li key={s.n} className={`evidence-step ${s.symptom ? 'symptom' : ''}`} data-testid="evidence-step">
-              <div className="evidence-num" aria-hidden="true">
-                {s.n}
-              </div>
-              <div className="evidence-body">
-                <div className="evidence-action">
-                  <span className="sr-only">Step {s.n}: </span>
-                  {s.action}
-                </div>
-                {(s.expected || s.actual) && (
-                  <dl className="evidence-ea">
-                    {s.expected && (
-                      <>
-                        <dt>Expected</dt>
-                        <dd>{s.expected}</dd>
-                      </>
+            <Fragment key={s.n}>
+              {fold && (
+                <li className="evidence-fold" data-testid="evidence-fold">
+                  <button
+                    type="button"
+                    className="evidence-fold-toggle"
+                    aria-expanded={!isFolded}
+                    aria-controls={foldId}
+                    onClick={() => toggle(fold.start)}
+                  >
+                    <span className="caret" aria-hidden="true">
+                      {isFolded ? '▸' : '▾'}
+                    </span>
+                    {isFolded ? `Show ${fold.label}` : `Hide ${fold.label}`}
+                    <span className="muted">
+                      {' '}
+                      · steps {steps[fold.start]!.n}–{steps[fold.end]!.n}
+                    </span>
+                  </button>
+                </li>
+              )}
+              {!hidden(i) && (
+                <li
+                  id={fold ? foldId : undefined}
+                  className={`evidence-step ${s.symptom ? 'symptom' : ''} ${d?.className ?? ''}`}
+                  data-testid="evidence-step"
+                  {...d?.data}
+                >
+                  <div className="evidence-num" aria-hidden="true">
+                    {s.n}
+                  </div>
+                  <div className="evidence-body">
+                    {d?.head && <div className="evidence-marks">{d.head}</div>}
+                    <div className="evidence-action">
+                      <span className="sr-only">Step {s.n}: </span>
+                      {s.action}
+                    </div>
+                    {d?.note && <div className="evidence-note">{d.note}</div>}
+                    {(s.expected || s.actual) && (
+                      <dl className="evidence-ea">
+                        {s.expected && (
+                          <>
+                            <dt>Expected</dt>
+                            <dd>{s.expected}</dd>
+                          </>
+                        )}
+                        {s.actual && (
+                          <>
+                            <dt>Actual</dt>
+                            <dd className="c-danger">{s.actual}</dd>
+                          </>
+                        )}
+                      </dl>
                     )}
-                    {s.actual && (
-                      <>
-                        <dt>Actual</dt>
-                        <dd className="c-danger">{s.actual}</dd>
-                      </>
-                    )}
-                  </dl>
-                )}
-                <div className={`evidence-shots ${pair ? 'pair' : ''}`}>
-                  {s.before && (
-                    <Preview
-                      label={pair ? 'Before the trigger' : null}
-                      item={slides[indexOf(s, true)]!.image}
-                      image={s.before}
-                      onOpen={() => setOpen(indexOf(s, true))}
-                    />
-                  )}
-                  {s.image ? (
-                    <Preview
-                      label={pair ? 'After' : null}
-                      item={slides[indexOf(s, false)]!.image}
-                      image={s.image}
-                      onOpen={() => setOpen(indexOf(s, false))}
-                    />
-                  ) : (
-                    <div className="evidence-noshot muted">No screenshot for this step</div>
-                  )}
-                </div>
-              </div>
-            </li>
+                    <div className={`evidence-shots ${pair ? 'pair' : ''}`}>
+                      {s.before && (
+                        <Preview
+                          label={pair ? 'Before the trigger' : null}
+                          item={slides[indexOf(s, true)]!.image}
+                          image={s.before}
+                          onOpen={() => setOpen(indexOf(s, true))}
+                        />
+                      )}
+                      {s.image ? (
+                        <Preview
+                          label={pair ? 'After' : null}
+                          item={slides[indexOf(s, false)]!.image}
+                          image={s.image}
+                          onOpen={() => setOpen(indexOf(s, false))}
+                        />
+                      ) : (
+                        <div className="evidence-noshot muted">No screenshot for this step</div>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              )}
+            </Fragment>
           );
         })}
       </ol>

@@ -856,6 +856,24 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       if (a.body!.action === 'analyze_repro') {
         if (f.status !== 'confirmed' && f.status !== 'filed')
           throw new ApiRequestError(409, 'conflict', 'only confirmed or filed findings can be analysed');
+        // Queued again with an empty log (the action replaces the hypothesis log); the sample never runs it.
+        const at = new Date(now()).toISOString();
+        f.repro_analysis = {
+          status: 'queued',
+          stage: 'direct',
+          layer: null,
+          verified: false,
+          flaky: false,
+          cause: null,
+          short_path: [],
+          full_path: f.repro_analysis?.full_path ?? [],
+          hypotheses: [],
+          metrics: { replays: 0, analyses: 0, steps_before: f.repro_analysis?.metrics.steps_before ?? 0, steps_after: 0 },
+          note: null,
+          started_at: at,
+          ended_at: null,
+        };
+        f.updated_at = at;
         return f;
       }
       const action = a.body!.action;
