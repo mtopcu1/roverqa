@@ -19,6 +19,13 @@ Everything is in the dashboard under **Settings**:
 | **GitHub & issues** | Repo, labels, token for filing issues. See [findings.md](findings.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account |
 | **Data & retention** | How long raw data is kept |
+| **Appearance** | The dashboard's colour theme, in this browser only |
+
+<img src="images/settings-health.png" width="800" alt="Settings › Health: every check green, from control and the vision model to the target app and GitHub">
+
+The four themes (clip: [Settings › Appearance](images/demo-themes.mp4)):
+
+<img src="images/appearance-themes.png" width="800" alt="The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain">
 
 ```mermaid
 flowchart LR
