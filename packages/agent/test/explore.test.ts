@@ -80,6 +80,9 @@ describe('act-outcome check (spec §22)', () => {
       verification: r.verification,
       targetRect: null,
       before: { png: expect.any(Buffer), ref: step.screenshot_before },
+      after: { png: expect.any(Buffer), ref: step.screenshot_after },
+      instruction: 'click the Archive button',
+      screenName: expect.any(String),
     });
     expect(link.of('finding.suspect')).toHaveLength(0);
     // A high-confidence element that did nothing is a dead-control CANDIDATE for the findings checks.
