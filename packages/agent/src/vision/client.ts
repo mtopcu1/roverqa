@@ -42,11 +42,17 @@ export function countImages(body: unknown): number {
   return n;
 }
 
+/** Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). */
+const TRANSIENT = new Set([429, 502, 503, 504]);
+/** Retries of a transient answer, and the waits before them (a Retry-After up to 10 s wins). */
+export const VISION_RETRY_WAITS_MS = [1_000, 3_000];
+
 export class VisionClient implements VisionCaller {
   constructor(
     readonly endpoint: VisionEndpoint,
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
 
   get apiKey(): string {
@@ -75,12 +81,21 @@ export class VisionClient implements VisionCaller {
     if (countImages(body) !== 1) throw new Error('vision call must carry exactly one image');
     const t0 = Date.now();
     const signal = opts.signal ?? AbortSignal.timeout(this.endpoint.request_timeout_ms);
-    const res = await this.fetchImpl(`${this.endpoint.base_url.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify(body),
-      signal,
-    });
+    const send = () =>
+      this.fetchImpl(`${this.endpoint.base_url.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
+        body: JSON.stringify(body),
+        signal,
+      });
+    let res = await send();
+    for (const wait of VISION_RETRY_WAITS_MS) {
+      if (!TRANSIENT.has(res.status) || signal.aborted) break;
+      const after = Number(res.headers.get('retry-after'));
+      await res.text().catch(() => '');
+      await this.sleep(after > 0 && after <= 10 ? after * 1000 : wait);
+      res = await send();
+    }
     if (!res.ok) throw new Error(`vision endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const j = (await res.json()) as {
       model?: string;

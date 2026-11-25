@@ -13,7 +13,7 @@ import { runReproJob } from './repro/index.js';
 import type { Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
-import { clearJobSecrets, resolveSecretRef, setJobSecrets } from './util/secrets.js';
+import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
 
 export interface JobRunnerDeps {
@@ -85,12 +85,13 @@ export class JobRunner {
     const { link } = this.d;
     const env = this.d.env ?? process.env;
     // In memory for this job only; the Claude token goes to the claude child's env, nowhere else.
-    setJobSecrets(a.secrets);
+    // Restored (not cleared) at the end: a repro job's brain attempt runs a JobRunner inside the repro job.
+    const releaseSecrets = holdJobSecrets(a.secrets);
     if (a.job.kind === 'repro' || a.repro) {
       try {
         return await runReproJob(this.d, () => this.stopped);
       } finally {
-        clearJobSecrets();
+        releaseSecrets();
       }
     }
     link.sendDurable('job.accepted', { job_id: a.job.id });
@@ -160,7 +161,7 @@ export class JobRunner {
       await hands?.close().catch(() => {});
       await bridge.close();
       if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
-      clearJobSecrets();
+      releaseSecrets();
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
     return { status, detail, sessions, brain: brainResult, steps };
