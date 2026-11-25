@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Link, Navigate, NavLink, Outlet } from 'react-router';
 import { useApiCtx, useQ } from '../data/hooks.js';
 import { healthHeadline, healthTone } from '../data/settings-view.js';
+import { BrandLockup } from './Brand.js';
 
 const NAV = [
   ['/', 'Overview'],
@@ -19,10 +20,9 @@ export function Layout() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-dot" />
-          Rover QA
-        </div>
+        <Link to="/" className="brand" aria-label="Rover QA home">
+          <BrandLockup size={17} />
+        </Link>
         <ProjectSwitcher />
         <nav className="nav">
           {NAV.map(([to, label]) => (
