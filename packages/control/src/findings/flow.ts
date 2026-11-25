@@ -35,7 +35,7 @@ import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { backfillSelection, ReproLayers } from './repro-layers.js';
-import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
+import { buildReproPath, phashLookup, sessionSteps, trimToStateChanges } from './repro-plan.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
