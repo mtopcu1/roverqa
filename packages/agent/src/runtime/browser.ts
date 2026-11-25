@@ -273,6 +273,30 @@ export class BrowserHands implements Hands {
     await this.page.mouse.move(this.viewport.width - 1, this.viewport.height - 1);
   }
 
+  /** Narrow window for the "resize" action kind: a common phone size. */
+  static readonly NARROW = { width: 390, height: 844 };
+
+  async browserAction(action: 'back' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }> {
+    if (!this.page) throw new Error('browser not started');
+    const settle = () => this.page!.waitForTimeout(Math.max(300, this.opts.timeouts.settle_ms));
+    if (action === 'back') {
+      const r = await this.page.goBack({ waitUntil: 'load', timeout: 15_000 }).catch((e: Error) => e);
+      await settle();
+      if (r instanceof Error) return { ok: false, detail: `browser Back failed: ${r.message.slice(0, 200)}` };
+      return r === null && this.page.url() === this.opts.appUrl
+        ? { ok: true, detail: 'browser Back (no earlier page in history, or a single-page app route)' }
+        : { ok: true, detail: 'browser Back' };
+    }
+    const v = this.opts.persona.viewport;
+    const size = action === 'resize_narrow' ? BrowserHands.NARROW : { width: v.width, height: v.height };
+    await this.page.setViewportSize(size);
+    // Readers keep a reference to this object: update it in place.
+    (this.viewport as { width: number; height: number }).width = size.width;
+    (this.viewport as { width: number; height: number }).height = size.height;
+    await settle();
+    return { ok: true, detail: `window resized to ${size.width}×${size.height}` };
+  }
+
   async scroll(direction: ScrollDirection, amount: ScrollAmount): Promise<void> {
     if (!this.page) throw new Error('browser not started');
     const { width, height } = this.viewport;
