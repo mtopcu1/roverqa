@@ -2,6 +2,8 @@ import type { Screen, UncertainPair } from '@roverqa/shared';
 import { type KeyboardEvent, useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type FlowFilters, FlowsView } from '../components/map/FlowsView.js';
+import { PairReview } from '../components/map/PairReview.js';
+import { ScreenShots } from '../components/map/ScreenShots.js';
 import { ScreensView } from '../components/map/ScreensView.js';
 import { BlobImg, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import { screenLabel } from '../data/derive.js';
@@ -18,6 +20,8 @@ export function MapPage() {
   const projectId = useProjectId();
   const [params, setParams] = useSearchParams();
   const [allEdges, setAllEdges] = useState(false);
+  /** The review pass: the open pairs when it started, and the slide to open at. */
+  const [review, setReview] = useState<{ pairs: UncertainPair[]; start: number } | null>(null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const pairs = useQ('listUncertainPairs', projectId ? { params: { project_id: projectId }, query: { status: 'open' } } : null);
   const recompute = useM('recomputeMap', ['getMap', 'getScreen', 'listUncertainPairs']);
@@ -163,9 +167,10 @@ export function MapPage() {
           ) : (
             <Card title="Screen">Select a screen on the map to see its details.</Card>
           )}
-          <ReviewList pairs={openPairs} screens={screens} />
+          <ReviewList pairs={openPairs} screens={screens} onOpen={(start) => setReview({ pairs: openPairs, start })} />
         </div>
       </div>
+      {review && <PairReview pairs={review.pairs} screens={screens} start={review.start} onClose={() => setReview(null)} />}
     </>
   );
 }
@@ -176,6 +181,7 @@ function ScreenPanel({ screen, screens }: { screen: Screen; screens: Screen[] })
   const detail = useQ('getScreen', { params: { screen_id: screen.id } });
   const correct = useM('createCorrection', ['getMap', 'getScreen', 'listCorrections']);
   const [mode, setMode] = useState<'none' | 'rename' | 'merge' | 'split' | 'steps'>('none');
+  const [shots, setShots] = useState(false);
   const [name, setName] = useState(screen.name);
   const [splitSel, setSplitSel] = useState<Set<string>>(new Set());
   const [splitName, setSplitName] = useState('');
@@ -230,7 +236,18 @@ function ScreenPanel({ screen, screens }: { screen: Screen; screens: Screen[] })
           </>
         )}
       </div>
-      <BlobImg image={screen.thumbnail} alt={`Thumbnail of ${screen.name}`} style={{ width: '100%', height: 150 }} />
+      <button
+        type="button"
+        className="thumb-open"
+        disabled={!d?.observations.length}
+        onClick={() => setShots(true)}
+        aria-label={`Open the ${d?.observations.length ?? ''} screenshots of ${screen.name}`}
+        data-testid="screen-thumb"
+      >
+        <BlobImg image={screen.thumbnail} alt={`Thumbnail of ${screen.name}`} style={{ width: '100%', height: 150 }} />
+        {!!d?.observations.length && <span className="thumb-count">{d.observations.length} screenshots</span>}
+      </button>
+      {shots && d && <ScreenShots screen={screen} observations={d.observations} onClose={() => setShots(false)} />}
       <div className="stats">
         <div>
           <div className="k">Visits</div>
@@ -405,12 +422,23 @@ function ScreenPanel({ screen, screens }: { screen: Screen; screens: Screen[] })
   );
 }
 
-function ReviewList({ pairs, screens }: { pairs: UncertainPair[]; screens: Screen[] }) {
+function ReviewList({ pairs, screens, onOpen }: { pairs: UncertainPair[]; screens: Screen[]; onOpen: (index: number) => void }) {
   return (
-    <Card title="Needs review · are these the same screen?" style={{ flex: 1, overflow: 'auto' }} testId="review-list">
+    <Card
+      title="Needs review · are these the same screen?"
+      right={
+        pairs.length > 0 && (
+          <button type="button" className="btn sm primary" onClick={() => onOpen(0)} data-testid="review-all">
+            Review all ({pairs.length})
+          </button>
+        )
+      }
+      style={{ flex: 1, overflow: 'auto' }}
+      testId="review-list"
+    >
       <div className="sep-list" style={{ borderTop: '1px solid var(--border-default)' }}>
-        {pairs.map((p) => (
-          <PairRow key={p.id} pair={p} screens={screens} />
+        {pairs.map((p, i) => (
+          <PairRow key={p.id} pair={p} screens={screens} onOpen={() => onOpen(i)} />
         ))}
         {!pairs.length && <Empty>Nothing to review.</Empty>}
       </div>
@@ -418,7 +446,7 @@ function ReviewList({ pairs, screens }: { pairs: UncertainPair[]; screens: Scree
   );
 }
 
-function PairRow({ pair, screens }: { pair: UncertainPair; screens: Screen[] }) {
+function PairRow({ pair, screens, onOpen }: { pair: UncertainPair; screens: Screen[]; onOpen: () => void }) {
   const resolve = useM('resolveUncertainPair', ['listUncertainPairs', 'getMap', 'getScreen']);
   const assigned = useQ('getScreen', { params: { screen_id: pair.assigned_screen_id } });
   const obs = assigned.data?.observations.find((v) => v.observation.id === pair.observation_id)?.observation;
@@ -426,18 +454,23 @@ function PairRow({ pair, screens }: { pair: UncertainPair; screens: Screen[] }) 
   const assignedScreen = screens.find((s) => s.id === pair.assigned_screen_id);
   const k = obs?.identity_key;
   return (
-    <div className="pair">
-      <div className="pair-top">
+    <div className="pair" data-testid="review-pair">
+      <button
+        type="button"
+        className="pair-top"
+        onClick={onOpen}
+        aria-label={`Compare ${candidate?.name ?? 'the known screen'} with the observation now on ${assignedScreen?.name ?? 'a new screen'}`}
+      >
         <BlobImg image={candidate?.thumbnail} alt={`Candidate ${candidate?.name ?? ''}`} />
         <BlobImg image={obs?.image} alt="Observation under review" />
-        <div className="txt">
-          <div>{candidate?.name ?? pair.candidate_screen_id}</div>
-          <div className="meta" style={{ fontSize: 11 }}>
+        <span className="txt">
+          <span className="name">{candidate?.name ?? pair.candidate_screen_id}</span>
+          <span className="meta" style={{ fontSize: 11 }}>
             vs {assignedScreen?.name ?? 'new screen'}
             {k?.overlay ? ` · ${k.overlay}` : ''} · sim {pair.similarity.toFixed(3)}
-          </div>
-        </div>
-      </div>
+          </span>
+        </span>
+      </button>
       <div className="row">
         <button
           type="button"
