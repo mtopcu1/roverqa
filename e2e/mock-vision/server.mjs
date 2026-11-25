@@ -2,7 +2,8 @@
 // - Describe calls get the canned description of the CURRENT screen.
 // - Midscene planning calls get the scripted actions of the act whose `match` appears in the instruction, one per
 //   call, then <complete>; the current screen then becomes the act's `to`.
-// - Grey-zone picks choose the candidate with the current screen's title; deep-locate keeps the first pass.
+// - Grey-zone picks choose the candidate with the current screen's title; Rover's deep-locate keeps the first pass,
+//   Midscene's (a retried act) finds the scripted target again.
 // Run: node e2e/mock-vision/server.mjs [port]   (SCENARIO=<file> to use another scenario)
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -54,6 +55,53 @@ function plan(userText) {
   return `<planning>Step ${active.next} of ${act.id}.</planning>\n<log>${a.type} ${a.target.prompt}</log>\n<action-type>${a.type}</action-type>\n<action-param-json>\n${JSON.stringify(param)}\n</action-param-json>`;
 }
 
+/** Size of the last full screenshot (planning calls), from the PNG header. */
+let screen = { width: 1280, height: 720 };
+function rememberScreen(messages) {
+  const url = JSON.stringify(messages).match(/data:image\/png;base64,([A-Za-z0-9+/=]{40})/)?.[1];
+  if (!url) return;
+  const head = Buffer.from(url, 'base64');
+  screen = { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+}
+
+/** Midscene's search area around a first-pass rect (core 1.18 grounding/search-area: +100 px, at least 160000 px²). */
+function searchArea(r) {
+  const left0 = Math.max(r.left - 100, 0);
+  const top0 = Math.max(r.top - 100, 0);
+  const e = {
+    left: left0,
+    top: top0,
+    width: Math.min(r.left - left0 + r.width + 100, screen.width - left0),
+    height: Math.min(r.top - top0 + r.height + 100, screen.height - top0),
+  };
+  if (e.width * e.height >= 160_000) return e;
+  const f = Math.sqrt(160_000 / (e.width * e.height));
+  const w = Math.round(e.width * f);
+  const h = Math.round(e.height * f);
+  const left = Math.max(Math.round(e.left + e.width / 2 - w / 2), 0);
+  const top = Math.max(Math.round(e.top + e.height / 2 - h / 2), 0);
+  return { left, top, width: Math.min(w, screen.width - left), height: Math.min(h, screen.height - top) };
+}
+
+/**
+ * Midscene's own deep-locate (an act retried with deepLocate): it crops the search area around the planned target and
+ * asks for the element inside that crop. The answer is the scripted bbox (0-1000 of the screen) mapped into the crop,
+ * so the retry clicks the same element as the first try.
+ */
+function midsceneLocate(prompt) {
+  const key = /## Output Format:\s*```json\s*\{\s*"(\w+)"/.exec(prompt)?.[1] ?? 'bbox';
+  const wanted = /(?:Find|Tap): (.+)/.exec(prompt)?.[1]?.trim().toLowerCase() ?? '';
+  const hit = scenario.acts.flatMap((a) => a.actions).find((a) => a.target && wanted.includes(a.target.prompt.toLowerCase()));
+  if (!hit) return JSON.stringify({ [key]: [], error: `not scripted: ${wanted}` });
+  const [x1, y1, x2, y2] = hit.target.bbox;
+  const px = { left: (x1 * screen.width) / 1000, top: (y1 * screen.height) / 1000 };
+  const r = { ...px, width: ((x2 - x1) * screen.width) / 1000, height: ((y2 - y1) * screen.height) / 1000 };
+  const s = searchArea({ left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
+  const nx = (v) => Math.round(((v - s.left) / s.width) * 1000);
+  const ny = (v) => Math.round(((v - s.top) / s.height) * 1000);
+  return JSON.stringify({ [key]: [nx(r.left), ny(r.top), nx(r.left + r.width), ny(r.top + r.height)] });
+}
+
 function answer(body) {
   const all = texts(body.messages ?? []);
   const prompt = all.join('\n');
@@ -72,12 +120,17 @@ function answer(body) {
     stats.locate++;
     return '{"bbox_2d": null}';
   }
+  if (prompt.includes('helps identify UI elements')) {
+    stats.locate++;
+    return midsceneLocate(prompt);
+  }
   if (prompt.includes('Answer a yes/no question')) {
     stats.symptom++;
     return '{"answer": "yes", "explanation": "Scripted answer."}';
   }
   if (prompt.includes('action-type') || prompt.includes('<complete')) {
     stats.plan++;
+    rememberScreen(body.messages ?? []);
     // The instruction is in the user messages; the system prompt holds Midscene's own examples.
     const user = (body.messages ?? []).filter((m) => m.role === 'user');
     return plan(texts(user).join('\n'));
