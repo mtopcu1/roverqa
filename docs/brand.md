@@ -89,9 +89,34 @@ flowchart LR
 | Mark and wordmark in the app | `packages/dashboard/src/components/Brand.tsx` |
 | Colour tokens | `packages/dashboard/src/styles/tokens.css` |
 | PNG generator | `packages/dashboard/scripts/brand-png.mjs` |
+| Demo stills and clips | `docs/images/` ([list](images/README.md)) |
+| Demo generator | `scripts/make-demos.sh` |
 
 > [!NOTE]
 > GitHub can't read the social preview from the repo. A maintainer uploads `social-preview.png` under **Settings → General → Social preview**.
+
+## Demo images and clips
+
+The README and docs show stills and short silent clips of the dashboard: the live feed, the map growing, a finding becoming an issue, Settings and the themes. [images/README.md](images/README.md) lists each one.
+
+| Rule | Value |
+|---|---|
+| Stills | PNG, 1600×900, Mission theme |
+| Clips | MP4 (H.264, 30 fps) + GIF fallback (12 fps, ≤ 2 MB), 5–20 s, no audio |
+| Data | A run on the sample app only: no real hosts, IPs, emails or tokens |
+| Total size | Under 12 MB for all of `docs/images/` |
+
+Make them all again with one command (bash, repo root, a stack with a discovery run going):
+
+```bash
+ROVERQA_URL=<CONTROL_URL> ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> DEMO_ISSUE_URL=<ISSUE_URL> bash scripts/make-demos.sh
+```
+
+- `<CONTROL_URL>`: the dashboard, e.g. `http://localhost:8640`.
+- `<ADMIN_PASSWORD>`: `ROVERQA_ADMIN_PASSWORD` from `deploy/.env`.
+- `<ISSUE_URL>`: an issue Rover filed for that run.
+
+Scenes, options and troubleshooting: [images/README.md](images/README.md#regenerate-them).
 
 ## Regenerate the PNGs
 

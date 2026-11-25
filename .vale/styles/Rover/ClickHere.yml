@@ -1,0 +1,9 @@
+# Link text says where it goes, never "click here".
+extends: existence
+message: "Use descriptive link text instead of '%s'."
+level: error
+scope: raw
+nonword: true
+ignorecase: true
+tokens:
+  - '\[\s*(?:click here|here|this link|link|this page)\s*\]\('

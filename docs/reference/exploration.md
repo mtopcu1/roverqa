@@ -101,6 +101,47 @@ The screen description adds three lists, so details that hid bugs in earlier run
 
 Area and overlay names reuse the map's vocabulary and never carry content (record titles, ids, counts, theme words).
 
+### Clipping and contrast questions
+
+With `vision_cost.ask_clipping_contrast` on (default), two explicit questions are added. Small vision models rarely report these by themselves.
+
+| Prompt | Fields | Placement | Effect |
+|---|---|---|---|
+| Describe | `clipping`, `low_contrast` | Before `elements`, so a long element list can't cut them off | A "yes" becomes an anomaly: `Clipped or overlapping: …` / `Hard to read (low contrast): …` |
+| Suspect-gate symptom check | `clipping`, `low_contrast` | After `answer` | Noted in the gate explanation as `(also seen: …)`; the yes/no answer is unchanged |
+
+Each field is `"no"` or a short phrase. Parsing accepts prose (`"Yes, the last column is cut off. Maybe intended."` → `the last column is cut off`), booleans and `{answer, what}` objects; anything that reads as a no adds nothing. Repro checks don't ask.
+
+> [!NOTE]
+> Quality effect: unknown. Measure `describe_clipping` + `describe_low_contrast` per run (see [settings.md](settings.md#agent-counters)) and how many layout findings get confirmed vs. dismissed, with the switch on and off.
+
+## Brain context reset (opt-in)
+
+By default the brain resumes one Claude session until the context cutoff (`brain.session_cutoff_tokens`). With `brain.context_reset.enabled` (default **off**), it can instead restart with a small context at a natural boundary.
+
+```mermaid
+sequenceDiagram
+  participant R as Brain runner
+  participant C as Claude (old session)
+  participant N as Claude (fresh session)
+  R->>C: continue (resumed part)
+  Note over R: between parts: ≥ after_steps steps since the last reset AND the area changed
+  R->>C: "write down every open lead, question and plan" (no tools)
+  C-->>R: notes
+  R->>N: compact brief + the notes, same system prompt
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `brain.context_reset.enabled` | `false` | Turn the reset on |
+| `brain.context_reset.after_steps` | `20` | Steps since the last reset before one may happen |
+| `brain.context_reset.at_area_change` | `true` | Also require that the area (`app_area`) changed since the previous part |
+
+The compact brief carries the step count, the current screen, areas visited with step counts, screens visited, suspects already reported, the last 5 steps, and the brain's own notes **in full**. The browser, the app state and the Rover session stay the same. Counter: `brain_resets`.
+
+> [!WARNING]
+> A reset drops everything the notes don't mention. Quality effect: unknown. Measure findings per hour, confirmed findings and screens visited per run against runs with the reset off, and read a few briefs in the agent log ("brain context reset at step N") before turning it on widely.
+
 ## Deep-locate
 
 Targets under ~50 px get a second, cropped locate pass. The refined point must stay inside the first pass's box; otherwise the first pass is kept. Steps record the point that was actually tapped.
@@ -142,4 +183,6 @@ Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the b
 | Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
+| Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
+| With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

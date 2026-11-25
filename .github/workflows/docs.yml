@@ -1,0 +1,72 @@
+name: Docs
+
+# Keeps the docs as good as they are: prose style (Vale), Markdown structure (markdownlint),
+# reference tables generated from the code (docs-gen-drift).
+# Free tools, no network calls to models, deterministic. See docs/STYLE.md#check-the-docs.
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "packages/**"
+      - ".vale.ini"
+      - ".vale/**"
+      - ".markdownlint-cli2.jsonc"
+      - "scripts/docs/**"
+      - "package.json"
+      - ".github/workflows/docs.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vale:
+    # Errors fail the job; warnings and suggestions show up as annotations on the PR only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Vale
+        # Downloads the pinned Vale release and checks its SHA-256 (scripts/docs/vale.mjs).
+        run: node scripts/docs/vale.mjs
+
+  markdownlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Bundles markdownlint-cli2 0.24.0, the same version as `pnpm docs:markdownlint`.
+      - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
+        with:
+          globs: |
+            README.md
+            CONTRIBUTING.md
+            docs/**/*.md
+
+  docs-gen-drift:
+    # The tables between <!-- generated:…:start/end --> in docs/reference/ come from the code (scripts/docs/gen.ts).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Generated docs match the code
+        run: |
+          pnpm docs:gen:check || {
+            echo "::error title=docs-gen-drift::Generated docs are out of date: run pnpm docs:gen and commit the result."
+            exit 1
+          }

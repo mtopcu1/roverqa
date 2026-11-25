@@ -22,9 +22,11 @@ flowchart LR
 | [agent-hosts.md](agent-hosts.md) | Anyone running more agents | How do I add a machine that runs agents for control? |
 | [settings.md](settings.md) | Admins | Where do secrets go, how do I get an API token, how do I cap usage? |
 | [findings.md](findings.md) | Teams testing their own app | How does a suspect become a GitHub issue, and how do I mark one as by design? |
+| [github.md](github.md) | Teams testing their own app | How do I give Rover access to my repo: my own GitHub App or a token? |
 | [issue-format.md](issue-format.md) | Anyone reading Rover's issues | What's in an issue Rover files? |
 | [costs.md](costs.md) | Anyone sizing a fleet | What does an agent-hour cost? |
 | [brand.md](brand.md) | Contributors, anyone using the logo | Which logo, colours and fonts does Rover use, and where are the files? |
+| [images/README.md](images/README.md) | Maintainers | Which demo stills and clips exist, and how do I make them again? |
 | [troubleshooting.md](troubleshooting.md) | Anyone stuck | Something is wrong: where do I look? |
 | [faq.md](faq.md) | Anyone evaluating Rover | Can I use my Claude subscription? What isn't Rover? |
 
@@ -39,6 +41,8 @@ flowchart LR
 | [reference/steering.md](reference/steering.md) | Contributors, coding agents | How control scores and shortlists targets |
 | [reference/findings.md](reference/findings.md) | Contributors, coding agents | Finding state machine, gate, repro, dedupe, issue sync |
 | [reference/settings.md](reference/settings.md) | Contributors, scripters | Secrets internals, masking, health checks, caps, run metrics, API |
+| [reference/api.md](reference/api.md) | Contributors, scripters | Every HTTP route, its auth and operation id (generated) |
+| [reference/commands.md](reference/commands.md) | Contributors, admins | Every CLI command and environment variable (generated) |
 | [reference/hosts.md](reference/hosts.md) | Contributors, host admins | Host enrollment, messages, statuses, agent containers |
 | [reference/vision.md](reference/vision.md) | GPU owners | vLLM on Windows (WSL2), measurements, why the vision rules |
 | [reference/decisions.md](reference/decisions.md) | Contributors | Why things are built the way they are |
