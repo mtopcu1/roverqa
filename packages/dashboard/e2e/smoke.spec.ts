@@ -50,7 +50,7 @@ test('map shows a node per screen and opens the detail panel', async ({ page }) 
   expect(await nodes.count()).toBe(15);
   await nodes.filter({ hasText: 'Tasks › List' }).click();
   await expect(page.getByTestId('screen-panel').getByText('Tasks › List')).toBeVisible();
-  await expect(page.getByTestId('review-list').getByRole('button', { name: 'Same screen' })).toBeVisible();
+  await expect(page.getByTestId('review-list').getByRole('button', { name: 'Same screen' }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 

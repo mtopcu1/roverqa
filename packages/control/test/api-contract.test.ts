@@ -252,7 +252,7 @@ describe('API contract', () => {
     ).toBeGreaterThan(10);
     expect(await op('listCorrections', `/api/v1/projects/${P}/corrections`)).toHaveLength(2);
     const pairs = await op('listUncertainPairs', `/api/v1/projects/${P}/uncertain-pairs?status=open`);
-    expect(pairs).toHaveLength(1);
+    expect(pairs).toHaveLength(fixtures().uncertain_pairs.filter((x) => x.status === 'open').length);
 
     // Recompute with control's own matcher; the derived map is replaced and map_version moves on.
     const drv = await op('recomputeMap', `/api/v1/projects/${P}/map/recompute`);
