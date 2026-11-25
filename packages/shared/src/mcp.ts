@@ -186,8 +186,8 @@ export const MCP_TOOLS = {
         .describe(
           'A yes/no question, "yes" = the bug is there. Never use numbers, names or items that only exist in your session (say "the deleted task", not "17 tasks" or "Buy milk"). static: about one screenshot, a relation that is wrong on screen, no history ("Is the upper number in \'Showing X–Y of Z\' larger than Z?"). change: about two screenshots, before and after your last action ("Image 1 is before the delete, image 2 after: is the total task count the same in both?").',
         ),
-      symptom_kind: SymptomKind.optional().describe(
-        "static (default): the bug is visible in one screenshot (wrong text, contradiction, layout, error). change: the bug is the app's reaction to your last action (a count that did not drop, still signed in after Sign out, a status that did not change).",
+      symptom_kind: SymptomKind.describe(
+        "Always set it. static: the bug is visible in one screenshot (wrong text, contradiction, layout, error). change: the bug is the app's reaction to your last action (a count that did not drop, still signed in after Sign out, a status that did not change).",
       ),
     }),
     output: z.object({

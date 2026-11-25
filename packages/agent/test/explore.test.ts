@@ -155,6 +155,7 @@ describe('act-outcome check (spec §22)', () => {
       actual: 'nothing happened',
       steps: 'click Archive',
       symptom_check: 'Is the row still listed?',
+      symptom_kind: 'static',
     });
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
     expect(suspect.gate?.symptom?.answer).toBe('yes');
@@ -181,6 +182,7 @@ describe('act-outcome check (spec §22)', () => {
       actual: 'count unchanged',
       steps: 'click Archive',
       symptom_check: 'Does the header show a stale count?',
+      symptom_kind: 'static',
     });
     expect(asked).toBe(3);
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
@@ -192,7 +194,7 @@ describe('act-outcome check (spec §22)', () => {
     expect(host.pendingCounterSnapshot.check_input_tokens).toBeGreaterThan(0);
   });
 
-  it('legacy crop-first: second click + before/after: first try "no", current screen "yes" but already visible before the act → unclear', async () => {
+  it('legacy crop-first: second click + before/after: first try "no", current screen "yes" but already visible before the act → kept as the trigger', async () => {
     const { host, link } = make(SCREENS.list, [
       { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
       { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
@@ -215,11 +217,14 @@ describe('act-outcome check (spec §22)', () => {
       actual: 'count unchanged',
       steps: 'click Archive',
       symptom_check: 'Does the header show a stale count?',
+      symptom_kind: 'static',
     });
-    expect(asked).toBe(4);
+    // Then the walk-back asks on the act's after frame ("no"): no earlier step shows it, the act stays the trigger.
+    expect(asked).toBe(5);
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect.gate?.symptom?.answer).toBe('unclear');
-    expect(suspect.gate?.symptom?.explanation).toMatch(/^Already visible before the trigger/);
+    // "Already visible" never rejects a static symptom (it only moves the trigger).
+    expect(suspect.gate?.symptom?.answer).toBe('yes');
+    expect(suspect.gate?.symptom?.explanation).toMatch(/^Already visible before the trigger.*kept the last act as the trigger/);
     const img = suspect.gate?.symptom?.image;
     expect(img?.crop_of?.sha256).not.toBe(v.firstTry!.ref.sha256); // answered on the current screen's crop
     const b = suspect.gate?.symptom?.before_image;
