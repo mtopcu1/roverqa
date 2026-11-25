@@ -1,4 +1,12 @@
-# Rover QA
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rover-lockup-on-dark.svg">
+    <img alt="Rover QA" src="docs/assets/brand/rover-lockup-on-light.svg" width="320">
+  </picture>
+</h1>
+
+<p align="center"><strong>An AI that explores your app and files the bugs it finds.</strong></p>
+<p align="center">open source · vision-only · runs on your own GPU</p>
 
 A fleet of AI testers that use your app by looking at the screen, remember every screen they've seen, and report confirmed bugs as GitHub issues with screenshots and replay steps.
 
