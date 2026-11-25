@@ -21,6 +21,22 @@ export interface AgentOptions {
   claudeVersion?: string | null;
 }
 
+/**
+ * Heartbeat status. A paused agent without a job reports "paused", which control treats as not available, so it
+ * assigns nothing until "resume" (before, pause only stopped the current job and the next queued job came right away).
+ */
+export function agentStatus(job: { stopping: boolean } | null, paused: boolean): HeartbeatPayload['status'] {
+  if (job) return job.stopping ? 'stopping' : 'busy';
+  return paused ? 'paused' : 'idle';
+}
+
+/** Why the agent refuses a job.assign, or null to take it. */
+export function assignRefusal(busy: boolean, paused: boolean): string | null {
+  if (busy) return 'agent busy';
+  if (paused) return 'agent paused';
+  return null;
+}
+
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'));
   const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token);
@@ -32,9 +48,11 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   };
   let visionOverride: { insight: VisionEndpoint; locate: VisionEndpoint | null } | null = null;
   let lastResult: JobResult | null = null;
+  /** Set by the "pause" agent command, cleared by "resume": no new jobs meanwhile. */
+  let paused = false;
 
   const heartbeat = (): HeartbeatPayload => ({
-    status: job ? (job.currentHost?.stopping ? 'stopping' : 'busy') : 'idle',
+    status: agentStatus(job ? { stopping: !!job.currentHost?.stopping } : null, paused),
     job_id: job?.jobId ?? null,
     session_id: hb.sessionId,
     last_step_seq: hb.lastStepSeq,
@@ -81,8 +99,9 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   client.on('durable', (f: DurableControlFrame) => {
     switch (f.type) {
       case 'job.assign': {
-        if (job) {
-          client.sendDurable('job.rejected', { job_id: f.payload.job.id, reason: 'agent busy' });
+        const refusal = assignRefusal(!!job, paused);
+        if (refusal) {
+          client.sendDurable('job.rejected', { job_id: f.payload.job.id, reason: refusal });
           return;
         }
         const a = visionOverride ? { ...f.payload, vision: { ...f.payload.vision, ...visionOverride } } : f.payload;
@@ -142,7 +161,10 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
       case 'agent.command':
         // Supervisor commands (wipe/reset/update) are the supervisor's job; the agent logs them.
         o.log(`agent command received: ${f.payload.command}`);
-        if (f.payload.command === 'pause' && job) job.stop(60_000);
+        if (f.payload.command === 'pause') {
+          paused = true;
+          job?.stop(60_000);
+        } else if (f.payload.command === 'resume') paused = false;
         return;
     }
   });
