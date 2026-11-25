@@ -190,6 +190,30 @@ describe('agent WebSocket: scripted fake agent', () => {
   });
 });
 
+describe('agent WebSocket: lost jobs', () => {
+  it('fails a started job when its agent comes back idle (restarted) and frees the agent', async () => {
+    await startDiscoveryRun();
+    const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    await agent.connect();
+    const assign = (await agent.waitFor((m) => m.type === 'job.assign', { includePast: true })) as Extract<
+      ControlMessage,
+      { type: 'job.assign' }
+    >;
+    const jobId = assign.payload.job.id;
+    await agent.acked(agent.durable('job.accepted', { job_id: jobId }));
+    // The agent restarts: same identity, no job. One idle heartbeat is not enough (it may be a race).
+    await agent.heartbeat('idle');
+    expect(srv.control.store.job(jobId).status).toBe('starting');
+    await agent.heartbeat('idle');
+    expect(srv.control.store.job(jobId)).toMatchObject({
+      status: 'failed',
+      outcome_summary: expect.stringContaining('no longer runs this job'),
+    });
+    expect(srv.control.store.agent(agent.agentId!)?.current_job_id ?? null).not.toBe(jobId);
+    await agent.close();
+  });
+});
+
 describe('agent WebSocket: handshake', () => {
   it('rejects a bad token with 4001', async () => {
     const agent = new FakeAgent({ url: srv.url, token: 'nope' });

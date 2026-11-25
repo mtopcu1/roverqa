@@ -62,9 +62,17 @@ interface Conn {
   queue: Promise<void>;
   helloTimer: NodeJS.Timeout | null;
   closed: boolean;
+  /** Idle heartbeats in a row while control still has a running job on this agent (see onHeartbeat). */
+  lostJobBeats?: number;
 }
 
 const DURABLE = new Set<string>(DURABLE_AGENT_MESSAGES);
+/**
+ * An agent that reports idle (no job) this many heartbeats in a row while control has a started job on it lost that
+ * job (restarted container, crash): the job fails instead of blocking the agent and the queue forever.
+ */
+export const LOST_JOB_HEARTBEATS = 2;
+const STARTED = ['starting', 'running', 'paused', 'stopping'];
 type AgentMsg = AgentMessage;
 
 export class AgentHub implements AgentLink {
@@ -280,10 +288,27 @@ export class AgentHub implements AgentLink {
     const before = one<{ status: string }>(this.d.db, 'SELECT status FROM agents WHERE id = ?', c.agentId)?.status;
     this.d.db.prepare('UPDATE agents SET last_heartbeat_at = ?, status = ? WHERE id = ?').run(this.now(), status, c.agentId);
     this.send(c, 'heartbeat.ack', { server_time: this.now() });
+    this.checkLostJob(c, msg.payload.status === 'idle' && msg.payload.job_id === null);
     if (before !== status) {
       this.emitAgent(c.agentId!);
       if (status === 'online') this.d.runs.tick();
     }
+  }
+
+  private checkLostJob(c: Conn, idle: boolean): void {
+    const cur = idle
+      ? one<{ current_job_id: string | null }>(this.d.db, 'SELECT current_job_id FROM agents WHERE id = ?', c.agentId)?.current_job_id
+      : null;
+    const job = cur ? one<{ status: string }>(this.d.db, 'SELECT status FROM jobs WHERE id = ?', cur) : undefined;
+    if (!cur || !job || !STARTED.includes(job.status)) {
+      c.lostJobBeats = 0;
+      return;
+    }
+    c.lostJobBeats = (c.lostJobBeats ?? 0) + 1;
+    if (c.lostJobBeats < LOST_JOB_HEARTBEATS) return;
+    c.lostJobBeats = 0;
+    this.log('warn', 'agent reports no job while control has one running on it: failing the job', { agent_id: c.agentId, job_id: cur });
+    this.d.runs.onJobStatus(c.agentId!, cur, 'failed', 'the agent no longer runs this job (it restarted or lost it)');
   }
 
   private markAcked(agentId: string, upTo: number): void {
