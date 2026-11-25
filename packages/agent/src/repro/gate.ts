@@ -1,5 +1,5 @@
 // The agent half of the suspect gate (SPEC §22): before a report is sent, check the claimed symptom with one
-// yes/no vision question on the relevant crop, and attach the last act's verification. Control decides with
+// yes/no vision question on the full screenshot (or, legacy, the relevant crop first), and attach the last act's verification. Control decides with
 // these facts whether the report becomes a `suspect` or `rejected_at_gate`.
 import type { ActVerification, ImageRef, Rect, SuspectGate } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
@@ -18,6 +18,19 @@ export interface SymptomCheckResult {
   beforePng?: Buffer;
   /** Vision calls made (1 or 2) with their usage. */
   calls: SymptomAnswer[];
+  /** Calls asked on a crop, and crops that didn't show the symptom and fell back to the full screenshot. */
+  crops: number;
+  cropFallbacks: number;
+}
+
+export interface SymptomCheckOptions {
+  /**
+   * vision_cost.symptom_decision_on_full (default): ask on the full screenshot only, so the decision never depends
+   * on whether a crop region was right. Off: the older crop-first order, where a crop "yes" is final.
+   */
+  decisionOnFull?: boolean;
+  /** Also ask the clipping / contrast questions (noted in the explanation; the yes/no answer is unaffected). */
+  visualChecks?: boolean;
 }
 
 /** A region of at least SYMPTOM_CROP_MIN centred on `rect`, clamped to the screenshot. */
@@ -32,8 +45,9 @@ export function symptomCrop(rect: Rect, size: { width: number; height: number })
 }
 
 /**
- * Ask the symptom question on the crop first (vision cost rule 3); if the crop doesn't show it, ask once more on the
- * full screenshot, because the symptom may sit elsewhere (a toast, a counter in the footer).
+ * Ask the symptom question on the full screenshot (default, `decisionOnFull`). Legacy order (vision cost rule 3):
+ * the crop first; if the crop doesn't show it, once more on the full screenshot, because the symptom may sit
+ * elsewhere (a toast, a counter in the footer).
  *
  * With `before` (the screen right before the trigger), a "yes" is compared: the same question on the same region of
  * the before image. If the symptom was already there, the trigger didn't cause it (often a missed click), so the
@@ -46,15 +60,19 @@ export async function checkSymptomOn(
   question: string,
   region: Rect | null,
   before: { png: Buffer; ref: ImageRef } | null = null,
-  opts: { visualChecks?: boolean } = {},
+  opts: SymptomCheckOptions = {},
 ): Promise<SymptomCheckResult> {
   const calls: SymptomAnswer[] = [];
   let result: SymptomCheckResult | null = null;
   let used: Rect | null = null;
-  if (region) {
+  let crops = 0;
+  let cropFallbacks = 0;
+  if (region && !opts.decisionOnFull) {
     const crop = cropPng(png, region);
     const a = await checkSymptom(vision, crop.png, question, null, opts);
     calls.push(a);
+    crops++;
+    if (a.answer !== 'yes') cropFallbacks++;
     if (a.answer === 'yes') {
       used = crop.rect;
       result = {
@@ -66,13 +84,21 @@ export async function checkSymptomOn(
         },
         png: crop.png,
         calls,
+        crops,
+        cropFallbacks,
       };
     }
   }
   if (!result) {
     const a = await checkSymptom(vision, png, question, null, opts);
     calls.push(a);
-    result = { check: { question, answer: a.answer, explanation: a.explanation + visualNote(a.visual), image: shot }, png, calls };
+    result = {
+      check: { question, answer: a.answer, explanation: a.explanation + visualNote(a.visual), image: shot },
+      png,
+      calls,
+      crops,
+      cropFallbacks,
+    };
   }
   if (!before || result.check.answer !== 'yes') return result;
   return compareBefore(vision, result, before, question, used);
@@ -122,6 +148,8 @@ export interface GateInput {
     /** Second click: the screen after the act's first try (the retry on the same element changed it afterwards). */
     firstTry?: { png: Buffer; ref: ImageRef };
   } | null;
+  /** See SymptomCheckOptions.decisionOnFull. */
+  decisionOnFull?: boolean;
   /** Also ask the clipping / contrast questions (noted in the explanation; the yes/no answer is unaffected). */
   visualChecks?: boolean;
 }
@@ -136,11 +164,18 @@ export async function runSuspectGate(i: GateInput): Promise<{ gate: SuspectGate;
   const before = i.lastAct?.before ?? null;
   const beforeFor = (png: Buffer) => (before && classifyChange(pixelDiff(before.png, png)) !== 'none' ? before : null);
   const first = i.lastAct?.firstTry;
-  const opts = { visualChecks: !!i.visualChecks };
+  const opts: SymptomCheckOptions = { decisionOnFull: i.decisionOnFull, visualChecks: !!i.visualChecks };
   let symptom = first ? await checkSymptomOn(i.vision, first.png, first.ref, i.question, region, beforeFor(first.png), opts) : null;
   if (symptom?.check.answer !== 'yes') {
     const now = await checkSymptomOn(i.vision, i.png, i.shot, i.question, region, beforeFor(i.png), opts);
-    symptom = symptom ? { ...now, calls: [...symptom.calls, ...now.calls] } : now;
+    symptom = symptom
+      ? {
+          ...now,
+          calls: [...symptom.calls, ...now.calls],
+          crops: symptom.crops + now.crops,
+          cropFallbacks: symptom.cropFallbacks + now.cropFallbacks,
+        }
+      : now;
   }
   return {
     gate: { act: i.lastAct ? { step_id: i.lastAct.stepId, verification: i.lastAct.verification } : null, symptom: symptom.check },

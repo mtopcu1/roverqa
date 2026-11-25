@@ -1564,15 +1564,23 @@ export class SessionHost {
     const findingId = newId('finding');
     const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
     this.journalSuspects.push(mask(a.title).slice(0, 120));
-    // Suspect gate (SPEC §22): symptom vision check on the relevant crop + the last act's verification.
+    // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
     const g = await runSuspectGate({
       vision: this.vision,
       png: shot.png,
       shot: shot.ref,
       question: mask(a.symptom_check),
       lastAct: this.lastActForGate(),
+      decisionOnFull: this.ctx.cost.symptom_decision_on_full,
       visualChecks: this.ctx.cost.ask_clipping_contrast,
     });
+    this.count('check_calls', g.symptom.calls.length);
+    this.count(
+      'check_input_tokens',
+      g.symptom.calls.reduce((n, c) => n + c.usage.input, 0),
+    );
+    this.count('check_crops', g.symptom.crops);
+    this.count('check_crop_fallbacks', g.symptom.cropFallbacks);
     for (const c of g.symptom.calls) {
       if (c.visual?.clipping) this.count('check_clipping');
       if (c.visual?.low_contrast) this.count('check_low_contrast');
