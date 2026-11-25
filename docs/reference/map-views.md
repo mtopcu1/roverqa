@@ -2,7 +2,7 @@
 
 How the dashboard's **Map** page draws the screen map: the two tabs, the label rules and how loops are found. For contributors changing the map UI.
 
-The data behind it is the derived layer in [data-model.md](data-model.md). How observations become screens is decision C5/C5a in [decisions.md](decisions.md).
+The data behind it is the derived layer in [data-model.md](data-model.md). How observations become screens is in [screen-identity.md](screen-identity.md).
 
 ## The two tabs
 

@@ -23,6 +23,7 @@ import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
 import { type Decision, type Hint, MATCHER_VERSION, MatchState, type ScreenState, sameKey } from './state.js';
+import { VISUAL_VERSION, visualSignature } from './visual.js';
 
 export interface MapEngineDeps {
   db: Db;
@@ -30,6 +31,8 @@ export interface MapEngineDeps {
   clock: Clock;
   bus: EventBus;
   embedderConfig: () => EmbedderConfig;
+  /** Screenshot bytes by sha256 (the blob store); null when missing. Without it the matcher runs on text only. */
+  readImage?: (sha256: string) => Buffer | null;
 }
 
 type IdentifyResult = RpcResult<'screen.identify'>;
@@ -116,6 +119,8 @@ export class MapEngine {
       for (const c of canonicals) {
         const v = this.vecOf(c);
         if (v) st.vecs.set(c, v);
+        const sig = this.visualOf(c);
+        if (sig) st.visuals.set(c, sig);
         const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay, description_json FROM observations WHERE id = ?', c);
         if (k) {
           const key: IdentityKey = { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay };
@@ -171,6 +176,50 @@ export class MapEngine {
     return r ? blobToVec(r.embedding) : undefined;
   }
 
+  /**
+   * The observation's screenshot layout signature, from the cache table or computed from the stored image (and
+   * cached). null without an image reader, while the image is not uploaded yet (retried later), or when it can't be
+   * decoded (cached as such).
+   */
+  private visualOf(observationId: string): Uint8Array | null {
+    const cached = one<{ version: number; signature: Buffer | null }>(
+      this.db,
+      'SELECT version, signature FROM observation_visuals WHERE observation_id = ?',
+      observationId,
+    );
+    if (cached && cached.version === VISUAL_VERSION) return cached.signature ? new Uint8Array(cached.signature) : null;
+    if (!this.d.readImage) return null;
+    const r = one<{ image_json: string }>(this.db, 'SELECT image_json FROM observations WHERE id = ?', observationId);
+    if (!r) return null;
+    const bytes = this.d.readImage((JSON.parse(r.image_json) as { sha256: string }).sha256);
+    if (!bytes) return null;
+    const sig = visualSignature(bytes);
+    this.db
+      .prepare(
+        `INSERT INTO observation_visuals (observation_id, version, signature) VALUES (?, ?, ?)
+           ON CONFLICT (observation_id) DO UPDATE SET version = excluded.version, signature = excluded.signature`,
+      )
+      .run(observationId, VISUAL_VERSION, sig ? Buffer.from(sig) : null);
+    return sig;
+  }
+
+  /** Compute missing layout signatures of a project's observations (before a rebuild reads them). */
+  private ensureVisuals(projectId: string): void {
+    if (!this.d.readImage) return;
+    const missing = all<{ id: string }>(
+      this.db,
+      `SELECT o.id FROM observations o LEFT JOIN observation_visuals v ON v.observation_id = o.id
+        WHERE o.project_id = ? AND (v.observation_id IS NULL OR v.version != ?) ORDER BY o.rowid`,
+      projectId,
+      VISUAL_VERSION,
+    );
+    for (let i = 0; i < missing.length; i += 200) {
+      this.db.transaction(() => {
+        for (const m of missing.slice(i, i + 200)) this.visualOf(m.id);
+      })();
+    }
+  }
+
   private hintOf(observationId: string): Hint | null {
     const r = one<Row>(this.db, 'SELECT * FROM observation_hints WHERE observation_id = ?', observationId);
     return r
@@ -218,6 +267,7 @@ export class MapEngine {
           key: obs.identity_key,
           vec: vec!,
           layout: deriveLayoutKey(obs.description, obs.identity_key),
+          visual: this.visualOf(obs.id),
         };
         const prev = one<{ id: string }>(
           this.db,
@@ -661,6 +711,7 @@ export class MapEngine {
       })();
     }
     await this.ensureIntentVecs(projectId);
+    this.ensureVisuals(projectId);
 
     let drv!: Derivation;
     this.db.transaction(() => {
@@ -670,9 +721,10 @@ export class MapEngine {
       const obsRows = all<Row>(
         this.db,
         `SELECT o.rowid AS rowid, o.id, o.session_id, o.scroll_json, o.description_json, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
-                h.grey_choice, h.grey_choice_anchor_observation_id
+                h.grey_choice, h.grey_choice_anchor_observation_id, ov.signature AS visual
            FROM observations o JOIN vec_observations v ON v.rowid = o.rowid
            LEFT JOIN observation_hints h ON h.observation_id = o.id
+           LEFT JOIN observation_visuals ov ON ov.observation_id = o.id AND ov.version = ${VISUAL_VERSION}
           WHERE o.project_id = ? ORDER BY o.rowid`,
         projectId,
       );
@@ -692,6 +744,7 @@ export class MapEngine {
           key,
           vec: blobToVec(r.embedding),
           layout: deriveLayoutKey(JSON.parse(r.description_json), key),
+          visual: r.visual ? new Uint8Array(r.visual as Buffer) : null,
         };
         const hint: Hint | null =
           r.predicted_anchor_observation_id || r.grey_choice
@@ -711,7 +764,15 @@ export class MapEngine {
       this.clearDerived(projectId);
       for (const s of st.screens.values()) this.writeScreen(st, s, drv.id);
       for (const obsId of st.members.keys()) this.writeMember(obsId, st, drv.id);
-      for (const obsId of st.pairs.keys()) this.writePair(st, obsId, drv.id);
+      // Resolved pairs first: an open pair for a pair of screens the user already decided is not asked again.
+      const resolved = new Set(
+        all<{ observation_id: string }>(this.db, 'SELECT observation_id FROM pair_resolutions WHERE project_id = ?', projectId).map(
+          (r) => r.observation_id,
+        ),
+      );
+      const pairIds = [...st.pairs.keys()];
+      for (const obsId of pairIds.filter((o) => resolved.has(o))) this.writePair(st, obsId, drv.id);
+      for (const obsId of pairIds.filter((o) => !resolved.has(o))) this.writePair(st, obsId, drv.id);
       this.refreshScreenStats([...st.screens.keys()], drv.id);
       const steps = all<{ id: string }>(this.db, 'SELECT id FROM steps WHERE project_id = ? ORDER BY rowid', projectId).map((r) => r.id);
       this.refreshEdges(steps, drv.id);
@@ -793,13 +854,42 @@ export class MapEngine {
     });
   }
 
-  private writePair(st: MatchState, obsId: string, drvId: string): void {
+  /**
+   * Write an observation's uncertain pair when it is a real question for the review queue (identity v3), or when the
+   * user already answered it (history; `reopenPair` needs the row):
+   * - never a self-pair: an observation already in its candidate screen (the vision check or the matcher said same,
+   *   or a merge made them one) asks nothing;
+   * - one open pair per pair of screens, and none once the user decided that pair of screens.
+   * Returns whether a row was written.
+   */
+  private writePair(st: MatchState, obsId: string, drvId: string): boolean {
     const p = st.pairs.get(obsId)!;
-    const obs = one<Row>(this.db, 'SELECT captured_at FROM observations WHERE id = ?', obsId)!;
     const res = one<Row>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', obsId);
     const assigned = st.screenOf(obsId);
     const candidate = st.screenOf(p.candidate_anchor_observation_id);
-    if (!assigned || !candidate) return;
+    if (!assigned || !candidate) return false;
+    if (!res) {
+      if (assigned.id === candidate.id) {
+        this.db.prepare('DELETE FROM uncertain_pairs WHERE observation_id = ?').run(obsId);
+        return false;
+      }
+      const other = one<Row>(
+        this.db,
+        `SELECT 1 FROM uncertain_pairs WHERE project_id = ? AND observation_id != ? AND
+           ((assigned_screen_id = ? AND candidate_screen_id = ?) OR (assigned_screen_id = ? AND candidate_screen_id = ?))`,
+        st.projectId,
+        obsId,
+        assigned.id,
+        candidate.id,
+        candidate.id,
+        assigned.id,
+      );
+      if (other) {
+        this.db.prepare('DELETE FROM uncertain_pairs WHERE observation_id = ?').run(obsId);
+        return false;
+      }
+    }
+    const obs = one<Row>(this.db, 'SELECT captured_at FROM observations WHERE id = ?', obsId)!;
     upsert(this.db, 'uncertain_pairs', {
       id: hashId('uncertainPair', st.projectId, obsId),
       project_id: st.projectId,
@@ -813,6 +903,7 @@ export class MapEngine {
       created_at: obs.captured_at,
       derivation_id: drvId,
     });
+    return true;
   }
 
   /** Recompute counts, first/last seen and scroll coverage of screens from their members. */

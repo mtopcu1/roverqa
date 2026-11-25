@@ -15,7 +15,7 @@
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 
 /** Bump when the rules below change; observations with an older version are re-derived on start. */
-export const IDENTITY_VERSION = 5;
+export const IDENTITY_VERSION = 6;
 
 const THEME_WORDS = /\b(dark|light|night|day|high[- ]contrast|dimmed|theme[ds]?|mode|appearance variant)\b/g;
 const GENERIC_AREAS = new Set(['', 'app', 'application', 'main', 'page', 'screen', 'unknown', 'none', 'web app', 'website']);
@@ -71,12 +71,85 @@ export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selec
   const isAppName = (s: string) =>
     appWords.some((w) => s.split(' ').every((t) => w.includes(t)) || w.includes(s.replace(/ /g, '')) || w.join('') === s.replace(/ /g, ''));
   const weak = (s: string) => GENERIC_AREAS.has(s) || isAppName(s);
+  const brand = new Set(appWords.flat());
   for (const candidate of [d.app_area, d.nav_selected, d.title]) {
     const stripped = dropGenericSuffix(stripContent(candidate));
-    const s = stripped.replace(AREA_KIND_SUFFIX, '') || stripped;
-    if (!weak(s)) return s;
+    let s = stripped.replace(AREA_KIND_SUFFIX, '') || stripped;
+    // "Sign in to Acme": the app's name inside a longer area says nothing either.
+    const words = s.split(' ').filter((w) => !brand.has(w));
+    if (words.length > 0 && words.length < s.split(' ').length) s = words.join(' ').replace(TRAILING_LINK_WORD, '');
+    if (s !== '' && !weak(s)) return s;
   }
   return stripContent(d.app_area) || 'unknown';
+}
+
+/** "sign in to" after the app's name is dropped. */
+const TRAILING_LINK_WORD = /\s+(to|for|of|at|on|with|the)$/;
+
+/** One word, singular: "tasks" → "task", "activities" → "activity", "settings" → "setting"; "status" stays. */
+function singular(w: string): string {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.length > 3 && w.endsWith('s') && !/(ss|us|is|os)$/.test(w)) return w.slice(0, -1);
+  return w;
+}
+
+/** Area names a describer uses interchangeably for one area (after singularising). */
+const AREA_SYNONYMS: [RegExp, string][] = [
+  [/^(log ?in|logon|sign ?in|signin|sign on|auth|authentication|authenticate|login page|sign in page)$/, 'sign in'],
+  [/^(sign ?up|signup|register|registration|create account)$/, 'sign up'],
+  [/^(search|search result|result)$/, 'search'],
+];
+
+/**
+ * The comparison form of an area (identity v3): singular words and one name per synonym group, so "Task" and
+ * "Tasks", "Login" and "Sign In", "Search Results" and "Search" share a bucket. The displayed area keeps the
+ * describer's word; only matching uses the bucket.
+ */
+export function areaBucket(area: string | null | undefined): string {
+  const s = collapse((area ?? '').toLowerCase().replace(/[^\p{L}\s]/gu, ' '))
+    .split(' ')
+    .map(singular)
+    .join(' ');
+  for (const [re, name] of AREA_SYNONYMS) if (re.test(s)) return name;
+  return s;
+}
+
+/** Overlay names a describer uses interchangeably (after singularising). */
+const OVERLAY_SYNONYMS: [RegExp, string][] = [
+  // The avatar / account menu: "profile menu", "user dropdown", "account menu".
+  [/^(user|profile|account|avatar|user profile|user account)( menu| dropdown| popover)?$/, 'user menu'],
+  [/^(keyboard shortcut|shortcut|keyboard shortcut help|shortcut help|hotkey)$/, 'keyboard shortcut'],
+];
+/** Verbs with one meaning in dialog names: "Create task" = "Add task" = "New task". */
+const OVERLAY_VERBS: Record<string, string> = { create: 'new', add: 'new', remove: 'delete', update: 'edit', modify: 'edit' };
+/** Words that add nothing to a dialog's identity: "Confirm delete", "Delete confirmation". */
+const OVERLAY_NOISE = new Set(['confirm', 'confirmation', 'dialog', 'modal', 'popup', 'prompt', 'the', 'a', 'an']);
+
+/** The comparison form of an overlay name: singular, synonyms folded, verbs unified, noise words dropped. */
+export function overlayBucket(overlay: string | null | undefined): string | null {
+  if (overlay == null) return null;
+  const words = collapse(overlay.toLowerCase().replace(/[^\p{L}\s]/gu, ' '))
+    .split(' ')
+    .filter((w) => w !== '' && !OVERLAY_NOISE.has(w))
+    .map((w) => OVERLAY_VERBS[w] ?? singular(w));
+  const s = words.join(' ') || 'overlay';
+  for (const [re, name] of OVERLAY_SYNONYMS) if (re.test(s)) return name;
+  return s;
+}
+
+/**
+ * Same overlay: equal buckets, or one name's words all inside the other's ("menu" in "profile menu", "delete task"
+ * in "delete task warning"). Both null is the same (no overlay); one null never matches.
+ */
+export function overlaysMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = overlayBucket(a);
+  const y = overlayBucket(b);
+  if (x === null || y === null) return x === y;
+  if (x === y) return true;
+  const wx = new Set(x.split(' '));
+  const wy = new Set(y.split(' '));
+  const sub = (p: Set<string>, q: Set<string>) => [...p].every((w) => q.has(w));
+  return sub(wx, wy) || sub(wy, wx);
 }
 
 export function deriveIdentityKey(d: ScreenDescription, ctx: KeyContext = {}): IdentityKey {

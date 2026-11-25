@@ -143,6 +143,7 @@ export class Control {
       clock: this.clock,
       bus: this.bus,
       embedderConfig: () => this.settings.get().embedder,
+      readImage: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
     });
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
