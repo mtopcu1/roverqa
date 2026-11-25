@@ -1,7 +1,7 @@
 // Run metrics (spec §23): one pure function so control (stored snapshots) and the dashboard's fixture mode compute
 // the same numbers from the same raw facts.
-import type { FindingStatus } from './model/findings.js';
-import type { PickKind, Run, RunMetrics } from './model/runs.js';
+import type { FindingStatus, ReproAnalysis } from './model/findings.js';
+import type { PickKind, Run, RunMetrics, RunReproLayers } from './model/runs.js';
 import type { UsageRecord } from './model/usage.js';
 
 export interface RunMetricsInput {
@@ -23,7 +23,13 @@ export interface RunMetricsInput {
   area_steps: ReadonlyMap<string, number>;
   picks: readonly { kind: PickKind }[];
   /** Findings reported in the run, with their current status. */
-  findings: readonly { status: FindingStatus; duplicate_of: string | null }[];
+  findings: readonly {
+    /** Needed for the per-finding repro-layer rows; findings without an id are left out of them. */
+    id?: string;
+    status: FindingStatus;
+    duplicate_of: string | null;
+    repro_analysis?: ReproAnalysis | null | undefined;
+  }[];
   usage: readonly Pick<
     UsageRecord,
     'source' | 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens' | 'cost_usd'
@@ -53,6 +59,42 @@ export function sumAgentCounters(steps: RunMetricsInput['steps']): Record<string
     }
   }
   return Object.fromEntries([...sums.entries()].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Repro cause analysis summary over the run's findings (docs/findings.md#shortest-repro-path). */
+export function reproLayerMetrics(findings: RunMetricsInput['findings']): RunReproLayers {
+  const withA = findings.filter((f) => f.repro_analysis);
+  const done = withA.filter((f) => f.repro_analysis!.status === 'done' && f.repro_analysis!.layer);
+  const layer = (l: string) => done.filter((f) => f.repro_analysis!.layer === l).length;
+  const avg = (k: 'steps_before' | 'steps_after') =>
+    done.length ? round1(done.reduce((s, f) => s + f.repro_analysis!.metrics[k], 0) / done.length) : 0;
+  return {
+    analysed: done.length,
+    pending: withA.filter((f) => f.repro_analysis!.status === 'queued' || f.repro_analysis!.status === 'running').length,
+    direct: layer('direct'),
+    recorded: layer('recorded'),
+    inferred: layer('inferred'),
+    unexplained: layer('unexplained'),
+    flaky: done.filter((f) => f.repro_analysis!.flaky).length,
+    replays: withA.reduce((s, f) => s + f.repro_analysis!.metrics.replays, 0),
+    avg_steps_before: avg('steps_before'),
+    avg_steps_after: avg('steps_after'),
+    findings: withA.flatMap((f) =>
+      f.id
+        ? [
+            {
+              finding_id: f.id,
+              layer: f.repro_analysis!.layer,
+              replays: f.repro_analysis!.metrics.replays,
+              steps_before: f.repro_analysis!.metrics.steps_before,
+              steps_after: f.repro_analysis!.metrics.steps_after,
+            },
+          ]
+        : [],
+    ),
+  };
 }
 
 export function computeRunMetrics(i: RunMetricsInput): RunMetrics {
@@ -113,5 +155,6 @@ export function computeRunMetrics(i: RunMetricsInput): RunMetrics {
     brain: usageOf(i.usage.filter((u) => u.source === 'brain')),
     vision: usageOf(i.usage.filter((u) => u.source === 'vision')),
     agent_counters: sumAgentCounters(i.steps),
+    repro_layers: reproLayerMetrics(i.findings),
   };
 }

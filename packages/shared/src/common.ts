@@ -39,6 +39,7 @@ export const ID_PREFIX = {
   apiToken: 'tok',
   derivation: 'drv',
   reproAttempt: 'rep',
+  hypothesis: 'hyp',
   elementOutcome: 'elo',
   shortlist: 'shl',
   pick: 'pck',

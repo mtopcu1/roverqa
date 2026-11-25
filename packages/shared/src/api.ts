@@ -28,6 +28,7 @@ import { Agent, AgentSession, Job, Run, RunMetrics, RunStatus, Step } from './mo
 import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
+import { ReproLogEntry } from './repro-analysis.js';
 
 export const API_PREFIX = '/api/v1';
 
@@ -790,12 +791,24 @@ export const API_ROUTES = [
     body: named(
       'FindingActionRequest',
       z.object({
-        /** file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed. */
-        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue']),
+        /**
+         * file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed.
+         * analyze_repro: run the repro cause analysis again (confirmed or filed findings; replaces the hypothesis log).
+         */
+        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro']),
         note: z.string().nullable().default(null),
       }),
     ),
     response: Finding,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/findings/repro-log'),
+    operationId: 'exportReproLog',
+    summary: 'Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset)',
+    tag: 'findings',
+    params: P.project,
+    response: named('ReproLogExport', z.object({ project_id: id('project'), exported_at: Timestamp, findings: z.array(ReproLogEntry) })),
   },
   {
     method: 'post',

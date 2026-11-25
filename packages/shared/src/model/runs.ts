@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } from '../common.js';
 import { FleetEntry, Mode } from '../config.js';
-import { ActVerification } from './findings.js';
+import { ActVerification, ReproLayer } from './findings.js';
 
 export const Agent = named(
   'Agent',
@@ -99,6 +99,37 @@ const ModelUsage = z.object({
  * one at run end, into SQLite. The basis for comparing runs over time (R2). Computed from raw steps, picks, findings
  * and usage records, so a snapshot can always be recomputed.
  */
+/** Per-run summary of the repro cause analysis. Averages are over analysed (done) findings; 0 when none. */
+export const RunReproLayers = named(
+  'RunReproLayers',
+  z.object({
+    /** Findings whose analysis is done. */
+    analysed: count,
+    /** Findings whose analysis is queued or running. */
+    pending: count,
+    direct: count,
+    recorded: count,
+    inferred: count,
+    unexplained: count,
+    /** Short paths that reproduced in some but not all attempts. */
+    flaky: count,
+    /** Repro attempts spent on the analysis, all findings. */
+    replays: count,
+    avg_steps_before: z.number().nonnegative(),
+    avg_steps_after: z.number().nonnegative(),
+    findings: z.array(
+      z.object({
+        finding_id: id('finding'),
+        layer: ReproLayer.nullable(),
+        replays: count,
+        steps_before: count,
+        steps_after: count,
+      }),
+    ),
+  }),
+);
+export type RunReproLayers = z.infer<typeof RunReproLayers>;
+
 export const RunMetrics = named(
   'RunMetrics',
   z.object({
@@ -136,6 +167,23 @@ export const RunMetrics = named(
     vision: ModelUsage,
     /** Sum of the steps' agent counters (`Step.result.counters`), by name. Empty on runs from older agents. */
     agent_counters: z.record(z.string(), count).default({}),
+    /**
+     * Repro cause analysis of this run's confirmed findings (docs/findings.md#shortest-repro-path): the winning layer
+     * per finding, replays used, path length before (full recording) and after (short path).
+     */
+    repro_layers: RunReproLayers.default({
+      analysed: 0,
+      pending: 0,
+      direct: 0,
+      recorded: 0,
+      inferred: 0,
+      unexplained: 0,
+      flaky: 0,
+      replays: 0,
+      avg_steps_before: 0,
+      avg_steps_after: 0,
+      findings: [],
+    }),
   }),
 );
 export type RunMetrics = z.infer<typeof RunMetrics>;

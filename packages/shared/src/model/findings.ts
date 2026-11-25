@@ -118,6 +118,70 @@ export const ReplayAction = named(
 );
 export type ReplayAction = z.infer<typeof ReplayAction>;
 
+/**
+ * Repro cause analysis (docs/findings.md#shortest-repro-path): after a finding is confirmed, control looks for the
+ * shortest path that still reproduces it, cheapest layer first, and stops at the first layer whose path passes the
+ * full replay (every attempt reproduced).
+ *
+ * - `direct`: the bug needs no history; the shortest map route to the trigger's screen + the trigger.
+ * - `recorded`: some recorded steps create the needed state; the brain picked them (one reason each).
+ * - `inferred`: the cause isn't a subset of the recording (time passing, click speed, scroll, reload, ...); a
+ *   hypothesis with agent-performed setup steps reproduced it.
+ * - `unexplained`: nothing shorter reproduced; the full recorded path stands.
+ */
+export const REPRO_LAYERS = ['direct', 'recorded', 'inferred', 'unexplained'] as const;
+export const ReproLayer = named('ReproLayer', z.enum(REPRO_LAYERS));
+export type ReproLayer = z.infer<typeof ReproLayer>;
+
+/** The layers that produce candidate paths (unexplained is the fallback, not a candidate). */
+export const CANDIDATE_LAYERS = ['direct', 'recorded', 'inferred'] as const;
+export const CandidateLayer = named('CandidateLayer', z.enum(CANDIDATE_LAYERS));
+export type CandidateLayer = z.infer<typeof CandidateLayer>;
+
+/** Display text per layer (dashboard badges, issue facts, labels). */
+export const REPRO_LAYER_UI: Record<ReproLayer, { label: string; issue_label: string }> = {
+  direct: { label: 'Direct', issue_label: 'rover:repro-direct' },
+  recorded: { label: 'Recorded cause', issue_label: 'rover:repro-recorded' },
+  inferred: { label: 'Inferred cause', issue_label: 'rover:repro-inferred' },
+  unexplained: { label: 'Cause not found: full path shown', issue_label: 'rover:repro-unexplained' },
+};
+
+/**
+ * A setup action of a layer-3 hypothesis. The agent performs it (AI-driven, not exact replay): `wait` sleeps
+ * `wait_ms`, `reload` reloads the page, `scroll` scrolls (to the end when `scroll.to_end`), `act` hands
+ * `instruction` to the vision agent ("double-click Save within 300 ms", "focus the search field").
+ */
+export const SETUP_KINDS = ['wait', 'reload', 'scroll', 'act'] as const;
+export const SetupAction = named(
+  'SetupAction',
+  z.object({
+    kind: z.enum(SETUP_KINDS),
+    /** Plain-language description of the action; for `act` it is what the agent does. */
+    instruction: z.string().min(1),
+    /** wait: how long (at most 10 minutes). */
+    wait_ms: z.number().int().nonnegative().max(600_000).nullable().default(null),
+    /** scroll: direction, and whether to scroll all the way. */
+    scroll: z
+      .object({ direction: z.enum(['up', 'down', 'left', 'right']), to_end: z.boolean().default(false) })
+      .nullable()
+      .default(null),
+  }),
+);
+export type SetupAction = z.infer<typeof SetupAction>;
+
+/**
+ * Why a step is in a path, for display: `preamble` (session start, e.g. sign-in), `route` (a map hop to the next
+ * screen), `step` (a recorded step kept as-is), `cause` (a recorded step picked as a cause), `setup` (a layer-3
+ * setup action), `trigger` (the action that shows the symptom).
+ */
+export const REPRO_STEP_ROLES = ['preamble', 'route', 'step', 'cause', 'setup', 'trigger'] as const;
+export const ReproStepRole = named('ReproStepRole', z.enum(REPRO_STEP_ROLES));
+export type ReproStepRole = z.infer<typeof ReproStepRole>;
+
+/** `verified`: the step is in a short path that passed the full replay; `likely`: picked by the brain, not verified. */
+export const StepRelevance = named('StepRelevance', z.enum(['verified', 'likely']));
+export type StepRelevance = z.infer<typeof StepRelevance>;
+
 /** One repro-path step: the suspect's recorded steps (actions + exact inputs), trimmed to start from app start. */
 export const ReproStep = named(
   'ReproStep',
@@ -139,9 +203,113 @@ export const ReproStep = named(
       .regex(/^[0-9a-f]{16}$/)
       .nullable()
       .optional(),
+    /**
+     * Layer-3 setup action: the agent performs it (AI-driven) instead of replaying `actions`. Agents that predate
+     * setup steps run `instruction` as an AI step.
+     */
+    setup: SetupAction.nullable().optional(),
+    /** Why the step is in the path (repro cause analysis). Missing on paths built before it. */
+    role: ReproStepRole.optional(),
+    /** Cause and trigger steps: verified by a passing replay of the short path, or only the brain's pick. */
+    relevance: StepRelevance.nullable().optional(),
+    /** The brain's one-line reason this step is needed (cause steps and setup steps). */
+    reason: z.string().nullable().optional(),
   }),
 );
 export type ReproStep = z.infer<typeof ReproStep>;
+
+/** Outcome of replaying one candidate path: `reproduced` = every attempt, `partial` = some, `not_reproduced` = none. */
+export const HYPOTHESIS_STATUSES = [
+  'pending',
+  'running',
+  'reproduced',
+  'partial',
+  'not_reproduced',
+  'path_failed',
+  'skipped',
+  'error',
+] as const;
+export const HypothesisStatus = named('HypothesisStatus', z.enum(HYPOTHESIS_STATUSES));
+export type HypothesisStatus = z.infer<typeof HypothesisStatus>;
+
+/**
+ * One entry of a finding's hypothesis log: a candidate path (layer 1 or 2) or a hypothesis (layer 3), why it was
+ * tried, and what its replay did. The log is the dataset that shows which extra metadata Rover should record.
+ */
+export const ReproHypothesis = named(
+  'ReproHypothesis',
+  z.object({
+    id: id('hypothesis'),
+    layer: CandidateLayer,
+    /** 1-based rank within its layer (1 = the brain's best pick). */
+    rank: z.number().int().positive(),
+    /** One line: what the candidate claims, e.g. "the counter keeps a task deleted while a search is active". */
+    summary: z.string(),
+    /** Layer 2: the recorded steps picked as causes, in recorded order, one reason each. */
+    causes: z.array(z.object({ step_id: id('step'), reason: z.string() })).default([]),
+    /** Layer 3: the setup actions and where they go (`before_step_id` null = right before the trigger). */
+    setup: z.array(z.object({ before_step_id: id('step').nullable(), action: SetupAction })).default([]),
+    /** The path built for this candidate; [] while not built or when it couldn't be built (see `note`). */
+    path: z.array(ReproStep),
+    status: HypothesisStatus,
+    /** The repro job that replayed it. */
+    job_id: id('job').nullable(),
+    /** Finished attempts and how many of them reproduced. */
+    attempts: z.number().int().nonnegative(),
+    reproduced: z.number().int().nonnegative(),
+    /** Why it was skipped or failed, or a replay note. */
+    note: z.string().nullable(),
+    created_at: Timestamp,
+    ended_at: Timestamp.nullable(),
+  }),
+);
+export type ReproHypothesis = z.infer<typeof ReproHypothesis>;
+
+/** Analysis state: `queued`/`running` while layers are tried; `done` with a layer; `error` = gave up (see note). */
+export const ReproAnalysisStatus = named('ReproAnalysisStatus', z.enum(['queued', 'running', 'done', 'error']));
+export type ReproAnalysisStatus = z.infer<typeof ReproAnalysisStatus>;
+
+/** Repro cause analysis of a confirmed finding: the winning layer, the short and full paths, the hypothesis log. */
+export const ReproAnalysis = named(
+  'ReproAnalysis',
+  z.object({
+    status: ReproAnalysisStatus,
+    /** The layer being tried while queued/running. */
+    stage: CandidateLayer.nullable(),
+    /** The winning layer; null until done. */
+    layer: ReproLayer.nullable(),
+    /** The short path passed the full replay (every attempt). False for unexplained and partial results. */
+    verified: z.boolean(),
+    /** The short path reproduced in some but not all attempts: kept, not escalated, shown as flaky. */
+    flaky: z.boolean(),
+    /**
+     * One line naming the cause: the winning hypothesis for inferred ("needed: 60 s wait before the click"), the
+     * cause summary for recorded, null for direct and unexplained.
+     */
+    cause: z.string().nullable(),
+    /** The winning path (preamble, routes, causes or setup, trigger). Equals `full_path` when unexplained. */
+    short_path: z.array(ReproStep),
+    /**
+     * Everything Rover did from session start up to the trigger (every replayable step, no window), with the
+     * relevant steps marked (`relevance`, `reason`). Shown collapsed to the relevant steps on demand.
+     */
+    full_path: z.array(ReproStep),
+    hypotheses: z.array(ReproHypothesis),
+    metrics: z.object({
+      /** Repro attempts run for the analysis (all candidates). */
+      replays: z.number().int().nonnegative(),
+      /** Brain analysis calls (layer 2 and 3). */
+      analyses: z.number().int().nonnegative(),
+      /** Steps in the full recorded path and in the short path. */
+      steps_before: z.number().int().nonnegative(),
+      steps_after: z.number().int().nonnegative(),
+    }),
+    note: z.string().nullable(),
+    started_at: Timestamp,
+    ended_at: Timestamp.nullable(),
+  }),
+);
+export type ReproAnalysis = z.infer<typeof ReproAnalysis>;
 
 /**
  * The vision check of the claimed symptom (spec §20). With `before_image` it is a comparison ("did X change?") of the
@@ -290,6 +458,8 @@ export const Finding = named(
     evidence: z.array(EvidenceItem),
     repro_path: z.array(ReproStep),
     repro_attempts: z.array(ReproAttempt),
+    /** Repro cause analysis (runs after confirmation); missing/null = not started or turned off. */
+    repro_analysis: ReproAnalysis.nullable().optional(),
     issue: IssueLink.nullable(),
     history: z.array(FindingEvent).min(1),
     updated_at: Timestamp,
