@@ -1,6 +1,6 @@
 // Run metrics (spec §23): one pure function so control (stored snapshots) and the dashboard's fixture mode compute
 // the same numbers from the same raw facts.
-import type { FindingStatus, ReproAnalysis } from './model/findings.js';
+import { type FindingStatus, type ReproAnalysis, reproLayerState } from './model/findings.js';
 import type { PickKind, Run, RunMetrics, RunReproLayers } from './model/runs.js';
 import type { UsageRecord } from './model/usage.js';
 
@@ -73,6 +73,7 @@ export function reproLayerMetrics(findings: RunMetricsInput['findings']): RunRep
   return {
     analysed: done.length,
     pending: withA.filter((f) => f.repro_analysis!.status === 'queued' || f.repro_analysis!.status === 'running').length,
+    not_analysed: findings.filter((f) => reproLayerState(f) === 'not_analysed').length,
     direct: layer('direct'),
     recorded: layer('recorded'),
     inferred: layer('inferred'),

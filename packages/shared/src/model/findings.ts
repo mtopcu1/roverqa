@@ -458,7 +458,10 @@ export const Finding = named(
     evidence: z.array(EvidenceItem),
     repro_path: z.array(ReproStep),
     repro_attempts: z.array(ReproAttempt),
-    /** Repro cause analysis (runs after confirmation); missing/null = not started or turned off. */
+    /**
+     * Repro cause analysis (runs after confirmation). Missing/null = not analysed yet: confirmed before the analysis
+     * existed or while it was turned off. That is not `unexplained`; see `reproLayerState`.
+     */
     repro_analysis: ReproAnalysis.nullable().optional(),
     issue: IssueLink.nullable(),
     history: z.array(FindingEvent).min(1),
@@ -466,3 +469,20 @@ export const Finding = named(
   }),
 );
 export type Finding = z.infer<typeof Finding>;
+
+/**
+ * Where a finding stands in the repro cause analysis, for badges and filters: the winning layer when done,
+ * `analysing` while queued or running, `not_analysed` for a confirmed or filed finding without an analysis (or whose
+ * analysis gave up with an error), null for findings the analysis doesn't apply to (not confirmed yet, rejected, ...).
+ */
+export type ReproLayerState = ReproLayer | 'analysing' | 'not_analysed';
+export const REPRO_STATE_UI: Record<'analysing' | 'not_analysed', { label: string }> = {
+  analysing: { label: 'Finding the shortest path' },
+  not_analysed: { label: 'Not analysed yet' },
+};
+export function reproLayerState(f: Pick<Finding, 'status' | 'repro_analysis'>): ReproLayerState | null {
+  const a = f.repro_analysis;
+  if (a?.status === 'done' && a.layer) return a.layer;
+  if (a && (a.status === 'queued' || a.status === 'running')) return 'analysing';
+  return f.status === 'confirmed' || f.status === 'filed' ? 'not_analysed' : null;
+}

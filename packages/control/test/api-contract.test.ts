@@ -292,7 +292,7 @@ describe('API contract', () => {
 
   it('findings', async () => {
     const page = await op('listFindings', `/api/v1/projects/${P}/findings`);
-    expect(page.items).toHaveLength(5);
+    expect(page.items).toHaveLength(6);
     const suspect = page.items.find((f: { status: string }) => f.status === 'suspect');
     expect((await op('listFindings', `/api/v1/projects/${P}/findings?status=suspect`)).items).toHaveLength(1);
     expect((await op('getFinding', `/api/v1/findings/${suspect.id}`)).id).toBe(suspect.id);
@@ -320,6 +320,9 @@ describe('API contract', () => {
     await op('syncIssues', `/api/v1/projects/${P}/findings/sync-issues`, { expect: 503 });
     const log = await op('exportReproLog', `/api/v1/projects/${P}/findings/repro-log`);
     expect(log.project_id).toBe(P);
+    // One analysed fixture finding per layer; fnd_tb0006 predates the analysis and is not in the log.
+    expect(log.findings.map((e: { finding_id: string }) => e.finding_id)).not.toContain('fnd_tb0006');
+    await op('backfillReproAnalysis', `/api/v1/projects/${P}/findings/analyze-repro`, { expect: 409 });
     await op('exportReproLog', '/api/v1/projects/prj_nothere1/findings/repro-log', { expect: 404 });
   });
 

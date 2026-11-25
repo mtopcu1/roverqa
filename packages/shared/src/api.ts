@@ -812,6 +812,26 @@ export const API_ROUTES = [
   },
   {
     method: 'post',
+    path: v1('/projects/{project_id}/findings/analyze-repro'),
+    operationId: 'backfillReproAnalysis',
+    summary:
+      'Start the repro cause analysis for every confirmed or filed finding that has none yet (after an upgrade). ' +
+      'Runs in the background with the same replay jobs and usage caps as new findings; 409 when the analysis is off.',
+    tag: 'findings',
+    params: P.project,
+    response: named(
+      'ReproBackfillResult',
+      z.object({
+        project_id: id('project'),
+        /** Findings whose analysis was started, oldest first. */
+        started: z.array(id('finding')),
+        /** Confirmed or filed findings left alone: already analysed or being analysed. */
+        skipped: z.number().int().nonnegative(),
+      }),
+    ),
+  },
+  {
+    method: 'post',
     path: v1('/projects/{project_id}/findings/sync-issues'),
     operationId: 'syncIssues',
     summary: 'Read the labels and state of Rover-filed issues now (also runs periodically)',

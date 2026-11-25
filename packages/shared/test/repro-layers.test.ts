@@ -11,9 +11,11 @@ import {
   JobAssignment,
   REPRO_LAYER_UI,
   REPRO_LAYERS,
+  REPRO_STATE_UI,
   ReproAnalysisRequest,
   RunMetrics,
   reproLayerMetrics,
+  reproLayerState,
   reproLogEntry,
   SetupAction,
 } from '../src/index.js';
@@ -90,7 +92,7 @@ describe('repro cause analysis: fixtures', () => {
 describe('repro cause analysis: run metrics', () => {
   it('counts layers, replays and average lengths over done analyses', () => {
     const m = reproLayerMetrics(findings);
-    expect(m).toMatchObject({ analysed: 4, pending: 0, direct: 1, recorded: 1, inferred: 1, unexplained: 1, flaky: 0 });
+    expect(m).toMatchObject({ analysed: 4, pending: 0, not_analysed: 1, direct: 1, recorded: 1, inferred: 1, unexplained: 1, flaky: 0 });
     const done = findings.filter((f) => f.repro_analysis);
     expect(m.replays).toBe(done.reduce((s, f) => s + f.repro_analysis!.metrics.replays, 0));
     expect(m.avg_steps_after).toBeLessThan(m.avg_steps_before);
@@ -133,7 +135,35 @@ describe('repro cause analysis: run metrics', () => {
       brain: { calls: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null },
       vision: { calls: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null },
     };
-    expect(RunMetrics.parse(base).repro_layers).toMatchObject({ analysed: 0, findings: [] });
+    expect(RunMetrics.parse(base).repro_layers).toMatchObject({ analysed: 0, not_analysed: 0, findings: [] });
+    // Stored before `not_analysed` existed.
+    const older = { ...base, repro_layers: { ...reproLayerMetrics([]), not_analysed: undefined } };
+    expect(RunMetrics.parse(older).repro_layers.not_analysed).toBe(0);
+  });
+});
+
+describe('repro cause analysis: findings without an analysis (backfill)', () => {
+  it('a confirmed finding from before the analysis is "not analysed yet", not unexplained', () => {
+    const old = findings.find((f) => f.id === 'fnd_tb0006')!;
+    expect(old.status).toBe('confirmed');
+    expect(old.repro_analysis).toBeUndefined();
+    expect(reproLayerState(old)).toBe('not_analysed');
+    expect(REPRO_STATE_UI.not_analysed.label).toBe('Not analysed yet');
+    // Its stored repro path predates the analysis: no roles or marks.
+    expect(old.repro_path.every((s) => s.role === undefined && s.relevance === undefined)).toBe(true);
+  });
+
+  it('states: layer when done, analysing while queued/running, not_analysed on errors, null before confirmation', () => {
+    const done = findings.find((f) => f.repro_analysis?.layer === 'unexplained')!;
+    expect(reproLayerState(done)).toBe('unexplained');
+    const a = done.repro_analysis!;
+    expect(reproLayerState({ status: 'filed', repro_analysis: { ...a, status: 'running', layer: null } })).toBe('analysing');
+    expect(reproLayerState({ status: 'filed', repro_analysis: { ...a, status: 'error', layer: null } })).toBe('not_analysed');
+    expect(reproLayerState({ status: 'filed', repro_analysis: null })).toBe('not_analysed');
+    expect(reproLayerState({ status: 'suspect' })).toBeNull();
+    expect(reproLayerState({ status: 'rejected', repro_analysis: null })).toBeNull();
+    // Old findings keep their analysis when they move on (known limit, finished).
+    expect(reproLayerState({ status: 'finished', repro_analysis: a })).toBe('unexplained');
   });
 });
 
