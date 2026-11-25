@@ -145,6 +145,8 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 | Re-run | `analyze_repro` cancels the open jobs, replaces the log and starts again; late results are ignored |
 | Agents | Layers 2 and 3 are repro jobs with `repro: null` and a `repro_analysis` request. The agent asks its brain once (no tools, 10 min) and answers with `repro.analysis`. An agent that rejects the job fails it, and the layer counts as not reproduced. |
 | Setup steps | The agent performs them (`wait` in 1 s slices, `reload`, `scroll`, `act` through the vision agent); exact replay for every other step |
+| Chains | Layers 2 and 3 add the links of a chain of state changes the brain left out: the fields typed earlier on the same screen visit (the form a submit sends), and the step that typed a name a needed step acts on, through the step that left that screen (the Save that created it). Added steps are `cause` steps with `relevance: likely` and the reason ("creates "buy milk", which "delete the task" uses"). Layer 1 adds only the trigger's own typed fields. Code: `chainSteps` |
+| Multi-screen change symptoms | A change symptom shown on another screen than the trigger's (delete in the list, the count on the dashboard): the path visits that screen after the preamble, before anything changes, and marks the step that got there `capture_before`. The full path marks the last visit of that screen before the trigger. No route there: the before image is the screen before the trigger, and the hypothesis says so. Code: `symptomScreen` |
 
 ### Data
 

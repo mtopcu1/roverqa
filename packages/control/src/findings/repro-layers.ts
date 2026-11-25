@@ -36,6 +36,7 @@ import type {
   ScreenDescription,
   SetupAction,
   Step,
+  SymptomKind,
 } from '@roverqa/shared';
 import { reproLayerState } from '@roverqa/shared';
 import type { z } from 'zod';
@@ -57,6 +58,7 @@ import {
   phashLookup,
   preambleSteps,
   previousScreen,
+  replayActions,
   routeSteps,
   sessionSteps,
   toReproStep,
@@ -76,15 +78,98 @@ export const ANALYSABLE = new Set<Finding['status']>(['confirmed', 'filed']);
 
 // ------------------------------------------------------------------------------------------------ pure path builders
 
-/** Everything Rover did from session start up to the trigger: every replayable step, roles set, no window. */
-export function fullRecordedPath(steps: Step[], phashOf: PhashOf | null): ReproStep[] {
+/**
+ * Everything Rover did from session start up to the trigger: every replayable step, roles set, no window. A change
+ * symptom shown on another screen than the trigger's takes its before image at the last visit of that screen.
+ */
+export function fullRecordedPath(steps: Step[], phashOf: PhashOf | null, kind: SymptomKind | null = null): ReproStep[] {
   const replayable = steps.filter(isReplayable);
   const preamble = new Set(preambleSteps(steps).map((s) => s.id));
-  return replayable.map((s, i) => {
+  const path = replayable.map((s, i) => {
     const trigger = i === replayable.length - 1;
     const step: ReproStep = { ...toReproStep(s, trigger, phashOf), role: trigger ? 'trigger' : preamble.has(s.id) ? 'preamble' : 'step' };
     return trigger ? { ...step, from_screen: fromScreen(steps, s, phashOf) } : step;
   });
+  const screen = symptomScreen(steps, kind);
+  if (screen) {
+    const k = path.findLastIndex((x) => !x.trigger && x.expected_screen_id === screen);
+    if (k >= 0) path[k] = { ...path[k]!, capture_before: true };
+  }
+  return path;
+}
+
+/**
+ * A change symptom checked on another screen than the one its trigger was done on (delete in the list, the count on
+ * the dashboard): that screen, which the path visits before the state changes to take the before image. Null when
+ * the before image is the screen right before the trigger.
+ */
+export function symptomScreen(steps: Step[], kind: SymptomKind | null | undefined): string | null {
+  if (kind !== 'change') return null;
+  const trigger = steps.filter(isReplayable).at(-1);
+  const after = trigger?.screen_at_capture.screen_id ?? null;
+  return trigger && after && after !== previousScreen(steps, trigger) ? after : null;
+}
+
+/** Did the step type into a field or press a key (form state that isn't visible as navigation)? */
+const typed = (s: Step): boolean => replayActions(s).some((a) => ['Input', 'ClearInput', 'KeyboardPress'].includes(a.action_type));
+
+const typedTexts = (s: Step): string[] =>
+  replayActions(s)
+    .filter((a) => a.action_type === 'Input' && a.text && a.text.trim().length >= 3 && !/\{\{cred:/.test(a.text))
+    .map((a) => a.text!.trim().toLowerCase());
+
+/** The words a step acts on: its instruction and the content descriptions of its actions. */
+const targetText = (s: Step): string =>
+  [s.instruction ?? '', ...replayActions(s).map((a) => `${a.locate_prompt ?? ''} ${a.to_locate_prompt ?? ''}`)].join(' ').toLowerCase();
+
+/**
+ * The steps a chain of state changes needs besides the ones named (docs/reference/findings.md#layers), in recorded
+ * order, each with why:
+ * - the fields typed earlier on the same screen visit (the form a Save submits);
+ * - the step that typed a name a needed step acts on ("delete Buy milk" needs the step that typed "Buy milk"), with
+ *   the steps after it on that visit up to the one that left the screen (the Save that created it).
+ * Repeated until nothing new is needed. The preamble and the trigger itself are never added.
+ */
+export function chainSteps(steps: Step[], needed: readonly string[], skip: ReadonlySet<string>): Map<string, string> {
+  const replayable = steps.filter(isReplayable);
+  const index = new Map(replayable.map((s, i) => [s.id, i]));
+  // A visit: consecutive steps done from the same screen.
+  const visit: number[] = [];
+  let v = 0;
+  replayable.forEach((s, i) => {
+    if (i > 0 && previousScreen(steps, s) !== previousScreen(steps, replayable[i - 1]!)) v++;
+    visit.push(v);
+  });
+  const out = new Map<string, string>();
+  const have = new Set(needed);
+  const queue = [...needed];
+  const add = (i: number, why: string) => {
+    const s = replayable[i]!;
+    if (have.has(s.id) || skip.has(s.id)) return;
+    have.add(s.id);
+    out.set(s.id, why);
+    queue.push(s.id);
+  };
+  while (queue.length) {
+    const id = queue.shift()!;
+    const i = index.get(id);
+    if (i === undefined) continue;
+    const s = replayable[i]!;
+    const what = JSON.stringify((s.instruction ?? s.tool).slice(0, 80));
+    for (let k = i - 1; k >= 0 && visit[k] === visit[i]; k--) if (typed(replayable[k]!)) add(k, `same form as ${what}`);
+    const target = targetText(s);
+    for (let k = 0; k < i; k++) {
+      const name = typedTexts(replayable[k]!).find((t) => target.includes(t));
+      if (!name) continue;
+      // The typing step, then its visit up to the step that left the screen (the Save).
+      for (let j = k; j < i && visit[j] === visit[k]; j++) {
+        add(j, `creates "${name}", which ${what} uses`);
+        const x = replayable[j]!;
+        if (x.screen_at_capture.screen_id && x.screen_at_capture.screen_id !== previousScreen(steps, x)) break;
+      }
+    }
+  }
+  return new Map([...out].sort((a, b) => index.get(a[0])! - index.get(b[0])!));
 }
 
 /** The session's sign-in / setup: its recorded preamble, performed after every reset (JobAssignment.repro.setup). */
@@ -130,6 +215,8 @@ export function buildCandidatePath(p: {
   setupReason?: string | null;
   /** Screen names for the live follow-along ("step 3 of 7: Reports"). */
   names?: (screenId: string) => string | null;
+  /** change: visit the symptom's screen before the state changes, for the before image (`capture_before`). */
+  symptomKind?: SymptomKind | null;
 }): PathResult {
   const replayable = p.steps.filter(isReplayable);
   const trigger = replayable.at(-1);
@@ -137,6 +224,8 @@ export function buildCandidatePath(p: {
   const byId = new Map(replayable.map((s) => [s.id, s]));
   const notes: string[] = [];
   const reasons = new Map<string, string>();
+  /** Steps added for a chain of state changes (not named by the brain): the why. */
+  const chainOf = new Map<string, string>();
   for (const c of p.causes ?? []) {
     if (c.step_id === trigger.id) continue;
     if (!byId.has(c.step_id)) {
@@ -148,6 +237,11 @@ export function buildCandidatePath(p: {
   const preamble = preambleSteps(p.steps);
   const inPreamble = new Set(preamble.map((s) => s.id));
   const triggerInPreamble = inPreamble.has(trigger.id);
+  // Chains of state changes: what the named steps and the trigger need (the form they submit, the item they act on).
+  // Layer 1 keeps only the trigger's own form: it has no history by definition.
+  const direct = reasons.size === 0 && (p.setup ?? []).length === 0;
+  const chain = chainSteps(p.steps, [...reasons.keys(), trigger.id], new Set([...inPreamble, trigger.id]));
+  for (const [id, why] of chain) if (!direct || why.startsWith('same form')) chainOf.set(id, why);
   const setupBefore = new Map<string, SetupAction[]>();
   const setupAtTrigger: SetupAction[] = [];
   for (const s of p.setup ?? []) {
@@ -164,11 +258,11 @@ export function buildCandidatePath(p: {
     const step = toReproStep(s, role === 'trigger', p.phashOf);
     // The trigger: the agent checks the recorded from-screen before it (wrong screen = inconclusive, never "not reproduced").
     if (role === 'trigger') step.from_screen = fromScreen(p.steps, s, p.phashOf);
-    const why = reasons.get(s.id);
+    const why = reasons.get(s.id) ?? chainOf.get(s.id);
     out.push({
       ...step,
-      role: why ? 'cause' : role,
-      ...(why ? { relevance: 'likely' as const, reason: why } : {}),
+      role: role === 'trigger' ? role : why ? 'cause' : role,
+      ...(why && role !== 'trigger' ? { relevance: 'likely' as const, reason: why } : {}),
       ...(role === 'trigger' ? { relevance: 'likely' as const } : {}),
     });
     at = s.screen_at_capture.screen_id ?? at;
@@ -191,8 +285,22 @@ export function buildCandidatePath(p: {
       return `no route: no known route to the screen before "${s.instruction ?? s.tool}"`;
     }
   };
+  // A change symptom on another screen: visit it before anything changes, for the before image.
+  const screen = symptomScreen(p.steps, p.symptomKind);
+  if (screen) {
+    try {
+      out.push(...routeSteps(p.memory, at, screen, p.names));
+      at = screen;
+      const last = out.at(-1);
+      if (last) out[out.length - 1] = { ...last, capture_before: true };
+      else notes.push('no step before the state change to take the before image on');
+    } catch (e) {
+      if (!(e instanceof NoRouteError)) throw e;
+      notes.push('no known route to the symptom screen: the before image is the screen before the trigger');
+    }
+  }
   for (const s of replayable) {
-    if (s.id === trigger.id || !reasons.has(s.id) || inPreamble.has(s.id)) continue;
+    if (s.id === trigger.id || !(reasons.has(s.id) || chainOf.has(s.id)) || inPreamble.has(s.id)) continue;
     const err = goTo(s);
     if (err) return { path: null, note: err };
     push(s, 'cause');
@@ -460,7 +568,7 @@ export class ReproLayers {
 
   /** A fresh analysis record: the full path built from the recording, nothing tried yet. */
   private fresh(f: Finding, steps: Step[], stage: ReproAnalysis['stage']): ReproAnalysis {
-    let full = fullRecordedPath(steps, phashLookup(this.d.db));
+    let full = fullRecordedPath(steps, phashLookup(this.d.db), f.symptom_kind ?? null);
     if (full.length === 0) full = f.repro_path.map((s) => ({ ...s, role: s.trigger ? ('trigger' as const) : ('step' as const) }));
     return {
       status: 'running',
@@ -480,8 +588,14 @@ export class ReproLayers {
   }
 
   /** Layer 1: the trigger alone, reached by the shortest known route to its from-screen. */
-  private directHypothesis(steps: Step[]): Hyp {
-    const built = buildCandidatePath({ steps, memory: this.d.memory, phashOf: phashLookup(this.d.db), names: this.screenName });
+  private directHypothesis(f: Finding, steps: Step[]): Hyp {
+    const built = buildCandidatePath({
+      steps,
+      memory: this.d.memory,
+      phashOf: phashLookup(this.d.db),
+      names: this.screenName,
+      symptomKind: f.symptom_kind ?? null,
+    });
     const h = this.hypothesis('direct', 1, 'The trigger alone, reached by the shortest known route', [], [], built);
     if (!built.path) h.note = `layer 1 not possible: ${built.note}`;
     return h;
@@ -504,7 +618,7 @@ export class ReproLayers {
       f = this.save(f.id, analysis);
       return this.replayFull(f);
     }
-    analysis.hypotheses.push(this.directHypothesis(steps));
+    analysis.hypotheses.push(this.directHypothesis(f, steps));
     f = this.save(f.id, analysis);
     this.log('info', 'verification started', { finding_id: f.id, steps: analysis.full_path.length });
     return this.next(f);
@@ -533,7 +647,7 @@ export class ReproLayers {
       f = this.save(f.id, analysis);
       return this.finishUnexplained(f, 'nothing replayable was recorded: the reported path stands');
     }
-    analysis.hypotheses.push(this.directHypothesis(steps));
+    analysis.hypotheses.push(this.directHypothesis(f, steps));
     f = this.save(f.id, analysis);
     this.log('info', 'repro cause analysis started', { finding_id: f.id, steps: analysis.full_path.length });
     return this.next(f);
@@ -708,7 +822,7 @@ export class ReproLayers {
     const steps = this.sourceSteps(f);
     const phashOf = phashLookup(this.d.db);
     if (row.layer === 'full') {
-      const full = steps.some(isReplayable) ? fullRecordedPath(steps, phashOf) : (a?.full_path ?? []);
+      const full = steps.some(isReplayable) ? fullRecordedPath(steps, phashOf, f.symptom_kind ?? null) : (a?.full_path ?? []);
       const path = full.length ? full : f.repro_path;
       return { ...base, path, purpose: 'confirm', hypothesis_id: null };
     }
@@ -722,6 +836,7 @@ export class ReproLayers {
       phashOf,
       setupReason: h.layer === 'inferred' ? h.summary : null,
       names: this.screenName,
+      symptomKind: f.symptom_kind ?? null,
     });
     if (built.path && pathSignature(built.path) !== pathSignature(h.path)) {
       h.path = built.path;
@@ -761,6 +876,7 @@ export class ReproLayers {
         phashOf,
         setupReason: c.summary,
         names: this.screenName,
+        symptomKind: f.symptom_kind ?? null,
       });
       // A recorded candidate needs causes; an inferred one needs setup or causes (else it is the direct path again).
       const empty = layer === 'recorded' ? c.causes.length === 0 : c.causes.length === 0 && c.setup.length === 0;

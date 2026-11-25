@@ -278,6 +278,12 @@ describe('analysis prompt and answer', () => {
     expect(p).toContain('- direct: direct route -> not_reproduced (0/3)');
     expect(p).toContain('Rank up to 5 hypotheses');
     expect(analysisPrompt(request())).toContain('Return up to 2 candidates');
+    // Chains of state changes: every link, and the symptom kind when it is a change.
+    expect(analysisPrompt(request())).toContain('the steps that create an item AND the step that deletes');
+    expect(analysisPrompt(request())).not.toContain('Symptom kind');
+    const change = request();
+    change.finding = { ...change.finding, symptom_kind: 'change' };
+    expect(analysisPrompt(change)).toContain('Symptom kind: change');
   });
 
   it('parses fenced JSON, drops unknown step ids and invalid entries, keeps no setup on the recorded layer, caps at max', () => {
