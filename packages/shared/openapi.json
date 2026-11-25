@@ -2618,6 +2618,48 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/findings/analyze-repro": {
+      "post": {
+        "operationId": "backfillReproAnalysis",
+        "summary": "Start the repro cause analysis for every confirmed or filed finding that has none yet (after an upgrade). Runs in the background with the same replay jobs and usage caps as new findings; 409 when the analysis is off.",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Start the repro cause analysis for every confirmed or filed finding that has none yet (after an upgrade). Runs in the background with the same replay jobs and usage caps as new findings; 409 when the analysis is off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproBackfillResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/findings/sync-issues": {
       "post": {
         "operationId": "syncIssues",
@@ -11729,6 +11771,33 @@
         ],
         "additionalProperties": false
       },
+      "ReproBackfillResult": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "started": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "project_id",
+          "started",
+          "skipped"
+        ],
+        "additionalProperties": false
+      },
       "ReproCandidate": {
         "type": "object",
         "properties": {
@@ -12800,6 +12869,7 @@
             "default": {
               "analysed": 0,
               "pending": 0,
+              "not_analysed": 0,
               "direct": 0,
               "recorded": 0,
               "inferred": 0,
@@ -12938,6 +13008,12 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "not_analysed": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "direct": {
             "type": "integer",
             "minimum": 0,
@@ -13025,6 +13101,7 @@
         "required": [
           "analysed",
           "pending",
+          "not_analysed",
           "direct",
           "recorded",
           "inferred",

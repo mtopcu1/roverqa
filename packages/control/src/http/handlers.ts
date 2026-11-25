@@ -455,6 +455,10 @@ export const handlers: Handlers = {
       findings: rows.flatMap((r) => reproLogEntry(findingFromRow(ctl.db, r)) ?? []),
     };
   },
+  backfillReproAnalysis: (ctl, { params }) => {
+    projectExists(ctl, params.project_id!);
+    throw new ControlError('conflict', 'the repro cause analysis is not available on this control yet');
+  },
   getFindingReproPdf: async (ctl, { c, params }) => {
     const f = ctl.findings.get(params.finding_id!);
     const pdf = await ctl.reproPdf.render(f);
