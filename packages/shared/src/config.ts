@@ -84,6 +84,23 @@ export const VisionCostPolicy = named(
     screenshot_scale: z.number().positive().max(1).default(1),
     /** Describe calls run at this temperature (structured JSON output, spike S0). */
     describe_temperature: z.number().min(0).max(2).default(0),
+    /**
+     * How `skip_identical` decides "identical". `pixels`: same size and at most `identical_max_changed_pixels` pixels
+     * differ (exact by default). `phash`: the older 64-bit dHash within `identical_phash_distance` (coarser: a small
+     * in-place change such as a ticked box can keep the hash).
+     */
+    identical_match: z.enum(['pixels', 'phash']).default('pixels'),
+    /** `identical_match: pixels`: pixels that may differ (any channel by more than 24) and still count as identical. */
+    identical_max_changed_pixels: z.number().int().min(0).max(10_000).default(0),
+    /** Recent described screenshots `skip_identical` compares with (1 = only the last one). */
+    reuse_recent_descriptions: z.number().int().min(1).max(16).default(4),
+    /**
+     * Suspect gate and repro checks: the final yes/no is asked on the full screenshot. A crop is only asked when its
+     * region is certain (repro crop hints), and a crop that doesn't show the symptom falls back to the full image.
+     */
+    symptom_decision_on_full: z.boolean().default(true),
+    /** Describe and symptom prompts also ask "is any content cut off, clipped or overlapping?" and "is any text hard to read?". */
+    ask_clipping_contrast: z.boolean().default(true),
   }),
 );
 export type VisionCostPolicy = z.infer<typeof VisionCostPolicy>;
@@ -127,6 +144,27 @@ export const BrainConfig = named(
       }),
     /** Claude Code's own memory is always off for agents; Rover's memory is the only long-term memory. */
     claude_memory: z.literal(false).default(false),
+    /**
+     * Restart the brain's Claude session with a compact brief (persona, shortlist, areas and screens visited, last
+     * steps, open leads) once `after_steps` steps ran in it. With `at_area_change` the restart waits for the next
+     * step that lands in another area (a natural boundary). Off by default: measure it first.
+     */
+    context_reset: z
+      .object({
+        enabled: z.boolean().default(false),
+        after_steps: z.number().int().positive().default(20),
+        at_area_change: z.boolean().default(true),
+      })
+      .default({ enabled: false, after_steps: 20, at_area_change: true }),
+    /**
+     * When the shortlist has one obvious next target (a single candidate, or a pending route), the agent routes there
+     * without waiting for the brain to pick it. Findings are judged exactly as before. Off by default.
+     */
+    autopilot_obvious_steps: z.boolean().default(false),
+    /** Per-screen "not tried here yet" hint on kinds of actions (Back, Escape, odd characters, resize, ...). */
+    action_coverage_hints: z.boolean().default(true),
+    /** On screens with preference toggles (theme, language, density): "toggle, then visit 2–3 other screens". */
+    setup_chain_hints: z.boolean().default(true),
   }),
   'Brain = the official claude CLI, headless, on the user subscription. It never receives images.',
 );

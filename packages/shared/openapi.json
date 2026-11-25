@@ -5148,6 +5148,12 @@
           },
           "done": {
             "type": "boolean"
+          },
+          "hints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -5301,6 +5307,48 @@
             "default": false,
             "type": "boolean",
             "const": false
+          },
+          "context_reset": {
+            "default": {
+              "enabled": false,
+              "after_steps": 20,
+              "at_area_change": true
+            },
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "default": false,
+                "type": "boolean"
+              },
+              "after_steps": {
+                "default": 20,
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "at_area_change": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled",
+              "after_steps",
+              "at_area_change"
+            ],
+            "additionalProperties": false
+          },
+          "autopilot_obvious_steps": {
+            "default": false,
+            "type": "boolean"
+          },
+          "action_coverage_hints": {
+            "default": true,
+            "type": "boolean"
+          },
+          "setup_chain_hints": {
+            "default": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -5310,7 +5358,11 @@
           "context_window_tokens",
           "session_cutoff_tokens",
           "continuation",
-          "claude_memory"
+          "claude_memory",
+          "context_reset",
+          "autopilot_obvious_steps",
+          "action_coverage_hints",
+          "setup_chain_hints"
         ],
         "additionalProperties": false
       },
@@ -5534,7 +5586,15 @@
                 "prompt": "Continue. Use the tools; do not stop until the mission is done or you are told to stop.",
                 "max_idle_continuations": 3
               },
-              "claude_memory": false
+              "claude_memory": false,
+              "context_reset": {
+                "enabled": false,
+                "after_steps": 20,
+                "at_area_change": true
+              },
+              "autopilot_obvious_steps": false,
+              "action_coverage_hints": true,
+              "setup_chain_hints": true
             },
             "$ref": "#/components/schemas/BrainConfig"
           },
@@ -5553,7 +5613,12 @@
               "max_images_per_call": 1,
               "crop_when_region_known": true,
               "screenshot_scale": 1,
-              "describe_temperature": 0
+              "describe_temperature": 0,
+              "identical_match": "pixels",
+              "identical_max_changed_pixels": 0,
+              "reuse_recent_descriptions": 4,
+              "symptom_decision_on_full": true,
+              "ask_clipping_contrast": true
             },
             "$ref": "#/components/schemas/VisionCostPolicy"
           },
@@ -11485,6 +11550,18 @@
               "cost_usd"
             ],
             "additionalProperties": false
+          },
+          "agent_counters": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
           }
         },
         "required": [
@@ -11502,7 +11579,8 @@
           "findings",
           "vision_calls",
           "brain",
-          "vision"
+          "vision",
+          "agent_counters"
         ],
         "additionalProperties": false
       },
@@ -13226,6 +13304,17 @@
                     "type": "null"
                   }
                 ]
+              },
+              "counters": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
               }
             },
             "required": [
@@ -15004,6 +15093,34 @@
             "type": "number",
             "minimum": 0,
             "maximum": 2
+          },
+          "identical_match": {
+            "default": "pixels",
+            "type": "string",
+            "enum": [
+              "pixels",
+              "phash"
+            ]
+          },
+          "identical_max_changed_pixels": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "reuse_recent_descriptions": {
+            "default": 4,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "symptom_decision_on_full": {
+            "default": true,
+            "type": "boolean"
+          },
+          "ask_clipping_contrast": {
+            "default": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -15013,7 +15130,12 @@
           "max_images_per_call",
           "crop_when_region_known",
           "screenshot_scale",
-          "describe_temperature"
+          "describe_temperature",
+          "identical_match",
+          "identical_max_changed_pixels",
+          "reuse_recent_descriptions",
+          "symptom_decision_on_full",
+          "ask_clipping_contrast"
         ],
         "additionalProperties": false
       },

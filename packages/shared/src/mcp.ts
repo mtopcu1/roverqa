@@ -81,6 +81,8 @@ export const MCP_TOOLS = {
       checklist: ArrivalChecklist.nullable().optional(),
       /** Shortlist pushed by the agent when the brain hasn't picked a target for a while or the screen is done. */
       shortlist: ShortlistView.nullable().optional(),
+      /** Short steering hints for this screen (one line each), e.g. kinds of actions not tried here yet. */
+      hints: z.array(z.string()).optional(),
     }),
   },
   scroll: {

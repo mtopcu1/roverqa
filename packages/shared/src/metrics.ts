@@ -10,7 +10,13 @@ export interface RunMetricsInput {
   now: string;
   final: boolean;
   /** The run's steps: tool and, for acts, the act-outcome check. */
-  steps: readonly { tool: string; verified: boolean | null | undefined; failed: boolean }[];
+  steps: readonly {
+    tool: string;
+    verified: boolean | null | undefined;
+    failed: boolean;
+    /** The step's agent counters (`Step.result.counters`), if any. */
+    counters?: Readonly<Record<string, number>> | null | undefined;
+  }[];
   screens_known: number;
   screens_visited: number;
   /** Steps per area. */
@@ -36,6 +42,17 @@ function usageOf(records: RunMetricsInput['usage']): RunMetrics['brain'] {
     cache_write_tokens: records.reduce((s, r) => s + r.cache_write_tokens, 0),
     cost_usd: costs.length ? Math.round(costs.reduce((a, b) => a + b, 0) * 1e6) / 1e6 : null,
   };
+}
+
+/** Sum the steps' agent counters by name, names sorted (stable JSON). */
+export function sumAgentCounters(steps: RunMetricsInput['steps']): Record<string, number> {
+  const sums = new Map<string, number>();
+  for (const s of steps) {
+    for (const [k, v] of Object.entries(s.counters ?? {})) {
+      if (Number.isFinite(v) && v > 0) sums.set(k, (sums.get(k) ?? 0) + v);
+    }
+  }
+  return Object.fromEntries([...sums.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
 
 export function computeRunMetrics(i: RunMetricsInput): RunMetrics {
@@ -95,5 +112,6 @@ export function computeRunMetrics(i: RunMetricsInput): RunMetrics {
     vision_calls: i.usage.filter((u) => u.source === 'vision').length,
     brain: usageOf(i.usage.filter((u) => u.source === 'brain')),
     vision: usageOf(i.usage.filter((u) => u.source === 'vision')),
+    agent_counters: sumAgentCounters(i.steps),
   };
 }

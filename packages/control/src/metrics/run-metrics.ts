@@ -34,8 +34,16 @@ export class RunMetricsStore {
         const area = areas.get(screenId);
         if (area) area_steps.set(area, (area_steps.get(area) ?? 0) + 1);
       }
-      const result = JSON.parse(s.result_json) as { verification?: { verified?: boolean | null } | null };
-      return { tool: s.tool as string, verified: result.verification?.verified, failed: s.result_status === 'failed' };
+      const result = JSON.parse(s.result_json) as {
+        verification?: { verified?: boolean | null } | null;
+        counters?: Record<string, number> | null;
+      };
+      return {
+        tool: s.tool as string,
+        verified: result.verification?.verified,
+        failed: s.result_status === 'failed',
+        counters: result.counters ?? null,
+      };
     });
     const screens_known =
       one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0', run.project_id)?.n ?? 0;

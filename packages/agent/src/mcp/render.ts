@@ -60,7 +60,8 @@ export function renderVerification(v: ActVerification): string {
 }
 
 export function renderChecklist(c: ArrivalChecklist): string {
-  if (c.done) return `Checklist for ${c.screen_name ?? 'this screen'}: done. Nothing left to try here; call shortlist().`;
+  if (c.done && !c.hints?.length)
+    return `Checklist for ${c.screen_name ?? 'this screen'}: done. Nothing left to try here; call shortlist().`;
   const lines = [`Checklist for ${c.screen_name ?? 'this screen'} (work through it as your persona would):`];
   if (c.untried_elements.length)
     lines.push(
@@ -70,6 +71,7 @@ export function renderChecklist(c: ArrivalChecklist): string {
   if (!c.escape_back_tried) lines.push('- Press Escape / go Back once');
   if (!c.double_click_tried) lines.push('- Double-click something that should react once (e.g. a submit button)');
   if (c.unscrolled) lines.push('- Scroll: there is unseen content');
+  for (const h of c.hints ?? []) lines.push(`- ${h}`);
   return lines.join('\n');
 }
 
@@ -113,7 +115,10 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
       if (a.passed_through.length) lines.push(`Passed through: ${a.passed_through.map(where).join(' → ')}`);
       if (a.verification) lines.push(renderVerification(a.verification));
       lines.push(renderScreen(a.screen));
-      if (a.checklist && !a.checklist.done) lines.push(renderChecklist(a.checklist));
+      if (a.checklist && (!a.checklist.done || a.checklist.hints?.length)) lines.push(renderChecklist(a.checklist));
+      // Hints already shown with the checklist are not repeated.
+      const hints = (a.hints ?? []).filter((h) => !a.checklist?.hints?.includes(h));
+      if (hints.length) lines.push(...hints.map((h) => `Hint: ${h}`));
       if (a.shortlist?.targets.length) lines.push(`Memory suggests where to go next.\n${renderShortlist(a.shortlist)}`);
       return lines.join('\n');
     }
