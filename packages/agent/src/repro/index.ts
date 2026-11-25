@@ -7,7 +7,7 @@ import { JobRunner } from '../job.js';
 import type { Hands } from '../runtime/hands.js';
 import type { PayloadOf } from '../transport/outbox.js';
 import { runReproAnalysisJob } from './analysis.js';
-import { type BrainRepro, ReproRunner } from './runner.js';
+import { type BrainRepro, defaultResetApp, ReproRunner } from './runner.js';
 
 export { runReproAnalysisJob } from './analysis.js';
 export { runSuspectGate } from './gate.js';
@@ -70,6 +70,8 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): Brain
         link: quietLink(deps.link, sessionIndex),
         makeHands: async () => kept,
         maxMinutes: BRAIN_REPRO_MINUTES,
+        // The repro runner reset the app just before this attempt; the brain works on the attempt's browser.
+        skipAppReset: true,
       });
       if (isStopped()) return { ok: false, note: 'stopped' };
       const r: JobResult = await runner.run();
@@ -115,6 +117,9 @@ export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean)
     vision: deps.vision,
     makeHands: deps.makeHands,
     brain: brainRepro(deps, isStopped),
+    // The job's own app instance and its reset win over the plan's (project-level) reset.
+    ...(deps.assignment.app ? { resetApp: () => (deps.resetApp ?? defaultResetApp)(deps.assignment.app!.reset) } : {}),
+    ...(!deps.assignment.app && deps.resetApp ? { resetApp: deps.resetApp } : {}),
     settleMs: a.timeouts.settle_ms,
     log: deps.log,
     isStopped,
