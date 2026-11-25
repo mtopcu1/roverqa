@@ -6,7 +6,19 @@
 //
 // Repro jobs are ordinary queued jobs (kind 'repro', no run). Runs asks `reproAssignment()` for the plan when it
 // hands the job to an agent; the verdict is taken when the job reaches a terminal status (job.updated events).
-import type { Finding, FindingsPolicy, Job, JobAssignment, LiveEvent, ProjectConfig } from '@roverqa/shared';
+//
+// Once confirmed (and auto-filed), the repro cause analysis (`repro-layers.ts`) looks for the shortest path that
+// still reproduces the finding. Its repro jobs are routed to `ReproLayers` and never change the finding's status.
+import type {
+  Finding,
+  FindingsPolicy,
+  Job,
+  JobAssignment,
+  LiveEvent,
+  ProjectConfig,
+  ReproAnalysisRequest,
+  ReproAnalysisResult,
+} from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
@@ -14,7 +26,7 @@ import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
 import type { RawStore } from '../store/raw.js';
-import { all, type Row } from '../store/rows.js';
+import { all, findingFromRow, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -22,6 +34,7 @@ import { Dedupe } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
+import { backfillSelection, ReproLayers } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps, trimToStateChanges } from './repro-plan.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
@@ -53,12 +66,24 @@ const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed'] as const;
 
 export class FindingsPipeline implements FindingsFlow {
   readonly dedupe: Dedupe;
+  readonly layers: ReproLayers;
   private subscribed = new Set<string>();
   /** Serialises flow work per finding (events can arrive back to back). */
   private chains = new Map<string, Promise<unknown>>();
 
   constructor(private readonly d: FlowDeps) {
     this.dedupe = new Dedupe(d.db, d.embedder);
+    this.layers = new ReproLayers({
+      db: d.db,
+      clock: d.clock,
+      bus: d.bus,
+      store: d.store,
+      findings: d.findings,
+      memory: d.memory,
+      policy: d.policy,
+      tick: d.tick,
+      ...(d.log ? { log: d.log } : {}),
+    });
     for (const p of all<Row>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
   }
 
@@ -114,6 +139,52 @@ export class FindingsPipeline implements FindingsFlow {
 
   fileIssue(finding: Finding, note: string | null): Promise<Finding> {
     return this.serial(finding.id, () => this.file(finding.id, note));
+  }
+
+  analyzeRepro(finding: Finding): Promise<Finding> {
+    return this.serial(finding.id, async () => this.layers.start(finding.id, true));
+  }
+
+  /**
+   * Backfill: start the analysis for every confirmed or filed finding of the project that has none yet (findings from
+   * before the upgrade). Returns at once; each analysis runs in the background with the same jobs and caps as a new
+   * finding's.
+   */
+  backfillReproAnalysis(projectId: string): { project_id: string; started: string[]; skipped: number } {
+    if (!this.d.policy().repro_layers.enabled) {
+      throw new ControlError('conflict', 'the repro cause analysis is turned off (findings.repro_layers.enabled)');
+    }
+    const rows = all<Row>(this.d.db, "SELECT * FROM findings WHERE project_id = ? AND status IN ('confirmed', 'filed')", projectId);
+    const { start, skipped } = backfillSelection(rows.map((r) => findingFromRow(this.d.db, r)));
+    this.watch(projectId);
+    for (const f of start) {
+      void this.serial(f.id, async () => {
+        try {
+          this.layers.start(f.id, true);
+        } catch (err) {
+          // The finding changed in the meantime (dismissed, already analysing): nothing to backfill.
+          this.log('warn', 'repro analysis backfill skipped a finding', { finding_id: f.id, error: String(err) });
+        }
+      });
+    }
+    this.log('info', 'repro analysis backfill started', { project_id: projectId, started: start.length, skipped });
+    return { project_id: projectId, started: start.map((f) => f.id), skipped };
+  }
+
+  isLayerJob(jobId: string): boolean {
+    return this.layers.layerJob(jobId) !== null;
+  }
+
+  /** A `repro.analysis` message from an agent (the brain's candidates for layer 2 or 3). */
+  async onReproAnalysis(r: ReproAnalysisResult): Promise<void> {
+    await this.serial(r.finding_id, async () => {
+      this.layers.onAnalysis(r);
+    });
+  }
+
+  /** The analysis request of a layer-2/3 analysis job, for its JobAssignment (null for every other job). */
+  reproAnalysis(job: Job): ReproAnalysisRequest | null {
+    return this.layers.analysisRequest(job);
   }
 
   // ------------------------------------------------------------------------------------------ steps
@@ -193,10 +264,13 @@ export class FindingsPipeline implements FindingsFlow {
   /** The repro plan for a repro job's JobAssignment. */
   reproAssignment(job: Job): ReproPlan | null {
     if (job.kind !== 'repro' || !job.finding_id) return null;
+    const layer = this.layers.layerJob(job.id);
+    // An analysis job carries a ReproAnalysisRequest (reproAnalysis), not a plan.
+    if (layer?.kind === 'analysis') return null;
     const f = this.f.get(job.finding_id);
     const project = this.d.store.project(job.project_id);
     const crop = f.gate?.symptom?.image.crop_of ?? null;
-    return {
+    const plan: ReproPlan = {
       finding_id: f.id,
       path: f.repro_path,
       symptom_check: f.symptom_check,
@@ -210,9 +284,14 @@ export class FindingsPipeline implements FindingsFlow {
       purpose: 'confirm',
       hypothesis_id: null,
     };
+    return layer ? this.layers.replayPlan(job, plan) : plan;
   }
 
   private async onReproJob(job: Job): Promise<void> {
+    if (this.layers.layerJob(job.id)) {
+      this.layers.onJob(job);
+      return;
+    }
     const f = this.f.get(job.finding_id!);
     if (['starting', 'running'].includes(job.status) && f.status === 'repro_queued') {
       this.f.transition(f.id, 'repro_running', 'control', `repro job ${job.id} started`);
@@ -270,6 +349,12 @@ export class FindingsPipeline implements FindingsFlow {
       } catch (e) {
         this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: f.id, error: String(e) });
       }
+    }
+    // After confirmation and filing, never before: the analysis must not delay either.
+    try {
+      this.layers.start(f.id);
+    } catch (e) {
+      this.log('warn', 'repro cause analysis did not start', { finding_id: f.id, error: String(e) });
     }
   }
 

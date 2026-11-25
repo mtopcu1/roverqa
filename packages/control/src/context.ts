@@ -181,6 +181,8 @@ export class Control {
     });
     this.findings.flow = this.findingsFlow;
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
+    this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
+    this.runs.failOnReject = (job) => this.findingsFlow.layers.layerJob(job.id)?.kind === 'analysis';
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
     this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store);
