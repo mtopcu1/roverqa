@@ -971,7 +971,7 @@ export class SessionHost {
     }
     const hint = tool === 'act' ? this.actionHint(!!checklist) : null;
     if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
-    return {
+    const out: McpToolOutput<'act'> = {
       status: outcome.status,
       summary: outcome.summary,
       error: outcome.error,
@@ -984,6 +984,43 @@ export class SessionHost {
       shortlist,
       ...(hint ? { hints: [hint] } : {}),
     };
+    return shortlist && tool === 'act' ? this.autopilot(out, shortlist) : out;
+  }
+
+  /**
+   * Opt-in (brain.autopilot_obvious_steps): when this screen's checklist is exhausted and memory offers exactly one
+   * target, pick it and route there without a brain round trip. The act's own result (verification, passed-through
+   * screens) is kept; the screen, checklist and a hint describe where the agent went. Nothing is judged differently:
+   * suspects still come only from the brain via report_suspect() and the gate.
+   */
+  private async autopilot(out: McpToolOutput<'act'>, s: McpToolOutput<'shortlist'>): Promise<McpToolOutput<'act'>> {
+    if (!brainSwitches(this.ctx).autopilot_obvious_steps) return out;
+    const here = this.lastObs;
+    const obvious =
+      out.status === 'ok' &&
+      s.targets.length === 1 &&
+      out.screen.location.status !== 'new' &&
+      !!here &&
+      this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
+    if (!obvious) return out;
+    const t = s.targets[0]!;
+    const p = await this.pickTarget({
+      target_id: t.target_id,
+      why: `(autopilot) nothing left on this screen; the only target: ${t.reason}`,
+    });
+    const steps = p.route?.steps_total ?? 0;
+    this.count('autopilot_steps', Math.max(1, steps));
+    const o = p.route?.outcome ?? 'already_there';
+    const there = o === 'arrived' || o === 'already_there';
+    const where =
+      o === 'arrived'
+        ? `routed there (${steps} step${steps === 1 ? '' : 's'})`
+        : o === 'already_there'
+          ? 'is already there'
+          : `tried to route there, but the route ${o === 'failed' ? 'failed (a known path that fails is itself suspicious)' : 'is unknown'}; you are on ${p.screen.location.name ?? 'an unknown screen'}`;
+    const first = there && p.element ? ` Try "${p.element}" first.` : '';
+    const hint = `Autopilot: nothing was left on the last screen and memory had one target (${t.screen_name}${t.element ? `: ${t.element.label}` : ''}), so Rover picked it and ${where}.${first}`;
+    return { ...out, screen: p.screen, checklist: p.checklist, shortlist: null, hints: [...(out.hints ?? []), hint] };
   }
 
   /** The browser action an act asks for, when action-coverage is on and the hands can do it. */
