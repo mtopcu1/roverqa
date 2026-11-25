@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import {
   type ApiResponse,
+  appInstanceProblems,
   type LiveEvent,
   MIN_VISION_CONTEXT_TOKENS,
   type OperationId,
@@ -241,6 +242,12 @@ function splitChangelog(text: string) {
   };
 }
 
+/** Duplicate instance ids or URLs would let two agents share one app (docs/app-modes.md#one-app-per-agent). */
+function checkInstances(p: ProjectConfig): void {
+  const problems = appInstanceProblems(p.target.instances ?? []);
+  if (problems.length > 0) throw badRequest(problems.join('; '));
+}
+
 // ------------------------------------------------------------------------------------------------- handlers
 
 type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
@@ -279,6 +286,7 @@ export const handlers: Handlers = {
       id: newId('project', ctl.clock.now().getTime()),
       created_at: ctl.clock.now().toISOString(),
     });
+    checkInstances(p);
     ctl.store.putProject(p);
     return p;
   },
@@ -308,9 +316,12 @@ export const handlers: Handlers = {
     const cur = ctl.store.project(params.project_id!);
     // A true partial update: objects deep-merge, arrays replace only when given, omitted fields stay as stored.
     const p = ProjectConfig.parse({ ...deepMerge(cur, body), id: cur.id, created_at: cur.created_at });
+    checkInstances(p);
     ctl.store.putProject(p);
     return p;
   },
+  listAppInstances: (ctl, { params }) => ctl.appInstances.list(params.project_id!),
+  checkAppInstance: (ctl, { params }) => ctl.appInstances.check(params.project_id!, params.instance_id!),
   putPersona: (ctl, { params, body }) => {
     if (body.id !== params.persona_id) throw badRequest('persona id in the body must match the path');
     const cur = ctl.store.project(params.project_id!);

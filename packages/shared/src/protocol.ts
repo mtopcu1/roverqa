@@ -276,6 +276,24 @@ export type AgentMessage = z.infer<typeof AgentMessage>;
 
 // ------------------------------------------- control → agent ---------------------------------------------------
 
+/**
+ * The app a job drives and how to reset it. The agent resets it before every session's first step (discovery and
+ * mission) and before every repro attempt; a configured reset that fails stops the job instead of running on a
+ * dirty app.
+ */
+export const AppAssignment = named(
+  'AppAssignment',
+  z.object({
+    /** The instance control handed to this job (exclusive while the job runs). null: the agent's own app. */
+    instance_id: z.string().min(1).nullable(),
+    /** URL to open. null: the agent's own app URL (ROVERQA_APP_URL; App inside the agent). */
+    url: z.url().nullable(),
+    /** How to reset it. Both null: no reset configured; sessions start on the app as it is (started_fresh false). */
+    reset: z.object({ url: z.url().nullable(), command: z.string().nullable() }),
+  }),
+);
+export type AppAssignment = z.infer<typeof AppAssignment>;
+
 /** Everything an agent needs to run one job. Credentials travel only with the job that needs them. */
 export const JobAssignment = named(
   'JobAssignment',
@@ -290,6 +308,11 @@ export const JobAssignment = named(
     }),
     timeouts: Timeouts,
     briefing: SessionBriefing,
+    /**
+     * The app this job uses (its exclusive instance) and its reset. Missing (older control): the agent's own app URL,
+     * no reset at session start; repro jobs use `repro.reset`.
+     */
+    app: AppAssignment.nullable().optional(),
     /** Values for the {{cred:name}} references this job may use. Kept in memory only, never logged. */
     credentials: z.array(
       z.object({
@@ -321,7 +344,7 @@ export const JobAssignment = named(
         crop_hint: ImageRef.shape.crop_of.unwrap().nullable(),
         /** Attempts in this job, each on a fresh app (reset in between). */
         attempts: z.number().int().positive().default(3),
-        /** How to get a fresh app between attempts (from the project's target config). */
+        /** How to get a fresh app between attempts (from the project's target config). `app.reset` wins when set. */
         reset: z.object({ url: z.url().nullable(), command: z.string().nullable() }).default({ url: null, command: null }),
         /** For the brain-guided fallback when deterministic replay breaks. */
         title: z.string().default(''),
