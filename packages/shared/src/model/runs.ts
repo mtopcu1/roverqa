@@ -233,6 +233,11 @@ export const Job = named(
     finding_id: id('finding').nullable(),
     agent_id: id('agent').nullable(),
     status: JobStatus,
+    /**
+     * Queue priority: queued jobs are handed out highest first, then oldest first. Repro and analysis jobs inherit
+     * their finding's priority (set per finding, never per job); every other job is 0. Missing = 0.
+     */
+    priority: z.number().int().optional(),
     created_at: Timestamp,
     started_at: Timestamp.nullable(),
     ended_at: Timestamp.nullable(),
