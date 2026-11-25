@@ -323,12 +323,12 @@ describe('API contract', () => {
     // The fixture findings carry one analysis per layer (direct, recorded, inferred, unexplained); the suspect queued
     // again above is being verified: the layers are its repro, so its analysis runs with no layer yet.
     const entries = log.findings as { finding_id: string; layer: string | null }[];
-    expect(entries.filter((e) => e.finding_id !== suspect.id).map((e) => e.layer).sort()).toEqual([
-      'direct',
-      'inferred',
-      'recorded',
-      'unexplained',
-    ]);
+    expect(
+      entries
+        .filter((e) => e.finding_id !== suspect.id)
+        .map((e) => e.layer)
+        .sort(),
+    ).toEqual(['direct', 'inferred', 'recorded', 'unexplained']);
     expect(entries.find((e) => e.finding_id === suspect.id)?.layer ?? null).toBeNull();
     // fnd_tb0006 predates the analysis: it is not in the log, and the backfill starts it (and only it).
     expect(log.findings.map((e: { finding_id: string }) => e.finding_id)).not.toContain('fnd_tb0006');
