@@ -72,7 +72,12 @@ test('a shortened finding opens on its short path, the full path marks the steps
   await expect(steps).toHaveCount(fullCount + 1);
   // Steps that are not part of the short path are dimmed; the ones that are carry a verified mark.
   await expect(page.locator('.evidence-step.dim').first()).toBeVisible();
-  await expect(page.getByTestId('step-relevance').filter({ hasText: /verified/ }).first()).toBeVisible();
+  await expect(
+    page
+      .getByTestId('step-relevance')
+      .filter({ hasText: /verified/ })
+      .first(),
+  ).toBeVisible();
   await shot(page, 'repro-full');
   expect(errors).toEqual([]);
 });

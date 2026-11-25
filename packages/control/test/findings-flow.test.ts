@@ -301,6 +301,51 @@ describe('findings flow', () => {
     expect(gh.issues[0]!.body).toContain('> filed by hand');
   });
 
+  async function confirmedManual(): Promise<string> {
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    await playRepro(['reproduced', 'reproduced', 'reproduced']);
+    await waitFinding(s.finding_id, 'confirmed');
+    return s.finding_id;
+  }
+
+  it('files into an empty repo: a root commit starts the evidence branch, then the issue is filed', async () => {
+    gh.empty = true;
+    const id = await confirmedManual();
+    const filed = await api('POST', `/api/v1/findings/${id}/actions`, { action: 'file_issue', note: null });
+    expect(filed.status).toBe(200);
+    expect(filed.body.status).toBe('filed');
+    const head = gh.refs.get('rover-evidence')!;
+    const evidence = gh.commits.get(head)!;
+    expect(evidence.parents).toHaveLength(1);
+    const root = gh.commits.get(evidence.parents[0]!)!;
+    expect(root.parents).toEqual([]);
+    expect([...gh.filesAt(head).keys()]).toEqual(expect.arrayContaining(['rover/README.md', `rover/${id}/report.md`]));
+    expect(gh.calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ branch: 'rover-evidence' });
+    expect(gh.issues).toHaveLength(1);
+  });
+
+  it.each([
+    [401, 'unavailable', /token for .+ was rejected/],
+    [403, 'unavailable', /no permission on .+Contents and Issues/],
+    [404, 'unavailable', /no access to .+GitHub App is installed/],
+    [409, 'conflict', /refused the change/],
+    [422, 'unavailable', /rejected the request while creating the issue \(422/],
+  ])('a GitHub %i while filing is a readable error, not "internal error"', async (status, code, message) => {
+    const id = await confirmedManual();
+    gh.failOn.set(status === 422 ? '/issues' : '/git/', status);
+    const res = await api('POST', `/api/v1/findings/${id}/actions`, { action: 'file_issue', note: null });
+    expect(res.body.error.code).toBe(code);
+    expect(res.body.error.message).toMatch(/^GitHub: /);
+    expect(res.body.error.message).toMatch(message);
+    expect(res.body.error.message).not.toContain('test-token');
+    expect(res.status).not.toBe(401); // 401 means "log in again" to the dashboard
+    expect(srv.control.findings.get(id).status).toBe('confirmed');
+  });
+
   async function autoFiled(): Promise<Finding> {
     const p = srv.control.store.project('prj_taskboard');
     srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: true } });
