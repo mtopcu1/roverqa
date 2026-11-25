@@ -3689,6 +3689,16 @@
                 "type": "null"
               }
             ]
+          },
+          "response": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResponseTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6139,6 +6149,8 @@
               "act_ms": 180000,
               "act_replan_limit": 8,
               "settle_ms": 600,
+              "grace_ms": 3000,
+              "slow_response_ms": 1000,
               "stop_grace_ms": 60000,
               "app_ready_ms": 120000,
               "heartbeat_ms": 15000,
@@ -7588,12 +7600,25 @@
           "status": {
             "$ref": "#/components/schemas/FindingStatus"
           },
+          "kind": {
+            "$ref": "#/components/schemas/FindingKind"
+          },
           "title": {
             "type": "string",
             "minLength": 1
           },
           "severity": {
             "$ref": "#/components/schemas/Severity"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expected": {
             "type": "string"
@@ -7814,6 +7839,14 @@
         ],
         "additionalProperties": false
       },
+      "FindingKind": {
+        "type": "string",
+        "enum": [
+          "bug",
+          "slow_response",
+          "no_reaction"
+        ]
+      },
       "FindingPage": {
         "type": "object",
         "properties": {
@@ -7924,6 +7957,29 @@
           "not_reproduced",
           "finished"
         ]
+      },
+      "FindingTiming": {
+        "type": "object",
+        "properties": {
+          "element": {
+            "type": "string"
+          },
+          "screen_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/ResponseTiming"
+          }
+        },
+        "required": [
+          "element",
+          "screen_name",
+          "discovery"
+        ],
+        "additionalProperties": false
       },
       "FleetEntry": {
         "type": "object",
@@ -10177,6 +10233,48 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "response_check": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "slow_response",
+                              "no_reaction",
+                              "first_click"
+                            ]
+                          },
+                          "grace_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "check_ms": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "slow_response_ms": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "grace_ms",
+                          "check_ms",
+                          "slow_response_ms"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -11256,6 +11354,16 @@
         ],
         "additionalProperties": false
       },
+      "Reaction": {
+        "type": "string",
+        "enum": [
+          "immediate",
+          "within_grace",
+          "second_click",
+          "none",
+          "retry_elsewhere"
+        ]
+      },
       "Rect": {
         "type": "object",
         "properties": {
@@ -11782,6 +11890,16 @@
                 "type": "null"
               }
             ]
+          },
+          "response": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -12177,6 +12295,39 @@
         ],
         "additionalProperties": false
       },
+      "ReproResponse": {
+        "type": "object",
+        "properties": {
+          "response_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grace_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "check_ms": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "response_ms",
+          "grace_ms",
+          "check_ms"
+        ],
+        "additionalProperties": false
+      },
       "ReproStep": {
         "type": "object",
         "properties": {
@@ -12304,6 +12455,53 @@
         },
         "required": [
           "same"
+        ],
+        "additionalProperties": false
+      },
+      "ResponseTiming": {
+        "type": "object",
+        "properties": {
+          "reaction": {
+            "$ref": "#/components/schemas/Reaction"
+          },
+          "response_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grace_used": {
+            "type": "boolean"
+          },
+          "grace_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "check_ms": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "slow_response_ms": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "reaction",
+          "response_ms",
+          "grace_used",
+          "grace_ms",
+          "check_ms",
+          "slow_response_ms"
         ],
         "additionalProperties": false
       },
@@ -15323,12 +15521,25 @@
               }
             ]
           },
+          "kind": {
+            "$ref": "#/components/schemas/FindingKind"
+          },
           "title": {
             "type": "string",
             "minLength": 1
           },
           "severity": {
             "$ref": "#/components/schemas/Severity"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expected": {
             "type": "string"
@@ -15487,6 +15698,18 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "grace_ms": {
+            "default": 3000,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "slow_response_ms": {
+            "default": 1000,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
           "stop_grace_ms": {
             "default": 60000,
             "type": "integer",
@@ -15516,6 +15739,8 @@
           "act_ms",
           "act_replan_limit",
           "settle_ms",
+          "grace_ms",
+          "slow_response_ms",
           "stop_grace_ms",
           "app_ready_ms",
           "heartbeat_ms",
