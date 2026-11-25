@@ -135,7 +135,7 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | `brain_resets` | The brain's Claude session restarted with a compact brief | `brain.context_reset` |
 | `autopilot_steps` | A step ran without waiting for a brain decision | `brain.autopilot_obvious_steps` |
 | `describe_calls`, `describe_reused` | A screenshot was described / an identical one reused its description | `vision_cost.skip_identical`, `identical_match` |
-| `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate and repro symptom checks | `vision_cost.symptom_decision_on_full` |
+| `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate symptom checks (vision calls, their input tokens, calls on a crop, crops that fell back to full) | `vision_cost.symptom_decision_on_full` |
 | `action_kind.<kind>`, `action_hints` | A kind of action was tried on a screen / the brain got a "not tried here yet" hint | `brain.action_coverage_hints` |
 | `describe_clipping`, `describe_low_contrast` | The describer saw clipped content / hard-to-read text | `vision_cost.ask_clipping_contrast` |
 | `setup_chain_hints`, `preference_toggles` | The brain got the setup-chain hint / toggled a preference | `brain.setup_chain_hints` |
@@ -158,7 +158,7 @@ All switches are fields of the global settings (`brain`, `vision_cost`). Default
 | `vision_cost.identical_match` | `pixels` | `pixels`: reuse a description only for a (near-)exact match; `phash`: the older 64-bit hash |
 | `vision_cost.identical_max_changed_pixels` | `0` | Pixels allowed to differ for `pixels` |
 | `vision_cost.reuse_recent_descriptions` | `4` | Recent described screenshots compared |
-| `vision_cost.symptom_decision_on_full` | `true` | Gate and repro decide on the full screenshot; crops only for certain regions |
+| `vision_cost.symptom_decision_on_full` | `true` | Gate and repro ask the symptom question on the full screenshot only. `false`: the older crop-first order |
 | `vision_cost.ask_clipping_contrast` | `true` | Describe and symptom prompts ask about clipping and low contrast |
 
 Compare two runs' counters (bash):

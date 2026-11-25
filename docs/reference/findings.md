@@ -46,10 +46,13 @@ Runs in the agent when the brain calls `report_suspect` (`packages/agent/src/rep
 
 | Check | Rule |
 |---|---|
-| Symptom check | The brain must give a yes/no `symptom_check` question. The vision model answers it on a crop around the last target, then on the full screen. Only `yes` passes. |
+| Symptom check | The brain must give a yes/no `symptom_check` question. The vision model answers it on the full screenshot (`vision_cost.symptom_decision_on_full`, default). With the switch off: on a crop around the last target first, then on the full screen. Only `yes` passes. |
 | Last act | A failed act (`verified: false`, even after the deep-locate retry) never becomes a suspect. `verified: null` (Escape, hover, scroll) is left to the symptom check. |
-| Before / after | After a `yes`, the same question is asked on the same crop of the screen before the trigger. `yes` there too → `unclear`: the symptom was already visible. |
+| Before / after | After a `yes`, the same question is asked on the same image region (full screen, or the same crop) of the screen before the trigger. `yes` there too → `unclear`: the symptom was already visible. |
 | Second click | When the act needed a second try, the gate checks the screen after the first try, then the current screen. Each is compared with the before screen only when it differs from it. |
+
+> [!NOTE]
+> Full-screen decisions (Round A). A crop "yes" used to be final, so a wrong crop region (the target moved, a toast sits elsewhere) could decide the verdict. Quality effect: none expected, possibly fewer misses. Measure `check_calls`, `check_input_tokens`, `check_crops` (0 by default) and the gate's pass / `unclear` / reject shares, with the switch on and off.
 
 A failing gate stores the finding as `rejected_at_gate` with `gate.reason`.
 
@@ -128,8 +131,8 @@ Committed through the git data API (blobs → tree → commit → ref), so the t
 | `rover/<finding_id>/report.md` | The issue body with relative image links |
 | `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`), exact actions |
 | `rover/<finding_id>/replay.yaml` | The short replay shown in the issue's "For agents" section |
-| `rover/<finding_id>/symptom.png` | What the symptom check looked at (often a crop) |
-| `rover/<finding_id>/symptom-before.png` | The same crop before the trigger |
+| `rover/<finding_id>/symptom.png` | What the symptom check looked at (the full screenshot; a crop only with `symptom_decision_on_full: false`) |
+| `rover/<finding_id>/symptom-before.png` | The same region before the trigger |
 | `rover/<finding_id>/repro-<n>.png` | The check image of each reproduced attempt |
 | `rover/<finding_id>/steps/<nn>.png` | The recorded screen after each repro step |
 

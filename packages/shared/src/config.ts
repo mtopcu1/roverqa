@@ -95,8 +95,8 @@ export const VisionCostPolicy = named(
     /** Recent described screenshots `skip_identical` compares with (1 = only the last one). */
     reuse_recent_descriptions: z.number().int().min(1).max(16).default(4),
     /**
-     * Suspect gate and repro checks: the final yes/no is asked on the full screenshot. A crop is only asked when its
-     * region is certain (repro crop hints), and a crop that doesn't show the symptom falls back to the full image.
+     * Suspect gate and repro checks: the yes/no is asked on the full screenshot only, so it never depends on a crop
+     * region being right. Off: the older crop-first order, where a crop "yes" is final and a "no" falls back to full.
      */
     symptom_decision_on_full: z.boolean().default(true),
     /** Describe and symptom prompts also ask "is any content cut off, clipped or overlapping?" and "is any text hard to read?". */

@@ -1340,14 +1340,22 @@ export class SessionHost {
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
     const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
-    // Suspect gate (SPEC §22): symptom vision check on the relevant crop + the last act's verification.
+    // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
     const g = await runSuspectGate({
       vision: this.vision,
       png: shot.png,
       shot: shot.ref,
       question: mask(a.symptom_check),
       lastAct: this.lastActForGate(),
+      decisionOnFull: this.ctx.cost.symptom_decision_on_full,
     });
+    this.count('check_calls', g.symptom.calls.length);
+    this.count(
+      'check_input_tokens',
+      g.symptom.calls.reduce((n, c) => n + c.usage.input, 0),
+    );
+    this.count('check_crops', g.symptom.crops);
+    this.count('check_crop_fallbacks', g.symptom.cropFallbacks);
     if (g.symptom.check.image.sha256 !== shot.ref.sha256)
       this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
     const beforeRef = g.symptom.check.before_image;

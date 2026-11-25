@@ -159,13 +159,44 @@ describe('act-outcome check (spec §22)', () => {
     expect(suspect.gate?.act?.verification.first_try_substeps).toBe(1);
   });
 
-  it('second click + before/after: first try "no", current screen "yes" but already visible before the act → unclear', async () => {
+  it('default: the gate decides on the full screenshots only, and counts its checks', async () => {
     const { host, link } = make(SCREENS.list, [
       { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
       { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
     ]);
     await host.call('look', {});
     await host.call('act', { instruction: 'click the Archive button' });
+    const v = host.lastActVerification!;
+    // first try (full) → current screen (full) → the full screen before the act.
+    const answers: ('yes' | 'no')[] = ['no', 'yes', 'no'];
+    let asked = 0;
+    yesNo = () => answers[asked++] ?? 'no';
+    await host.call('report_suspect', {
+      title: 'Header shows a stale count',
+      severity: 'S4',
+      expected: 'count updated',
+      actual: 'count unchanged',
+      steps: 'click Archive',
+      symptom_check: 'Does the header show a stale count?',
+    });
+    expect(asked).toBe(3);
+    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
+    expect(suspect.gate?.symptom?.answer).toBe('yes');
+    expect(suspect.gate?.symptom?.image.crop_of).toBeUndefined();
+    expect(suspect.gate?.symptom?.before_image).toEqual(v.before!.ref);
+    expect(host.pendingCounterSnapshot).toMatchObject({ check_calls: 3 });
+    expect(host.pendingCounterSnapshot.check_crops).toBeUndefined();
+    expect(host.pendingCounterSnapshot.check_input_tokens).toBeGreaterThan(0);
+  });
+
+  it('legacy crop-first: second click + before/after: first try "no", current screen "yes" but already visible before the act → unclear', async () => {
+    const { host, link } = make(SCREENS.list, [
+      { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
+      { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
+    ]);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the Archive button' });
+    host.ctx.cost.symptom_decision_on_full = false;
     const v = host.lastActVerification!;
     expect(v.firstTry).toBeDefined();
     expect(v.before).toBeDefined();
