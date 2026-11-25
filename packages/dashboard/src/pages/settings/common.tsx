@@ -17,6 +17,7 @@ export const SECTIONS = [
   ['github', 'GitHub & issues'],
   ['limits', 'Limits & usage caps'],
   ['data', 'Data & retention'],
+  ['appearance', 'Appearance'],
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number][0];
 

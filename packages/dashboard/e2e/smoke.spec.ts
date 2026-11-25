@@ -19,6 +19,7 @@ const PAGES = [
   ['/settings/github', 'Settings › GitHub & issues', 'github-form'],
   ['/settings/limits', 'Settings › Limits & usage caps', 'caps-form'],
   ['/settings/data', 'Settings › Data & retention', 'embedder-form'],
+  ['/settings/appearance', 'Settings › Appearance', 'theme-picker'],
 ] as const;
 
 /** Collects console errors and uncaught exceptions for the page's lifetime. */
@@ -143,4 +144,39 @@ test('brand: sidebar lockup, favicon and manifest are served', async ({ page, re
   }
   const manifest = await (await request.get('/manifest.webmanifest')).json();
   expect(manifest.theme_color).toBe('#0E1014');
+});
+
+test('appearance switches the theme, keeps it across reloads and recolours the mark', async ({ page }) => {
+  const errors = watchErrors(page);
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent-default').trim());
+  const markFill = () =>
+    page
+      .locator('.sidebar .rover-mark .rm-fill')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fill);
+  await page.goto('/settings/appearance');
+  await expect(page.getByTestId('theme-card')).toHaveCount(4);
+  await expect(page.getByRole('radio', { name: 'Mission' })).toBeChecked();
+  expect(await accent()).toBe('#4ade9b');
+  for (const [name, hex, rgb] of [
+    ['Mars', '#f0783c', 'rgb(240, 120, 60)'],
+    ['Signal', '#8b7cff', 'rgb(139, 124, 255)'],
+    ['Terrain', '#f5b14c', 'rgb(245, 177, 76)'],
+    ['Mission', '#4ade9b', 'rgb(74, 222, 155)'],
+  ] as const) {
+    await page.getByTestId('theme-card').filter({ hasText: name }).click();
+    await expect(page.getByRole('radio', { name })).toBeChecked();
+    expect(await accent()).toBe(hex);
+    expect(await markFill()).toBe(rgb);
+    // THEME_SHOTS=<dir> saves one screenshot per theme (for PR descriptions; never committed).
+    if (process.env.THEME_SHOTS) await page.screenshot({ path: `${process.env.THEME_SHOTS}/theme-${name.toLowerCase()}.png` });
+  }
+  await page.getByTestId('theme-card').filter({ hasText: 'Signal' }).click();
+  await page.reload();
+  // Applied before first paint by index.html: already set when the document is parsed.
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('signal');
+  await expect(page.getByRole('radio', { name: 'Signal' })).toBeChecked();
+  await page.goto('/');
+  expect(await accent()).toBe('#8b7cff');
+  expect(errors).toEqual([]);
 });
