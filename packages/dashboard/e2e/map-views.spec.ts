@@ -76,7 +76,9 @@ test("a finding's repro flow has its own link", async ({ page }) => {
   await page.goto('/map?view=flows&finding=fnd_tb0002');
   const repro = page.locator('[data-lane="r:fnd_tb0002"]');
   await expect(repro).toBeVisible();
-  await expect(repro.getByTestId('flow-step')).toHaveCount(3);
+  // The verified short path (the recorded cause and the trigger), with the full journey faded behind it.
+  await expect(repro.getByTestId('flow-step')).toHaveCount(5);
+  await expect(repro.getByTestId('flow-behind')).toBeVisible();
   await shot(page, 'flows-finding');
   expect(errors).toEqual([]);
 });
