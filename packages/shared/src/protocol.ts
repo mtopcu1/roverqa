@@ -33,6 +33,7 @@ import {
   SteerShortlistResult,
 } from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
+import { ReproProgress } from './pipeline.js';
 import { ReproAnalysisRequest, ReproAnalysisResult } from './repro-analysis.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -262,6 +263,8 @@ export const AgentMessage = named(
     durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
     /** Answer to a repro-analysis job (JobAssignment.repro_analysis): the brain's candidates, best first. */
     durableMessage('repro.analysis', ReproAnalysisResult),
+    /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
+    message('repro.progress', ReproProgress),
     durableMessage('usage', z.object({ records: z.array(UsageRecord).min(1) })),
     durableMessage('account_limits', z.object({ sample: AccountLimitSample })),
     message('log', z.object({ level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string(), job_id: id('job').nullable() })),
@@ -331,6 +334,12 @@ export const JobAssignment = named(
         purpose: z.enum(['confirm', 'shorten']).default('confirm'),
         /** shorten: the hypothesis-log entry this job replays. */
         hypothesis_id: id('hypothesis').nullable().default(null),
+        /**
+         * The project's sign-in / setup: the reporting session's recorded preamble (sign-in with its credentials). The
+         * agent performs it after every reset before AI-located steps or a brain-guided attempt start from that fresh
+         * app, so a fallback never starts logged out. [] when the session needed none.
+         */
+        setup: z.array(ReproStep).optional(),
       })
       .nullable(),
     /**

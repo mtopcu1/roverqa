@@ -41,6 +41,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   rejected_at_gate: { label: 'Rejected at gate', tone: 'neutral' },
   flaky: { label: 'Flaky', tone: 'warn' },
   not_reproduced: { label: 'Not reproduced', tone: 'neutral' },
+  inconclusive: { label: 'Inconclusive', tone: 'warn' },
   finished: { label: 'Finished', tone: 'neutral' },
 };
 
@@ -48,7 +49,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
 export const FINDING_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
   { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced'] },
+  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'inconclusive'] },
   { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
   { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
   { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit', 'rejected_at_gate'] },
@@ -100,7 +101,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
   let reproState: StageState = 'pending';
   if (reproduced > 0) reproState = 'done';
   else if (reached('repro_queued', 'repro_running')) reproState = 'current';
-  else if (reached('unconfirmed', 'not_reproduced', 'flaky', 'dropped')) reproState = 'failed';
+  else if (reached('unconfirmed', 'not_reproduced', 'inconclusive', 'flaky', 'dropped')) reproState = 'failed';
   stages.push({ key: 'repro', label: s === 'dropped' ? 'Dropped' : reproLabel, state: reproState, tone: 'violet' });
 
   let visionState: StageState = 'pending';
