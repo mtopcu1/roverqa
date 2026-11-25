@@ -278,11 +278,16 @@ describe('API contract', () => {
 
     // Resolve an uncertain pair, if the recompute produced one; otherwise the 404 path.
     const open = await op('listUncertainPairs', `/api/v1/projects/${P}/uncertain-pairs`);
-    if (open.length > 0)
+    if (open.length > 0) {
       expect((await op('resolveUncertainPair', `/api/v1/uncertain-pairs/${open[0].id}/resolve`, { body: { same: true } })).status).toBe(
         'resolved_same',
       );
+      // Re-open it (undo the review decision); a second re-open conflicts.
+      expect((await op('reopenUncertainPair', `/api/v1/uncertain-pairs/${open[0].id}/reopen`)).status).toBe('open');
+      await op('reopenUncertainPair', `/api/v1/uncertain-pairs/${open[0].id}/reopen`, { expect: 409 });
+    }
     await op('resolveUncertainPair', '/api/v1/uncertain-pairs/unc_nothere1/resolve', { body: { same: true }, expect: 404 });
+    await op('reopenUncertainPair', '/api/v1/uncertain-pairs/unc_nothere1/reopen', { expect: 404 });
   });
 
   it('findings', async () => {

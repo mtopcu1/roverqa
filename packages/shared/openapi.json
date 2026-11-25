@@ -2255,6 +2255,48 @@
         }
       }
     },
+    "/api/v1/uncertain-pairs/{pair_id}/reopen": {
+      "post": {
+        "operationId": "reopenUncertainPair",
+        "summary": "Re-open a resolved pair: drops the decision and undoes its merge or split",
+        "tags": [
+          "map"
+        ],
+        "parameters": [
+          {
+            "name": "pair_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^unc_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Re-open a resolved pair: drops the decision and undoes its merge or split",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UncertainPair"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/map/recompute": {
       "post": {
         "operationId": "recomputeMap",

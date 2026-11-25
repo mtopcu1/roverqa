@@ -81,6 +81,16 @@ describe('fixture adapter: contract', () => {
     const map = await api.call('getMap', { params: { project_id: P } });
     expect(map.screens.some((s) => s.id === 'scr_settingslabels')).toBe(false);
     expect(map.map_version).toBe(8);
+    // Re-open undoes the merge: the screen is back, the pair open, its correction undone.
+    const reopened = await api.call('reopenUncertainPair', { params: { pair_id: 'unc_tb0002' } });
+    check('reopenUncertainPair', reopened);
+    expect(reopened).toMatchObject({ status: 'open', resolution_correction_id: null });
+    expect((await api.call('getMap', { params: { project_id: P } })).screens.some((s) => s.id === 'scr_settingslabels')).toBe(true);
+    expect(
+      (await api.call('listCorrections', { params: { project_id: P } })).find((c) => c.id === pair.resolution_correction_id)?.undone_at,
+    ).not.toBeNull();
+    await expect(api.call('reopenUncertainPair', { params: { pair_id: 'unc_tb0002' } })).rejects.toMatchObject({ status: 409 });
+    await api.call('resolveUncertainPair', { params: { pair_id: 'unc_tb0002' }, body: { same: true } });
 
     const rename = await api.call('createCorrection', {
       params: { project_id: P },
