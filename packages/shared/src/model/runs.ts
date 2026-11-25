@@ -107,6 +107,8 @@ export const RunReproLayers = named(
     analysed: count,
     /** Findings whose analysis is queued or running. */
     pending: count,
+    /** Confirmed or filed findings without an analysis (older findings until the backfill runs, or errors). */
+    not_analysed: count.default(0),
     direct: count,
     recorded: count,
     inferred: count,
@@ -174,6 +176,7 @@ export const RunMetrics = named(
     repro_layers: RunReproLayers.default({
       analysed: 0,
       pending: 0,
+      not_analysed: 0,
       direct: 0,
       recorded: 0,
       inferred: 0,

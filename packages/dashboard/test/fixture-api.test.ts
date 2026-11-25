@@ -128,6 +128,12 @@ describe('fixture adapter: contract', () => {
     ).rejects.toMatchObject({
       status: 409,
     });
+    // Backfill: only the confirmed finding from before the analysis starts; it then shows as analysing.
+    const backfill = await api.call('backfillReproAnalysis', { params: { project_id: P } });
+    check('backfillReproAnalysis', backfill);
+    expect(backfill.started).toEqual(['fnd_tb0006']);
+    expect((await api.call('getFinding', { params: { finding_id: 'fnd_tb0006' } })).repro_analysis).toMatchObject({ status: 'running' });
+    expect((await api.call('backfillReproAnalysis', { params: { project_id: P } })).started).toEqual([]);
     const disc = await api.call('startCodeDiscovery', { params: { project_id: P }, body: { source: '/srv/app', notes: null } });
     check('startCodeDiscovery', disc);
     expect(disc.status).toBe('running');

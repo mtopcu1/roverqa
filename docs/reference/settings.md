@@ -201,6 +201,7 @@ From the `RunMetrics` schema in `packages/shared/src/model/runs.ts`.
 | `repro_layers.findings[].steps_before` | `integer` |
 | `repro_layers.flaky` | `integer` |
 | `repro_layers.inferred` | `integer` |
+| `repro_layers.not_analysed` | `integer` |
 | `repro_layers.pending` | `integer` |
 | `repro_layers.recorded` | `integer` |
 | `repro_layers.replays` | `integer` |
