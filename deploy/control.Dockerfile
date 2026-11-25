@@ -31,14 +31,6 @@ RUN pnpm install --frozen-lockfile --prod --filter @roverqa/control...
 
 # ---- runtime
 FROM node:22-bookworm-slim
-# OCI metadata. The release workflow adds version, revision and created.
-LABEL org.opencontainers.image.title="roverqa-control" \
-      org.opencontainers.image.description="Rover QA control server and dashboard" \
-      org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
-      org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
-      org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
-      org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.vendor="Rover QA"
 ENV NODE_ENV=production \
     ROVERQA_DATA_DIR=/data \
     ROVERQA_PORT=8640 \
@@ -61,3 +53,12 @@ EXPOSE 8640
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:8640/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "packages/control/dist/cli/start.js"]
+
+# OCI metadata, last so it never invalidates the cached layers above. The release workflow adds version etc.
+LABEL org.opencontainers.image.title="roverqa-control" \
+      org.opencontainers.image.description="Rover QA control server and dashboard" \
+      org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.vendor="Rover QA"
