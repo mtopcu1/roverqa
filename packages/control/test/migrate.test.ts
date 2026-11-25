@@ -31,6 +31,7 @@ describe('migrations', () => {
       'findings',
       'finding_events',
       'repro_attempts',
+      'repro_layer_jobs',
       'claims',
       'usage_records',
       'account_limit_samples',

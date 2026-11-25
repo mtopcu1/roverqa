@@ -12,6 +12,11 @@ export const MAX_REPRO_STEPS = 25;
 
 const REPLAYED_TOOLS = new Set<Step['tool']>(['act', 'route_to', 'scroll']);
 
+/** Replayed when part of a path: act and route_to steps that did at least one action, and scrolls. */
+export function isReplayable(s: Step): boolean {
+  return REPLAYED_TOOLS.has(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll');
+}
+
 /**
  * The finished atomic actions of one step, in order. `firstTryOnly`: for a "second click" act (the first try did
  * nothing, the same-target retry worked) only the first try's actions, so the replay shows the ignored first click.
@@ -42,7 +47,7 @@ export function phashLookup(db: Db): PhashOf {
     one<{ phash: string }>(db, "SELECT phash FROM observations WHERE json_extract(image_json, '$.sha256') = ? LIMIT 1", sha)?.phash ?? null;
 }
 
-function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | null): ReproStep {
+export function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | null): ReproStep {
   return {
     instruction: step.instruction ?? step.tool,
     transition_id: null,
@@ -68,7 +73,7 @@ export function sessionSteps(db: Db, sessionId: string, upToStepId: string): Ste
  * one action). The last replayed step is the trigger. Returns [] when nothing replayable was recorded.
  */
 export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | null, phashOf: PhashOf | null = null): ReproStep[] {
-  const replayable = steps.filter((s) => REPLAYED_TOOLS.has(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll'));
+  const replayable = steps.filter(isReplayable);
   if (replayable.length === 0) return [];
   let window = replayable;
   const prefix: ReproStep[] = [];
@@ -113,12 +118,12 @@ export const MAX_PREAMBLE_STEPS = 8;
  * The session's first replayable steps up to and including the first one that left the start screen without typing,
  * if that happens within MAX_PREAMBLE_STEPS. [] when the session never left its start screen in time.
  */
-function preambleSteps(steps: Step[]): Step[] {
+export function preambleSteps(steps: Step[]): Step[] {
   const start = steps[0]?.screen_at_capture.screen_id ?? null;
   if (!start) return [];
   const out: Step[] = [];
   for (const s of steps) {
-    if (!(REPLAYED_TOOLS.has(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll'))) continue;
+    if (!isReplayable(s)) continue;
     if (out.length >= MAX_PREAMBLE_STEPS) return [];
     out.push(s);
     const at = s.screen_at_capture.screen_id;
@@ -131,7 +136,7 @@ function preambleSteps(steps: Step[]): Step[] {
 }
 
 /** Screen the app was on right before `step` (the previous step's screen). */
-function previousScreen(steps: Step[], step: Step): string | null {
+export function previousScreen(steps: Step[], step: Step): string | null {
   const i = steps.findIndex((s) => s.id === step.id);
   for (let k = i - 1; k >= 0; k--) {
     const id = steps[k]!.screen_at_capture.screen_id;
