@@ -301,6 +301,41 @@ export class MatchState {
     return finish({ ...base, screen_id: null, method: 'new', similarity: null, outcome: 'new' });
   }
 
+  /**
+   * Two existing screens are one page by the v3 rules, compared canonical to canonical (the one-time cleanup of maps
+   * built by an older matcher, `MapEngine.mergeIdentityDuplicates`): an overlay open on both or neither; overlays
+   * with the same name in the same area; pages in the same area with the same layout (a closer one across kinds),
+   * or the same layout key; another area also needs the text at the grey-zone floor after the cross-area penalty.
+   */
+  samePage(a: ScreenState, b: ScreenState, cfg: MatchConfig): boolean {
+    const visualMatch = cfg.visual_match_threshold ?? V3_DEFAULTS.visual_match_threshold;
+    const crossPenalty = cfg.cross_area_penalty ?? V3_DEFAULTS.cross_area_penalty;
+    for (const ca of a.canonicals) {
+      const ka = this.keyOfCanonical(a, ca);
+      for (const cb of b.canonicals) {
+        const kb = this.keyOfCanonical(b, cb);
+        if ((ka.overlay == null) !== (kb.overlay == null)) continue;
+        const area = areaBucket(ka.area) === areaBucket(kb.area);
+        if (ka.overlay != null) {
+          if (area && overlaysMatch(ka.overlay, kb.overlay)) return true;
+          continue;
+        }
+        const la = this.layouts.get(ca);
+        if (la && la === this.layouts.get(cb) && sameKey(ka, kb)) return true;
+        const va = this.visuals.get(ca);
+        const vb = this.visuals.get(cb);
+        if (!va || !vb) continue;
+        const vis = visualSimilarity(va, vb);
+        if (vis < (ka.kind === kb.kind ? visualMatch : (1 + visualMatch) / 2)) continue;
+        if (area) return true;
+        const ta = this.vecs.get(ca);
+        const tb = this.vecs.get(cb);
+        if (ta && tb && cosine(ta, tb) - crossPenalty >= cfg.grey_zone_floor) return true;
+      }
+    }
+    return false;
+  }
+
   /** Apply a decision; returns the screen id and whether it was created. */
   applyDecision(obs: ObsInput, d: Decision, hint: Hint | null): { screen_id: string; created: boolean } {
     this.vecs.set(obs.id, obs.vec);
