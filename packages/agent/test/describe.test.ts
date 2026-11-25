@@ -1,6 +1,6 @@
 import { ScreenDescription } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkSymptom, deepLocate, needsDeepLocate, pickGreyZone } from '../src/vision/checks.js';
+import { checkSymptom, deepLocate, needsDeepLocate, pickGreyZone, symptomPrompt } from '../src/vision/checks.js';
 import { VisionClient } from '../src/vision/client.js';
 import {
   canonicalText,
@@ -76,6 +76,12 @@ describe('single-image checks', () => {
     const r = await checkSymptom(client(), SCREENS.list, 'Is there an error banner?', { left: 0, top: 0, width: 50, height: 50 });
     expect(r.answer).toBe('yes');
     expect(vision.requests.at(-1)!.images).toBe(1);
+  });
+
+  it('asks for what is visible before the answer, and says a wrong-looking screen can still be a "yes"', () => {
+    const p = symptomPrompt('Does the footer read "Showing 1-6 of 5"?');
+    expect(p.indexOf('"explanation"')).toBeLessThan(p.indexOf('"answer"'));
+    expect(p).toMatch(/even if that looks wrong or like a bug/);
   });
 
   it('picks a grey-zone candidate or none', async () => {
