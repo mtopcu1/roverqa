@@ -31,6 +31,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/corrections/{correction_id}/undo` | session or API token | `undoCorrection` | Undo a correction; triggers a recompute |
 | `GET` | `/api/v1/findings/{finding_id}` | session or API token | `getFinding` | Get a finding |
 | `POST` | `/api/v1/findings/{finding_id}/actions` | session or API token | `findingAction` | User action on a finding |
+| `GET` | `/api/v1/findings/{finding_id}/repro.pdf` | session or API token | `getFindingReproPdf` | The repro as one PDF: a cover page and one page per step with its screenshot (cached by evidence hash) |
 | `GET` | `/api/v1/health` | none | `getHealth` | Liveness, version and protocol version |
 | `GET` | `/api/v1/health/checks` | session or API token | `getHealthChecks` | Latest result of every system health check (re-run every 60 s) |
 | `POST` | `/api/v1/health/run` | session or API token | `runHealthChecks` | Run all health checks now, or one (check_id), and return the report |

@@ -10,7 +10,9 @@
 
 A fleet of AI testers that use your app by looking at the screen, remember every screen they've seen, and report confirmed bugs as GitHub issues with screenshots and replay steps.
 
-<!-- DEMO: dashboard Live feed with an agent exploring the sample app (1600×900 PNG, docs/images/live-feed.png) -->
+<p align="center">
+  <a href="docs/images/demo-live-feed.mp4"><img src="docs/images/live-feed.png" width="800" alt="Rover QA dashboard, Live feed: an agent exploring the TaskBoard sample app, with the screenshot it acted on, the click it made and what it saw"></a>
+</p>
 
 > **Status:** M1 in progress. Web apps in a browser, Docker Compose or agent hosts on Linux. Expect rough edges.
 
@@ -21,8 +23,17 @@ A fleet of AI testers that use your app by looking at the screen, remember every
 - **Runs fleets** of personas (curious first-timer, keyboard-only user, chaos monkey, ...) on a mission (a goal in plain text) or in open discovery.
 - **Reports, never fixes:** every suspect is checked, replayed 3 times on a fresh app and deduplicated before it becomes an issue.
 
-<!-- DEMO: the map view with screens and transitions (docs/images/map.png) -->
-<!-- DEMO: a filed GitHub issue with evidence screenshots (docs/images/issue.png) -->
+| The map the agents build | A bug filed as a GitHub issue |
+|---|---|
+| <img src="docs/images/map.png" width="400" alt="Map page: the screens of the sample app the agents found, joined by the transitions between them"> | <img src="docs/images/issue.png" width="400" alt="A GitHub issue filed by Rover: summary, replay steps and the evidence screenshots"> |
+
+## See it work
+
+| From finding to issue | The map growing during a run |
+|---|---|
+| <a href="docs/images/demo-finding-to-issue.mp4"><img src="docs/images/demo-finding-to-issue.gif" width="400" alt="Clip: a finding confirmed after 3 repros on a fresh app, then the GitHub issue Rover filed for it"></a> | <a href="docs/images/demo-map-grows.mp4"><img src="docs/images/demo-map-grows.gif" width="400" alt="Clip, time-lapse: the map of the sample app gaining screens and transitions while two agents explore"></a> |
+
+More clips (click for the MP4): [live feed](docs/images/demo-live-feed.mp4) · [Settings: health and Add host](docs/images/demo-settings.mp4) · [themes](docs/images/demo-themes.mp4). All of them: [docs/images](docs/images/README.md).
 
 ## How it works
 

@@ -42,6 +42,12 @@ ctl.embedder
   .then(
     (r) => r.length > 0 && ctl.log('info', 'identity keys re-derived', { projects: r }),
     (e: unknown) => ctl.log('error', 'identity upgrade failed', { error: String(e) }),
+  )
+  // Maps built before the layout rule: merge filtered/query variants of a page once, as merge corrections.
+  .then(() => ctl.map.mergeLayoutVariants())
+  .then(
+    (r) => r.some((p) => p.merged > 0) && ctl.log('info', 'layout variants merged', { projects: r }),
+    (e: unknown) => ctl.log('error', 'layout variant merge failed', { error: String(e) }),
   );
 const stop = async () => {
   await running.close();
