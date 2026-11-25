@@ -1,12 +1,15 @@
-// Flows view: findings first, each as a lane of its repro path (the layer's short path by default, the full journey
-// on demand), filtered by status / repro layer / repo chips or picked with a searchable finding picker. Agent journeys
-// (discovery flows, cut at each `route_to`) follow, collapsed. A return to a screen already in the lane is one curved
-// arrow above the lane per target screen (↺×N when it happens N times); past a few arrows the rest show on hover.
+// Flows view: findings first, each as a lane of its direct path (the layer's short path; the full path collapsed under
+// it; the status line while no direct path is computed), filtered by status / repro layer / repo chips or picked with
+// a searchable finding picker. Agent journeys (discovery flows, cut at each `route_to`) follow, collapsed. A return to
+// a screen already in the lane is one curved arrow above the lane per target screen (↺×N when it happens N times);
+// past a few arrows the rest show on hover.
 import type { Finding, Screen } from '@roverqa/shared';
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { FINDING_UI, findingGroup, journeyLanes, loopLevels, personaName, reproBadge, screenLabel } from '../../data/derive.js';
-import { useM, useManySessionSteps, useProjectId, useQ } from '../../data/hooks.js';
+import { useM, useManySessionSteps, usePipeline, useProjectId, useQ } from '../../data/hooks.js';
+import { entryOfFinding, findingStatusLine } from '../../data/pipeline-view.js';
+import { FullPath } from '../repro/FullPath.js';
 import { ReproBadge } from '../repro/ReproBadge.js';
 import { Empty, ErrorNote } from '../ui.js';
 import {
@@ -324,12 +327,15 @@ function FindingLaneView({
   const mainIds = new Set(lane.main.steps.map((s) => s.step_id).filter(Boolean));
   // Short-path steps with no recorded step (the start, a route) match the full journey by screen.
   const mainScreens = new Set(lane.main.steps.filter((s) => !s.step_id).map((s) => s.screen_id));
+  const pipeline = usePipeline().data;
+  const agents = useQ('listAgents', {});
+  const status = findingStatusLine(f, entryOfFinding(pipeline, f.id), (id) => agents.data?.find((a) => a.id === id)?.name ?? id);
   const what =
-    lane.mainKind === 'short'
-      ? `short path · ${lane.mainSteps} of ${lane.fullSteps} steps`
-      : lane.mainKind === 'full'
-        ? `full path · ${lane.mainSteps} steps`
-        : `repro path · ${lane.mainSteps} steps`;
+    lane.mainKind === 'direct'
+      ? `direct path · ${lane.mainSteps} of ${lane.fullSteps} steps`
+      : lane.mainKind === 'unexplained'
+        ? 'cause not found'
+        : 'direct path not computed yet';
 
   return (
     <section
@@ -377,34 +383,41 @@ function FindingLaneView({
       <ErrorNote error={action.error} />
       {open && (
         <div className="flow-lane-body" id={bodyId}>
-          {lane.main.steps.length ? (
+          {lane.mainKind === 'direct' ? (
             <TrackView
               id={`${bodyId}-main`}
               track={lane.main}
-              label={`Steps of ${f.title}`}
+              label={`Direct path of ${f.title}`}
               byId={byId}
               selectedId={selectedId}
               onSelect={onSelect}
             />
+          ) : lane.mainKind === 'unexplained' ? (
+            <p className="notice warn flow-no-path" data-testid="flow-cause-not-found">
+              Cause not found: no shorter path reproduced this bug. The full path below is the only known repro.
+            </p>
           ) : (
             <p className="flow-no-path muted" data-testid="flow-no-path">
-              No repro path recorded yet.
+              <span data-testid="status-line">{status}</span>
+              {lane.full ? '' : ' · no repro path recorded yet'}
             </p>
           )}
           {lane.full && (
-            <div className="flow-full" data-testid="flow-behind">
-              <p className="flow-full-label muted">Full journey · {lane.fullSteps} steps (steps on the short path stay bright)</p>
-              <TrackView
-                id={`${bodyId}-full`}
-                track={lane.full}
-                label={`Full journey of ${f.title}`}
-                byId={byId}
-                selectedId={selectedId}
-                onSelect={onSelect}
-                ghost
-                onPath={(s) => (!!s.step_id && mainIds.has(s.step_id)) || mainScreens.has(s.screen_id)}
-              />
-            </div>
+            <FullPath steps={lane.fullSteps}>
+              <div className="flow-full" data-testid="flow-behind">
+                {lane.mainKind === 'direct' && <p className="flow-full-label muted">Steps on the direct path stay bright.</p>}
+                <TrackView
+                  id={`${bodyId}-full`}
+                  track={lane.full}
+                  label={`Full path of ${f.title}`}
+                  byId={byId}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  ghost
+                  onPath={(s) => lane.mainKind !== 'direct' || (!!s.step_id && mainIds.has(s.step_id)) || mainScreens.has(s.screen_id)}
+                />
+              </div>
+            </FullPath>
           )}
         </div>
       )}

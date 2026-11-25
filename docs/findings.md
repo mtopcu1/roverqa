@@ -180,10 +180,10 @@ Rover tries the cheapest layer first and stops at the first one that reproduces 
 
 | Where | What you see |
 |---|---|
-| **Findings** list | The layer badge on every confirmed or filed finding. Filters **Cause not found** and **Not analysed yet**, with counts. |
-| A finding | **Short** / **Full** toggle above the steps. The full path marks the steps that matter (`verified` or `likely`, with the reason) and fades the rest. |
+| **Findings** list | The layer badge and the [status line](#the-status-line) on every finding. Filters **Cause not found** and **Not analysed yet**, with counts. |
+| A finding | The direct path, step by step. Under it, **Full path (N steps)**, collapsed: it marks the steps that matter (`verified` or `likely`, with the reason) and fades the rest. Without a direct path, the page says why: the status line, or **Cause not found**. |
 | **Hypothesis log** | Every candidate tried, its layer, steps and replay result. **Export the project's log (JSON)** downloads the log of every finding. |
-| **Map → Flows** | Findings first, one lane each: the short path with its badge, the full journey faded behind it. Lanes not analysed yet offer **Analyse**. Filter by status, layer and repo chips, or pick a finding ([map-views.md](reference/map-views.md#flows-tab)). |
+| **Map → Flows** | Findings first, one lane each: the direct path with its badge, **Full path (N steps)** collapsed under it. Lanes not analysed yet offer **Analyse**. Filter by status, layer and repo chips, or pick a finding ([map-views.md](reference/map-views.md#flows-tab)). |
 
 ### Analyse a finding again, or older findings
 
@@ -209,7 +209,8 @@ Every finding has its repro as one PDF: handy to attach to a ticket, or to read 
 | Page | Content |
 |---|---|
 | Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
-| One per step | Step text above its screenshot. The symptom page shows expected, actual, and before / after side by side |
+| One per step | The direct path (else the recorded path): step text above its screenshot. The symptom page shows expected, actual, and before / after side by side |
+| Appendix | **Full path (N steps)** as text, 10 steps a page, the steps that matter marked. Only when the pages before show a shorter path |
 
 1. **Download it** (bash):
 
@@ -219,6 +220,73 @@ Every finding has its repro as one PDF: handy to attach to a ticket, or to read 
    - `<FINDING_ID>`: the finding id (`fnd_…`), shown in the dashboard URL `/findings/<FINDING_ID>`.
 
 Control builds the PDF on request and keeps the newest 16 in memory, keyed by a hash of the evidence. The hash is also the `ETag`: the same evidence gives the same file. A filed issue links the same PDF (**Full repro as PDF**, inside **Evidence**).
+
+## Follow the pipeline
+
+Every finding goes through the same pipeline: triage, repro, the shortest-path layers, filing. **Queue** shows what runs now and what comes next; **Watch live** shows one repro as it happens.
+
+```mermaid
+flowchart LR
+  Q["Queued<br/>position 1…n"] -- "free agent" --> R["Running<br/>repro · layer · attempt"]
+  R -- "attempt ends" --> C["Control<br/>verdict, next layer"]
+  C -- "next layer" --> Q
+  C -- "done" --> F["Confirmed · filed<br/>or dropped"]
+```
+
+### The status line
+
+One line under every finding says where it is. The same text shows in **Findings**, on the finding, in **Map → Flows**, in **Queue** and in the **Watch live** header.
+
+| Where the finding is | Status line, for example |
+|---|---|
+| Waiting in the queue | `Queued · position 4` |
+| Waiting for an agent | `Repro · layer 1 · waiting for an agent` |
+| On an agent | `Repro · layer 1 · attempt 2/3 · running on agent-1` |
+| Brain picks causes | `Analysing · layer 2 · asking the brain` |
+| Replaying a hypothesis | `Analysing · layer 3 · hypothesis 2/5 · attempt 1/3 · running on agent-1` |
+| Control decides | `Checking duplicates`, `Filing` |
+| Out of the pipeline | `Confirmed · direct path · layer 2, recorded cause`, `Filed · issue #12 · cause not found`, `Confirmed · direct path not computed yet` |
+| No attempt reached the trigger | `Inconclusive: couldn't get past sign-in`. A warning, not a verdict: the finding is retried later. |
+
+### Reorder the queue
+
+1. **Open Queue** in the sidebar. **Running** lists findings an agent works on now; **Queued** lists the rest in the order agents take them; explore and discovery jobs are listed apart.
+2. **Move a finding.** Use **↑** / **↓** to swap it with its neighbour, or **Run next** to put it first. The move shows at once; if control refuses it, the order goes back and the reason shows above the list.
+
+   The same with the API (bash):
+
+   ```bash
+   curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/findings/<FINDING_ID>/priority" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d '{"position": "next"}' | jq '.findings[] | {finding_id, state, position}'
+   ```
+   - `<FINDING_ID>`: the finding to move (`fnd_…`).
+   - `"position"`: `next`, `up`, `down`, `default` (back to normal priority), or a number from -1000 to 1000.
+
+The finding keeps its priority: its later jobs (the next layer, a retry) queue at the same place.
+
+> [!NOTE]
+> Only queued findings move. A running one answers `409`; let its attempt end first.
+
+### Watch a repro live
+
+1. **Open Queue** and click **Watch live** on a running finding. The **Live feed** opens on its agent.
+2. **Read the header** above the screenshots:
+
+   | Row | Shows |
+   |---|---|
+   | Title | The finding, linked to its page |
+   | Stage | `repro: layer 1 attempt 2/3`, `analysis: layer 3 hypothesis 2/5` |
+   | Hypothesis | Layer 2 and 3: which candidate, and what it claims |
+   | Replay | `step 2 of 3, expects "Tasks › List"` and what the agent does: resetting, signing in, replaying, checking |
+   | Attempts | How each attempt of this job ended, and why |
+   | Pipeline log | Control's steps for this finding: layer chosen, hypotheses made, verdicts |
+
+The agent chips name the stage too (`agent-1 · Repro · layer 1`). The header updates live; the queue refreshes on every change and every 30 s.
+
+Check it works: the API answers with what you see in **Queue** (bash):
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/pipeline" -H "authorization: Bearer <API_TOKEN>" | jq '.findings[] | {title, state, position, stage: .stage.kind}'
+```
 
 ## Not a bug? Mark it intended
 
@@ -270,6 +338,9 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
+| `409` when moving a finding in **Queue** | Only queued findings move. It started meanwhile, or it isn't in the queue any more. |
+| A finding says **Direct path not computed yet** | The analysis hasn't finished, or never ran. Its status line says which; **Find shortest path** starts it. |
+| **Watch live** is missing on a running finding | Control works on it (no agent), or its agent hasn't started yet: the status line says `waiting for an agent`. |
 | **Find shortest path** is missing | Only `confirmed` and `filed` findings can be analysed, and not while an analysis runs. |
 
 More: [troubleshooting.md](troubleshooting.md).
