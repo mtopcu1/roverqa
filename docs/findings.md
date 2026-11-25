@@ -82,7 +82,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `503 GitHub token … is not set` | The token secret is missing, or **GitHub token** points at another name. |
 | `GitHub 403` / `404 on /git/ref/...` | The token lacks **Contents** write access or can't see the repo. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
-| Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#steps)) and pin clock and seed. |
+| Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
 | Attempts end `unclear`: "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min. Open **Findings** to sync now. The token needs **Issues** read access. |
