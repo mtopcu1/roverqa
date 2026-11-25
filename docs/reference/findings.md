@@ -21,6 +21,8 @@ flowchart LR
   C -- "File issue / auto-file" --> Filed["filed:<br/>evidence branch + issue"]
   Filed -- "label rover:intended" --> K
   Filed -- "closed without the label" --> Fin[finished]
+  C -. "after confirming and filing" .-> RL["Repro cause analysis:<br/>shortest path, layer badge"]
+  RL -. "verified shorter path" .-> Filed
 ```
 
 ## State machine
@@ -79,6 +81,67 @@ flowchart LR
 
 Code: `packages/control/src/findings/repro-plan.ts`, `packages/agent/src/repro/`.
 
+## Repro cause analysis
+
+After a finding is confirmed (and filed, with `auto_file`), control looks for the shortest path that still reproduces it. User guide: [findings.md](../findings.md#shortest-repro-path). Code: `packages/control/src/findings/repro-layers.ts`, agent side `packages/agent/src/repro/analysis.ts`.
+
+It classifies the bug, not the steps: the winning layer says what the bug needs.
+
+| Layer | Candidate path | Brain | Candidates |
+|---|---|---|---|
+| 1 `direct` | Preamble (recorded sign-in) + the shortest map route to the trigger's screen + the trigger, verbatim | no | 1 |
+| 2 `recorded` | The recorded steps the brain picks as causes, map routes between them, the trigger | 1 call | `max_candidates` (2) |
+| 3 `inferred` | Layer 2's steps plus setup actions (`wait`, `reload`, `scroll`, `act`) at given places; the brain gets everything layers 1 and 2 tried | 1 call | `max_hypotheses` (5) |
+| `unexplained` | None reproduced: the full path stands | | |
+
+### Rules
+
+| Rule | Value |
+|---|---|
+| When | After confirmation and auto-filing, never before. Confirmation and filing don't wait for it. |
+| Replay | One ordinary repro job per candidate, `purpose: 'shorten'`, `findings.repro_attempts` (3) attempts on a fresh app |
+| Verdict | Every attempt → the layer wins (`verified: true`). Some → kept, `flaky: true`, no escalation. None → the next candidate, then the next layer. |
+| Cap | Layer 3 stops after `max_hypotheses` replays, never after a time limit |
+| Duplicates | A candidate path equal to one already tried is `skipped` |
+| Attempts | Stored with `purpose = 'shorten'`; `Finding.repro_attempts` stays the confirmation rounds |
+| Re-run | `analyze_repro` cancels the open jobs, replaces the log and starts again; late results are ignored |
+| Agents | Layers 2 and 3 are repro jobs with `repro: null` and a `repro_analysis` request. The agent asks its brain once (no tools, 10 min) and answers with `repro.analysis`. An agent that rejects the job fails it, and the layer counts as not reproduced. |
+| Setup steps | The agent performs them (`wait` in 1 s slices, `reload`, `scroll`, `act` through the vision agent); exact replay for every other step |
+
+### Data
+
+`Finding.repro_analysis` (`ReproAnalysis` in `packages/shared/src/model/findings.ts`), stored in `findings.repro_analysis_json` (migration `0008_repro_layers.sql`):
+
+| Field | Meaning |
+|---|---|
+| `status`, `stage` | `queued` / `running` / `done` / `error`; the layer being tried |
+| `layer`, `verified`, `flaky`, `cause` | The result; `cause` is one line for `recorded` and `inferred` |
+| `short_path`, `full_path` | `ReproStep[]` with `role` (`preamble`, `route`, `step`, `cause`, `setup`, `trigger`), `relevance` (`verified` / `likely`) and `reason` |
+| `hypotheses` | The hypothesis log: every candidate with its layer, rank, causes or setup, path, status, replay counts and job |
+| `metrics` | `replays`, `analyses` (brain calls), `steps_before`, `steps_after` |
+
+`repro_layer_jobs` maps the analysis and replay jobs back to their finding and hypothesis.
+
+| State (`reproLayerState`) | When | Badge |
+|---|---|---|
+| a layer | `status: 'done'` | the layer |
+| `analysing` | `queued` or `running` | **Finding the shortest path** |
+| `not_analysed` | Confirmed or filed with no analysis (`repro_analysis` null, e.g. from before 0008) or one that ended in `error` | **Not analysed yet**, never **Cause not found** |
+
+### API
+
+| Route | Does |
+|---|---|
+| `POST /api/v1/findings/<FINDING_ID>/actions` `{"action": "analyze_repro"}` | Analyse one confirmed or filed finding again (`409` otherwise, or when turned off) |
+| `POST /api/v1/projects/<PROJECT_ID>/findings/analyze-repro` | Backfill: start the analysis for every `not_analysed` finding, oldest first. Returns `{project_id, started, skipped}` |
+| `GET /api/v1/projects/<PROJECT_ID>/findings/repro-log` | The hypothesis logs of the project's analysed findings, as JSON |
+
+Run metrics count the layers under `repro_layers` (generated table in [settings.md](settings.md)).
+
+### Issue
+
+The filer shows `issueView(finding)`: the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. When the analysis of a filed finding finishes, `IssueFiler.updateRepro` patches the same issue ([issue-format.md](../issue-format.md#when-rover-updates-an-issue)).
+
 ## Dedupe and known limits
 
 | Rule | Detail |
@@ -108,7 +171,7 @@ Per-finding GitHub errors are returned, not thrown. No webhooks are needed.
 |---|---|---|---|
 | `github.repo` | project | none | `owner/name` for issues and evidence |
 | `github.evidence_branch` | project | `rover-evidence` | Branch with `rover/<finding_id>/…` evidence (created as an orphan branch) |
-| `github.labels` | project | `["rover"]` | Labels on every issue; `severity:Sx`, `area:<area>` and `rover:flaky` are added |
+| `github.labels` | project | `["rover"]` | Labels on every issue; `severity:Sx`, `area:<area>`, `rover:flaky` and `rover:repro-<layer>` are added |
 | `github.token_ref` | project | `env:GITHUB_TOKEN` | `secret:NAME` (recommended) or `env:NAME` |
 | `github.auto_file` | project | `false` | File confirmed findings without the dashboard action |
 | `target.reset_url` / `target.reset_command` | project | none | Fresh app between repro attempts |
@@ -121,6 +184,10 @@ Per-finding GitHub errors are returned, not thrown. No webhooks are needed.
 | `findings.dedupe_threshold` | settings | 0.92 | Embedding cosine for the semantic dedupe rule |
 | `findings.seen_again_throttle_hours` | settings | 24 | At most one "seen again" comment per issue in this window |
 | `findings.known_limit_threshold` | settings | 0.9 | Embedding cosine for known-limit matches |
+| `findings.repro_layers.enabled` | settings | `true` | Run the repro cause analysis after confirmation |
+| `findings.repro_layers.max_candidates` | settings | 2 | Layer 2: candidate paths replayed |
+| `findings.repro_layers.max_hypotheses` | settings | 5 | Layer 3: hypotheses replayed at most (a count, not a time) |
+| `findings.repro_layers.inferred` | settings | `true` | Try layer 3; off: what layers 1 and 2 can't shorten is `unexplained` |
 
 ## Evidence branch
 
@@ -137,4 +204,4 @@ Committed through the git data API (blobs → tree → commit → ref), so the t
 | `rover/<finding_id>/repro-<n>.png` | The check image of each reproduced attempt |
 | `rover/<finding_id>/steps/<nn>.png` | The recorded screen after each repro step |
 
-Decisions F1–F16 in [decisions.md](decisions.md#findings) explain why each rule is the way it is.
+Decisions F1–F17 in [decisions.md](decisions.md#findings) explain why each rule is the way it is.

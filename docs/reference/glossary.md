@@ -68,6 +68,9 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Suspect** | Something an agent reported as possibly broken. Not yet a finding anyone should read. |
 | **Gate** | The agent's check before a suspect is stored: did the last click land, is the symptom visible. |
 | **Repro** | Replaying the recorded steps on a fresh app, 3 times by default. |
+| **Repro layer** | What a bug needs, found by the repro cause analysis: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained`. [findings.md](findings.md#repro-cause-analysis) |
+| **Short path / full path** | The shortest path that reproduced on every replay / everything the agent did up to the trigger. |
+| **Hypothesis log** | Every candidate path the repro cause analysis tried, with its replay result. |
 | **Finding** | A suspect and its whole history: gate, repro, dedupe, issue (`fnd_…`). Statuses: [findings.md](findings.md#state-machine). |
 | **Duplicate** | A finding on the same screen with the same symptom as an earlier one. |
 | **Evidence branch** | An orphan branch in your repo (`rover-evidence`) holding the issue's screenshots. |

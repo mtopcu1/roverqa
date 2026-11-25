@@ -35,7 +35,7 @@ import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { backfillSelection, ReproLayers } from './repro-layers.js';
-import { buildReproPath, phashLookup, sessionSteps, trimToStateChanges } from './repro-plan.js';
+import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
@@ -83,6 +83,8 @@ export class FindingsPipeline implements FindingsFlow {
       policy: d.policy,
       tick: d.tick,
       ...(d.log ? { log: d.log } : {}),
+      // A filed finding's issue follows the analysis: same issue, shorter steps (docs/issue-format.md).
+      onDone: (f) => this.serial(f.id, () => this.updateIssueRepro(f.id)),
     });
     for (const p of all<Row>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
   }
@@ -380,11 +382,20 @@ export class FindingsPipeline implements FindingsFlow {
     const f = this.f.get(id);
     if (f.status !== 'confirmed') throw new ControlError('conflict', `finding ${id} is ${f.status}; only confirmed findings can be filed`);
     const project: ProjectConfig = this.d.store.project(f.project_id);
-    // The issue shows only steps that changed something (decision F16).
-    const shown: Finding = { ...f, repro_path: trimToStateChanges(f.repro_path) };
-    const link = await this.d.filer.file(project, shown, note, issueContext(this.d.db, project, shown));
+    // The filer shows the verified short path when there is one, else only the steps that changed something (F16).
+    const link = await this.d.filer.file(project, f, note, issueContext(this.d.db, project, f));
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
+  }
+
+  /** The repro cause analysis of a finding finished: bring its issue up to date (no-op when not filed). */
+  private async updateIssueRepro(id: string): Promise<void> {
+    const f = this.f.get(id);
+    if (f.status !== 'filed' || !f.issue) return;
+    const project = this.d.store.project(f.project_id);
+    if (!project.github) return;
+    const link = await this.d.filer.updateRepro(project, f, issueContext(this.d.db, project, f));
+    if (link) this.f.patch(id, { issue: link });
   }
 
   /**
