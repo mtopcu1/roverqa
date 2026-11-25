@@ -13,7 +13,8 @@
     "preview:fixtures": "vite preview --mode fixtures",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "brand:png": "node scripts/brand-png.mjs"
   },
   "dependencies": {
     "@roverqa/shared": "workspace:*",

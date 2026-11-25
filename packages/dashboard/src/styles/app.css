@@ -82,19 +82,66 @@ textarea {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 15px;
-  font-weight: 600;
-  padding: 0 10px;
-  height: 20px;
-  margin-bottom: 20px;
+  padding: 0 8px;
+  height: 24px;
+  margin-bottom: 18px;
+  color: var(--text-primary);
+  text-decoration: none;
 }
 
-.brand-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--accent-default);
+.login-brand {
+  justify-content: center;
+  padding: 4px 0 8px;
+  margin: 0;
+  height: auto;
+}
+
+/* Lockup: mark + "rover" (Geist Bold, -3 %) + "QA" (Geist Mono, muted). */
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  line-height: 1;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.12em;
+}
+
+.wm-rover {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.wm-qa {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* The mark takes the accent; the eye and wheel outlines take the colour behind it (sidebar and cards: surface). */
+.rover-mark {
+  --mark: var(--accent-default);
+  --mark-cut: var(--bg-surface);
+  flex: none;
+}
+
+.rover-mark .rm-fill {
+  fill: var(--mark);
+}
+
+.rover-mark .rm-stroke {
+  stroke: var(--mark);
+}
+
+.rover-mark .rm-cut {
+  fill: var(--mark-cut);
+}
+
+.rover-mark .rm-wheel {
+  stroke: var(--mark-cut);
 }
 
 .project-select {

@@ -132,3 +132,15 @@ test('host row menu offers the host actions', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toBeHidden();
 });
+
+test('brand: sidebar lockup, favicon and manifest are served', async ({ page, request }) => {
+  await page.goto('/');
+  await expect(page.getByRole('img', { name: 'Rover QA' })).toBeVisible();
+  await expect(page).toHaveTitle('Rover QA');
+  for (const href of ['/rover-favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/icon-512.png']) {
+    const res = await request.get(href);
+    expect(res.ok(), href).toBe(true);
+  }
+  const manifest = await (await request.get('/manifest.webmanifest')).json();
+  expect(manifest.theme_color).toBe('#0E1014');
+});
