@@ -147,7 +147,7 @@ Rover tries the cheapest layer first and stops at the first one that reproduces 
 | **Findings** list | The layer badge on every confirmed or filed finding. Filters **Cause not found** and **Not analysed yet**, with counts. |
 | A finding | **Short** / **Full** toggle above the steps. The full path marks the steps that matter (`verified` or `likely`, with the reason) and fades the rest. |
 | **Hypothesis log** | Every candidate tried, its layer, steps and replay result. **Export the project's log (JSON)** downloads the log of every finding. |
-| **Map → Flows** | The repro lane is the short path with its badge; the full journey is faded behind it. |
+| **Map → Flows** | Findings first, one lane each: the short path with its badge, the full journey faded behind it. Lanes not analysed yet offer **Analyse**. Filter by status, layer and repo chips, or pick a finding ([map-views.md](reference/map-views.md#flows-tab)). |
 
 ### Analyse a finding again, or older findings
 
@@ -232,5 +232,6 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
+| **Find shortest path** is missing | Only `confirmed` and `filed` findings can be analysed, and not while an analysis runs. |
 
 More: [troubleshooting.md](troubleshooting.md).

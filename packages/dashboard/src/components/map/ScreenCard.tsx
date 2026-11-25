@@ -60,7 +60,7 @@ export function ScreenCard({
         </span>
         {loops > 0 && (
           <span className="loop-badge" title={`${loops} loop${loops === 1 ? '' : 's'} back to this step`}>
-            ↺{loops > 1 ? loops : ''}
+            ↺{loops > 1 ? `×${loops}` : ''}
           </span>
         )}
         <span className="count">{screen.visit_count}</span>
