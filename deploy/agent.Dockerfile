@@ -27,6 +27,14 @@ RUN pnpm install --frozen-lockfile --prod --filter @roverqa/agent...
 
 # ---- runtime
 FROM node:22-bookworm-slim AS agent
+# OCI metadata. The release workflow adds version, revision and created.
+LABEL org.opencontainers.image.title="roverqa-agent" \
+      org.opencontainers.image.description="Rover QA agent base image: agent CLI, Chromium and the claude CLI" \
+      org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.vendor="Rover QA"
 ARG CLAUDE_CODE_VERSION=latest
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
