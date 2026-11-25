@@ -4,7 +4,7 @@
 // with its inputs) and the shortest known route from where it ends.
 import type { ReplayAction, ReproStep, Step } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import type { Memory } from '../memory/memory.js';
+import type { Memory, RouteOptions } from '../memory/memory.js';
 import { all, one, type Row, stepFromRow } from '../store/rows.js';
 
 /** Steps replayed at most; earlier ones are replaced by the shortest known route to where the window starts. */
@@ -92,17 +92,7 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
     const from = preamble.at(-1)?.screen_at_capture.screen_id ?? null;
     if (!overlaps && memory && startScreen && startScreen !== from) {
       try {
-        const route = memory.route({ from_screen_id: from, to_screen_id: startScreen });
-        for (const hop of route.path)
-          prefix.push({
-            instruction: hop.action,
-            transition_id: hop.transition_id,
-            expected_screen_id: hop.to_screen_id,
-            trigger: false,
-            source_step_id: null,
-            actions: [],
-            expected_after: null,
-          });
+        prefix.push(...routeSteps(memory, from, startScreen));
       } catch {
         // No known route: replay the window from app start and let the AI fallback cope.
       }
@@ -137,12 +127,103 @@ export function preambleSteps(steps: Step[]): Step[] {
 
 /** Screen the app was on right before `step` (the previous step's screen). */
 export function previousScreen(steps: Step[], step: Step): string | null {
+  return fromScreen(steps, step, null)?.screen_id ?? null;
+}
+
+/**
+ * The screen the app was on right before `step`, as recorded: the last earlier step (any tool, `look` included) that
+ * knew its screen, with its name and the dHash of its after-screenshot. The trigger's route targets this screen and
+ * the agent checks it before the trigger. Null when no earlier step knew its screen.
+ */
+export function fromScreen(steps: Step[], step: Step, phashOf: PhashOf | null): NonNullable<ReproStep['from_screen']> | null {
   const i = steps.findIndex((s) => s.id === step.id);
   for (let k = i - 1; k >= 0; k--) {
-    const id = steps[k]!.screen_at_capture.screen_id;
-    if (id) return id;
+    const prev = steps[k]!;
+    if (!prev.screen_at_capture.screen_id) continue;
+    return {
+      screen_id: prev.screen_at_capture.screen_id,
+      name: prev.screen_at_capture.name,
+      phash: phashOf?.(prev.screenshot_after.sha256) ?? null,
+    };
   }
   return null;
+}
+
+type Route = { route: (p: { from_screen_id: string | null; to_screen_id: string }, opts?: RouteOptions) => ReturnType<Memory['route']> };
+
+/** Midscene flow entry keys of a transition's `replay` and the action type each one replays as. */
+const FLOW_ACTIONS: Record<string, string> = {
+  aiTap: 'Tap',
+  aiDoubleClick: 'DoubleClick',
+  aiRightClick: 'RightClick',
+  aiHover: 'Hover',
+  aiInput: 'Input',
+  aiKeyboardPress: 'KeyboardPress',
+  aiScroll: 'Scroll',
+};
+
+/**
+ * One recorded Midscene flow entry of a map transition as a replay action, located by its content description
+ * (`{aiTap: '', locate: 'Reports link in the sidebar'}` → Tap 'Reports link in the sidebar'). Never a position: route
+ * hops carry no coordinates. Null for an entry this can't express (the hop then runs as an AI step).
+ */
+export function flowEntryAction(e: Record<string, unknown>): ReplayAction | null {
+  const key = Object.keys(FLOW_ACTIONS).find((k) => k in e);
+  if (!key) return null;
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const locate = str(e[key]) ?? str(e.locate);
+  const type = FLOW_ACTIONS[key]!;
+  // Clicks, hovers and typing into a named field need a target; keys and scrolls may go to the focused element / page.
+  if (!locate && type !== 'KeyboardPress' && type !== 'Scroll' && type !== 'Input') return null;
+  const dir = str(e.direction);
+  return {
+    action_type: type,
+    center: null,
+    text: type === 'Input' ? String(e.value ?? '') : null,
+    key: type === 'KeyboardPress' ? String(e.keyName ?? 'Enter') : null,
+    scroll:
+      type === 'Scroll'
+        ? {
+            direction: dir === 'up' || dir === 'left' || dir === 'right' ? dir : 'down',
+            distance_px: typeof e.distance === 'number' ? e.distance : null,
+          }
+        : null,
+    locate_prompt: locate,
+  };
+}
+
+/** No route the repro can follow from where the path is to the screen it needs. */
+export class NoRouteError extends Error {}
+
+/**
+ * Map hops from `from` (null = app start) to `to`, as route steps. Each hop carries the transition's recorded flow
+ * entries as content-described actions (an empty list when one can't be expressed: the hop runs as an AI step).
+ * Browser Back is never used. Throws NoRouteError when no route is known from where the path is (a route that only
+ * exists from app start does not help in the middle of a path).
+ */
+export function routeSteps(memory: Route, from: string | null, to: string, names?: (screenId: string) => string | null): ReproStep[] {
+  if (from === to) return [];
+  let r: ReturnType<Memory['route']>;
+  try {
+    r = memory.route({ from_screen_id: from, to_screen_id: to }, { noBack: true });
+  } catch (e) {
+    throw new NoRouteError(e instanceof Error ? e.message : String(e));
+  }
+  if (from !== null && r.from_start) throw new NoRouteError(`no known route from ${from} to ${to}`);
+  return r.path.map((hop) => {
+    const actions = (hop.replay ?? []).map((e) => flowEntryAction(e as Record<string, unknown>));
+    return {
+      instruction: hop.action,
+      transition_id: hop.transition_id,
+      expected_screen_id: hop.to_screen_id,
+      ...(names ? { expected_screen_name: names(hop.to_screen_id) } : {}),
+      trigger: false,
+      source_step_id: null,
+      actions: actions.length > 0 && actions.every((a) => a !== null) ? (actions as ReplayAction[]) : [],
+      expected_after: null,
+      role: 'route' as const,
+    };
+  });
 }
 
 /** Action types that change app state even when the screen looks the same (typed text, keys, drags). */
