@@ -7,6 +7,7 @@ import {
   HOST_JOIN_PATH,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
+  type Host,
   type HostControlMessage,
   type HostDocker,
   type HostMessage,
@@ -233,6 +234,65 @@ describe('scheduling onto hosts', () => {
     clock.advance(t.ctl.settings.get().timeouts.stop_grace_ms + 30_000);
     t.ctl.hosts.tick();
     expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([placed[1]]);
+  });
+
+  it('lists the slots in use with their jobs and announces every change live (host.updated)', async () => {
+    const { t, enroll, startRun, starts, job, clock, now } = setup();
+    const events: Host[] = [];
+    t.ctl.bus.tap((projectId, e) => {
+      if (e.type === 'host.updated') {
+        expect(projectId).toBeNull(); // global: every project's feed
+        events.push(e.host);
+      }
+    });
+    const hostId = await enroll('buildbox', 2);
+    expect(events.at(-1)).toMatchObject({ id: hostId, status: 'online', slots: [] });
+
+    const seen = events.length;
+    await startRun(3);
+    const placed = starts().map((s) => s.payload.agents[0].job_id as string);
+    const view = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body as Host;
+    expect(view.slots).toEqual(
+      placed.map((j) => ({
+        job_id: j,
+        agent_id: job(j).agent_id,
+        state: 'starting',
+        container_id: null,
+        started_at: expect.any(String),
+        project_id: 'prj_taskboard',
+        run_id: job(j).run_id,
+        kind: 'discovery',
+        persona_id: 'per_explorer',
+        finding_id: null,
+        label: 'Discovery',
+      })),
+    );
+    expect(events.length).toBeGreaterThan(seen);
+    expect(events.at(-1)!.slots).toHaveLength(2);
+
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: placed[0]!, container_id: 'c1', error: null }]);
+    expect(events.at(-1)!.slots![0]).toMatchObject({ state: 'running', container_id: 'c1' });
+
+    // A heartbeat that changes nothing but resources stays quiet.
+    const quiet = events.length;
+    clock.advance(15_000);
+    t.ctl.hosts.onStatus(hostId, {
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [{ container_id: 'c1', job_id: placed[0]!, image: IMAGE, state: 'running', exit_code: null }],
+    });
+    expect(events.length).toBe(quiet);
+
+    // Job ends → stopping; container gone → the slot disappears and the waiting job takes it.
+    t.ctl.runs.onJobStatus(job(placed[0]!).agent_id!, placed[0]!, 'completed', 'done');
+    expect(events.at(-1)!.slots!.find((s) => s.job_id === placed[0])!.state).toBe('stopping');
+    t.ctl.hosts.onAgentExited(hostId, placed[0]!, 0, null);
+    t.ctl.runs.tick();
+    expect(events.at(-1)!.slots!.map((s) => s.job_id)).toEqual([placed[1], starts().at(-1)!.payload.agents[0].job_id]);
+
+    // Settings changes are announced too.
+    await t.call('PATCH', `/api/v1/hosts/${hostId}`, { max_agents: 4 });
+    expect(events.at(-1)!.max_agents).toBe(4);
   });
 
   it('a draining host finishes running jobs but takes no new ones', async () => {
