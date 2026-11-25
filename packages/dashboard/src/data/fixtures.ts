@@ -45,6 +45,8 @@ export interface FixtureOptions {
   latencyMs?: number;
   /** Interval for the live replay ticker, in real ms. Default 500. */
   tickMs?: number;
+  /** When set, filing an issue fails with this message, as control answers a GitHub failure (503). */
+  fileIssueError?: string;
 }
 
 export interface SettingsFixtures {
@@ -883,6 +885,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       const at = new Date(now()).toISOString();
       if (to === 'filed') {
         if (f.status !== 'confirmed') throw new ApiRequestError(409, 'conflict', 'only confirmed findings can be filed');
+        if (opts.fileIssueError) throw new ApiRequestError(503, 'unavailable', opts.fileIssueError);
         const repo = data.project.github?.repo ?? 'example-org/app';
         const number = Math.max(0, ...data.findings.map((x) => x.issue?.number ?? 0)) + 1;
         f.issue = {

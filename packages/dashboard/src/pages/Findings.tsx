@@ -8,12 +8,14 @@ import { ReproSteps } from '../components/repro/ReproSteps.js';
 import { UnexplainedChip } from '../components/repro/UnexplainedChip.js';
 import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import {
+  confirmedFirst,
   countByGroup,
   FINDING_GROUPS,
   FINDING_UI,
   type FindingGroupKey,
   findingActions,
   findingGroup,
+  findingReason,
   lifecycle,
   personaName,
   runNumber,
@@ -33,7 +35,8 @@ export function FindingsPage() {
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const all = list.data?.items ?? [];
   const counts = countByGroup(all);
-  const shown = filterFindings(all, group, findingGroup);
+  // Confirmed findings need the user: always the first group in the list.
+  const shown = confirmedFirst(filterFindings(all, group, findingGroup));
   const agentOf = useFindingAgents(shown);
   const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
@@ -50,7 +53,19 @@ export function FindingsPage() {
     <>
       <PageHead
         title="Findings"
-        sub="Every finding is re-checked before it becomes an issue"
+        sub={
+          <>
+            {counts.confirmed > 0 && (
+              <>
+                <span className="c-accent confirmed-count" data-testid="confirmed-count">
+                  {counts.confirmed} confirmed, ready to file
+                </span>
+                {' · '}
+              </>
+            )}
+            Every finding is re-checked before it becomes an issue
+          </>
+        }
         actions={
           <button type="button" className="btn" onClick={() => navigate('/setup?step=target')}>
             Settings: issue repo
@@ -77,7 +92,8 @@ export function FindingsPage() {
             <Link
               key={f.id}
               to={`/findings/${f.id}${group === 'all' ? '' : `?group=${group}`}`}
-              className={`finding-row ${selected?.id === f.id ? 'selected' : ''}`}
+              className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
+              data-status={f.status}
             >
               <span className="row finding-badges">
                 <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
@@ -85,9 +101,13 @@ export function FindingsPage() {
               </span>
               <span>{f.title}</span>
               <span className="meta">
-                {f.status === 'filed' && f.issue
-                  ? `#${f.issue.number} · ${relTime(f.updated_at, now)}`
-                  : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')}
+                {f.issue ? (
+                  <>
+                    <span className="issue-ref">Issue #{f.issue.number}</span> · {relTime(f.updated_at, now)}
+                  </>
+                ) : (
+                  [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')
+                )}
               </span>
             </Link>
           ))}
@@ -114,6 +134,7 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
   const action = useM('findingAction', ['listFindings', 'getFinding']);
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
   const allowed = findingActions(f.status);
+  const reason = findingReason(f);
   const attempts = f.repro_attempts.length;
   const reproduced = f.repro_attempts.filter((a) => a.outcome === 'reproduced').length;
   const vision = [...f.repro_attempts].reverse().find((a) => a.vision_check)?.vision_check ?? null;
@@ -141,9 +162,14 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
     action.mutate({ params: { finding_id: f.id }, body: { action: a, note: null } });
 
   return (
-    <Card className="finding-detail" testId="finding-detail">
+    <Card className={`finding-detail ${f.status === 'confirmed' ? 'confirmed' : ''}`} testId="finding-detail">
       <div className="row">
         <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+        {f.issue && (
+          <a className="issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="finding-issue-link">
+            {f.issue.repo}#{f.issue.number} ↗
+          </a>
+        )}
         <span className="meta">
           Found by {agent ?? 'an agent'}
           {job.data ? ` · ${personaName(project_?.personas ?? [], job.data.persona_id)}` : ''}
@@ -217,21 +243,23 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
         {hasReplay ? ' · replay script' : ''}
       </div>
       <ErrorNote error={action.error} />
+      {/* Only actions the current status allows; otherwise the reason, as text. */}
+      {reason && (
+        <p className="meta finding-reason" data-testid="finding-reason">
+          {reason}
+        </p>
+      )}
       <div className="row" style={{ marginTop: 12 }}>
         {f.issue ? (
           <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer">
             Open issue #{f.issue.number}
           </a>
         ) : (
-          <button
-            type="button"
-            className="btn primary"
-            disabled={!allowed.file || action.isPending}
-            title={allowed.file ? undefined : 'Only confirmed findings become issues'}
-            onClick={() => act('file_issue')}
-          >
-            Create GitHub issue
-          </button>
+          allowed.file && (
+            <button type="button" className="btn primary" disabled={action.isPending} onClick={() => act('file_issue')}>
+              Create GitHub issue
+            </button>
+          )
         )}
         <ReproPdfButton
           api={api}
@@ -243,17 +271,21 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
             run: run && runs.data ? `run #${runNumber(run, runs.data.items)}` : null,
           }}
         />
-        <button type="button" className="btn" disabled={!allowed.retry || action.isPending} onClick={() => act('retry_repro')}>
-          Re-run repro
-        </button>
+        {allowed.retry && (
+          <button type="button" className="btn" disabled={action.isPending} onClick={() => act('retry_repro')}>
+            Re-run repro
+          </button>
+        )}
         {allowed.knownLimit && (
           <button type="button" className="btn" disabled={action.isPending} onClick={() => act('mark_known_limit')}>
             Known limit
           </button>
         )}
-        <button type="button" className="btn" disabled={!allowed.reject || action.isPending} onClick={() => act('reject')}>
-          Dismiss
-        </button>
+        {allowed.reject && (
+          <button type="button" className="btn" disabled={action.isPending} onClick={() => act('reject')}>
+            Dismiss
+          </button>
+        )}
       </div>
     </Card>
   );

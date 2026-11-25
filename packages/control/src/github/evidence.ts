@@ -206,10 +206,67 @@ export const labelColor = (name: string) => SEVERITY_COLORS[name] ?? (name.start
 
 // ------------------------------------------------------------------------------------------------ body
 
-/** Quoted labels in an instruction become bold visible labels: `click "Save"` → `click **Save**`. */
-export function boldLabels(s: string): string {
-  return maskSecrets(s).replace(/(["“‘'])([^"“”‘’']{1,60})(["”’'])/g, (_m, _a, label: string) => `**${label.trim()}**`);
+/** Backslash-escape the Markdown specials in free text (pipes are left to `cell`, which every table cell goes through). */
+export function mdEscape(s: string): string {
+  return s.replace(/[\\`*_[\]<>#~!&]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : `\\${c}`));
 }
+
+/** A code span that holds any value: the fence is one backtick longer than the longest run inside, padded when needed. */
+export function codeSpan(s: string): string {
+  const v = s.replace(/\r?\n+/g, ' ');
+  if (!v) return '` `';
+  const run = Math.max(0, ...(v.match(/`+/g) ?? []).map((m) => m.length));
+  const fence = '`'.repeat(run + 1);
+  const space = /^[`\s]|[`\s]$/.test(v) ? ' ' : '';
+  return `${fence}${space}${v}${space}${fence}`;
+}
+
+// Paired quotes only: an apostrophe inside a word (O'Neil, don't) is not a quote.
+const QUOTED = /"([^"\n]{1,60})"|“([^”\n]{1,60})”|‘([^’\n]{1,60})’|(?<![\p{L}\p{N}])'([^'\n]{1,60})'(?![\p{L}\p{N}])/gu;
+const TYPING = /\b(?:type|typed|types|typing|enter|entered|enters|input|fill(?:\s+in)?|paste|write|search\s+for)\s+$/i;
+
+/**
+ * An instruction as safe Markdown. Quoted labels become bold (`click "Save"` → `click **Save**`); typed values (a
+ * recorded Input text, or a quoted value after "type", "enter", …) become code spans, shown exactly as typed.
+ * Everything else is escaped, so `<b>`, `*`, backticks and quotes in a value never break the issue.
+ */
+export function boldLabels(s: string, typed: readonly string[] = []): string {
+  const values = [...new Set(typed.map(maskSecrets))].filter(Boolean).sort((a, b) => b.length - a.length);
+  return markdownInstruction(maskSecrets(s), values);
+}
+
+const QUOTE_PAIRS = [
+  ['"', '"'],
+  ['“', '”'],
+  ['‘', '’'],
+  ["'", "'"],
+] as const;
+
+function markdownInstruction(text: string, typed: readonly string[]): string {
+  // Recorded typed values first, as a whole: they may contain quotes of their own.
+  for (const t of typed) {
+    const forms = [...QUOTE_PAIRS.map(([o, c]) => `${o}${t}${c}`), ...(t.length >= 4 ? [t] : [])];
+    for (const form of forms) {
+      const i = text.indexOf(form);
+      if (i >= 0)
+        return `${markdownInstruction(text.slice(0, i), typed)}${codeSpan(t)}${markdownInstruction(text.slice(i + form.length), typed)}`;
+    }
+  }
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(QUOTED)) {
+    const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? '';
+    out += mdEscape(text.slice(last, m.index));
+    if (TYPING.test(text.slice(0, m.index))) out += codeSpan(value);
+    else out += value.trim() ? `**${mdEscape(value.trim())}**` : mdEscape(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + mdEscape(text.slice(last));
+}
+
+/** Texts typed in a repro step (Input actions), so the step line shows them as code spans. */
+const typedIn = (s: Finding['repro_path'][number]) =>
+  (s.actions ?? []).filter((a) => a.action_type === 'Input' && a.text).map((a) => a.text!);
 
 const sentence = (s: string) => {
   const t = s.trim();
@@ -224,7 +281,7 @@ function keyCheck(f: Finding) {
 
 function stepLines(f: Finding): string[] {
   if (!f.repro_path.length) return [maskSecrets(f.reported_steps)];
-  return f.repro_path.map((s, i) => `${i + 1}. ${sentence(boldLabels(s.instruction)).replace(/\.$/, '')}`);
+  return f.repro_path.map((s, i) => `${i + 1}. ${sentence(boldLabels(s.instruction, typedIn(s))).replace(/\.$/, '')}`);
 }
 
 function viewportText(env: SessionEnvironment | null): string {
@@ -280,7 +337,7 @@ function subStepRows(f: Finding, ctx: IssueContext): string[] {
     acts.forEach((a, j) => {
       const point = a.center ? `(${Math.round(a.center[0])}, ${Math.round(a.center[1])})` : '';
       const to = a.to ? ` → (${Math.round(a.to[0])}, ${Math.round(a.to[1])})` : '';
-      const target = a.locate_prompt ?? (a.text != null ? q(a.text) : (a.key ?? ''));
+      const target = a.locate_prompt != null ? mdEscape(a.locate_prompt) : a.text != null ? codeSpan(a.text) : a.key ? codeSpan(a.key) : '';
       const screen = j === acts.length - 1 && s.expected_screen_id ? ctx.screen_names.get(s.expected_screen_id) : undefined;
       const result = [screen ? `screen → ${screen}` : '', s.trigger && j === acts.length - 1 ? 'symptom' : ''].filter(Boolean).join(', ');
       rows.push(`| ${i + 1}.${j + 1} | ${a.action_type} | ${cell(maskSecrets(target))} | ${point}${to} | ${cell(result)} |`);
@@ -324,7 +381,7 @@ export function issueBody(
     [...images].reverse().find((im) => im.role === 'step');
 
   const out = [
-    `**${sentence(`${f.title.trim().replace(/[.]+$/, '')}${where}`)}**`,
+    `**${mdEscape(sentence(`${f.title.trim().replace(/[.]+$/, '')}${where}`))}**`,
     '',
     '| | |',
     '|---|---|',
@@ -338,12 +395,12 @@ export function issueBody(
     ...stepLines(f),
     '',
     '### Expected',
-    sentence(maskSecrets(f.expected)),
+    mdEscape(sentence(maskSecrets(f.expected))),
     '',
     '### Actual',
-    sentence(maskSecrets(f.actual)),
+    mdEscape(sentence(maskSecrets(f.actual))),
   ];
-  if (key) out.push('', `![${cell(key.caption)}](${link(key.path)})`);
+  if (key) out.push('', `![${cell(mdEscape(key.caption))}](${link(key.path)})`);
 
   // Evidence (collapsed)
   out.push('', '<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', '');
@@ -353,7 +410,7 @@ export function issueBody(
     out.push('| Step | Screenshot | What Rover saw |', '|---|---|---|');
     for (const im of steps) {
       const s = f.repro_path[im.step!]!;
-      const seen = (s.expected_screen_id && ctx.screen_names.get(s.expected_screen_id)) || boldLabels(s.instruction);
+      const seen = (s.expected_screen_id && ctx.screen_names.get(s.expected_screen_id)) || boldLabels(s.instruction, typedIn(s));
       out.push(`| ${im.step! + 1} | ![](${link(im.path)}) | ${cell(seen)}${s.trigger ? ' (symptom)' : ''} |`);
     }
     out.push('');
@@ -362,11 +419,11 @@ export function issueBody(
   const after = images.find((im) => im.role === 'symptom');
   if (before && after)
     out.push('| Before the trigger | After |', '|---|---|', `| ![](${link(before.path)}) | ![](${link(after.path)}) |`, '');
-  for (const im of images.filter((x) => x.role === 'repro')) out.push(`![${cell(im.caption)}](${link(im.path)})`, '');
+  for (const im of images.filter((x) => x.role === 'repro')) out.push(`![${cell(mdEscape(im.caption))}](${link(im.path)})`, '');
   out.push('**Checks**');
   if (check)
     out.push(
-      `- Vision check${check.before_image ? ' (before vs after)' : ''}: "${cell(check.question)}" → **${check.answer}**${attempts ? ` (${reproduced}/${attempts})` : ''}`,
+      `- Vision check${check.before_image ? ' (before vs after)' : ''}: "${cell(mdEscape(check.question))}" → **${check.answer}**${attempts ? ` (${reproduced}/${attempts})` : ''}`,
     );
   out.push(`- ${actCheckLine(f)}`);
   out.push(
@@ -376,7 +433,9 @@ export function issueBody(
 
   // For agents (collapsed)
   out.push('<details>', '<summary><b>For agents</b>: replay, trace and environment</summary>', '');
-  out.push('**Replay** (Rover replay format):', '```yaml', replayYaml(f, ctx).trimEnd(), '```', '');
+  const yaml = replayYaml(f, ctx).trimEnd();
+  const fence = '`'.repeat(Math.max(3, ...(yaml.match(/`+/g) ?? []).map((m) => m.length + 1)));
+  out.push('**Replay** (Rover replay format):', `${fence}yaml`, yaml, fence, '');
   const rows = subStepRows(f, ctx);
   if (rows.length) {
     out.push(
