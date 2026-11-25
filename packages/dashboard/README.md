@@ -60,7 +60,7 @@ Run the unit tests and the browser smoke test (builds the app on the sample data
 pnpm --filter @roverqa/dashboard test && pnpm --filter @roverqa/dashboard test:e2e
 ```
 
-You should see all Vitest tests pass, then `25 passed` from Playwright in well under a minute.
+You should see all Vitest tests pass, then `26 passed` from Playwright in well under a minute.
 
 > [!NOTE]
 > The first Playwright run needs a browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`.
@@ -88,6 +88,7 @@ You should see all Vitest tests pass, then `25 passed` from Playwright in well u
 | `build:fixtures` | Build on the sample dataset (`dist-fixtures/`) |
 | `test` | Vitest: data adapters, formatters, contract checks |
 | `test:e2e` | Playwright smoke test on the `build:fixtures` output |
+| `brand:png` | Re-renders the favicon, app icons and social preview PNGs from the SVGs in `public/` |
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -102,4 +103,6 @@ You should see all Vitest tests pass, then `25 passed` from Playwright in well u
 | `src/data/derive.ts`, `format.ts`, `settings-view.ts` | Pure view models and formatters (unit-tested) |
 | `src/styles/tokens.css` | Design tokens as CSS variables |
 | `src/pages/` | One file per page |
+| `src/components/Brand.tsx` | The Rover mark and wordmark, coloured by the theme accent |
+| `public/` | Favicon, app icons, `manifest.webmanifest` (PNGs made by `brand:png`) |
 | `src/pages/settings/` | Settings: one file per sub-page (Health, Secrets, Vision, Brain, Agents & hosts, …) and the Add host dialog |
