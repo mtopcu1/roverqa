@@ -1,0 +1,41 @@
+# Headings are sentence case: "Check it works", not "Check It Works".
+extends: capitalization
+message: "Use sentence case for the heading '%s'."
+level: error
+scope: heading
+match: $sentence
+exceptions:
+  - Rover
+  - QA
+  - Rover QA
+  - GitHub
+  - Mermaid
+  - Docker
+  - Compose
+  - Claude
+  - Claude Code
+  - Midscene
+  - Playwright
+  - Chromium
+  - OpenRouter
+  - OpenAI
+  - TaskBoard
+  - API
+  - CLI
+  - MCP
+  - HTTP
+  - REST
+  - URL
+  - GPU
+  - VPS
+  - Node.js
+  - I
+  # Lettered options ("A. Self-hosted vLLM") and single letters ("Round A").
+  - '[A-Z]\. [A-Z][\w-]*'
+  - A
+  - vLLM
+  - WSL2
+  - Windows
+  - M1
+  - W1
+  - W2
