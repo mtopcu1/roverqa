@@ -457,6 +457,51 @@ describe('shortlist flow (spec §21.2)', () => {
     }
   });
 
+  it('refuses acts in the braked area that are not a shortlist target, twice in a row at most', async () => {
+    const calls: unknown[] = [];
+    let area: string | null = null;
+    const { host, hands } = make(
+      SCREENS.list,
+      [],
+      brakedOn(calls, () => area),
+    );
+    area = (await host.call('look', {})).location.name!.split(' › ')[0]!;
+    await host.call('shortlist', {});
+    const acts = () => hands.acts.length;
+    const before = acts();
+    // An explicit override back into the area is refused...
+    await expect(
+      host.call('pick_target', { override: { element: 'Archive', description: 'archive a task' }, why: 'risky' }),
+    ).rejects.toThrow(/Refused by the diversity brake/);
+    // ...and so is an act that isn't a shortlist target (an implicit override).
+    const r = await host.call('act', { instruction: 'click the Archive button' });
+    expect(r.rejected).toMatch(
+      /Refused by the diversity brake: .+ has 31% of your steps \(limit 25%\).*pick_target .*t1 \(Members › List\)/,
+    );
+    expect(renderToolOutput('act', r)).toMatch(/Refused by the diversity brake/);
+    expect(acts()).toBe(before);
+    expect(calls).toHaveLength(0);
+    // The third attempt in a row goes through (a dialog may need closing) and is recorded as an override.
+    const third = await host.call('act', { instruction: 'click the Archive button' });
+    expect(third.rejected).toBeNull();
+    expect(calls[0]).toMatchObject({ target_id: null, override: { description: 'click the Archive button' } });
+  });
+
+  it('the brake lets through acts on a shortlist target and Escape', async () => {
+    const calls: unknown[] = [];
+    let area: string | null = null;
+    const { host } = make(
+      SCREENS.list,
+      [],
+      brakedOn(calls, () => area),
+    );
+    area = (await host.call('look', {})).location.name!.split(' › ')[0]!;
+    await host.call('shortlist', {});
+    expect((await host.call('act', { instruction: 'press Escape' })).rejected).toBeNull();
+    expect((await host.call('act', { instruction: 'click the Invite button' })).rejected).toBeNull();
+    expect(calls.at(-1)).toMatchObject({ target_id: 't1', override: null });
+  });
+
   it('a brake on another area, or none, pushes the shortlist every few acts only', async () => {
     for (const area of ['Members', null]) {
       const { host } = make(

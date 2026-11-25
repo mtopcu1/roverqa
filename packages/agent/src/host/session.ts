@@ -70,6 +70,17 @@ export const HOVER_PROBES_PER_SCREEN = 3;
 export const PUSH_SHORTLIST_EVERY_ACTS = 6;
 /** Renew the claim on the picked target every this many steps. */
 export const CLAIM_RENEW_EVERY_STEPS = 3;
+/** Acts the diversity brake refuses in a row before it lets one through (a dialog may need closing first). */
+export const MAX_BRAKE_REFUSALS = 2;
+
+/** The refusal the brain gets for an act inside the braked area that isn't a shortlist target. */
+export function brakeHint(brake: { area: string; share: number }, elsewhere: ShortlistTarget[]): string {
+  const ids = elsewhere
+    .slice(0, 3)
+    .map((t) => `${t.target_id} (${t.screen_name})`)
+    .join(', ');
+  return `Refused by the diversity brake: ${brake.area} has ${Math.round(brake.share * 100)}% of your steps (limit 25%), so acts in ${brake.area} that aren't a shortlist target are refused. Call pick_target with one of the targets elsewhere (${ids}); Rover routes you there. Not an app bug.`;
+}
 
 /** Options for one act() run. */
 export interface ActRunOptions {
@@ -178,6 +189,8 @@ export class SessionHost {
   private actsSincePick = 0;
   /** A shortlist the brain was shown (asked for or pushed) and hasn't answered with pick_target() yet. */
   private unansweredShortlist: ShortlistTarget[] | null = null;
+  /** Acts refused in a row by the diversity brake (see brakeRefusal()). */
+  private brakeRefusals = 0;
 
   constructor(
     readonly ctx: SessionContext,
@@ -664,7 +677,11 @@ export class SessionHost {
       const g = checkSingleGoal(instruction);
       if (!g.ok) return this.rejectAct(g.hint!);
     }
-    if (tool === 'act' && this.unansweredShortlist) await this.implicitPick(instruction);
+    if (tool === 'act' && this.unansweredShortlist) {
+      const refusal = this.brakeRefusal(instruction);
+      if (refusal) return this.rejectAct(refusal);
+      await this.implicitPick(instruction);
+    }
     const expect = run.expect !== undefined ? run.expect : this.nextExpect;
     this.nextExpect = null;
     const prevObs = this.lastObs;
@@ -881,13 +898,9 @@ export class SessionHost {
    * as that shortlist pick; anything else is an override with the instruction as its reason.
    */
   private async implicitPick(instruction: string): Promise<void> {
-    const targets = this.unansweredShortlist!;
+    const hit = this.shortlistHit(instruction);
     this.unansweredShortlist = null;
-    const text = instruction.toLowerCase();
-    const has = (v: string | null | undefined) => !!v && v.length > 1 && text.includes(v.toLowerCase());
-    const hit =
-      targets.find((t) => has(t.element?.label)) ??
-      targets.find((t) => t.screen_id !== this.currentScreenId() && (has(t.area) || has(t.screen_name.split(' › ')[0])));
+    this.brakeRefusals = 0;
     const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
     const pick = await this.steering
       .pick({
@@ -907,6 +920,33 @@ export class SessionHost {
       claimId: pick?.claim_id ?? null,
       stepsSinceRenew: 0,
     };
+  }
+
+  /** The unanswered shortlist's target an act names (its element, or another screen's area or screen name). */
+  private shortlistHit(instruction: string): ShortlistTarget | undefined {
+    const targets = this.unansweredShortlist ?? [];
+    const text = instruction.toLowerCase();
+    const has = (v: string | null | undefined) => !!v && v.length > 1 && text.includes(v.toLowerCase());
+    return (
+      targets.find((t) => has(t.element?.label)) ??
+      targets.find((t) => t.screen_id !== this.currentScreenId() && (has(t.area) || has(t.screen_name.split(' › ')[0])))
+    );
+  }
+
+  /**
+   * The diversity brake is a hard limit (spec §21.2): inside the braked area, an act that isn't one of the shortlist's
+   * targets elsewhere is refused with a hint. R2: the brain overrode 15 of 28 pushed shortlists back into the braked
+   * area. At most MAX_BRAKE_REFUSALS in a row, so an open dialog or a half-filled form can still be finished.
+   */
+  private brakeRefusal(instruction: string): string | null {
+    if (!this.brake || !this.inBrakedArea() || this.shortlistHit(instruction)) return null;
+    // Escape and Back are how an agent leaves a dialog or a record: never refused.
+    if (/^\s*(press (the )?(escape|esc)\b|go back\b|navigate back\b|press back\b)/i.test(instruction)) return null;
+    const norm = (v: string) => v.trim().toLowerCase().replace(/s$/, '');
+    const elsewhere = (this.unansweredShortlist ?? []).filter((t) => norm(t.area) !== norm(this.brake!.area));
+    if (elsewhere.length === 0 || this.brakeRefusals >= MAX_BRAKE_REFUSALS) return null;
+    this.brakeRefusals++;
+    return brakeHint(this.brake, elsewhere);
   }
 
   /** Report the element an act tried and what it did (spec §21.3). Never a suspect: findings checks decide. */
@@ -1129,6 +1169,10 @@ export class SessionHost {
     const target = a.target_id ? (this.shortlistState?.targets.find((t) => t.target_id === a.target_id) ?? null) : null;
     if (a.target_id && !target && !a.override)
       throw new Error(`Unknown target_id "${a.target_id}". Call shortlist() and use one of its ids, or override.`);
+    if (a.override && !target && (!a.override.screen_id || a.override.screen_id === this.currentScreenId())) {
+      const refusal = this.unansweredShortlist ? this.brakeRefusal(`${a.override.element ?? ''} ${a.override.description}`) : null;
+      if (refusal) throw new Error(refusal);
+    }
     const free = !!a.free && !target && !a.override;
     const pick = await this.steering
       .pick({
@@ -1147,6 +1191,7 @@ export class SessionHost {
     const element = target?.element?.label ?? a.override?.element ?? null;
     this.actsSincePick = 0;
     this.unansweredShortlist = null;
+    this.brakeRefusals = 0;
     this.picked = { targetId: target?.target_id ?? null, screenId, element, claimId: pick?.claim_id ?? null, stepsSinceRenew: 0 };
 
     let route: McpToolOutput<'pick_target'>['route'] = null;
