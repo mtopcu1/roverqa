@@ -36,6 +36,7 @@ import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { backfillSelection, ReproLayers } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
+import { confirmNeed, responseCheck } from './timing.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
@@ -285,6 +286,7 @@ export class FindingsPipeline implements FindingsFlow {
       reported_steps: f.reported_steps,
       purpose: 'confirm',
       hypothesis_id: null,
+      response_check: responseCheck(f),
     };
     return layer ? this.layers.replayPlan(job, plan) : plan;
   }
@@ -323,7 +325,7 @@ export class FindingsPipeline implements FindingsFlow {
       );
       return;
     }
-    const need = Math.min(policy.repro_confirm_min, attempts.length);
+    const need = confirmNeed(f, policy.repro_confirm_min, attempts.length);
     if (reproduced >= need && reproduced > 0) {
       this.f.transition(f.id, 'reproduced', 'control', summary);
       await this.afterReproduced(f.id);
