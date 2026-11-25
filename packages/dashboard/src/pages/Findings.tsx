@@ -1,8 +1,9 @@
-import { evidenceSteps, type Finding } from '@roverqa/shared';
-import { useEffect, useState } from 'react';
+import { evidenceSteps, type Finding, type ReproStep } from '@roverqa/shared';
+import { useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
+import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
 import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
@@ -21,14 +22,14 @@ import {
   personaName,
   REPRO_FILTERS,
   type ReproFilterKey,
-  type ReproView,
   reproBadge,
   reproPaths,
   runNumber,
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
-import { useApi, useM, useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { useApi, useM, useNow, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { entryOfFinding, findingStatusLine } from '../data/pipeline-view.js';
 import { useFindingAgents } from '../data/useRun.js';
 
 export function FindingsPage() {
@@ -55,6 +56,9 @@ export function FindingsPage() {
     return q;
   };
   const agentOf = useFindingAgents(shown);
+  const pipeline = usePipeline().data;
+  const agents = useQ('listAgents', {});
+  const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
@@ -152,6 +156,9 @@ export function FindingsPage() {
                 <ReproBadge badge={reproBadge(f)} />
               </span>
               <span>{f.title}</span>
+              <span className="meta status-line" data-testid="status-line">
+                {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
+              </span>
               <span className="meta">
                 {f.issue ? (
                   <>
@@ -166,7 +173,12 @@ export function FindingsPage() {
           {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
         </Card>
         {selected ? (
-          <FindingDetail key={selected.id} finding={selected} agent={agentOf.get(selected.id)} />
+          <FindingDetail
+            key={selected.id}
+            finding={selected}
+            agent={agentOf.get(selected.id)}
+            status={findingStatusLine(selected, entryOfFinding(pipeline, selected.id), agentName)}
+          />
         ) : (
           <Card className="finding-detail">{<Empty>Select a finding.</Empty>}</Card>
         )}
@@ -175,7 +187,7 @@ export function FindingsPage() {
   );
 }
 
-function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string | undefined }) {
+function FindingDetail({ finding: f, agent, status }: { finding: Finding; agent: string | undefined; status: string }) {
   const projectId = useProjectId();
   const api = useApi();
   const step = useQ('getStep', { params: { step_id: f.reported_step_id } });
@@ -200,27 +212,30 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
   const reproSteps = (useSessionSteps(reproSessions.data?.[0]?.id).data ?? [])
     .filter((s) => s.tool !== 'look')
     .sort((a, b) => a.seq - b.seq);
-  // Short/Full toggle (repro cause analysis): the short path once a layer won, the full path with the relevant
-  // steps marked behind it. Live repro screenshots belong to the confirmation path only.
+  // Direct path first (repro cause analysis): the layer's short path once one won. The full path (everything Rover did
+  // up to the trigger) sits in a collapsed section, its steps that matter marked. Live repro screenshots belong to the
+  // confirmation path only.
   const paths = reproPaths(f);
-  const [view, setView] = useState<ReproView>(paths.initial);
-  const path = view === 'short' && paths.short ? paths.short : paths.full;
-  const live = path === f.repro_path;
-  const steps = evidenceSteps(
-    { ...f, repro_path: path },
-    {
-      ...(live ? { sessionShots: reproSteps.map((s) => s.screenshot_after) } : {}),
-      screenThumb: (id) => screens.find((s) => s.id === id)?.thumbnail,
-    },
-  );
-  const marks = path.map((s) => ({
-    role: s.role ? STEP_ROLE_LABEL[s.role] : '',
-    relevance: s.relevance ?? null,
-    reason: s.reason ?? null,
-    dim: view === 'full' && !!paths.short && !s.relevance,
-  }));
+  const direct = paths.short;
+  const stepsOf = (path: ReproStep[]) =>
+    evidenceSteps(
+      { ...f, repro_path: path },
+      {
+        ...(path === f.repro_path ? { sessionShots: reproSteps.map((s) => s.screenshot_after) } : {}),
+        screenThumb: (id) => screens.find((s) => s.id === id)?.thumbnail,
+      },
+    );
+  const marksOf = (path: ReproStep[], full: boolean) =>
+    path.map((s) => ({
+      role: s.role ? STEP_ROLE_LABEL[s.role] : '',
+      relevance: s.relevance ?? null,
+      reason: s.reason ?? null,
+      dim: full && !!direct && !s.relevance,
+    }));
+  const steps = stepsOf(direct ?? paths.full);
   const badge = reproBadge(f);
   const analysis = f.repro_analysis ?? null;
+  const unexplained = analysis?.status === 'done' && analysis.layer === 'unexplained';
   const screen = screens.find((s) => s.id === f.screen_id);
 
   const shots = f.evidence.filter((e) => e.kind === 'screenshot' || e.kind === 'crop').length;
@@ -246,6 +261,9 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
         </span>
       </div>
       <h2>{f.title}</h2>
+      <p className="meta status-line" data-testid="status-line">
+        {status}
+      </p>
       <div className="stepper" data-testid="lifecycle">
         {lifecycle(f).map((s) => (
           <span key={s.key} className={`stage ${s.state === 'pending' ? 'pending' : s.state === 'current' ? `current ${s.tone}` : ''}`}>
@@ -263,27 +281,6 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
         </div>
         <ReproBadge badge={badge} />
         <span className="spacer" />
-        {paths.short && (
-          <fieldset className="seg" data-testid="repro-toggle">
-            <legend className="sr-only">Steps to reproduce</legend>
-            <button
-              type="button"
-              className={view === 'short' ? 'active' : ''}
-              aria-pressed={view === 'short'}
-              onClick={() => setView('short')}
-            >
-              Short {paths.short.length}
-            </button>
-            <button
-              type="button"
-              className={view === 'full' ? 'active' : ''}
-              aria-pressed={view === 'full'}
-              onClick={() => setView('full')}
-            >
-              Full {paths.full.length}
-            </button>
-          </fieldset>
-        )}
         {badge && badge.state !== 'analysing' && (
           <button
             type="button"
@@ -298,15 +295,36 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
         )}
       </div>
       {analysis?.note && <p className="meta repro-note">{analysis.note}</p>}
-      {view === 'full' && paths.short && (
-        <p className="meta repro-note">Everything Rover did up to the trigger. Steps not needed for the bug are faded.</p>
-      )}
-      {f.repro_path.length === 0 && (
+      {f.repro_path.length === 0 && !direct && (
         <p className="meta" style={{ margin: '8px 0 0' }}>
           As reported: {f.reported_steps}
         </p>
       )}
-      <EvidenceSteps findingId={f.id} steps={steps} url={api.blobUrl} marks={analysis ? marks : undefined} />
+      {direct ? (
+        <EvidenceSteps findingId={f.id} steps={steps} url={api.blobUrl} marks={marksOf(direct, false)} />
+      ) : unexplained ? (
+        <div className="notice warn repro-missing" data-testid="cause-not-found">
+          <strong>Cause not found.</strong> No shorter path reproduced this bug, so there is no direct path. The full path below is the only
+          known way to reproduce it.
+        </div>
+      ) : (
+        <div className="notice repro-missing" data-testid="direct-pending">
+          {/direct path/.test(status) ? status : `Direct path not computed yet · ${status}`}
+        </div>
+      )}
+      {paths.full.length > 0 && (
+        <FullPath
+          steps={paths.full.length}
+          note={direct ? 'Everything Rover did up to the trigger. Steps not needed for the bug are faded.' : undefined}
+        >
+          <EvidenceSteps
+            findingId={f.id}
+            steps={direct ? stepsOf(paths.full) : steps}
+            url={api.blobUrl}
+            marks={analysis ? marksOf(paths.full, true) : undefined}
+          />
+        </FullPath>
+      )}
       {analysis && analysis.hypotheses.length > 0 && <ReproLog analysis={analysis} projectId={projectId} />}
 
       <div className="checks">

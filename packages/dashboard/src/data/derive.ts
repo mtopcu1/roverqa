@@ -175,9 +175,10 @@ export function reproBadge(f: Pick<Finding, 'status' | 'repro_analysis'>): Repro
 export type ReproView = 'short' | 'full';
 
 /**
- * The paths for the Short/Full toggle. `short` exists once a layer below unexplained won (the verified or likely
- * short path); `full` is everything Rover did up to the trigger (the analysis' full path, else the recorded repro
- * path). `relevant` marks the full path's steps that are in the short path or were picked as causes.
+ * A finding's paths. `short` is the direct path, there once a layer below unexplained won (the verified or likely
+ * short path): every view shows it by default. `full` is everything Rover did up to the trigger (the analysis' full
+ * path, else the recorded repro path): every view keeps it collapsed. The full path's steps that are in the direct
+ * path or were picked as causes carry a `relevance`.
  */
 export function reproPaths(f: Pick<Finding, 'repro_path' | 'repro_analysis'>): {
   short: ReproStep[] | null;

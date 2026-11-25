@@ -2896,3 +2896,33 @@ fieldset.seg {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Finding page: the direct path first; the full path collapsed under it; a clear note when there is no direct path. */
+.status-line {
+  margin: 0;
+}
+
+.finding-detail h2 + .status-line {
+  margin: -8px 0 14px;
+}
+
+.repro-missing {
+  margin-top: 10px;
+}
+
+.full-path {
+  margin-top: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  font-size: var(--size-meta-lg);
+}
+
+.full-path summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.full-path[open] summary {
+  margin-bottom: 8px;
+}
