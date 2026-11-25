@@ -222,7 +222,7 @@ You should see `created project prj_… (<PROJECT_NAME>)` and one `credential {{
 |---|---|---|
 | All | Agents still test TaskBoard | The `agent` service didn't get the override. Pass both `-f` files on every compose command. |
 | All | Many `flaky` or `not_reproduced` findings | The app doesn't start from the same state. Set a reset URL, and pin the clock and data seed. |
-| All | Every repro attempt is `path_failed` | The reset didn't work: call `<RESET_URL>` from inside an agent container and check the app is back to its seed. |
+| All | Every repro attempt is `inconclusive` ("replay broke at step N") | The reset didn't work: call `<RESET_URL>` from inside an agent container and check the app is back to its seed. |
 | All | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project. Check `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
 | All | The same by-design behaviour keeps coming back | Add it to **Known limits**, or label the issue `rover:intended` ([findings.md](findings.md)). |
 | App at a URL | Reachability check prints `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` with the `extra_hosts` line, make the app listen on `0.0.0.0`, and allow its port in the machine's firewall. |

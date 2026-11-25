@@ -32,6 +32,9 @@ beforeEach(async () => {
   vi.stubEnv('GITHUB_TOKEN', 'test-token');
   gh = new GitHubMock();
   srv = await serverControl({ githubFetch: gh.fetch });
+  // This file covers the full recorded path (the last safety net); the layers have their own suite.
+  const findings = srv.control.settings.get().findings;
+  srv.control.settings.update({ findings: { ...findings, repro_layers: { ...findings.repro_layers, enabled: false } } });
 });
 afterEach(async () => {
   await agent?.close();
@@ -201,7 +204,7 @@ describe('findings flow', () => {
     const confirmed = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced', 'duplicate');
     expect(confirmed.status).toBe('confirmed');
     expect(confirmed.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
-    expect(confirmed.history.find((h) => h.to === 'reproduced')!.note).toBe('2/3 attempts reproduced');
+    expect(confirmed.history.find((h) => h.to === 'reproduced')!.note).toBe('the full recorded path: 2/3 attempts reproduced');
     expect(gh.calls).toHaveLength(0); // auto_file is off
 
     const filed = await api('POST', `/api/v1/findings/${s.finding_id}/actions`, { action: 'file_issue', note: null });
@@ -262,10 +265,13 @@ describe('findings flow', () => {
   });
 
   it.each([
-    [['reproduced', 'not_reproduced', 'not_reproduced'], 'flaky', '1/3 attempts reproduced'],
-    [['not_reproduced', 'path_failed', 'not_reproduced'], 'not_reproduced', '0/3 attempts reproduced, 1 with a broken path'],
-    [['reproduced', 'reproduced', 'reproduced'], 'confirmed', '3/3 attempts reproduced'],
-    [['reproduced', 'error', 'reproduced'], 'confirmed', '2/2 attempts reproduced'],
+    [['reproduced', 'not_reproduced', 'not_reproduced'], 'flaky', 'the full recorded path: 1/3 attempts reproduced (fewer than needed)'],
+    // Only attempts that reached the trigger say "not reproduced"; the broken one says nothing.
+    [['not_reproduced', 'path_failed', 'not_reproduced'], 'not_reproduced', '2 attempts reached the trigger; none showed the symptom'],
+    [['reproduced', 'reproduced', 'reproduced'], 'confirmed', 'the full recorded path: 3/3 attempts reproduced'],
+    [['reproduced', 'error', 'reproduced'], 'confirmed', 'the full recorded path: 2/2 attempts reproduced'],
+    // No attempt reached the trigger: inconclusive, never "not reproduced".
+    [['path_failed', 'path_failed', 'path_failed'], 'inconclusive', 'the path never reached the trigger'],
   ] as const)('repro outcomes %j → %s', async (outcomes, status, note) => {
     const { jobId, steps } = await exploreSteps();
     const s = suspect(steps);
@@ -273,10 +279,11 @@ describe('findings flow', () => {
     await waitFinding(s.finding_id, 'repro_queued');
     await finishJob(jobId);
     await playRepro([...outcomes]);
-    const f = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced');
+    const f = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced', 'inconclusive');
     expect(f.status).toBe(status);
     expect(f.repro_attempts).toHaveLength(3);
-    expect(f.history.find((h) => ['reproduced', 'flaky', 'not_reproduced'].includes(h.to))!.note).toBe(note);
+    expect(f.history.find((h) => ['reproduced', 'flaky', 'not_reproduced', 'inconclusive'].includes(h.to))!.note).toBe(note);
+    if (status === 'inconclusive') expect(f.inconclusive_reason).toBe(note);
   });
 
   it('auto-files when the project says so, and a GitHub failure leaves the finding confirmed', async () => {
@@ -397,8 +404,10 @@ describe('findings flow', () => {
     const p = srv.control.store.project('prj_taskboard');
     srv.control.store.putProject({ ...p, personas: [] });
     await finishJob(jobId);
-    const f = await waitFinding(s.finding_id, 'not_reproduced');
-    expect(f.history.at(-1)!.note).toContain('cannot assign');
+    // A lost job is not evidence: inconclusive with the reason, and retryable.
+    const f = await waitFinding(s.finding_id, 'inconclusive', 'not_reproduced');
+    expect(f.status).toBe('inconclusive');
+    expect(f.inconclusive_reason).toBeTruthy();
     expect(agent.connected).toBe(true);
     expect(agent.closeCode).toBeNull();
   });
