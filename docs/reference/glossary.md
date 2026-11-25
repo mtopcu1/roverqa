@@ -22,6 +22,8 @@ One term per concept, used the same way in every doc, the dashboard and the code
 |---|---|
 | **Project** | One target app and everything about it: personas, credentials, map, findings (`prj_…`). |
 | **Target app** | The app under test. User docs say "your app"; the sample is **TaskBoard**. |
+| **App instance** | One copy of the target app with its own URL, reset and data. Control gives it to one job at a time ([app-instances.md](app-instances.md)). |
+| **Fresh start** | The reset of the job's app before every discovery or mission session. A failed reset stops the session. |
 | **Persona** | Who an agent pretends to be: name, a short prompt, habits (hints), viewport, locale (`per_…`). |
 | **Test credential** | A login or value for a test account, referenced as `{{cred:name}}`. Typed by the agent, never shown to the brain. |
 | **Known limit** | By-design behaviour, in plain words. Matching suspects are not reported. |

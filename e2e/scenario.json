@@ -289,6 +289,38 @@
           }
         }
       ]
+    },
+    {
+      "id": "create",
+      "match": "create a task",
+      "to": "board",
+      "actions": [
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the New task button",
+            "selector": "main button.btn.primary:has-text('New task')",
+            "bbox": [0, 0, 0, 0]
+          }
+        },
+        {
+          "type": "Input",
+          "value": "E2E agent task",
+          "target": {
+            "prompt": "the Title field",
+            "selector": "input[placeholder='What needs to be done?']",
+            "bbox": [0, 0, 0, 0]
+          }
+        },
+        {
+          "type": "Tap",
+          "target": {
+            "prompt": "the Create task button",
+            "selector": "button[type=submit]:has-text('Create task')",
+            "bbox": [0, 0, 0, 0]
+          }
+        }
+      ]
     }
   ],
   "steps": [
@@ -348,6 +380,12 @@
       "tool": "act",
       "args": {
         "instruction": "Open Board in the sidebar"
+      }
+    },
+    {
+      "tool": "act",
+      "args": {
+        "instruction": "Create a task named E2E agent task"
       }
     },
     {

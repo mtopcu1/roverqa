@@ -3,6 +3,8 @@
 // - Midscene planning calls get the scripted actions of the act whose `match` appears in the instruction, one per
 //   call, then <complete>; the current screen then becomes the act's `to`.
 // - Grey-zone picks choose the candidate with the current screen's title; deep-locate keeps the first pass.
+// - The current screen is kept per client (each agent container has its own address and its own app), so several
+//   agents can run the script at once. POST /__reset sends every client back to the start screen.
 // Run: node e2e/mock-vision/server.mjs [port]   (SCENARIO=<file> to use another scenario)
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -11,9 +13,16 @@ const scenario = JSON.parse(readFileSync(process.env.SCENARIO ?? new URL('../sce
 const port = Number(process.argv[2] ?? process.env.PORT ?? 8000);
 const MODEL = 'mock-vl-instruct';
 
-let current = scenario.start_screen;
-/** Act in progress: which act and how many of its actions were handed out. */
-let active = null;
+/** Per client: the current screen, and the act in progress (which act and how many of its actions were handed out). */
+const clients = new Map();
+const state = (client) => {
+  let s = clients.get(client);
+  if (!s) {
+    s = { current: scenario.start_screen, active: null };
+    clients.set(client, s);
+  }
+  return s;
+};
 const stats = { calls: 0, describe: 0, plan: 0, grey_zone: 0, locate: 0, symptom: 0, other: 0, max_images: 0 };
 
 function countImages(v) {
@@ -28,45 +37,45 @@ function texts(messages) {
   );
 }
 
-const describeCurrent = () => JSON.stringify(scenario.screens[current]);
+const describeCurrent = (st) => JSON.stringify(scenario.screens[st.current]);
 
-function greyZone(prompt) {
-  const title = String(scenario.screens[current].title ?? '').toLowerCase();
+function greyZone(st, prompt) {
+  const title = String(scenario.screens[st.current].title ?? '').toLowerCase();
   const lines = prompt.split('\n').filter((l) => /^\d+\. /.test(l));
   const hit = lines.find((l) => !l.startsWith('0.') && l.toLowerCase().includes(`title: ${title}`));
   return JSON.stringify({ choice: hit ? Number(hit.split('.')[0]) : 0 });
 }
 
-function plan(userText) {
+function plan(st, userText) {
   const lower = userText.toLowerCase();
   const act = scenario.acts.find((a) => lower.includes(a.match));
   if (!act) return '<planning>Nothing scripted for this instruction.</planning>\n<complete success="false">not scripted</complete>';
-  if (!active || active.id !== act.id) active = { id: act.id, next: 0 };
-  const a = act.actions[active.next];
+  if (!st.active || st.active.id !== act.id) st.active = { id: act.id, next: 0 };
+  const a = act.actions[st.active.next];
   if (!a) {
-    active = null;
+    st.active = null;
     return `<planning>Done.</planning>\n<complete success="true">${act.id} done</complete>`;
   }
-  active.next++;
-  if (active.next === act.actions.length) current = act.to;
+  st.active.next++;
+  if (st.active.next === act.actions.length) st.current = act.to;
   const param = { locate: { prompt: a.target.prompt, bbox_2d: a.target.bbox } };
   if (a.type === 'Input') param.value = a.value;
-  return `<planning>Step ${active.next} of ${act.id}.</planning>\n<log>${a.type} ${a.target.prompt}</log>\n<action-type>${a.type}</action-type>\n<action-param-json>\n${JSON.stringify(param)}\n</action-param-json>`;
+  return `<planning>Step ${st.active.next} of ${act.id}.</planning>\n<log>${a.type} ${a.target.prompt}</log>\n<action-type>${a.type}</action-type>\n<action-param-json>\n${JSON.stringify(param)}\n</action-param-json>`;
 }
 
-function answer(body) {
+function answer(st, body) {
   const all = texts(body.messages ?? []);
   const prompt = all.join('\n');
   stats.calls++;
   stats.max_images = Math.max(stats.max_images, countImages(body.messages));
   if (prompt.includes('STRUCTURE of an app screen')) {
     stats.describe++;
-    active = null;
-    return describeCurrent();
+    st.active = null;
+    return describeCurrent(st);
   }
   if (prompt.includes('Which known screen')) {
     stats.grey_zone++;
-    return greyZone(prompt);
+    return greyZone(st, prompt);
   }
   if (prompt.includes('Find this UI element in the image')) {
     stats.locate++;
@@ -80,7 +89,7 @@ function answer(body) {
     stats.plan++;
     // The instruction is in the user messages; the system prompt holds Midscene's own examples.
     const user = (body.messages ?? []).filter((m) => m.role === 'user');
-    return plan(texts(user).join('\n'));
+    return plan(st, texts(user).join('\n'));
   }
   stats.other++;
   console.log(`unrecognised request: ${prompt.slice(0, 300).replace(/\s+/g, ' ')}`);
@@ -95,15 +104,23 @@ createServer(async (req, res) => {
   }
   if (req.method === 'GET' && req.url === '/__stats') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ...stats, current }));
+    res.end(JSON.stringify({ ...stats, clients: Object.fromEntries([...clients].map(([k, v]) => [k, v.current])) }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/__reset') {
+    clients.clear();
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
     return;
   }
   if (req.method === 'POST' && req.url === '/v1/chat/completions') {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    const content = answer(body);
-    if (process.env.MOCK_VISION_LOG) console.log(`[${stats.calls}] current=${current} -> ${content.slice(0, 160).replace(/\s+/g, ' ')}`);
+    const client = req.socket.remoteAddress ?? 'unknown';
+    const st = state(client);
+    const content = answer(st, body);
+    if (process.env.MOCK_VISION_LOG)
+      console.log(`[${stats.calls}] ${client} current=${st.current} -> ${content.slice(0, 160).replace(/\s+/g, ' ')}`);
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(
       JSON.stringify({
@@ -117,4 +134,4 @@ createServer(async (req, res) => {
     return;
   }
   res.writeHead(404).end();
-}).listen(port, '0.0.0.0', () => console.log(`mock vision on :${port}, start screen ${current}`));
+}).listen(port, '0.0.0.0', () => console.log(`mock vision on :${port}, start screen ${scenario.start_screen}`));
