@@ -56,6 +56,8 @@ sequenceDiagram
    Connected as rover-qa-<APP_NAME>[bot] · repo <OWNER>/<REPO> · token valid
    ```
 
+   `<APP_NAME>` is your app's URL name; `<OWNER>/<REPO>` is the issues repo.
+
 5. **Send a test issue.** Click **Send test issue**. Rover files "Rover QA connection test" in the repo, closes it at once and shows the link.
 
 ## Check it works
