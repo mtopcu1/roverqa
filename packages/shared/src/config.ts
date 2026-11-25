@@ -252,6 +252,13 @@ export const Timeouts = named(
     act_replan_limit: z.number().int().positive().default(8),
     /** Wait after an action before the after-screenshot (animations settle). */
     settle_ms: z.number().int().nonnegative().default(600),
+    /**
+     * Grace period: when the after-screenshot shows no change, keep checking (local pixel diffs every
+     * GRACE_CHECK_MS, no vision calls) until the screen changes or this ends, before clicking again. 0 = off.
+     */
+    grace_ms: z.number().int().nonnegative().default(3000),
+    /** A first visible change later than this after an act raises a "Slow response" finding. */
+    slow_response_ms: z.number().int().positive().default(1000),
     /** Graceful stop: finish the step, flush, exit. Hard kill after this. */
     stop_grace_ms: z.number().int().positive().default(60_000),
     /** App start until APP_READY. */
@@ -264,6 +271,8 @@ export const Timeouts = named(
 );
 export type Timeouts = z.infer<typeof Timeouts>;
 export const DEFAULT_TIMEOUTS: Timeouts = Timeouts.parse({});
+/** How often the grace period checks the screen for a change (`timeouts.grace_ms`); also the resolution of response times. */
+export const GRACE_CHECK_MS = 250;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Credentials (spec §10): only names and metadata in config. Values live encrypted in control.
