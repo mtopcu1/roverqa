@@ -3,7 +3,7 @@
 // step no longer matches the recording), the attempt is redone with AI-located steps from the break on; if that
 // breaks too, an optional brain-guided attempt reproduces from the reported steps.
 import { execFile } from 'node:child_process';
-import type { JobAssignment, ReproAttempt, ReproStep, UsageRecord } from '@roverqa/shared';
+import type { JobAssignment, ReproAttempt, ReproStep, SetupAction, UsageRecord } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
@@ -81,7 +81,46 @@ export class ReproRunner {
     return this.d.assignment.credentials;
   }
 
+  /**
+   * The brain-guided fallback, for confirmation repros only. A `shorten` job tests one candidate path of the repro
+   * cause analysis: reproducing from the reported steps instead would prove nothing about that path.
+   */
+  private get brain(): BrainRepro | null {
+    return this.plan.purpose === 'shorten' ? null : (this.d.brain ?? null);
+  }
+
+  /** A layer-3 setup action (wait, reload, scroll, act): performed as described, never replayed from a recording. */
+  private async runSetup(h: ReplayDriver, a: SetupAction): Promise<string | null> {
+    switch (a.kind) {
+      case 'wait': {
+        // In short slices, so a stop doesn't wait out a long wait.
+        const end = Date.now() + (a.wait_ms ?? 0);
+        while (Date.now() < end) {
+          if (this.d.isStopped?.()) return 'stopped';
+          await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
+        }
+        return null;
+      }
+      case 'reload': {
+        if (!h.browserAction) return 'these hands cannot reload the page';
+        const r = await h.browserAction('reload');
+        return r.ok ? null : r.detail;
+      }
+      case 'scroll':
+        await h.scroll(a.scroll?.direction ?? 'down', a.scroll?.to_end ? 'to_end' : 'page');
+        return null;
+      case 'act': {
+        const out = await h.act(substituteCredentials(a.instruction, this.creds), {
+          timeoutMs: this.d.assignment.timeouts.act_ms,
+          credentials: this.creds,
+        });
+        return out.status === 'failed' ? `setup step failed: ${out.error ?? 'unknown'}` : null;
+      }
+    }
+  }
+
   private async runStep(h: ReplayDriver, s: ReproStep, ai: boolean): Promise<string | null> {
+    if (s.setup) return this.runSetup(h, s.setup);
     const scroll = parseScrollInstruction(s.instruction);
     if (scroll) {
       await h.scroll(scroll.direction, scroll.amount);
@@ -190,7 +229,7 @@ export class ReproRunner {
     let mode: 'replay' | 'ai_steps' = this.aiFrom === null ? 'replay' : 'ai_steps';
     let lastBreak: { at: number; why: string } | null = null;
     const viaBrain = async (h: ReplayDriver, at: number): Promise<Attempt> => {
-      const b = await this.d.brain!.run(h, this.plan);
+      const b = await this.brain!.run(h, this.plan);
       if (!b.ok) return done({ mode: 'brain', note: b.note, outcome: 'path_failed', failed_at_step: at, vision_check: null });
       const vc = await this.check(h);
       return done({
@@ -205,11 +244,11 @@ export class ReproRunner {
       let h: ReplayDriver | null = null;
       try {
         h = await this.fresh();
-        if (this.brainFrom !== null && this.d.brain) return await viaBrain(h, this.brainFrom);
+        if (this.brainFrom !== null && this.brain) return await viaBrain(h, this.brainFrom);
         const r = await this.drive(h, mode === 'ai_steps' ? this.aiFrom : null);
         if (r.ok) {
           const vc = await this.check(h);
-          if (vc?.answer !== 'yes' && r.diverged && (mode === 'replay' || (this.d.brain && this.brainFrom === null))) {
+          if (vc?.answer !== 'yes' && r.diverged && (mode === 'replay' || (this.brain && this.brainFrom === null))) {
             // Not seen, and the path went off the recording: treat it as a break and fall back.
             lastBreak = r.diverged;
             this.log(`${mode} diverged at step ${r.diverged.at + 1} and the symptom wasn't seen: ${r.diverged.why}`);
@@ -245,7 +284,7 @@ export class ReproRunner {
           mode = 'ai_steps';
           continue;
         }
-        if (this.d.brain) {
+        if (this.brain) {
           this.brainFrom = r.at;
           await h.close().catch(() => {});
           h = await this.fresh();
