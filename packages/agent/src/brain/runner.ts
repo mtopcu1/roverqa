@@ -27,6 +27,17 @@ export interface BrainRunnerOptions {
   /** Give up after this many parts in a row that fail without starting a session. */
   maxConsecutiveFailures?: number;
   now?: () => number;
+  /**
+   * Opt-in context reset (brain.context_reset): checked between parts. When `shouldReset()` says so, the brain is
+   * first asked (on the resumed session) to write down its open leads and questions, then the next part starts a
+   * fresh Claude session whose first prompt is `brief(thatText)`. Same Rover session, browser and steps.
+   */
+  contextReset?: {
+    shouldReset: () => boolean;
+    leadsPrompt: string;
+    brief: (leads: string | null) => string;
+    onReset?: () => void;
+  };
 }
 
 export interface BrainRunResult {
@@ -102,6 +113,9 @@ export class BrainRunner {
     let toolCalls = 0;
     let lastText: string | null = null;
     let error: string | null = null;
+    /** Context of the current Claude session only (a reset starts a small one). */
+    let sessionPeak = 0;
+    let nextPrompt: string | null = null;
     const maxFail = this.o.maxConsecutiveFailures ?? 3;
 
     const finish = (endReason: BrainEndReason): BrainRunResult => ({
@@ -120,11 +134,13 @@ export class BrainRunner {
       if (this.o.isStopped() || this.killed) return finish('stopped');
       if (this.o.deadline && now() >= this.o.deadline.getTime()) return finish('timeout');
 
-      const prompt = parts === 0 || !sessionId ? this.o.firstPrompt : this.o.continuation.prompt;
+      const prompt = nextPrompt ?? (parts === 0 || !sessionId ? this.o.firstPrompt : this.o.continuation.prompt);
+      nextPrompt = null;
       const part = await this.runPart(prompt, sessionId);
       parts++;
       toolCalls += part.toolUses;
       peak = Math.max(peak, part.peakContext);
+      sessionPeak = Math.max(sessionPeak, part.peakContext);
       if (part.lastText) lastText = part.lastText;
       if (part.sessionId) sessionId = part.sessionId;
 
@@ -140,9 +156,22 @@ export class BrainRunner {
       if (this.o.isDone()) return finish('done');
       if (this.o.isStopped() || this.killed) return finish('stopped');
       if (this.o.deadline && now() >= this.o.deadline.getTime()) return finish('timeout');
-      if (peak >= this.o.cutoffTokens) return finish('context_cutoff');
+      if (sessionPeak >= this.o.cutoffTokens) return finish('context_cutoff');
       idle = part.toolUses === 0 ? idle + 1 : 0;
       if (idle >= this.o.continuation.max_idle_continuations) return finish('idle');
+      const reset = this.o.contextReset;
+      if (reset && sessionId && part.toolUses > 0 && reset.shouldReset()) {
+        const notes = await this.runPart(reset.leadsPrompt, sessionId);
+        parts++;
+        toolCalls += notes.toolUses;
+        peak = Math.max(peak, notes.peakContext);
+        if (this.o.isDone()) return finish('done');
+        if (this.o.isStopped() || this.killed) return finish('stopped');
+        nextPrompt = reset.brief(notes.texts.length ? notes.texts.join('\n\n') : null);
+        sessionId = null;
+        sessionPeak = 0;
+        reset.onReset?.();
+      }
     }
   }
 
@@ -155,6 +184,8 @@ export class BrainRunner {
     toolUses: number;
     peakContext: number;
     lastText: string | null;
+    /** All text blocks of the part, in order. */
+    texts: string[];
     sawResult: boolean;
     error: string | null;
   }> {
@@ -164,6 +195,7 @@ export class BrainRunner {
       let toolUses = 0;
       let peakContext = 0;
       let lastText: string | null = null;
+      const texts: string[] = [];
       let sawResult = false;
       let resultError: string | null = null;
       let stderr = '';
@@ -182,7 +214,10 @@ export class BrainRunner {
         for (const e of events) {
           if (e.kind === 'init' && e.sessionId) sessionId = e.sessionId;
           if (e.kind === 'tool_use') toolUses++;
-          if (e.kind === 'text') lastText = e.text;
+          if (e.kind === 'text') {
+            lastText = e.text;
+            texts.push(e.text);
+          }
           if (e.kind === 'message_usage') peakContext = Math.max(peakContext, e.context);
           if (e.kind === 'result') {
             sawResult = true;
@@ -213,6 +248,7 @@ export class BrainRunner {
           toolUses,
           peakContext,
           lastText,
+          texts,
           sawResult,
           error: resultError ?? (stderr.trim().slice(-500) || null),
         });

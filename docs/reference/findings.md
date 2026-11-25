@@ -129,6 +129,7 @@ Committed through the git data API (blobs → tree → commit → ref), so the t
 | Path | Content |
 |---|---|
 | `rover/<finding_id>/report.md` | The issue body with relative image links |
+| `rover/<finding_id>/repro.pdf` | The full repro as one PDF: a cover and one page per step ([issue-format.md](../issue-format.md#repro-pdf)) |
 | `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`), exact actions |
 | `rover/<finding_id>/replay.yaml` | The short replay shown in the issue's "For agents" section |
 | `rover/<finding_id>/symptom.png` | What the symptom check looked at (the full screenshot; a crop only with `symptom_decision_on_full: false`) |
