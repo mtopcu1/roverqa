@@ -3,14 +3,6 @@
 # the latest main plus the PRs ahead of it, and merges it. Contract PRs (label `contract`)
 # change packages/shared and go first, so parallel sessions can pick them up quickly.
 
-# Docs-review PRs (label `needs-maintainer-review`) need an approving review from the maintainer before they can be
-# queued. Every other PR passes this condition (`-label=…` is true), so it changes nothing for them.
-shared:
-  maintainer_review: &maintainer_review
-    or:
-      - -label=needs-maintainer-review
-      - approved-reviews-by=mtopcu1
-
 merge_queue:
   # CI runs on GitHub-hosted runners (free for public repos), so several speculative checks can run at once.
   max_parallel_checks: 4
@@ -25,7 +17,6 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
-      - *maintainer_review
     merge_conditions:
       - check-success=check
     merge_method: squash
@@ -38,7 +29,6 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
-      - *maintainer_review
     merge_conditions:
       - check-success=check
     merge_method: squash

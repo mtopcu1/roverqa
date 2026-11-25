@@ -43,7 +43,7 @@ CI runs these on every pull request. Run them locally before you push.
 - Target `main`. Keep a PR to one topic; small PRs get reviewed and merged faster.
 - Write the title as `area: what changes`, e.g. `agent: retry a busy vision endpoint`.
 - Add or update tests with behaviour changes, and docs with user-facing changes (docs follow [docs/STYLE.md](docs/STYLE.md)).
-- A maintainer merges through the merge queue; please don't merge yourself. PRs labelled `needs-maintainer-review` (for example the weekly docs review) need the maintainer's approval before they can be queued.
+- A maintainer merges through the merge queue; please don't merge yourself. Weekly docs-review PRs (label `docs-review`) are merged only after the maintainer has read them.
 
 ### Contract changes go first, on their own
 

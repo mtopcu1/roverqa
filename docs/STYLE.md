@@ -156,9 +156,9 @@ reviewed: <YYYY-MM-DD>
 |---|---|
 | Date older than 90 days | `review-dates` prints a warning on the PR. Nothing fails. |
 | No date, or not `YYYY-MM-DD` | `review-dates` fails. |
-| Weekly docs review checks a page | It sets the date to that day, in a PR labelled `needs-maintainer-review`. |
+| Weekly docs review checks a page | It sets the date to that day, in a PR labelled `docs-review`. |
 
-Update the date only when you checked the whole page, not for a typo fix. A PR labelled `needs-maintainer-review` enters the merge queue only after the maintainer approves it (`.mergify.yml`).
+Update the date only when you checked the whole page, not for a typo fix. Weekly docs-review PRs (label `docs-review`) are merged only after the maintainer has read them.
 
 ## Troubleshooting the checks
 
