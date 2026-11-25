@@ -413,7 +413,11 @@ export class MapEngine {
       if (done.has(projectId) && !opts.force) continue;
       const counts = () => ({
         screens: one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ?', projectId)!.n,
-        open_pairs: one<{ n: number }>(this.db, "SELECT COUNT(*) AS n FROM uncertain_pairs WHERE project_id = ? AND status = 'open'", projectId)!.n,
+        open_pairs: one<{ n: number }>(
+          this.db,
+          "SELECT COUNT(*) AS n FROM uncertain_pairs WHERE project_id = ? AND status = 'open'",
+          projectId,
+        )!.n,
       });
       const before = counts();
       // 1. The old map: screen per observation, canonical and name per screen.
@@ -508,7 +512,8 @@ export class MapEngine {
         unique(g.map(screenOf).filter((x): x is string => !!x)),
       );
       for (let i = 0; i < groups.length; i++)
-        for (let j = i + 1; j < groups.length; j++) for (const a of groups[i]!) for (const b of groups[j]!) if (a !== b) apart.add(pairKey(a, b));
+        for (let j = i + 1; j < groups.length; j++)
+          for (const a of groups[i]!) for (const b of groups[j]!) if (a !== b) apart.add(pairKey(a, b));
     }
     for (const r of all<{ observation_id: string; candidate_anchor: string | null }>(
       this.db,
