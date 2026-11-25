@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { BrainConfig } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
-import { BrainRunner, claudeArgs, claudeEnv } from '../src/brain/runner.js';
+import { compactBrief, LEADS_PROMPT, ResetPolicy } from '../src/brain/reset.js';
+import { BrainRunner, type BrainRunnerOptions, claudeArgs, claudeEnv } from '../src/brain/runner.js';
 import { type StreamEvent, StreamParser } from '../src/brain/stream.js';
 import { SessionHost } from '../src/host/session.js';
 import { startToolBridge, type ToolBridge } from '../src/mcp/bridge.js';
@@ -103,7 +104,10 @@ describe('continuation loop (fake claude binary)', () => {
     await vision.stop();
   });
 
-  function setup(plan: unknown[], over: { cutoff?: number; deadline?: Date | null; maxIdle?: number } = {}) {
+  function setup(
+    plan: unknown[],
+    over: { cutoff?: number; deadline?: Date | null; maxIdle?: number; reset?: BrainRunnerOptions['contextReset'] } = {},
+  ) {
     host = new SessionHost(
       sessionContext(),
       new FakeHands(SCREENS.list, [{ after: SCREENS.detail }, { after: SCREENS.dialog }, { after: SCREENS.list }]),
@@ -135,6 +139,7 @@ describe('continuation loop (fake claude binary)', () => {
       deadline: over.deadline ?? null,
       isDone: () => h.doneResult !== null,
       isStopped: () => h.stopping,
+      ...(over.reset ? { contextReset: over.reset } : {}),
       onEvent: (e) => {
         events.push(e);
         if (e.kind === 'text') h.setBrainThought(e.text);
@@ -173,6 +178,39 @@ describe('continuation loop (fake claude binary)', () => {
     expect(h.doneResult).toEqual({ outcome: 'completed', summary: 'finished' });
   });
 
+  it('opt-in context reset: asks for the open leads, then starts a fresh session with the compact brief', async () => {
+    let resets = 0;
+    let asked = 0;
+    const { runner, invocations } = setup(
+      [
+        { tools: [{ name: 'look' }, { name: 'act', args: { instruction: 'click Tasks' } }] },
+        { text: 'Lead: the list counter looked one too high after Archive. Question: does Undo restore it?' },
+        { tools: [{ name: 'done', args: { outcome: 'completed', summary: 'finished' } }] },
+      ],
+      {
+        reset: {
+          shouldReset: () => asked++ === 0,
+          leadsPrompt: LEADS_PROMPT,
+          brief: (leads) => compactBrief(host.journal(), leads),
+          onReset: () => resets++,
+        },
+      },
+    );
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'done', parts: 3 });
+    expect(resets).toBe(1);
+    const inv = invocations();
+    const resumed = inv.map((i) => (i.args.includes('--resume') ? i.args[i.args.indexOf('--resume') + 1] : null));
+    expect(resumed).toEqual([null, 'sess-1', null]);
+    expect(inv[1]!.stdin).toBe(LEADS_PROMPT);
+    expect(inv[2]!.stdin).toMatch(/^Context reset: you are continuing the same exploration session/);
+    expect(inv[2]!.stdin).toContain('Lead: the list counter looked one too high after Archive. Question: does Undo restore it?');
+    expect(inv[2]!.stdin).toMatch(/Steps so far: 2\./);
+    expect(inv[2]!.stdin).toMatch(/#2 act "click Tasks"/);
+    // The system prompt (persona, rules, briefing) is passed again to the fresh session.
+    expect(inv[2]!.args[inv[2]!.args.indexOf('--system-prompt') + 1]).toBe('persona');
+  });
+
   it('stops after too many continuations without a tool call', async () => {
     const { runner } = setup([{ tools: [{ name: 'look' }] }, { text: 'I am done exploring.' }], { maxIdle: 2 });
     const r = await runner.run();
@@ -207,5 +245,50 @@ describe('continuation loop (fake claude binary)', () => {
     const r = await runner.run();
     expect(r.endReason).toBe('error');
     expect(r.parts).toBe(3);
+  });
+});
+
+describe('context reset policy and brief', () => {
+  const cfg = (over: object = {}) => ({ enabled: true, after_steps: 3, at_area_change: true, ...over });
+
+  it('resets only after enough steps AND an area change', () => {
+    const p = new ResetPolicy(cfg());
+    expect(p.shouldReset(1, 'Tasks')).toBe(false);
+    expect(p.shouldReset(2, 'Projects')).toBe(false); // area changed, too few steps
+    expect(p.shouldReset(5, 'Projects')).toBe(false); // enough steps, same area
+    expect(p.shouldReset(6, 'Settings')).toBe(true);
+    expect(p.shouldReset(7, 'Tasks')).toBe(false); // counted from the reset
+    expect(p.shouldReset(9, 'Projects')).toBe(true);
+  });
+
+  it('without at_area_change, after_steps alone decides; disabled never resets', () => {
+    const p = new ResetPolicy(cfg({ at_area_change: false }));
+    expect(p.shouldReset(3, 'Tasks')).toBe(true);
+    expect(p.shouldReset(5, 'Tasks')).toBe(false);
+    expect(new ResetPolicy(cfg({ enabled: false })).shouldReset(100, 'X')).toBe(false);
+    expect(BrainConfig.parse({}).context_reset.enabled).toBe(false);
+  });
+
+  it('the brief carries the journal and the full notes', () => {
+    const notes = `1. ${'lead '.repeat(400)}\n2. open question`;
+    const b = compactBrief(
+      {
+        steps: 31,
+        screen: 'Settings › form',
+        area: 'Settings',
+        areas: [
+          ['Tasks', 20],
+          ['Settings', 11],
+        ],
+        screens: ['Tasks › list', 'Settings › form'],
+        suspects: ['Counter off by one'],
+        recent: ['#31 act "open Settings" → exit (on Settings › form)'],
+      },
+      notes,
+    );
+    expect(b).toContain('Areas visited (steps): Tasks (20), Settings (11).');
+    expect(b).toContain("Already reported (don't report again): Counter off by one.");
+    expect(b).toContain(notes);
+    expect(b).toMatch(/Start with look\(\)\.$/);
   });
 });

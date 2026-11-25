@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
+import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
 import type { ControlLink } from './host/link.js';
-import { SessionHost } from './host/session.js';
+import { brainSwitches, SessionHost } from './host/session.js';
 import { startToolBridge } from './mcp/bridge.js';
 import { runReproJob } from './repro/index.js';
 import type { Hands } from './runtime/hands.js';
@@ -289,6 +290,8 @@ export class JobRunner {
       this.d.onHeartbeatState?.({ sessionId, lastStepSeq: host.lastStepSeq || null, contextTokens: this.contextTokens });
     };
 
+    const resetCfg = brainSwitches({ brain: a.brain }).context_reset;
+    const resetPolicy = resetCfg.enabled ? new ResetPolicy(resetCfg) : null;
     this.brain = new BrainRunner({
       claudeBin: this.d.claudeBin,
       model: brainModel,
@@ -310,6 +313,19 @@ export class JobRunner {
       isStopped: () => this.stopped,
       onEvent,
       onStderr: (l) => this.log(`claude: ${l}`),
+      ...(resetPolicy
+        ? {
+            contextReset: {
+              shouldReset: () => resetPolicy.shouldReset(host.lastStepSeq, host.currentArea),
+              leadsPrompt: LEADS_PROMPT,
+              brief: (leads: string | null) => compactBrief(host.journal(), leads),
+              onReset: () => {
+                host.count('brain_resets');
+                this.log(`brain context reset at step ${host.lastStepSeq} (area ${host.currentArea ?? 'unknown'})`);
+              },
+            },
+          }
+        : {}),
     });
     const brain = await this.brain.run();
     const endReason: AgentSession['end_reason'] =
