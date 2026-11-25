@@ -52,6 +52,19 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 
 Findings are attributed to the job's latest pick before they were reported, so run metrics can compare findings per pick type ([settings.md](settings.md#run-metrics)).
 
+## Autopilot (opt-in)
+
+With `brain.autopilot_obvious_steps` on (default **off**), Rover takes the obvious next step itself instead of waiting for the brain to pick.
+
+| Condition (all must hold) | Then |
+|---|---|
+| The act succeeded, the screen is not new, its arrival checklist is done, and the pushed shortlist has exactly one target | Rover calls `pick_target` on it (why: `(autopilot) …`), routes there, and returns the new screen, its checklist and a `Hint: Autopilot: …` line in the act result |
+
+The pick is recorded like any other shortlist pick. Suspects still come only from the brain through `report_suspect` and the gate. Counter: `autopilot_steps` (route steps taken, at least 1 per autopilot pick).
+
+> [!NOTE]
+> Quality effect: unknown. Measure `autopilot_steps`, screens visited and findings per hour against runs with it off. A route that fails during autopilot is reported to the brain as suspicious, like any broken known path.
+
 ## Check it works
 
 ```bash
@@ -69,3 +82,4 @@ curl -s -H "authorization: Bearer <API_TOKEN>" "<CONTROL_URL>/api/v1/runs/<RUN_I
 | `brake` is set on every shortlist | One area holds more than 25 % of this agent's steps; the shortlist sends it elsewhere until the share drops. |
 | Acts come back "Refused by the diversity brake" | Expected while the agent is in an area above 25 %: it should `pick_target` a listed target elsewhere. After 2 refusals in a row the next act passes, so a dialog can be closed. |
 | Many `override` picks | Claude prefers its own targets. Compare findings per pick type in **Runs → Run metrics** before changing weights. |
+| With autopilot on, the brain seems to skip screens | The autopilot only fires when the checklist is done and there is one target; compare `autopilot_steps` with screens visited, or turn it off. |
