@@ -52,7 +52,7 @@ test('map shows a card per screen, overlays as badges, and opens the detail pane
   expect(await page.getByTestId('overlay-badge').count()).toBe(4);
   await page.locator('[data-screen="scr_tasks"] .screen-main').click();
   await expect(page.getByTestId('screen-panel').getByText('Tasks › List')).toBeVisible();
-  await expect(page.getByTestId('review-list').getByRole('button', { name: 'Same screen' })).toBeVisible();
+  await expect(page.getByTestId('review-list').getByRole('button', { name: 'Same screen' }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
