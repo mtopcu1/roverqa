@@ -9,10 +9,14 @@
 //   rover/<finding_id>/symptom-before.png the same region before the trigger (before/after checks)
 //   rover/<finding_id>/repro-<n>.png      the symptom check image of each reproduced attempt
 //   rover/<finding_id>/steps/<nn>.png     the recorded screenshot after each repro step
+//   rover/<finding_id>/timing-<n>.png     slow response / no reaction / second click: before the click, after the
+//                                         grace period (or the first change), after the second click
 //   rover/<finding_id>/repro.pdf          the full repro as one PDF: a cover and one page per step (repro-pdf.ts)
 import {
   CRED_REF_PATTERN,
+  FINDING_KIND_UI,
   type Finding,
+  findingKind,
   REPRO_LAYER_UI,
   type ReproLayer,
   type ReproStep,
@@ -21,6 +25,7 @@ import {
   type Severity,
 } from '@roverqa/shared';
 import { trimToStateChanges } from '../findings/repro-plan.js';
+import { seconds } from '../findings/timing.js';
 import type { EvidenceFile } from './client.js';
 
 /** Recorded step screenshots committed at most (the last ones, nearest the symptom). */
@@ -60,7 +65,7 @@ export const emptyContext = (): IssueContext => ({
   closest: null,
 });
 
-type ImageRole = 'symptom' | 'symptom_before' | 'repro' | 'step';
+type ImageRole = 'symptom' | 'symptom_before' | 'repro' | 'step' | 'timing';
 export interface EvidenceImage {
   path: string;
   caption: string;
@@ -146,11 +151,14 @@ export function buildEvidence(
         role: 'repro',
       });
     });
+  timingFrames(f).forEach((e, i) => {
+    addImage(e.image.sha256, { path: `${dir}/timing-${i + 1}.png`, caption: e.caption, role: 'timing' });
+  });
   const withShots = f.repro_path.map((s, i) => ({ s, i })).filter(({ s }) => s.expected_after);
   for (const { s, i } of withShots.slice(-MAX_STEP_SHOTS))
     addImage(s.expected_after!.sha256, {
       path: `${dir}/steps/${pad(i + 1)}.png`,
-      caption: `After step ${i + 1}: ${maskSecrets(s.instruction)}`,
+      caption: `After step ${i + 1}${afterSecondClick(f, s) ? ' (after the second click)' : ''}: ${maskSecrets(s.instruction)}`,
       role: 'step',
       step: i,
     });
@@ -159,6 +167,51 @@ export function buildEvidence(
   files.push({ path: `${dir}/replay.yaml`, content: Buffer.from(replayYaml(f, ctx)) });
   files.push({ path: `${dir}/report.md`, content: Buffer.from(issueBody(f, ctx, images, (p) => p.slice(dir.length + 1), null, pdf)) });
   return { files, images, pdf };
+}
+
+// ------------------------------------------------------------------------------------------------ response time
+
+/** Frames a timed finding was reported with (before, end of the grace period or first change, second click). */
+export function timingFrames(f: Finding): Extract<Finding['evidence'][number], { kind: 'screenshot' }>[] {
+  if (!f.timing) return [];
+  const out: Extract<Finding['evidence'][number], { kind: 'screenshot' }>[] = [];
+  for (const e of f.evidence)
+    if (e.kind === 'screenshot' && e.step_id === f.reported_step_id && !out.some((x) => x.image.sha256 === e.image.sha256)) out.push(e);
+  return out.slice(0, 3);
+}
+
+/**
+ * True for the trigger step of a finding whose recorded screenshot was taken after a second click (the first click
+ * did nothing for the whole grace period): its caption must never pass it off as the first click's result.
+ */
+function afterSecondClick(f: Finding, s: ReproStep): boolean {
+  const r = f.timing?.discovery.reaction;
+  return !!s.trigger && (r === 'second_click' || r === 'none');
+}
+
+/** "Response time" lines: what was measured at discovery and on each replay, against the grace period and the limit. */
+export function responseSection(f: Finding): string[] | null {
+  const t = f.timing;
+  if (!t) return null;
+  const d = t.discovery;
+  const kind = findingKind(f);
+  const at = (ms: number | null) => (ms == null ? `no change within ${seconds(d.grace_ms)}` : `first change after ${ms} ms`);
+  const discovery =
+    d.reaction === 'second_click'
+      ? `no change within ${seconds(d.grace_ms)}; a second click on the same element worked`
+      : d.reaction === 'none'
+        ? `no change within ${seconds(d.grace_ms)}, also not after a second click`
+        : at(d.response_ms);
+  const out = ['### Response time', '| Run | Measured |', '|---|---|', `| Discovery | ${discovery} |`];
+  f.repro_attempts
+    .filter((a) => a.outcome !== null && a.outcome !== 'error')
+    .forEach((a, i) => {
+      const ms = a.response ? at(a.response.response_ms) : 'not measured';
+      out.push(`| Replay ${(a.index ?? i) + 1} | ${ms}${a.outcome === 'reproduced' ? ' (reproduced)' : ''} |`);
+    });
+  const limit = kind === 'slow_response' ? `; slow from ${d.slow_response_ms} ms` : '';
+  out.push('', `_Grace period ${d.grace_ms} ms, checked every ${d.check_ms} ms${limit}._`);
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ which path
@@ -225,6 +278,8 @@ export function areaLabel(area: string): string {
 export function issueLabels(base: readonly string[], f: Finding | Pick<Finding, 'severity'>, area: string | null = null): string[] {
   const labels = [...base, severityLabel(f.severity)];
   if (area && areaLabel(area) !== 'area:') labels.push(areaLabel(area));
+  const kindLabel = 'kind' in f ? FINDING_KIND_UI[findingKind(f)].issue_label : null;
+  if (kindLabel) labels.push(kindLabel);
   if ('repro_attempts' in f) {
     const { reproduced, attempts } = reproSummary(f);
     if (attempts > 0 && reproduced === 1) labels.push(FLAKY_LABEL);
@@ -246,6 +301,8 @@ export const SEVERITY_COLORS: Record<string, string> = {
   'rover:repro-recorded': '1d76db',
   'rover:repro-inferred': '8a63d2',
   'rover:repro-unexplained': 'e4a11b',
+  'rover:performance': 'f9d0c4',
+  'rover:no-reaction': 'b60205',
 };
 
 const REPRO_LABEL_MEANING: Record<string, string> = {
@@ -261,6 +318,8 @@ export function labelDescription(name: string): string {
   if (name === FLAKY_LABEL) return 'Reproduced 1 of 3 times';
   if (name === INTENDED_LABEL) return 'Set by a human: Rover records it as a known limit and stops flagging it';
   if (REPRO_LABEL_MEANING[name]) return REPRO_LABEL_MEANING[name]!;
+  const kind = Object.values(FINDING_KIND_UI).find((k) => k.issue_label === name);
+  if (kind) return kind.description;
   return 'Found by Rover QA';
 }
 
@@ -499,6 +558,8 @@ export function issueBody(
     '### Actual',
     mdEscape(sentence(maskSecrets(f.actual))),
   ];
+  const response = responseSection(f);
+  if (response) out.push('', ...response);
   if (key) out.push('', `![${cell(mdEscape(key.caption))}](${link(key.path)})`);
   const full = fullPathSection(f);
   if (full) out.push('', ...full);
@@ -512,7 +573,8 @@ export function issueBody(
     for (const im of steps) {
       const s = f.repro_path[im.step!]!;
       const seen = (s.expected_screen_id && ctx.screen_names.get(s.expected_screen_id)) || boldLabels(s.instruction, typedIn(s));
-      out.push(`| ${im.step! + 1} | ![](${link(im.path)}) | ${cell(seen)}${s.trigger ? ' (symptom)' : ''} |`);
+      const mark = s.trigger ? (afterSecondClick(f, s) ? ' (symptom, after the second click)' : ' (symptom)') : '';
+      out.push(`| ${im.step! + 1} | ![](${link(im.path)}) | ${cell(seen)}${mark} |`);
     }
     out.push('');
   }
@@ -520,6 +582,14 @@ export function issueBody(
   const after = images.find((im) => im.role === 'symptom');
   if (before && after)
     out.push('| Before the trigger | After |', '|---|---|', `| ![](${link(before.path)}) | ![](${link(after.path)}) |`, '');
+  const timing = images.filter((im) => im.role === 'timing');
+  if (timing.length)
+    out.push(
+      `| ${timing.map((im) => cell(mdEscape(im.caption))).join(' | ')} |`,
+      `|${timing.map(() => '---|').join('')}`,
+      `| ${timing.map((im) => `![](${link(im.path)})`).join(' | ')} |`,
+      '',
+    );
   for (const im of images.filter((x) => x.role === 'repro')) out.push(`![${cell(mdEscape(im.caption))}](${link(im.path)})`, '');
   out.push('**Checks**');
   if (check)

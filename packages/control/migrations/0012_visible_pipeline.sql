@@ -4,6 +4,7 @@
 --
 -- SQLite can't change a CHECK constraint in place, so `findings` and `repro_attempts` are rebuilt the same way as in
 -- 0006: children are copied aside and recreated, rowids are kept (vec_findings.rowid = findings.rowid).
+-- The columns 0011 added (findings.kind / timing_json, repro_attempts.response_json) are carried over.
 
 CREATE TABLE findings_new (
   rowid               INTEGER PRIMARY KEY,  -- = vec_findings.rowid
@@ -36,14 +37,16 @@ CREATE TABLE findings_new (
   -- Why the finding is `inconclusive` ("couldn't get past sign-in"); null otherwise.
   inconclusive_reason TEXT,
   -- Queue order: higher first; the finding's queued and future jobs carry the same value.
-  priority            INTEGER NOT NULL DEFAULT 0
+  priority            INTEGER NOT NULL DEFAULT 0,
+  kind                TEXT NOT NULL DEFAULT 'bug',
+  timing_json         TEXT
 );
 INSERT INTO findings_new (rowid, id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
     reported_step_id, reported_session_id, reported_at, dedupe_key, duplicate_of, evidence_json, repro_path_json, issue_json, updated_at,
-    gate_json, occurrences, repro_rounds, repro_analysis_json)
+    gate_json, occurrences, repro_rounds, repro_analysis_json, kind, timing_json)
   SELECT rowid, id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
     reported_step_id, reported_session_id, reported_at, dedupe_key, duplicate_of, evidence_json, repro_path_json, issue_json, updated_at,
-    gate_json, occurrences, repro_rounds, repro_analysis_json
+    gate_json, occurrences, repro_rounds, repro_analysis_json, kind, timing_json
   FROM findings;
 
 CREATE TEMP TABLE finding_events_copy AS SELECT * FROM finding_events;
@@ -86,12 +89,14 @@ CREATE TABLE repro_attempts (
   -- 'confirm': the finding's own repro rounds (Finding.repro_attempts); 'shorten': a candidate path of the analysis.
   purpose           TEXT NOT NULL DEFAULT 'confirm',
   -- Why the attempt is inconclusive (or broke): "couldn't get past sign-in", "replay broke at step 4: …".
-  reason            TEXT
+  reason            TEXT,
+  response_json     TEXT
 );
 CREATE INDEX repro_attempts_finding ON repro_attempts (finding_id, started_at);
 INSERT INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json, attempt_index, mode,
-    note, purpose)
-  SELECT id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json, attempt_index, mode, note, purpose
+    note, purpose, response_json)
+  SELECT id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json, attempt_index, mode, note, purpose,
+    response_json
   FROM repro_attempts_copy;
 
 CREATE TABLE repro_layer_jobs (

@@ -3,7 +3,7 @@
 //      normalisation (dedupe_key) or close by embedding (≥ symptom threshold);
 //   2. semantic: embedding of (screen + symptom + steps intent) ≥ dedupe_threshold against existing findings.
 // Duplicates point at the original (the root of any duplicate chain) and raise its occurrence count.
-import type { Finding, FindingStatus } from '@roverqa/shared';
+import { type Finding, type FindingStatus, findingKind } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { blobToVec, cosine, type Embedder, vecToBlob } from '../embedder/index.js';
 import { all, one, type Row } from '../store/rows.js';
@@ -95,8 +95,17 @@ export class Dedupe {
       f.reported_at,
       f.reported_at,
       f.id,
-    ).map((r) => loadFinding(r.id as string));
+    )
+      .map((r) => loadFinding(r.id as string))
+      // A slow response is never a duplicate of a bug on the same element, and vice versa.
+      .filter((c) => findingKind(c) === findingKind(f));
     if (cands.length === 0) return null;
+    // Slow response and no reaction: the same kind on the same element (dedupe_key) is the one rule. Embeddings of
+    // "Slow response: X took 1.8 s" texts are close for any two controls.
+    if (findingKind(f) !== 'bug') {
+      const same = cands.find((c) => c.dedupe_key === f.dedupe_key);
+      return same ? { original_id: this.root(same.id), rule: 'same_screen_symptom', score: 1 } : null;
+    }
     const me = this.vector(f.id) ?? (await this.index(f));
     const myIdentity = this.identity(f);
 
