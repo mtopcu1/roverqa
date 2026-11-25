@@ -137,7 +137,9 @@ describe('describe prompt v2', () => {
   it('asks for elements with confidence, counters and occlusions, and uses the map vocabulary', () => {
     const p = describePrompt({ areas: ['Tasks'], overlays: ['edit task dialog'] });
     expect(p).toContain('Known app areas (reuse these exact names when one fits): Tasks.');
-    expect(p).toContain('Known overlay names (reuse when one fits): edit task dialog.');
+    expect(p).toContain(
+      'Known overlay names (reuse one only for the same dialog: the same action on the same kind of thing; else name it yourself): edit task dialog.',
+    );
     expect(p).toMatch(/"counters"/);
     expect(p).toMatch(/"occlusions"/);
     expect(p).toMatch(/label\|type\|region\|confidence/);
