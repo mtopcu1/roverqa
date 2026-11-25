@@ -127,10 +127,10 @@ The defaults come from a harness that replays observations through the matcher a
 | Matcher | Sample app crawl: screens / extra / wrong merges / queue | Demo map: screens / extra / wrong merges / queue |
 |---|---|---|
 | v2 (text + key bucket) | 59 / 26 / 5 / 29 | 40 / 14 / 0 / 45 |
-| v3 | 38 / 4 / 4 / 0 | 32 / 6 / 0 / 0 |
+| v3 | 39 / 4 / 3 / 0 | 32 / 6 / 0 / 0 |
 
 - "Extra" = screens beyond one per true screen. The queue in the harness has no vision answers, so every v2 pair is a self-pair.
-- v3's 4 wrong merges need the describer: the settings tabs share one area, kind and title, and one search page was described as "tasks".
+- v3's 3 wrong merges need the describer: the settings tabs (and their user menus) share one area, kind and title.
 - Embedders on the same harness (best thresholds each, layout signal on): e5-small scored best; e5-base, e5-large and bge-m3 were not better and cost 2-3× the RAM.
 
 ## Troubleshooting
