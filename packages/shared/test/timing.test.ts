@@ -29,11 +29,20 @@ describe('grace period and timing findings (contract)', () => {
   });
 
   it('act verification, suspect report and repro attempt carry measured responses (all optional)', () => {
-    const response = { reaction: 'within_grace', response_ms: 1500, grace_used: true, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 };
-    expect(ActVerification.parse({ outcome: 'exit', verified: true, method: 'pixel', retried: false, note: null, response }).response).toEqual(
-      response,
-    );
-    expect(ActVerification.parse({ outcome: 'exit', verified: true, method: 'pixel', retried: false, note: null }).response).toBeUndefined();
+    const response = {
+      reaction: 'within_grace',
+      response_ms: 1500,
+      grace_used: true,
+      grace_ms: 3000,
+      check_ms: 250,
+      slow_response_ms: 1000,
+    };
+    expect(
+      ActVerification.parse({ outcome: 'exit', verified: true, method: 'pixel', retried: false, note: null, response }).response,
+    ).toEqual(response);
+    expect(
+      ActVerification.parse({ outcome: 'exit', verified: true, method: 'pixel', retried: false, note: null }).response,
+    ).toBeUndefined();
     const attempt = {
       id: 'rep_01J0000000000000000000000A',
       job_id: 'job_01J0000000000000000000000A',
@@ -43,7 +52,9 @@ describe('grace period and timing findings (contract)', () => {
       failed_at_step: null,
       vision_check: null,
     };
-    expect(ReproAttempt.parse({ ...attempt, response: { response_ms: null, grace_ms: 3000, check_ms: 250 } }).response?.response_ms).toBeNull();
+    expect(
+      ReproAttempt.parse({ ...attempt, response: { response_ms: null, grace_ms: 3000, check_ms: 250 } }).response?.response_ms,
+    ).toBeNull();
     expect(ReproAttempt.parse(attempt).response).toBeUndefined();
     expect(SuspectReport.shape.kind.parse(undefined)).toBeUndefined();
     expect(JobAssignment.shape.repro.unwrap().shape.response_check.parse(undefined)).toBeUndefined();
