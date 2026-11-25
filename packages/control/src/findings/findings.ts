@@ -126,7 +126,7 @@ export class Findings {
           json(gate),
           s.kind ?? 'bug',
           s.timing ? json(s.timing) : null,
-          s.symptom_kind ?? null,
+          s.symptom_kind ?? 'static',
         );
       this.db
         .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, ?, 'agent', ?)")

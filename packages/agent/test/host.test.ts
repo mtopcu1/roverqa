@@ -255,6 +255,7 @@ describe('session host: automatic recording', () => {
       actual: 'error s3cret-pass',
       steps: 'open, save',
       symptom_check: 'Is there an error banner?',
+      symptom_kind: 'static',
     });
     expect(r).toMatchObject({ status: 'suspect', possible_duplicate: null });
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
@@ -276,6 +277,7 @@ describe('session host: automatic recording', () => {
       actual: 'no toast',
       steps: 'save',
       symptom_check: 'Is there a toast?',
+      symptom_kind: 'static',
     });
     expect(r.status).toBe('rejected_at_gate');
     expect(r.message).toContain('No toast.');
