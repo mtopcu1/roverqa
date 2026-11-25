@@ -3,6 +3,7 @@
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
 import { ControlError } from '../util/errors.js';
 import { type FetchLike, GitHubClient } from './client.js';
+import { withGitHubErrors } from './errors.js';
 import {
   buildEvidence,
   emptyContext,
@@ -39,9 +40,20 @@ export class IssueFiler {
     return new GitHubClient(token, gh.repo, this.d.fetch, this.d.apiBase);
   }
 
+  /** Throws a ControlError with a readable message when GitHub refuses (see errors.ts). */
   async file(project: ProjectConfig, f: Finding, note: string | null, ctx: IssueContext = emptyContext()): Promise<IssueLink> {
-    const gh = project.github!;
     const client = this.client(project);
+    return withGitHubErrors(client.repo, () => this.fileWith(client, project, f, note, ctx));
+  }
+
+  private async fileWith(
+    client: GitHubClient,
+    project: ProjectConfig,
+    f: Finding,
+    note: string | null,
+    ctx: IssueContext,
+  ): Promise<IssueLink> {
+    const gh = project.github!;
     const ev = buildEvidence(f, this.d.readBlob, ctx, { pdf: await this.pdf(f) });
     const sha = await client.commitFiles(gh.evidence_branch, ev.files, `rover: evidence for ${f.id}\n\n${f.title}`);
     const body = issueBody(f, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf);
@@ -80,7 +92,8 @@ export class IssueFiler {
 
   /** Current state and labels of the finding's issue. */
   async issueState(project: ProjectConfig, issue: number): Promise<{ state: 'open' | 'closed'; labels: string[] }> {
-    return this.client(project).getIssue(issue);
+    const client = this.client(project);
+    return withGitHubErrors(client.repo, () => client.getIssue(issue));
   }
 
   /**
@@ -94,7 +107,8 @@ export class IssueFiler {
     const next: IssueLink = { ...issue, seen_again_count: issue.seen_again_count + 1 };
     const last = issue.last_seen_again_comment_at ? Date.parse(issue.last_seen_again_comment_at) : null;
     if (last === null || now.getTime() - last >= policy.seen_again_throttle_hours * 3_600_000) {
-      await this.client(project).comment(issue.number, seenAgainComment(dup, (original.occurrences ?? 1) + 1));
+      const client = this.client(project);
+      await withGitHubErrors(client.repo, () => client.comment(issue.number, seenAgainComment(dup, (original.occurrences ?? 1) + 1)));
       next.last_seen_again_comment_at = now.toISOString();
     }
     return next;

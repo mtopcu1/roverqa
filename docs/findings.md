@@ -51,7 +51,7 @@ Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
    | Repo | `<OWNER>/<REPO>`: where issues and the evidence branch go |
    | Personal token | the secret `GITHUB_TOKEN` (prefilled). Used only when no GitHub App is connected |
    | Labels | Added to every issue, plus `severity:S1`…`S4` and `area:<area>`. The form prefills `rover-qa`; the API default is `rover` |
-   | Evidence branch | `rover-evidence` (created on first use, as an orphan branch) |
+   | Evidence branch | `rover-evidence` (created on first use, as an orphan branch). In an empty repo it becomes the first branch, with one `rover/README.md` commit |
 
 2. **Give Rover access.** On the same page, click **Connect GitHub** and install the app on the repo ([github.md](github.md#steps)), or save a personal token under **Use a personal access token instead**. Then click **Send test issue**.
 
@@ -123,7 +123,11 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
 | `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
 | "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
-| `GitHub 403` / `404 on /git/ref/...` | The token or app lacks **Contents** write access or can't see the repo. |
+| `GitHub: the token for <OWNER>/<REPO> was rejected (401 …)` | The token expired or the app was removed. **Connect GitHub** again, or save a new token. |
+| `GitHub: no permission on <OWNER>/<REPO> … (403 …)` | The token or app lacks **Contents** and **Issues** write access. Grant both, then retry. |
+| `GitHub: no access to <OWNER>/<REPO> (404 …)` | Wrong repo name, or the app isn't installed on it. Fix the repo in **Settings**, or add it to the installation. |
+| `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
+| `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
 | Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#steps)) and pin clock and seed. |
 | Attempts end `unclear`: "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. |

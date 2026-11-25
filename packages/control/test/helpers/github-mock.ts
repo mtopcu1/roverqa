@@ -19,6 +19,11 @@ export class GitHubMock {
   comments: { issue: number; body: string }[] = [];
   /** Respond with this status to every call whose path contains the key (failure injection). */
   failOn = new Map<string, number>();
+  /**
+   * A brand-new repo with no commits, as GitHub has it: git data calls answer 409 "Git Repository is empty." until the
+   * contents API creates the first commit.
+   */
+  empty = false;
 
   private sha(s: string): string {
     return createHash('sha1').update(s).digest('hex');
@@ -47,6 +52,20 @@ export class GitHubMock {
     const p = m[1]!;
     const M = init.method;
     let r: string[] = [];
+    if (this.empty && p.startsWith('/git/')) return reply(409, { message: 'Git Repository is empty.', status: '409' });
+    if (M === 'PUT' && p.startsWith('/contents/')) {
+      const buf = Buffer.from(body.content, 'base64');
+      const blob = this.sha(`blob${buf.toString('base64')}`);
+      this.blobs.set(blob, buf);
+      const tree = this.sha(`tree${p}${blob}`);
+      this.trees.set(tree, [{ path: p.slice('/contents/'.length), sha: blob }]);
+      const head = body.branch ? this.refs.get(body.branch) : undefined;
+      const sha = this.sha(`commit${JSON.stringify(body)}${this.commits.size}`);
+      this.commits.set(sha, { tree, parents: head ? [head] : [], message: body.message });
+      this.refs.set(body.branch ?? 'main', sha);
+      this.empty = false;
+      return reply(201, { commit: { sha } });
+    }
     const on = (re: RegExp): boolean => {
       const m = p.match(re);
       if (m) r = [...m];
