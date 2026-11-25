@@ -140,7 +140,19 @@ Run metrics count the layers under `repro_layers` (generated table in [settings.
 
 ### Issue
 
-The filer shows `issueView(finding)`: the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. When the analysis of a filed finding finishes, `IssueFiler.updateRepro` patches the same issue ([issue-format.md](../issue-format.md#when-rover-updates-an-issue)).
+The filer shows `issueView(finding)`: the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path.
+
+### Direct path in every view
+
+`directPath(finding)` and `fullPath(finding)` (`@roverqa/shared`) decide what each view shows.
+
+| View | Shown first | Full path |
+|---|---|---|
+| Finding page, **Map → Flows** | `directPath`; else the status line, or **Cause not found** | Collapsed **Full path (N steps)**, mounted only when opened |
+| Issue | `issueView` (above) | `<details>` **Full path (N steps)** |
+| Repro PDF | `directPath`, else the recorded path, as one page per step | Appendix, text only (`fullPathAppendix`), when longer than what was shown |
+
+The status line is `findingStatusLine` (dashboard): the pipeline's `statusLine` while the finding is in `GET /projects/{id}/pipeline`, else its status, issue and direct-path state. When the analysis of a filed finding finishes, `IssueFiler.updateRepro` patches the same issue ([issue-format.md](../issue-format.md#when-rover-updates-an-issue)).
 
 ## Dedupe and known limits
 

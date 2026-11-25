@@ -29,16 +29,29 @@ async function pages(res: Response): Promise<number> {
 }
 
 describe('GET /findings/{id}/repro.pdf', () => {
-  it('has a cover and one page per step', async () => {
+  it('has a cover, one page per step of the direct path, and the full path in an appendix', async () => {
     const f = t.ctl.findings.get(F1);
-    const steps = t.ctl.reproPdf.input(f).steps;
-    expect(steps).toHaveLength(f.repro_path.length + 1); // path steps + the symptom check
+    const input = t.ctl.reproPdf.input(f);
+    const direct = f.repro_analysis!.short_path;
+    expect(input.steps).toHaveLength(direct.length + 1); // direct path steps + the symptom check
+    expect(input.steps.slice(0, -1).map((s) => s.action)).toEqual(
+      direct.map((s) => s.instruction.replace(/\{\{cred:[^}]+\}\}/g, '‹secret›')),
+    );
+    expect(input.appendix).toHaveLength(f.repro_analysis!.full_path.length);
+    const want = reproPdfPageCount(input.steps, input.appendix);
+    expect(want).toBeGreaterThan(input.steps.length + 1);
     const res = await get(`/api/v1/findings/${F1}/repro.pdf`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
     expect(res.headers.get('content-disposition')).toBe(`attachment; filename="finding-${F1}-repro.pdf"`);
-    expect(res.headers.get('x-pdf-pages')).toBe(String(steps.length + 1));
-    expect(await pages(res)).toBe(steps.length + 1);
+    expect(res.headers.get('x-pdf-pages')).toBe(String(want));
+    expect(await pages(res)).toBe(want);
+  });
+
+  it('an unexplained finding (cause not found) shows its full path, with no appendix', async () => {
+    const input = t.ctl.reproPdf.input(t.ctl.findings.get('fnd_tb0005'));
+    expect(input.appendix).toBeNull();
+    expect(input.steps.length).toBeGreaterThan(1);
   });
 
   it('a finding without a repro path still gets the cover and its symptom page', async () => {
@@ -104,6 +117,18 @@ describe('buildReproPdf', () => {
     const doc = await PDFDocument.load(bytes);
     expect(doc.getPageCount()).toBe(reproPdfPageCount(steps));
     expect(doc.getTitle()).toBe(`Repro: ${f().title}`);
+  });
+
+  it('lists a long full path over several appendix pages, its marks under each step', async () => {
+    const steps = evidenceSteps(f());
+    const appendix = Array.from({ length: 23 }, (_, i) => ({
+      n: i + 1,
+      action: `${'Open the menu and pick the next item '.repeat(i % 3 ? 1 : 6)}${i}`,
+      note: i === 4 ? 'cause, verified: the filter needs a label' : null,
+    }));
+    const bytes = await buildReproPdf({ finding: f(), cover, steps, appendix, readImage: png });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1 + steps.length + 3);
+    expect(reproPdfPageCount(steps, appendix)).toBe(1 + steps.length + 3);
   });
 
   it('is byte-identical for the same input', async () => {

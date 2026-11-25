@@ -2,7 +2,7 @@
 // Each repro-path step shows the screenshot after it; the last row is the symptom check with its before/after images.
 // Pure: the caller passes the screenshots of the latest repro session and the map's screen thumbnails.
 import { CRED_REF_PATTERN, type ImageRef } from './common.js';
-import type { Finding } from './model/findings.js';
+import type { Finding, ReproStep } from './model/findings.js';
 
 export interface EvidenceStep {
   /** 1-based step number. */
@@ -68,6 +68,45 @@ export function evidenceSteps(f: Finding, src: EvidenceStepSources = {}): Eviden
     symptom: true,
   });
   return steps;
+}
+
+/**
+ * The direct path of a finding (docs/findings.md#shortest-repro-path): the winning layer's short path, once a layer
+ * below unexplained won; null while none is computed, and for "cause not found". Every view shows it by default.
+ */
+export function directPath(f: Pick<Finding, 'repro_analysis'>): ReproStep[] | null {
+  const a = f.repro_analysis;
+  return a?.status === 'done' && a.layer && a.layer !== 'unexplained' && a.short_path.length ? a.short_path : null;
+}
+
+/** The full path (everything Rover did up to the trigger): the analysis' full path, else the recorded repro path. */
+export function fullPath(f: Pick<Finding, 'repro_path' | 'repro_analysis'>): ReproStep[] {
+  const a = f.repro_analysis;
+  return a?.full_path.length ? a.full_path : f.repro_path;
+}
+
+/** One line of the full path in an appendix: what was done, and why it matters when the analysis marked it. */
+export interface AppendixStep {
+  n: number;
+  action: string;
+  /** "cause, verified: the filter needs a label" / "trigger"; null for plain recorded steps. */
+  note: string | null;
+}
+
+const MARKED_ROLES = new Set(['cause', 'setup', 'trigger']);
+
+/**
+ * The full path as an appendix lists it (the repro PDF), when the main pages show something shorter: null when the
+ * full path is empty or is the path already shown.
+ */
+export function fullPathAppendix(f: Pick<Finding, 'repro_path' | 'repro_analysis'>, shown: readonly ReproStep[]): AppendixStep[] | null {
+  const full = fullPath(f);
+  if (!full.length || (full.length === shown.length && full.every((s, i) => s.instruction === shown[i]!.instruction))) return null;
+  return full.map((s, i) => {
+    const marks = [s.role && MARKED_ROLES.has(s.role) ? s.role : null, s.relevance ?? null].filter(Boolean).join(', ');
+    const note = marks ? `${marks}${s.reason ? `: ${maskCredRefs(s.reason)}` : ''}` : null;
+    return { n: i + 1, action: maskCredRefs(s.instruction), note };
+  });
 }
 
 const EXT: Record<ImageRef['mime'], string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };

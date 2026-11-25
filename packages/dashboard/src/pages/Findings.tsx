@@ -1,4 +1,4 @@
-import { evidenceSteps, type Finding, type ReproStep } from '@roverqa/shared';
+import { evidenceSteps, type Finding, fullPathAppendix, type ReproStep } from '@roverqa/shared';
 import { useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
@@ -394,6 +394,7 @@ function FindingDetail({ finding: f, agent, status }: { finding: Finding; agent:
           api={api}
           finding={f}
           steps={steps}
+          appendix={fullPathAppendix(f, direct ?? paths.full)}
           cover={{
             area: screen?.identity_key.area ?? null,
             screen: screen?.name ?? null,

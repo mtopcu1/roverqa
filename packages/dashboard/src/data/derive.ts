@@ -3,8 +3,10 @@ import {
   type AccountLimitSample,
   type Agent,
   type ApiResponse,
+  directPath,
   type Finding,
   type FindingStatus,
+  fullPath,
   type Job,
   type Mode,
   type Persona,
@@ -185,10 +187,8 @@ export function reproPaths(f: Pick<Finding, 'repro_path' | 'repro_analysis'>): {
   full: ReproStep[];
   initial: ReproView;
 } {
-  const a = f.repro_analysis;
-  const full = a?.full_path.length ? a.full_path : f.repro_path;
-  const short = a?.status === 'done' && a.layer && a.layer !== 'unexplained' && a.short_path.length ? a.short_path : null;
-  return { short, full, initial: short ? 'short' : 'full' };
+  const short = directPath(f);
+  return { short, full: fullPath(f), initial: short ? 'short' : 'full' };
 }
 
 /** Role label shown next to a path step ("" for plain recorded steps). */
