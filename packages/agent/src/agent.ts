@@ -111,7 +111,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
           link,
           agentId: agentId ?? 'agt_unknown0',
           platform: o.agent.platform,
-          appUrl: o.appUrl,
+          appUrl: a.app?.url ?? o.appUrl,
           claudeBin: o.agent.claude_bin,
           mcpCommand: o.mcpCommand,
           vision,
@@ -122,7 +122,8 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
           },
           makeHands: async () => {
             const h = new BrowserHands({
-              appUrl: o.appUrl,
+              // The job's own app instance (one app per agent); the agent's configured app otherwise.
+              appUrl: a.app?.url ?? o.appUrl,
               persona: a.persona,
               vision: a.vision,
               timeouts: a.timeouts,
