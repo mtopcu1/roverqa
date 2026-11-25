@@ -24,6 +24,7 @@ flowchart LR
 | [findings.md](findings.md) | Teams testing their own app | How does a suspect become a GitHub issue, and how do I mark one as by design? |
 | [issue-format.md](issue-format.md) | Anyone reading Rover's issues | What's in an issue Rover files? |
 | [costs.md](costs.md) | Anyone sizing a fleet | What does an agent-hour cost? |
+| [brand.md](brand.md) | Contributors, anyone using the logo | Which logo, colours and fonts does Rover use, and where are the files? |
 | [troubleshooting.md](troubleshooting.md) | Anyone stuck | Something is wrong: where do I look? |
 | [faq.md](faq.md) | Anyone evaluating Rover | Can I use my Claude subscription? What isn't Rover? |
 
