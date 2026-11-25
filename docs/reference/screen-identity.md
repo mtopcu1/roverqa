@@ -81,7 +81,7 @@ Another kind (an empty state vs an error page, both mostly blank) needs a closer
 An overlay screen is **its name over its parent page**:
 
 - it never matches a screen without an overlay, and a page never matches an overlay screen;
-- it matches an overlay screen with the same normalised name in the same area, whatever kind the describer gave the page beneath ("dialog", "form", "detail"), as long as the page beneath is not clearly another one (layout ≥ `visual_doubt_floor`, or the same kind when there is no screenshot);
+- it matches an overlay screen with the same normalised name in the same area, whatever kind the describer gave the page beneath ("dialog", "form", "detail"), as long as the page beneath looks alike (layout ≥ `visual_match_threshold`, or the same kind when there is no screenshot). A modal's own edges make any two pages beneath it look closer, so the bar is the match threshold, not the doubt floor;
 - another overlay over the same page is another screen, however alike the screenshots are: a dropdown changes few pixels.
 
 The dashboard folds overlay screens into their parent card ([map-views.md](map-views.md)).
