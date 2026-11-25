@@ -22,6 +22,7 @@ flowchart LR
 | [agent-hosts.md](agent-hosts.md) | Anyone running more agents | How do I add a machine that runs agents for control? |
 | [settings.md](settings.md) | Admins | Where do secrets go, how do I get an API token, how do I cap usage? |
 | [findings.md](findings.md) | Teams testing their own app | How does a suspect become a GitHub issue, and how do I mark one as by design? |
+| [github.md](github.md) | Teams testing their own app | How do I give Rover access to my repo: my own GitHub App or a token? |
 | [issue-format.md](issue-format.md) | Anyone reading Rover's issues | What's in an issue Rover files? |
 | [costs.md](costs.md) | Anyone sizing a fleet | What does an agent-hour cost? |
 | [brand.md](brand.md) | Contributors, anyone using the logo | Which logo, colours and fonts does Rover use, and where are the files? |
