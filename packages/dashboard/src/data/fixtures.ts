@@ -911,9 +911,27 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         return f;
       }
       const action = a.body!.action;
-      const to = ({ retry_repro: 'repro_queued', reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const)[
-        action
-      ];
+      if (action === 'unmerge') {
+        if (f.status !== 'duplicate' || !f.duplicate_of)
+          throw new ApiRequestError(409, 'conflict', 'only a merged finding can be unmerged');
+        const head = data.findings.find((x) => x.id === f.duplicate_of);
+        if (head) {
+          head.occurrences = Math.max(1, (head.occurrences ?? 1) - 1);
+          head.sightings = (head.sightings ?? []).filter((s) => s.finding_id !== f.id);
+          emit({ type: 'finding.updated', finding: head });
+        }
+        f.unmerged_from = [...(f.unmerged_from ?? []), f.duplicate_of];
+        f.duplicate_of = null;
+      }
+      const to = (
+        {
+          retry_repro: 'repro_queued',
+          reject: 'rejected',
+          mark_known_limit: 'known_limit',
+          file_issue: 'filed',
+          unmerge: 'repro_queued',
+        } as const
+      )[action];
       const at = new Date(now()).toISOString();
       if (to === 'filed') {
         if (f.status !== 'confirmed') throw new ApiRequestError(409, 'conflict', 'only confirmed findings can be filed');

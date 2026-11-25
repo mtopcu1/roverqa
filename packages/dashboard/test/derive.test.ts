@@ -52,18 +52,19 @@ describe('findings', () => {
       state: 'failed',
     });
     expect(lifecycle({ ...base, status: 'duplicate' }).find((s) => s.key === 'dedupe')).toMatchObject({
-      label: 'Duplicate',
+      label: 'Merged',
       state: 'failed',
     });
     expect(lifecycle({ ...base, status: 'known_limit' }).map((s) => s.label)).toEqual(['Suspect', 'Known limit']);
   });
   it('counts filter groups', () => {
-    expect(countByGroup(b.findings)).toEqual({ all: 6, suspect: 1, repro: 0, confirmed: 3, filed: 2, dismissed: 0 });
+    expect(countByGroup(b.findings)).toEqual({ all: 6, suspect: 1, repro: 0, confirmed: 3, filed: 2, merged: 0, dismissed: 0 });
   });
   it('offers only actions the contract allows', () => {
-    expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false });
+    expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false, unmerge: false });
+    expect(findingActions('duplicate')).toMatchObject({ retry: false, reject: false, unmerge: true });
     expect(findingActions('confirmed').file).toBe(true);
-    expect(findingActions('filed')).toEqual({ retry: false, reject: false, knownLimit: false, file: false });
+    expect(findingActions('filed')).toEqual({ retry: false, reject: false, knownLimit: false, file: false, unmerge: false });
     expect(confirmedFirst(b.findings).map((f) => f.status)[0]).toBe('confirmed');
     const base = { repro_attempts: [], history: [], gate: null };
     expect(findingReason({ ...base, status: 'confirmed' })).toBeNull();
@@ -76,7 +77,7 @@ describe('findings', () => {
       'Rejected at the gate: missed click',
     );
     expect(findingReason({ ...base, status: 'duplicate', history: [{ note: 'duplicate of fnd_x' }] } as never)).toBe(
-      'Duplicate: duplicate of fnd_x',
+      'Merged: duplicate of fnd_x',
     );
   });
 });

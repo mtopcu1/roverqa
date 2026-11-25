@@ -444,6 +444,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     ...(r.symptom_kind ? { symptom_kind: r.symptom_kind } : {}),
     ...(r.sightings_json ? { sightings: j<NonNullable<Finding['sightings']>>(r.sightings_json) } : {}),
     ...(r.path_source ? { path_source: r.path_source } : {}),
+    ...(r.unmerged_from_json ? { unmerged_from: j<string[]>(r.unmerged_from_json) } : {}),
     ...(r.inconclusive_reason ? { inconclusive_reason: r.inconclusive_reason } : {}),
     ...(r.priority ? { priority: r.priority } : {}),
   };

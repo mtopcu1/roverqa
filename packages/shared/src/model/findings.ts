@@ -43,7 +43,8 @@ export const FINDING_TRANSITIONS: Record<FindingStatus, readonly FindingStatus[]
   filed: ['finished', 'known_limit'],
   /** The filed issue was closed (fixed or dismissed by a human). */
   finished: [],
-  duplicate: [],
+  /** Unmerge: a user took a wrongly clustered finding out of its cluster; it is verified on its own. */
+  duplicate: ['repro_queued'],
   flaky: ['repro_queued', 'dropped', 'rejected'],
   not_reproduced: ['repro_queued', 'dropped', 'rejected'],
   /** No attempt got to the trigger (sign-in failed, replay broke before it): says nothing about the bug; retried. */
@@ -662,6 +663,11 @@ export const Finding = named(
      * sighting after an inconclusive round). Missing or null = this finding.
      */
     path_source: id('finding').nullable().optional(),
+    /**
+     * Clusters a user took this finding out of (the `unmerge` action): dedupe never clusters it with these again.
+     * Missing = never unmerged.
+     */
+    unmerged_from: z.array(id('finding')).optional(),
     /** The suspect gate's verdict; missing/null for findings stored before the gate existed. */
     gate: GateResult.nullable().optional(),
     evidence: z.array(EvidenceItem),
