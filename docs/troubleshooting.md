@@ -67,7 +67,7 @@ Same for all three modes:
 |---|---|
 | Agent can't reach the app: `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` (compose) or a LAN name, make the app listen on `0.0.0.0`, and open its port. |
 | Health: target `not reachable from control` | Expected when only the agents reach the app. |
-| Repros differ while other agents run | All agents share the app. Use fewer agents for repro, or move to **App inside the agent**. |
+| Repros fail with connection errors, or differ while other agents run | Agents share one app: parallel repro jobs reset it under each other. Run one agent at a time, or use **App inside the agent**. |
 
 ### App next to Rover
 
@@ -75,6 +75,7 @@ Same for all three modes:
 |---|---|
 | `ENOTFOUND myapp` | The service isn't in the stack: pass both `-f` files and check `docker compose … ps`. |
 | Host agents can't reach the app | Only agents on the compose machine reach the stack. Run the supervisor on `roverqa_default` ([agent-hosts.md](agent-hosts.md#app-next-to-rover)) or use **App at a URL**. |
+| Repros fail with connection errors, or differ while other agents run | Agents share one app: parallel repro jobs reset it under each other. Run one agent at a time, or use **App inside the agent**. |
 
 ### App inside the agent
 

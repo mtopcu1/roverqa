@@ -53,8 +53,8 @@ Start with **App at a URL**. Move to **App next to Rover** or **App inside the a
 
 | Mode | Limit |
 |---|---|
-| App at a URL | Rover can't restart your app. Without a reset URL, every repro attempt starts where the last one stopped. |
-| App next to Rover | Only agents on the compose machine reach it. Agent hosts on other machines need **App at a URL**. |
+| App at a URL | Rover can't restart your app. Without a reset URL, every repro attempt starts where the last one stopped. Agents share one app: parallel repro jobs reset it under each other. Run one agent at a time, or use **App inside the agent**. |
+| App next to Rover | Only agents on the compose machine reach it. Agent hosts on other machines need **App at a URL**. Agents share one app: parallel repro jobs reset it under each other. Run one agent at a time, or use **App inside the agent**. |
 | App inside the agent | A fresh app per job needs [agent hosts](agent-hosts.md): the compose stack's one agent container runs every job. Control can't reach the app, so **Settings → Health** shows the target as `warn`. |
 
 All three modes run web apps in a browser. Desktop apps are planned.
