@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Rover QA doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository is public. Don't paste real credentials, tokens, internal host names or IPs, or screenshots and names of the app you test. Use placeholders such as `<CONTROL_URL>` and "the target app".
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. docker compose -f deploy/docker-compose.yml up -d
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Image tag (ROVERQA_VERSION) or commit SHA.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [control / API, dashboard, agent, host supervisor, deploy / compose, docs, other]
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS and architecture, Docker and Compose versions, vision model and server.
+      placeholder: Ubuntu 24.04 x86_64, Docker 27.3, Compose 2.30, Qwen3-VL-8B on vLLM
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output of `docker compose logs <service>` or `roverqa-agent doctor`. Redact secrets.
+      render: text

@@ -42,3 +42,12 @@ RUN ln -s /app/packages/host/bin/roverqa-host.mjs /usr/local/bin/roverqa-host &&
 VOLUME /var/lib/roverqa-host
 ENTRYPOINT ["roverqa-host"]
 CMD ["run"]
+
+# OCI metadata, last so it never invalidates the cached layers above. The release workflow adds version etc.
+LABEL org.opencontainers.image.title="roverqa-host" \
+      org.opencontainers.image.description="Rover QA host supervisor: starts one agent container per job" \
+      org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
+      org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.vendor="Rover QA"
