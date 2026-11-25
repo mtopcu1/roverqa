@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # FAQ
 
 Short answers to what people ask before and after their first run. For anyone evaluating Rover or about to point it at their own app.

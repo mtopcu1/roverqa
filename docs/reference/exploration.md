@@ -129,6 +129,32 @@ Each field is `"no"` or a short phrase. Parsing accepts prose (`"Yes, the last c
 > [!NOTE]
 > Quality effect: unknown. Measure `describe_clipping` + `describe_low_contrast` per run (see [settings.md](settings.md#agent-counters)) and how many layout findings get confirmed vs. dismissed, with the switch on and off.
 
+## Setup-chain hint
+
+Some bugs show only on a screen *other* than the one where a preference was set: a page that ignores dark mode, a language switch that misses a dialog. With `brain.setup_chain_hints` on (default), the act output carries a `Hint:` line that walks the brain through a chain.
+
+```mermaid
+flowchart LR
+  A[Screen with a preference control] -->|offer, once per screen| B[Brain changes it]
+  B --> C[Visits other screens]
+  C -->|1 of 3, 2 of 3| C
+  C -->|3 screens| D[Done: change it back]
+  B -->|changed back right away| E[Reminder: check other screens first]
+```
+
+| Detected | How |
+|---|---|
+| Preference controls | Element and primary-control labels: theme / dark mode / appearance, language / locale, density / compact, font or text size, units / currency / date format, time zone. A bare `Dark` counts only on a toggle-like element. |
+| A change | The act instruction has a change verb (switch, set, select, toggle, ...) and names a preference kind, and the act succeeded. |
+
+| Counter | Meaning |
+|---|---|
+| `setup_chain_hints` | Hint lines shown |
+| `preference_toggles` | Acts that changed a preference |
+
+> [!NOTE]
+> Quality effect: unknown. Measure `preference_toggles` per run and findings on screens visited after a toggle, with the switch on and off.
+
 ## Brain context reset (opt-in)
 
 By default the brain resumes one Claude session until the context cutoff (`brain.session_cutoff_tokens`). With `brain.context_reset.enabled` (default **off**), it can instead restart with a small context at a natural boundary.
@@ -198,6 +224,7 @@ Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the b
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
 | `describe_reused` stays near 0 | Animated or blinking content (a caret, a spinner, a clock) changes pixels every shot; raise `identical_max_changed_pixels` a little (e.g. `50`) and compare. |
+| `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
 | With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |
