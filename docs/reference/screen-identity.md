@@ -100,6 +100,54 @@ An uncertain pair asks you: is this observation's screen the same as that candid
 
 Resolved pairs stay in the table (history, and **Reopen** needs them).
 
+## Existing maps
+
+A map built by an older control gets cleaned once per project, at the first start of a control with identity v3 (or with `rebuild-map`):
+
+```mermaid
+flowchart LR
+  A["remember the old screens"] --> B["replay with v3<br/>(keys re-derived, signatures backfilled)"]
+  B --> C["old screens v3 joined,<br/>plus same-page leftovers"]
+  C --> D["one merge correction per group<br/>created_by system:identity-v3"]
+```
+
+- The merges are ordinary corrections: listed in the map's corrections, undoable one by one, and kept by any later replay (also by an older control).
+- Your corrections replay as before. Screens you split apart, or reviewed as "different", are never merged.
+- It only merges. A screen v3 would split stays as it is; split it in the map.
+
+To run it by hand on a compose install (bash, in the directory with your `docker-compose.yml`):
+
+1. Stop control (it keeps the map in memory):
+
+   ```bash
+   docker compose stop control
+   ```
+
+2. Back up its data volume:
+
+   ```bash
+   docker run --rm -v <DATA_VOLUME>:/data -v "$PWD":/backup alpine tar czf /backup/control-data.tgz -C /data .
+   ```
+
+   - `<DATA_VOLUME>`: the control data volume, e.g. `roverqa_control-data` (`docker volume ls`).
+
+3. Run the cleanup:
+
+   ```bash
+   docker compose run --rm --no-deps control node packages/control/dist/cli/rebuild-map.js
+   ```
+
+4. Start control again:
+
+   ```bash
+   docker compose start control
+   ```
+
+Check it works: step 3 printed one JSON line per project with `before` and after counts of screens and open pairs, and `merged_groups` (old screen names, survivor first). The map's corrections list shows the merges (`system:identity-v3`). `--force` repeats the cleanup on a project that had it; `--no-merge` only replays.
+
+> [!WARNING]
+> Undoing these corrections brings the old screens back only under an older control: v3 itself joins most of them again. Keep the backup until you've checked the map.
+
 ## Settings
 
 All under `embedder` in the settings ([settings reference](settings.md)).
