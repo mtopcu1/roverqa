@@ -10,8 +10,11 @@ import { decrypt, encrypt, loadSecretKey, maskedHint, parseKey, SecretKeyError }
 import { hydrateAssignmentSecrets, stripAssignmentSecrets } from '../src/credentials/outbox.js';
 import { REDACTED, Redactor } from '../src/credentials/redact.js';
 import { HashEmbedder } from '../src/embedder/index.js';
+import { writeAppSecret } from '../src/github/app/credentials.js';
 import { FakeAgent } from './fake-agent.js';
 import { serverControl, testControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+import { GitHubAppMock } from './helpers/github-app-mock.js';
 
 const VALUE = 'ghp_SuperSecretValue_9f2c';
 
@@ -181,6 +184,28 @@ describe('log redaction', () => {
     expect(out).not.toContain('sk-whatever');
     expect(out).toContain(REDACTED);
     expect(out).toContain('job_1');
+  });
+
+  it('never logs or returns the GitHub App private key, a fragment of it, or an installation token', async () => {
+    const lines: string[] = [];
+    const gh = new GitHubAppMock();
+    const t = testControl({ log: (l, m, e) => lines.push(JSON.stringify({ l, m, e })), githubFetch: gh.fetch });
+    writeAppSecret(t.ctl.secrets, 'id', gh.appId);
+    writeAppSecret(t.ctl.secrets, 'slug', gh.slug);
+    writeAppSecret(t.ctl.secrets, 'pem', gh.pem);
+    const auth = await t.ctl.githubTokens.getGitHubToken(fixtures().project);
+    const pemLine = gh.pem.split('\n')[5]!;
+    t.ctl.log('error', `dump ${gh.pem} / line ${pemLine} / ${auth.token}`, { pem: gh.pem, private_key: 'x', detail: [pemLine] });
+    const api = JSON.stringify((await t.call('GET', '/api/v1/settings/secrets')).body);
+    t.close();
+    const out = lines.join('\n');
+    const keyLines = gh.pem.split('\n').filter((l) => l && !l.startsWith('-----'));
+    expect(keyLines.length).toBeGreaterThan(20);
+    for (const leak of [...keyLines, auth.token]) {
+      expect(out).not.toContain(leak);
+      expect(api).not.toContain(leak);
+    }
+    expect(api).toContain('GITHUB_APP_PRIVATE_KEY');
   });
 
   it('redacts errors and leaves unrelated text alone', () => {

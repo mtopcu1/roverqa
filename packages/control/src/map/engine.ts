@@ -17,7 +17,7 @@ import type {
 import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
-import { deriveCanonicalText, deriveIdentityKey, IDENTITY_VERSION } from '../memory/identity.js';
+import { deriveCanonicalText, deriveIdentityKey, deriveLayoutKey, IDENTITY_VERSION } from '../memory/identity.js';
 import { all, derivationFromRow, json, observationFromRow, observationToRow, one, type Row, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
@@ -116,8 +116,13 @@ export class MapEngine {
       for (const c of canonicals) {
         const v = this.vecOf(c);
         if (v) st.vecs.set(c, v);
-        const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM observations WHERE id = ?', c);
-        if (k) st.keys.set(c, { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay });
+        const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay, description_json FROM observations WHERE id = ?', c);
+        if (k) {
+          const key: IdentityKey = { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay };
+          st.keys.set(c, key);
+          const layout = deriveLayoutKey(JSON.parse(k.description_json), key);
+          if (layout) st.layouts.set(c, layout);
+        }
       }
     }
     for (const m of all<Row>(
@@ -207,7 +212,13 @@ export class MapEngine {
           ? { predicted_anchor_observation_id: predicted.canonicals[0]!, grey_choice: null, grey_choice_anchor_observation_id: null }
           : null;
         if (hint) upsert(this.db, 'observation_hints', { observation_id: obs.id, ...hint, resolved_at: null });
-        const input = { id: obs.id, project_id: obs.project_id, key: obs.identity_key, vec: vec! };
+        const input = {
+          id: obs.id,
+          project_id: obs.project_id,
+          key: obs.identity_key,
+          vec: vec!,
+          layout: deriveLayoutKey(obs.description, obs.identity_key),
+        };
         const prev = one<{ id: string }>(
           this.db,
           'SELECT id FROM observations WHERE session_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 1',
@@ -291,6 +302,58 @@ export class MapEngine {
       out.push({ project_id, changed });
     }
     return out;
+  }
+
+  /**
+   * One-time merge for maps built before the layout rule (MATCHER_VERSION `+layout`): screens with the same identity
+   * key whose canonicals share a layout key are one page with different data (e.g. "Board › Dashboard (2)", the board
+   * filtered to another project). Each group becomes one ordinary merge correction (created by `system:layout-merge`,
+   * undoable from the corrections list); history is not rewritten. A project is done once, so a later user split of
+   * such screens stays split. Returns the corrections created per project.
+   */
+  async mergeLayoutVariants(): Promise<{ project_id: string; merged: number }[]> {
+    const marker = 'internal:map.layout_merge.v1';
+    const doneRow = one<{ value_json: string }>(this.db, 'SELECT value_json FROM settings WHERE key = ?', marker);
+    const done = new Set<string>(doneRow ? (JSON.parse(doneRow.value_json) as string[]) : []);
+    const projects = all<{ project_id: string }>(this.db, 'SELECT DISTINCT project_id FROM screens').map((r) => r.project_id);
+    const out: { project_id: string; merged: number }[] = [];
+    for (const projectId of projects) {
+      if (done.has(projectId)) continue;
+      let merged = 0;
+      for (const group of this.layoutGroups(projectId)) {
+        await this.createCorrection(
+          projectId,
+          {
+            kind: 'merge',
+            anchor_observation_ids: group.map((s) => s.canonicals[0]!),
+            name: null,
+            screen_ids_at_time: group.map((s) => s.id),
+          },
+          'system:layout-merge',
+        );
+        merged++;
+      }
+      done.add(projectId);
+      upsert(this.db, 'settings', { key: marker, value_json: json([...done]), updated_at: this.now() });
+      out.push({ project_id: projectId, merged });
+    }
+    return out;
+  }
+
+  /** Groups (oldest screen first) of same-key screens that share a canonical layout key. */
+  layoutGroups(projectId: string): ScreenState[][] {
+    const st = this.state(projectId);
+    const groups: ScreenState[][] = [];
+    for (const sc of st.screens.values()) {
+      const layouts = new Set(sc.canonicals.map((o) => st.layouts.get(o)).filter((l): l is string => !!l));
+      if (layouts.size === 0) continue;
+      const g = groups.find(
+        (g) => sameKey(g[0]!.key, sc.key) && g.some((o) => o.canonicals.some((c) => layouts.has(st.layouts.get(c) ?? ''))),
+      );
+      if (g) g.push(sc);
+      else groups.push([sc]);
+    }
+    return groups.filter((g) => g.length > 1);
   }
 
   /** Store raw observations with their vectors without deriving anything (dev seed; follow with a rebuild or derived import). */
@@ -582,7 +645,7 @@ export class MapEngine {
       const st = new MatchState(projectId);
       const obsRows = all<Row>(
         this.db,
-        `SELECT o.rowid AS rowid, o.id, o.session_id, o.scroll_json, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
+        `SELECT o.rowid AS rowid, o.id, o.session_id, o.scroll_json, o.description_json, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
                 h.grey_choice, h.grey_choice_anchor_observation_id
            FROM observations o JOIN vec_observations v ON v.rowid = o.rowid
            LEFT JOIN observation_hints h ON h.observation_id = o.id
@@ -599,7 +662,13 @@ export class MapEngine {
       for (const r of obsRows) {
         while (ci < corrections.length && corrections[ci]!.after < r.rowid) st.applyCorrection(corrections[ci++]!.c);
         const key: IdentityKey = { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay };
-        const input = { id: r.id, project_id: projectId, key, vec: blobToVec(r.embedding) };
+        const input = {
+          id: r.id,
+          project_id: projectId,
+          key,
+          vec: blobToVec(r.embedding),
+          layout: deriveLayoutKey(JSON.parse(r.description_json), key),
+        };
         const hint: Hint | null =
           r.predicted_anchor_observation_id || r.grey_choice
             ? {

@@ -1,7 +1,8 @@
 // Log redaction: secret values never reach a log line. Known values (every value the store has decrypted or been
 // given) are replaced in strings; fields whose name looks secret are dropped whole.
 export const REDACTED = '[redacted]';
-const SECRET_KEY = /(^|[_-])(value|secret|secrets|token|password|passphrase|authorization|api[_-]?key|credentials?|cookie)$/i;
+const SECRET_KEY =
+  /(^|[_-])(value|secret|secrets|token|password|passphrase|authorization|api[_-]?key|private[_-]?key|pem|credentials?|cookie)$/i;
 /** Values shorter than this aren't replaced inside strings (too many false hits); secret-named fields still are. */
 const MIN_LEN = 6;
 

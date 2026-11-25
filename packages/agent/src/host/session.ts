@@ -23,6 +23,7 @@ import {
   type UsageRecord,
   type VisionCostPolicy,
 } from '@roverqa/shared';
+import type { SessionJournal } from '../brain/reset.js';
 import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, personaStyle } from '../explore/actions.js';
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
@@ -215,6 +216,11 @@ export class SessionHost {
   private readonly pendingCounters = new Map<string, number>();
   /** Recently described screenshots for describe reuse (vision_cost.identical_match: pixels). */
   private readonly recentShots: RecentShots<LastObservation>;
+  /** What happened so far, for the compact brief of an opt-in brain context reset. */
+  private readonly journalAreas = new Map<string, number>();
+  private readonly journalScreens = new Set<string>();
+  private readonly journalSuspects: string[] = [];
+  private readonly journalRecent: string[] = [];
 
   constructor(
     readonly ctx: SessionContext,
@@ -651,10 +657,42 @@ export class SessionHost {
       vision_tokens: { ...draft.visionTokens, cache_read: 0, cache_write: 0 },
     });
     this.link.sendDurable('step', { step });
+    this.noteJournal(step);
     if (draft.usage.length) this.link.sendDurable('usage', { records: draft.usage });
     this.brainThought = null;
     this.lastStepId = step.id;
     return step;
+  }
+
+  private noteJournal(step: Step): void {
+    const here = this.lastObs;
+    const area = here?.description.app_area ?? null;
+    const screen = here?.location.name ?? null;
+    if (area) this.journalAreas.set(area, (this.journalAreas.get(area) ?? 0) + 1);
+    if (screen) this.journalScreens.add(screen);
+    const what = step.instruction ? `${step.tool} "${step.instruction.slice(0, 120)}"` : step.tool;
+    const v = step.result.verification;
+    const outcome = v ? ` → ${v.outcome}` : step.result.status !== 'ok' ? ` → ${step.result.status}` : '';
+    this.journalRecent.push(`#${step.seq} ${what}${outcome}${screen ? ` (on ${screen})` : ''}`);
+    if (this.journalRecent.length > 5) this.journalRecent.shift();
+  }
+
+  /** The session so far, for the brain's compact brief after a context reset. */
+  journal(): SessionJournal {
+    return {
+      steps: this.stepSeq,
+      screen: this.lastObs?.location.name ?? this.currentScreen?.name ?? null,
+      area: this.lastObs?.description.app_area ?? null,
+      areas: [...this.journalAreas],
+      screens: [...this.journalScreens],
+      suspects: [...this.journalSuspects],
+      recent: [...this.journalRecent],
+    };
+  }
+
+  /** Area of the current screen (app_area of the last description). */
+  get currentArea(): string | null {
+    return this.lastObs?.description.app_area ?? null;
   }
 
   private view(o: ObserveResult, seq: number): ScreenView {
@@ -975,7 +1013,7 @@ export class SessionHost {
     }
     const hint = tool === 'act' ? this.actionHint(!!checklist) : null;
     if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
-    return {
+    const out: McpToolOutput<'act'> = {
       status: outcome.status,
       summary: outcome.summary,
       error: outcome.error,
@@ -988,6 +1026,43 @@ export class SessionHost {
       shortlist,
       ...(hint ? { hints: [hint] } : {}),
     };
+    return shortlist && tool === 'act' ? this.autopilot(out, shortlist) : out;
+  }
+
+  /**
+   * Opt-in (brain.autopilot_obvious_steps): when this screen's checklist is exhausted and memory offers exactly one
+   * target, pick it and route there without a brain round trip. The act's own result (verification, passed-through
+   * screens) is kept; the screen, checklist and a hint describe where the agent went. Nothing is judged differently:
+   * suspects still come only from the brain via report_suspect() and the gate.
+   */
+  private async autopilot(out: McpToolOutput<'act'>, s: McpToolOutput<'shortlist'>): Promise<McpToolOutput<'act'>> {
+    if (!brainSwitches(this.ctx).autopilot_obvious_steps) return out;
+    const here = this.lastObs;
+    const obvious =
+      out.status === 'ok' &&
+      s.targets.length === 1 &&
+      out.screen.location.status !== 'new' &&
+      !!here &&
+      this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
+    if (!obvious) return out;
+    const t = s.targets[0]!;
+    const p = await this.pickTarget({
+      target_id: t.target_id,
+      why: `(autopilot) nothing left on this screen; the only target: ${t.reason}`,
+    });
+    const steps = p.route?.steps_total ?? 0;
+    this.count('autopilot_steps', Math.max(1, steps));
+    const o = p.route?.outcome ?? 'already_there';
+    const there = o === 'arrived' || o === 'already_there';
+    const where =
+      o === 'arrived'
+        ? `routed there (${steps} step${steps === 1 ? '' : 's'})`
+        : o === 'already_there'
+          ? 'is already there'
+          : `tried to route there, but the route ${o === 'failed' ? 'failed (a known path that fails is itself suspicious)' : 'is unknown'}; you are on ${p.screen.location.name ?? 'an unknown screen'}`;
+    const first = there && p.element ? ` Try "${p.element}" first.` : '';
+    const hint = `Autopilot: nothing was left on the last screen and memory had one target (${t.screen_name}${t.element ? `: ${t.element.label}` : ''}), so Rover picked it and ${where}.${first}`;
+    return { ...out, screen: p.screen, checklist: p.checklist, shortlist: null, hints: [...(out.hints ?? []), hint] };
   }
 
   /** The browser action an act asks for, when action-coverage is on and the hands can do it. */
@@ -1470,6 +1545,7 @@ export class SessionHost {
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
     const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check on the relevant crop + the last act's verification.
     const g = await runSuspectGate({
       vision: this.vision,

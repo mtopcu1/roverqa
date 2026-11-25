@@ -123,6 +123,8 @@
   --shadow-popover: 0 8px 24px rgb(0 0 0 / 0.35);
   --shadow-dialog: 0 16px 48px rgb(0 0 0 / 0.45);
   --overlay-scrim: rgb(0 0 0 / 0.55);
+  /* Image viewer: darker, the page behind stays faintly visible. */
+  --overlay-viewer: rgb(0 0 0 / 0.68);
 
   --space-1: 4px;
   --space-2: 8px;

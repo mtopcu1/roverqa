@@ -7,7 +7,7 @@ import type { EmbedderConfig, IdentityKey, MapCorrection, ScreenMember } from '@
 import { cosine } from '../embedder/index.js';
 import { hashId } from '../util/ids.js';
 
-export const MATCHER_VERSION = 'm2-identity-v2+route-bucket+key+e5-canonical';
+export const MATCHER_VERSION = 'm2-identity-v2+route-bucket+key+layout+e5-canonical';
 
 export type MatchConfig = Pick<EmbedderConfig, 'match_threshold' | 'grey_zone_floor' | 'grey_zone_candidates'>;
 
@@ -16,6 +16,8 @@ export interface ObsInput {
   project_id: string;
   key: IdentityKey;
   vec: Float32Array;
+  /** Structure without title or content (`deriveLayoutKey`); null = too thin to vouch for identity. */
+  layout?: string | null;
 }
 
 export interface Hint {
@@ -72,6 +74,8 @@ export class MatchState {
   /** Vectors of every canonical observation (and in a rebuild, every observation). */
   readonly vecs = new Map<string, Float32Array>();
   readonly keys = new Map<string, IdentityKey>();
+  /** Layout keys of canonical observations (and in a rebuild, of every observation). */
+  readonly layouts = new Map<string, string>();
 
   constructor(readonly projectId: string) {}
 
@@ -95,6 +99,14 @@ export class MatchState {
     return screen.canonicals.some((c) => {
       const k = this.keys.get(c) ?? screen.key;
       return norm(k.area) === norm(key.area) && norm(k.overlay) === norm(key.overlay);
+    });
+  }
+
+  /** Best-scored same-key screen with a canonical of this layout. */
+  layoutMatch(key: IdentityKey, layout: string, scored: Candidate[]): Candidate | undefined {
+    return scored.find((c) => {
+      const sc = this.screens.get(c.screen_id)!;
+      return sameKey(sc.key, key) && sc.canonicals.some((o) => this.layouts.get(o) === layout);
     });
   }
 
@@ -134,6 +146,13 @@ export class MatchState {
         similarity: sameKeyBest.similarity,
         outcome: 'matched',
       });
+    }
+    // 2b. Same layout as a canonical of a same-key screen: the same page with other data (a board filtered to another
+    // project, a list with a query). Its title or content pulled the embedding down; it is a variant, not a screen.
+    if (obs.layout) {
+      const byLayout = this.layoutMatch(obs.key, obs.layout, scored);
+      if (byLayout)
+        return finish({ ...base, screen_id: byLayout.screen_id, method: 'exact_key', similarity: byLayout.similarity, outcome: 'matched' });
     }
     // 3. Embedding within the bucket when the kind differs (the describer can waver between e.g. list and dashboard).
     const best = scored[0];
@@ -179,6 +198,7 @@ export class MatchState {
   applyDecision(obs: ObsInput, d: Decision, hint: Hint | null): { screen_id: string; created: boolean } {
     this.vecs.set(obs.id, obs.vec);
     this.keys.set(obs.id, obs.key);
+    if (obs.layout) this.layouts.set(obs.id, obs.layout);
     let screenId = d.screen_id;
     let created = false;
     if (screenId === null) {

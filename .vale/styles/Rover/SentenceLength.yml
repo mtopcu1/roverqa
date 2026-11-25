@@ -1,0 +1,7 @@
+# STYLE.md: one idea per paragraph, 1-3 sentences. Long sentences hide the point.
+extends: occurrence
+message: "Sentence has more than 30 words: split it (docs/STYLE.md)."
+level: warning
+scope: sentence
+max: 30
+token: \b(\w+)\b
