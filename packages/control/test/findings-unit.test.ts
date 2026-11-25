@@ -410,13 +410,15 @@ describe('evidence and issue formatting', () => {
       ['scr_newtask', 'Tasks › New task'],
     ]),
   };
-  const images = buildEvidence(sample, () => Buffer.from('png'), ctxNames).images;
+  const plan = buildEvidence(sample, () => Buffer.from('png'), ctxNames, { pdf: new Uint8Array([1]) });
+  const images = plan.images;
   const body = issueBody(
     sample,
     ctxNames,
     images,
     (p) => `https://github.com/example-org/sample-app/raw/0123abcd/${p}`,
     'rover-evidence@0123abcd',
+    plan.pdf,
   );
 
   it('issue body matches the approved format (snapshot)', async () => {
@@ -439,6 +441,9 @@ describe('evidence and issue formatting', () => {
     const top = body.slice(0, at('<details>'));
     expect(top).not.toMatch(/\(\d+, \d+\)|finding_|run_tb|job_/); // no coordinates or ids above the fold
     expect(top.match(/!\[/g)).toHaveLength(1);
+    expect(top).not.toContain('repro.pdf'); // the PDF link is evidence: collapsed
+    expect(at('Full repro as PDF')).toBeGreaterThan(at('<summary><b>Evidence</b>'));
+    expect(plan.files.map((f) => f.path)).toContain(`rover/${sample.id}/repro.pdf`);
     expect(body).toContain('| Reproduced | ');
     expect(body).toContain('| Found | run #14 · persona "Impatient power user" · ');
     expect(body).toContain('rover-evidence@0123abcd');

@@ -302,6 +302,12 @@ describe('API contract', () => {
       'repro_queued',
     );
     await op('getFinding', '/api/v1/findings/fnd_nothere1', { expect: 404 });
+    // Repro PDF: a binary response (details in repro-pdf.test.ts); 404 like the finding.
+    covered.add('getFindingReproPdf');
+    const pdf = await t.app.request(`/api/v1/findings/${suspect.id}/repro.pdf`, { headers: { authorization: `Bearer ${t.apiToken}` } });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get('content-type')).toBe('application/pdf');
+    await op('getFindingReproPdf', '/api/v1/findings/fnd_nothere1/repro.pdf', { expect: 404 });
     // file_issue: only from confirmed; the issue filer itself is the W2 findings flow (503 until then).
     await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, { body: { action: 'file_issue' }, expect: 409 });
     const confirmed = page.items.find((f: { status: string }) => f.status === 'confirmed');

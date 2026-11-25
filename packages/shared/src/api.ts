@@ -762,6 +762,16 @@ export const API_ROUTES = [
     response: Finding,
   },
   {
+    method: 'get',
+    path: v1('/findings/{finding_id}/repro.pdf'),
+    operationId: 'getFindingReproPdf',
+    summary: 'The repro as one PDF: a cover page and one page per step with its screenshot (cached by evidence hash)',
+    tag: 'findings',
+    params: P.finding,
+    response: null,
+    responseContentType: 'application/pdf',
+  },
+  {
     method: 'post',
     path: v1('/findings/{finding_id}/actions'),
     operationId: 'findingAction',
