@@ -34,7 +34,7 @@ CI runs these on every pull request. Run them locally before you push.
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
 | `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
 | `gitleaks` | `gitleaks git .` (optional locally) | Secret scan over the PR's commits, rules in `.gitleaks.toml` |
-| `vale`, `markdownlint` | `pnpm docs:lint` | Docs prose style and Markdown structure; runs when a PR touches the docs. See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
+| `vale`, `markdownlint`, `docs-gen-drift` | `pnpm docs:lint && pnpm docs:gen:check` | Docs prose style, Markdown structure, and reference tables generated from the code (`pnpm docs:gen` rewrites them). See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
 
 `pnpm lint:fix` fixes most lint and format issues.
 
