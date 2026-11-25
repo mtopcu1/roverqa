@@ -223,6 +223,11 @@ export const LiveEvent = named(
     z.object({ type: z.literal('usage.cap'), trip: UsageCapTrip, state: UsageCapState.shape.state }),
     /** The project's pipeline changed (a job queued, started or ended, an attempt landed, a finding moved). */
     z.object({ type: z.literal('pipeline.updated'), pipeline: Pipeline }),
+    /**
+     * An agent host changed: a container started or went away, status, settings (max agents, draining). Global: sent
+     * to every project's feed, since hosts serve every project.
+     */
+    z.object({ type: z.literal('host.updated'), host: Host }),
   ]),
   'Server-sent event payload on the live feed (event name = type).',
 );
