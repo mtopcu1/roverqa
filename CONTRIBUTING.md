@@ -1,0 +1,74 @@
+# Contributing to Rover QA
+
+Thanks for helping. This page covers the dev setup, the checks a PR must pass, and the few rules that keep parallel work from colliding.
+
+## Dev setup
+
+You need Node.js 22 (see `.nvmrc`), Corepack (ships with Node) and, for the end-to-end test, Docker 24+ with Compose v2.
+
+1. Clone and install (bash):
+
+   ```bash
+   git clone https://github.com/mtopcu1/roverqa.git && cd roverqa
+   corepack enable
+   pnpm install --frozen-lockfile
+   ```
+
+2. Check it works:
+
+   ```bash
+   pnpm typecheck && pnpm lint && pnpm test
+   ```
+
+   All three should finish without errors.
+
+To run the whole stack from your checkout, follow [docs/quickstart.md](docs/quickstart.md) and add `--build` to `docker compose up`.
+
+## Checks
+
+CI runs these on every pull request. Run them locally before you push.
+
+| Check | Command (bash, repo root) | What it does |
+|---|---|---|
+| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests |
+| `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
+| `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
+| `gitleaks` | `gitleaks git .` (optional locally) | Secret scan over the PR's commits, rules in `.gitleaks.toml` |
+
+`pnpm lint:fix` fixes most lint and format issues.
+
+## Pull requests
+
+- Target `main`. Keep a PR to one topic; small PRs get reviewed and merged faster.
+- Write the title as `area: what changes`, e.g. `agent: retry a busy vision endpoint`.
+- Add or update tests with behaviour changes, and docs with user-facing changes (docs follow [docs/STYLE.md](docs/STYLE.md)).
+- A maintainer merges through the merge queue; please don't merge yourself.
+
+### Contract changes go first, on their own
+
+`packages/shared` is the contract: the zod schemas, types, REST routes (`openapi.json`) and agent protocol every other package builds on.
+
+1. Put changes to `packages/shared` in their **own PR**, with only the code that has to change with them (for example a regenerated `openapi.json` via `pnpm gen`).
+2. A maintainer labels it `contract`. Contract PRs go to the front of the merge queue.
+3. Build the feature on top once the contract PR is merged.
+
+This keeps parallel work rebasing onto one agreed contract instead of several competing ones.
+
+## Public repo, generic content
+
+This repository is public and must stay generic.
+
+> [!WARNING]
+> Never commit anything that identifies a real app you tested, a company, a person or your infrastructure: app or company names, internal URLs and host names, IP addresses, test accounts, real credentials, screenshots of real apps, or findings about them. Use "the target app", the TaskBoard sample app, `example.com` / `.test` domains, and `<PLACEHOLDER>` values.
+
+- The `private-terms` check scans each PR's diff, file names, commit messages and author names against a private list of terms. It never prints what matched, only where. If it fails, remove the term, rewrite the commit message (or set a neutral git identity) and push again.
+- On forks the list isn't available, so the check fails and a maintainer checks the PR by hand.
+- Set a git identity that you're happy to publish, e.g. your GitHub noreply address.
+
+## Security issues
+
+Don't open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
+
+## License
+
+By contributing you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).
