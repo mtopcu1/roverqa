@@ -246,6 +246,7 @@ One line under every finding says where it is. The same text shows in **Findings
 | Replaying a hypothesis | `Analysing · layer 3 · hypothesis 2/5 · attempt 1/3 · running on agent-1` |
 | Control decides | `Checking duplicates`, `Filing` |
 | Out of the pipeline | `Confirmed · direct path · layer 2, recorded cause`, `Filed · issue #12 · cause not found`, `Confirmed · direct path not computed yet` |
+| No attempt reached the trigger | `Inconclusive: couldn't get past sign-in`. A warning, not a verdict: the finding is retried later. |
 
 ### Reorder the queue
 
