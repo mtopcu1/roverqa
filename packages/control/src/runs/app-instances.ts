@@ -4,11 +4,13 @@
 // the queue) frees it with no separate release step. Instances are keyed by URL (scheme, host, port), across
 // projects: two projects pointing at one app still never run two jobs on it.
 import {
+  type AppAssignment,
   type AppInstance,
   type AppInstanceCheck,
   type AppInstanceList,
   appInstanceKey,
   appInstances,
+  DEFAULT_APP_INSTANCE_ID,
   type Job,
   type JobAppInstance,
   type ProjectConfig,
@@ -16,7 +18,7 @@ import {
 import type { Db } from '../db/migrate.js';
 import type { FetchFn } from '../health/checks.js';
 import type { RawStore } from '../store/raw.js';
-import { all, type Row } from '../store/rows.js';
+import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { conflict, notFound } from '../util/errors.js';
 
@@ -30,7 +32,22 @@ export interface AppInstancesDeps {
   clock: Clock;
   /** HTTP client for the dashboard's Check (tests inject a fake). */
   fetch: FetchFn;
+  /** Jobs without a browser (repro cause analysis) take no instance. Default: every job needs one. */
+  needsApp?: (job: Job) => boolean;
+  /**
+   * A job whose agent is lost (offline longer than lostAfterMs): stop it and fail it, which frees its instance.
+   * Wired to Runs by control (context.ts).
+   */
+  onLost?: (job: { id: string; agent_id: string }, detail: string) => void;
+  /** Offline this long = lost. Default LOST_AGENT_MS. */
+  lostAfterMs?: number;
 }
+
+/**
+ * An agent offline this long has lost its job: control fails the job and frees its app instance. Shorter outages are
+ * normal (the agent buffers and resumes), so the instance stays held meanwhile and no other job gets that app.
+ */
+export const LOST_AGENT_MS = 10 * 60_000;
 
 interface Holder {
   id: string;
@@ -132,6 +149,70 @@ export class AppInstances {
       return done('warn', `app answered ${appStatus}; the reset command runs on the agent, control can't check it`, null, appStatus);
     return done('warn', `app answered ${appStatus}, but no reset is set: sessions start on whatever state the app is in`, null, appStatus);
   }
+
+  // ------------------------------------------------------------------------------------------- allocation
+
+  /**
+   * Pick a free instance for a queued job: `null` when the job needs none (App inside the agent, no app URL, a job
+   * without a browser), `false` when every instance it may use is held (the job waits in the queue). Repro jobs prefer
+   * `verification` instances, others `discovery` ones; `all` instances serve both. Taking it is writing it on the job
+   * row together with the assignment (Runs.assign), in the same tick: the next pick sees it as held.
+   */
+  pick(job: Job): JobAppInstance | null | false {
+    if (this.d.needsApp && !this.d.needsApp(job)) return null;
+    const p = this.d.store.project(job.project_id);
+    const list = appInstances(p.target).filter((i) => servesJob(i, job.kind));
+    if (appInstances(p.target).length === 0) return null;
+    const held = this.holders();
+    const own = job.kind === 'repro' ? 'verification' : 'discovery';
+    const free = list.filter((i) => !held.has(appInstanceKey(i.url))).sort((a, b) => rank(a, own) - rank(b, own));
+    const i = free[0];
+    return i ? { id: i.id, url: i.url } : false;
+  }
+
+  /** What the agent gets as JobAssignment.app for this job (its instance's URL and reset), or null for older paths. */
+  assignmentApp(job: Job): AppAssignment | null {
+    const p = this.d.store.project(job.project_id);
+    if (p.target.app_mode === 'inside_agent' || !job.app_instance) {
+      // The agent's own app; it still resets it at every session start (on localhost for App inside the agent).
+      return { instance_id: null, url: null, reset: { url: p.target.reset_url ?? null, command: p.target.reset_command ?? null } };
+    }
+    const held = job.app_instance;
+    const i = appInstances(p.target).find((x) => x.id === held.id) ?? appInstances(p.target).find((x) => x.url === held.url);
+    return {
+      instance_id: held.id,
+      url: held.url,
+      reset:
+        i && i.url === held.url
+          ? { url: i.reset_url, command: i.reset_command }
+          : held.id === DEFAULT_APP_INSTANCE_ID
+            ? { url: p.target.reset_url ?? null, command: p.target.reset_command ?? null }
+            : { url: null, command: null },
+    };
+  }
+
+  /**
+   * Fail the jobs of lost agents (offline longer than lostAfterMs) that hold an instance, so the instance is freed.
+   * Agents on hosts are also caught by the host's reconcile; this covers manually started ones.
+   */
+  sweep(): void {
+    if (!this.d.onLost) return;
+    const cutoff = this.d.clock.now().getTime() - (this.d.lostAfterMs ?? LOST_AGENT_MS);
+    for (const h of this.holders().values()) {
+      if (!h.agent_id) continue;
+      const a = one<Row>(this.d.db, 'SELECT status, last_heartbeat_at FROM agents WHERE id = ?', h.agent_id);
+      if (!a || a.status !== 'offline' || !a.last_heartbeat_at || Date.parse(a.last_heartbeat_at) > cutoff) continue;
+      const minutes = Math.round((this.d.lostAfterMs ?? LOST_AGENT_MS) / 60_000);
+      this.d.onLost(
+        { id: h.id, agent_id: h.agent_id },
+        `agent lost: offline for more than ${minutes} min; app instance ${h.instance.id} is freed for other jobs`,
+      );
+    }
+  }
+}
+
+function rank(i: AppInstance, own: AppInstance['serves']): number {
+  return i.serves === own ? 0 : 1;
 }
 
 function errText(e: unknown): string {

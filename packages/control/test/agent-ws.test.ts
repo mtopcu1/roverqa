@@ -4,7 +4,7 @@ import { type AgentSession, CloseCode, type ControlMessage, type ScreenObservati
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sharedFixturesDir } from '../src/fixtures.js';
 import { FakeAgent } from './fake-agent.js';
-import { serverControl } from './helpers/control.js';
+import { appPerAgent, serverControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
@@ -323,6 +323,7 @@ describe('agent WebSocket: RPC methods', () => {
     const { seedFixtures } = await import('../src/seed.js');
     const { RPC_METHODS } = await import('@roverqa/shared');
     await seedFixtures(srv.control, fixtures());
+    appPerAgent(srv.control);
     const called = new Set<string>();
     const a = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'a' });
     const b = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'b' });

@@ -3,7 +3,7 @@ import { type LiveEvent, UsageCapState, type UsageRecord } from '@roverqa/shared
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DurableControlType } from '../src/runs/runs.js';
 import { ManualClock } from '../src/util/clock.js';
-import { testControl } from './helpers/control.js';
+import { appPerAgent, testControl } from './helpers/control.js';
 
 const P = 'prj_taskboard';
 let t: ReturnType<typeof testControl>;
@@ -13,6 +13,7 @@ function setup(caps: Record<string, number | null>) {
   const clock = new ManualClock('2026-11-24T10:00:00.000Z');
   t = testControl({ clock });
   const ctl = t.ctl;
+  appPerAgent(ctl);
   ctl.settings.update({ usage_caps: { ...ctl.settings.get().usage_caps, ...caps } });
   const sent: { agent: string; type: DurableControlType; payload: Record<string, unknown> }[] = [];
   ctl.runs.link = {

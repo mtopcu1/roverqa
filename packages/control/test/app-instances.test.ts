@@ -1,6 +1,7 @@
 // App instances (docs/app-modes.md#one-app-per-agent): listing, the dashboard's Check, and the shared helpers.
 import { type AppInstance, appInstanceKey, appInstanceProblems, appInstances, type Job, type ProjectConfig } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AppInstances } from '../src/runs/app-instances.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 
@@ -140,5 +141,141 @@ describe('AppInstances', () => {
     expect(calls).toEqual([]);
     const res = await t.call('POST', `/api/v1/projects/${P}/app-instances/app-1/check`);
     expect(res.status).toBe(409);
+  });
+});
+
+describe('allocation: one app instance per job', () => {
+  let t: ReturnType<typeof testControl>;
+  const P = fixtures().project.id;
+  let n = 0;
+
+  beforeEach(() => {
+    t = testControl({});
+    setInstances([A1, A2, V]);
+  });
+  afterEach(() => t.close());
+
+  function setInstances(instances: AppInstance[], extra: Partial<ProjectConfig['target']> = {}) {
+    const p = t.ctl.store.project(P);
+    t.ctl.store.putProject({ ...p, target: { ...p.target, app_mode: 'next_to_rover', instances, ...extra } } as ProjectConfig);
+  }
+
+  function job(kind: Job['kind'], status: Job['status'] = 'queued', app_instance: Job['app_instance'] = null): Job {
+    const persona = t.ctl.store.project(P).personas[0]!;
+    const j: Job = {
+      id: `job_alloc${String(n++).padStart(6, '0')}`,
+      project_id: P,
+      run_id: null,
+      kind,
+      persona_id: persona.id,
+      mode: null,
+      finding_id: null,
+      agent_id: null,
+      status,
+      created_at: '2026-11-25T00:00:00.000Z',
+      started_at: null,
+      ended_at: null,
+      outcome_summary: null,
+      app_instance,
+    };
+    t.ctl.store.putJob(j);
+    return j;
+  }
+  const take = (j: Job, status: Job['status'] = 'running') => {
+    const inst = t.ctl.appInstances.pick(j);
+    if (!inst) throw new Error(`no instance for ${j.id}`);
+    t.ctl.store.putJob({ ...j, status, app_instance: inst });
+    return inst;
+  };
+
+  it('hands each job its own instance; a job waits while none is free', () => {
+    expect(take(job('discovery')).id).toBe('app-1');
+    expect(take(job('discovery')).id).toBe('app-2');
+    // Discovery never takes the verification-only instance: the third discovery job waits.
+    expect(t.ctl.appInstances.pick(job('discovery'))).toBe(false);
+  });
+
+  it('verification jobs prefer their own instance and never take one a discovery job holds', () => {
+    take(job('discovery'));
+    expect(take(job('repro')).id).toBe('verify');
+    // verify is held; app-2 (serves all) is free and is the only one left for the next repro job.
+    expect(take(job('repro')).id).toBe('app-2');
+    expect(t.ctl.appInstances.pick(job('repro'))).toBe(false);
+  });
+
+  it('frees the instance when the job ends: completed, failed, cancelled or back to the queue', () => {
+    setInstances([{ ...A1, serves: 'all' }]);
+    for (const end of ['completed', 'failed', 'cancelled', 'queued'] as const) {
+      const j = job('discovery');
+      const inst = take(j);
+      expect(t.ctl.appInstances.pick(job('discovery'))).toBe(false);
+      t.ctl.store.putJob({ ...t.ctl.store.job(j.id), status: end, app_instance: end === 'queued' ? null : inst });
+      expect(t.ctl.appInstances.pick(job('discovery'))).toEqual({ id: 'app-1', url: A1.url });
+    }
+  });
+
+  it('a single app URL means one job at a time (the implicit default instance)', () => {
+    const p = t.ctl.store.project(P);
+    t.ctl.store.putProject({ ...p, target: { ...p.target, app_mode: 'at_url', instances: [] } } as ProjectConfig);
+    const first = take(job('discovery'));
+    expect(first.id).toBe('default');
+    expect(t.ctl.appInstances.pick(job('discovery'))).toBe(false);
+    expect(t.ctl.appInstances.pick(job('repro'))).toBe(false);
+  });
+
+  it('two projects on one app URL still share one lease', () => {
+    take(job('discovery'));
+    const other = { ...t.ctl.store.project(P), id: 'prj_other' } as ProjectConfig;
+    t.ctl.store.putProject({ ...other, target: { ...other.target, app_mode: 'at_url', instances: [{ ...A1, id: 'x' }] } } as ProjectConfig);
+    const j = { ...job('discovery'), project_id: 'prj_other' };
+    expect(t.ctl.appInstances.pick(j)).toBe(false);
+  });
+
+  it('App inside the agent needs no instance; jobs without a browser need none either', () => {
+    setInstances([A1], { app_mode: 'inside_agent' });
+    expect(t.ctl.appInstances.pick(job('discovery'))).toBeNull();
+    expect(t.ctl.appInstances.assignmentApp(job('discovery', 'assigned'))).toMatchObject({ instance_id: null, url: null });
+  });
+
+  it('JobAssignment.app carries the instance URL and its own reset', () => {
+    const j = job('discovery');
+    const inst = take(j, 'assigned');
+    expect(t.ctl.appInstances.assignmentApp(t.ctl.store.job(j.id))).toEqual({
+      instance_id: inst.id,
+      url: A1.url,
+      reset: { url: A1.reset_url, command: null },
+    });
+    // The instance's URL changed under the job: never reset a different app.
+    setInstances([{ ...A1, url: 'http://elsewhere:8080' }, A2, V]);
+    expect(t.ctl.appInstances.assignmentApp(t.ctl.store.job(j.id))?.reset).toEqual({ url: null, command: null });
+  });
+
+  it('fails the job of a lost agent, which frees its instance', () => {
+    const lost: { id: string; detail: string }[] = [];
+    const clock = { now: () => new Date('2026-11-25T12:00:00.000Z') };
+    const ai = new AppInstances({
+      db: t.ctl.db,
+      store: t.ctl.store,
+      clock: clock as never,
+      fetch: async () => new Response(''),
+      onLost: (j, detail) => lost.push({ id: j.id, detail }),
+    });
+    const agent = (id: string, status: string, hb: string) =>
+      t.ctl.db
+        .prepare(
+          "INSERT INTO agents (id, name, platform, version, status, current_job_id, last_heartbeat_at, created_at) VALUES (?, ?, 'linux-container', '0', ?, NULL, ?, ?)",
+        )
+        .run(id, id, status, hb, hb);
+    agent('agt_lost', 'offline', '2026-11-25T11:40:00.000Z');
+    agent('agt_blip', 'offline', '2026-11-25T11:58:00.000Z');
+    agent('agt_live', 'busy', '2026-11-25T11:00:00.000Z');
+    const a = { ...job('discovery'), agent_id: 'agt_lost' };
+    const b = { ...job('discovery'), agent_id: 'agt_blip' };
+    const c = { ...job('repro'), agent_id: 'agt_live' };
+    t.ctl.store.putJob({ ...a, status: 'running', app_instance: { id: 'app-1', url: A1.url } });
+    t.ctl.store.putJob({ ...b, status: 'running', app_instance: { id: 'app-2', url: A2.url } });
+    t.ctl.store.putJob({ ...c, status: 'running', app_instance: { id: 'verify', url: V.url } });
+    ai.sweep();
+    expect(lost).toEqual([{ id: a.id, detail: expect.stringMatching(/agent lost.*app-1 is freed/) }]);
   });
 });
