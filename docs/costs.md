@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Costs
 
 What a Rover run costs, per agent-hour, for each vision option. For anyone deciding between self-hosted and hosted vision, or sizing a fleet.

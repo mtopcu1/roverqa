@@ -70,3 +70,16 @@ jobs:
             echo "::error title=docs-gen-drift::Generated docs are out of date: run pnpm docs:gen and commit the result."
             exit 1
           }
+
+  review-dates:
+    # Every user doc carries `reviewed: YYYY-MM-DD`. Older than 90 days: a warning annotation, never a failure.
+    # A missing date fails, so new pages start with one.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Review dates
+        run: node scripts/docs/review-dates.mjs

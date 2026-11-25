@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Docs
 
 Every doc in one table. Start with the [quickstart](quickstart.md); come back here when you need something specific.

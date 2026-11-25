@@ -27,7 +27,8 @@
     "docs:markdownlint": "pnpm dlx markdownlint-cli2@0.24.0",
     "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint",
     "docs:gen": "tsx --conditions=@roverqa/source scripts/docs/gen.ts",
-    "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check"
+    "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check",
+    "docs:review-dates": "node scripts/docs/review-dates.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

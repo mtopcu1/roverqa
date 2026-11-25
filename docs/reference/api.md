@@ -90,6 +90,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/tokens` | session or API token | `listTokens` | List API and agent tokens |
 | `POST` | `/api/v1/tokens` | session or API token | `createToken` | Create an API or agent token; the secret is returned once |
 | `DELETE` | `/api/v1/tokens/{token_id}` | session or API token | `revokeToken` | Revoke a token |
+| `POST` | `/api/v1/uncertain-pairs/{pair_id}/reopen` | session or API token | `reopenUncertainPair` | Re-open a resolved pair: drops the decision and undoes its merge or split |
 | `POST` | `/api/v1/uncertain-pairs/{pair_id}/resolve` | session or API token | `resolveUncertainPair` | Resolve a pair as same or different screen |
 | `GET` | `/api/v1/usage/cap-events` | session or API token | `listUsageCapEvents` | Caps reached, newest first, with the recorded reason |
 | `GET` | `/api/v1/usage/caps` | session or API token | `getUsageCaps` | Usage cap state: active caps, today's and each running run's usage against the caps |

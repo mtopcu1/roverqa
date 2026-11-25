@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Issue format
 
 How Rover writes a GitHub issue for a confirmed finding. For maintainers of the target app (who read the top) and for coding agents (who read the bottom). Setup is in [findings.md](findings.md). The formatter is `packages/control/src/github/evidence.ts`; a snapshot of the sample below is in `packages/control/test/__snapshots__/issue-body.md`.

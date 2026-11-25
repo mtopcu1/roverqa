@@ -612,6 +612,30 @@ export class MapEngine {
     return pairFromRowStrict(out);
   }
 
+  /** Undo a review decision: drop the resolution and undo the merge/split it created, so the pair is open again. */
+  async reopenPair(pairId: string): Promise<UncertainPair> {
+    const p = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE id = ?', pairId);
+    if (!p) throw notFound('uncertain pair', pairId);
+    const res = one<Row>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', p.observation_id);
+    if (!res) throw new ControlError('conflict', `uncertain pair ${pairId} is already open`);
+    this.db.prepare('DELETE FROM pair_resolutions WHERE observation_id = ?').run(p.observation_id);
+    const cor = res.correction_id ? one<Row>(this.db, 'SELECT undone_at FROM corrections WHERE id = ?', res.correction_id) : undefined;
+    if (cor && !cor.undone_at) {
+      // The rebuild replays without the correction and re-derives the pair (status open: no resolution row).
+      await this.undoCorrection(res.correction_id);
+    } else {
+      const st = this.state(p.project_id);
+      this.db.transaction(() => {
+        const drv = this.newDerivation(p.project_id, 'correction');
+        if (st.pairs.has(p.observation_id)) this.writePair(st, p.observation_id, drv.id);
+        this.published(drv);
+      })();
+    }
+    const out = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
+    if (!out) throw notFound('uncertain pair', pairId);
+    return pairFromRowStrict(out);
+  }
+
   // ------------------------------------------------------------------------------------------- rebuild
 
   /** Delete the derived layer and replay all raw data. Embeds anything not yet embedded with the current model. */
