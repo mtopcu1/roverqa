@@ -23,6 +23,7 @@ import {
   type UsageRecord,
   type VisionCostPolicy,
 } from '@roverqa/shared';
+import type { SessionJournal } from '../brain/reset.js';
 import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, personaStyle } from '../explore/actions.js';
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
@@ -212,6 +213,11 @@ export class SessionHost {
   private brakeRefusals = 0;
   /** Agent counters not yet attached to a step (see count()). */
   private readonly pendingCounters = new Map<string, number>();
+  /** What happened so far, for the compact brief of an opt-in brain context reset. */
+  private readonly journalAreas = new Map<string, number>();
+  private readonly journalScreens = new Set<string>();
+  private readonly journalSuspects: string[] = [];
+  private readonly journalRecent: string[] = [];
 
   constructor(
     readonly ctx: SessionContext,
@@ -609,10 +615,42 @@ export class SessionHost {
       vision_tokens: { ...draft.visionTokens, cache_read: 0, cache_write: 0 },
     });
     this.link.sendDurable('step', { step });
+    this.noteJournal(step);
     if (draft.usage.length) this.link.sendDurable('usage', { records: draft.usage });
     this.brainThought = null;
     this.lastStepId = step.id;
     return step;
+  }
+
+  private noteJournal(step: Step): void {
+    const here = this.lastObs;
+    const area = here?.description.app_area ?? null;
+    const screen = here?.location.name ?? null;
+    if (area) this.journalAreas.set(area, (this.journalAreas.get(area) ?? 0) + 1);
+    if (screen) this.journalScreens.add(screen);
+    const what = step.instruction ? `${step.tool} "${step.instruction.slice(0, 120)}"` : step.tool;
+    const v = step.result.verification;
+    const outcome = v ? ` → ${v.outcome}` : step.result.status !== 'ok' ? ` → ${step.result.status}` : '';
+    this.journalRecent.push(`#${step.seq} ${what}${outcome}${screen ? ` (on ${screen})` : ''}`);
+    if (this.journalRecent.length > 5) this.journalRecent.shift();
+  }
+
+  /** The session so far, for the brain's compact brief after a context reset. */
+  journal(): SessionJournal {
+    return {
+      steps: this.stepSeq,
+      screen: this.lastObs?.location.name ?? this.currentScreen?.name ?? null,
+      area: this.lastObs?.description.app_area ?? null,
+      areas: [...this.journalAreas],
+      screens: [...this.journalScreens],
+      suspects: [...this.journalSuspects],
+      recent: [...this.journalRecent],
+    };
+  }
+
+  /** Area of the current screen (app_area of the last description). */
+  get currentArea(): string | null {
+    return this.lastObs?.description.app_area ?? null;
   }
 
   private view(o: ObserveResult, seq: number): ScreenView {
@@ -1428,6 +1466,7 @@ export class SessionHost {
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
     const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check on the relevant crop + the last act's verification.
     const g = await runSuspectGate({
       vision: this.vision,
