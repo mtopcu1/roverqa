@@ -19,6 +19,7 @@ import { Findings } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
+import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
 import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
 import { HealthService } from './health/service.js';
@@ -86,6 +87,7 @@ export class Control {
   readonly findingsFlow: FindingsPipeline;
   /** GitHub credentials per project: app installation token, else PAT (github/token.ts). */
   readonly githubTokens: GitHubTokenProvider;
+  readonly reproPdf: ReproPdfService;
   private sweepTimer: NodeJS.Timeout | null = null;
   readonly usage: Usage;
   readonly caps: UsageCapService;
@@ -147,6 +149,12 @@ export class Control {
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
+    this.reproPdf = new ReproPdfService({
+      db: this.db,
+      readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+      project: (id) => this.store.project(id),
+      publicUrl: () => this.config.public_url,
+    });
     this.findingsFlow = new FindingsPipeline({
       db: this.db,
       clock: this.clock,
@@ -161,6 +169,11 @@ export class Control {
         ...this.githubTokens.filerDeps(githubFetch),
         readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
         now: () => this.clock.now(),
+        reproPdf: (f) =>
+          this.reproPdf.render(f).catch((e: unknown) => {
+            this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
+            throw e;
+          }),
         ...(opts.githubApiBase ? { apiBase: opts.githubApiBase } : {}),
       }),
       tick: () => this.runs.tick(),

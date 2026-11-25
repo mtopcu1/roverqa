@@ -55,6 +55,24 @@ flowchart LR
    - `<CONTROL_URL>`, `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
    - `<PROJECT_ID>`: the project id (`prj_…`).
 
+## Download the repro as PDF
+
+Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline.
+
+| Page | Content |
+|---|---|
+| Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
+| One per step | Step text above its screenshot. The symptom page shows expected, actual, and before / after side by side |
+
+1. **Download it** (bash):
+
+   ```bash
+   curl -sf -o finding-<FINDING_ID>-repro.pdf "<CONTROL_URL>/api/v1/findings/<FINDING_ID>/repro.pdf" -H "authorization: Bearer <API_TOKEN>"
+   ```
+   - `<FINDING_ID>`: the finding id (`fnd_…`), shown in the dashboard URL `/findings/<FINDING_ID>`.
+
+Control builds the PDF on request and keeps the newest 16 in memory, keyed by a hash of the evidence. The hash is also the `ETag`: the same evidence gives the same file. A filed issue links the same PDF (**Full repro as PDF**, inside **Evidence**).
+
 ## Not a bug? Mark it intended
 
 On the GitHub issue, add the label **`rover:intended`**. At the next sync, Rover:
@@ -91,5 +109,8 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
+| `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
+| A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
+| Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
 
 More: [troubleshooting.md](troubleshooting.md).

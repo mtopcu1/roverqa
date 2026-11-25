@@ -2,6 +2,7 @@
 export * from './api.js';
 export * from './common.js';
 export * from './config.js';
+export * from './evidence-steps.js';
 export * from './fixtures.js';
 export * from './host-protocol.js';
 export * from './mcp.js';
