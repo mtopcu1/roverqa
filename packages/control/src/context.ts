@@ -158,7 +158,19 @@ export class Control {
       store: this.store,
       clock: this.clock,
       fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+      // Repro cause analysis jobs ask the brain only: no browser, no app.
+      needsApp: (job) => job.kind !== 'repro' || this.findingsFlow.layers.layerJob(job.id)?.kind !== 'analysis',
+      onLost: (job, detail) => {
+        // Durable: an agent that comes back gets the stop first and leaves the app alone.
+        this.runs.link?.sendDurable(job.agent_id, 'job.stop', {
+          job_id: job.id,
+          grace_ms: this.settings.get().timeouts.stop_grace_ms,
+          reason: detail,
+        });
+        this.runs.onJobStatus(job.agent_id, job.id, 'failed', detail);
+      },
     });
+    this.runs.instances = this.appInstances;
     this.reproPdf = new ReproPdfService({
       db: this.db,
       readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
