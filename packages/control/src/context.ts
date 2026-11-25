@@ -30,6 +30,7 @@ import { VERSION } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
+import { AppInstances } from './runs/app-instances.js';
 import { Runs } from './runs/runs.js';
 import { SettingsStore } from './settings.js';
 import { RawStore } from './store/raw.js';
@@ -95,6 +96,8 @@ export class Control {
   readonly usage: Usage;
   readonly caps: UsageCapService;
   readonly runs: Runs;
+  /** App instances: one job per instance at a time (runs/app-instances.ts). */
+  readonly appInstances: AppInstances;
   readonly runMetrics: RunMetricsStore;
   readonly hub: AgentHub;
   readonly hosts: Hosts;
@@ -153,6 +156,12 @@ export class Control {
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
+    this.appInstances = new AppInstances({
+      db: this.db,
+      store: this.store,
+      clock: this.clock,
+      fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+    });
     this.reproPdf = new ReproPdfService({
       db: this.db,
       readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),

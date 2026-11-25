@@ -220,6 +220,10 @@ export const JobStatus = named(
   z.enum(['queued', 'assigned', 'starting', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled']),
 );
 
+/** The app instance a job uses: the instance id from the project's target and its URL at assignment time. */
+export const JobAppInstance = named('JobAppInstance', z.object({ id: z.string().min(1), url: z.url() }));
+export type JobAppInstance = z.infer<typeof JobAppInstance>;
+
 /** One agent's assignment. Repro jobs are created by control from a finding and may have no run. */
 export const Job = named(
   'Job',
@@ -243,6 +247,11 @@ export const Job = named(
     ended_at: Timestamp.nullable(),
     /** Agent's summary when it declared the mission done. */
     outcome_summary: z.string().nullable(),
+    /**
+     * The app instance control handed to this job (exclusive while the job is active; kept afterwards as a record).
+     * null: none (queued, App inside the agent, or a job without a browser). Missing on jobs from older controls.
+     */
+    app_instance: JobAppInstance.nullable().optional(),
   }),
 );
 export type Job = z.infer<typeof Job>;
@@ -253,6 +262,7 @@ export const SessionEnvironment = named(
   z.object({
     build_id: z.string().nullable(),
     data_seed: z.string().nullable(),
+    /** The app was reset before the session's first step (same as AgentSession.started_fresh on newer agents). */
     fresh_app: z.boolean(),
     /** Frozen app clock if pinned, else null. */
     app_clock: Timestamp.nullable(),
@@ -286,6 +296,15 @@ export const AgentSession = named(
     /** Number of continuation re-prompts (headless sessions stop on their own). */
     continuations: z.number().int().nonnegative(),
     peak_context_tokens: z.number().int().nonnegative(),
+    /**
+     * The agent reset its app right before this session's first step (docs/app-modes.md#fresh-start). false: no reset
+     * is configured, so the session started on whatever state the app was in. Missing on sessions of older agents.
+     */
+    started_fresh: z.boolean().optional(),
+    /** When that reset finished. null when there was none. */
+    app_reset_at: Timestamp.nullable().optional(),
+    /** The app instance the session ran on (JobAppInstance.id). null: the agent's own app. */
+    app_instance_id: z.string().nullable().optional(),
   }),
 );
 export type AgentSession = z.infer<typeof AgentSession>;

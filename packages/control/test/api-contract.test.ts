@@ -452,6 +452,45 @@ describe('API contract', () => {
     expect((await op('listUsageCapEvents', '/api/v1/usage/cap-events')).items).toEqual([]);
   });
 
+  it('app instances', async () => {
+    const created = await op('createProject', '/api/v1/projects', {
+      body: {
+        name: 'Instances',
+        target: { platform: 'web', ready: { kind: 'url', url: 'http://127.0.0.1:9/' } },
+        vision_roles: { insight_endpoint_id: 'vep_localgpu' },
+      },
+    });
+    const implicit = await op('listAppInstances', `/api/v1/projects/${created.id}/app-instances`);
+    expect(implicit).toMatchObject({ mode: 'at_url', waiting_jobs: 0 });
+    expect(implicit.instances).toEqual([
+      {
+        instance: { id: 'default', url: 'http://127.0.0.1:9/', reset_url: null, reset_command: null, serves: 'all' },
+        implicit: true,
+        job: null,
+      },
+    ]);
+    const two = [
+      { id: 'app-1', url: 'http://127.0.0.1:9/', reset_url: 'http://127.0.0.1:9/__reset' },
+      { id: 'verify', url: 'http://127.0.0.1:10/', reset_url: 'http://127.0.0.1:10/__reset', serves: 'verification' },
+    ];
+    await op('updateProject', `/api/v1/projects/${created.id}`, { body: { target: { app_mode: 'next_to_rover', instances: two } } });
+    const listed = await op('listAppInstances', `/api/v1/projects/${created.id}/app-instances`);
+    expect(listed.mode).toBe('next_to_rover');
+    expect(listed.instances.map((i: { instance: { id: string }; implicit: boolean }) => [i.instance.id, i.implicit])).toEqual([
+      ['app-1', false],
+      ['verify', false],
+    ]);
+    // Two instances on one app would let two agents share it.
+    await op('updateProject', `/api/v1/projects/${created.id}`, {
+      body: { target: { instances: [two[0], { ...two[1], url: 'http://127.0.0.1:9/other' }] } },
+      expect: 400,
+    });
+    // Port 9 refuses: control can't reach the reset URL, which agents may still reach.
+    const check = await op('checkAppInstance', `/api/v1/projects/${created.id}/app-instances/app-1/check`);
+    expect(check).toMatchObject({ instance_id: 'app-1', status: 'warn', reset_status: null });
+    await op('checkAppInstance', `/api/v1/projects/${created.id}/app-instances/nope/check`, { expect: 404 });
+  });
+
   it('covers every route in API_ROUTES', () => {
     covered.add('agentWebSocket'); // agent-ws.test.ts
     const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));

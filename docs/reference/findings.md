@@ -59,6 +59,23 @@ Runs in the agent when the brain calls `report_suspect` (`packages/agent/src/rep
 
 A failing gate stores the finding as `rejected_at_gate` with `gate.reason`.
 
+## Symptom check
+
+The yes/no question the brain writes at report time (`symptom_check`, "yes" = the bug is there). The gate and every verification attempt ask the same question. The brain also picks its kind (`symptom_kind`):
+
+| Kind | When | Images | Example question |
+|---|---|---|---|
+| `static` (default) | The bug is visible in one frame: wrong text, a contradiction, layout, an error | The screen after the trigger | "Is the upper number in 'Showing X–Y of Z' larger than Z?" |
+| `change` | The bug is the reaction to the trigger: a count that doesn't drop after a delete, still signed in after **Sign out** | Before and after the trigger, in one question | "Image 1 is before the delete, image 2 after: is the total task count the same in both?" |
+
+Question rules:
+
+- No numbers, names or items that only exist in the agent's session: name the role ("the deleted task"), never "17 tasks".
+- A static question states a relation that is wrong on screen, with no history ("right after a task was deleted").
+- For a change symptom, the before frame looking like the after frame is the evidence, not a missed click.
+
+`VisionCheck.kind` records how a check was asked; `before_image` is image 1 of a change question.
+
 ## Repro
 
 A repro job runs on a fresh app (reset before each attempt via `target.reset_url` or `target.reset_command`).
@@ -164,6 +181,7 @@ The status line is `findingStatusLine` (dashboard): the pipeline's `statusLine` 
 | Slow response, no reaction | Only against the same kind, and only by `dedupe_key` (screen key + kind + element): two slow controls on one screen stay two findings. No embedding rule |
 | Semantic | Embedding of screen + symptom + intent ≥ `findings.dedupe_threshold` (0.92) |
 | When | Suspects against confirmed/filed findings before a repro job; reproduced ones against reproduced/confirmed/filed |
+| Sightings | The cluster head lists every report of the bug in `sightings` (itself first); `path_source` is the sighting its verification paths are built from |
 | Effect | `duplicate`, pointing at the root; the root's `occurrences` goes up; at most one "seen again" comment per issue per 24 h |
 | Known limits | ≥ 70 % of the limit's content words in the suspect, or embedding cosine ≥ `findings.known_limit_threshold` (0.9) |
 
