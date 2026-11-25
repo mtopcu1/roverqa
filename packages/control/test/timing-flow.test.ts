@@ -32,6 +32,9 @@ beforeEach(async () => {
   vi.stubEnv('GITHUB_TOKEN', 'test-token');
   gh = new GitHubMock();
   srv = await serverControl({ githubFetch: gh.fetch });
+  // The measured times of the full recorded path; the layers have their own suite.
+  const findings = srv.control.settings.get().findings;
+  srv.control.settings.update({ findings: { ...findings, repro_layers: { ...findings.repro_layers, enabled: false } } });
 });
 afterEach(async () => {
   await agent?.close();
@@ -214,10 +217,10 @@ function timed(steps: Step[], kind: 'slow_response' | 'no_reaction'): SuspectRep
 
 describe('slow response and no reaction', () => {
   it.each([
-    ['slow_response', [1500, 400, null], 'confirmed', '2/3 attempts reproduced'],
-    ['slow_response', [1800, 300, 600], 'flaky', '1/3 attempts reproduced'],
-    ['no_reaction', [null, null, 2000], 'confirmed', '2/3 attempts reproduced'],
-    ['no_reaction', [null, 700, 2000], 'flaky', '1/3 attempts reproduced'],
+    ['slow_response', [1500, 400, null], 'confirmed', 'the full recorded path: 2/3 attempts reproduced'],
+    ['slow_response', [1800, 300, 600], 'flaky', 'the full recorded path: 1/3 attempts reproduced (fewer than needed)'],
+    ['no_reaction', [null, null, 2000], 'confirmed', 'the full recorded path: 2/3 attempts reproduced'],
+    ['no_reaction', [null, 700, 2000], 'flaky', 'the full recorded path: 1/3 attempts reproduced (fewer than needed)'],
   ] as const)('%s measured %j → %s', async (kind, measured, status, note) => {
     const rule = kind === 'slow_response' ? slow : silent;
     // The policy would confirm on one replay; timing kinds need two.

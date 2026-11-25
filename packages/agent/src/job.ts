@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
@@ -34,6 +35,13 @@ export interface JobRunnerDeps {
   /** Override the job deadline (minutes from now). */
   maxMinutes?: number | null;
   onHeartbeatState?: (s: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null }) => void;
+  /** Reset the app (tests inject a fake). Default: POST/GET the reset URL, or run the reset command. */
+  resetApp?: ResetFn;
+  /**
+   * Don't reset the app or reopen the browser between sessions: a repro job's brain attempt, which runs on the
+   * attempt's browser right after the repro runner reset the app.
+   */
+  skipAppReset?: boolean;
 }
 
 export interface JobResult {
@@ -129,12 +137,22 @@ export class JobRunner {
     const start = new Date();
     const deadline = jobDeadline(a, start, this.d.maxMinutes ?? null);
     try {
-      hands = await this.d.makeHands();
-      link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
       let handover: string | null = a.briefing.handover_summary;
       for (;;) {
         sessions++;
-        const r = await this.runSession(sessions, hands, handover, deadline, mcpConfigPath, brainCwd, env);
+        // Every session starts on a fresh app in a new browser (signed out): reset, then open the browser.
+        let fresh: FreshStart | null = null;
+        if (!this.d.skipAppReset) {
+          if (hands) {
+            await hands.close().catch(() => {});
+            hands = null;
+          }
+          fresh = await freshStart(a.app, this.d.resetApp);
+          if (!fresh.fresh) this.log('warning: no app reset configured; the session starts on the app as it is');
+        }
+        if (!hands) hands = await this.d.makeHands();
+        if (sessions === 1) link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
+        const r = await this.runSession(sessions, hands, handover, deadline, mcpConfigPath, brainCwd, env, fresh);
         brainResult = r.brain;
         steps += r.steps;
         if (r.brain.endReason !== 'context_cutoff' || this.stopped) break;
@@ -176,6 +194,7 @@ export class JobRunner {
     mcpConfigPath: string,
     cwd: string,
     env: NodeJS.ProcessEnv,
+    fresh: FreshStart | null,
   ): Promise<{ brain: BrainRunResult; steps: number }> {
     const a = this.d.assignment;
     const { link } = this.d;
@@ -190,7 +209,7 @@ export class JobRunner {
       environment: {
         build_id: a.pinning.build_id,
         data_seed: a.pinning.data_seed,
-        fresh_app: index === 1,
+        fresh_app: fresh ? fresh.fresh : index === 1,
         app_clock: a.pinning.frozen_clock,
         viewport: a.persona.viewport,
         locale: a.persona.locale,
@@ -206,6 +225,7 @@ export class JobRunner {
       end_reason: null,
       continuations: 0,
       peak_context_tokens: 0,
+      ...(fresh ? { started_fresh: fresh.fresh, app_reset_at: fresh.at, app_instance_id: fresh.instanceId } : {}),
     };
     link.sendDurable('session.started', { session });
 
@@ -296,7 +316,7 @@ export class JobRunner {
       claudeBin: this.d.claudeBin,
       model: brainModel,
       systemPrompt: buildSystemPrompt(a.persona, briefing, deadline),
-      firstPrompt: handover ? 'Continue exploring from where the previous session stopped. Start with look().' : firstPrompt(briefing),
+      firstPrompt: handover ? continuePrompt(fresh?.fresh ?? false) : firstPrompt(briefing),
       continuation: a.brain.continuation,
       cutoffTokens: a.brain.session_cutoff_tokens,
       mcpConfigPath,
@@ -350,4 +370,11 @@ export class JobRunner {
     );
     return { brain, steps: host.lastStepSeq };
   }
+}
+
+/** First prompt of a continuation session. A fresh session starts on a reset app in a new browser, signed out. */
+export function continuePrompt(fresh: boolean): string {
+  return fresh
+    ? 'Continue from where the previous session stopped. This session starts on a fresh app in a new browser: the app was reset to its starting data and you are signed out. Sign in again if needed, go back to the areas still open, and keep exploring. Start with look().'
+    : 'Continue exploring from where the previous session stopped. Start with look().';
 }

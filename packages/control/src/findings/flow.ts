@@ -1,16 +1,18 @@
 // The findings flow (spec §9 + §22), plugged into `Findings` as its FindingsFlow:
 //
-//   suspect ─► known limit? ─► duplicate of a confirmed/filed finding? ─► repro job on a fresh app (N attempts)
-//     ─► ≥ confirm_min reproduced: reproduced ─► dedupe ─► confirmed ─► (auto-)file: evidence branch + issue
-//     ─► 1..confirm_min-1: flaky; 0: not_reproduced (both retried later, dropped after the policy's rounds)
+//   suspect ─► known limit? ─► sighting of a finding already found (active, retryable, confirmed or filed)? joins its
+//     cluster as an occurrence, no verification of its own ─► layered verification on fresh apps (repro-layers.ts):
+//     layer 1 direct, layer 2 recorded cause, layer 3 inferred cause, the full recorded path last
+//     ─► reproduced (≥ confirm_min at one layer) ─► dedupe ─► confirmed ─► (auto-)file: evidence branch + issue
+//     ─► flaky (some, fewer); not_reproduced (reached the trigger, no symptom); inconclusive (never got there):
+//        all retried later, dropped after the policy's rounds
 //
-// Repro jobs are ordinary queued jobs (kind 'repro', no run). Runs asks `reproAssignment()` for the plan when it
-// hands the job to an agent; the verdict is taken when the job reaches a terminal status (job.updated events).
-//
-// Once confirmed (and auto-filed), the repro cause analysis (`repro-layers.ts`) looks for the shortest path that
-// still reproduces the finding. Its repro jobs are routed to `ReproLayers` and never change the finding's status.
+// Verification jobs are ordinary queued repro jobs (kind 'repro', no run). Runs asks `reproAssignment()` for the plan
+// when it hands a job to an agent, so the path is built from the current map right before it runs. The verdict is
+// taken when the layers reach one (job.updated events, repro.analysis messages).
 import type {
   Finding,
+  FindingSighting,
   FindingsPolicy,
   Job,
   JobAssignment,
@@ -29,12 +31,11 @@ import type { RawStore } from '../store/raw.js';
 import { all, findingFromRow, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
-import { newId } from '../util/ids.js';
-import { Dedupe } from './dedupe.js';
+import { Dedupe, type DedupeMatch } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
-import { backfillSelection, ReproLayers } from './repro-layers.js';
+import { backfillSelection, ReproLayers, replayVerdict, setupPath } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 import { confirmNeed, responseCheck } from './timing.js';
 
@@ -63,7 +64,22 @@ export interface FlowDeps {
 }
 
 const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
-const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed'] as const;
+const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
+/**
+ * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
+ * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
+ */
+export const CLUSTER_STATUSES = [
+  'repro_queued',
+  'repro_running',
+  'reproduced',
+  'confirmed',
+  'filed',
+  'flaky',
+  'not_reproduced',
+  'inconclusive',
+  'unconfirmed',
+] as const;
 
 export class FindingsPipeline implements FindingsFlow {
   readonly dedupe: Dedupe;
@@ -129,7 +145,7 @@ export class FindingsPipeline implements FindingsFlow {
 
   onReproRequested(finding: Finding): Promise<void> {
     return this.serial(finding.id, async () => {
-      await this.queueRepro(this.f.get(finding.id));
+      await this.startVerification(this.f.get(finding.id));
     });
   }
 
@@ -182,6 +198,7 @@ export class FindingsPipeline implements FindingsFlow {
   async onReproAnalysis(r: ReproAnalysisResult): Promise<void> {
     await this.serial(r.finding_id, async () => {
       this.layers.onAnalysis(r);
+      await this.applyVerdict(r.finding_id);
     });
   }
 
@@ -206,17 +223,21 @@ export class FindingsPipeline implements FindingsFlow {
       );
       return;
     }
+    // Cluster before any verification job: a sighting of a finding already found is verified with it, once.
     await this.dedupe.index(finding);
-    const dup = await this.dedupe.find(finding, policy.dedupe_threshold, (id) => this.f.get(id), ['confirmed', 'filed']);
+    const dup = await this.dedupe.find(finding, policy.dedupe_threshold, (id) => this.f.get(id), CLUSTER_STATUSES);
     if (dup) {
-      await this.markDuplicate(finding.id, dup.original_id, `${dup.rule}, ${dup.score.toFixed(3)}`);
+      await this.joinCluster(finding.id, dup);
       return;
     }
-    await this.queueRepro(finding);
+    await this.startVerification(finding);
   }
 
-  /** Build the repro path (once), move to repro_queued and queue a repro job. */
-  private async queueRepro(finding: Finding): Promise<void> {
+  /**
+   * Start the layered verification of a finding: the full recorded path is stored for display (the safety net), the
+   * finding moves to repro_queued and layer 1 is queued (or, with the layers off, the full path).
+   */
+  private async startVerification(finding: Finding): Promise<void> {
     let f = finding;
     if (f.repro_path.length === 0) {
       let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory, phashLookup(this.d.db));
@@ -235,36 +256,13 @@ export class FindingsPipeline implements FindingsFlow {
       f = this.f.patch(f.id, { repro_path: path });
     }
     if (f.status !== 'repro_queued') f = this.f.transition(f.id, 'repro_queued', 'control', null);
-    const reporting = this.d.store.job(this.d.store.session(f.reported_session_id).job_id);
-    // Same persona (viewport, locale) as the report; fall back to the project's first one if it was removed.
-    const personas = this.d.store.project(f.project_id).personas;
-    const personaId = personas.some((p) => p.id === reporting.persona_id)
-      ? reporting.persona_id
-      : (personas[0]?.id ?? reporting.persona_id);
-    const now = this.d.clock.now();
-    const job: Job = {
-      id: newId('job', now.getTime()),
-      project_id: f.project_id,
-      run_id: null,
-      kind: 'repro',
-      persona_id: personaId,
-      mode: null,
-      finding_id: f.id,
-      agent_id: null,
-      status: 'queued',
-      created_at: now.toISOString(),
-      started_at: null,
-      ended_at: null,
-      outcome_summary: null,
-    };
-    this.d.store.putJob(job);
     this.f.patch(f.id, { reproRounds: this.f.reproRounds(f.id) + 1 });
-    this.d.bus.publish(job.project_id, { type: 'job.updated', job });
-    this.log('info', 'repro job queued', { finding_id: f.id, job_id: job.id, steps: f.repro_path.length });
-    this.d.tick();
+    this.layers.verify(f.id);
+    this.log('info', 'verification queued', { finding_id: f.id, round: this.f.reproRounds(f.id) });
+    await this.applyVerdict(f.id);
   }
 
-  /** The repro plan for a repro job's JobAssignment. */
+  /** The repro plan for a repro job's JobAssignment, built now from the current map. */
   reproAssignment(job: Job): ReproPlan | null {
     if (job.kind !== 'repro' || !job.finding_id) return null;
     const layer = this.layers.layerJob(job.id);
@@ -277,6 +275,7 @@ export class FindingsPipeline implements FindingsFlow {
       finding_id: f.id,
       path: f.repro_path,
       symptom_check: f.symptom_check,
+      ...(f.symptom_kind ? { symptom_kind: f.symptom_kind } : {}),
       crop_hint: crop,
       attempts: this.d.policy().repro_attempts,
       reset: { url: project.target.reset_url ?? null, command: project.target.reset_command },
@@ -286,53 +285,69 @@ export class FindingsPipeline implements FindingsFlow {
       reported_steps: f.reported_steps,
       purpose: 'confirm',
       hypothesis_id: null,
+      // Sign-in after every reset, before AI-located steps or a brain-guided attempt (never start logged out).
+      setup: setupPath(this.layers.sourceSteps(f), phashLookup(this.d.db)),
       response_check: responseCheck(f),
     };
     return layer ? this.layers.replayPlan(job, plan) : plan;
   }
 
   private async onReproJob(job: Job): Promise<void> {
-    if (this.layers.layerJob(job.id)) {
-      this.layers.onJob(job);
-      return;
-    }
     const f = this.f.get(job.finding_id!);
     if (['starting', 'running'].includes(job.status) && f.status === 'repro_queued') {
       this.f.transition(f.id, 'repro_running', 'control', `repro job ${job.id} started`);
+    }
+    if (this.layers.layerJob(job.id)) {
+      this.layers.onJob(job);
+      await this.applyVerdict(f.id);
       return;
     }
     if (!TERMINAL_JOB.has(job.status)) return;
     await this.conclude(f.id, job);
   }
 
-  /** Repro verdict from this job's attempts: reproduced (≥ confirm_min), flaky (≥ 1) or not_reproduced. */
+  /** Move the finding with the verification's verdict, if the layers reached one. */
+  private async applyVerdict(findingId: string): Promise<void> {
+    const v = this.layers.takeVerdict(findingId);
+    if (!v) return;
+    let f = this.f.get(findingId);
+    if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
+    if (f.status !== 'repro_running') return;
+    if (v.status === 'reproduced') {
+      this.f.transition(f.id, 'reproduced', 'control', v.summary);
+      await this.afterReproduced(f.id);
+    } else if (v.status === 'inconclusive') {
+      this.f.transition(f.id, 'inconclusive', 'control', v.summary, v.reason);
+    } else {
+      this.f.transition(f.id, v.status, 'control', v.summary);
+    }
+  }
+
+  /**
+   * Verdict of a repro job queued before the layers were the repro (an upgrade with jobs in flight): reproduced
+   * (≥ confirm_min), flaky (≥ 1), not_reproduced (reached the trigger, no symptom), inconclusive (never got there).
+   */
   async conclude(findingId: string, job: Job): Promise<void> {
     let f = this.f.get(findingId);
     if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
     if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
     const policy = this.d.policy();
-    // Errors (crash, stop) say nothing about the bug; only finished attempts count.
-    const attempts = f.repro_attempts.filter((a) => a.job_id === job.id && a.outcome !== null && a.outcome !== 'error');
-    const reproduced = attempts.filter((a) => a.outcome === 'reproduced').length;
-    const broken = attempts.filter((a) => a.outcome === 'path_failed').length;
-    const summary = `${reproduced}/${attempts.length} attempts reproduced${broken ? `, ${broken} with a broken path` : ''}`;
-    if (attempts.length === 0) {
-      this.f.transition(
-        f.id,
-        'not_reproduced',
-        'control',
-        `repro job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`,
-      );
-      return;
-    }
-    const need = confirmNeed(f, policy.repro_confirm_min, attempts.length);
-    if (reproduced >= need && reproduced > 0) {
+    const attempts = f.repro_attempts.filter((a) => a.job_id === job.id);
+    const v = replayVerdict(
+      attempts.map((a) => ({ outcome: a.outcome, reason: a.reason ?? null })),
+      confirmNeed(f, policy.repro_confirm_min, policy.repro_attempts),
+    );
+    const summary = `${v.reproduced}/${v.attempts} attempts reproduced${v.attempts > v.reached ? `, ${v.attempts - v.reached} did not reach the trigger` : ''}`;
+    if (v.status === 'error') {
+      const reason = `repro job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`;
+      this.f.transition(f.id, 'inconclusive', 'control', reason, reason);
+    } else if (v.status === 'inconclusive') {
+      this.f.transition(f.id, 'inconclusive', 'control', v.reason, v.reason);
+    } else if (v.status === 'reproduced') {
       this.f.transition(f.id, 'reproduced', 'control', summary);
       await this.afterReproduced(f.id);
-    } else if (reproduced > 0) {
-      this.f.transition(f.id, 'flaky', 'control', summary);
     } else {
-      this.f.transition(f.id, 'not_reproduced', 'control', summary);
+      this.f.transition(f.id, v.status === 'partial' ? 'flaky' : 'not_reproduced', 'control', summary);
     }
   }
 
@@ -342,7 +357,7 @@ export class FindingsPipeline implements FindingsFlow {
     await this.dedupe.index(f);
     const dup = await this.dedupe.find(f, policy.dedupe_threshold, (x) => this.f.get(x));
     if (dup) {
-      await this.markDuplicate(f.id, dup.original_id, `${dup.rule}, ${dup.score.toFixed(3)}`);
+      await this.markDuplicate(f.id, dup.original_id, `${dup.rule}, ${dup.score.toFixed(3)}`, dup);
       return;
     }
     this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
@@ -354,7 +369,8 @@ export class FindingsPipeline implements FindingsFlow {
         this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: f.id, error: String(e) });
       }
     }
-    // After confirmation and filing, never before: the analysis must not delay either.
+    // The layers that verified it already found the shortest path; only a finding verified without them (an older
+    // job in flight at an upgrade) is analysed now, after confirmation and filing.
     try {
       this.layers.start(f.id);
     } catch (e) {
@@ -362,21 +378,44 @@ export class FindingsPipeline implements FindingsFlow {
     }
   }
 
-  private async markDuplicate(id: string, originalId: string, why: string): Promise<void> {
+  /**
+   * A new suspect is a sighting of a finding already found: it joins that finding's cluster (status duplicate, an
+   * occurrence and a sighting on the head) and gets no verification of its own. A head that is waiting for a retry
+   * after an inconclusive round is retried now, from the new sighting's recording.
+   */
+  private async joinCluster(id: string, m: DedupeMatch): Promise<void> {
+    await this.markDuplicate(id, m.original_id, `${m.rule}, ${m.score.toFixed(3)}`, m);
+    const root = this.dedupe.root(m.original_id);
+    const head = this.f.get(root);
+    if (head.status !== 'inconclusive') return;
+    if (this.f.reproRounds(root) >= this.d.policy().drop_after_unconfirmed_attempts) return;
+    await this.serial(root, async () => {
+      const cur = this.f.get(root);
+      if (cur.status !== 'inconclusive') return;
+      this.f.patch(root, { path_source: id });
+      this.f.transition(root, 'repro_queued', 'control', `retry from a new sighting (${id})`);
+      await this.startVerification(this.f.get(root));
+    });
+  }
+
+  private async markDuplicate(id: string, originalId: string, why: string, m: DedupeMatch | null = null): Promise<void> {
     const root = this.dedupe.root(originalId);
     this.f.patch(id, { duplicate_of: root });
     const original = this.f.get(root);
     const occurrences = (original.occurrences ?? 1) + 1;
+    const dup = this.f.get(id);
+    const sightings = original.sightings?.length ? [...original.sightings] : [sightingOf(original, 'first', null)];
+    if (!sightings.some((s) => s.finding_id === id)) sightings.push(sightingOf(dup, m?.rule ?? 'semantic', m?.score ?? null));
     let issue = original.issue;
     if (issue) {
       try {
-        issue = await this.d.filer.seenAgain(this.d.store.project(original.project_id), original, this.f.get(id), this.d.policy());
+        issue = await this.d.filer.seenAgain(this.d.store.project(original.project_id), original, dup, this.d.policy());
       } catch (e) {
         this.log('warn', 'seen-again comment failed', { finding_id: root, error: String(e) });
         issue = { ...original.issue!, seen_again_count: original.issue!.seen_again_count + 1 };
       }
     }
-    this.f.patch(root, { occurrences, ...(issue ? { issue } : {}) });
+    this.f.patch(root, { occurrences, sightings, ...(issue ? { issue } : {}) });
     this.f.transition(id, 'duplicate', 'control', `duplicate of ${root} (${why})`);
   }
 
@@ -470,12 +509,37 @@ export class FindingsPipeline implements FindingsFlow {
         if (this.f.reproRounds(f.id) >= policy.drop_after_unconfirmed_attempts) {
           this.f.transition(f.id, 'dropped', 'control', `not confirmed after ${this.f.reproRounds(f.id)} repro rounds`);
         } else {
+          // After an inconclusive round, try another sighting's recording (its path may avoid what blocked this one).
+          if (f.status === 'inconclusive') this.f.patch(f.id, { path_source: nextPathSource(f) });
           this.f.transition(f.id, 'repro_queued', 'control', 'scheduled retry');
-          await this.queueRepro(this.f.get(f.id));
+          await this.startVerification(this.f.get(f.id));
         }
       });
     }
   }
+}
+
+/** A finding's own report as a sighting of its cluster. */
+export function sightingOf(f: Finding, rule: FindingSighting['rule'], score: number | null): FindingSighting {
+  return {
+    finding_id: f.id,
+    session_id: f.reported_session_id,
+    step_id: f.reported_step_id,
+    reported_at: f.reported_at,
+    symptom_check: f.symptom_check,
+    ...(f.symptom_kind ? { symptom_kind: f.symptom_kind } : {}),
+    rule,
+    score,
+  };
+}
+
+/** The sighting after the current path source, round-robin (null = the finding's own recording). */
+export function nextPathSource(f: Pick<Finding, 'id' | 'sightings' | 'path_source'>): string | null {
+  const ids = (f.sightings ?? []).map((s) => s.finding_id);
+  if (ids.length < 2) return null;
+  const cur = f.path_source ?? f.id;
+  const next = ids[(Math.max(0, ids.indexOf(cur)) + 1) % ids.length]!;
+  return next === f.id ? null : next;
 }
 
 export type { ReproPlan };
