@@ -100,11 +100,16 @@ describe('screen identification', () => {
     expect(B).not.toBe(A);
     expect(engine.identifyResult('obs_m3')).toMatchObject({ outcome: 'new', screen: { screen_id: B } });
 
-    // Grey zone again; vision picks the candidate: same screen, pair records the choice.
+    // Grey zone again; vision picks the candidate: same screen, and nothing left to ask (never a self-pair).
     await engine.ingestObservation(obs(K1, vec(0.976, 3)));
     expect((await engine.resolveGreyZone('obs_m4', A)).screen_id).toBe(A);
-    expect(env.db.prepare('SELECT grey_zone_choice, status FROM uncertain_pairs WHERE observation_id = ?').get('obs_m4')).toEqual({
-      grey_zone_choice: 'candidate',
+    expect(env.db.prepare('SELECT 1 FROM uncertain_pairs WHERE observation_id = ?').get('obs_m4')).toBeUndefined();
+    // "None of these" on obs_m3 left a real question: its own screen B vs the candidate A.
+    expect(
+      env.db.prepare('SELECT assigned_screen_id, candidate_screen_id, status FROM uncertain_pairs WHERE observation_id = ?').get('obs_m3'),
+    ).toEqual({
+      assigned_screen_id: B,
+      candidate_screen_id: A,
       status: 'open',
     });
 
@@ -165,6 +170,42 @@ describe('screen identification', () => {
       .id;
     await engine.undoCorrection(mergeId);
     expect(engine.identifyResult('obs_m6').screen!.screen_id).toBe(C);
+  });
+
+  it('review queue: no self-pairs, one open pair per pair of screens, none once that pair was decided', async () => {
+    const { env, engine, obs } = setup();
+    const A = (await engine.ingestObservation(obs(K1, vec(1)))).screen!.screen_id;
+    // Two grey-zone observations, unlike each other, that the vision check calls "none of these": screens B and C.
+    await engine.ingestObservation(obs(K1, vec(0.978, 2)));
+    await engine.resolveGreyZone('obs_m2', null);
+    await engine.ingestObservation(obs(K1, vec(0.977, 3)));
+    await engine.resolveGreyZone('obs_m3', null);
+    const B = engine.identifyResult('obs_m2').screen!.screen_id;
+    const C = engine.identifyResult('obs_m3').screen!.screen_id;
+    const open = () =>
+      env.db
+        .prepare(
+          "SELECT observation_id, assigned_screen_id, candidate_screen_id FROM uncertain_pairs WHERE status = 'open' ORDER BY observation_id",
+        )
+        .all();
+    expect(open()).toEqual([
+      { observation_id: 'obs_m2', assigned_screen_id: B, candidate_screen_id: A },
+      { observation_id: 'obs_m3', assigned_screen_id: C, candidate_screen_id: A },
+    ]);
+    // The user merges B and C: both pairs now ask "B vs A?", so only one stays on the queue.
+    await engine.createCorrection(
+      'prj_taskboard',
+      { kind: 'merge', anchor_observation_ids: ['obs_m2', 'obs_m3'], name: null, screen_ids_at_time: [B, C] },
+      'test',
+    );
+    expect(open()).toEqual([{ observation_id: 'obs_m2', assigned_screen_id: B, candidate_screen_id: A }]);
+    // "Different": that pair of screens is decided, the other observation does not ask it again (also after a rebuild).
+    const pair = env.db.prepare('SELECT id FROM uncertain_pairs WHERE observation_id = ?').get('obs_m2') as { id: string };
+    expect((await engine.resolvePair(pair.id, false, 'test')).status).toBe('resolved_different');
+    await engine.rebuild('prj_taskboard');
+    expect(open()).toEqual([]);
+    for (const r of env.db.prepare('SELECT assigned_screen_id, candidate_screen_id FROM uncertain_pairs').all() as Record<string, string>[])
+      expect(r.assigned_screen_id).not.toBe(r.candidate_screen_id);
   });
 
   it('matches against the canonical, not single-link over members', async () => {
