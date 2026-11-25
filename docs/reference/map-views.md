@@ -9,15 +9,17 @@ The data behind it is the derived layer in [data-model.md](data-model.md). How o
 | Tab | Shows | Use it to answer |
 |---|---|---|
 | **Screens** | One card per distinct screen, one swimlane per area | What does the app look like, and how is it connected? |
-| **Flows** | One lane per tested flow, start on the left | Which way did the agents (or a repro) go, and where did they loop? |
+| **Flows** | One lane per finding (its repro path), then the agent journeys, start on the left | What is the shortest way to each bug, and which way did the agents go? |
 
 The tab, the selected screen and the Flows filters live in the URL, so every view can be linked:
 
 ```text
-/map?view=flows&run=<RUN_ID>&agent=<AGENT_ID>&persona=<PERSONA_ID>&finding=<FINDING_ID>&screen=<SCREEN_ID>
+/map?view=flows&fstatus=<STATUSES>&flayer=<LAYERS>&frepo=<REPOS>&finding=<FINDING_ID>&journeys=1&run=<RUN_ID>&agent=<AGENT_ID>&persona=<PERSONA_ID>&screen=<SCREEN_ID>
 ```
 
-- `<FINDING_ID>`: shows only that finding's repro lane and the journey that reported it. This is the link target for "show the repro flow".
+- `<STATUSES>`, `<LAYERS>`, `<REPOS>`: the selected chips, comma-separated (`confirmed,filed`). No parameter means the default (Confirmed + Filed for status, any layer, any repo); `any` means none selected.
+- `<FINDING_ID>`: shows only that finding's lane, and in the journeys only the journey that reported it. This is the link target for "show the repro flow".
+- `journeys=1`: the **Agent journeys** section is open.
 
 ```mermaid
 flowchart LR
@@ -25,7 +27,7 @@ flowchart LR
   S["session steps<br/>(Flows only)"] --> D
   F["findings<br/>(repro paths)"] --> D
   D --> SV["ScreensView<br/>layoutScreens"]
-  D --> FV["FlowsView<br/>journeyLanes, reproLane"]
+  D --> FV["FlowsView<br/>flow-model.ts, journeyLanes"]
   SV --> C["ScreenCard"]
   FV --> C
 ```
@@ -60,21 +62,49 @@ A return never adds a node. It is an edge to the card that is already on the map
 
 ## Flows tab
 
-A **flow** is one of:
+The tab has two sections, findings first:
 
-| Kind | Source | Cut |
+| Section | Lanes | Default |
 |---|---|---|
-| Journey | One agent session's steps | At each `route_to`, so one lane = heading for one picked target |
-| Repro | A finding's `repro_path` | The whole path |
+| **Findings** | One per finding, filtered by the chips or the picker | Open, Confirmed + Filed |
+| **Agent journeys (N)** | One per agent session, cut at each `route_to`, so one lane = heading for one picked target | Collapsed. Run, agent and persona filters inside |
 
-`laneSteps` collapses repeated steps on the same screen. When a later step returns to a screen already in the lane, it is a **loop**:
+### Finding lanes
+
+A finding's lane shows the path of its repro layer ([findings.md](../findings.md#shortest-repro-path)), with the layer badge in its head. `findingLane` in `components/map/flow-model.ts` picks it from `reproPaths`:
+
+| Analysis | Lane shows | Behind it |
+|---|---|---|
+| Done: Direct, Recorded or Inferred cause | The short path | The full journey, faded. Steps on the short path stay bright; hover or focus brightens the rest |
+| Done: Cause not found | The full path | Nothing: it is already the full path |
+| Not analysed yet, or still running | The finding's `repro_path` | Nothing |
+| No path yet (suspect) | "No repro path recorded yet." | Nothing |
+
+**Analyse** in the head of a lane not analysed yet runs the `analyze_repro` finding action. **Open** goes to the finding.
+
+### Filter chips and picker
+
+| Row | Chips | Covers |
+|---|---|---|
+| Status | Confirmed, Filed, In repro, Not reproduced, Rejected | Filed includes `finished`. In repro: `suspect`, `repro_queued`, `repro_running`, `reproduced`. Not reproduced: `not_reproduced`, `unconfirmed`, `flaky`, `dropped`. Rejected: `rejected`, `rejected_at_gate`, `duplicate`, `known_limit` |
+| Repro layer | Direct, Recorded, Inferred, Unexplained, Not analysed | Unexplained is "cause not found". Not analysed also covers a running analysis and findings that never got one |
+| Repo | One per issue repo, plus `no issue` | Shown only when there are several |
+
+Chips are multi-select: OR inside a row, AND across rows. **Any** clears a row. Each count is what that chip shows given the other rows.
+
+The finding picker is a combobox. Type to filter by title or id; ↑ / ↓ move, Enter picks, Esc closes. It lists confirmed and filed findings first, then in repro, suspect and dismissed, alphabetical inside each group. A picked finding overrides the chips until **Clear**.
+
+### Loops
+
+`laneSteps` collapses repeated steps on the same screen. When a later step returns to a screen already in the lane, it is a **loop**. `mergeLoops` keeps one arrow per target screen, drawn from the last return, with the number of returns:
 
 | Loop target | Label |
 |---|---|
-| The first step | `loop to start` |
-| Any other step | `back to <SCREEN> · step <N>` |
+| The first step | `↺ loop to start` |
+| Any other step | `↺ back to <SCREEN> · step <N>` |
+| Returned to 4 times | `↺×4 back to <SCREEN> · step <N>` |
 
-Loops are drawn as curved arrows above the lane in the info colour, with a ↺ badge on the target step. `loopLevels` stacks overlapping arcs, capped at 4 levels.
+Loops are curved arrows above the lane in the info colour, with a ↺ badge (↺×N) on the target step. `loopLevels` stacks overlapping arcs, capped at 4 levels. A lane draws at most 4 arrows at rest, the most frequent first (`capLoops`). The rest show while the lane is hovered or has keyboard focus, and "+N more loops" says how many.
 
 ## Review uncertain pairs
 
@@ -102,13 +132,13 @@ Two more ways into the viewer:
 
 ## Check it works
 
-The fixture run covers both views, a loop, the review pass and all four themes:
+The fixture run covers both views, finding lanes in every analysis state, merged and capped loops, the chips and picker, the review pass and all four themes:
 
 ```bash
-pnpm --filter @roverqa/dashboard exec playwright test e2e/map-views.spec.ts e2e/map-review.spec.ts
+pnpm --filter @roverqa/dashboard exec playwright test e2e/map-views.spec.ts e2e/flows.spec.ts e2e/map-review.spec.ts
 ```
 
-You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, layout, loops) and `test/pair-review.test.ts` (review decisions and undo).
+You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, layout, loops), `test/flow-model.test.ts` (finding lanes, merged loops, chips, picker) and `test/pair-review.test.ts` (review decisions and undo).
 
 ## Troubleshooting
 
@@ -116,6 +146,8 @@ You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, la
 |---|---|
 | A card click doesn't select it | Don't put hover state into the React Flow node data: rebuilding nodes under a pressed button swallows the click. Hover only changes edges |
 | An overlay shows as its own card | It has no parent: no transition from a non-overlay screen and no other screen in its area. It becomes a badge once one exists |
-| Flows tab is empty | No session steps for these filters. Clear the agent or persona filter, or pick another run |
+| No finding lanes | The chips hide them: the default is Confirmed + Filed. Click **Any** on a row, or pick the finding |
+| **Agent journeys (0)** | No session steps for these filters. Clear the agent or persona filter, or pick another run |
+| A finding lane shows the long path | Its analysis hasn't run yet or found nothing shorter. The badge says which |
 | One page shows as two screens | Matching, not drawing: see [screen-identity.md](screen-identity.md) |
 | Undo in the review says "Couldn't save" | The pair was changed elsewhere (re-opened or recomputed). Close the review; the side list shows the current open pairs |

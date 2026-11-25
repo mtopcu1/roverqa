@@ -47,9 +47,12 @@ test('flows view: lanes left to right, loops drawn back above the lane, collapsi
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Flows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page).toHaveURL(/view=flows/);
-  const lanes = page.getByTestId('flow-lane');
+  await expect(page.getByTestId('flow-lane').first()).toBeVisible();
+  // Agent journeys are collapsed below the findings; open them.
+  await page.getByTestId('agent-journeys-toggle').click();
+  const lanes = page.getByTestId('agent-journeys').getByTestId('flow-lane');
   await expect(lanes.first()).toBeVisible();
-  const loops = page.getByTestId('flow-loop');
+  const loops = page.getByTestId('agent-journeys').getByTestId('flow-loop');
   await expect(loops.first()).toBeAttached();
   await expect(loops.filter({ hasText: /back to Board overview · step \d+/ }).first()).toBeAttached();
   await expect(page.locator('.flow-step .loop-badge').first()).toBeVisible();
@@ -76,7 +79,8 @@ test("a finding's repro flow has its own link", async ({ page }) => {
   await page.goto('/map?view=flows&finding=fnd_tb0002');
   const repro = page.locator('[data-lane="r:fnd_tb0002"]');
   await expect(repro).toBeVisible();
-  // The verified short path (the recorded cause and the trigger), with the full journey faded behind it.
+  // The recorded-cause short path (5 steps), not the 10-step journey.
+  await expect(repro).toHaveAttribute('data-path', 'short');
   await expect(repro.getByTestId('flow-step')).toHaveCount(5);
   await expect(repro.getByTestId('flow-behind')).toBeVisible();
   await shot(page, 'flows-finding');
