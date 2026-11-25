@@ -49,9 +49,10 @@ Runs in the agent when the brain calls `report_suspect` (`packages/agent/src/rep
 | Check | Rule |
 |---|---|
 | Symptom check | The brain must give a yes/no `symptom_check` question. The vision model answers it on the full screenshot (`vision_cost.symptom_decision_on_full`, default). With the switch off: on a crop around the last target first, then on the full screen. Only `yes` passes. |
-| Last act | A failed act (`verified: false`, even after the deep-locate retry) never becomes a suspect. `verified: null` (Escape, hover, scroll) is left to the symptom check. |
+| Last act | A failed act (`verified: false`, even after the deep-locate retry) never becomes a suspect, except with `response.reaction: none`: nothing changed within `grace_ms`, also not after a second click on the same element (a **No reaction** finding). `verified: null` (Escape, hover, scroll) is left to the symptom check. |
 | Before / after | After a `yes`, the same question is asked on the same image region (full screen, or the same crop) of the screen before the trigger. `yes` there too → `unclear`: the symptom was already visible. |
-| Second click | When the act needed a second try, the gate checks the screen after the first try, then the current screen. Each is compared with the before screen only when it differs from it. |
+| Grace period | When the first screenshot after an act shows no change, the agent keeps checking (local pixel diffs every `GRACE_CHECK_MS` = 250 ms, no vision calls) for up to `timeouts.grace_ms`. A change in that window ends the wait; later than `timeouts.slow_response_ms` it raises a **Slow response** suspect (`kind: slow_response`, S4, decided by the measured time). |
+| Second click | Only after the whole grace period. The gate checks the screen at the end of the grace period ("first try"), then the current screen. Each is compared with the before screen only when it differs from it. |
 
 > [!NOTE]
 > Full-screen decisions (Round A). A crop "yes" used to be final, so a wrong crop region (the target moved, a toast sits elsewhere) could decide the verdict. Quality effect: none expected, possibly fewer misses. Measure `check_calls`, `check_input_tokens`, `check_crops` (0 by default) and the gate's pass / `unclear` / reject shares, with the switch on and off.
@@ -92,6 +93,7 @@ flowchart LR
 |---|---|
 | Attempts per job | 3 (`findings.repro_attempts`) |
 | Verdict | ≥ 2 → `reproduced`, 1 → `flaky`, 0 → `not_reproduced` |
+| Timed findings | The plan's `response_check` comes from the finding (`control/src/findings/timing.ts`). `slow_response`: an attempt reproduces when the first change comes at or after `slow_response_ms`, or never; `no_reaction`: when nothing changes within `grace_ms`. Both skip the vision check and the brain fallback, store `response.response_ms` per attempt, and need at least 2 reproduced attempts (`TIMING_CONFIRM_MIN`), whatever `repro_confirm_min` says. `first_click` (an "ignores the first click" bug): wait like discovery did, then ask the symptom question |
 | Long sessions | Over 25 steps: the last 25 behind the shortest known route, keeping the recorded sign-in in front |
 | Drags | Recorded start and end points, replayed as mouse down → move → up |
 | Path shown in the issue | Trimmed to state-changing steps (inputs, keys, drags, steps that changed the screen, the trigger); `replay.json` keeps all |
@@ -164,6 +166,7 @@ The filer shows `issueView(finding)`: the short path when it is verified and no 
 | Rule | Detail |
 |---|---|
 | Same screen + same symptom | Screen id or identity key equal, symptom equal by key or cosine ≥ 0.9 |
+| Slow response, no reaction | Only against the same kind, and only by `dedupe_key` (screen key + kind + element): two slow controls on one screen stay two findings. No embedding rule |
 | Semantic | Embedding of screen + symptom + intent ≥ `findings.dedupe_threshold` (0.92) |
 | When | Suspects against confirmed/filed findings before a repro job; reproduced ones against reproduced/confirmed/filed |
 | Sightings | The cluster head lists every report of the bug in `sightings` (itself first); `path_source` is the sighting its verification paths are built from |
@@ -220,6 +223,7 @@ Committed through the git data API (blobs → tree → commit → ref), so the t
 | `rover/<finding_id>/symptom.png` | What the symptom check looked at (the full screenshot; a crop only with `symptom_decision_on_full: false`) |
 | `rover/<finding_id>/symptom-before.png` | The same region before the trigger |
 | `rover/<finding_id>/repro-<n>.png` | The check image of each reproduced attempt |
-| `rover/<finding_id>/steps/<nn>.png` | The recorded screen after each repro step |
+| `rover/<finding_id>/steps/<nn>.png` | The recorded screen after each repro step. For a trigger that needed a second click, the caption says "(after the second click)" |
+| `rover/<finding_id>/timing-<n>.png` | Timed findings: before the click, after the grace period (or the first change), after the second click, with their captions |
 
 Decisions F1–F17 in [decisions.md](decisions.md#findings) explain why each rule is the way it is.

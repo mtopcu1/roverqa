@@ -179,6 +179,22 @@ test('the scripted suspect is recorded', async () => {
     .toContain('E2E scripted suspect');
 });
 
+test('the delayed History dialog is a slow response, the dead Watch button no reaction', async () => {
+  const findings = async () => (await get(z.object({ items: z.array(Finding) }), `/projects/${projectId}/findings`)).items;
+  await expect.poll(async () => (await findings()).map((f) => f.kind ?? 'bug'), { timeout: 30_000 }).toContain('slow_response');
+  const all = await findings();
+  const slow = all.find((f) => f.kind === 'slow_response')!;
+  expect(slow.title).toMatch(/^Slow response: .*History/);
+  expect(slow.severity).toBe('S4');
+  expect(slow.timing?.discovery.reaction).toBe('within_grace');
+  expect(slow.timing?.discovery.response_ms).toBeGreaterThan(1000);
+  expect(slow.status).not.toBe('rejected_at_gate');
+  const dead = all.find((f) => f.title === 'Watch does nothing')!;
+  expect(dead.kind).toBe('no_reaction');
+  expect(dead.timing?.discovery.reaction).toBe('none');
+  expect(dead.status).not.toBe('rejected_at_gate');
+});
+
 test('dashboard (real API): overview, map, live feed and findings show the run', async ({ page }) => {
   await signIn(page);
   // From here on (the 401 before sign-in is expected), any console error fails the test.

@@ -1,4 +1,4 @@
-import { evidenceSteps, type Finding } from '@roverqa/shared';
+import { evidenceSteps, type Finding, findingKind as findingKindOf } from '@roverqa/shared';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
@@ -16,6 +16,7 @@ import {
   findingActions,
   findingGroup,
   findingReason,
+  kindBadge,
   lifecycle,
   matchesRepro,
   personaName,
@@ -24,6 +25,7 @@ import {
   type ReproView,
   reproBadge,
   reproPaths,
+  responseRows,
   runNumber,
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
@@ -149,6 +151,7 @@ export function FindingsPage() {
             >
               <span className="row-badges">
                 <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+                <KindBadge finding={f} />
                 <ReproBadge badge={reproBadge(f)} />
               </span>
               <span>{f.title}</span>
@@ -220,6 +223,7 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
     dim: view === 'full' && !!paths.short && !s.relevance,
   }));
   const badge = reproBadge(f);
+  const timing = responseRows(f);
   const analysis = f.repro_analysis ?? null;
   const screen = screens.find((s) => s.id === f.screen_id);
 
@@ -234,6 +238,7 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
     <Card className={`finding-detail ${f.status === 'confirmed' ? 'confirmed' : ''}`} testId="finding-detail">
       <div className="row">
         <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+        <KindBadge finding={f} />
         {f.issue && (
           <a className="issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="finding-issue-link">
             {f.issue.repo}#{f.issue.number} ↗
@@ -340,6 +345,30 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
             <span className="muted">Runs after the repro</span>
           )}
         </div>
+        {timing.length > 0 && (
+          <div className="check" data-testid="response-times">
+            <div className="k">Response time</div>
+            <table className="response-times">
+              <tbody>
+                {timing.map((r) => (
+                  <tr key={r.run}>
+                    <th scope="row">{r.run}</th>
+                    <td>
+                      {r.measured}
+                      {r.reproduced ? <span className="c-accent"> · reproduced</span> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {f.timing && (
+              <div className="meta" style={{ marginTop: 4 }}>
+                Grace period {f.timing.discovery.grace_ms} ms
+                {findingKindOf(f) === 'slow_response' ? ` · slow from ${f.timing.discovery.slow_response_ms} ms` : ''}
+              </div>
+            )}
+          </div>
+        )}
         <div className="check">
           <div className="k">Expected vs actual</div>
           Expected: {f.expected}
@@ -399,5 +428,16 @@ function FindingDetail({ finding: f, agent }: { finding: Finding; agent: string 
         )}
       </div>
     </Card>
+  );
+}
+
+/** "Slow response 1.8 s" or "No reaction" next to the status; nothing for a bug. */
+function KindBadge({ finding }: { finding: Finding }) {
+  const k = kindBadge(finding);
+  if (!k) return null;
+  return (
+    <span className="kind-badge" data-testid="kind-badge" data-kind={finding.kind}>
+      <Badge tone={k.tone}>{k.label}</Badge>
+    </span>
   );
 }
