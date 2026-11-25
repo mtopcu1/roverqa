@@ -77,6 +77,18 @@ export function LimitsSection() {
               onChange={(v) => setT({ ...t, act_replan_limit: v ?? 1 })}
             />
             <NumField label="Settle after action (ms)" min={0} value={t.settle_ms} onChange={(v) => setT({ ...t, settle_ms: v ?? 0 })} />
+            <NumField
+              label="Grace period before a second click (ms)"
+              min={0}
+              value={t.grace_ms}
+              onChange={(v) => setT({ ...t, grace_ms: v ?? 0 })}
+            />
+            <NumField
+              label="Slow response from (ms)"
+              min={1}
+              value={t.slow_response_ms}
+              onChange={(v) => setT({ ...t, slow_response_ms: v ?? 1 })}
+            />
             <NumField label="App ready (ms)" min={1} value={t.app_ready_ms} onChange={(v) => setT({ ...t, app_ready_ms: v ?? 1 })} />
             <NumField label="Graceful stop (ms)" min={1} value={t.stop_grace_ms} onChange={(v) => setT({ ...t, stop_grace_ms: v ?? 1 })} />
             <NumField label="Claim lease (ms)" min={1} value={t.claim_lease_ms} onChange={(v) => setT({ ...t, claim_lease_ms: v ?? 1 })} />

@@ -119,6 +119,23 @@ for (const dialog of DIALOGS) {
   });
 }
 
+test('timing controls: History opens after 2 s, Watch never reacts', async ({ page, request }) => {
+  await signIn(page, request);
+  await page.goto('/tasks/t3');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  const started = Date.now();
+  await page.getByRole('button', { name: 'History' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'History of WEB-3' })).toBeVisible({ timeout: 5_000 });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  const before = await page.locator('main').innerHTML();
+  await page.getByRole('button', { name: 'Watch' }).click();
+  await page.getByRole('button', { name: 'Watch' }).click();
+  await page.waitForTimeout(500);
+  expect(await page.locator('main').innerHTML()).toBe(before);
+});
+
 test('reset puts the data back to the seed', async ({ page, request }) => {
   const token = await apiLogin(request);
   const auth = { authorization: `Bearer ${token}` };
