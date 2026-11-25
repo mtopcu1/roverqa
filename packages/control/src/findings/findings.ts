@@ -61,6 +61,9 @@ export function dedupeKey(key: { area: string; kind: string; overlay: string | n
   return sha256Hex(`${k}|${symptom}`).slice(0, 16);
 }
 
+/** Statuses of a finding whose layered verification is running: its layer jobs' attempts are its repro attempts. */
+export const VERIFYING = new Set<FindingStatus>(['repro_queued', 'repro_running']);
+
 export class Findings {
   constructor(
     private db: Db,
@@ -99,8 +102,9 @@ export class Findings {
       this.db
         .prepare(
           `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
-             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at, gate_json, kind, timing_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at, gate_json, kind, timing_json,
+             symptom_kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           s.finding_id,
@@ -122,6 +126,7 @@ export class Findings {
           json(gate),
           s.kind ?? 'bug',
           s.timing ? json(s.timing) : null,
+          s.symptom_kind ?? null,
         );
       this.db
         .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, ?, 'agent', ?)")
@@ -143,6 +148,9 @@ export class Findings {
       occurrences?: number;
       reproRounds?: number;
       repro_analysis?: Finding['repro_analysis'];
+      sightings?: NonNullable<Finding['sightings']>;
+      path_source?: string | null;
+      inconclusive_reason?: string | null;
     },
   ): Finding {
     const sets: string[] = [];
@@ -153,6 +161,9 @@ export class Findings {
     if (p.occurrences !== undefined) sets.push('occurrences = ?') && args.push(p.occurrences);
     if (p.reproRounds !== undefined) sets.push('repro_rounds = ?') && args.push(p.reproRounds);
     if (p.repro_analysis !== undefined) sets.push('repro_analysis_json = ?') && args.push(p.repro_analysis ? json(p.repro_analysis) : null);
+    if (p.sightings !== undefined) sets.push('sightings_json = ?') && args.push(p.sightings.length ? json(p.sightings) : null);
+    if (p.path_source !== undefined) sets.push('path_source = ?') && args.push(p.path_source);
+    if (p.inconclusive_reason !== undefined) sets.push('inconclusive_reason = ?') && args.push(p.inconclusive_reason);
     if (sets.length === 0) return this.get(id);
     this.db.prepare(`UPDATE findings SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, this.now(), id);
     const f = this.get(id);
@@ -165,15 +176,20 @@ export class Findings {
     return one<{ n: number }>(this.db, 'SELECT repro_rounds AS n FROM findings WHERE id = ?', id)?.n ?? 0;
   }
 
-  /** Move a finding along FINDING_TRANSITIONS; anything else is a 409. */
-  transition(id: string, to: FindingStatus, actor: Actor, note: string | null = null): Finding {
+  /**
+   * Move a finding along FINDING_TRANSITIONS; anything else is a 409. `inconclusive` takes its reason (shown on the
+   * finding); every other status clears it.
+   */
+  transition(id: string, to: FindingStatus, actor: Actor, note: string | null = null, inconclusiveReason: string | null = null): Finding {
     const cur = this.get(id);
     if (!canTransition(cur.status, to)) {
       throw new ControlError('conflict', `finding ${id} cannot go from ${cur.status} to ${to}`, { from: cur.status, to });
     }
     const now = this.now();
     this.db.transaction(() => {
-      this.db.prepare('UPDATE findings SET status = ?, updated_at = ? WHERE id = ?').run(to, now, id);
+      this.db
+        .prepare('UPDATE findings SET status = ?, inconclusive_reason = ?, updated_at = ? WHERE id = ?')
+        .run(to, to === 'inconclusive' ? (inconclusiveReason ?? note) : null, now, id);
       this.db
         .prepare('INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, ?, ?)')
         .run(id, now, cur.status, to, actor, note);
@@ -214,8 +230,8 @@ export class Findings {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json,
-           attempt_index, mode, note, purpose, response_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           attempt_index, mode, note, purpose, response_json, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         a.id,
@@ -229,8 +245,10 @@ export class Findings {
         a.index ?? null,
         a.mode ?? null,
         a.note ?? null,
-        this.flow.isLayerJob?.(a.job_id) ? 'shorten' : 'confirm',
+        // Layer jobs of a finding still being verified ARE its repro; after confirmation they only shorten the path.
+        this.flow.isLayerJob?.(a.job_id) && !VERIFYING.has(this.get(findingId).status) ? 'shorten' : 'confirm',
         a.response ? json(a.response) : null,
+        a.reason ?? null,
       );
     const f = this.get(findingId);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
