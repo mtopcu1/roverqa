@@ -270,12 +270,15 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `brain.oauth_token_ref` | `string` | `"secret:CLAUDE_CODE_OAUTH_TOKEN"` |
 | `brain.session_cutoff_tokens` | `integer` | `170000` |
 | `brain.setup_chain_hints` | `boolean` | `true` |
+| `embedder.cross_area_penalty` | `number` | `0.005` |
 | `embedder.dims` | `integer` | `384` |
 | `embedder.flow_intent_threshold` | `number` | `0.95` |
 | `embedder.grey_zone_candidates` | `integer` | `4` |
 | `embedder.grey_zone_floor` | `number` | `0.97` |
 | `embedder.match_threshold` | `number` | `0.985` |
 | `embedder.model` | `string` | `"Xenova/multilingual-e5-small"` |
+| `embedder.visual_doubt_floor` | `number` | `0.5` |
+| `embedder.visual_match_threshold` | `number` | `0.7` |
 | `findings.dedupe_recent_closed_days` | `integer` | `30` |
 | `findings.dedupe_threshold` | `number` | `0.92` |
 | `findings.drop_after_unconfirmed_attempts` | `integer` | `4` |
