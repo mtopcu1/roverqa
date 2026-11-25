@@ -39,6 +39,35 @@ export function visualNote(v: VisualChecks | undefined): string {
   return parts.length ? ` (also seen: ${parts.join('; ')})` : '';
 }
 
+/**
+ * The prompt of a change symptom: one question about two screenshots in one image, image 1 (left) before the trigger,
+ * image 2 (right) after it. The same screen twice is an answer, not a missing click: "is the count the same in both?"
+ * is "yes" when nothing changed.
+ */
+export function changePrompt(question: string): string {
+  return `This image holds two screenshots of the same app side by side, split by a dark bar.
+Image 1 (LEFT) is the screen BEFORE the action; image 2 (RIGHT) is the screen AFTER it.
+Answer a yes/no question about them. Judge only what is visible; compare the two images where the question asks.
+Question: ${question}
+First describe what each image shows for this question, then answer. The answer is "yes" when the images show what the question describes, even if that looks wrong or like a bug, and also when both images look the same and that is what the question asks about; "no" only when they show something else.
+Return ONLY JSON: {"explanation": "<one short sentence: image 1 shows …, image 2 shows …>", "answer": "yes" | "no" | "unclear"}`;
+}
+
+/** A change symptom's question on the before|after composite (`sideBySide(before, after)`). */
+export async function checkChangeSymptom(vision: VisionCaller, composite: Buffer, question: string): Promise<SymptomAnswer> {
+  const r = await vision.call(composite, changePrompt(question), { json: true, maxTokens: 220 });
+  const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
+  const a = String(j.answer ?? '')
+    .toLowerCase()
+    .trim();
+  return {
+    answer: a === 'yes' || a === 'no' ? a : 'unclear',
+    explanation: String(j.explanation ?? r.text).slice(0, 500),
+    usage: r.usage,
+    ms: r.ms,
+  };
+}
+
 /** "Does the screen show X?" on one (optionally cropped) image (SPEC §20, findings). */
 export async function checkSymptom(
   vision: VisionCaller,

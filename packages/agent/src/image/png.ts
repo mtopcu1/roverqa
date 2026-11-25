@@ -147,6 +147,31 @@ export function cropPng(png: Buffer, rect: Rect, pad = 0): { png: Buffer; rect: 
   return { png: encodePng({ width: r.width, height: r.height, data: out }), rect: r };
 }
 
+/**
+ * Two screenshots in one image, side by side with a dark bar between them: image 1 (left) and image 2 (right). For
+ * change symptoms, which compare the screen before and after the trigger in one vision question.
+ */
+export function sideBySide(left: Buffer, right: Buffer, gap = 16): Buffer {
+  const a = decodePng(left);
+  const b = decodePng(right);
+  const width = a.width + gap + b.width;
+  const height = Math.max(a.height, b.height);
+  const data = Buffer.alloc(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    data[i * 4] = 40;
+    data[i * 4 + 1] = 40;
+    data[i * 4 + 2] = 40;
+    data[i * 4 + 3] = 255;
+  }
+  for (const [img, x0] of [
+    [a, 0],
+    [b, a.width + gap],
+  ] as const) {
+    for (let y = 0; y < img.height; y++) img.data.copy(data, (y * width + x0) * 4, y * img.width * 4, (y + 1) * img.width * 4);
+  }
+  return encodePng({ width, height, data });
+}
+
 /** A square crop of `size` px centred on a point, clamped to the image. */
 export function rectAround(center: [number, number], size: number, bounds: { width: number; height: number }): Rect {
   const w = Math.min(size, bounds.width);

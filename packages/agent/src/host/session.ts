@@ -1748,6 +1748,7 @@ export class SessionHost {
       lastAct: this.lastActForGate(),
       decisionOnFull: this.ctx.cost.symptom_decision_on_full,
       visualChecks: this.ctx.cost.ask_clipping_contrast,
+      kind: a.symptom_kind ?? 'static',
     });
     this.count('check_calls', g.symptom.calls.length);
     this.count(
@@ -1808,6 +1809,7 @@ export class SessionHost {
         actual: mask(a.actual),
         reported_steps: mask(a.steps),
         symptom_check: mask(a.symptom_check),
+        ...(a.symptom_kind ? { symptom_kind: a.symptom_kind } : {}),
         evidence,
         reported_at: nowIso(),
         gate: g.gate,
