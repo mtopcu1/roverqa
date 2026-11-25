@@ -135,6 +135,12 @@ export function Overview() {
                       </td>
                       <td className="ellipsis" style={{ maxWidth: 140 }}>
                         {job ? modeLabel(job.mode, job.kind) : '—'}
+                        {job?.app_instance && (
+                          <span className="meta mono" title={job.app_instance.url} data-testid="job-app-instance">
+                            {' '}
+                            · app {job.app_instance.id}
+                          </span>
+                        )}
                       </td>
                       <td className="ellipsis" style={{ maxWidth: 160 }}>
                         {a.status === 'busy' ? (last?.screen_at_capture.name ?? '—') : '—'}

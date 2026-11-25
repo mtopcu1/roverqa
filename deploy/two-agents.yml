@@ -1,0 +1,46 @@
+# Two agents on the sample app, each with its own TaskBoard (one app per agent, docs/app-modes.md#one-app-per-agent).
+#   docker compose -f deploy/docker-compose.yml -f deploy/two-agents.yml up -d
+# A third agent: copy taskboard-2 and agent-2 (with -3 names) and add its TaskBoard to ROVERQA_APP_INSTANCES.
+services:
+  taskboard-2:
+    image: roverqa/taskboard-sample
+    pull_policy: never
+    depends_on:
+      taskboard:
+        condition: service_started
+    restart: unless-stopped
+    environment:
+      RESET_ENABLED: "1"
+    ports:
+      - "${ROVERQA_BIND:-127.0.0.1}:${TASKBOARD_2_PORT:-8081}:8080"
+
+  bootstrap:
+    environment:
+      ROVERQA_APP_INSTANCES: >-
+        [{"id":"taskboard","url":"http://taskboard:8080","reset_url":"http://taskboard:8080/__reset","serves":"discovery"},
+        {"id":"taskboard-2","url":"http://taskboard-2:8080","reset_url":"http://taskboard-2:8080/__reset","serves":"discovery"},
+        {"id":"taskboard-verify","url":"http://taskboard-verify:8080","reset_url":"http://taskboard-verify:8080/__reset","serves":"verification"}]
+
+  agent-2:
+    image: roverqa/agent-sample
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      agent:
+        condition: service_started
+      taskboard-2:
+        condition: service_healthy
+    init: true
+    shm_size: 1gb
+    environment:
+      ROVERQA_CONTROL_URL: http://control:8640
+      # Only a fallback: each job brings the URL of the TaskBoard it holds.
+      ROVERQA_APP_URL: http://taskboard-2:8080
+      ROVERQA_AGENT_NAME: ${ROVERQA_AGENT_2_NAME:-compose-agent-2}
+      ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
+    volumes:
+      - shared:/shared:ro
+      - agent-2-buffer:/var/lib/roverqa/buffer
+
+volumes:
+  agent-2-buffer:

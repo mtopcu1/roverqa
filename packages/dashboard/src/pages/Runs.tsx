@@ -181,6 +181,8 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
                 title={job?.outcome_summary ?? undefined}
               >
                 {agent?.name ?? s.agent_id} · session {s.index}
+                {s.app_instance_id ? ` · app ${s.app_instance_id}` : ''}
+                {s.started_fresh ? ' · fresh' : ''}
               </button>
             );
           })}
