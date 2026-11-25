@@ -1,7 +1,8 @@
-// "Download all as PDF": the finding's repro as one file (a cover plus one page per step). Against control it is the
+// "Download all as PDF": the finding's repro as one file (a cover, one page per step of the direct path, the full path
+// in an appendix). Against control it is the
 // auth'd route GET /api/v1/findings/{id}/repro.pdf (same-origin session, cached there by evidence hash). In fixture
 // mode there is no server, so the same builder runs in the browser on the sample data.
-import { type EvidenceStep, type Finding, reproPdfFileName } from '@roverqa/shared';
+import { type AppendixStep, type EvidenceStep, type Finding, reproPdfFileName } from '@roverqa/shared';
 import { useState } from 'react';
 import type { Api } from '../../data/api.js';
 import { DownloadIcon } from '../viewer/icons.js';
@@ -18,6 +19,7 @@ export async function buildFixturePdf(
   f: Finding,
   steps: readonly EvidenceStep[],
   cover: { area: string | null; screen: string | null; run: string | null },
+  appendix: readonly AppendixStep[] | null = null,
 ): Promise<Blob> {
   const { buildReproPdf } = await import('../../../../control/src/github/repro-pdf.js');
   const shas = new Set(steps.flatMap((s) => [s.image?.sha256, s.before?.sha256]).filter((x): x is string => !!x));
@@ -32,6 +34,7 @@ export async function buildFixturePdf(
     finding: { id: f.id, title: f.title, severity: f.severity, status: f.status },
     cover: { ...cover, environment: null, date: f.reported_at, link: location.href, issue: f.issue?.url ?? null },
     steps,
+    appendix,
     readImage: (sha) => bytes.get(sha) ?? null,
   });
   return new Blob([pdf as BlobPart], { type: 'application/pdf' });
@@ -50,11 +53,13 @@ export function ReproPdfButton({
   api,
   finding,
   steps,
+  appendix = null,
   cover,
 }: {
   api: Api;
   finding: Finding;
   steps: readonly EvidenceStep[];
+  appendix?: readonly AppendixStep[] | null;
   cover: { area: string | null; screen: string | null; run: string | null };
 }) {
   const [busy, setBusy] = useState(false);
@@ -70,7 +75,7 @@ export function ReproPdfButton({
     setBusy(true);
     setError(null);
     try {
-      const url = URL.createObjectURL(await buildFixturePdf(api, finding, steps, cover));
+      const url = URL.createObjectURL(await buildFixturePdf(api, finding, steps, cover, appendix));
       save(url, name);
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
