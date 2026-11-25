@@ -63,6 +63,21 @@ Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
    - `<CONTROL_URL>`, `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
    - `<PROJECT_ID>`: the project id (`prj_…`).
 
+## What you can do with a finding
+
+Confirmed findings come first in **Findings**, with an accent border, and the page header counts them. A finding shows only the actions its status allows. Otherwise it says why, for example "Waiting for repro · attempt 2/3" or "Rejected at the gate: …".
+
+| Status | Actions |
+|---|---|
+| `confirmed` | **Create GitHub issue** |
+| `filed` | **Open issue #…** (the issue link also sits next to the status) |
+| `suspect` | **Re-run repro**, **Known limit**, **Dismiss** |
+| `repro_queued` | **Dismiss** |
+| `flaky`, `not_reproduced`, `rejected_at_gate` | **Re-run repro**, **Dismiss** |
+| `rejected`, `dropped`, `known_limit` | **Re-run repro** |
+
+**Download all as PDF** is always there. If filing fails, the message above the buttons says what GitHub refused and what to do.
+
 ## Look at the evidence
 
 **Findings** lists the steps to reproduce top to bottom: number, action, expected / actual, and the screenshot as a large preview. On the symptom step, "before the trigger" and "after" sit side by side on wide screens and stack on narrow ones.

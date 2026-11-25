@@ -1392,6 +1392,15 @@ textarea {
   background: var(--status-violet-subtle);
 }
 
+.stage.current.accent {
+  border-color: var(--accent-default);
+  background: var(--accent-subtle);
+}
+
+.stage.current.accent::before {
+  background: var(--accent-default);
+}
+
 .stage.current.neutral {
   border-color: var(--border-strong);
   background: var(--bg-raised);
@@ -2422,4 +2431,43 @@ button.finding-row.selected {
 .tp-pill.danger {
   background: var(--status-danger-subtle);
   color: var(--status-danger);
+}
+
+/* Confirmed findings need the user's attention: accent bar and tint in the list, accent border on the page. */
+.finding-row.confirmed {
+  background: var(--accent-subtle);
+  box-shadow: inset 3px 0 0 var(--accent-default);
+}
+
+.finding-row.confirmed.selected {
+  box-shadow:
+    inset 3px 0 0 var(--accent-default),
+    inset 0 0 0 1px var(--accent-default);
+}
+
+.finding-detail.confirmed {
+  border-color: var(--accent-default);
+  box-shadow: inset 0 3px 0 var(--accent-default);
+}
+
+.confirmed-count {
+  font-weight: 600;
+}
+
+.finding-row .issue-ref,
+.finding-detail .issue-link {
+  color: var(--status-info);
+  font-weight: 600;
+}
+
+.finding-detail .issue-link {
+  text-decoration: none;
+}
+
+.finding-detail .issue-link:hover {
+  text-decoration: underline;
+}
+
+.finding-reason {
+  margin: 12px 0 0;
 }
