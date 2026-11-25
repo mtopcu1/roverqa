@@ -392,6 +392,22 @@ export const EmbedderConfig = named(
     /** Between this and match_threshold: grey zone (vision picks among candidates). Below: new screen. */
     grey_zone_floor: z.number().min(0).max(1).default(0.97),
     grey_zone_candidates: z.number().int().min(1).max(10).default(4),
+    /**
+     * Identity v3: screenshot layout similarity (0-1) from which two observations in the same area are the same page
+     * with other data (another task, another project's board), whatever their descriptions say. Another kind needs
+     * halfway to 1. 1 = off (text only).
+     */
+    visual_match_threshold: z.number().min(0).max(1).default(0.7),
+    /**
+     * Identity v3: below this layout similarity two screenshots are clearly different pages: no text-only match across
+     * kinds, and no review-queue doubt (a new screen). 0 = off.
+     */
+    visual_doubt_floor: z.number().min(0).max(1).default(0.5),
+    /**
+     * Identity v3: taken off the text similarity of a screen in another (normalised) area. Such a screen needs the
+     * same layout and, after the penalty, a text at least at the grey-zone floor. 1 = areas never mix.
+     */
+    cross_area_penalty: z.number().min(0).max(1).default(0.005),
     /** Flow intents closer than this (and same screens) count as the same flow. */
     flow_intent_threshold: z.number().min(0).max(1).default(0.95),
   }),
