@@ -20,7 +20,7 @@ import { FindingsPipeline } from './findings/flow.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
-import { resolveSecretRef } from './github/token.js';
+import { GitHubTokenProvider } from './github/token.js';
 import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
@@ -85,6 +85,8 @@ export class Control {
   readonly memory: Memory;
   readonly findings: Findings;
   readonly findingsFlow: FindingsPipeline;
+  /** GitHub credentials per project: app installation token, else PAT (github/token.ts). */
+  readonly githubTokens: GitHubTokenProvider;
   readonly reproPdf: ReproPdfService;
   private sweepTimer: NodeJS.Timeout | null = null;
   readonly usage: Usage;
@@ -126,6 +128,14 @@ export class Control {
       () => configRefs(this.settings.get(), this.store.projects()),
       (m) => this.log('warn', m),
     );
+    const githubFetch = opts.githubFetch ?? (fetch as unknown as FetchLike);
+    this.githubTokens = new GitHubTokenProvider({
+      secrets: this.secrets,
+      fetch: githubFetch,
+      apiBase: opts.githubApiBase ?? 'https://api.github.com',
+      now: () => this.clock.now().getTime(),
+      redactor: this.redactor,
+    });
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock);
     this.map = new MapEngine({
       db: this.db,
@@ -155,7 +165,8 @@ export class Control {
       embedder: this.embedder,
       policy: () => this.settings.get().findings,
       filer: new IssueFiler({
-        resolveSecret: (ref) => resolveSecretRef(ref, this.secrets),
+        // GitHub App installation token when one is connected, else the project's PAT (github/token.ts).
+        ...this.githubTokens.filerDeps(githubFetch),
         readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
         now: () => this.clock.now(),
         reproPdf: (f) =>
@@ -163,7 +174,6 @@ export class Control {
             this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
             throw e;
           }),
-        ...(opts.githubFetch ? { fetch: opts.githubFetch } : {}),
         ...(opts.githubApiBase ? { apiBase: opts.githubApiBase } : {}),
       }),
       tick: () => this.runs.tick(),
@@ -244,6 +254,7 @@ export class Control {
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
         validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
         githubApi: opts.githubApi ?? 'https://api.github.com',
+        githubTokens: this.githubTokens,
       },
       this.store,
       this.bus,

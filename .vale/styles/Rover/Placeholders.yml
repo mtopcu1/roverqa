@@ -1,0 +1,10 @@
+# STYLE.md: values to change are <UPPER_CASE> placeholders, in code blocks too.
+# Catches <your-token>, <Project Id>, <api_key> and similar inside fenced shell/config blocks.
+# (Code in a programming language, e.g. ts or tsx, is skipped: there <T> is a type, not a placeholder.)
+extends: existence
+message: "Write the placeholder '%s' as <UPPER_CASE> (docs/STYLE.md)."
+level: error
+scope: raw
+nonword: true
+tokens:
+  - '(?<=(?m:^)[ \t]*```(?:bash|sh|shell|powershell|ps1|pwsh|console|env|dotenv|ini|toml|yaml|yml|json|jsonc|text|http)[ \t]*\n(?:(?![ \t]*```)[^\n]*\n)*[^\n]*)<[A-Za-z][^<>\n]*[a-z \-][^<>\n]*>'

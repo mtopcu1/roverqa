@@ -22,7 +22,10 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "test": "pnpm -r test",
-    "gen": "pnpm --filter @roverqa/shared gen"
+    "gen": "pnpm --filter @roverqa/shared gen",
+    "docs:vale": "node scripts/docs/vale.mjs",
+    "docs:markdownlint": "pnpm dlx markdownlint-cli2@0.24.0",
+    "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

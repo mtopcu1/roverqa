@@ -101,6 +101,33 @@ The screen description adds three lists, so details that hid bugs in earlier run
 
 Area and overlay names reuse the map's vocabulary and never carry content (record titles, ids, counts, theme words).
 
+## Brain context reset (opt-in)
+
+By default the brain resumes one Claude session until the context cutoff (`brain.session_cutoff_tokens`). With `brain.context_reset.enabled` (default **off**), it can instead restart with a small context at a natural boundary.
+
+```mermaid
+sequenceDiagram
+  participant R as Brain runner
+  participant C as Claude (old session)
+  participant N as Claude (fresh session)
+  R->>C: continue (resumed part)
+  Note over R: between parts: ≥ after_steps steps since the last reset AND the area changed
+  R->>C: "write down every open lead, question and plan" (no tools)
+  C-->>R: notes
+  R->>N: compact brief + the notes, same system prompt
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `brain.context_reset.enabled` | `false` | Turn the reset on |
+| `brain.context_reset.after_steps` | `20` | Steps since the last reset before one may happen |
+| `brain.context_reset.at_area_change` | `true` | Also require that the area (`app_area`) changed since the previous part |
+
+The compact brief carries the step count, the current screen, areas visited with step counts, screens visited, suspects already reported, the last 5 steps, and the brain's own notes **in full**. The browser, the app state and the Rover session stay the same. Counter: `brain_resets`.
+
+> [!WARNING]
+> A reset drops everything the notes don't mention. Quality effect: unknown. Measure findings per hour, confirmed findings and screens visited per run against runs with the reset off, and read a few briefs in the agent log ("brain context reset at step N") before turning it on widely.
+
 ## Deep-locate
 
 Targets under ~50 px get a second, cropped locate pass. The refined point must stay inside the first pass's box; otherwise the first pass is kept. Steps record the point that was actually tapped.
@@ -142,4 +169,5 @@ Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the b
 | Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
+| With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

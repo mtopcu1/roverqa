@@ -95,3 +95,35 @@ Steps that depend on where the app runs use the three mode names and sub-heading
 ## Links
 
 Relative links only, with anchors where they help. CI checks every link offline (`links` job): a moved file or renamed heading fails the build.
+
+## Check the docs
+
+CI runs these on every PR that touches the docs (`.github/workflows/docs.yml`). Run them locally first (bash, repo root):
+
+```bash
+pnpm docs:lint
+```
+
+| Check | Command | What it checks | Fails on |
+|---|---|---|---|
+| Vale | `pnpm docs:vale` | Prose: the rules on this page (`.vale/styles/Rover/`) | Errors only. Warnings are annotations on the PR. |
+| markdownlint | `pnpm docs:markdownlint` | Markdown structure: headings, lists, fences (`.markdownlint-cli2.jsonc`) | Any issue |
+
+The Vale rules:
+
+| Rule | Level | Hits |
+|---|---|---|
+| `Rover.Filler` | error (warning in `reference/`) | `simply`, `just`, `easily`, `obviously`, `please note` |
+| `Rover.SentenceLength` | warning (off in `reference/`) | Sentences over 30 words |
+| `Rover.Placeholders` | error | Placeholders in shell or config blocks that aren't `<UPPER_CASE>` |
+| `Rover.Headings` | error | Headings not in sentence case. Add product names to its `exceptions`. |
+| `Rover.ClickHere` | error | Link text like "click here" or "here" |
+| `Rover.ProductName` | error | `RoverQA`, `Rover-QA` and other spellings of "Rover QA" |
+
+`pnpm docs:vale` downloads a pinned Vale release once and checks its checksum. Set `VALE_BIN` to use your own Vale binary instead.
+
+| Error | Fix |
+|---|---|
+| `Rover.Headings` hits a product name | Add the name to `exceptions` in `.vale/styles/Rover/Headings.yml`. |
+| A rule hits a quoted UI string or error message | Put it in backticks: Vale skips code. |
+| `No pinned Vale build for …` | Install Vale 3.27.0 and set `VALE_BIN=<PATH_TO_VALE>`. |

@@ -1,0 +1,331 @@
+/* Image viewer (Viewer.tsx): theme tokens only, works in every theme. */
+
+.viewer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--overlay-viewer);
+}
+.viewer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 12px 68px 16px;
+  outline: none;
+}
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.viewer-bar .spacer {
+  flex: 1;
+}
+.viewer-counter {
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  font-size: var(--size-meta-lg);
+  font-weight: 500;
+}
+.viewer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--size-meta-lg);
+  cursor: pointer;
+}
+.viewer-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.viewer-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.viewer kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--size-meta);
+}
+.viewer-btn:focus-visible,
+.viewer-action:focus-visible,
+.viewer-img-btn:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}
+.viewer-nav {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+.viewer-nav.prev {
+  left: 12px;
+}
+.viewer-nav.next {
+  right: 12px;
+}
+
+/* stage: the card in the middle, which follows a swipe and slides out after an action */
+.viewer-stage {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  touch-action: none;
+  user-select: none;
+}
+.viewer-card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  transition:
+    transform 0.18s ease-out,
+    opacity 0.18s ease-out;
+}
+.viewer-card.dragging {
+  transition: none;
+}
+.viewer-card.leaving {
+  opacity: 0;
+  transition-property: transform, opacity;
+  transition-timing-function: ease-in;
+}
+.viewer-card.leaving-left {
+  transform: translateX(-60vw) rotate(-8deg);
+}
+.viewer-card.leaving-right {
+  transform: translateX(60vw) rotate(8deg);
+}
+.viewer-card.leaving-up {
+  transform: translateY(-60vh);
+}
+.viewer-card.leaving-none {
+  transform: scale(0.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  .viewer-card,
+  .viewer-card.leaving {
+    transition: none;
+  }
+}
+
+.viewer-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.viewer-img-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  display: flex;
+}
+.viewer-img-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: scale-down; /* fit, but never blow a small crop up */
+  -webkit-user-drag: none;
+}
+.viewer-stage.zoomed .viewer-img-btn {
+  cursor: zoom-out;
+}
+.viewer-stage.zoomed .viewer-img-btn img {
+  background: var(--bg-thumb);
+  border-radius: var(--radius-control);
+}
+
+/* compare: two panes side by side, or stacked in one frame (overlay) */
+.viewer-compare {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.viewer-compare.side {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.viewer-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.viewer-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.viewer-pane-label {
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  font-weight: 500;
+}
+.viewer-pane-head .viewer-btn {
+  margin-left: auto;
+}
+.viewer-stack {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+}
+.viewer-stack > .viewer-frame {
+  grid-area: 1 / 1;
+}
+.viewer-frame.behind {
+  visibility: hidden;
+}
+@media (max-width: 700px) {
+  .viewer {
+    padding: 10px 10px 12px;
+  }
+  .viewer-compare.side {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+  .viewer-nav {
+    display: none;
+  }
+}
+
+/* swipe hint: the action the swipe will run, in its tone */
+.viewer-hint {
+  position: absolute;
+  top: 40%;
+  padding: 10px 18px;
+  border-radius: var(--radius-card);
+  border: 2px solid currentColor;
+  background: var(--bg-surface);
+  font-size: 18px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.viewer-hint.dir-left {
+  left: 16px;
+}
+.viewer-hint.dir-right {
+  right: 16px;
+}
+.viewer-hint.dir-up {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* caption and the caller's action bar, bottom centre */
+.viewer-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.viewer-caption {
+  max-width: 900px;
+  padding: 8px 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  text-align: center;
+  line-height: 1.4;
+}
+.viewer-meta {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: var(--size-meta-lg);
+}
+.viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.viewer-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.viewer-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.viewer-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tone-accent.viewer-action {
+  background: var(--accent-default);
+  border-color: var(--accent-default);
+  color: var(--text-on-accent);
+}
+.tone-accent.viewer-action kbd {
+  background: transparent;
+  border-color: currentColor;
+  color: inherit;
+}
+.tone-danger.viewer-action,
+.viewer-hint.tone-danger {
+  color: var(--status-danger);
+}
+.tone-danger.viewer-action {
+  border-color: var(--status-danger);
+  background: var(--status-danger-subtle);
+}
+.tone-warn.viewer-action,
+.viewer-hint.tone-warn {
+  color: var(--status-warn);
+}
+.tone-warn.viewer-action {
+  border-color: var(--status-warn);
+  background: var(--status-warn-subtle);
+}
+.tone-info.viewer-action,
+.viewer-hint.tone-info {
+  color: var(--status-info);
+}
+.tone-info.viewer-action {
+  border-color: var(--status-info);
+  background: var(--status-info-subtle);
+}
+.viewer-hint.tone-accent {
+  color: var(--accent-default);
+}
+.viewer-hint.tone-neutral {
+  color: var(--text-primary);
+}

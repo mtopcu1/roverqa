@@ -1,6 +1,6 @@
 # Settings and secrets
 
-Where Rover keeps its configuration and secrets, and how to add the Claude token, the vision key and the GitHub token. For anyone running Rover.
+Where Rover keeps its configuration and secrets, and how to add the Claude token, the vision key and GitHub access. For anyone running Rover.
 
 Deeper: [reference/settings.md](reference/settings.md) (encryption, masking, every health check, cap semantics, run metrics, API).
 
@@ -11,14 +11,21 @@ Everything is in the dashboard under **Settings**:
 | Section | What you set there |
 |---|---|
 | **Health** | Nothing: a live check of every dependency, each with a copyable fix |
-| **Secrets** | Claude token, vision API key, GitHub token. Write-only: a value is never shown again |
+| **Secrets** | Claude token, vision API key, GitHub token or GitHub App key. Write-only: a value is never shown again |
 | **Vision models** | Vision endpoints: base URL, model, family, API key (a secret), max parallel, context. See [vision-model-setup.md](vision-model-setup.md) |
 | **Brain (Claude)** | Claude model and the token's secret |
 | **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
 | **Target app** | The app under test: ready URL, reset command, clock and seed, known limits. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
-| **GitHub & issues** | Repo, labels, token for filing issues. See [findings.md](findings.md) |
+| **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, repo, labels, **Send test issue**. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account |
 | **Data & retention** | How long raw data is kept |
+| **Appearance** | The dashboard's colour theme, in this browser only |
+
+<img src="images/settings-health.png" width="800" alt="Settings › Health: every check green, from control and the vision model to the target app and GitHub">
+
+The four themes (clip: [Settings › Appearance](images/demo-themes.mp4)):
+
+<img src="images/appearance-themes.png" width="800" alt="The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain">
 
 ```mermaid
 flowchart LR
@@ -26,7 +33,7 @@ flowchart LR
   Control -- "per job, in memory" --> Agent
   Agent -- "Claude token" --> Claude[claude CLI]
   Agent -- "vision key" --> Vision[vision endpoint]
-  Control -- "GitHub token" --> GitHub
+  Control -- "GitHub App token<br/>or personal token" --> GitHub
 ```
 
 > [!WARNING]
@@ -59,9 +66,12 @@ openssl rand -base64 32 > <KEY_FILE> && chmod 600 <KEY_FILE>
    | Name | For | Value |
    |---|---|---|
    | `ROVERQA_VISION_API_KEY` | The vision endpoint | Your provider's key (OpenRouter: `sk-or-…`). Self-hosted servers accept anything, e.g. `none` |
-   | `GITHUB_TOKEN` | Filing issues | A fine-grained token, see [findings.md](findings.md#before-you-start) |
+   | `GITHUB_TOKEN` | Filing issues, if you don't connect the GitHub App | A fine-grained token, see [github.md](github.md#use-a-personal-access-token-instead) |
 
-3. **Point the config at them.** In **Settings → Vision models**, pick the secret as the endpoint's **API key**. In **Settings → GitHub & issues**, pick it as the **GitHub token**. The compose stack does both for the vision key already.
+3. **Point the config at them.** In **Settings → Vision models**, pick the secret as the endpoint's **API key**. In **Settings → GitHub & issues**, pick it as the **Personal token**. The compose stack does both for the vision key already.
+
+   > [!TIP]
+   > For GitHub, **Connect GitHub** is easier: no token to create or renew, and issues appear as a bot. See [github.md](github.md).
 
 ## Get an API token
 
