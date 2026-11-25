@@ -1,15 +1,31 @@
 // Pure screen-identity state machine. Both the incremental path and the full rebuild feed observations through
 // `decide` + `applyDecision` in arrival order and corrections through `applyCorrection`, so they end up identical.
 //
-// Matching order (decision M2): route prediction → exact identity key → e5 cosine against each screen's canonical
-// observations (never single-link over all members) → grey zone (vision picks a candidate or "none").
+// Matching order (decision M2, identity v3): route prediction → exact identity key → same layout (layout key or
+// screenshot) → text embedding against each screen's canonical observations (never single-link over all members)
+// → grey zone (vision picks a candidate or "none").
+//
+// Identity v3 (fewer duplicate screens):
+// - Areas and overlays are compared in their normalised form (`areaBucket`, `overlaysMatch`): "Task" = "Tasks",
+//   "Login" = "Sign In", "profile menu" = "menu". The area is a hint, not a hard filter: a screen in another area
+//   still matches on the same layout plus a close text (`cross_area_penalty` is taken off its text similarity).
+// - The screenshot's layout (`visual.ts`) is the second signal: the same page with other data (another task, another
+//   project's board) keeps its layout while its description, and so its embedding, changes.
+// - An overlay belongs to its parent page: overlay screens match on the parent's area plus the overlay name, never on
+//   the describer's kind for the page beneath ("dialog" vs "form" vs "list").
 import type { EmbedderConfig, IdentityKey, MapCorrection, ScreenMember } from '@roverqa/shared';
 import { cosine } from '../embedder/index.js';
+import { areaBucket, overlaysMatch } from '../memory/identity.js';
 import { hashId } from '../util/ids.js';
+import { visualSimilarity } from './visual.js';
 
-export const MATCHER_VERSION = 'm2-identity-v2+route-bucket+key+layout+e5-canonical';
+export const MATCHER_VERSION = 'm3-identity-v3+route+key+layout+visual+e5-canonical';
 
-export type MatchConfig = Pick<EmbedderConfig, 'match_threshold' | 'grey_zone_floor' | 'grey_zone_candidates'>;
+export type MatchConfig = Pick<EmbedderConfig, 'match_threshold' | 'grey_zone_floor' | 'grey_zone_candidates'> &
+  Partial<Pick<EmbedderConfig, 'visual_match_threshold' | 'visual_doubt_floor' | 'cross_area_penalty'>>;
+
+/** Defaults for the v3 settings when a config predates them (calibrated on the identity harness, see docs). */
+export const V3_DEFAULTS = { visual_match_threshold: 0.7, visual_doubt_floor: 0.5, cross_area_penalty: 0.005 } as const;
 
 export interface ObsInput {
   id: string;
@@ -18,6 +34,8 @@ export interface ObsInput {
   vec: Float32Array;
   /** Structure without title or content (`deriveLayoutKey`); null = too thin to vouch for identity. */
   layout?: string | null;
+  /** Screenshot layout signature (`visualSignature`); null when the image is missing or not decodable. */
+  visual?: Uint8Array | null;
 }
 
 export interface Hint {
@@ -40,6 +58,8 @@ export interface PairState {
   candidate_anchor_observation_id: string;
   similarity: number;
   grey_zone_choice: 'candidate' | 'none' | 'not_run';
+  /** Screenshot layout similarity to the candidate when both have one. */
+  visual?: number | null;
 }
 
 export interface MemberState {
@@ -51,6 +71,8 @@ export interface MemberState {
 export interface Candidate {
   screen_id: string;
   similarity: number;
+  /** Layout similarity of the screenshots (best canonical), null when either has no signature. */
+  visual?: number | null;
 }
 
 export interface Decision {
@@ -76,6 +98,8 @@ export class MatchState {
   readonly keys = new Map<string, IdentityKey>();
   /** Layout keys of canonical observations (and in a rebuild, of every observation). */
   readonly layouts = new Map<string, string>();
+  /** Screenshot layout signatures of canonical observations (and in a rebuild, of every observation). */
+  readonly visuals = new Map<string, Uint8Array>();
 
   constructor(readonly projectId: string) {}
 
@@ -94,23 +118,67 @@ export class MatchState {
     return best;
   }
 
-  /** Same area and overlay as any of the screen's canonicals (merged screens span several). */
+  /** Best layout similarity of a screenshot signature against a screen's canonicals; null when none can compare. */
+  visualSimilarity(screen: ScreenState, sig: Uint8Array | null | undefined): number | null {
+    if (!sig) return null;
+    let best: number | null = null;
+    for (const c of screen.canonicals) {
+      const v = this.visuals.get(c);
+      if (v) best = Math.max(best ?? -1, visualSimilarity(v, sig));
+    }
+    return best;
+  }
+
+  private keyOfCanonical(screen: ScreenState, c: string): IdentityKey {
+    return this.keys.get(c) ?? screen.key;
+  }
+
+  /** Same area (normalised) as any of the screen's canonicals (merged screens span several). */
+  sameArea(screen: ScreenState, key: IdentityKey): boolean {
+    const b = areaBucket(key.area);
+    return screen.canonicals.some((c) => areaBucket(this.keyOfCanonical(screen, c).area) === b);
+  }
+
+  /** Same overlay (normalised; both none counts) as any of the screen's canonicals. */
+  sameOverlay(screen: ScreenState, key: IdentityKey): boolean {
+    return screen.canonicals.some((c) => overlaysMatch(this.keyOfCanonical(screen, c).overlay, key.overlay));
+  }
+
+  /** Overlay open on both or on neither: a page and the same page with a menu open are never one screen. */
+  sameOverlayPresence(screen: ScreenState, key: IdentityKey): boolean {
+    return screen.canonicals.some((c) => (this.keyOfCanonical(screen, c).overlay == null) === (key.overlay == null));
+  }
+
+  /** Same area and overlay (normalised) as any of the screen's canonicals. */
   inBucket(screen: ScreenState, key: IdentityKey): boolean {
+    return this.sameArea(screen, key) && this.sameOverlay(screen, key);
+  }
+
+  /** Same full key (normalised area and overlay, same kind) as any canonical; overlays ignore the kind beneath. */
+  sameFullKey(screen: ScreenState, key: IdentityKey): boolean {
     return screen.canonicals.some((c) => {
-      const k = this.keys.get(c) ?? screen.key;
-      return norm(k.area) === norm(key.area) && norm(k.overlay) === norm(key.overlay);
+      const k = this.keyOfCanonical(screen, c);
+      return sameKey(k, key);
     });
+  }
+
+  /** Any canonical of the screen has this kind. */
+  sameKindAs(screen: ScreenState, key: IdentityKey): boolean {
+    return screen.canonicals.some((c) => this.keyOfCanonical(screen, c).kind === key.kind);
   }
 
   /** Best-scored same-key screen with a canonical of this layout. */
   layoutMatch(key: IdentityKey, layout: string, scored: Candidate[]): Candidate | undefined {
     return scored.find((c) => {
       const sc = this.screens.get(c.screen_id)!;
-      return sameKey(sc.key, key) && sc.canonicals.some((o) => this.layouts.get(o) === layout);
+      return this.sameFullKey(sc, key) && sc.canonicals.some((o) => this.layouts.get(o) === layout);
     });
   }
 
   decide(obs: ObsInput, hint: Hint | null, cfg: MatchConfig): Decision {
+    const visualMatch = cfg.visual_match_threshold ?? V3_DEFAULTS.visual_match_threshold;
+    const doubtFloor = cfg.visual_doubt_floor ?? V3_DEFAULTS.visual_doubt_floor;
+    const crossPenalty = cfg.cross_area_penalty ?? V3_DEFAULTS.cross_area_penalty;
     const base = { candidates: [] as Candidate[], pending: false, unexpected: false };
     const predicted = hint?.predicted_anchor_observation_id ? this.screenOf(hint.predicted_anchor_observation_id) : undefined;
     const predicted_screen_id = predicted?.id ?? null;
@@ -129,51 +197,91 @@ export class MatchState {
         return finish({ ...base, screen_id: predicted.id, method: 'route_prediction', similarity: s, outcome: 'matched' });
     }
 
-    // Identity pre-filter (spike S0): only screens in the same area with the same overlay are candidates.
-    const scored: Candidate[] = [];
-    for (const sc of this.screens.values()) {
-      if (this.inBucket(sc, obs.key)) scored.push({ screen_id: sc.id, similarity: this.similarity(sc, obs.vec) });
+    // Candidates: every screen with an overlay open iff this observation has one. The area is a hint: another area
+    // costs `cross_area_penalty` of text similarity and needs the same layout.
+    interface Scored extends Candidate {
+      sc: ScreenState;
+      area: boolean;
+      overlay: boolean;
+      full: boolean;
     }
-    scored.sort((a, b) => b.similarity - a.similarity || (a.screen_id < b.screen_id ? -1 : 1));
-
-    // 2. Exact identity key bucket.
-    const sameKeyBest = scored.find((c) => sameKey(this.screens.get(c.screen_id)!.key, obs.key));
-    if (sameKeyBest && sameKeyBest.similarity >= cfg.match_threshold) {
-      return finish({
-        ...base,
-        screen_id: sameKeyBest.screen_id,
-        method: 'exact_key',
-        similarity: sameKeyBest.similarity,
-        outcome: 'matched',
+    const scored: Scored[] = [];
+    for (const sc of this.screens.values()) {
+      if (!this.sameOverlayPresence(sc, obs.key)) continue;
+      const overlay = this.sameOverlay(sc, obs.key);
+      // An overlay is its name: another dialog over the same page looks the same in the screenshot.
+      if (obs.key.overlay != null && !overlay) continue;
+      const area = this.sameArea(sc, obs.key);
+      scored.push({
+        screen_id: sc.id,
+        similarity: this.similarity(sc, obs.vec),
+        visual: this.visualSimilarity(sc, obs.visual),
+        sc,
+        area,
+        overlay,
+        full: area && overlay && (obs.key.overlay != null || this.sameFullKey(sc, obs.key)),
       });
+    }
+    const effective = (c: Scored) => c.similarity - (c.area ? 0 : crossPenalty);
+    scored.sort((a, b) => effective(b) - effective(a) || (a.screen_id < b.screen_id ? -1 : 1));
+    const strip = (c: Scored): Candidate => ({ screen_id: c.screen_id, similarity: c.similarity, visual: c.visual ?? null });
+    const matched = (c: Scored, method: Decision['method']) =>
+      finish({ ...base, screen_id: c.screen_id, method, similarity: c.similarity, outcome: 'matched' });
+
+    // 2. Exact identity key (normalised; an overlay ignores the kind of the page beneath).
+    const sameKeyBest = scored.find((c) => c.full);
+    if (sameKeyBest && sameKeyBest.similarity >= cfg.match_threshold) return matched(sameKeyBest, 'exact_key');
+    // 2a. An overlay is its name over its parent page: same area and overlay name, and the page beneath alike (the
+    // layout at the match threshold, or the same kind without screenshots). The text is mostly the record's title.
+    // A modal's own edges make any two pages beneath it look closer, hence the match threshold, not the doubt floor.
+    if (obs.key.overlay != null) {
+      const ov = scored
+        .filter(
+          (c) =>
+            c.full && (c.visual != null ? c.visual >= visualMatch : this.sameKindAs(c.sc, obs.key) && c.similarity >= cfg.grey_zone_floor),
+        )
+        .sort((a, b) => (b.visual ?? 0) - (a.visual ?? 0) || b.similarity - a.similarity)[0];
+      if (ov) return matched(ov, 'exact_key');
     }
     // 2b. Same layout as a canonical of a same-key screen: the same page with other data (a board filtered to another
     // project, a list with a query). Its title or content pulled the embedding down; it is a variant, not a screen.
     if (obs.layout) {
       const byLayout = this.layoutMatch(obs.key, obs.layout, scored);
-      if (byLayout)
-        return finish({ ...base, screen_id: byLayout.screen_id, method: 'exact_key', similarity: byLayout.similarity, outcome: 'matched' });
+      if (byLayout) return matched(byLayout as Scored, 'exact_key');
     }
-    // 3. Embedding within the bucket when the kind differs (the describer can waver between e.g. list and dashboard).
-    const best = scored[0];
-    if (best && best.similarity >= cfg.match_threshold) {
-      return finish({ ...base, screen_id: best.screen_id, method: 'embedding', similarity: best.similarity, outcome: 'matched' });
-    }
-    // 4. Grey zone.
-    // Grey-zone candidates must share the full identity key (area, kind, overlay).
+    // 2c. Same screenshot layout in the same area (any kind: the describer wavers between list and dashboard). The
+    // text says little here: a record's title and content move the embedding more than the page does. Another area
+    // needs the text too: at least the grey-zone floor after the cross-area penalty.
+    // Another kind (an empty state vs an error page, both mostly blank) needs a closer layout: halfway to identical.
+    const byVisual = [...scored]
+      .filter(
+        (c) =>
+          c.visual != null &&
+          c.visual >= (c.full || obs.key.overlay != null ? visualMatch : (1 + visualMatch) / 2) &&
+          (c.area || effective(c) >= cfg.grey_zone_floor),
+      )
+      .sort((a, b) => (b.full ? 1 : 0) - (a.full ? 1 : 0) || b.visual! - a.visual! || b.similarity - a.similarity)[0];
+    if (byVisual) return matched(byVisual, 'embedding');
+    // 3. Embedding within the area when the kind differs, unless the screenshots say another page.
+    const best = scored.find((c) => c.area && c.overlay && (c.visual == null || c.full || c.visual >= doubtFloor));
+    if (best && best.similarity >= cfg.match_threshold) return matched(best, 'embedding');
+
+    // 4. Grey zone: same full key, text between the floor and the match threshold. Clearly different layouts are not
+    // a doubt (a new screen); the rest go to the agent's vision check.
     const candidates = scored
-      .filter((c) => c.similarity >= cfg.grey_zone_floor && sameKey(this.screens.get(c.screen_id)!.key, obs.key))
+      .filter((c) => c.full && c.similarity >= cfg.grey_zone_floor && (c.visual == null || c.visual >= doubtFloor))
       .slice(0, cfg.grey_zone_candidates);
     if (candidates.length > 0) {
       const top = candidates[0]!;
+      const cands = candidates.map(strip);
       if (hint?.grey_choice === 'none')
-        return finish({ ...base, candidates, screen_id: null, method: 'new', similarity: null, outcome: 'new' });
+        return finish({ ...base, candidates: cands, screen_id: null, method: 'new', similarity: null, outcome: 'new' });
       if (hint?.grey_choice === 'candidate' && hint.grey_choice_anchor_observation_id) {
         const chosen = this.screenOf(hint.grey_choice_anchor_observation_id);
         if (chosen) {
           return finish({
             ...base,
-            candidates,
+            candidates: cands,
             screen_id: chosen.id,
             method: 'grey_zone',
             similarity: this.similarity(chosen, obs.vec),
@@ -183,7 +291,7 @@ export class MatchState {
       }
       return finish({
         ...base,
-        candidates,
+        candidates: cands,
         pending: true,
         screen_id: top.screen_id,
         method: 'grey_zone',
@@ -199,6 +307,7 @@ export class MatchState {
     this.vecs.set(obs.id, obs.vec);
     this.keys.set(obs.id, obs.key);
     if (obs.layout) this.layouts.set(obs.id, obs.layout);
+    if (obs.visual) this.visuals.set(obs.id, obs.visual);
     let screenId = d.screen_id;
     let created = false;
     if (screenId === null) {
@@ -214,6 +323,7 @@ export class MatchState {
         candidate_anchor_observation_id: this.screens.get(cand.screen_id)!.canonicals[0]!,
         similarity: cand.similarity,
         grey_zone_choice: hint?.grey_choice ?? 'not_run',
+        visual: cand.visual ?? null,
       });
     }
     return { screen_id: screenId, created };
@@ -299,10 +409,10 @@ export class MatchState {
   }
 }
 
-const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-
+/** Same normalised area and overlay; the kind must agree for pages, overlays ignore the kind beneath them. */
 export function sameKey(a: IdentityKey, b: IdentityKey): boolean {
-  return norm(a.area) === norm(b.area) && a.kind === b.kind && norm(a.overlay) === norm(b.overlay);
+  if (areaBucket(a.area) !== areaBucket(b.area) || !overlaysMatch(a.overlay, b.overlay)) return false;
+  return a.overlay != null || a.kind === b.kind;
 }
 
 const titleCase = (s: string) => s.replace(/(^|[\s-])(\p{L})/gu, (_m, p: string, c: string) => p + c.toUpperCase());

@@ -2,7 +2,7 @@
 
 How the dashboard's **Map** page draws the screen map: the two tabs, the label rules, how loops are found and the review of uncertain pairs. For contributors changing the map UI.
 
-The data behind it is the derived layer in [data-model.md](data-model.md). How observations become screens is decision C5/C5a in [decisions.md](decisions.md).
+The data behind it is the derived layer in [data-model.md](data-model.md). How observations become screens is in [screen-identity.md](screen-identity.md).
 
 ## The two tabs
 
@@ -149,5 +149,5 @@ You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, la
 | No finding lanes | The chips hide them: the default is Confirmed + Filed. Click **Any** on a row, or pick the finding |
 | **Agent journeys (0)** | No session steps for these filters. Clear the agent or persona filter, or pick another run |
 | A finding lane shows the long path | Its analysis hasn't run yet or found nothing shorter. The badge says which |
-| One page shows as two screens | Matching, not drawing: see C5a in [decisions.md](decisions.md) |
+| One page shows as two screens | Matching, not drawing: see [screen-identity.md](screen-identity.md) |
 | Undo in the review says "Couldn't save" | The pair was changed elsewhere (re-opened or recomputed). Close the review; the side list shows the current open pairs |
