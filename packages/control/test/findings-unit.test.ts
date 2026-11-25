@@ -275,6 +275,14 @@ describe('repro plan preamble', () => {
     expect(path[3]).toMatchObject({ instruction: 'open Tasks', transition_id: 'trn_b0001' });
     expect(path).toHaveLength(3 + 1 + MAX_REPRO_STEPS);
     expect(path.filter((p) => p.trigger)).toHaveLength(1);
+
+    // A session just over the limit: the window starts at "type password". The email step goes in front, nothing is
+    // routed, and the sign-in is replayed whole (it used to start at "type password" and never signed in).
+    calls.length = 0;
+    const short = buildReproPath([...signIn, ...rest.slice(0, MAX_REPRO_STEPS - 2)], memory as never);
+    expect(short.slice(0, 3).map((p) => p.instruction)).toEqual(['type email', 'type password', 'click Sign in']);
+    expect(short).toHaveLength(MAX_REPRO_STEPS + 1);
+    expect(calls).toEqual([]);
   });
 });
 
