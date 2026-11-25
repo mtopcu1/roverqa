@@ -1,12 +1,12 @@
 // Fixture mode: the pipeline (GET /projects/{id}/pipeline) derived from the sample data, and the finding priority
 // moves (POST …/priority), so the Queue view works without control.
-import type { Finding, FindingPriorityRequest, Job, Pipeline, PipelineFinding, PipelineStage } from '@roverqa/shared';
+import type { Agent, Finding, FindingPriorityRequest, Job, Pipeline, PipelineFinding, PipelineStage, ReproProgress } from '@roverqa/shared';
 
 const ACTIVE: Job['status'][] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
 const IN_PIPELINE: Finding['status'][] = ['repro_queued', 'repro_running', 'reproduced'];
 
 /** The stage a fixture finding is in, from its analysis (layered repro) or its last attempt. */
-export function fixtureStage(f: Finding, attemptsOfJob: number, of: number): PipelineStage {
+export function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: ReproProgress | null = null): PipelineStage {
   const a = f.repro_analysis;
   const stage = a?.status === 'running' ? a.stage : 'direct';
   const kind = stage === 'recorded' || stage === 'inferred' ? 'analysis' : 'repro';
@@ -16,9 +16,12 @@ export function fixtureStage(f: Finding, attemptsOfJob: number, of: number): Pip
     kind,
     stage,
     action: kind === 'analysis' ? (h >= 0 ? 'replay' : 'ask_brain') : null,
-    attempt: f.status === 'repro_running' ? { index: Math.min(attemptsOfJob + 1, of), of } : null,
+    attempt: f.status === 'repro_running' ? { index: Math.min((progress?.attempt ?? attemptsOfJob) + 1, of), of } : null,
     hypothesis: h >= 0 ? { index: h + 1, of: running.length, summary: running[h]!.summary } : null,
-    step: null,
+    step:
+      progress && progress.step !== null && progress.steps > 0
+        ? { index: progress.step + 1, of: progress.steps, expected_screen: progress.expected_screen, phase: progress.phase }
+        : null,
   };
 }
 
@@ -31,6 +34,7 @@ export function fixturePipeline(
   data: { findings: Finding[]; jobs: Job[]; project: { id: string } },
   nowIso: string,
   attempts = 3,
+  progress: ReadonlyMap<string, ReproProgress> = FIXTURE_PROGRESS,
 ): Pipeline {
   const open = data.findings.filter((f) => IN_PIPELINE.includes(f.status));
   const running = open.filter((f) => f.status !== 'repro_queued');
@@ -47,15 +51,17 @@ export function fixturePipeline(
       severity: f.severity,
       status: f.status,
       priority: f.priority ?? 0,
-      stage: fixtureStage(f, done.length, attempts),
+      stage: fixtureStage(f, done.length, attempts, job ? (progress.get(job.id) ?? null) : null),
       state,
       position,
       job_id: job?.id ?? null,
       agent_id: state === 'running' ? (job?.agent_id ?? null) : null,
       queued_at: job?.created_at ?? f.updated_at,
       started_at: job?.started_at ?? null,
-      attempts: done.map((x, i) => ({ index: i + 1, outcome: x.outcome, reason: x.reason ?? null, ended_at: x.ended_at })),
-      log: [],
+      attempts: done
+        .filter((x) => x.ended_at)
+        .map((x, i) => ({ index: i + 1, outcome: x.outcome, reason: x.reason ?? x.note ?? null, ended_at: x.ended_at })),
+      log: f.history.slice(-20).map((h) => ({ at: h.at, text: `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}` })),
     };
   };
   const otherJobs = data.jobs.filter((j) => !j.finding_id && (j.status === 'queued' || ACTIVE.includes(j.status)));
@@ -99,4 +105,144 @@ export function applyFixturePriority(findings: Finding[], findingId: string, pos
       x.priority = floor + queued.length - 1 - k;
     });
   }
+}
+
+// ------------------------------------------------------------------------------------------------ queue demo
+
+/** Live progress of the fixture's running repro job (what an agent's `repro.progress` would say). */
+export const FIXTURE_PROGRESS = new Map<string, ReproProgress>();
+
+export const QUEUE_DEMO = {
+  agent: 'agt_repro1',
+  running: 'fnd_tbq001',
+  queued: ['fnd_tbq002', 'fnd_tbq003', 'fnd_tbq004'],
+} as const;
+
+const DEMO: { id: string; from: string; title: string; severity: Finding['severity']; screen: string }[] = [
+  { id: QUEUE_DEMO.running, from: 'fnd_tb0002', title: 'The Done filter says "Showing 1–9 of 8"', severity: 'S3', screen: 'scr_tasks' },
+  {
+    id: 'fnd_tbq002',
+    from: 'fnd_tb0002',
+    title: '"View all tasks" on a task detail page opens "Page not found"',
+    severity: 'S2',
+    screen: 'scr_taskdetail',
+  },
+  {
+    id: 'fnd_tbq003',
+    from: 'fnd_tb0003',
+    title: 'Escape on the Invite dialog leaves the backdrop',
+    severity: 'S3',
+    screen: 'scr_memberinvite',
+  },
+  {
+    id: 'fnd_tbq004',
+    from: 'fnd_tb0003',
+    title: 'The Members page loses the search text after an invite',
+    severity: 'S4',
+    screen: 'scr_members',
+  },
+];
+
+/**
+ * Fixture mode: a pipeline to look at. One finding is in its layer-1 repro on a repro agent (attempt 2 of 3, replaying
+ * step 2), three more wait in the queue. Built from sample findings (evidence, path) with new ids, titles and times.
+ */
+export function addQueueDemo(data: { findings: Finding[]; jobs: Job[]; agents: Agent[]; project: { id: string } }, nowMs: number): void {
+  if (data.findings.some((f) => f.id === QUEUE_DEMO.running)) return;
+  const at = (minutesAgo: number) => new Date(nowMs - minutesAgo * 60_000).toISOString();
+  DEMO.forEach((d, i) => {
+    const src = data.findings.find((f) => f.id === d.from);
+    if (!src) return;
+    const running = d.id === QUEUE_DEMO.running;
+    const jobId = `job_reproq${i + 1}`;
+    const reported = at(30 - i * 5);
+    const queuedAt = at(20 - i * 4);
+    const f: Finding = {
+      ...structuredClone(src),
+      id: d.id,
+      status: running ? 'repro_running' : 'repro_queued',
+      title: d.title,
+      severity: d.severity,
+      actual: d.title,
+      screen_id: d.screen,
+      reported_at: reported,
+      dedupe_key: `00000000000000a${i}`,
+      duplicate_of: null,
+      occurrences: 1,
+      issue: null,
+      repro_attempts: running
+        ? [
+            {
+              id: 'rep_tbq0001',
+              job_id: jobId,
+              started_at: at(3),
+              ended_at: at(2),
+              outcome: 'reproduced',
+              failed_at_step: null,
+              vision_check: null,
+              index: 0,
+              mode: 'replay',
+              note: 'symptom seen after the trigger',
+            },
+          ]
+        : [],
+      history: [
+        { at: reported, from: null, to: 'suspect', actor: 'agent', note: 'reported by the agent' },
+        { at: queuedAt, from: 'suspect', to: 'repro_queued', actor: 'control', note: 'gate passed; no known limit' },
+        ...(running
+          ? [
+              {
+                at: at(3),
+                from: 'repro_queued' as const,
+                to: 'repro_running' as const,
+                actor: 'control' as const,
+                note: `repro job ${jobId} started`,
+              },
+            ]
+          : []),
+      ],
+      updated_at: running ? at(2) : queuedAt,
+      priority: 0,
+    };
+    delete f.repro_analysis;
+    data.findings.push(f);
+    data.jobs.push({
+      id: jobId,
+      project_id: data.project.id,
+      run_id: null,
+      kind: 'repro',
+      persona_id: 'per_explorer',
+      mode: null,
+      finding_id: d.id,
+      agent_id: running ? QUEUE_DEMO.agent : null,
+      status: running ? 'running' : 'queued',
+      created_at: queuedAt,
+      started_at: running ? at(3) : null,
+      ended_at: null,
+      outcome_summary: null,
+    });
+    if (running) {
+      const path = f.repro_path;
+      FIXTURE_PROGRESS.set(jobId, {
+        job_id: jobId,
+        finding_id: d.id,
+        attempt: 1,
+        attempts: 3,
+        phase: 'replay',
+        step: 1,
+        steps: path.length,
+        expected_screen: 'Tasks › List',
+      });
+    }
+  });
+  data.agents.push({
+    id: QUEUE_DEMO.agent,
+    name: 'repro-agent-1',
+    platform: 'linux-container',
+    version: '0.1.0',
+    status: 'busy',
+    current_job_id: 'job_reproq1',
+    last_heartbeat_at: at(0),
+    created_at: at(4),
+  } as Agent);
 }
