@@ -58,6 +58,9 @@ Same for all three modes:
 | Symptom | Fix |
 |---|---|
 | Agents still test TaskBoard | Pass your override file (`-f deploy/my-app.yml`) on every compose command ([add-your-app.md](add-your-app.md#troubleshooting)). |
+| Job fails: `app reset failed (…); the session did not start` | The app's reset URL or command failed or didn't answer in 2 minutes, so Rover didn't test on a dirty app. Press **Check** on the instance under **Settings → Target app → App instances** ([fresh start](app-modes.md#fresh-start)). |
+| Jobs stay queued while agents are idle | Every app instance is in use: one job per instance at a time. Add instances ([how](add-your-app.md#give-rover-several-app-instances)); with one app URL, jobs run one at a time. |
+| Job fails: `agent lost: offline for more than 10 min; app instance … is freed` | The agent went away mid-job. Its app instance is free again for other jobs; check the agent's logs. |
 | Every repro attempt is `inconclusive` ("replay broke at step N") | The reset URL doesn't put the app back to its seed. Call it from inside an agent container and check. |
 | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project: `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
 

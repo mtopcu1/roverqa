@@ -51,6 +51,7 @@ flowchart LR
 | [reference/settings.md](reference/settings.md) | Contributors, scripters | Secrets internals, masking, health checks, caps, run metrics, API |
 | [reference/api.md](reference/api.md) | Contributors, scripters | Every HTTP route, its auth and operation id (generated) |
 | [reference/commands.md](reference/commands.md) | Contributors, admins | Every CLI command and environment variable (generated) |
+| [reference/app-instances.md](reference/app-instances.md) | Contributors, coding agents | How control hands each job its own app instance, and the fresh start before every session |
 | [reference/hosts.md](reference/hosts.md) | Contributors, host admins | Host enrollment, messages, statuses, agent containers |
 | [reference/vision.md](reference/vision.md) | GPU owners | vLLM on Windows (WSL2), measurements, why the vision rules |
 | [reference/decisions.md](reference/decisions.md) | Contributors | Why things are built the way they are |

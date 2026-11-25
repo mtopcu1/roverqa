@@ -2,7 +2,9 @@
 # - control uses the deterministic hash embedder (no model download),
 # - a mock vision endpoint answers from e2e/scenario.json,
 # - the agent's brain is e2e/fake-brain/claude.mjs (a scripted MCP caller),
-# - the test starts the run itself (after subscribing to the live feed).
+# - the test starts the run itself (after subscribing to the live feed),
+# - two agents (deploy/two-agents.yml), each with its own TaskBoard; the mock vision keeps one script state per agent.
+#   Its port is published so the test can send both agents back to the start screen (POST /__reset).
 # Paths are relative to deploy/ (the first compose file). Used by e2e/run.sh: docker compose -f deploy/docker-compose.yml -f e2e/docker-compose.e2e.yml ...
 services:
   control:
@@ -14,6 +16,8 @@ services:
     command: ["node", "/e2e/mock-vision/server.mjs", "8000"]
     environment:
       MOCK_VISION_LOG: "1"
+    ports:
+      - "127.0.0.1:${MOCK_VISION_PORT:-18000}:8000"
     volumes:
       - ../e2e:/e2e:ro
     healthcheck:
@@ -31,6 +35,17 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: e2e-fake-claude-token
 
   agent:
+    depends_on:
+      mock-vision:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      ROVERQA_CLAUDE_BIN: /e2e/fake-brain/claude.mjs
+      FAKE_BRAIN_HOLD_S: "600"
+    volumes:
+      - ../e2e:/e2e:ro
+
+  agent-2:
     depends_on:
       mock-vision:
         condition: service_healthy

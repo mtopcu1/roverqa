@@ -215,3 +215,19 @@ test('appearance switches the theme, keeps it across reloads and recolours the m
   expect(await accent()).toBe('#8b7cff');
   expect(errors).toEqual([]);
 });
+
+test('target app lists app instances, checks one, and the fleet card says jobs run one at a time', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/settings/target');
+  const live = page.getByTestId('app-instances');
+  await expect(live).toBeVisible();
+  await expect(live.getByTestId('one-job-at-a-time')).toBeVisible();
+  const check = live.getByRole('button', { name: /^Check / }).first();
+  if (await check.isEnabled()) {
+    await check.click();
+    await expect(live.getByText(/demo data/)).toBeVisible();
+  }
+  await page.goto('/personas');
+  await expect(page.getByTestId('fleet-app-instances')).toContainText('one at a time');
+  expect(errors).toEqual([]);
+});

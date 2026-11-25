@@ -4,6 +4,7 @@ import type { ProjectConfig } from '@roverqa/shared';
 import { Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { useM, useProjectId, useQ } from '../../data/hooks.js';
 import { Credentials } from '../Setup.js';
+import { AppInstancesEditor, AppInstancesLive } from './AppInstances.js';
 import { SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
 type Target = Pick<ProjectConfig, 'name' | 'target' | 'pinning' | 'known_limits'>;
@@ -110,6 +111,8 @@ export function TargetSection() {
                 />
               </label>
             </div>
+            <h3 className="sub-head">App instances · one job per instance at a time</h3>
+            <AppInstancesEditor target={t} onChange={setT} />
             <SaveRow
               dirty={dirty}
               pending={update.isPending}
@@ -118,6 +121,7 @@ export function TargetSection() {
               onSave={() => update.mutate({ params: { project_id: p.id }, body: d })}
             />
           </Section>
+          <AppInstancesLive projectId={p.id} />
           <Credentials projectId={p.id} />
         </>
       )}

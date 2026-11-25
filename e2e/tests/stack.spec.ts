@@ -1,5 +1,6 @@
-// The whole stack, for real: control + dashboard, the sample app and one agent (fake brain, mock vision).
-// connect → job → scripted steps on the sample app → map → steps and blobs via the API → SSE → dashboard pages.
+// The whole stack, for real: control + dashboard, two agents (fake brain, mock vision), each with its own sample app.
+// connect → job → scripted steps on the sample app → map → steps and blobs via the API → SSE → dashboard pages,
+// then two jobs at once: each on its own app instance, each session on a freshly reset app.
 import { readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, request as pwRequest, test } from '@playwright/test';
 import { Finding, LiveEvent, MapSnapshot, Run, RunDetail, Step } from '@roverqa/shared';
@@ -7,6 +8,14 @@ import { z } from 'zod';
 
 const BASE = process.env.CONTROL_URL ?? 'http://localhost:18640';
 const PASSWORD = process.env.ROVERQA_ADMIN_PASSWORD ?? 'e2e-admin-password';
+const MOCK_VISION = `http://127.0.0.1:${process.env.MOCK_VISION_PORT ?? 18000}`;
+/** The agents' TaskBoards, published on the host (deploy/docker-compose.yml, deploy/two-agents.yml). */
+const TASKBOARDS: Record<string, string> = {
+  taskboard: `http://127.0.0.1:${process.env.TASKBOARD_PORT ?? 18080}`,
+  'taskboard-2': `http://127.0.0.1:${process.env.TASKBOARD_2_PORT ?? 18081}`,
+};
+/** The task the script creates (e2e/scenario.json, act `create`). */
+const SCRIPTED_TASK = 'E2E agent task';
 const scenario = JSON.parse(readFileSync(new URL('../scenario.json', import.meta.url), 'utf8')) as {
   steps: { tool: string }[];
   screens: Record<string, unknown>;
@@ -16,6 +25,20 @@ const SCRIPTED_STEPS = scenario.steps.filter((s) => !['recall', 'report_suspect'
 const MIN_SCREENS = 5;
 
 test.describe.configure({ mode: 'serial' });
+
+/** Tasks with the scripted title in one TaskBoard, through its own API. */
+async function scriptedTasks(app: string): Promise<number> {
+  const login = await fetch(`${app}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'alex@taskboard.test', password: 'demo1234' }),
+  });
+  const { token } = (await login.json()) as { token: string };
+  const data = (await (await fetch(`${app}/api/bootstrap`, { headers: { authorization: `Bearer ${token}` } })).json()) as {
+    tasks: { title: string }[];
+  };
+  return data.tasks.filter((t) => t.title === SCRIPTED_TASK).length;
+}
 
 let api: APIRequestContext;
 let cookie = '';
@@ -103,10 +126,15 @@ test.afterAll(async () => {
   await api?.dispose();
 });
 
-test('the agent connects to control', async () => {
+test('both agents connect to control', async () => {
   await expect
     .poll(async () => (await (await api.get('/api/v1/agents')).json()) as { status: string }[], { timeout: 90_000 })
-    .toEqual(expect.arrayContaining([expect.objectContaining({ name: 'compose-agent-1', status: 'online' })]));
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'compose-agent-1', status: 'online' }),
+        expect.objectContaining({ name: 'compose-agent-2', status: 'online' }),
+      ]),
+    );
 });
 
 test('bootstrap stored the Claude token in Secrets, not in the agent env', async () => {
@@ -114,11 +142,71 @@ test('bootstrap stored the Claude token in Secrets, not in the agent env', async
   expect(secrets.map((x) => x.name)).toContain('CLAUDE_CODE_OAUTH_TOKEN');
 });
 
+test("two jobs at once: each holds its own TaskBoard, and one agent's edit is not in the other's app", async () => {
+  test.setTimeout(600_000);
+  // Runs first, while no suspect (and so no repro job) holds an agent. Both agents start the script from sign-in.
+  expect((await fetch(`${MOCK_VISION}/__reset`, { method: 'POST' })).status).toBe(200);
+  const projects = (await (await api.get('/api/v1/projects')).json()) as { id: string; personas: { id: string }[] }[];
+  projectId = projects[0]!.id;
+  const res = await api.post(`/api/v1/projects/${projectId}/runs`, {
+    data: {
+      fleet: [{ persona_id: projects[0]!.personas[0]!.id, mode: { kind: 'discovery', end: { kind: 'duration', minutes: 10 } }, count: 2 }],
+    },
+  });
+  expect(res.status()).toBe(201);
+  const run2 = Run.parse(await res.json()).id;
+
+  // Both jobs run at the same time, on different instances, on different agents.
+  await expect
+    .poll(async () => (await get(RunDetail, `/runs/${run2}`)).jobs.filter((j) => j.status === 'running').length, { timeout: 120_000 })
+    .toBe(2);
+  const detail = await get(RunDetail, `/runs/${run2}`);
+  expect(detail.jobs.map((j) => j.app_instance?.id).sort()).toEqual(['taskboard', 'taskboard-2']);
+  expect(new Set(detail.jobs.map((j) => j.agent_id)).size).toBe(2);
+  const held = (await (await api.get(`/api/v1/projects/${projectId}/app-instances`)).json()) as {
+    instances: { instance: { id: string }; job: { id: string } | null }[];
+  };
+  expect(
+    held.instances
+      .filter((i) => i.job && detail.jobs.some((j) => j.id === i.job!.id))
+      .map((i) => i.instance.id)
+      .sort(),
+  ).toEqual(['taskboard', 'taskboard-2']);
+  // The verification instance is never handed to a discovery job.
+  expect(held.instances.find((i) => i.instance.id === 'taskboard-verify')?.job ?? null).toBeNull();
+
+  // Both scripts run to the end (each creates the scripted task in its own app).
+  await expect
+    .poll(
+      async () => {
+        const d = await get(RunDetail, `/runs/${run2}`);
+        const counts = await Promise.all(
+          d.sessions.map(async (s) => (await get(z.object({ items: z.array(Step) }), `/sessions/${s.id}/steps?limit=500`)).items.length),
+        );
+        return counts.length === 2 && counts.every((n) => n >= SCRIPTED_STEPS);
+      },
+      { timeout: 240_000, message: 'both agents finish the script' },
+    )
+    .toBe(true);
+  const sessions = (await get(RunDetail, `/runs/${run2}`)).sessions;
+  for (const s of sessions) {
+    const job = detail.jobs.find((j) => j.id === s.job_id)!;
+    expect(s).toMatchObject({ started_fresh: true, app_instance_id: job.app_instance!.id });
+  }
+
+  // Each app has exactly the one task its own agent created: the other agent's task is not there.
+  for (const [id, url] of Object.entries(TASKBOARDS)) expect(await scriptedTasks(url), `${SCRIPTED_TASK} in ${id}`).toBe(1);
+
+  await api.post(`/api/v1/runs/${run2}/stop`, { data: { reason: 'e2e done' } });
+  await expect.poll(async () => (await get(RunDetail, `/runs/${run2}`)).run.status, { timeout: 90_000 }).toMatch(/^(completed|cancelled)$/);
+});
+
 test('a run assigns a job and the agent works through the script', async () => {
   const projects = (await (await api.get('/api/v1/projects')).json()) as { id: string; personas: { id: string }[] }[];
   expect(projects).toHaveLength(1);
   projectId = projects[0]!.id;
   await subscribe(projectId);
+  expect((await fetch(`${MOCK_VISION}/__reset`, { method: 'POST' })).status).toBe(200);
 
   const res = await api.post(`/api/v1/projects/${projectId}/runs`, {
     data: {
@@ -129,12 +217,19 @@ test('a run assigns a job and the agent works through the script', async () => {
   runId = Run.parse(await res.json()).id;
 
   await expect
-    .poll(() => events.filter((e) => e.type === 'step.created').length, { timeout: 180_000, message: 'step.created events over SSE' })
+    // This run's steps only: a repro job of the two-job run's suspect may be running on the other agent.
+    .poll(() => events.filter((e) => e.type === 'step.created' && e.step.run_id === runId).length, {
+      timeout: 180_000,
+      message: 'step.created events over SSE',
+    })
     .toBeGreaterThanOrEqual(SCRIPTED_STEPS);
   const detail = await get(RunDetail, `/runs/${runId}`);
   expect(detail.run.status).toBe('running');
   expect(detail.jobs).toHaveLength(1);
   expect(detail.jobs[0]!.status).toBe('running');
+  // One app per agent: the job holds a discovery TaskBoard, and its session started on a freshly reset app.
+  expect(Object.keys(TASKBOARDS)).toContain(detail.jobs[0]!.app_instance?.id);
+  expect(detail.sessions[0]).toMatchObject({ started_fresh: true, app_instance_id: detail.jobs[0]!.app_instance!.id });
 });
 
 test('steps and their screenshots are readable through the API', async () => {
@@ -145,6 +240,10 @@ test('steps and their screenshots are readable through the API', async () => {
   expect(steps.map((s) => s.seq)).toEqual(steps.map((_, i) => i + 1));
   const acts = steps.filter((s) => s.tool === 'act');
   expect(acts.length).toBeGreaterThanOrEqual(8);
+  // The session started on a reset app: the task the two-job run created in this TaskBoard is gone, and the script
+  // created it once more.
+  expect(acts.some((s) => s.instruction === `Create a task named ${SCRIPTED_TASK}`)).toBe(true);
+  expect(await scriptedTasks(TASKBOARDS[detail.jobs[0]!.app_instance!.id]!)).toBe(1);
   expect(
     acts.every((s) => s.result.status === 'ok'),
     JSON.stringify(acts.map((s) => [s.instruction, s.result])),

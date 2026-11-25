@@ -3,7 +3,7 @@ import type { Host } from '@roverqa/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { fmtSpan } from '../../data/format.js';
-import { useM, useNow, useQ } from '../../data/hooks.js';
+import { useAgentSessions, useM, useNow, useQ } from '../../data/hooks.js';
 import { hostAgents, hostBadge, hostDot, hostLoad, hostsSummary, lastSeen, platformLabel, shortImage } from '../../data/settings-view.js';
 import { AddHostDialog } from './AddHost.js';
 import { CopyButton, Dot, SettingsPage } from './common.js';
@@ -24,8 +24,44 @@ export function HostsSection() {
     >
       <HostsSummary />
       <HostsTable />
+      <RunningJobs />
       {adding && <AddHostDialog onClose={() => setAdding(false)} />}
     </SettingsPage>
+  );
+}
+
+/** Busy agents, their job and the app instance the job holds (docs/app-modes.md#one-app-per-agent). */
+function RunningJobs() {
+  const { rows, agents } = useAgentSessions();
+  const busy = rows.filter((r) => r.job);
+  if (!busy.length) return null;
+  return (
+    <section className="card" data-testid="running-jobs">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Job</th>
+            <th>App instance</th>
+            <th>Session</th>
+          </tr>
+        </thead>
+        <tbody>
+          {busy.map(({ agentId, job, session }) => (
+            <tr key={agentId}>
+              <td>{agents.find((a) => a.id === agentId)?.name ?? agentId}</td>
+              <td className="mono">
+                {job?.kind} {job?.id}
+              </td>
+              <td className="mono" title={job?.app_instance?.url}>
+                {job?.app_instance ? job.app_instance.id : <span className="muted">own app</span>}
+              </td>
+              <td className="secondary">{session ? `#${session.index}${session.started_fresh ? ' · fresh app' : ''}` : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 

@@ -287,6 +287,8 @@ function FleetLauncher({ projectId, personas }: { projectId: string; personas: P
   const upd = (i: number, patch: Partial<FleetRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const invalid = !rows.length || rows.some((r) => r.count < 1 || (r.kind === 'mission' ? !r.goal.trim() : r.minutes < 1));
   const agents = rows.reduce((n, r) => n + r.count, 0);
+  const instances = useQ('listAppInstances', { params: { project_id: projectId } });
+  const discoveryApps = instances.data?.instances.filter((i) => i.instance.serves !== 'verification').length ?? null;
 
   return (
     <Card title="Fleet · start a run" testId="fleet" style={{ scrollMarginTop: 24 }}>
@@ -428,6 +430,13 @@ function FleetLauncher({ projectId, personas }: { projectId: string; personas: P
           Split into missions
         </button>
         <span style={{ flex: 1 }} />
+        {discoveryApps !== null && instances.data?.mode !== 'inside_agent' && (discoveryApps === 1 || agents > discoveryApps) && (
+          <span className="notice warn" data-testid="fleet-app-instances">
+            {discoveryApps === 1
+              ? 'One app URL: jobs run one at a time. Add app instances in Settings › Target app to run them in parallel.'
+              : `${discoveryApps} app instances: at most ${discoveryApps} jobs run at once, the rest wait.`}
+          </span>
+        )}
         <span className="meta">
           {agents} agent{agents === 1 ? '' : 's'}
         </span>

@@ -5,8 +5,8 @@
 //   2. stores ROVERQA_VISION_API_KEY (when passed in) as the control secret of the same name and creates or updates
 //      the vision endpoint from ROVER_VISION_* env, its key ref pointing at that secret (so host-started agents,
 //      which only get what control sends, can use it too),
-//   3. creates the project for the app under test (control seeds the five default personas) and stores the app's
-//      test credentials,
+//   3. creates the project for the app under test (control seeds the five default personas), sets its app mode and
+//      app instances (one app per agent, docs/app-modes.md) and stores the app's test credentials,
 //   4. stores CLAUDE_CODE_OAUTH_TOKEN (when passed in) as the control secret of the same name, so it never sits in an
 //      agent's environment or in deploy/.env; control hands it to agents per job,
 //   5. creates an agent token once and writes it to ROVERQA_AGENT_TOKEN_FILE (the agent container reads it),
@@ -26,6 +26,9 @@ const ENDPOINT_ID = env.ROVER_VISION_ENDPOINT_ID ?? 'vep_compose0001';
 const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_curious0001';
 const PROJECT_NAME = env.ROVERQA_PROJECT_NAME ?? 'Sample app';
 const APP_URL = env.ROVERQA_APP_URL ?? 'http://taskboard:8080';
+// App at a URL (default), App next to Rover or App inside the agent.
+const APP_MODE = env.ROVERQA_APP_MODE || null;
+const APP_RESET_URL = env.ROVERQA_APP_RESET_URL || null;
 
 const CURIOUS_FIRST_TIME_USER = `You are a curious first-time user of this app. You have never seen it before and nobody showed you around.
 Explore it the way a new user would: open every section you can find, try the main actions, open dialogs and menus, fill in forms with realistic values, and look at what happens.
@@ -81,6 +84,38 @@ function visionEndpoint(keyRef) {
   };
 }
 
+/**
+ * ROVERQA_APP_INSTANCES (JSON list of {id, url, reset_url?, reset_command?, serves?}): one app per agent slot plus
+ * one for verification. Ignored, with a warning, when it doesn't list ROVERQA_APP_URL: then ROVERQA_APP_URL was
+ * pointed at another app (e.g. your own, in my-app.yml) and these instances belong to the sample app.
+ */
+function appInstances() {
+  const raw = env.ROVERQA_APP_INSTANCES?.trim();
+  if (!raw) return [];
+  let list;
+  try {
+    list = JSON.parse(raw);
+  } catch (e) {
+    fail(`ROVERQA_APP_INSTANCES is not valid JSON: ${e.message}`);
+  }
+  if (!Array.isArray(list)) fail('ROVERQA_APP_INSTANCES must be a JSON list');
+  const key = (u) => {
+    const x = new URL(u);
+    return `${x.protocol}//${x.host}`.toLowerCase();
+  };
+  if (!list.some((i) => key(i.url) === key(APP_URL))) {
+    log(`warning: ROVERQA_APP_INSTANCES doesn't list ROVERQA_APP_URL (${APP_URL}); ignoring it: one app, one job at a time`);
+    return [];
+  }
+  return list.map((i) => ({
+    id: i.id,
+    url: i.url,
+    reset_url: i.reset_url ?? null,
+    reset_command: i.reset_command ?? null,
+    serves: i.serves ?? 'all',
+  }));
+}
+
 async function main() {
   if (!PASSWORD) fail('set ROVERQA_ADMIN_PASSWORD');
   const health = await waitForControl();
@@ -121,7 +156,16 @@ async function main() {
     timezone: 'UTC',
     brain_model: null,
   };
-  const target = { platform: 'web', start_command: null, ready: { kind: 'url', url: APP_URL }, reset_command: null };
+  const instances = appInstances();
+  const target = {
+    platform: 'web',
+    start_command: null,
+    ready: { kind: 'url', url: APP_URL },
+    reset_url: APP_RESET_URL,
+    reset_command: null,
+    ...(APP_MODE ? { app_mode: APP_MODE } : {}),
+    instances,
+  };
   const visionRoles = { insight_endpoint_id: ep.id, locate_endpoint_id: null };
   if (!project) {
     project = await api('post', '/projects', {
@@ -136,6 +180,11 @@ async function main() {
     project = await api('patch', `/projects/${project.id}`, { target, vision_roles: visionRoles });
     log(`project ${project.id} (${PROJECT_NAME}) exists`);
   }
+  log(
+    instances.length
+      ? `app instances: ${instances.map((i) => `${i.id} (${i.serves})`).join(', ')}`
+      : `one app at ${APP_URL}: one job at a time${APP_RESET_URL ? '' : ' (no reset URL: sessions start on the app as it is)'}`,
+  );
   if (!project.personas.some((p) => p.id === PERSONA_ID)) {
     await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, fallbackPersona);
     log(`added persona ${PERSONA_ID}`);

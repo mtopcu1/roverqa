@@ -100,10 +100,11 @@ flowchart LR
 docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docker-compose.yml logs bootstrap agent | tail -n 20
 ```
 
-You should see `control`, `taskboard` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
+You should see `control`, `taskboard`, `taskboard-verify` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
 
 ```text
 bootstrap-1  | [bootstrap] created project prj_… (TaskBoard sample) with personas: per_curious0001, per_impatient01, per_keyboard001, per_chaosmonkey, per_carefuladmn
+bootstrap-1  | [bootstrap] app instances: taskboard (discovery), taskboard-verify (verification)
 bootstrap-1  | [bootstrap] secret CLAUDE_CODE_OAUTH_TOKEN stored (Settings → Secrets)
 bootstrap-1  | [bootstrap] started discovery run run_… for 15 min
 agent-1      | [roverqa-agent …] connected to control as agt_…
@@ -128,11 +129,18 @@ Measured on a 4-core VPS with 15 GB RAM:
 | Service | Image | Port | Role |
 |---|---|---|---|
 | `control` | `roverqa/control` (`deploy/control.Dockerfile`) | 8640 | API, agent WebSocket, map, dashboard |
-| `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app under test, reset on every start |
+| `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app the agent explores, reset before every session |
+| `taskboard-verify` | `roverqa/taskboard-sample` | none | A second TaskBoard for verification (repro) jobs, so a repro never resets the app the agent is exploring |
 | `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the five default personas), test credentials, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
-TaskBoard has a reset route (`POST /__reset`), but bootstrap doesn't set it as the project's reset URL. To set it, follow [Set up the project](add-your-app.md#set-up-the-project) with `http://taskboard:8080/__reset`.
+Each TaskBoard is an app instance with its own reset URL (`POST /__reset`): one job per instance at a time ([one app per agent](app-modes.md#one-app-per-agent)). For two agents, each with its own TaskBoard (bash, in the repo):
+
+```bash
+docker compose -f deploy/docker-compose.yml -f deploy/two-agents.yml up -d
+```
+
+**Settings → Target app → App instances** then lists `taskboard`, `taskboard-2` and `taskboard-verify`.
 
 Next: [pick an app mode](app-modes.md) and [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
 
@@ -172,5 +180,7 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_PUBLIC_URL` | `http://localhost:8640` | Control's URL as users and hosts reach it (used in **Add host** commands) |
 | `ROVERQA_AGENT_NAME` | `compose-agent-1` | The compose agent's name in the dashboard |
 | `ROVERQA_PORT`, `TASKBOARD_PORT` | `8640`, `8080` | Host ports |
+| `TASKBOARD_2_PORT` | `8081` | Host port of the second TaskBoard, with `-f deploy/two-agents.yml` |
+| `ROVERQA_APP_INSTANCES` | the sample TaskBoards | App instances, one job each at a time ([several instances](add-your-app.md#give-rover-several-app-instances)) |
 
 The Claude token is never a variable here: it lives in **Settings → Secrets** only.
