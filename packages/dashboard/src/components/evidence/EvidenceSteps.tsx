@@ -8,6 +8,15 @@ import { DownloadIcon, ExpandIcon } from '../viewer/icons.js';
 import { Viewer, type ViewerImage, type ViewerSlide } from '../viewer/Viewer.js';
 import './evidence.css';
 
+/** Why a step is in the path and whether it is proven (repro cause analysis); null = plain recorded step. */
+export interface StepMark {
+  role: string;
+  relevance: 'verified' | 'likely' | null;
+  reason: string | null;
+  /** Full path view: a step that turned out not to matter (drawn faded). */
+  dim: boolean;
+}
+
 interface Shot {
   key: string;
   step: EvidenceStep;
@@ -53,11 +62,14 @@ export function EvidenceSteps({
   findingId,
   steps,
   url,
+  marks,
 }: {
   findingId: string;
   steps: readonly EvidenceStep[];
   /** URL of an image by its sha256. */
   url: (sha256: string) => string;
+  /** Per step (by position), its role and relevance mark. */
+  marks?: readonly (StepMark | null)[];
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const { slides, shots } = evidenceSlides(findingId, steps, url);
@@ -68,8 +80,14 @@ export function EvidenceSteps({
       <ol className="evidence-steps" data-testid="evidence-steps">
         {steps.map((s) => {
           const pair = !!(s.before && s.image);
+          const m = marks?.[s.n - 1] ?? null;
           return (
-            <li key={s.n} className={`evidence-step ${s.symptom ? 'symptom' : ''}`} data-testid="evidence-step">
+            <li
+              key={s.n}
+              className={`evidence-step ${s.symptom ? 'symptom' : ''} ${m?.dim ? 'dim' : ''} ${m?.relevance ?? ''}`}
+              data-testid="evidence-step"
+              data-role={m?.role || undefined}
+            >
               <div className="evidence-num" aria-hidden="true">
                 {s.n}
               </div>
@@ -77,7 +95,18 @@ export function EvidenceSteps({
                 <div className="evidence-action">
                   <span className="sr-only">Step {s.n}: </span>
                   {s.action}
+                  {m && (m.role || m.relevance) && (
+                    <span className="step-marks">
+                      {m.role && <span className={`step-role ${m.role}`}>{m.role}</span>}
+                      {m.relevance && (
+                        <span className={`step-relevance ${m.relevance}`} data-testid="step-relevance">
+                          {m.relevance === 'verified' ? '✓ verified' : 'likely'}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </div>
+                {m?.reason && <div className="step-reason meta">{m.reason}</div>}
                 {(s.expected || s.actual) && (
                   <dl className="evidence-ea">
                     {s.expected && (

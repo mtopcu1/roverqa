@@ -152,7 +152,8 @@ describe('flows view', () => {
     const f = b.findings.find((x) => x.id === 'fnd_tb0002')!;
     const lane = reproLane(f, new Set(b.screens.map((s) => s.id)), (id) => id)!;
     expect(lane.kind).toBe('repro');
-    expect(lane.steps.map((s) => s.screen_id)).toEqual(['scr_board', 'scr_tasks', 'scr_tasksempty']);
+    // Its short (recorded-cause) path: the delete is the cause, so it stays in.
+    expect(lane.steps.map((s) => s.screen_id)).toEqual(['scr_board', 'scr_tasks', 'scr_taskdelete', 'scr_tasks', 'scr_tasksempty']);
     expect(reproLane(b.findings.find((x) => x.id === 'fnd_tb0003')!, new Set(), (id) => id)).toBeNull();
   });
 });
