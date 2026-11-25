@@ -27,13 +27,15 @@ type Assign = Extract<ControlMessage, { type: 'job.assign' }>;
 type Outcome = 'reproduced' | 'not_reproduced' | 'path_failed' | 'error';
 let srv: Srv;
 let agent: FakeAgent;
+let gh: GitHubMock;
 
 const SESSION = 'ses_layers01';
 const blob = (sha: string) => readFileSync(join(sharedFixturesDir(), 'blobs', `${sha}.png`));
 
 beforeEach(async () => {
   vi.stubEnv('GITHUB_TOKEN', 'test-token');
-  srv = await serverControl({ githubFetch: new GitHubMock().fetch });
+  gh = new GitHubMock();
+  srv = await serverControl({ githubFetch: gh.fetch });
   // The fixture map (screens and transitions, same screen ids as the recorded steps): layer 1 routes over it.
   // Only the derived map: its rows point at fixture observations that aren't loaded, so FKs are off for the seed.
   const b = fixtures();
@@ -265,6 +267,41 @@ describe('repro cause analysis', () => {
     expect(after.repro_attempts).toHaveLength(3);
     expect(after.status).toBe('confirmed');
     expect(after.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
+  });
+
+  it('a filed finding: a verified shorter path rewrites the same issue, keeping the note and the labels people added', async () => {
+    const { f } = await confirmed();
+    // Filed while the analysis runs: the issue shows the recorded path for now.
+    const filed = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'file_issue', note: 'Also seen on the tablet layout.' });
+    expect(filed.status).toBe(200);
+    const issue = gh.issues[0]!;
+    expect(issue.body).not.toContain('What Rover actually did');
+    expect(issue.labels.some((l) => l.startsWith('rover:repro-'))).toBe(false);
+    issue.labels.push('team:web');
+    const recordedSteps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n').length;
+
+    await playReplay(['reproduced', 'reproduced', 'reproduced']);
+    const done = await waitFor(
+      f.id,
+      (x) => x.repro_analysis?.status === 'done' && x.issue?.evidence_commit_sha !== filed.body.issue.evidence_commit_sha,
+    );
+    const a = done.repro_analysis!;
+    expect(done.status).toBe('filed');
+    expect(done.issue!.number).toBe(issue.number);
+    // Same issue, new body in the same format: the short path, the layer line, the full path collapsed.
+    expect(gh.issues).toHaveLength(1);
+    const steps = issue.body.split('### Steps to reproduce\n')[1]!.split('\n\n')[0]!.split('\n');
+    expect(steps).toHaveLength(a.short_path.length);
+    expect(steps.length).toBeLessThanOrEqual(recordedSteps);
+    expect(issue.body).toContain(
+      `_Shortest path, reproduced on every replay (Direct): ${a.short_path.length} steps instead of ${a.full_path.length}._`,
+    );
+    expect(issue.body).toContain(`<summary><b>What Rover actually did</b>: the full path, ${a.full_path.length} steps</summary>`);
+    expect(issue.body).toContain('> Also seen on the tablet layout.');
+    expect(issue.body).toContain(`rover-evidence@${done.issue!.evidence_commit_sha.slice(0, 12)}`);
+    expect(issue.labels).toEqual(expect.arrayContaining(['rover', 'team:web', 'rover:repro-direct']));
+    expect(gh.labels.has('rover:repro-direct')).toBe(true);
+    expect(gh.comments).toEqual([{ issue: issue.number, body: expect.stringMatching(/^Rover found a shorter path/) }]);
   });
 
   it('partial (1/3): keeps the path, marks it flaky, does not escalate', async () => {

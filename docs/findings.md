@@ -29,6 +29,7 @@ flowchart LR
 | Repro | Replays the recorded steps on a fresh app, 3 times. A symptom that was already visible before the last step doesn't count. |
 | Dedupe | Same screen and same symptom = same bug. The duplicate links to the original and raises its count. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
+| Shortest path | After confirmation, Rover looks for the shortest path that still reproduces the bug. The issue is updated when it finds one ([below](#shortest-repro-path)). |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
 <img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
@@ -76,6 +77,61 @@ Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
 | Save everything | **Download all as PDF** |
 
 The viewer is shared with other dashboard pages: [components/viewer](../packages/dashboard/src/components/viewer/README.md).
+
+## Shortest repro path
+
+A recorded path holds everything the agent did, often 30 steps for a 3-step bug. After a finding is confirmed, Rover looks for the shortest path that still reproduces it. It never delays confirmation or filing: it runs afterwards and updates the issue in place.
+
+```mermaid
+flowchart LR
+  C["confirmed<br/>(and filed)"] --> L1["1 Direct<br/>sign-in, map route, trigger"]
+  L1 -- "0 of 3" --> L2["2 Recorded cause<br/>the brain picks causal steps"]
+  L2 -- "0 of 3" --> L3["3 Inferred cause<br/>hypotheses with setup steps"]
+  L3 -- "0 of 3" --> U["Unexplained<br/>full path stands"]
+  L1 & L2 & L3 -- "3 of 3" --> W["Short path wins<br/>issue updated"]
+```
+
+Rover tries the cheapest layer first and stops at the first one that reproduces on every replay.
+
+| Badge | Layer | What the short path is |
+|---|---|---|
+| **Direct** | 1 | Sign-in, the map's route to the screen, the trigger. The bug needs no history. |
+| **Recorded cause** | 2 | Up to 2 candidates: the recorded steps the brain picks as causes, map routes between them, the trigger. |
+| **Inferred cause** | 3 | A hypothesis with setup steps (a wait, a reload, a scroll) and its cause in one line, e.g. "needed: 60 s wait before the click". At most 5 hypotheses, never a time limit. |
+| **Cause not found: full path shown** | none | Nothing shorter reproduced. The recorded path stays. |
+| **Not analysed yet** | none | Confirmed before this feature existed, or the analysis stopped with an error. |
+
+| Replay result | What happens |
+|---|---|
+| 3 of 3 | Verified: this layer wins. |
+| 1 or 2 of 3 | The path is kept and marked flaky. Rover doesn't try the next layer. |
+| 0 of 3 | The next layer. |
+
+### Read it in the dashboard
+
+| Where | What you see |
+|---|---|
+| **Findings** list | The layer badge on every confirmed or filed finding. Filters **Cause not found** and **Not analysed yet**, with counts. |
+| A finding | **Short** / **Full** toggle above the steps. The full path marks the steps that matter (`verified` or `likely`, with the reason) and fades the rest. |
+| **Hypothesis log** | Every candidate tried, its layer, steps and replay result. **Export the project's log (JSON)** downloads the log of every finding. |
+| **Map → Flows** | The repro lane is the short path with its badge; the full journey is faded behind it. |
+
+### Analyse a finding again, or older findings
+
+- One finding: **Find shortest path** (or **Analyse again**) on the finding. It runs in the background.
+- Findings from before an upgrade show **Not analysed yet**, never **Cause not found**. Analyse them all from **Findings → Analyse N older findings**, or with the API (bash):
+
+  ```bash
+  curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/findings/analyze-repro" -H "authorization: Bearer <API_TOKEN>" | jq
+  ```
+  - `<CONTROL_URL>`, `<API_TOKEN>`, `<PROJECT_ID>`: as above.
+
+  The answer lists the findings it `started` and how many it `skipped` (already analysed or running). Their replays queue like any repro job, with the same caps.
+
+Check it works: the finding's badge reads **Finding the shortest path**, then a layer. A filed issue gets a comment and its new steps ([issue-format.md](issue-format.md#when-rover-updates-an-issue)).
+
+> [!NOTE]
+> Layers 2 and 3 ask the brain, which runs on an agent. Each analysis is one brain call, recorded under **Usage**. Turn the analysis off with `findings.repro_layers.enabled` ([settings](reference/findings.md#settings)).
 
 ## Download the repro as PDF
 
@@ -128,6 +184,11 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#steps)) and pin clock and seed. |
 | Attempts end `unclear`: "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
+| A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
+| A finding stays **Finding the shortest path** | Its replay jobs wait for a free agent. **Runs** shows them as repro jobs. |
+| `409 the repro cause analysis is turned off` | `findings.repro_layers.enabled` is `false`. Turn it on in the settings. |
+| Many **Cause not found** findings | Usually a non-deterministic app: pin the clock and data seed. The hypothesis log shows what was tried. |
+| Agents older than this release | They fail analysis jobs, so layers 2 and 3 are skipped. Update the agents. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
