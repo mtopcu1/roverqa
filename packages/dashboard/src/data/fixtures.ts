@@ -5,6 +5,8 @@
 import {
   type ApiBody,
   type ApiResponse,
+  appInstanceKey,
+  appInstances,
   computeRunMetrics,
   type Finding,
   type FixtureBundle,
@@ -499,6 +501,33 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     deletePersona: (a) => {
       data.project.personas = data.project.personas.filter((p) => p.id !== a.params?.persona_id);
       return { ok: true };
+    },
+    listAppInstances: () => {
+      const active = ['assigned', 'starting', 'running', 'paused', 'stopping'];
+      const holding = data.jobs.filter((j) => j.app_instance && active.includes(j.status));
+      const instances = appInstances(data.project.target).map((instance) => {
+        const j = holding.find((x) => appInstanceKey(x.app_instance!.url) === appInstanceKey(instance.url));
+        return {
+          instance,
+          implicit: !data.project.target.instances?.length,
+          job: j ? { id: j.id, kind: j.kind, agent_id: j.agent_id, run_id: j.run_id } : null,
+        };
+      });
+      const waiting = instances.length > 0 && instances.every((i) => i.job) ? data.jobs.filter((j) => j.status === 'queued').length : 0;
+      return { mode: data.project.target.app_mode ?? 'at_url', instances, waiting_jobs: waiting };
+    },
+    checkAppInstance: (a) => {
+      const i = appInstances(data.project.target).find((x) => x.id === a.params?.instance_id);
+      if (!i) return notFound('app instance');
+      return {
+        instance_id: i.id,
+        status: i.reset_url ? 'ok' : 'warn',
+        detail: i.reset_url ? 'reset answered 200, app answered 200 (demo data)' : 'app answered 200, but no reset is set (demo data)',
+        reset_status: i.reset_url ? 200 : null,
+        app_status: 200,
+        duration_ms: 120,
+        checked_at: new Date(now()).toISOString(),
+      };
     },
     listCredentials: () => credentials,
     putCredential: (a) => {
