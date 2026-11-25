@@ -384,7 +384,8 @@
         "expected": "Clicking Watch subscribes to the task and shows that it is watched.",
         "actual": "Nothing changes, also not after a second click.",
         "steps": "Open a task, click Watch.",
-        "symptom_check": "Does the Watch button look unchanged, with no message or state change?"
+        "symptom_check": "Does the Watch button look unchanged, with no message or state change?",
+        "symptom_kind": "static"
       }
     },
     {
@@ -439,7 +440,8 @@
         "expected": "Nothing wrong; this suspect is scripted by the e2e test.",
         "actual": "Scripted suspect.",
         "steps": "Open Board.",
-        "symptom_check": "Is the board visible?"
+        "symptom_check": "Is the board visible?",
+        "symptom_kind": "static"
       }
     }
   ]
