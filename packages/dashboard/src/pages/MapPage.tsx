@@ -11,6 +11,17 @@ import { capitalize, relTime } from '../data/format.js';
 import { useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 
 type View = 'screens' | 'flows';
+
+const FLOW_PARAM: Record<keyof FlowFilters, string> = {
+  run: 'run',
+  agent: 'agent',
+  persona: 'persona',
+  finding: 'finding',
+  status: 'fstatus',
+  layer: 'flayer',
+  repo: 'frepo',
+  journeys: 'journeys',
+};
 const VIEWS: { id: View; label: string }[] = [
   { id: 'screens', label: 'Screens' },
   { id: 'flows', label: 'Flows' },
@@ -36,6 +47,10 @@ export function MapPage() {
     agent: params.get('agent'),
     persona: params.get('persona'),
     finding: params.get('finding'),
+    status: params.get('fstatus'),
+    layer: params.get('flayer'),
+    repo: params.get('frepo'),
+    journeys: params.get('journeys'),
   };
 
   /** Update URL params, dropping empty ones (selection, view and flow filters live in the URL). */
@@ -49,6 +64,15 @@ export function MapPage() {
     [setParams],
   );
   const select = useCallback((id: string | null) => patch({ screen: id }), [patch]);
+  /** Flow filters → URL params (chip selections are prefixed so they don't clash with other pages' params). */
+  const onFlowFilter = useCallback(
+    (f: Partial<FlowFilters>) => {
+      const p: Record<string, string | null> = {};
+      for (const [k, v] of Object.entries(f)) p[FLOW_PARAM[k as keyof FlowFilters]] = v ?? null;
+      patch(p);
+    },
+    [patch],
+  );
 
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -124,7 +148,7 @@ export function MapPage() {
               />
             )}
             {view === 'flows' && screens.length > 0 && (
-              <FlowsView screens={screens} selectedId={selectedId} filters={filters} onFilter={(f) => patch(f)} onSelect={select} />
+              <FlowsView screens={screens} selectedId={selectedId} filters={filters} onFilter={onFlowFilter} onSelect={select} />
             )}
             {!screens.length && !map.isLoading && <Empty>No screens yet. Start a run or code discovery.</Empty>}
           </div>
