@@ -1,0 +1,92 @@
+# Glossary
+
+One term per concept, used the same way in every doc, the dashboard and the code. When a doc needs a word for one of these, it uses the term in the first column.
+
+## Parts of Rover
+
+| Term | Meaning | Not called |
+|---|---|---|
+| **Control** | The server: API, dashboard, SQLite, map, findings, steering. One per install (`@roverqa/control`). | server, backend, orchestrator |
+| **Dashboard** | The web UI served by control. | frontend, console |
+| **Agent** | One tester process: a browser, the Midscene executor and a brain. Runs one job at a time (`@roverqa/agent`). | worker, bot |
+| **Agent host** | A machine that starts agent containers for control. Runs the supervisor. | node, runner |
+| **Supervisor** | The `roverqa-host` process on an agent host (`@roverqa/host`). Never sees secrets. | host agent |
+| **Brain** | Claude Code (`claude` CLI) driving one agent through MCP tools. Sees text only. | LLM, planner |
+| **Vision model** | The model that reads screenshots: describes screens, locates elements, checks symptoms. | VLM (in user docs) |
+| **Vision endpoint** | An OpenAI-compatible URL + model + key ref that serves the vision model (`vep_…`). | vision server, provider |
+| **Embedder** | The small text model in control that turns screen descriptions into vectors (e5). | |
+
+## Projects and runs
+
+| Term | Meaning |
+|---|---|
+| **Project** | One target app and everything about it: personas, credentials, map, findings (`prj_…`). |
+| **Target app** | The app under test. User docs say "your app"; the sample is **TaskBoard**. |
+| **Persona** | Who an agent pretends to be: name, a short prompt, habits (hints), viewport, locale (`per_…`). |
+| **Test credential** | A login or value for a test account, referenced as `{{cred:name}}`. Typed by the agent, never shown to the brain. |
+| **Known limit** | By-design behaviour, in plain words. Matching suspects are not reported. |
+| **Run** | One fleet start: a set of jobs with personas and modes (`run_…`). |
+| **Fleet** | The rows of a run: persona × mode × count. |
+| **Mission** | A mode with a plain-text goal and a timeout (default 30 min). |
+| **Discovery** | A mode that explores freely until a duration, a cron window or a manual stop. |
+| **Job** | One unit of work for one agent: `mission`, `discovery` or `repro` (`job_…`). |
+| **Agent session** | One agent working one job, from start to end, with its start state. |
+| **Step** | One brain tool call (`look`, `act`, `route_to`, `scroll`, `verify`) and its result. |
+| **Sub-step** | One atomic action Midscene performed inside a step (locate, click, type). |
+| **Act** | A step that changes the app: one interaction and its immediate follow-up. |
+
+## Map
+
+| Term | Meaning |
+|---|---|
+| **Observation** | One screenshot's structured description, with canonical text and embedding (`obs_…`). Raw. |
+| **Screen** | A node of the map: observations that show the same screen. Derived. |
+| **Transition** | An edge: an act that leads from one screen to another. |
+| **Flow** | A named sequence of transitions that reaches a goal. |
+| **Map** | Screens, transitions and flows of one project, shared by all agents. |
+| **Area** | The app section a screen belongs to (e.g. "Tasks"), from the description. |
+| **Identity key** | Area + screen kind + overlay: the exact-match pre-filter when matching screens. |
+| **Grey zone** | A match score between `grey_zone_floor` and the match threshold: the vision model picks among candidates. |
+| **Recompute** | Rebuilding the derived map from observations and corrections. |
+
+## Steering
+
+| Term | Meaning |
+|---|---|
+| **Shortlist** | About 5 scored targets control offers the brain, each with a reason. |
+| **Pick** | What the brain chose: `shortlist`, `random`, `override` or `free`. |
+| **Claim** | A lease on a target, so two agents don't work the same spot. |
+| **Diversity brake** | Leaves an area out of the shortlist once it holds too much of an agent's steps. |
+| **Route** | Replaying a known path from memory to reach a screen. |
+
+## Findings
+
+| Term | Meaning |
+|---|---|
+| **Suspect** | Something an agent reported as possibly broken. Not yet a finding anyone should read. |
+| **Gate** | The agent's check before a suspect is stored: did the last click land, is the symptom visible. |
+| **Repro** | Replaying the recorded steps on a fresh app, 3 times by default. |
+| **Finding** | A suspect and its whole history: gate, repro, dedupe, issue (`fnd_…`). Statuses: [findings.md](findings.md#state-machine). |
+| **Duplicate** | A finding on the same screen with the same symptom as an earlier one. |
+| **Evidence branch** | An orphan branch in your repo (`rover-evidence`) holding the issue's screenshots. |
+| **`rover:intended`** | The GitHub label that turns a finding into a known limit. |
+
+## Access
+
+| Term | Meaning |
+|---|---|
+| **Secret** | An API key or token in control's encrypted store, referenced as `secret:NAME`. Set in **Settings → Secrets**. |
+| **Admin password** | Logs in to the dashboard (`ROVERQA_ADMIN_PASSWORD`). |
+| **API token** | A bearer token for scripts (`<API_TOKEN>`), see [Get an API token](../settings.md#get-an-api-token). |
+| **Agent token** | What an agent uses to connect to control. Compose writes it to a shared volume. |
+| **Join token** | A one-time, 60-minute token that enrolls an agent host. |
+| **Claude token** | The `claude setup-token` value, stored as the secret `CLAUDE_CODE_OAUTH_TOKEN`. |
+
+## Placeholders in docs
+
+| Placeholder | Means |
+|---|---|
+| `<CONTROL_URL>` | Control's URL, e.g. `http://localhost:8640` |
+| `<API_TOKEN>` | An API token |
+| `<PROJECT_ID>` | A project id, `prj_…` |
+| `<UPPER_CASE>` | Any value you fill in; each doc explains it below the block |

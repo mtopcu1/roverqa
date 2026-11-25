@@ -1,4 +1,4 @@
-// WebSocket client to control (docs/architecture.md "Agent ↔ control protocol").
+// WebSocket client to control (docs/reference/architecture.md "Agent ↔ control protocol").
 // hello → welcome/reject, heartbeats, cumulative acks both ways, resume after a disconnect, RPC with timeouts.
 import { EventEmitter } from 'node:events';
 import {

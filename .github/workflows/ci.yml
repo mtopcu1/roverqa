@@ -31,6 +31,18 @@ jobs:
       - name: Test
         run: pnpm test
 
+  links:
+    # Relative links and #anchors in every Markdown file. Offline: no network calls, external URLs are skipped.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          lycheeVersion: v0.18.1
+          args: --offline --include-fragments --no-progress --exclude-path node_modules --root-dir ${{ github.workspace }} './**/*.md'
+          fail: true
+
   e2e:
     # The whole stack in Docker Compose: control + dashboard, the sample app, one agent with a fake brain and a mock
     # vision endpoint. No network calls to models, no Claude. See e2e/README.md.
