@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Personas
 
 A persona is who the agent pretends to be: a short prompt, plus behaviour hints the brain gets as "Your habits". New projects start with five defaults. You can edit or delete them under **Personas** in the dashboard, or with the API below. For anyone tuning what agents try.
