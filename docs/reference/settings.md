@@ -75,7 +75,7 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 | Agents | `agents` | Connected agents, heartbeat age; free host slots count as capacity | Start an agent or add a host |
 | Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every 6 h, or 10 min on demand) | `claude setup-token`, then replace the secret |
 | Target app | `target:<project id>` | Ready URL answers; reset hook configured | `curl -i <URL>` on an agent host |
-| GitHub | `github:<project id>` | Token accepted, write access, issues on, expiry (stored on the secret) | New fine-grained token |
+| GitHub | `github:<project id>` | Which auth is used (app or personal token); token accepted; the app's permissions (issues and contents: write, metadata: read) or the token's write access and scope; issues on; expiry (a token's is stored on the secret; an app token renews hourly) | Install the app on the repo / fix its permissions / Reconnect; or a new fine-grained token |
 | Embedder | `embedder` | One embedding, time per screen | Give control network access once for the model download |
 
 > [!NOTE]
@@ -95,7 +95,7 @@ Every check in control's registry (`HealthService.defs()`) and the fix hints its
 | `Agents` | `agents` | `agents` | `checkAgents` | `docker compose up -d agent   # or: roverqa-agent run --control <CONTROL_URL> with an agent token`<br>`docker logs --tail 50 <AGENT_CONTAINER>   # agent <NAME> misses heartbeats` |
 | `Claude token` | `brain` | `brain` | `checkBrainToken` | `claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN`<br>`Store the token as a control secret: claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN` |
 | `Target app · <PROJECT_NAME>` | `target:<PROJECT_ID>` | `target` | `checkTarget` | `Set target.reset_command to a script that wipes the app data (Settings → Target app)`<br>`curl -i <URL>   # check the app's logs`<br>`curl -i <URL>   # run on an agent host` |
-| `GitHub · <PROJECT_NAME>` | `github:<PROJECT_ID>` | `github` | `checkGitHub` | `Create a fine-grained token for <REPO> with Issues: read/write and Contents: read/write, then replace the secret in Settings → Secrets`<br>`curl -sI <GITHUB_API>` |
+| `GitHub · <PROJECT_NAME>` | `github:<PROJECT_ID>` | `github` | `checkGitHub` | `Install the app on <REPO> (https://github.com/apps/<SLUG>/installations/new) and allow Issues: write, Contents: write; or Reconnect in Settings → GitHub & issues`<br>`Connect GitHub in Settings → GitHub & issues, or create a fine-grained token for <REPO> with Issues: read/write and Contents: read/write and replace the secret in Settings → Secrets`<br>`curl -sI <GITHUB_API>` |
 | `Embedder` | `embedder` | `embedder` | `checkEmbedder` | — |
 
 <!-- generated:health-checks:end -->
@@ -327,6 +327,55 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `vision_endpoints[].thinking` | `"disabled" \| "unknown"` | `"disabled"` |
 
 <!-- generated:settings:end -->
+
+## GitHub App
+
+How **Connect GitHub** works inside control. User guide: [github.md](../github.md).
+
+### Stored secrets
+
+Ordinary global secrets: encrypted, write-only, masked in **Settings → Secrets**. Every line of the key is also added to the log redactor, and log fields named `pem` or `private_key` are dropped.
+
+| Secret | Holds |
+|---|---|
+| `GITHUB_APP_ID` | App id (the JWT issuer) |
+| `GITHUB_APP_SLUG` | App URL name; the bot is `<slug>[bot]` |
+| `GITHUB_APP_PRIVATE_KEY` | PEM key from the manifest conversion |
+| `GITHUB_APP_WEBHOOK_SECRET` | Stored for later; webhooks are off |
+| `GITHUB_APP_INSTALLATION_ID` | Recorded by the setup callback, shown in status |
+
+The app's `client_secret` is not stored.
+
+### Which token a request uses
+
+`getGitHubToken(project)` in `packages/control/src/github/token.ts`:
+
+| Order | Source | When |
+|---|---|---|
+| 1 | Installation token | An app is connected and installed on the repo. `GET /repos/{repo}/installation` (cached 1 h), then `POST /app/installations/{id}/access_tokens` narrowed to that repo. The token is cached until 5 min before it expires; concurrent callers share one mint. |
+| 2 | Personal token | `github.token_ref` resolves. If an app is connected but can't serve the repo, the reason is reported as a note and the health check warns. |
+| 3 | `503 unavailable` | Neither: "no GitHub credentials for …". |
+
+The issue filer still calls a synchronous `resolveSecret(ref)`. While an app is connected, it gets a placeholder, and the filer's fetch swaps it for the real token (repo taken from the request path) right before the request leaves control. After a `401` it re-mints once.
+
+### Routes
+
+Outside the `/api/v1` contract (two are redirects from github.com). All need an admin session or an API token.
+
+| Method | Path | What |
+|---|---|---|
+| `POST` | `/api/github/app/manifest` | `{origin, name?, org?, project_id?}` → `{action_url, manifest, state}` |
+| `GET` | `/api/github/app/callback` | `?code&state` from GitHub: converts the code (`POST /app-manifests/{code}/conversions`), stores the secrets, redirects to `https://github.com/apps/<slug>/installations/new` |
+| `GET` | `/api/github/app/setup` | `?installation_id` from GitHub: checks it with `GET /app/installations/{id}` (or looks it up via `GET /app/installations`), stores it |
+| `GET` | `/api/github/app/status` | `?project_id`: `mode` (`app`/`pat`/`none`), the app's bot and links, whether the token reaches the repo |
+| `DELETE` | `/api/github/app` | Deletes the app secrets; returns the GitHub link to uninstall |
+| `POST` | `/api/github/test-issue` | `{project_id}`: files "Rover QA connection test" and closes it |
+
+`state` is 24 random bytes, bound to the admin session (or API token) that asked, single use, valid 10 minutes, kept in memory. The manifest's `redirect_url` and `setup_url` come from the browser's origin, so localhost and tailnet addresses both work. The manifest asks for `issues: write`, `contents: write` and `metadata: read`, with `public: false` and `hook_attributes.active: false`.
+
+### Webhooks
+
+Off. Label and state sync polls every 10 minutes ([reference/findings.md](findings.md#issue-sync)). Instant sync would need GitHub to reach control at a public URL; that's left for later.
 
 ## API
 

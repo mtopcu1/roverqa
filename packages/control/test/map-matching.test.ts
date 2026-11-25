@@ -41,6 +41,9 @@ function setup() {
       screen_kind: key.kind,
       overlay: key.overlay,
       title: `obs ${String.fromCharCode(96 + (n % 26 || 26))}${String.fromCharCode(96 + Math.ceil(n / 26))}`,
+      // No control labels: no layout key, so these tests exercise the embedding path (layout: identity.test.ts).
+      primary_controls: [],
+      elements: [],
     };
     const text = deriveCanonicalText(description, deriveIdentityKey(description));
     table.set(text, v);

@@ -8,6 +8,8 @@ How Rover writes a GitHub issue for a confirmed finding. For maintainers of the 
 
 Deeper: [reference/findings.md](reference/findings.md) (the pipeline behind the issue).
 
+<img src="images/issue.png" width="800" alt="An issue Rover filed for the sample app: summary, replay steps and the evidence screenshots">
+
 ## Layout
 
 The issue is ordered by attention: what a human needs first is on top, and everything else is collapsed.
@@ -17,7 +19,7 @@ flowchart TD
   A["Bold one-sentence summary"] --> B["Facts table<br/>severity · screen · reproduced · found · build"]
   B --> C["Steps to reproduce · Expected · Actual"]
   C --> D["One key screenshot"]
-  D --> E["▸ Evidence (collapsed)<br/>step screenshots · checks"]
+  D --> E["▸ Evidence (collapsed)<br/>repro PDF · step screenshots · checks"]
   E --> F["▸ For agents (collapsed)<br/>replay YAML · sub-steps · environment · ids"]
   F --> G["Footer: how to mark it intended"]
 ```
@@ -28,7 +30,7 @@ flowchart TD
 | Facts | Severity, Screen, Reproduced (`3 / 3 on a fresh app`), Found (`run #14 · persona "…" · date`), Build | Triage |
 | Steps / Expected / Actual | Numbered steps with visible labels in **bold**; short sentences | The developer fixing it |
 | Key screenshot | The image the symptom check confirmed | Everyone |
-| **Evidence** | A table Step · Screenshot · What Rover saw; before/after images; **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |
+| **Evidence** | **Full repro as PDF** link; a table Step · Screenshot · What Rover saw; before/after images; **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |
 | **For agents** | Replay YAML, Midscene sub-steps with pixel points, environment table, ids line | Coding agents, Rover itself |
 
 ## Rules
@@ -98,6 +100,8 @@ The message under the Title field reads "{title} is required".
 <details>
 <summary><b>Evidence</b>: all screenshots and checks</summary>
 
+**[Full repro as PDF](https://github.com/<OWNER>/<REPO>/raw/<SHA>/rover/<FINDING_ID>/repro.pdf)**: a cover and one page per step, with its screenshot
+
 | Step | Screenshot | What Rover saw |
 |---|---|---|
 | 1 | ![](…/steps/01.png) | Tasks |
@@ -147,6 +151,17 @@ expect_symptom: "Does the dialog show \"{title} is required\"?"
 <sub>Filed by Rover QA. Not a bug? Add the label `rover:intended` and Rover won't report it again.</sub>
 ````
 
+## Repro PDF
+
+The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as **Download all as PDF** on the finding in the dashboard ([findings.md](findings.md#download-the-repro-as-pdf)).
+
+| Page | Content |
+|---|---|
+| Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
+| One per step | Step text above its screenshot; the symptom page shows expected, actual, and before / after side by side |
+
+Built by `packages/control/src/github/repro-pdf.ts`. If it can't be built, the issue is filed without the link.
+
 ## Replay YAML
 
 | Step | Meaning |
@@ -173,6 +188,7 @@ The snapshot test passes. After a change to the format, update the snapshot with
 | Problem | Fix |
 |---|---|
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access to it |
+| No **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason |
 | Screen shows `unknown` | The finding has no screen id; name the screen in the dashboard map |
 | `Found` has no run number | The finding came from a repro-only job; that's expected |
 | A label is missing | Rover creates labels on first use; the token needs **Issues** write access |

@@ -6,7 +6,7 @@ reviewed: 2026-11-25
 
 How Rover turns "this looks broken" into a confirmed GitHub issue with evidence, how to connect your repo, and how to tell Rover something is by design. For people running Rover against their own app.
 
-Deeper: [reference/findings.md](reference/findings.md) (state machine, gate, repro, dedupe, every setting, evidence layout). The issue itself: [issue-format.md](issue-format.md).
+Deeper: [reference/findings.md](reference/findings.md) (state machine, gate, repro, dedupe, every setting, evidence layout). The issue itself: [issue-format.md](issue-format.md). GitHub access: [github.md](github.md).
 
 ## How it works
 
@@ -31,23 +31,29 @@ flowchart LR
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
+<img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
+
+Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
+
 ## Before you start
 
 - A GitHub repo for issues (the app's own repo or a separate one).
-- A [fine-grained token](https://github.com/settings/personal-access-tokens/new) for that repo with **Contents: read and write** and **Issues: read and write**.
+- GitHub access to it, either:
+  - **your own GitHub App** (recommended): **Settings → GitHub & issues → Connect GitHub**, see [github.md](github.md); or
+  - a [fine-grained token](github.md#use-a-personal-access-token-instead) with **Contents** and **Issues: read and write**.
 
 ## Steps
 
-1. **Store the token.** In the dashboard: **Settings → Secrets → + Add secret**, name `GITHUB_TOKEN`, paste the token.
-
-2. **Connect the repo.** In **Settings → GitHub & issues**, turn it on, then set:
+1. **Connect the repo.** In **Settings → GitHub & issues → Issues**, turn it on, then set:
 
    | Field | Value |
    |---|---|
    | Repo | `<OWNER>/<REPO>`: where issues and the evidence branch go |
-   | GitHub token | the secret `GITHUB_TOKEN` (prefilled) |
+   | Personal token | the secret `GITHUB_TOKEN` (prefilled). Used only when no GitHub App is connected |
    | Labels | Added to every issue, plus `severity:S1`…`S4` and `area:<area>`. The form prefills `rover-qa`; the API default is `rover` |
    | Evidence branch | `rover-evidence` (created on first use, as an orphan branch) |
+
+2. **Give Rover access.** On the same page, click **Connect GitHub** and install the app on the repo ([github.md](github.md#steps)), or save a personal token under **Use a personal access token instead**. Then click **Send test issue**.
 
 3. **File findings.** Open **Findings**, pick a `confirmed` one, **File issue**. To file every confirmed finding automatically, set `auto_file` (bash):
 
@@ -56,6 +62,24 @@ flowchart LR
    ```
    - `<CONTROL_URL>`, `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
    - `<PROJECT_ID>`: the project id (`prj_…`).
+
+## Download the repro as PDF
+
+Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline.
+
+| Page | Content |
+|---|---|
+| Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
+| One per step | Step text above its screenshot. The symptom page shows expected, actual, and before / after side by side |
+
+1. **Download it** (bash):
+
+   ```bash
+   curl -sf -o finding-<FINDING_ID>-repro.pdf "<CONTROL_URL>/api/v1/findings/<FINDING_ID>/repro.pdf" -H "authorization: Bearer <API_TOKEN>"
+   ```
+   - `<FINDING_ID>`: the finding id (`fnd_…`), shown in the dashboard URL `/findings/<FINDING_ID>`.
+
+Control builds the PDF on request and keeps the newest 16 in memory, keyed by a hash of the evidence. The hash is also the `ETag`: the same evidence gives the same file. A filed issue links the same PDF (**Full repro as PDF**, inside **Evidence**).
 
 ## Not a bug? Mark it intended
 
@@ -76,21 +100,25 @@ Closing an issue **without** that label marks the finding `finished` (fixed or d
 curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/findings?status=filed" -H "authorization: Bearer <API_TOKEN>" | jq '.items[].issue.url'
 ```
 
-You should see the issue URLs. **Settings → Health** shows the GitHub row `ok` (token accepted, write access, issues on).
+You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`, with the auth in use (`app …[bot]` or `personal token`), write access and issues on.
 
 ## Troubleshooting
 
 | Error | Fix |
 |---|---|
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
-| `503 GitHub token … is not set` | The token secret is missing, or **GitHub token** points at another name. |
-| `GitHub 403` / `404 on /git/ref/...` | The token lacks **Contents** write access or can't see the repo. |
+| `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
+| "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
+| `GitHub 403` / `404 on /git/ref/...` | The token or app lacks **Contents** write access or can't see the repo. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
 | Every attempt is `path_failed` | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#steps)) and pin clock and seed. |
 | Attempts end `unclear`: "Already visible before the trigger" | The symptom was on screen before the last step, so that step didn't cause it. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
-| Labelled `rover:intended` but still `filed` | Sync runs every 10 min. Open **Findings** to sync now. The token needs **Issues** read access. |
+| Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
+| `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
+| A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
+| Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
 
 More: [troubleshooting.md](troubleshooting.md).
