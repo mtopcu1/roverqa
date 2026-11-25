@@ -93,6 +93,8 @@ function reproAssignment(over: Partial<NonNullable<JobAssignment['repro']>> = {}
       symptom_check: 'Does the dialog show an error?',
       crop_hint: null,
       attempts: 3,
+      purpose: 'confirm',
+      hypothesis_id: null,
       reset: { url: null, command: null },
       title: 't',
       expected: 'e',
@@ -108,13 +110,17 @@ function setup(opts: {
   drivers: () => FakeDriver;
   brain?: BrainRepro;
   repro?: Partial<NonNullable<JobAssignment['repro']>>;
+  /** vision_cost.symptom_decision_on_full (default true). */
+  decisionOnFull?: boolean;
 }) {
   const link = new FakeLink();
   const made: FakeDriver[] = [];
   let resets = 0;
   const v = vision(opts.answers);
+  const assignment = reproAssignment(opts.repro);
+  if (opts.decisionOnFull === false) assignment.vision.cost.symptom_decision_on_full = false;
   const runner = new ReproRunner({
-    assignment: reproAssignment(opts.repro),
+    assignment,
     link,
     agentId: 'agt_mock0001',
     vision: v,
@@ -239,8 +245,23 @@ describe('repro runner', () => {
     });
   });
 
-  it('crops the symptom check to the hint and falls back to the full screen when the crop says no', async () => {
+  it('decides on the full screenshot by default, even with a crop hint', async () => {
     const t = setup({
+      answers: ['yes', 'no'],
+      drivers: () => new FakeDriver(),
+      repro: { attempts: 1, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },
+    });
+    await t.runner.run();
+    const [a0] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(a0!.vision_check!.image.crop_of).toBeUndefined();
+    expect(a0!.vision_check!.before_image!.crop_of).toBeUndefined();
+    expect(a0!.vision_check!.answer).toBe('yes');
+    expect(t.vision.prompts).toHaveLength(2);
+  });
+
+  it('legacy: crops the symptom check to the hint and falls back to the full screen when the crop says no', async () => {
+    const t = setup({
+      decisionOnFull: false,
       answers: ['no', 'yes', 'no', 'yes', 'no'],
       drivers: () => new FakeDriver(),
       repro: { attempts: 2, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },

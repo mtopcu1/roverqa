@@ -45,7 +45,7 @@ flowchart LR
 | [reference/steering.md](reference/steering.md) | Contributors, coding agents | How control scores and shortlists targets |
 | [reference/findings.md](reference/findings.md) | Contributors, coding agents | Finding state machine, gate, repro, dedupe, issue sync |
 | [reference/screen-identity.md](reference/screen-identity.md) | Contributors, coding agents | How observations become screens, what the review queue asks, calibration |
-| [reference/map-views.md](reference/map-views.md) | Contributors, coding agents | Map page: Screens and Flows tabs, label rules, loops |
+| [reference/map-views.md](reference/map-views.md) | Contributors, coding agents | Map page: Screens and Flows tabs, label rules, loops, reviewing uncertain pairs |
 | [reference/settings.md](reference/settings.md) | Contributors, scripters | Secrets internals, masking, health checks, caps, run metrics, API |
 | [reference/api.md](reference/api.md) | Contributors, scripters | Every HTTP route, its auth and operation id (generated) |
 | [reference/commands.md](reference/commands.md) | Contributors, admins | Every CLI command and environment variable (generated) |

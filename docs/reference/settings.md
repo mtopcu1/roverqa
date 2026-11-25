@@ -190,6 +190,21 @@ From the `RunMetrics` schema in `packages/shared/src/model/runs.ts`.
 | `picks.random` | `integer` |
 | `picks.shortlist` | `integer` |
 | `project_id` | `string` |
+| `repro_layers.analysed` | `integer` |
+| `repro_layers.avg_steps_after` | `number` |
+| `repro_layers.avg_steps_before` | `number` |
+| `repro_layers.direct` | `integer` |
+| `repro_layers.findings[].finding_id` | `string` |
+| `repro_layers.findings[].layer` | `"direct" \| "recorded" \| "inferred" \| "unexplained" \| null` |
+| `repro_layers.findings[].replays` | `integer` |
+| `repro_layers.findings[].steps_after` | `integer` |
+| `repro_layers.findings[].steps_before` | `integer` |
+| `repro_layers.flaky` | `integer` |
+| `repro_layers.inferred` | `integer` |
+| `repro_layers.pending` | `integer` |
+| `repro_layers.recorded` | `integer` |
+| `repro_layers.replays` | `integer` |
+| `repro_layers.unexplained` | `integer` |
 | `run_id` | `string` |
 | `steps` | `integer` |
 | `steps_per_hour` | `number` |
@@ -212,7 +227,7 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | `brain_resets` | The brain's Claude session restarted with a compact brief | `brain.context_reset` |
 | `autopilot_steps` | A step ran without waiting for a brain decision | `brain.autopilot_obvious_steps` |
 | `describe_calls`, `describe_reused` | A screenshot was described / an identical one reused its description | `vision_cost.skip_identical`, `identical_match` |
-| `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate and repro symptom checks | `vision_cost.symptom_decision_on_full` |
+| `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate symptom checks (vision calls, their input tokens, calls on a crop, crops that fell back to full) | `vision_cost.symptom_decision_on_full` |
 | `action_kind.<kind>`, `action_hints` | A kind of action was tried on a screen / the brain got a "not tried here yet" hint | `brain.action_coverage_hints` |
 | `describe_clipping`, `describe_low_contrast`, `check_clipping`, `check_low_contrast` | The describer / a suspect-gate check saw clipped content or hard-to-read text | `vision_cost.ask_clipping_contrast` |
 | `setup_chain_hints`, `preference_toggles` | The brain got the setup-chain hint / toggled a preference | `brain.setup_chain_hints` |
@@ -235,7 +250,7 @@ All switches are fields of the global settings (`brain`, `vision_cost`). Default
 | `vision_cost.identical_match` | `pixels` | `pixels`: reuse a description only for a (near-)exact match; `phash`: the older 64-bit hash |
 | `vision_cost.identical_max_changed_pixels` | `0` | Pixels allowed to differ for `pixels` |
 | `vision_cost.reuse_recent_descriptions` | `4` | Recent described screenshots compared |
-| `vision_cost.symptom_decision_on_full` | `true` | Gate and repro decide on the full screenshot; crops only for certain regions |
+| `vision_cost.symptom_decision_on_full` | `true` | Gate and repro ask the symptom question on the full screenshot only. `false`: the older crop-first order |
 | `vision_cost.ask_clipping_contrast` | `true` | Describe and symptom prompts ask about clipping and low contrast |
 
 Compare two runs' counters (bash):
@@ -270,18 +285,25 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `brain.oauth_token_ref` | `string` | `"secret:CLAUDE_CODE_OAUTH_TOKEN"` |
 | `brain.session_cutoff_tokens` | `integer` | `170000` |
 | `brain.setup_chain_hints` | `boolean` | `true` |
+| `embedder.cross_area_penalty` | `number` | `0.005` |
 | `embedder.dims` | `integer` | `384` |
 | `embedder.flow_intent_threshold` | `number` | `0.95` |
 | `embedder.grey_zone_candidates` | `integer` | `4` |
 | `embedder.grey_zone_floor` | `number` | `0.97` |
 | `embedder.match_threshold` | `number` | `0.985` |
 | `embedder.model` | `string` | `"Xenova/multilingual-e5-small"` |
+| `embedder.visual_doubt_floor` | `number` | `0.5` |
+| `embedder.visual_match_threshold` | `number` | `0.7` |
 | `findings.dedupe_recent_closed_days` | `integer` | `30` |
 | `findings.dedupe_threshold` | `number` | `0.92` |
 | `findings.drop_after_unconfirmed_attempts` | `integer` | `4` |
 | `findings.known_limit_threshold` | `number` | `0.9` |
 | `findings.repro_attempts` | `integer` | `3` |
 | `findings.repro_confirm_min` | `integer` | `2` |
+| `findings.repro_layers.enabled` | `boolean` | `true` |
+| `findings.repro_layers.inferred` | `boolean` | `true` |
+| `findings.repro_layers.max_candidates` | `integer` | `2` |
+| `findings.repro_layers.max_hypotheses` | `integer` | `5` |
 | `findings.retry_unconfirmed_after_hours` | `number` | `24` |
 | `findings.seen_again_throttle_hours` | `number` | `24` |
 | `timeouts.act_ms` | `integer` | `180000` |

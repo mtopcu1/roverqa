@@ -172,7 +172,12 @@ export class Findings {
   }
 
   /** Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit. */
-  async action(id: string, action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue', note: string | null): Promise<Finding> {
+  async action(
+    id: string,
+    action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro',
+    note: string | null,
+  ): Promise<Finding> {
+    if (action === 'analyze_repro') throw new ControlError('conflict', 'the repro cause analysis is not available on this control yet');
     if (action === 'file_issue') {
       const cur = this.get(id);
       if (!canTransition(cur.status, 'filed'))

@@ -9,7 +9,7 @@
 | Build | `sample-app 1.4.2` |
 
 ### Steps to reproduce
-1. Sign in with **‹secret›**
+1. Sign in with `‹secret›`
 2. Click **New task**
 3. Click **Save** with an empty title
 

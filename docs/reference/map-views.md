@@ -1,6 +1,6 @@
 # Map views
 
-How the dashboard's **Map** page draws the screen map: the two tabs, the label rules and how loops are found. For contributors changing the map UI.
+How the dashboard's **Map** page draws the screen map: the two tabs, the label rules, how loops are found and the review of uncertain pairs. For contributors changing the map UI.
 
 The data behind it is the derived layer in [data-model.md](data-model.md). How observations become screens is in [screen-identity.md](screen-identity.md).
 
@@ -76,15 +76,39 @@ A **flow** is one of:
 
 Loops are drawn as curved arrows above the lane in the info colour, with a ↺ badge on the target step. `loopLevels` stacks overlapping arcs, capped at 4 levels.
 
+## Review uncertain pairs
+
+An **uncertain pair** is an observation that almost matched a known screen. The side list **Needs review** shows the open ones. **Review all (N)** opens them in the shared viewer (`components/viewer/`) in compare mode, one slide per pair:
+
+| Side | Shows |
+|---|---|
+| Left | The known screen's thumbnail, its name and visits |
+| Right | The observation under review, its overlay and the screen it is on now |
+| Under the images | Similarity, agent, run and when it was seen |
+
+| Decision | Keys | Swipe | Server call |
+|---|---|---|---|
+| Same screen | → | right | `resolveUncertainPair` `{ same: true }` (merges the screens) |
+| Different screen | ← | left | `resolveUncertainPair` `{ same: false }` |
+| Skip | ↓ or S | up | none, the pair stays open |
+| Undo | Z | | `reopenUncertainPair` (undoes the merge or split) |
+
+Each decision moves on to the next pair. After the last one, **All reviewed** shows the counts and can still undo. The pair list is frozen when the review opens, so a resolved pair leaving the open list doesn't shift the slides. The rules (which calls a change of decision needs, undo, counts) live in `components/map/review.ts`.
+
+Two more ways into the viewer:
+
+- Click a pair in the side list: the review opens at that pair.
+- Click the thumbnail in the screen panel: every observation of that screen, one image per slide.
+
 ## Check it works
 
-The fixture run covers both views, a loop and all four themes:
+The fixture run covers both views, a loop, the review pass and all four themes:
 
 ```bash
-pnpm --filter @roverqa/dashboard exec playwright test e2e/map-views.spec.ts
+pnpm --filter @roverqa/dashboard exec playwright test e2e/map-views.spec.ts e2e/map-review.spec.ts
 ```
 
-You should see every test pass. Unit tests for the label, layout and loop rules: `test/map-views.test.ts`.
+You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, layout, loops) and `test/pair-review.test.ts` (review decisions and undo).
 
 ## Troubleshooting
 
@@ -94,3 +118,4 @@ You should see every test pass. Unit tests for the label, layout and loop rules:
 | An overlay shows as its own card | It has no parent: no transition from a non-overlay screen and no other screen in its area. It becomes a badge once one exists |
 | Flows tab is empty | No session steps for these filters. Clear the agent or persona filter, or pick another run |
 | One page shows as two screens | Matching, not drawing: see C5a in [decisions.md](decisions.md) |
+| Undo in the review says "Couldn't save" | The pair was changed elsewhere (re-opened or recomputed). Close the review; the side list shows the current open pairs |
