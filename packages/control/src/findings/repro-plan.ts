@@ -78,10 +78,14 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
     // Routes know only transitions, not the inputs typed on a screen before leaving it: a route from app start
     // would click "Sign in" with empty fields. Replay the session's recorded preamble (up to its first exit from
     // the start screen, e.g. the sign-in with its inputs) and route on from where it ends.
-    const preamble = preambleSteps(steps, replayable.length - MAX_REPRO_STEPS);
-    for (const s of preamble) prefix.push(toReproStep(s, false, phashOf));
+    const before = replayable.length - MAX_REPRO_STEPS;
+    const preamble = preambleSteps(steps);
+    // The window starts inside the preamble (a session just over the limit): replay the preamble's steps before the
+    // window, and the window goes on from there. No route: nothing is skipped.
+    const overlaps = preamble.length > before;
+    for (const s of overlaps ? preamble.slice(0, before) : preamble) prefix.push(toReproStep(s, false, phashOf));
     const from = preamble.at(-1)?.screen_at_capture.screen_id ?? null;
-    if (memory && startScreen && startScreen !== from) {
+    if (!overlaps && memory && startScreen && startScreen !== from) {
       try {
         const route = memory.route({ from_screen_id: from, to_screen_id: startScreen });
         for (const hop of route.path)
@@ -106,19 +110,22 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
 export const MAX_PREAMBLE_STEPS = 8;
 
 /**
- * The session's first replayable steps up to and including the first one that left the start screen, if that happens
- * within `before` replayable steps and MAX_PREAMBLE_STEPS. [] when the session never left its start screen in time.
+ * The session's first replayable steps up to and including the first one that left the start screen without typing,
+ * if that happens within MAX_PREAMBLE_STEPS. [] when the session never left its start screen in time.
  */
-function preambleSteps(steps: Step[], before: number): Step[] {
+function preambleSteps(steps: Step[]): Step[] {
   const start = steps[0]?.screen_at_capture.screen_id ?? null;
   if (!start) return [];
   const out: Step[] = [];
   for (const s of steps) {
     if (!(REPLAYED_TOOLS.has(s.tool) && (s.substeps.length > 0 || s.tool === 'scroll'))) continue;
-    if (out.length >= Math.min(before, MAX_PREAMBLE_STEPS)) return [];
+    if (out.length >= MAX_PREAMBLE_STEPS) return [];
     out.push(s);
     const at = s.screen_at_capture.screen_id;
-    if (at && at !== start) return out;
+    // Typing doesn't navigate: a step that typed into a field stays in the preamble even when its screen was told
+    // apart from the start screen (R2: the same sign-in form was "Login" before and "Sign In" after the email).
+    const typed = replayActions(s).some((a) => a.action_type === 'Input' || a.action_type === 'ClearInput');
+    if (at && at !== start && !typed) return out;
   }
   return [];
 }

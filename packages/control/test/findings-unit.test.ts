@@ -247,14 +247,21 @@ describe('repro plan', () => {
 
 describe('repro plan preamble', () => {
   it('keeps the recorded sign-in (typed inputs) in front of a cut window and routes on from where it ends', () => {
-    const at = (i: number, screen: string, instruction: string): Step => ({
+    const action = fixtureSteps[1]!.substeps.find((x) => x.kind === 'action' && x.status === 'finished' && x.action_type)!;
+    const at = (i: number, screen: string, instruction: string, types: string[] = ['Tap']): Step => ({
       ...fixtureSteps[1]!,
       id: `stp_pre${String(i).padStart(5, '0')}`,
       seq: i + 1,
       instruction,
+      substeps: types.map((t, k) => ({ ...action, index: k, action_type: t, typed_text: t === 'Input' ? 'x' : null })),
       screen_at_capture: { ...fixtureSteps[1]!.screen_at_capture, screen_id: screen },
     });
-    const signIn = [at(0, 'scr_auth0001', 'type email'), at(1, 'scr_auth0001', 'type password'), at(2, 'scr_board001', 'click Sign in')];
+    const typing = ['Tap', 'Input'];
+    const signIn = [
+      at(0, 'scr_auth0001', 'type email', typing),
+      at(1, 'scr_auth0001', 'type password', typing),
+      at(2, 'scr_board001', 'click Sign in'),
+    ];
     const rest = Array.from({ length: 30 }, (_, i) => at(i + 3, 'scr_tasks001', `step ${i}`));
     const calls: unknown[] = [];
     const memory = {
@@ -275,6 +282,25 @@ describe('repro plan preamble', () => {
     expect(path[3]).toMatchObject({ instruction: 'open Tasks', transition_id: 'trn_b0001' });
     expect(path).toHaveLength(3 + 1 + MAX_REPRO_STEPS);
     expect(path.filter((p) => p.trigger)).toHaveLength(1);
+
+    // A session just over the limit: the window starts at "type password". The email step goes in front, nothing is
+    // routed, and the sign-in is replayed whole (it used to start at "type password" and never signed in).
+    calls.length = 0;
+    const short = buildReproPath([...signIn, ...rest.slice(0, MAX_REPRO_STEPS - 2)], memory as never);
+    expect(short.slice(0, 3).map((p) => p.instruction)).toEqual(['type email', 'type password', 'click Sign in']);
+    expect(short).toHaveLength(MAX_REPRO_STEPS + 1);
+    expect(calls).toEqual([]);
+
+    // The same sign-in form identified as another screen after the email was typed: the password step stays in.
+    calls.length = 0;
+    const split = [
+      at(0, 'scr_auth0002', 'type email', typing),
+      at(1, 'scr_auth0002', 'type password', typing),
+      at(2, 'scr_board001', 'click Sign in'),
+    ];
+    const look = { ...at(-1, 'scr_auth0001', 'look'), tool: 'look' as const, substeps: [] };
+    const p2 = buildReproPath([look, ...split, ...rest], memory as never);
+    expect(p2.slice(0, 3).map((p) => p.instruction)).toEqual(['type email', 'type password', 'click Sign in']);
   });
 });
 
