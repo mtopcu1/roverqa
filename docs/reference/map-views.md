@@ -117,5 +117,5 @@ You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, la
 | A card click doesn't select it | Don't put hover state into the React Flow node data: rebuilding nodes under a pressed button swallows the click. Hover only changes edges |
 | An overlay shows as its own card | It has no parent: no transition from a non-overlay screen and no other screen in its area. It becomes a badge once one exists |
 | Flows tab is empty | No session steps for these filters. Clear the agent or persona filter, or pick another run |
-| One page shows as two screens | Matching, not drawing: see C5a in [decisions.md](decisions.md) |
+| One page shows as two screens | Matching, not drawing: see [screen-identity.md](screen-identity.md) |
 | Undo in the review says "Couldn't save" | The pair was changed elsewhere (re-opened or recomputed). Close the review; the side list shows the current open pairs |
