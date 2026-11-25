@@ -861,45 +861,342 @@ textarea {
   gap: 6px;
 }
 
-.screen-node {
+.map-tabs {
   display: flex;
-  align-items: center;
   gap: 8px;
-  width: 146px;
-  min-height: 40px;
-  padding: 6px 10px;
+  margin-bottom: 12px;
+}
+
+.map-view-panel {
+  position: absolute;
+  inset: 0;
+}
+
+.map-canvas.flows .map-view-panel {
+  overflow: auto;
+  padding: 16px 16px 64px;
+}
+
+/* Screen card (both views). Area chip + name; overlays are badges inside the card. */
+.screen-card {
+  width: 184px;
   background: var(--bg-raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
-  font-size: var(--size-meta-lg);
   color: var(--text-primary);
+}
+
+.screen-card.sm {
+  width: 100%;
+}
+
+.screen-card .screen-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: var(--size-meta-lg);
+  color: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.screen-node .name {
+.screen-card .screen-main:focus-visible,
+.overlay-badge:focus-visible,
+.flow-lane-head:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}
+
+.screen-card .label {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   line-height: 1.25;
 }
 
-.screen-node .count {
-  font-size: var(--size-meta);
-  color: var(--text-muted);
+.screen-card .name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
-.screen-node.review {
+.screen-card .area-chip {
+  font-size: var(--size-meta);
+  color: var(--text-muted);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  padding: 0 6px;
+  line-height: 16px;
+}
+
+.screen-card .note {
+  font-size: var(--size-meta);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.screen-card .count {
+  font-size: var(--size-meta);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.screen-card.review {
   border-color: var(--status-warn);
 }
 
-.screen-node.unvisited {
+.screen-card.unvisited {
   border-style: dashed;
   background: transparent;
   color: var(--text-secondary);
 }
 
-.screen-node.selected {
-  border: 2px solid var(--accent-default);
-  padding: 5px 9px;
+.screen-card.related {
+  border-color: var(--accent-default);
+}
+
+.screen-card.selected {
+  border-color: var(--accent-default);
+  box-shadow: 0 0 0 1px var(--accent-default);
+}
+
+.screen-card .loop-badge {
+  font-size: var(--size-meta);
+  font-weight: 600;
+  color: var(--status-info);
+  background: var(--status-info-subtle);
+  border-radius: var(--radius-pill);
+  padding: 0 6px;
+  line-height: 18px;
+}
+
+.overlay-badges {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+
+.overlay-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--size-meta);
+  cursor: pointer;
+}
+
+.overlay-badge:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.overlay-badge .count {
+  color: var(--text-muted);
+}
+
+/* Screens view: area swimlanes and edges. */
+.area-lane {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+}
+
+.area-lane-head {
+  padding: 10px 12px;
+  font-size: var(--size-meta-lg);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.react-flow__edge.map-edge {
+  pointer-events: none;
+}
+
+.react-flow__edge.map-edge .react-flow__edge-path {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.react-flow__edge.map-edge.return .react-flow__edge-path {
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.react-flow__edge.map-edge.hot .react-flow__edge-path {
+  stroke: var(--accent-default);
+  stroke-width: 2;
+}
+
+.react-flow__edge.map-edge.dim .react-flow__edge-path {
+  opacity: 0.35;
+}
+
+.react-flow__edge.map-edge.nondet .react-flow__edge-path {
+  stroke: var(--status-danger);
+}
+
+.react-flow__edge.map-edge.hot.return .react-flow__edge-path {
+  stroke-width: 1.25;
+}
+
+.react-flow__node-lane {
+  pointer-events: none;
+}
+
+.legend-edge {
+  display: inline-block;
+  width: 18px;
+  border-top: 1px dashed var(--text-muted);
+}
+
+.legend-loop {
+  color: var(--status-info);
+  font-weight: 600;
+}
+
+/* Flows view: one lane per flow, steps left to right, loops as arcs above. */
+.flow-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: var(--size-meta-lg);
+  color: var(--text-secondary);
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.flow-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flow-filters select {
+  height: 28px;
+  max-width: 220px;
+  padding: 0 8px;
+}
+
+.flow-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.flow-lane {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+}
+
+.flow-lane.repro {
+  border-color: var(--status-warn);
+}
+
+.flow-lane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-card);
+  font: inherit;
+  font-size: var(--size-meta-lg);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-lane-head .title {
+  font-weight: 600;
+}
+
+.flow-lane-head .caret {
+  width: 12px;
+  color: var(--text-muted);
+}
+
+.flow-lane-body {
+  overflow-x: auto;
+  padding: 0 12px 12px;
+}
+
+.flow-track {
+  position: relative;
+}
+
+.flow-svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.flow-fwd {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.flow-arrowhead {
+  fill: var(--border-strong);
+}
+
+.flow-loop path {
+  fill: none;
+  stroke: var(--status-info);
+  stroke-width: 1.5;
+}
+
+.flow-loop-head {
+  fill: var(--status-info);
+}
+
+.flow-loop text {
+  fill: var(--status-info);
+  font-size: 11px;
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: var(--bg-surface);
+  stroke-width: 4px;
+}
+
+.flow-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flow-step {
+  position: absolute;
 }
 
 .map-legend {

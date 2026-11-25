@@ -42,13 +42,15 @@ for (const [path, title, testId] of PAGES) {
   });
 }
 
-test('map shows a node per screen and opens the detail panel', async ({ page }) => {
+test('map shows a card per screen, overlays as badges, and opens the detail panel', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/map');
   const nodes = page.getByTestId('map-node');
   await expect(nodes.first()).toBeVisible();
-  expect(await nodes.count()).toBe(15);
-  await nodes.filter({ hasText: 'Tasks › List' }).click();
+  // 15 screens, 4 of them overlays (dialogs) shown as badges on their parent card.
+  expect(await nodes.count()).toBe(11);
+  expect(await page.getByTestId('overlay-badge').count()).toBe(4);
+  await page.locator('[data-screen="scr_tasks"] .screen-main').click();
   await expect(page.getByTestId('screen-panel').getByText('Tasks › List')).toBeVisible();
   await expect(page.getByTestId('review-list').getByRole('button', { name: 'Same screen' })).toBeVisible();
   expect(errors).toEqual([]);
