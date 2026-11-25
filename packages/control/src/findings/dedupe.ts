@@ -1,11 +1,16 @@
-// Dedupe (spec §9.3, decision F4). Two rules, in order:
-//   1. same screen + same symptom: the same screen (id or identity key) and a symptom text that is the same after
-//      normalisation (dedupe_key) or close by embedding (≥ symptom threshold);
-//   2. semantic: embedding of (screen + symptom + steps intent) ≥ dedupe_threshold against existing findings.
+// Dedupe (spec §9.3, decisions F4 and F20). Two findings cluster only when they are the same bug seen twice:
+//   * the same trigger screen (screen id or identity key),
+//   * the same kind of effect: the same symptom kind (static / change) and the same trigger step type (act:Tap,
+//     act:Input, scroll, route_to, ...); for a change symptom the trigger element is the same too (a change symptom is
+//     the app's reaction to that action, so "Delete" and "Sign out" are different bugs however alike the wording),
+//   * and the same symptom: equal after normalisation (dedupe_key) or an embedding cosine ≥ dedupe_threshold.
+// There is no cross-screen semantic rule any more: two "the count stays the same" / "still signed in" texts embed
+// close for any two change symptoms, and merged two unrelated bugs. A user can unmerge a wrong cluster; the pair is
+// remembered (unmerged_from) and never clusters again.
 // Duplicates point at the original (the root of any duplicate chain) and raise its occurrence count.
-import { type Finding, type FindingStatus, findingKind } from '@roverqa/shared';
+import { type Finding, type FindingStatus, findingKind, type SubStep } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { blobToVec, cosine, type Embedder, vecToBlob } from '../embedder/index.js';
+import { cosine, type Embedder, vecToBlob } from '../embedder/index.js';
 import { all, one, type Row } from '../store/rows.js';
 
 /** Findings a new report can be a duplicate of. */
@@ -17,8 +22,21 @@ export interface DedupeMatch {
   score: number;
 }
 
-/** Same-screen symptom similarity needed for rule 1 (texts differ only in wording). */
-export const SAME_SCREEN_SYMPTOM_THRESHOLD = 0.9;
+/** What triggered a finding: the reported step's type and, for an act, the element it acted on. */
+export interface Trigger {
+  /** `act:<Midscene action type>` for an act, else the step tool (scroll, route_to, ...). Null = step not stored. */
+  type: string | null;
+  element: string | null;
+}
+
+/** An element description for comparison: lower case, words only, no articles ("the Delete button" = "Delete button"). */
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\b(the|a|an)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 export class Dedupe {
   constructor(
@@ -55,15 +73,6 @@ export class Dedupe {
     return v!;
   }
 
-  private vector(findingId: string): Float32Array | null {
-    const r = one<{ embedding: Buffer }>(
-      this.db,
-      'SELECT v.embedding FROM vec_findings v JOIN findings f ON f.rowid = v.rowid WHERE f.id = ?',
-      findingId,
-    );
-    return r ? blobToVec(r.embedding) : null;
-  }
-
   /** Follow duplicate_of to the finding that owns the bug. */
   root(id: string): string {
     let cur = id;
@@ -98,7 +107,9 @@ export class Dedupe {
     )
       .map((r) => loadFinding(r.id as string))
       // A slow response is never a duplicate of a bug on the same element, and vice versa.
-      .filter((c) => findingKind(c) === findingKind(f));
+      .filter((c) => findingKind(c) === findingKind(f))
+      // A pair a user unmerged never clusters again.
+      .filter((c) => !this.unmerged(f, c));
     if (cands.length === 0) return null;
     // Slow response and no reaction: the same kind on the same element (dedupe_key) is the one rule. Embeddings of
     // "Slow response: X took 1.8 s" texts are close for any two controls.
@@ -106,30 +117,56 @@ export class Dedupe {
       const same = cands.find((c) => c.dedupe_key === f.dedupe_key);
       return same ? { original_id: this.root(same.id), rule: 'same_screen_symptom', score: 1 } : null;
     }
-    const me = this.vector(f.id) ?? (await this.index(f));
     const myIdentity = this.identity(f);
-
-    let best: DedupeMatch | null = null;
-    const consider = (m: DedupeMatch) => {
-      if (!best || m.score > best.score) best = m;
-    };
-    // Rule 1: same screen, same symptom.
-    const sameScreen = cands.filter((c) => (f.screen_id && c.screen_id === f.screen_id) || (myIdentity && this.identity(c) === myIdentity));
-    if (sameScreen.length > 0) {
-      const symptom = (x: Finding) => `${x.title}. ${x.actual}`;
-      const vecs = await this.embedder.embed([symptom(f), ...sameScreen.map(symptom)]);
-      sameScreen.forEach((c, i) => {
-        const score = c.dedupe_key === f.dedupe_key ? 1 : cosine(vecs[0]!, vecs[i + 1]!);
-        if (score >= SAME_SCREEN_SYMPTOM_THRESHOLD) consider({ original_id: this.root(c.id), rule: 'same_screen_symptom', score });
-      });
-      if (best) return best;
-    }
-    // Rule 2: semantic over screen + symptom + intent.
+    const myKind = f.symptom_kind ?? 'static';
+    const myTrigger = this.trigger(f);
+    const sameEffect: Finding[] = [];
     for (const c of cands) {
-      const v = this.vector(c.id) ?? (await this.index(c));
-      const score = cosine(me, v);
-      if (score >= threshold) consider({ original_id: this.root(c.id), rule: 'semantic', score });
+      // The same trigger screen.
+      if (!((f.screen_id && c.screen_id === f.screen_id) || (myIdentity && this.identity(c) === myIdentity))) continue;
+      // The same kind of effect.
+      if ((c.symptom_kind ?? 'static') !== myKind) continue;
+      const t = this.trigger(c);
+      if (myTrigger.type && t.type && myTrigger.type !== t.type) continue;
+      if (myKind === 'change' && !(await this.sameElement(myTrigger.element, t.element, threshold))) continue;
+      sameEffect.push(c);
+    }
+    if (sameEffect.length === 0) return null;
+    // The same symptom.
+    const symptom = (x: Finding) => `${x.title}. ${x.actual}`;
+    const vecs = await this.embedder.embed([symptom(f), ...sameEffect.map(symptom)]);
+    let best: DedupeMatch | null = null;
+    for (const [i, c] of sameEffect.entries()) {
+      const score = c.dedupe_key === f.dedupe_key ? 1 : cosine(vecs[0]!, vecs[i + 1]!);
+      if (score >= threshold && (!best || score > best.score)) best = { original_id: this.root(c.id), rule: 'same_screen_symptom', score };
     }
     return best;
+  }
+
+  /** The reported step's type and the element it acted on (the trigger: the gate moves the report onto it). */
+  trigger(f: Pick<Finding, 'reported_step_id'>): Trigger {
+    const r = one<{ tool: string; instruction: string | null; substeps_json: string }>(
+      this.db,
+      'SELECT tool, instruction, substeps_json FROM steps WHERE id = ?',
+      f.reported_step_id,
+    );
+    if (!r) return { type: null, element: null };
+    const action = (JSON.parse(r.substeps_json) as SubStep[]).findLast((x) => x.kind === 'action');
+    const type = r.tool === 'act' ? `act:${action?.action_type ?? 'unknown'}` : r.tool;
+    return { type, element: action?.locate_prompt ?? r.instruction ?? null };
+  }
+
+  /** Both triggers acted on the same element: equal descriptions, or close by embedding. Unknown = no objection. */
+  private async sameElement(a: string | null, b: string | null, threshold: number): Promise<boolean> {
+    if (!a || !b || norm(a) === norm(b)) return true;
+    const [va, vb] = await this.embedder.embed([a, b]);
+    return cosine(va!, vb!) >= threshold;
+  }
+
+  /** A user unmerged one of the two from the other's cluster (either side remembers it). */
+  private unmerged(f: Finding, c: Finding): boolean {
+    const mine = f.unmerged_from ?? [];
+    const theirs = c.unmerged_from ?? [];
+    return mine.includes(c.id) || mine.includes(this.root(c.id)) || theirs.includes(f.id);
   }
 }

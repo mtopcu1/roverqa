@@ -160,6 +160,32 @@ export class FindingsPipeline implements FindingsFlow {
     return this.serial(finding.id, () => this.file(finding.id, note));
   }
 
+  /**
+   * Unmerge: the user says a clustered finding is a different bug. It leaves the cluster (the head loses its sighting
+   * and one occurrence), remembers the head so dedupe never clusters the pair again, and is verified on its own.
+   */
+  unmerge(finding: Finding, note: string | null): Promise<Finding> {
+    return this.serial(finding.id, async () => {
+      const f = this.f.get(finding.id);
+      if (f.status !== 'duplicate' || !f.duplicate_of)
+        throw new ControlError('conflict', `finding ${f.id} is ${f.status}; only a finding merged into a cluster can be unmerged`);
+      const root = this.dedupe.root(f.duplicate_of);
+      await this.serial(root, async () => {
+        const head = this.f.get(root);
+        const sightings = (head.sightings ?? []).filter((s) => s.finding_id !== f.id);
+        this.f.patch(root, {
+          occurrences: Math.max(1, (head.occurrences ?? 1) - 1),
+          sightings: sightings.length > 1 ? sightings : [],
+          ...(head.path_source === f.id ? { path_source: null } : {}),
+        });
+      });
+      this.f.patch(f.id, { duplicate_of: null, unmerged_from: [...new Set([...(f.unmerged_from ?? []), root])] });
+      this.f.transition(f.id, 'repro_queued', 'user', note?.trim() || `unmerged from ${root}: a different bug`);
+      await this.startVerification(this.f.get(f.id));
+      return this.f.get(f.id);
+    });
+  }
+
   analyzeRepro(finding: Finding): Promise<Finding> {
     return this.serial(finding.id, async () => this.layers.start(finding.id, true));
   }

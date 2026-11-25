@@ -29,7 +29,7 @@ flowchart LR
 | Stage | What Rover does |
 |---|---|
 | Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. A click that gets no reaction at all is the exception ([below](#slow-response-and-no-reaction)). A bug reported a few steps late (after a scroll or a second look) is moved back to the step where it first showed. |
-| Dedupe | Before any repro: same screen and same symptom = same bug. The bug is verified once; every report of it counts as an occurrence. |
+| Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
 | Repro | Tries the shortest path first, then longer ones, then the full recorded path, 3 attempts each on a reset app ([below](#shortest-repro-path)). A symptom that was already visible before the last step doesn't count. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
 | Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. |
@@ -336,7 +336,8 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Many **Cause not found** findings | Usually a non-deterministic app: pin the clock and data seed. The hypothesis log shows what was tried. |
 | Agents older than this release | They fail analysis jobs, so layers 2 and 3 are skipped. Update the agents. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
-| Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). |
+| Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). Findings on different screens or after different kinds of steps never merge. |
+| Two different bugs merged | Open the merged finding and click **Unmerge**. It is verified on its own and never merged with that finding again. |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |

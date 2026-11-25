@@ -8221,6 +8221,13 @@
               }
             ]
           },
+          "unmerged_from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+            }
+          },
           "gate": {
             "anyOf": [
               {
@@ -8327,7 +8334,8 @@
               "reject",
               "mark_known_limit",
               "file_issue",
-              "analyze_repro"
+              "analyze_repro",
+              "unmerge"
             ]
           },
           "note": {

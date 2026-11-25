@@ -40,7 +40,7 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   unconfirmed: { label: 'Unconfirmed', tone: 'neutral' },
   dropped: { label: 'Dropped', tone: 'neutral' },
   rejected: { label: 'Rejected', tone: 'neutral' },
-  duplicate: { label: 'Duplicate', tone: 'neutral' },
+  duplicate: { label: 'Merged', tone: 'neutral' },
   known_limit: { label: 'Known limit', tone: 'neutral' },
   rejected_at_gate: { label: 'Rejected at gate', tone: 'neutral' },
   flaky: { label: 'Flaky', tone: 'warn' },
@@ -56,7 +56,9 @@ export const FINDING_GROUPS = [
   { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'inconclusive'] },
   { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
   { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
-  { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'duplicate', 'known_limit', 'rejected_at_gate'] },
+  // A merged finding stays visible (not dismissed): it is "merged into X" and can be unmerged.
+  { key: 'merged', label: 'Merged', statuses: ['duplicate'] },
+  { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'known_limit', 'rejected_at_gate'] },
 ] as const satisfies readonly { key: string; label: string; statuses: readonly FindingStatus[] | null }[];
 export type FindingGroupKey = (typeof FINDING_GROUPS)[number]['key'];
 
@@ -66,7 +68,15 @@ export function findingGroup(status: FindingStatus): Exclude<FindingGroupKey, 'a
 }
 
 export function countByGroup(findings: readonly Pick<Finding, 'status'>[]): Record<FindingGroupKey, number> {
-  const out: Record<FindingGroupKey, number> = { all: findings.length, suspect: 0, repro: 0, confirmed: 0, filed: 0, dismissed: 0 };
+  const out: Record<FindingGroupKey, number> = {
+    all: findings.length,
+    suspect: 0,
+    repro: 0,
+    confirmed: 0,
+    filed: 0,
+    merged: 0,
+    dismissed: 0,
+  };
   for (const f of findings) out[findingGroup(f.status)]++;
   return out;
 }
@@ -116,7 +126,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
 
   stages.push({
     key: 'dedupe',
-    label: s === 'duplicate' ? 'Duplicate' : 'No duplicate',
+    label: s === 'duplicate' ? 'Merged' : 'No duplicate',
     state: s === 'duplicate' ? 'failed' : confirmedOrLater ? 'done' : 'pending',
     tone: 'neutral',
   });
@@ -233,12 +243,18 @@ export function hypothesisTone(status: string): Tone {
 }
 
 /** Actions a user may take on a finding, from the contract's allowed transitions. */
-export function findingActions(status: FindingStatus): { retry: boolean; reject: boolean; knownLimit: boolean; file: boolean } {
+export function findingActions(status: FindingStatus): {
+  retry: boolean;
+  reject: boolean;
+  knownLimit: boolean;
+  file: boolean;
+  unmerge: boolean;
+} {
   const retry = ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'dropped', 'rejected', 'known_limit', 'rejected_at_gate'].includes(
     status,
   );
   const reject = ['suspect', 'repro_queued', 'unconfirmed', 'flaky', 'not_reproduced', 'reproduced', 'rejected_at_gate'].includes(status);
-  return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed' };
+  return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed', unmerge: status === 'duplicate' };
 }
 
 /** Confirmed findings first (they need the user), then the rest in their given order. */

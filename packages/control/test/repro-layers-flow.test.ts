@@ -582,6 +582,29 @@ describe('sighting clusters (deduped before any verification)', () => {
     expect((await waitVerdict(f.id)).status).toBe('confirmed');
   });
 
+  it('unmerge: a wrongly clustered finding leaves the cluster, is verified on its own and never clusters there again', async () => {
+    const { f, steps } = await verifying();
+    const second = suspect(steps, 'fnd_layers0004');
+    agent.durable('finding.suspect', { suspect: second });
+    await waitStatus(second.finding_id, 'duplicate');
+    // Only a merged finding can be unmerged.
+    expect((await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'unmerge', note: null })).status).toBe(409);
+    const res = await api('POST', `/api/v1/findings/${second.finding_id}/actions`, { action: 'unmerge', note: null });
+    expect(res.status).toBe(200);
+    const own = srv.control.findings.get(second.finding_id);
+    expect(own).toMatchObject({ status: 'repro_queued', duplicate_of: null, unmerged_from: [f.id] });
+    expect(own.history.at(-1)).toMatchObject({ from: 'duplicate', to: 'repro_queued', actor: 'user' });
+    const head = srv.control.findings.get(f.id);
+    expect(head.occurrences).toBe(1);
+    expect(head.sightings ?? []).toEqual([]);
+    // Its own verification: a second layer-1 job.
+    expect(srv.control.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get()).toEqual({ n: 2 });
+    // Dedupe never puts it back (also not after its own repro, when dedupe runs again).
+    const d = srv.control.findingsFlow.dedupe;
+    const get = (id: string) => srv.control.findings.get(id);
+    expect(await d.find(own, 0.92, get, ['repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed'])).toBeNull();
+  });
+
   it('a sighting of an inconclusive finding verifies the cluster again, from the new recording', async () => {
     const { f, steps } = await verifying();
     srv.control.settings.update({

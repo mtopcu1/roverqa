@@ -39,6 +39,8 @@ export interface FindingsFlow {
   isLayerJob?(jobId: string): boolean;
   /** The brain's answer to a repro cause analysis job (`repro.analysis`). */
   onReproAnalysis?(result: ReproAnalysisResult): void | Promise<void>;
+  /** The user took a wrongly clustered finding out of its cluster: verify it on its own, never cluster the pair again. */
+  unmerge?(finding: Finding, note: string | null): Finding | Promise<Finding>;
 }
 
 export const noopFindingsFlow: FindingsFlow = {
@@ -150,6 +152,7 @@ export class Findings {
       repro_analysis?: Finding['repro_analysis'];
       sightings?: NonNullable<Finding['sightings']>;
       path_source?: string | null;
+      unmerged_from?: string[];
       inconclusive_reason?: string | null;
     },
   ): Finding {
@@ -163,6 +166,8 @@ export class Findings {
     if (p.repro_analysis !== undefined) sets.push('repro_analysis_json = ?') && args.push(p.repro_analysis ? json(p.repro_analysis) : null);
     if (p.sightings !== undefined) sets.push('sightings_json = ?') && args.push(p.sightings.length ? json(p.sightings) : null);
     if (p.path_source !== undefined) sets.push('path_source = ?') && args.push(p.path_source);
+    if (p.unmerged_from !== undefined)
+      sets.push('unmerged_from_json = ?') && args.push(p.unmerged_from.length ? json(p.unmerged_from) : null);
     if (p.inconclusive_reason !== undefined) sets.push('inconclusive_reason = ?') && args.push(p.inconclusive_reason);
     if (sets.length === 0) return this.get(id);
     this.db.prepare(`UPDATE findings SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, this.now(), id);
@@ -199,12 +204,22 @@ export class Findings {
     return f;
   }
 
-  /** Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit. */
+  /**
+   * Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit, unmerge
+   * (duplicate → repro_queued, out of its cluster).
+   */
   async action(
     id: string,
-    action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro',
+    action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro' | 'unmerge',
     note: string | null,
   ): Promise<Finding> {
+    if (action === 'unmerge') {
+      const cur = this.get(id);
+      if (cur.status !== 'duplicate' || !cur.duplicate_of)
+        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only a finding merged into a cluster can be unmerged`);
+      if (!this.flow.unmerge) throw new ControlError('conflict', 'unmerge is not available on this control');
+      return this.flow.unmerge(cur, note);
+    }
     if (action === 'analyze_repro') {
       const cur = this.get(id);
       if (cur.status !== 'confirmed' && cur.status !== 'filed')

@@ -39,7 +39,8 @@ The allowed transitions are `FINDING_TRANSITIONS` in `packages/shared/src/model/
 | `filed` | `finished` (issue closed), `known_limit` (`rover:intended`) |
 | `flaky`, `not_reproduced`, `inconclusive`, `unconfirmed` | `repro_queued` (retry after 24 h), `dropped`, `rejected` |
 | `dropped`, `rejected`, `known_limit` | `repro_queued` |
-| `finished`, `duplicate` | none (final) |
+| `duplicate` | `repro_queued` (**Unmerge**: out of the cluster, verified on its own) |
+| `finished` | none (final) |
 
 ## Gate
 
@@ -200,9 +201,12 @@ The status line is `findingStatusLine` (dashboard): the pipeline's `statusLine` 
 
 | Rule | Detail |
 |---|---|
-| Same screen + same symptom | Screen id or identity key equal, symptom equal by key or cosine ≥ 0.9 |
+| Same trigger screen | Screen id or identity key equal. Findings on different screens never cluster |
+| Same kind of effect | The same symptom kind (`static` / `change`, missing = static) and the same trigger step type (`act:Tap`, `act:Input`, `scroll`, `route_to`, ...). For a change symptom the trigger element is the same too (equal description, articles ignored, or cosine ≥ `findings.dedupe_threshold`): "Delete" and "Sign out" are different bugs however alike the wording |
+| Same symptom | Title + actual equal by `dedupe_key` or embedding cosine ≥ `findings.dedupe_threshold` (0.92) |
+| No cross-screen rule | The former semantic rule (screen + symptom + intent embedded together) is gone: "stays the same" / "still" texts embed close for any two change symptoms |
 | Slow response, no reaction | Only against the same kind, and only by `dedupe_key` (screen key + kind + element): two slow controls on one screen stay two findings. No embedding rule |
-| Semantic | Embedding of screen + symptom + intent ≥ `findings.dedupe_threshold` (0.92) |
+| Unmerge | **Unmerge** on a merged finding (`unmerge` action): it leaves the cluster (the head loses its sighting and one occurrence), goes to `repro_queued` and is verified on its own. `unmerged_from` keeps the head, so the pair never clusters again |
 | When | Before any verification: a suspect is clustered onto a finding being verified, waiting for a retry, or confirmed/filed (`CLUSTER_STATUSES`), and gets no job of its own. Reproduced ones are checked again against reproduced/confirmed/filed. |
 | Inconclusive head | A new sighting of an `inconclusive` cluster verifies it again at once, with paths from the new recording |
 | Sightings | The cluster head lists every report of the bug in `sightings` (itself first); `path_source` is the sighting its verification paths are built from |
@@ -238,7 +242,7 @@ Per-finding GitHub errors are returned, not thrown. No webhooks are needed.
 | `findings.repro_confirm_min` | settings | 2 | Reproduced attempts needed to confirm |
 | `findings.retry_unconfirmed_after_hours` | settings | 24 | Wait before retrying `flaky` / `not_reproduced` |
 | `findings.drop_after_unconfirmed_attempts` | settings | 4 | Repro rounds before `dropped` |
-| `findings.dedupe_threshold` | settings | 0.92 | Embedding cosine for the semantic dedupe rule |
+| `findings.dedupe_threshold` | settings | 0.92 | Embedding cosine for the same symptom (and, for change symptoms, the same trigger element) |
 | `findings.seen_again_throttle_hours` | settings | 24 | At most one "seen again" comment per issue in this window |
 | `findings.known_limit_threshold` | settings | 0.9 | Embedding cosine for known-limit matches |
 | `findings.repro_layers.enabled` | settings | `true` | Run the repro cause analysis after confirmation |

@@ -861,8 +861,10 @@ export const API_ROUTES = [
         /**
          * file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed.
          * analyze_repro: run the repro cause analysis again (confirmed or filed findings; replaces the hypothesis log).
+         * unmerge: take a finding merged into a cluster (status duplicate) out of it: it is verified on its own and never
+         * clustered with that finding again.
          */
-        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro']),
+        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro', 'unmerge']),
         note: z.string().nullable().default(null),
       }),
     ),

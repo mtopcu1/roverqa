@@ -9,6 +9,7 @@ import {
   type ReproAnalysis,
   type ReproStep,
   type Step,
+  SubStep,
   type SuspectReport,
 } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -354,6 +355,87 @@ describe('dedupe', () => {
     // Older findings never point at newer ones.
     t.ctl.db.prepare("UPDATE findings SET status = 'confirmed' WHERE id = ?").run(same.id);
     expect(await d.find(orig, 0.92, get)).toBeNull();
+  });
+});
+
+describe('dedupe: only the same bug on the same trigger clusters (F20)', () => {
+  /** A trigger step on the fixture session: its tool, Midscene action type and the element acted on. */
+  function triggerStep(id: string, seq: number, tool: Step['tool'], action: string | null, element: string | null): Step {
+    const base = fixtureSteps[5]!;
+    const sub = SubStep.parse({
+      index: 0,
+      kind: 'action',
+      status: 'finished',
+      started_at: base.started_at,
+      duration_ms: 1,
+      action_type: action,
+      locate_prompt: element,
+    });
+    const step: Step = { ...base, id, seq, tool, instruction: element ? `click ${element}` : tool, substeps: action ? [sub] : [] };
+    t.ctl.store.putStep(step);
+    return step;
+  }
+  // The acceptance pair (merged by the old cross-screen semantic rule): two change symptoms with the same
+  // "remain the same / still" wording.
+  const deleteBug = {
+    title: 'Counts not updated after deleting a task from its detail page',
+    actual: 'Board and Reports counts remain the same after the delete.',
+    expected: 'Both counts drop by one.',
+    symptom_check: 'Image 1 is before the delete, image 2 after: is the task count the same in both?',
+    symptom_kind: 'change' as const,
+  };
+  const signOutBug = {
+    title: 'Sign out does not sign the user out',
+    actual: 'The header still shows the signed-in user after Sign out.',
+    expected: 'The sign-in page.',
+    symptom_check: 'Image 1 is before Sign out, image 2 after: is the user still signed in?',
+    symptom_kind: 'change' as const,
+  };
+  const d = () => t.ctl.findingsFlow.dedupe;
+  const get = (id: string) => t.ctl.findings.get(id);
+  async function confirmed(over: Partial<SuspectReport>) {
+    const f = await t.ctl.findings.storeSuspect(report(over));
+    t.ctl.db.prepare("UPDATE findings SET status = 'confirmed' WHERE id = ?").run(f.id);
+    clock.advance(1000);
+    return f;
+  }
+
+  it('regression: the delete-counts bug and the sign-out bug never cluster', async () => {
+    t.ctl.findings.flow = noopFindingsFlow;
+    const del = triggerStep('stp_trigdel01', 101, 'act', 'Tap', 'Delete button');
+    const out = triggerStep('stp_trigout01', 102, 'act', 'Tap', 'Sign out menu item');
+    const head = await confirmed({ ...deleteBug, step_id: del.id });
+    // Different trigger screens: never a cluster, whatever the wording.
+    const elsewhere = await t.ctl.findings.storeSuspect(report({ ...signOutBug, step_id: out.id, screen_id: 'scr_members' }));
+    expect(await d().find(elsewhere, 0.92, get)).toBeNull();
+    // Same screen, same step type (both taps), but another element: a change symptom is the reaction to its action.
+    const here = await t.ctl.findings.storeSuspect(report({ ...signOutBug, step_id: out.id }));
+    expect(here.screen_id).toBe(head.screen_id);
+    expect(await d().find(here, 0.92, get)).toBeNull();
+  });
+
+  it('the same kind of effect is required: symptom kind and trigger step type', async () => {
+    t.ctl.findings.flow = noopFindingsFlow;
+    const tap = triggerStep('stp_trigtap01', 103, 'act', 'Tap', 'Delete button');
+    const scroll = triggerStep('stp_trigscr01', 104, 'scroll', null, null);
+    await confirmed({ ...deleteBug, step_id: tap.id });
+    // The same text, reported as a static symptom: another kind of effect.
+    const asStatic = await t.ctl.findings.storeSuspect(report({ ...deleteBug, symptom_kind: 'static', step_id: tap.id }));
+    expect(await d().find(asStatic, 0.92, get)).toBeNull();
+    // The same text after a scroll: another trigger step type.
+    const afterScroll = await t.ctl.findings.storeSuspect(report({ ...deleteBug, step_id: scroll.id }));
+    expect(await d().find(afterScroll, 0.92, get)).toBeNull();
+  });
+
+  it('a real second sighting (same screen, trigger and symptom) still clusters; an unmerged pair never again', async () => {
+    t.ctl.findings.flow = noopFindingsFlow;
+    const tap = triggerStep('stp_trigtap02', 105, 'act', 'Tap', 'Delete button');
+    const again = triggerStep('stp_trigtap03', 106, 'act', 'Tap', 'the Delete button');
+    const head = await confirmed({ ...deleteBug, step_id: tap.id });
+    const second = await t.ctl.findings.storeSuspect(report({ ...deleteBug, step_id: again.id }));
+    expect(await d().find(second, 0.92, get)).toMatchObject({ original_id: head.id, rule: 'same_screen_symptom', score: 1 });
+    t.ctl.findings.patch(second.id, { unmerged_from: [head.id] });
+    expect(await d().find(get(second.id), 0.92, get)).toBeNull();
   });
 });
 
