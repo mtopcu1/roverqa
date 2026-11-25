@@ -92,7 +92,7 @@ describe('session host: automatic recording', () => {
     const before = describes();
     const out = await host.call('act', { instruction: 'click the empty area' });
     expect(describes()).toBe(before + 1);
-    expect(host.pendingCounterSnapshot).toEqual({});
+    expect(host.pendingCounterSnapshot).not.toHaveProperty('describe_reused');
     expect(out.screen.unchanged).toBe(true); // the act's own pixel check still calls it "no visible change"
   });
 
@@ -119,7 +119,7 @@ describe('session host: automatic recording', () => {
     const obs = (link.of('observation') as { observation: ScreenObservation }[]).map((o) => o.observation);
     expect(obs.at(-1)!.description_from).toBe(obs[0]!.id);
     const steps = (link.of('step') as { step: Step }[]).map((x) => x.step);
-    expect(steps.at(-1)!.result.counters).toEqual({ describe_reused: 1 });
+    expect(steps.at(-1)!.result.counters).toMatchObject({ describe_reused: 1 });
   });
 
   it('near-exact tolerance reuses within identical_max_changed_pixels', async () => {

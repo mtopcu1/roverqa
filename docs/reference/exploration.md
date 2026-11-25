@@ -122,10 +122,37 @@ Targets under ~50 px get a second, cropped locate pass. The refined point must s
 > [!WARNING]
 > Unbounded refinements moved taps on short text links off the link (onto the table row) and produced "clicking X does nothing" false positives. Keep the inside-the-box rule.
 
+## Action-type coverage
+
+The checklist asks *which controls* were tried; action-type coverage asks *which ways of using a screen* were tried. Per screen, the agent records the kinds below and gives the brain one short line: "Not tried here yet: …" (at most 3 kinds). The diversity brake is unchanged.
+
+| Kind | Counted when | Offered on |
+|---|---|---|
+| `back` | act "go back": Rover runs the browser's history Back itself | every screen |
+| `escape` | Escape key pressed | every screen |
+| `odd_chars` | typed text with a plus, ampersand, angle bracket, quote or backtick | screens with a text field |
+| `long_text` | typed text of 120+ characters | screens with a text field |
+| `empty_submit` | submit/save/search with empty or cleared fields | fields plus a button |
+| `double_click` | a double click | screens with buttons (not for keyboard-only personas) |
+| `resize` | act "resize the window to mobile width" (390×844); "restore the window size" undoes it | every screen |
+| `theme_toggle` | toggling theme / dark mode | screens with such a control |
+
+| Persona | When the hint comes | Order |
+|---|---|---|
+| Chaos monkey (prompt mentions chaos / absurd input) | after every act | odd characters, long text, empty submit first |
+| Keyboard-only (prompt mentions keyboard only / no mouse) | after every act | Escape, Back, empty submit first; never double-click |
+| Others | on arrival, with `checklist()` / `pick_target`, then every 3rd act on the screen | Back, Escape, odd characters first |
+
+Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the browser Back and resize actions (Midscene then gets those instructions as before). Counters: `action_kind.<kind>` per act, `action_hints` per hint shown ([settings.md](settings.md#agent-counters)).
+
+> [!NOTE]
+> Midscene can't use the browser's history or window size, so "go back" and "resize the window …" must be the whole instruction. "go back to the list and open the first task" is a normal (multi-goal, rejected) act.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
+| `action_kind.back` stays 0 | The brain ignores the hint: check `action_hints` > 0, and that the act was exactly "go back" |
 | Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
