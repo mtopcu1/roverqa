@@ -1861,6 +1861,8 @@ function main() {
   const t5 = firstStep('click the Labels tab');
   const f4At = stepById(t4.stepId).ended_at;
   const f5At = stepById(t5.stepId).ended_at;
+  const t6 = firstStep('open Members');
+  const f6At = stepById(t6.stepId).ended_at;
 
   // Repro cause analysis (docs/findings.md#shortest-repro-path): one finding per layer.
   const REPLAYED = new Set<Step['tool']>(['act', 'route_to', 'scroll']);
@@ -2446,6 +2448,50 @@ function main() {
           ev(confirmedAt, 'reproduced', 'confirmed', 'control', 'reproduced on a fresh app; no duplicate'),
         ],
         updated_at: plus(at, 600_000),
+      } satisfies Finding;
+    })(),
+    (() => {
+      // Confirmed before the repro cause analysis existed (or with it turned off): no analysis yet. The backfill
+      // (`POST /projects/{id}/findings/analyze-repro`) picks it up; the dashboard shows "Not analysed yet".
+      const confirmedAt = plus(f6At, 600_000);
+      // A repro path as built before the analysis: no roles or marks.
+      const path = fullPathOf(t6).map(({ role: _r, relevance: _v, reason: _w, ...s }) => s);
+      return {
+        id: 'fnd_tb0006',
+        project_id: PROJECT,
+        status: 'confirmed' as const,
+        title: 'The Members page shows a pending invite twice',
+        severity: 'S4' as const,
+        expected: 'Each pending invite once.',
+        actual: 'The newest pending invite is listed twice.',
+        reported_steps: 'Opened Members after inviting a teammate.',
+        symptom_check: 'Is the same pending invite listed twice on the Members page?',
+        screen_id: screenId('members'),
+        reported_step_id: t6.stepId,
+        reported_session_id: t6.sessionId,
+        reported_at: f6At,
+        dedupe_key: sha('members|list|none|pending invite listed twice').slice(0, 16),
+        dedupe_embedding: { table: 'vec_findings', rowid: 6, model: 'Xenova/multilingual-e5-small', dims: 384 },
+        duplicate_of: null,
+        evidence: [
+          {
+            kind: 'screenshot',
+            image: images.get('members') as ImageRef,
+            step_id: t6.stepId,
+            caption: 'The Members page',
+          },
+        ],
+        repro_path: path,
+        repro_attempts: [],
+        issue: null,
+        history: [
+          ev(f6At, null, 'suspect', 'agent'),
+          ev(plus(f6At, 2000), 'suspect', 'repro_queued', 'control'),
+          ev(plus(f6At, 60_000), 'repro_queued', 'repro_running', 'control'),
+          ev(plus(f6At, 540_000), 'repro_running', 'reproduced', 'control', '3/3 attempts reproduced'),
+          ev(confirmedAt, 'reproduced', 'confirmed', 'control', 'reproduced on a fresh app; no duplicate'),
+        ],
+        updated_at: confirmedAt,
       } satisfies Finding;
     })(),
   ];

@@ -6,6 +6,7 @@ import {
   type ApiBody,
   type ApiResponse,
   computeRunMetrics,
+  type Finding,
   type FixtureBundle,
   type HealthCheck,
   type HealthReport,
@@ -15,6 +16,8 @@ import {
   type LiveEvent,
   type MapCorrection,
   type OperationId,
+  type ReproAnalysis,
+  reproLayerState,
   reproLogEntry,
   type SecretMeta,
   Settings,
@@ -853,6 +856,13 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       exported_at: new Date(now()).toISOString(),
       findings: data.findings.flatMap((f) => reproLogEntry(f) ?? []),
     }),
+    backfillReproAnalysis: () => {
+      const states = data.findings.map((f) => ({ f, s: reproLayerState(f) })).filter((x) => x.s !== null);
+      const started = states.filter((x) => x.s === 'not_analysed').map((x) => x.f);
+      // Fixture mode: the started findings show "analysing", as on a real control right after the call.
+      for (const f of started) f.repro_analysis = fixtureAnalysing(f, new Date(now()).toISOString());
+      return { project_id: data.project.id, started: started.map((f) => f.id), skipped: states.length - started.length };
+    },
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
       if (a.body!.action === 'analyze_repro') {
@@ -935,5 +945,24 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       };
     },
     now,
+  };
+}
+
+/** A just-started repro cause analysis (backfill in fixture mode): layer 1 running on the stored repro path. */
+function fixtureAnalysing(f: Finding, at: string): ReproAnalysis {
+  return {
+    status: 'running',
+    stage: 'direct',
+    layer: null,
+    verified: false,
+    flaky: false,
+    cause: null,
+    short_path: [],
+    full_path: f.repro_path,
+    hypotheses: [],
+    metrics: { replays: 0, analyses: 0, steps_before: f.repro_path.length, steps_after: 0 },
+    note: null,
+    started_at: at,
+    ended_at: null,
   };
 }
