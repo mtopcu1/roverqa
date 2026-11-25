@@ -20,7 +20,7 @@ flowchart LR
 bash e2e/run.sh
 ```
 
-You should see `7 passed` after about a minute once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640`, password in `e2e/e2e.env`).
+You should see `9 passed` after about a minute once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640`, password in `e2e/e2e.env`).
 
 > [!NOTE]
 > The first run needs Chromium for Playwright: `pnpm --filter @roverqa/e2e exec playwright install chromium`.
@@ -34,6 +34,7 @@ You should see `7 passed` after about a minute once the images are built. `KEEP=
 | steps and screenshots | step records via the API, sequence numbers, blob upload and download, credentials never recorded |
 | map | screen identification RPC, ≥ 5 screens, transitions |
 | suspect | `report_suspect` → finding |
+| grace period | The sample app's **History** dialog (opens after 2 s) becomes a **Slow response** finding; its **Watch** button (never reacts) a **No reaction** finding |
 | dashboard | real-API mode: Overview, Map, Live feed, Findings with that data, no console errors |
 | stop | graceful stop of the run and the job |
 

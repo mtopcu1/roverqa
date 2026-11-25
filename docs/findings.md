@@ -27,7 +27,7 @@ flowchart LR
 
 | Stage | What Rover does |
 |---|---|
-| Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. |
+| Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. A click that gets no reaction at all is the exception ([below](#slow-response-and-no-reaction)). |
 | Repro | Replays the recorded steps 3 times, resetting the app before each attempt ([below](#how-each-repro-attempt-starts)). A symptom that was already visible before the last step doesn't count. |
 | Dedupe | Same screen and same symptom = same bug. The duplicate links to the original and raises its count. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
@@ -110,6 +110,42 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 | Save everything | **Download all as PDF** |
 
 The viewer is shared with other dashboard pages: [components/viewer](../packages/dashboard/src/components/viewer/README.md).
+
+## Slow response and no reaction
+
+After a click, Rover waits `settle_ms` (600 ms) and compares the screen with the one before. If nothing changed, it does not click again at once: it keeps checking every 250 ms, for up to `grace_ms` (3 s). These checks are local pixel diffs: no vision calls, and the frames stay in memory.
+
+```mermaid
+flowchart LR
+  A["Click"] --> W{"Changed within<br/>grace_ms?"}
+  W -- "yes, ≤ slow_response_ms" --> OK["No finding"]
+  W -- "yes, later" --> S["Slow response<br/>(S4, rover:performance)"]
+  W -- no --> C{"Second click on<br/>the same element"}
+  C -- "screen changes" --> I["Ignores the first click<br/>(a bug, if the brain reports it)"]
+  C -- "nothing" --> N["No reaction<br/>(rover:no-reaction, if the brain reports it)"]
+  C -- "hit another element" --> M["Missed click: no finding"]
+```
+
+| Kind | Raised by | Confirmed when | Issue label |
+|---|---|---|---|
+| **Slow response** | Rover itself, from the measured time | The first change comes at or after `slow_response_ms` in at least 2 of 3 replays | `rover:performance` |
+| **No reaction** | The brain, when the element should do something | Nothing changes within `grace_ms` in at least 2 of 3 replays | `rover:no-reaction` |
+| **Ignores the first click** | The brain | The symptom question, asked after the grace period, in the usual 2 of 3 replays | none extra |
+
+The repro measures again: each replay records its time, and the issue lists the time from discovery and from every replay, with the grace period and the limit. No vision model decides a slow response: the measured time does.
+
+The finding keeps three screenshots, each with its caption:
+
+| Screenshot | Caption |
+|---|---|
+| Before the click | "Before the click" |
+| After the wait | "After the click, waited 3000 ms: no change", or "First change after 1800 ms" |
+| After the second click | "After the second click", or "After the second click: still no change" |
+
+> [!NOTE]
+> The gate looks at the screen at the end of the grace period, not at the 600 ms screenshot. A screenshot taken after the second click is never shown as the result of the first click; in the steps it reads "(after the second click)".
+
+Change the wait and the limit: [settings.md](settings.md#set-the-grace-period-and-slow-response-limit).
 
 ## Shortest repro path
 
@@ -276,6 +312,8 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 
 | Error | Fix |
 |---|---|
+| Many **Slow response** findings | The app is slow everywhere, or the limit is low for it. Raise `timeouts.slow_response_ms` ([settings](settings.md#set-the-grace-period-and-slow-response-limit)). |
+| A slow dialog was reported as "ignores the first click" | It opened after `grace_ms`. Raise `timeouts.grace_ms` above the slowest expected response. |
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
 | `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
 | "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |

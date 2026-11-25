@@ -1552,6 +1552,24 @@ textarea {
   margin-bottom: 6px;
 }
 
+.response-times {
+  border-collapse: collapse;
+  font-size: var(--size-meta-lg);
+}
+
+.response-times th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--text-secondary);
+  padding: 2px 12px 2px 0;
+  white-space: nowrap;
+}
+
+.response-times td {
+  padding: 2px 0;
+  color: var(--text-primary);
+}
+
 .evidence-line {
   margin-top: auto;
   padding-top: 24px;
