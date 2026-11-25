@@ -1,3 +1,7 @@
+---
+reviewed: 2026-11-25
+---
+
 # Troubleshooting
 
 The most common problems in one place, by symptom. Each guide has its own table for its topic; this page links there. For anyone whose Rover isn't doing what they expect.
