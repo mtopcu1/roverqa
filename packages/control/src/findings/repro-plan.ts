@@ -110,8 +110,8 @@ export function buildReproPath(steps: Step[], memory: Pick<Memory, 'route'> | nu
 export const MAX_PREAMBLE_STEPS = 8;
 
 /**
- * The session's first replayable steps up to and including the first one that left the start screen, if that happens
- * within MAX_PREAMBLE_STEPS. [] when the session never left its start screen in time.
+ * The session's first replayable steps up to and including the first one that left the start screen without typing,
+ * if that happens within MAX_PREAMBLE_STEPS. [] when the session never left its start screen in time.
  */
 function preambleSteps(steps: Step[]): Step[] {
   const start = steps[0]?.screen_at_capture.screen_id ?? null;
@@ -122,7 +122,10 @@ function preambleSteps(steps: Step[]): Step[] {
     if (out.length >= MAX_PREAMBLE_STEPS) return [];
     out.push(s);
     const at = s.screen_at_capture.screen_id;
-    if (at && at !== start) return out;
+    // Typing doesn't navigate: a step that typed into a field stays in the preamble even when its screen was told
+    // apart from the start screen (R2: the same sign-in form was "Login" before and "Sign In" after the email).
+    const typed = replayActions(s).some((a) => a.action_type === 'Input' || a.action_type === 'ClearInput');
+    if (at && at !== start && !typed) return out;
   }
   return [];
 }
