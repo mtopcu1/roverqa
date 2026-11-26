@@ -20,7 +20,7 @@ A fleet of AI testers that use your app by looking at the screen, remember every
 
 - **Explores** your app through the screen only: no selectors, no test scripts, any tech stack.
 - **Remembers** a shared map of screens, routes and flows. You can see and correct it in the dashboard.
-- **Runs fleets** of personas (curious first-timer, keyboard-only user, chaos monkey, ...) on a mission (a goal in plain text) or in open discovery.
+- **Runs fleets** of personas (a tech novice, a toddler, a keyboard-only user, a saboteur, ...) on a mission (a goal in plain text) or in open discovery.
 - **Reports, never fixes:** every suspect is checked, replayed 3 times on a fresh app and deduplicated before it becomes an issue.
 
 | The map the agents build | A bug filed as a GitHub issue |

@@ -97,7 +97,7 @@ flowchart LR
    ```
 
    > [!NOTE]
-   > **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the five default personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
+   > **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the ten preset personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
 
    Bootstrap saves it as the secret `CLAUDE_CODE_OAUTH_TOKEN` in control. Later starts don't need it: run `docker compose -f deploy/docker-compose.yml up -d`. The first build takes a few minutes. Later starts take seconds.
 
@@ -120,7 +120,7 @@ docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docke
 You should see `control`, `taskboard`, `taskboard-verify` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
 
 ```text
-bootstrap-1  | [bootstrap] created project prj_… (TaskBoard sample) with personas: per_curious0001, per_impatient01, per_keyboard001, per_chaosmonkey, per_carefuladmn
+bootstrap-1  | [bootstrap] created project prj_… (TaskBoard sample) with personas: per_grandpa, per_toddler, per_teen, per_parent, per_power, per_admin, per_keyboard, per_intl, per_saboteur, per_owner
 bootstrap-1  | [bootstrap] app instances: taskboard (discovery), taskboard-verify (verification)
 bootstrap-1  | [bootstrap] secret CLAUDE_CODE_OAUTH_TOKEN stored (Settings → Secrets)
 bootstrap-1  | [bootstrap] started discovery run run_… for 15 min
@@ -161,7 +161,7 @@ Measured on a 4-core VPS with 15 GB RAM:
 | `control` | `roverqa/control` (`deploy/control.Dockerfile`) | 8640 | API, agent WebSocket, map, dashboard |
 | `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app the agent explores, reset before every session |
 | `taskboard-verify` | `roverqa/taskboard-sample` | none | A second TaskBoard for verification (repro) jobs, so a repro never resets the app the agent is exploring |
-| `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the five default personas), test credentials, agent token |
+| `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the ten preset personas), test credentials, agent token |
 | `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
 
 Each TaskBoard is an app instance with its own reset URL (`POST /__reset`): one job per instance at a time ([one app per agent](app-modes.md#one-app-per-agent)). For two agents, each with its own TaskBoard (bash, in the repo):
