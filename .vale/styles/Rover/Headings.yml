@@ -36,6 +36,7 @@ exceptions:
   - vLLM
   - WSL2
   - Windows
+  - macOS
   - M1
   - W1
   - W2
