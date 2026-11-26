@@ -56,6 +56,16 @@ describe.skipIf(!hasChromium)('browser hands (Playwright Chromium + Midscene)', 
     expect(hammingDistance(perceptualHash(png), perceptualHash(await hands.screenshot()))).toBeLessThanOrEqual(2);
   });
 
+  it('refuses Midscene Navigate outside the app (file://, other origins)', async () => {
+    const space = (
+      hands as unknown as { agent: { fullActionSpace: { name: string; call: (p: unknown, c: unknown) => Promise<unknown> }[] } }
+    ).agent.fullActionSpace;
+    const nav = space.find((a) => a.name === 'Navigate');
+    expect(nav).toBeDefined();
+    await expect(nav!.call({ url: 'file:///etc/hostname' }, {})).rejects.toThrow(/Navigate refused/);
+    await expect(nav!.call({ url: 'https://attacker.example/' }, {})).rejects.toThrow(/Navigate refused/);
+  });
+
   it('scrolls like a user and the screenshot changes', async () => {
     const before = perceptualHash(await hands.screenshot());
     await hands.scroll('down', 'to_end');
