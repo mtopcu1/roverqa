@@ -170,6 +170,24 @@ describe('retry sweep', () => {
     expect(dropped.status).toBe('dropped');
     expect(dropped.history.at(-1)!.note).toBe('not confirmed after 4 repro rounds');
   });
+
+  it('counts the wait from the verdict: a new sighting joining the head does not postpone its retry', async () => {
+    const flow = t.ctl.findings.flow;
+    t.ctl.findings.flow = noopFindingsFlow;
+    const same = { title: 'Counter off by one', actual: 'The counter shows one more than the list' };
+    const head = await t.ctl.findings.storeSuspect(report(same));
+    for (const s of ['repro_queued', 'repro_running', 'not_reproduced'] as const) t.ctl.findings.transition(head.id, s, 'control');
+    t.ctl.findings.patch(head.id, { reproRounds: 1 });
+    t.ctl.findings.flow = flow;
+    // 23 h after the verdict another agent sees the same bug: it joins the cluster (the head's row changes).
+    clock.advance(23 * 3_600_000);
+    const dup = await t.ctl.findings.storeSuspect(report({ ...same, reported_at: clock.now().toISOString() }));
+    expect(t.ctl.findings.get(dup.id).status).toBe('duplicate');
+    // 25 h after the verdict the head is due.
+    clock.advance(2 * 3_600_000);
+    await t.ctl.findingsFlow.sweep();
+    expect(t.ctl.findings.get(head.id).status).toBe('repro_queued');
+  });
 });
 
 describe('repro plan', () => {

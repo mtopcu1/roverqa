@@ -522,13 +522,18 @@ export class FindingsPipeline implements FindingsFlow {
   async sweep(): Promise<void> {
     const policy = this.d.policy();
     const cutoff = this.d.clock.now().getTime() - policy.retry_unconfirmed_after_hours * 3_600_000;
+    // The wait counts from the verdict (the move into the current status), not from the row's last change: a new
+    // sighting joining the cluster, an issue comment or a patch would otherwise push the retry back every time.
     const rows = all<Row>(
       this.d.db,
-      `SELECT id, updated_at FROM findings WHERE status IN (${RETRYABLE.map(() => '?').join(',')}) ORDER BY updated_at`,
+      `SELECT f.id, COALESCE(
+           (SELECT MAX(e.at) FROM finding_events e WHERE e.finding_id = f.id AND e.to_status = f.status), f.updated_at
+         ) AS since
+         FROM findings f WHERE f.status IN (${RETRYABLE.map(() => '?').join(',')}) ORDER BY since, f.id`,
       ...RETRYABLE,
     );
     for (const r of rows) {
-      if (Date.parse(r.updated_at) > cutoff) continue;
+      if (Date.parse(r.since) > cutoff) continue;
       await this.serial(r.id, async () => {
         const f = this.f.get(r.id);
         if (!(RETRYABLE as readonly string[]).includes(f.status)) return;
