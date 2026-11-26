@@ -10,6 +10,7 @@ import type {
   ImageRef,
   ReproAnalysis,
   ReproCandidate,
+  ReproResponse,
   ScreenObservation,
   Step,
   SuspectReport,
@@ -181,7 +182,11 @@ async function nextRepro(): Promise<Assign['payload']> {
 }
 
 /** Play a replay job: one attempt per outcome, then complete. Inconclusive attempts carry `reason`. */
-async function playReplay(outcomes: Outcome[], reason: string | null = null): Promise<Assign['payload']> {
+async function playReplay(
+  outcomes: Outcome[],
+  reason: string | null = null,
+  responses: (ReproResponse | null)[] = [],
+): Promise<Assign['payload']> {
   const p = await nextRepro();
   expect(p.repro).not.toBeNull();
   const image = p.repro!.path.findLast((s) => s.expected_after)!.expected_after!;
@@ -199,6 +204,7 @@ async function playReplay(outcomes: Outcome[], reason: string | null = null): Pr
         ended_at: at,
         outcome,
         ...(outcome === 'inconclusive' ? { reason } : {}),
+        ...(responses[index] ? { response: responses[index] } : {}),
         failed_at_step: outcome === 'path_failed' ? 1 : null,
         vision_check:
           outcome === 'path_failed' || outcome === 'error' || outcome === 'inconclusive'
@@ -646,6 +652,108 @@ describe('verification: the layers are the repro', () => {
     expect(done.status).toBe('confirmed');
     const off = await api('POST', `/api/v1/findings/${f.id}/actions`, { action: 'analyze_repro', note: null });
     expect(off.status).toBe(409);
+  });
+});
+
+describe('second click: decided by the agent with proof of the target; a conflict on one replay stops the escalation', () => {
+  /** The planted bug: the first click on "Mark as done" is ignored for the grace period, a second click works. */
+  const secondClick = (s: SuspectReport): SuspectReport => ({
+    ...s,
+    title: 'First click on "Mark as done" does nothing; a second click is needed',
+    actual: 'Nothing changed for 3 s after the first click; the task only became Done after a second click.',
+    symptom_check: 'Did the task only become Done after a second click on "Mark as done"?',
+    timing: {
+      element: 'click "Mark as done"',
+      screen_name: 'Task detail',
+      discovery: { reaction: 'second_click', response_ms: null, grace_used: true, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 },
+    },
+  });
+  const proof = { screen: true, located: true };
+  const r = (response_ms: number | null, second_click_ms?: number | null, more: Partial<ReproResponse> = {}): ReproResponse => ({
+    response_ms,
+    ...(second_click_ms === undefined ? {} : { second_click_ms }),
+    grace_ms: 3000,
+    check_ms: 250,
+    proof,
+    host_load: 0.3,
+    ...more,
+  });
+  const repros = () => (srv.control.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get() as { n: number }).n;
+
+  it('regression: first click ignored, second works → confirmed at layer 1 in 3 replays', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    expect(f.kind ?? null).toBeNull();
+    const p = await playReplay(['reproduced', 'reproduced', 'reproduced'], null, [r(null, 0), r(null, 0), r(null, 0)]);
+    expect(p.repro!.response_check).toEqual({
+      kind: 'first_click',
+      grace_ms: 3000,
+      check_ms: 250,
+      slow_response_ms: 1000,
+      max_host_load: 1,
+    });
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.history.find((h) => h.to === 'reproduced')!.note).toBe('layer 1 (direct): 3/3 attempts reproduced');
+    expect(done.repro_analysis!.metrics.replays).toBe(3);
+    expect(repros()).toBe(1);
+  });
+
+  it('A: "no change" without proof of the target (the acceptance run: no second click, vision said no) never confirms', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    const old = { proof: undefined, host_load: undefined };
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced'], null, [
+      r(null, undefined, old),
+      r(null, undefined, old),
+      r(null, undefined, old),
+    ]);
+    // Not confirmed by the measurement: the layers go on.
+    expect((await nextRepro()).repro_analysis?.layer).toBe('recorded');
+    expect(srv.control.findings.get(f.id).status).not.toBe('confirmed');
+    expect(srv.control.findings.get(f.id).repro_analysis!.hypotheses[0]).toMatchObject({ status: 'not_reproduced' });
+  });
+
+  it('C: a replay where the element simply reacted is plain not_reproduced; escalation continues', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced'], null, [r(250), r(250), r(250)]);
+    expect((await nextRepro()).repro_analysis?.layer).toBe('recorded');
+    expect(srv.control.findings.get(f.id).repro_analysis!.hypotheses[0]).toMatchObject({ layer: 'direct', status: 'not_reproduced' });
+  });
+
+  it('C: measurement and vision disagree on the same replay → inconclusive with the reason, no more hypotheses', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    const conflict = 'the second click changed the screen, but not into the expected result';
+    await playReplay(['inconclusive', 'not_reproduced', 'not_reproduced'], conflict, [r(null, 0, { conflict }), r(250), r(250)]);
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('inconclusive');
+    expect(done.history.at(-1)!.note).toContain(
+      'layer 1 (direct): the measured response and the vision check of the same replay disagreed in 1 replay',
+    );
+    expect(done.repro_analysis!.hypotheses).toEqual([expect.objectContaining({ layer: 'direct', status: 'inconclusive' })]);
+    expect(repros()).toBe(1);
+  });
+
+  it('E: replays measured on a busy host are not counted: inconclusive "host busy", not escalated', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    const busy = 'host busy (load 2.50 per CPU); measured times not counted';
+    await playReplay(['reproduced', 'inconclusive', 'inconclusive'], busy, [
+      r(null, 0),
+      r(null, 0, { host_load: 2.5 }),
+      r(null, 0, { host_load: 2.5 }),
+    ]);
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('inconclusive');
+    expect(done.history.at(-1)!.note).toMatch(/layer 1 \(direct\): host busy: 2 replays measured under high load not counted; retry later/);
+    expect(repros()).toBe(1);
+  });
+
+  it('one replay of three is not enough for a second-click suspect, even with repro_confirm_min 1', async () => {
+    srv.control.settings.update({ findings: { ...srv.control.settings.get().findings, repro_confirm_min: 1 } });
+    const { f } = await verifying(10, undefined, secondClick);
+    await playReplay(['reproduced', 'not_reproduced', 'not_reproduced'], null, [r(null, 0), r(250), r(250)]);
+    // Partial: the layers go on (layer 2 asks the brain).
+    const next = await nextRepro();
+    expect(next.repro_analysis?.layer).toBe('recorded');
+    expect(srv.control.findings.get(f.id).repro_analysis!.hypotheses[0]).toMatchObject({ status: 'partial', reproduced: 1 });
   });
 });
 

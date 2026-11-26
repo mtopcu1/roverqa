@@ -144,6 +144,8 @@ export const ResponseTiming = named(
     grace_ms: z.number().int().nonnegative(),
     check_ms: z.number().int().positive(),
     slow_response_ms: z.number().int().positive(),
+    /** Host load while measuring: the 1-minute load average per CPU. Missing = not recorded. */
+    host_load: z.number().nonnegative().optional(),
   }),
 );
 export type ResponseTiming = z.infer<typeof ResponseTiming>;
@@ -165,10 +167,28 @@ export type FindingTiming = z.infer<typeof FindingTiming>;
 export const ReproResponse = named(
   'ReproResponse',
   z.object({
-    /** First visible change after the trigger; null = none within `grace_ms`. */
+    /**
+     * First visible change after the trigger; null = none within `grace_ms`. Above `grace_ms`: the screen changed only
+     * after the grace period, before a second click (a slow response; no second click was made).
+     */
     response_ms: z.number().int().nonnegative().nullable(),
+    /**
+     * Second-click suspects: the first visible change after a second click on the same element, made when the first
+     * changed nothing within `grace_ms`; null = none within `grace_ms` either. Missing = no second click was made.
+     */
+    second_click_ms: z.number().int().nonnegative().nullable().optional(),
     grace_ms: z.number().int().nonnegative(),
     check_ms: z.number().int().positive(),
+    /**
+     * Proof that the replay acted on the right thing: `screen` = the trigger's screen matched the recording before the
+     * click; `located` = the clicked element was found by its content description (not an AI step). "No change" only
+     * counts with both: otherwise it may be a misclick.
+     */
+    proof: z.object({ screen: z.boolean(), located: z.boolean() }).optional(),
+    /** Host load while measuring: the 1-minute load average per CPU (the higher of before and after). */
+    host_load: z.number().nonnegative().optional(),
+    /** The measurement and the vision check of the same replay disagreed: why (the attempt is inconclusive). */
+    conflict: z.string().optional(),
   }),
 );
 export type ReproResponse = z.infer<typeof ReproResponse>;
