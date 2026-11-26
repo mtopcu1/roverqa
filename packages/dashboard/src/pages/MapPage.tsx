@@ -116,6 +116,18 @@ export function MapPage() {
         }
       />
       <ErrorNote error={map.error} />
+      {/* Re-run matching answers 202 with the derivation; say what it did, or why control refused it. */}
+      {recompute.error ? (
+        <div className="notice danger" role="alert" data-testid="rematch-result">
+          Re-run matching failed: {recompute.error instanceof Error ? recompute.error.message : String(recompute.error)}
+        </div>
+      ) : recompute.data ? (
+        <div className="notice ok" role="status" data-testid="rematch-result">
+          {recompute.data.finished_at
+            ? `Matching done · map v${recompute.data.map_version}`
+            : 'Matching started · the map updates when it finishes'}
+        </div>
+      ) : null}
       <div className="map-tabs" role="tablist" aria-label="Map views">
         {VIEWS.map((v) => (
           <button
