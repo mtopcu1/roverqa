@@ -523,9 +523,10 @@ export class Hosts {
         const message = res.error ?? 'no container id';
         this.startErrors.set(hostId, { message, at: this.ms() });
         this.log('warn', 'agent container did not start', { host_id: hostId, job_id: res.job_id, error: message });
-        // Back to the queue (another host, or this one once the problem is fixed).
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, `agent container did not start: ${message}`);
+        // Back to the queue (another host, or this one once the problem is fixed). The slot goes first: the requeue
+        // ticks, and the job may be placed again right away.
         this.finalize(s);
+        this.d.runs.onJobRejected(s.agent_id, s.job_id, `agent container did not start: ${message}`);
         continue;
       }
       this.startErrors.delete(hostId);
@@ -541,6 +542,8 @@ export class Hosts {
     const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ? AND host_id = ?', jobId, hostId);
     if (!s) return;
     this.containerGone(s, exitCode, detail);
+    // A slot is free now: start the next queued job at once, not on the next periodic tick.
+    this.d.runs.tick();
   }
 
   onDoctorResult(hostId: string, requestId: string, report: HostDoctorReport): void {
@@ -590,8 +593,8 @@ export class Hosts {
       if (s.container_id || s.state === 'stopping') this.containerGone(s, null, 'container is gone');
       else if (strict && this.ms() - Date.parse(s.created_at) > START_TIMEOUT_MS) {
         this.startErrors.set(hostId, { message: 'the container never appeared', at: this.ms() });
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, 'agent container never appeared');
         this.finalize(s);
+        this.d.runs.onJobRejected(s.agent_id, s.job_id, 'agent container never appeared');
       }
     }
     const known = new Set(slots.map((s) => s.job_id));
@@ -629,7 +632,8 @@ export class Hosts {
     }
     this.agents?.disconnectToken(s.token_id);
     this.d.db.transaction(() => {
-      this.d.db.prepare('DELETE FROM host_slots WHERE job_id = ?').run(s.job_id);
+      // Only this slot: by then the job may hold a new one (requeued and placed again).
+      this.d.db.prepare('DELETE FROM host_slots WHERE job_id = ? AND agent_id = ?').run(s.job_id, s.agent_id);
       this.d.db.prepare("UPDATE agents SET status = 'offline', current_job_id = NULL WHERE id = ?").run(s.agent_id);
     })();
   }
@@ -654,6 +658,9 @@ export class Hosts {
    * agent token) and asks the supervisor for a container. Returns the agent id for the job.assign, or null.
    */
   place(job: Job): string | null {
+    // The job's previous container (rejected or requeued) still winds down: one container per job at a time, and its
+    // slot is keyed by the job. It is placed again once that container is gone (see onAgentExited).
+    if (one(this.d.db, 'SELECT 1 FROM host_slots WHERE job_id = ?', job.id)) return null;
     const target = this.candidates()[0];
     if (!target || !this.link) return null;
     const r = this.row(target.id);
