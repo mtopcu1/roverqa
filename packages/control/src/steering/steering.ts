@@ -37,6 +37,7 @@ import {
   type FrontierScreen,
   type FrontierTarget,
   mergeAreas,
+  missionAreas,
   scoreOpenExits,
   seededRng,
   shortlist,
@@ -362,8 +363,9 @@ export class Steering {
     for (const c of claims) if (c.screen_id && c.element_key) claimedTargets.add(`${c.screen_id}#${c.element_key}`);
     const mode = job.mode;
     const random_share = mode?.kind === 'discovery' ? mode.randomness : this.cfg.random_share;
+    const screens = this.frontierScreens(projectId, run?.build_id ?? null);
     return {
-      screens: this.frontierScreens(projectId, run?.build_id ?? null),
+      screens,
       elements: [...this.elements(projectId).values()].flat(),
       current_screen_id: currentScreenId,
       distance: this.distances(projectId, currentScreenId),
@@ -373,6 +375,8 @@ export class Steering {
       persona_text: persona ? `${persona.name} ${persona.system_prompt}` : '',
       build_id: run?.build_id ?? null,
       area_steps: this.areaSteps([job.id]),
+      // A mission is never braked out of the areas it was sent to test.
+      brake_exempt: mode?.kind === 'mission' ? missionAreas(mode.goal, new Set(screens.map((x) => x.area))) : new Set(),
       cfg: { ...this.cfg, limit, random_share },
       rng,
     };
