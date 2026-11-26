@@ -313,7 +313,7 @@ export class FindingsPipeline implements FindingsFlow {
       hypothesis_id: null,
       // Sign-in after every reset, before AI-located steps or a brain-guided attempt (never start logged out).
       setup: setupPath(this.layers.sourceSteps(f), phashLookup(this.d.db)),
-      response_check: responseCheck(f),
+      response_check: responseCheck(f, this.d.policy().timing_max_host_load),
     };
     return layer ? this.layers.replayPlan(job, plan) : plan;
   }
