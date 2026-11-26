@@ -365,7 +365,7 @@ describe('agent WebSocket: RPC methods', () => {
       held_by_other: true,
       claim_id: null,
     });
-    expect((await rpc('memory.recall', { job_id: jb.job.id })).claimed_areas).toEqual([{ area: 'settings', mine: false }]);
+    expect((await rpc('memory.recall', { job_id: jb.job.id }, b)).claimed_areas).toEqual([{ area: 'settings', mine: false }]);
     expect(await rpc('claim.release', { claim_id: claim.claim_id! })).toEqual({ released: true });
     expect(await rpc('claim.acquire', { job_id: jb.job.id, area: 'settings' }, b)).toMatchObject({ granted: true });
 

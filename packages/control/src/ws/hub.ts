@@ -36,6 +36,7 @@ import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
+import { AgentScope } from './scope.js';
 
 export interface HubDeps {
   db: Db;
@@ -83,9 +84,11 @@ export class AgentHub implements AgentLink {
   private conns = new Map<string, Conn>();
   private all = new Set<Conn>();
   private shuttingDown = false;
+  private scope: AgentScope;
 
   constructor(private d: HubDeps) {
     d.runs.link = this;
+    this.scope = new AgentScope(d.db);
   }
 
   private now() {
@@ -360,7 +363,16 @@ export class AgentHub implements AgentLink {
       return;
     }
     if (msg.seq !== last + 1) throw new Error(`seq gap: expected ${last + 1}, got ${msg.seq}`);
-    await this.process(agentId, msg);
+    // A message about someone else's job is dropped but still acked, so it cannot wedge the agent's outbox.
+    let outside: string | null = null;
+    try {
+      this.scope.durable(agentId, msg);
+    } catch (e) {
+      if (!(e instanceof ControlError)) throw e;
+      outside = e.message;
+    }
+    if (outside) this.log('warn', 'dropped an agent message outside its own jobs', { agent_id: agentId, type: msg.type, reason: outside });
+    else await this.process(agentId, msg);
     this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(msg.seq, agentId);
     this.send(c, 'ack', { up_to_seq: msg.seq });
   }
@@ -436,6 +448,7 @@ export class AgentHub implements AgentLink {
   // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params above.
   private async call(agentId: string, method: RpcMethod, p: any): Promise<unknown> {
     const { map, memory, findings, blobs, store } = this.d;
+    this.scope.rpc(agentId, method, p);
     // Steering RPCs (spec §21), dispatched by name so they work as soon as the contract lists them.
     switch (method as string) {
       case 'steer.shortlist':
