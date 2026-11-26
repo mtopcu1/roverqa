@@ -28,7 +28,7 @@ import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
 import type { RawStore } from '../store/raw.js';
-import { all, findingFromRow, type Row } from '../store/rows.js';
+import { all, findingFromRow, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { Dedupe, type DedupeMatch } from './dedupe.js';
@@ -377,6 +377,22 @@ export class FindingsPipeline implements FindingsFlow {
     }
   }
 
+  /**
+   * File a confirmed finding automatically? The run it was found in decides (Launch sheet, `Run.file_issues`); without
+   * a choice there (null, or a finding outside a run) the project's `github.auto_file`. Never without a repository.
+   */
+  private autoFile(f: Finding): boolean {
+    const project = this.d.store.project(f.project_id);
+    if (!project.github) return false;
+    const run = one<{ file_issues: number | null }>(
+      this.d.db,
+      'SELECT r.file_issues FROM sessions s JOIN jobs j ON j.id = s.job_id JOIN runs r ON r.id = j.run_id WHERE s.id = ?',
+      f.reported_session_id,
+    );
+    if (run && run.file_issues !== null) return run.file_issues === 1;
+    return project.github.auto_file ?? false;
+  }
+
   private async afterReproduced(id: string): Promise<void> {
     const f = this.f.get(id);
     const policy = this.d.policy();
@@ -387,8 +403,7 @@ export class FindingsPipeline implements FindingsFlow {
       return;
     }
     this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
-    const project = this.d.store.project(f.project_id);
-    if (project.github?.auto_file) {
+    if (this.autoFile(f)) {
       try {
         await this.file(f.id, null);
       } catch (e) {

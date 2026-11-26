@@ -14,6 +14,7 @@ function setup(caps: Record<string, number | null>) {
   t = testControl({ clock });
   const ctl = t.ctl;
   appPerAgent(ctl);
+  ctl.store.putProject({ ...ctl.store.project(P), reserve_verification_slots: 0 }); // caps only
   ctl.settings.update({ usage_caps: { ...ctl.settings.get().usage_caps, ...caps } });
   const sent: { agent: string; type: DurableControlType; payload: Record<string, unknown> }[] = [];
   ctl.runs.link = {

@@ -242,3 +242,73 @@ describe('pipeline view', () => {
     expect(pipelineEvents()).toHaveLength(2);
   });
 });
+
+describe('dispatch: verification first, and slots reserved for it', () => {
+  const assigned = () => sent.filter((s) => s.type === 'job.assign').map((s) => s.payload.job as Job);
+  const discovery = (count: number) =>
+    t.ctl.runs.startRun(P, { fleet: [{ persona_id: 'per_explorer', count, mode: { kind: 'discovery', end: { kind: 'manual' } } }] });
+  const reserve = (n: number) => t.ctl.store.putProject({ ...t.ctl.store.project(P), reserve_verification_slots: n });
+  beforeEach(() => {
+    // Only this test's agents count as capacity.
+    t.ctl.db.prepare("UPDATE agents SET status = 'offline'").run();
+  });
+
+  it('hands queued verification out before queued discovery, whatever was queued first', async () => {
+    reserve(0); // order only
+    const run = discovery(1);
+    const f = await finding('A');
+    const repro = reproJob(f);
+    agent('agt_disp1');
+    t.ctl.runs.tick();
+    expect(assigned().map((j) => j.id)).toEqual([repro.id]);
+    agent('agt_disp2');
+    t.ctl.runs.tick();
+    expect(assigned().map((j) => j.kind)).toEqual(['repro', 'discovery']);
+    expect(t.ctl.store.jobsOfRun(run.id)[0]!.status).toBe('assigned');
+  });
+
+  it('never preempts a running discovery job for a new verification', async () => {
+    agent('agt_disp1');
+    const run = discovery(1);
+    const [job] = t.ctl.store.jobsOfRun(run.id);
+    expect(job!.status).toBe('assigned');
+    const repro = reproJob(await finding('A'));
+    t.ctl.runs.tick();
+    expect(t.ctl.store.job(job!.id).status).toBe('assigned');
+    expect(t.ctl.store.job(repro.id).status).toBe('queued');
+  });
+
+  it('discovery leaves the last free slot to verification; a verification job takes it', async () => {
+    for (const a of ['agt_disp1', 'agt_disp2', 'agt_disp3']) agent(a);
+    const run = discovery(3);
+    expect(
+      t.ctl.store
+        .jobsOfRun(run.id)
+        .map((j) => j.status)
+        .sort(),
+    ).toEqual(['assigned', 'assigned', 'queued']);
+    // With no verification work the reserved slot just stays free.
+    t.ctl.runs.tick();
+    expect(assigned()).toHaveLength(2);
+    const repro = reproJob(await finding('A'));
+    t.ctl.runs.tick();
+    expect(t.ctl.store.job(repro.id).status).toBe('assigned');
+    expect(t.ctl.store.jobsOfRun(run.id).filter((j) => j.status === 'queued')).toHaveLength(1);
+  });
+
+  it('with one slot in total discovery still runs (no reserve below two slots)', () => {
+    agent('agt_disp1');
+    const run = discovery(1);
+    expect(t.ctl.store.jobsOfRun(run.id)[0]!.status).toBe('assigned');
+  });
+
+  it('follows the project setting: 0 = no reserve, 2 = two slots kept', () => {
+    for (const a of ['agt_disp1', 'agt_disp2', 'agt_disp3', 'agt_disp4']) agent(a);
+    reserve(2);
+    discovery(4);
+    expect(assigned()).toHaveLength(2);
+    reserve(0);
+    t.ctl.runs.tick();
+    expect(assigned()).toHaveLength(4);
+  });
+});
