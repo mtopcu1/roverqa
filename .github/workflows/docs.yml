@@ -61,7 +61,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          # Self-hosted runners keep their pnpm store on disk; uploading it to the Actions cache only costs time there.
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Generated docs match the code
