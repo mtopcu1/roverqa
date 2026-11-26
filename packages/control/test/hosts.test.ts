@@ -235,6 +235,43 @@ describe('scheduling onto hosts', () => {
     expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([placed[1]]);
   });
 
+  it('max_agents changes apply live: raising starts waiting jobs, lowering never stops running ones', async () => {
+    const { t, link, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 1);
+    await startRun(4);
+    expect(starts()).toHaveLength(1);
+
+    // Raise: the supervisor gets the new config and the waiting jobs start at once, up to the new limit.
+    const raised = await t.call('PATCH', `/api/v1/hosts/${hostId}`, { max_agents: 3 });
+    expect(raised.body.max_agents).toBe(3);
+    expect(link.of('host.config').at(-1)!.payload.config).toMatchObject({ max_agents: 3 });
+    expect(starts()).toHaveLength(3);
+    const placed = starts().map((s) => s.payload.agents[0].job_id as string);
+    t.ctl.hosts.onAgentsStarted(
+      hostId,
+      placed.map((j, i) => ({ job_id: j, container_id: `c${i}`, error: null })),
+    );
+
+    // Lower below what runs: nothing is stopped, nothing new starts.
+    await t.call('PATCH', `/api/v1/hosts/${hostId}`, { max_agents: 1 });
+    expect(link.of('agents.stop')).toHaveLength(0);
+    for (const j of placed) expect(job(j).status).not.toBe('failed');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.agents_running).toBe(3);
+
+    // Two finish and their containers go: still at the limit (1 running), so the fourth job keeps waiting.
+    for (const j of placed.slice(0, 2)) {
+      t.ctl.runs.onJobStatus(job(j).agent_id!, j, 'completed', 'done');
+      t.ctl.hosts.onAgentExited(hostId, j, 0, null);
+    }
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(3);
+    // The last one finishes: the slot frees and the fourth job starts.
+    t.ctl.runs.onJobStatus(job(placed[2]!).agent_id!, placed[2]!, 'completed', 'done');
+    t.ctl.hosts.onAgentExited(hostId, placed[2]!, 0, null);
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(4);
+  });
+
   it('a draining host finishes running jobs but takes no new ones', async () => {
     const { t, enroll, startRun, starts } = setup();
     const hostId = await enroll('buildbox', 1);
