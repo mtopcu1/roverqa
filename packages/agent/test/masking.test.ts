@@ -146,8 +146,13 @@ describe('credential inputs from Midscene sub-steps', () => {
 describe('session host masks before upload', () => {
   let vision: MockVision;
   beforeAll(async () => {
+    // The acts type on the sign-in form: the login check says so.
     vision = await new MockVision((req, i) =>
-      req.prompt.includes('STRUCTURE') ? JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${i}` }) : 'OK',
+      req.prompt.includes('STRUCTURE')
+        ? JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${i}` })
+        : req.prompt.includes('sign-in')
+          ? '{"answer":"yes","explanation":"A sign-in form."}'
+          : 'OK',
     ).start();
   });
   afterAll(() => vision.stop());

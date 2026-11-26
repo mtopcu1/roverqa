@@ -23,6 +23,7 @@ import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import type { VisionCaller } from '../vision/client.js';
+import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult } from './gate.js';
 import { asReplayDriver, parseScrollInstruction, type ReplayDriver, substituteCredentials } from './replay.js';
 
@@ -294,8 +295,24 @@ export class ReproRunner {
     }
   }
 
+  /**
+   * A step that would type a credential outside the sign-in preamble (which runs right after a reset, on the fresh
+   * app) runs only on the sign-in form: a recorded step can have typed one elsewhere (a sign-in hop replayed while
+   * signed in). Returns an error when the screen isn't the sign-in form, before anything is typed.
+   */
+  private async credentialGate(h: ReplayDriver, s: ReproStep, index: number): Promise<string | null> {
+    if (index < 0 || s.role === 'preamble') return null;
+    const texts = [s.instruction, s.setup?.instruction, ...(s.actions ?? []).map((a) => a.text)];
+    if (!carriesCredential(...texts)) return null;
+    const a = await checkLoginScreen(this.d.vision, await h.screenshot());
+    this.d.link.sendDurable('usage', { records: [this.usage('symptom_check', a.usage, a.ms)] });
+    return a.ok ? null : credentialRefusal(a.explanation);
+  }
+
   /** One path step: a setup action, a scroll, its recorded actions (located), or an AI step from its instruction. */
   private async runStep(h: ReplayDriver, s: ReproStep, ai: boolean, index: number): Promise<string | null> {
+    const refused = await this.credentialGate(h, s, index);
+    if (refused) return refused;
     if (s.setup) return this.runSetup(h, s.setup);
     const scroll = parseScrollInstruction(s.instruction);
     if (scroll) {
