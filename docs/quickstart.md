@@ -10,6 +10,9 @@ Deeper: [reference/architecture.md](reference/architecture.md) (what each part d
 
 This quickstart uses **App next to Rover**: TaskBoard runs as a container in the compose stack. The other modes, **App at a URL** and **App inside the agent**, are in [app modes](app-modes.md).
 
+> [!TIP]
+> **Recommended for parallel agents:** the App inside the agent stack. Same `deploy/.env`, one other compose file, and every job gets its own fresh TaskBoard: [steps below](#recommended-a-fresh-app-for-every-job).
+
 ```mermaid
 flowchart LR
   subgraph compose["docker compose (one machine)"]
@@ -144,6 +147,47 @@ docker compose -f deploy/docker-compose.yml -f deploy/two-agents.yml up -d
 
 Next: [pick an app mode](app-modes.md) and [add your own app](add-your-app.md), [connect GitHub for issues](findings.md), or [add agent hosts](agent-hosts.md).
 
+## Recommended: a fresh app for every job
+
+The App inside the agent stack runs control and a host supervisor, with no fixed agents. For each job, the supervisor starts an agent container with its own TaskBoard inside, and removes it when the job ends. Several jobs run at once, verification jobs included.
+
+```mermaid
+flowchart LR
+  Control["control + dashboard<br/>(queue)"] -- "place job" --> Sup["host supervisor"]
+  Sup -- "start / remove" --> J1["job 1: agent + TaskBoard"]
+  Sup -- "start / remove" --> J2["job 2: agent + TaskBoard"]
+  Sup -- "start / remove" --> J3["job 3: agent + TaskBoard"]
+```
+
+1. **Stop the quickstart stack** if it runs (bash, in the repo). Both stacks use port 8640:
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml down
+   ```
+
+2. **Set the number of agents** (optional) in `deploy/.env`:
+
+   ```bash
+   ROVERQA_MAX_AGENTS=<MAX_AGENTS>
+   ```
+   - `<MAX_AGENTS>`: agent containers at once on this machine. Default `3`. Each runs its own Chromium and app: fit it to the machine's CPU and RAM.
+
+3. **Start it** (bash, in the repo), with the Claude token as in step 5 above:
+
+   ```bash
+   read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/app-inside-agent.yml up -d --build
+   ```
+
+Check it works (bash, in the repo):
+
+```bash
+docker compose -f deploy/app-inside-agent.yml logs bootstrap host | grep -E "app inside|joined control" ; docker ps --filter label=io.roverqa.kind=agent
+```
+
+You should see `app inside the agent at http://localhost:8080: every job gets its own fresh copy`, `joined control`, and one container per running job. **Settings → Agents & hosts** shows the host `local` with its slots in use and the running containers, live. Change its max agents there at any time: running jobs are never stopped.
+
+More machines: [add another machine in one command](agent-hosts.md#add-another-machine-in-one-command). Your own app this way: [add-your-app.md](add-your-app.md#app-inside-the-agent).
+
 ## Troubleshooting
 
 | Error | Fix |
@@ -159,6 +203,7 @@ Next: [pick an app mode](app-modes.md) and [add your own app](add-your-app.md), 
 | The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish. Check `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
 | Start over with empty data | `docker compose -f deploy/docker-compose.yml down -v` removes the volumes (map, steps, secrets, agent token). |
+| App inside the agent stack: jobs stay queued, host `local` **offline** | `docker compose -f deploy/app-inside-agent.yml logs host`. After `down -v`, run `up -d` again: bootstrap writes a new join token. |
 
 More: [troubleshooting.md](troubleshooting.md).
 
@@ -182,5 +227,8 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_PORT`, `TASKBOARD_PORT` | `8640`, `8080` | Host ports |
 | `TASKBOARD_2_PORT` | `8081` | Host port of the second TaskBoard, with `-f deploy/two-agents.yml` |
 | `ROVERQA_APP_INSTANCES` | the sample TaskBoards | App instances, one job each at a time ([several instances](add-your-app.md#give-rover-several-app-instances)) |
+| `ROVERQA_MAX_AGENTS` | `3` | App inside the agent stack: agent containers at once on this machine. Applied when it changes; the dashboard's value wins otherwise |
+| `ROVERQA_HOST_NAME` | `local` | App inside the agent stack: this machine's host name in the dashboard |
+| `ROVERQA_BIND` | `127.0.0.1` | Address the published ports listen on. Other machines that join as hosts need a private-network IP here |
 
 The Claude token is never a variable here: it lives in **Settings → Secrets** only.

@@ -18,7 +18,7 @@ Every doc uses these names, in this order:
 |---|---|
 | **App at a URL** | Your app runs anywhere the agents can reach; one URL per agent, each with a reset URL. |
 | **App next to Rover** | Your app runs as containers in Rover's compose stack, one per agent; Rover resets each through a reset URL. |
-| **App inside the agent** | Each agent container carries its own copy of the app; on [agent hosts](agent-hosts.md) every job starts a fresh one. |
+| **App inside the agent** | Each job gets its own agent container with its own copy of the app, started fresh and removed when the job ends. |
 
 ```mermaid
 flowchart LR
@@ -41,13 +41,13 @@ flowchart LR
 | | App at a URL | App next to Rover | App inside the agent |
 |---|---|---|---|
 | Pick it for | Trying Rover out | Clean repros on one machine | Clean repros on many machines |
-| What it needs | A URL the agent containers reach; one URL per agent to run agents in parallel | A container image of your app; one container per agent | An agent image built `FROM roverqa/agent` with your app in it, and [agent hosts](agent-hosts.md) |
-| How reset works | The agent calls the instance's reset URL before every session and every repro attempt | Same: the agent calls the instance's reset URL, e.g. `http://<SERVICE>:<APP_PORT>/__reset` | The agent calls a reset URL on `localhost` before every session and every repro attempt; on agent hosts each job also starts a fresh container |
+| What it needs | A URL the agent containers reach; one URL per agent to run agents in parallel | A container image of your app; one container per agent | An agent image built `FROM roverqa/agent` with your app in it; `deploy/app-inside-agent.yml` runs it, [agent hosts](agent-hosts.md) add machines |
+| How reset works | The agent calls the instance's reset URL before every session and every repro attempt | Same: the agent calls the instance's reset URL, e.g. `http://<SERVICE>:<APP_PORT>/__reset` | Each job starts a fresh container; the agent also calls a reset URL on `localhost` before every session and every repro attempt |
 | Who shares the app | Nobody while a job runs: one job per URL at a time | Nobody: one job per container at a time | Nobody: one copy per agent container |
-| Jobs at once | One per app URL you list | One per app container you list | One per agent |
+| Jobs at once | One per app URL you list | One per app container you list | Max agents per host (`ROVERQA_MAX_AGENTS`, default 3), on every host |
 | Setup | [Steps](add-your-app.md#app-at-a-url) | [Steps](add-your-app.md#app-next-to-rover) | [Steps](add-your-app.md#app-inside-the-agent) |
 
-Start with **App at a URL**. Move to **App next to Rover** or **App inside the agent** when you want several agents at once.
+For the sample app, start with **App inside the agent**: one command runs it with parallel agents ([quickstart](quickstart.md#recommended-a-fresh-app-for-every-job)). For your own app, start with **App at a URL**, and move to **App next to Rover** or **App inside the agent** when you want several agents at once.
 
 ## Fresh start
 
@@ -88,12 +88,33 @@ flowchart LR
 
 Set the instances under **Settings → Target app → App instances**: [steps](add-your-app.md#give-rover-several-app-instances).
 
+## How App inside the agent scales
+
+Control keeps the queue. A supervisor on each machine starts one agent container per job, as long as it has a free slot, and removes the container when the job ends. Verification jobs are placed the same way, each on its own fresh container.
+
+```mermaid
+flowchart LR
+  Q["queued jobs<br/>(discovery, mission, verification)"] --> C["control"]
+  C -- "place job" --> S1["supervisor: this machine<br/>max agents 3"]
+  C -- "place job" --> S2["supervisor: second machine<br/>max agents 2"]
+  S1 --> J1["container: job 1<br/>agent + app"]
+  S1 --> J2["container: job 2<br/>agent + app"]
+  S2 --> J3["container: job 3<br/>agent + app"]
+  J1 & J2 & J3 -- "steps, screens" --> C
+```
+
+- A job waits in the queue while every slot on every host is in use. A new machine takes waiting jobs as soon as it joins.
+- Raising max agents in **Settings → Agents & hosts** starts more containers at once. Lowering it never stops a running job.
+- The Hosts page lists each host's slots in use and its running containers with their job, live.
+
+Add a machine: [agent hosts](agent-hosts.md#add-another-machine-in-one-command).
+
 ## What each mode can't do
 
 | Mode | Limit |
 |---|---|
 | App at a URL | Rover can't restart your app. Without a reset URL, every session and repro attempt starts where the last one stopped. With one URL, jobs run one at a time. |
 | App next to Rover | Only agents on the compose machine reach it. Agent hosts on other machines need **App at a URL**. |
-| App inside the agent | A fresh container per job needs [agent hosts](agent-hosts.md): the compose stack's one agent container runs every job (its reset URL still resets the app before each session). Control can't reach the app, so **Settings → Health** shows the target as `warn`. |
+| App inside the agent | Needs a host supervisor: `deploy/app-inside-agent.yml` (or an [agent host](agent-hosts.md)). The quickstart's `deploy/docker-compose.yml` has no supervisor. Control can't reach the app, so **Settings → Health** shows the target as `warn`. |
 
 All three modes run web apps in a browser. Desktop apps are planned.
