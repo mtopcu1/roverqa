@@ -167,6 +167,8 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
   const run = detail.data?.run;
   const step = steps[pos] ?? null;
   const title = run && runs.data ? `Run #${runNumber(run, runs.data.items)}` : 'Session replay';
+  // Why jobs failed (e.g. no Claude token): their outcome says what to do next, so show it, not only on hover.
+  const failedJobs = (detail.data?.jobs ?? []).filter((j) => j.status === 'failed' && j.outcome_summary);
 
   return (
     <>
@@ -188,6 +190,13 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
           </Link>
         }
       />
+      {failedJobs.length > 0 && (
+        <div className="notice danger" role="alert" style={{ marginBottom: 16 }}>
+          {[...new Set(failedJobs.map((j) => j.outcome_summary))].map((m) => (
+            <div key={m}>{m}</div>
+          ))}
+        </div>
+      )}
       <div className="row" style={{ marginBottom: 20, gap: 16 }}>
         <div className="chips">
           {sessions.map((s) => {

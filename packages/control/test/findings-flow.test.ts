@@ -298,6 +298,9 @@ describe('findings flow', () => {
     gh.failOn.set('/issues', 502);
     await playRepro(['reproduced', 'reproduced', 'reproduced']);
     const f = await waitFinding(s.finding_id, 'confirmed', 'filed');
+    // `confirmed` is set before auto-filing starts: wait until that attempt has hit the injected failure, or the
+    // retry below races it (on a fast machine the auto-file then succeeds after failOn.clear()).
+    await vi.waitFor(() => expect(gh.calls.some((c) => c.path.includes('/issues'))).toBe(true));
     expect(f.status).toBe('confirmed');
     expect(f.issue).toBeNull();
     gh.failOn.clear();
