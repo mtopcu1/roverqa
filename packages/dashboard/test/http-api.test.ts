@@ -42,6 +42,32 @@ describe('HTTP client', () => {
       message: 'no such run',
     });
   });
+  it('keeps the field errors of a validation failure and shows them in the message', async () => {
+    const body = {
+      error: {
+        code: 'bad_request',
+        message: 'validation failed',
+        details: [
+          { path: 'embedder.match_threshold', message: 'Number must be less than or equal to 1' },
+          { path: 'embedder.grey_zone_candidates', message: 'Number must be less than or equal to 10' },
+        ],
+      },
+    };
+    const api = createHttpApi({ fetch: (async () => json(400, body)) as never });
+    const err = await api.call('updateSettings', { body: {} as never }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).fields).toEqual(body.error.details);
+    expect((err as Error).message).toBe(
+      'validation failed: embedder.match_threshold: Number must be less than or equal to 1; ' +
+        'embedder.grey_zone_candidates: Number must be less than or equal to 10',
+    );
+  });
+  it('keeps the message as it is when the error has no field details', async () => {
+    const api = createHttpApi({
+      fetch: (async () => json(400, { error: { code: 'bad_request', message: 'bad', details: { other: 1 } } })) as never,
+    });
+    await expect(api.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({ message: 'bad', fields: [] });
+  });
   it('rejects responses that break the contract', async () => {
     const api = createHttpApi({ fetch: (async () => json(200, { id: 'nope' })) as never });
     await expect(api.call('getFinding', { params: { finding_id: 'fnd_tb0001' } })).rejects.toBeInstanceOf(ApiRequestError);

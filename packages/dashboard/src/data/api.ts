@@ -26,15 +26,33 @@ export interface Api {
   now(): number;
 }
 
+/** A field control rejected: its dotted path in the request body and why (`details` of a 400 "validation failed"). */
+export interface FieldError {
+  path: string;
+  message: string;
+}
+
 export class ApiRequestError extends Error {
   constructor(
     readonly status: number,
     readonly code: ApiError['error']['code'] | 'network',
     message: string,
+    /** Field-level errors from control; the message lists them too, so every form shows them. */
+    readonly fields: FieldError[] = [],
   ) {
-    super(message);
+    super(fields.length ? `${message}: ${fields.map((f) => (f.path ? `${f.path}: ${f.message}` : f.message)).join('; ')}` : message);
     this.name = 'ApiRequestError';
   }
+}
+
+/** The `{path, message}` entries of an error's `details`; anything else is ignored. */
+export function fieldErrors(details: unknown): FieldError[] {
+  if (!Array.isArray(details)) return [];
+  return details.flatMap((d) =>
+    d && typeof d === 'object' && typeof (d as FieldError).message === 'string'
+      ? [{ path: typeof (d as FieldError).path === 'string' ? (d as FieldError).path : '', message: (d as FieldError).message }]
+      : [],
+  );
 }
 
 /** Fill `{name}` placeholders of an OpenAPI-style path. Throws on a missing parameter. */
@@ -104,7 +122,10 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       const json: unknown = text ? safeJson(text) : null;
       if (!res.ok) {
         const parsed = ApiError.safeParse(json);
-        if (parsed.success) throw new ApiRequestError(res.status, parsed.data.error.code, parsed.data.error.message);
+        if (parsed.success) {
+          const { code, message, details } = parsed.data.error;
+          throw new ApiRequestError(res.status, code, message, fieldErrors(details));
+        }
         throw new ApiRequestError(res.status, res.status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${res.status}`);
       }
       const schema = route.response as z.ZodType | null;
