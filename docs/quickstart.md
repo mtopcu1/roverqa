@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-26
 ---
 
 # Quickstart: Rover QA with Docker Compose
@@ -102,7 +102,7 @@ flowchart LR
    Bootstrap saves it as the secret `CLAUDE_CODE_OAUTH_TOKEN` in control. Later starts don't need it: run `docker compose -f deploy/docker-compose.yml up -d`. The first build takes a few minutes. Later starts take seconds.
 
    > [!TIP]
-   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start the run from **Runs**.
+   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start a run with **Launch** ([start a run](#start-a-run)).
 
 6. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
 
@@ -129,6 +129,19 @@ agent-1      | [roverqa-agent …] job job_… (discovery) started
 ```
 
 The first step shows up in **Live feed** about 40 seconds after `up` once the images are built.
+
+## Start a run
+
+Press **Launch** in the sidebar (or `L` anywhere outside a text field). A side sheet opens:
+
+| Part | What you set |
+|---|---|
+| **What** | Leave the text empty to explore (pick how long), or write one sentence for a mission. Paste a changelog to get one mission per change; you can edit that list |
+| **Who** | Tick personas and how many agents of each. The sheet remembers your last choice. **+ Add line** adds another persona doing something else in the same run |
+| **Where** | Each agent host with its free slots ([slot squares](agent-hosts.md#slots-in-the-launch-sheet)). Agents that don't fit wait in the queue |
+| **More options** | Build label, filing confirmed bugs to GitHub, keeping a slot free for verification ([reserved slots](agent-hosts.md#reserved-slots)) |
+
+Then **Launch** (or `Ctrl+Enter`, `⌘+Enter` on a Mac). The run shows up in **Runs**. To repeat a run, press **Run again** on its row: the sheet opens with the same what and who.
 
 ## How long it takes
 
@@ -259,7 +272,7 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
 | Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 5 again. |
 | Job fails with `Claude token missing or invalid` (or Live feed: `claude exited with code 1`), no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
-| `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then start the run from **Runs** (or repeat step 5). |
+| `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then press **Launch** in the sidebar (or repeat step 5). |
 | **Settings → Health**, vision row: `context <N> < 24000` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
