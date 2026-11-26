@@ -4,6 +4,14 @@
 import { ControlError } from '../util/errors.js';
 import { GitHubError, isEmptyRepoError, redactTokens } from './client.js';
 
+/** The project has no GitHub repository set. Shown in the dashboard as is, so no ids in it. */
+export function noGitHubRepo(): ControlError {
+  return new ControlError(
+    'unavailable',
+    'no GitHub repository is connected to this project: connect one in Settings › GitHub to file issues',
+  );
+}
+
 /** What Rover was doing when the call failed, for the message: "creating the issue", "committing the evidence", … */
 function doing(path: string): string {
   if (/\/git\/|\/contents\//.test(path)) return 'writing the evidence branch';

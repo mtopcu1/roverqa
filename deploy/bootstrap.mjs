@@ -9,8 +9,12 @@
 //      app instances (one app per agent, docs/app-modes.md) and stores the app's test credentials,
 //   4. stores CLAUDE_CODE_OAUTH_TOKEN (when passed in) as the control secret of the same name, so it never sits in an
 //      agent's environment or in deploy/.env; control hands it to agents per job,
-//   5. creates an agent token once and writes it to ROVERQA_AGENT_TOKEN_FILE (the agent container reads it),
-//   6. optionally starts a discovery run (ROVERQA_START_RUN_MINUTES), once the Claude token secret exists.
+//   5. creates an agent token once and writes it to ROVERQA_AGENT_TOKEN_FILE (the agent container reads it; set it
+//      empty when no agent service runs, e.g. deploy/app-inside-agent.yml),
+//   6. with ROVERQA_HOST_NAME: enrolls the local agent host (docs/agent-hosts.md): creates the host with
+//      ROVERQA_MAX_AGENTS and ROVERQA_HOST_AGENT_IMAGE and writes its join token to ROVERQA_JOIN_TOKEN_FILE, where the
+//      supervisor service picks it up. Again only when the supervisor has no credential for it (ROVERQA_HOST_STATE_DIR),
+//   7. optionally starts a discovery run (ROVERQA_START_RUN_MINUTES), once the Claude token secret exists.
 // Runs in the control image (`docker compose` service `bootstrap`) or on any machine with Node 22:
 //   ROVERQA_CONTROL_URL=http://localhost:8640 ROVERQA_ADMIN_PASSWORD=... node deploy/bootstrap.mjs
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +24,12 @@ const env = process.env;
 const CONTROL = (env.ROVERQA_CONTROL_URL ?? 'http://localhost:8640').replace(/\/$/, '');
 const PASSWORD = env.ROVERQA_ADMIN_PASSWORD;
 const TOKEN_FILE = env.ROVERQA_AGENT_TOKEN_FILE ?? '/shared/agent-token';
-const STATE_FILE = env.ROVERQA_BOOTSTRAP_STATE ?? `${dirname(TOKEN_FILE)}/bootstrap.json`;
+const STATE_FILE = env.ROVERQA_BOOTSTRAP_STATE ?? (TOKEN_FILE ? `${dirname(TOKEN_FILE)}/bootstrap.json` : '/shared/bootstrap.json');
+// Local agent host (App inside the agent, deploy/app-inside-agent.yml): enrolled when a name is set.
+const HOST_NAME = env.ROVERQA_HOST_NAME || null;
+const JOIN_TOKEN_FILE = env.ROVERQA_JOIN_TOKEN_FILE ?? '/shared/join-token';
+// The supervisor's state volume, mounted read-only: tells whether it still holds a credential for the host.
+const HOST_STATE_DIR = env.ROVERQA_HOST_STATE_DIR ?? '/host-state';
 const ENDPOINT_ID = env.ROVER_VISION_ENDPOINT_ID ?? 'vep_compose0001';
 // Persona for the optional first run; per_curious0001 is one of control's five default personas.
 const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_curious0001';
@@ -181,9 +190,11 @@ async function main() {
     log(`project ${project.id} (${PROJECT_NAME}) exists`);
   }
   log(
-    instances.length
-      ? `app instances: ${instances.map((i) => `${i.id} (${i.serves})`).join(', ')}`
-      : `one app at ${APP_URL}: one job at a time${APP_RESET_URL ? '' : ' (no reset URL: sessions start on the app as it is)'}`,
+    APP_MODE === 'inside_agent'
+      ? `app inside the agent at ${APP_URL}: every job gets its own fresh copy`
+      : instances.length
+        ? `app instances: ${instances.map((i) => `${i.id} (${i.serves})`).join(', ')}`
+        : `one app at ${APP_URL}: one job at a time${APP_RESET_URL ? '' : ' (no reset URL: sessions start on the app as it is)'}`,
   );
   if (!project.personas.some((p) => p.id === PERSONA_ID)) {
     await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, fallbackPersona);
@@ -215,8 +226,12 @@ async function main() {
   const hasClaudeToken = (await api('get', '/settings/secrets')).some((x) => x.name === CLAUDE_SECRET);
   if (!hasClaudeToken) log(`no ${CLAUDE_SECRET} secret yet: add it in Settings → Secrets (docs/quickstart.md step 5)`);
 
+  const previous = readState();
+
   // 4. agent token, once
-  if (existsSync(TOKEN_FILE) && readFileSync(TOKEN_FILE, 'utf8').trim()) {
+  if (!TOKEN_FILE) {
+    log('no agent token file set: no static agent in this stack');
+  } else if (existsSync(TOKEN_FILE) && readFileSync(TOKEN_FILE, 'utf8').trim()) {
     log(`agent token already in ${TOKEN_FILE}`);
   } else {
     const t = await api('post', '/tokens', { name: env.ROVERQA_AGENT_TOKEN_NAME ?? 'compose agent', scope: 'agent' });
@@ -226,7 +241,10 @@ async function main() {
     log(`agent token ${t.token.id} written to ${TOKEN_FILE}`);
   }
 
-  // 5. optional run
+  // 5. local agent host
+  const maxAgents = HOST_NAME ? await enrollHost(previous) : null;
+
+  // 6. optional run
   let runId = null;
   const minutes = Number(env.ROVERQA_START_RUN_MINUTES ?? 0);
   if (minutes > 0 && !hasClaudeToken) {
@@ -249,9 +267,78 @@ async function main() {
   }
   writeFileSync(
     STATE_FILE,
-    JSON.stringify({ project_id: project.id, persona_id: PERSONA_ID, vision_endpoint_id: ep.id, run_id: runId }, null, 2),
+    JSON.stringify(
+      { project_id: project.id, persona_id: PERSONA_ID, vision_endpoint_id: ep.id, run_id: runId, host_max_agents: maxAgents },
+      null,
+      2,
+    ),
   );
   log('done');
+}
+
+function readState() {
+  try {
+    return JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+/** The host id the supervisor holds a credential for, or null (first start, or its volume was removed). */
+function supervisorHostId() {
+  try {
+    return JSON.parse(readFileSync(`${HOST_STATE_DIR}/credential.json`, 'utf8')).host_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJoinToken(enrollment) {
+  mkdirSync(dirname(JOIN_TOKEN_FILE), { recursive: true });
+  writeFileSync(JOIN_TOKEN_FILE, enrollment.join_token.secret, { mode: 0o600 });
+  chmodSync(JOIN_TOKEN_FILE, 0o600);
+  log(`join token for host ${enrollment.host.name} written to ${JOIN_TOKEN_FILE} (valid until ${enrollment.join_token.expires_at})`);
+}
+
+/**
+ * The local agent host: created once, with ROVERQA_MAX_AGENTS slots and the agent image. ROVERQA_MAX_AGENTS is applied
+ * again only when it changed since the last bootstrap, so a value set in the dashboard survives restarts.
+ * Returns the max_agents value this bootstrap applied (kept in the state file).
+ */
+async function enrollHost(previous) {
+  const image = env.ROVERQA_HOST_AGENT_IMAGE;
+  if (!image) fail('ROVERQA_HOST_NAME is set but ROVERQA_HOST_AGENT_IMAGE is not');
+  const maxAgents = Number(env.ROVERQA_MAX_AGENTS ?? 3);
+  if (!Number.isInteger(maxAgents) || maxAgents < 0 || maxAgents > 64) fail('ROVERQA_MAX_AGENTS must be a whole number from 0 to 64');
+  const hosts = await api('get', '/hosts');
+  let host = hosts.find((h) => h.name === HOST_NAME && h.platform === 'docker' && h.status !== 'revoked');
+  const held = supervisorHostId();
+  if (host?.enrolled_at && held !== host.id) {
+    // Enrolled, but the supervisor lost its credential (its volume was removed): enroll it as a new host.
+    log(`host ${HOST_NAME} (${host.id}) is enrolled, but the supervisor holds no credential for it: adding it again`);
+    await api('delete', `/hosts/${host.id}`);
+    host = null;
+  }
+  if (!host) {
+    const e = await api('post', '/hosts', { name: HOST_NAME, platform: 'docker', max_agents: maxAgents, agent_image: image });
+    log(`host ${HOST_NAME} added (${e.host.id}): max ${maxAgents} agents, image ${image}`);
+    writeJoinToken(e);
+    return maxAgents;
+  }
+  const patch = {};
+  if (host.agent_image !== image) patch.agent_image = image;
+  if (previous.host_max_agents !== maxAgents && host.max_agents !== maxAgents) patch.max_agents = maxAgents;
+  if (Object.keys(patch).length) {
+    host = await api('patch', `/hosts/${host.id}`, patch);
+    log(
+      `host ${HOST_NAME}: ${Object.entries(patch)
+        .map(([k, v]) => `${k} ${v}`)
+        .join(', ')}`,
+    );
+  }
+  if (!host.enrolled_at) writeJoinToken(await api('post', `/hosts/${host.id}/join-token`));
+  else log(`host ${HOST_NAME} (${host.id}) is enrolled: max ${host.max_agents} agents, status ${host.status}`);
+  return maxAgents;
 }
 
 main().catch((e) => fail(e.message));

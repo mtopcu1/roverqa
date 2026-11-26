@@ -3,7 +3,7 @@
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
 import { ControlError } from '../util/errors.js';
 import { type FetchLike, GitHubClient } from './client.js';
-import { withGitHubErrors } from './errors.js';
+import { noGitHubRepo, withGitHubErrors } from './errors.js';
 import {
   buildEvidence,
   emptyContext,
@@ -38,7 +38,7 @@ export class IssueFiler {
 
   private client(project: ProjectConfig): GitHubClient {
     const gh = project.github;
-    if (!gh) throw new ControlError('unavailable', `project ${project.id} has no GitHub target configured`);
+    if (!gh) throw noGitHubRepo();
     const token = this.d.resolveSecret(gh.token_ref);
     if (!token) throw new ControlError('unavailable', `GitHub token ${gh.token_ref} is not set`);
     return new GitHubClient(token, gh.repo, this.d.fetch, this.d.apiBase);
