@@ -136,7 +136,7 @@ Press **Launch** in the sidebar (or `L` anywhere outside a text field). A side s
 
 | Part | What you set |
 |---|---|
-| **What** | Leave the text empty to explore (pick how long), write one sentence for a mission, or paste a changelog: Rover splits it into one mission per change, and you can edit that list |
+| **What** | Leave the text empty to explore (pick how long), or write one sentence for a mission. Paste a changelog to get one mission per change; you can edit that list |
 | **Who** | Tick personas and how many agents of each. The sheet remembers your last choice. **+ Add line** adds another persona doing something else in the same run |
 | **Where** | Each agent host with its free slots ([slot squares](agent-hosts.md#slots-in-the-launch-sheet)). Agents that don't fit wait in the queue |
 | **More options** | Build label, filing confirmed bugs to GitHub, keeping a slot free for verification ([reserved slots](agent-hosts.md#reserved-slots)) |
