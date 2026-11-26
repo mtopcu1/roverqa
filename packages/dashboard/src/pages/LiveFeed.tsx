@@ -1,3 +1,4 @@
+import type { Agent } from '@roverqa/shared';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { WatchHeader } from '../components/pipeline/WatchHeader.js';
@@ -18,6 +19,15 @@ export function LiveFeed() {
   const steps = useSessionSteps(ctx?.session?.id).data ?? [];
   const [pick, setPick] = useState<{ stepId: string; sub: number | null } | null>(null);
   const command = useM('commandAgent', ['listAgents']);
+  /** What the last Pause/Resume/Stop did, for the agent it was sent to. */
+  const [outcome, setOutcome] = useState<{ agentId: string; text: string } | null>(null);
+  const send = (a: Agent, cmd: AgentCommand) => {
+    setOutcome(null);
+    command.mutate(
+      { params: { agent_id: a.id }, body: { command: cmd } },
+      { onSuccess: (r) => setOutcome({ agentId: a.id, text: commandOutcome(a, cmd, r.queued) }) },
+    );
+  };
   const pipeline = usePipeline().data;
   const watching = entryOfAgent(pipeline, agentId);
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
@@ -37,24 +47,25 @@ export function LiveFeed() {
               type="button"
               className="btn"
               disabled={!agent || command.isPending}
-              onClick={() =>
-                agent &&
-                command.mutate({ params: { agent_id: agent.id }, body: { command: agent.status === 'paused' ? 'resume' : 'pause' } })
-              }
+              onClick={() => agent && send(agent, agent.status === 'paused' ? 'resume' : 'pause')}
             >
               {agent?.status === 'paused' ? 'Resume agent' : 'Pause agent'}
             </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!agent || command.isPending}
-              onClick={() => agent && command.mutate({ params: { agent_id: agent.id }, body: { command: 'stop' } })}
-            >
+            <button type="button" className="btn" disabled={!agent || command.isPending} onClick={() => agent && send(agent, 'stop')}>
               Stop agent
             </button>
           </>
         }
       />
+      {command.error ? (
+        <div className="notice danger" role="alert" data-testid="agent-command-result">
+          {command.error instanceof Error ? command.error.message : String(command.error)}
+        </div>
+      ) : outcome && outcome.agentId === agentId ? (
+        <div className="notice info" role="status" data-testid="agent-command-result">
+          {outcome.text}
+        </div>
+      ) : null}
       <div className="chips" style={{ marginBottom: 20 }}>
         {agents.map((a) => {
           const r = rows.find((x) => x.agentId === a.id);
@@ -103,4 +114,13 @@ export function LiveFeed() {
       )}
     </>
   );
+}
+
+type AgentCommand = 'pause' | 'resume' | 'stop';
+
+/** One line on what a command did. Stop acts on the job in control; pause/resume wait for an offline agent. */
+export function commandOutcome(a: Pick<Agent, 'name' | 'status'>, cmd: AgentCommand, queued: boolean): string {
+  if (cmd === 'stop') return queued ? `Stopping ${a.name}'s job.` : `${a.name} has no job to stop.`;
+  if (a.status === 'offline') return `${a.name} is offline · it will ${cmd} when it reconnects.`;
+  return `${cmd === 'pause' ? 'Pause' : 'Resume'} sent to ${a.name}.`;
 }
