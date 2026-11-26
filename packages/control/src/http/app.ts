@@ -73,6 +73,14 @@ function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] 
 
 export function createApp(ctl: Control): Hono {
   const app = new Hono();
+  // Baseline headers on every response: no framing (clickjacking), no MIME sniffing, no referrer to other sites.
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('x-content-type-options', 'nosniff');
+    c.header('x-frame-options', 'DENY');
+    if (!c.res.headers.has('content-security-policy')) c.header('content-security-policy', "frame-ancestors 'none'");
+    c.header('referrer-policy', 'same-origin');
+  });
   app.use('/api/*', csrfGuard(ctl));
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
