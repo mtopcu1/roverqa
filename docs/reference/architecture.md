@@ -67,6 +67,7 @@ Defined in `shared/src/protocol.ts` (`AgentMessage`, `ControlMessage`, `RPC_METH
 - **Agent → control:** `heartbeat`, `ack`, `rpc.request`, and durable `job.accepted/rejected/status`, `session.started/ended`, `observation`, `step`, `finding.suspect`, `repro.result`, `usage`, `account_limits`; plus `log`.
 - **Control → agent:** `welcome`, `reject`, `heartbeat.ack`, `ack`, `rpc.response`, and durable `job.assign` (job, persona, brain and vision config, briefing, credentials, resolved `secret:` refs such as the Claude token and the vision key, repro plan), `job.stop` (graceful, grace period), `agent.command` (pause/resume/wipe/reset/update), `vision.update`.
 - **Resume:** each side persists unacked durable frames. On reconnect, `hello.resume.last_control_seq` and `welcome.last_agent_seq` say where to restart. Receivers drop seqs they have already processed, and records are upserted by id. While control is unreachable, the agent keeps working and buffers to disk.
+- **Scoping:** an agent token proves which agent is talking, not what it may touch. Every job, session, finding, claim and project id in an agent's messages and RPCs must belong to a job control assigned to that agent (`ws/scope.ts`). A durable message that reaches outside is logged, acked and dropped, so it cannot wedge the outbox. An RPC that does so is answered `not_found`.
 - **Heartbeat:** every 15 s; 3 missed = offline.
 
 ## Secrets on the wire
