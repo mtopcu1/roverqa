@@ -1,0 +1,10 @@
+# Only the sample app's sources go into this build.
+*
+!examples/sample-app/package.json
+!examples/sample-app/package-lock.json
+!examples/sample-app/index.html
+!examples/sample-app/vite.config.ts
+!examples/sample-app/tsconfig.json
+!examples/sample-app/public
+!examples/sample-app/src
+!examples/sample-app/server

@@ -50,6 +50,8 @@ RUN node packages/agent/node_modules/playwright/cli.js install --with-deps chrom
  && ln -s /app/packages/agent/bin/roverqa-agent.mjs /usr/local/bin/roverqa-agent \
  && mkdir -p /var/lib/roverqa/buffer /shared && chown -R node:node /var/lib/roverqa /shared
 COPY deploy/agent-entrypoint.sh /usr/local/bin/roverqa-agent-entrypoint
+# App inside the agent: starts the app (ROVERQA_APP_START), waits for it, then runs the agent entrypoint.
+COPY deploy/app-entrypoint.sh /usr/local/bin/roverqa-app-entrypoint
 # claude refuses bypassPermissions as root; Chromium runs with --no-sandbox either way.
 USER node
 # Healthy = the agent process runs and control answers from inside this container.
