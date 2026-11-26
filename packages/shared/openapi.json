@@ -7431,6 +7431,12 @@
           },
           "vision_roles": {
             "$ref": "#/components/schemas/VisionRoles"
+          },
+          "reserve_verification_slots": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16
           }
         },
         "required": [
@@ -7440,7 +7446,8 @@
           "github",
           "known_limits",
           "personas",
-          "vision_roles"
+          "vision_roles",
+          "reserve_verification_slots"
         ],
         "additionalProperties": false
       },
@@ -12354,6 +12361,12 @@
           "vision_roles": {
             "$ref": "#/components/schemas/VisionRoles"
           },
+          "reserve_verification_slots": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16
+          },
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
           }
@@ -12367,6 +12380,7 @@
           "known_limits",
           "personas",
           "vision_roles",
+          "reserve_verification_slots",
           "created_at"
         ],
         "additionalProperties": false
@@ -12564,6 +12578,11 @@
               }
             },
             "additionalProperties": false
+          },
+          "reserve_verification_slots": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16
           }
         },
         "additionalProperties": false
@@ -14134,6 +14153,12 @@
           "changelog": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "file_issues": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -16283,12 +16308,20 @@
               "string",
               "null"
             ]
+          },
+          "file_issues": {
+            "default": null,
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
           "fleet",
           "build_id",
-          "changelog"
+          "changelog",
+          "file_issues"
         ],
         "additionalProperties": false
       },

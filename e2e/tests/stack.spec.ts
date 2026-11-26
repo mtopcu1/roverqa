@@ -148,6 +148,8 @@ test("two jobs at once: each holds its own TaskBoard, and one agent's edit is no
   expect((await fetch(`${MOCK_VISION}/__reset`, { method: 'POST' })).status).toBe(200);
   const projects = (await (await api.get('/api/v1/projects')).json()) as { id: string; personas: { id: string }[] }[];
   projectId = projects[0]!.id;
+  // Two agents, two discovery jobs at once: no slot kept for verification in this test.
+  expect((await api.patch(`/api/v1/projects/${projectId}`, { data: { reserve_verification_slots: 0 } })).status()).toBe(200);
   const res = await api.post(`/api/v1/projects/${projectId}/runs`, {
     data: {
       fleet: [{ persona_id: projects[0]!.personas[0]!.id, mode: { kind: 'discovery', end: { kind: 'duration', minutes: 10 } }, count: 2 }],

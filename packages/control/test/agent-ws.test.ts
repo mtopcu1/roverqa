@@ -324,6 +324,9 @@ describe('agent WebSocket: RPC methods', () => {
     const { RPC_METHODS } = await import('@roverqa/shared');
     await seedFixtures(srv.control, fixtures());
     appPerAgent(srv.control);
+    // Both discovery jobs run at once: no slot kept for verification here.
+    const project = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...project, reserve_verification_slots: 0 });
     const called = new Set<string>();
     const a = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'a' });
     const b = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'b' });

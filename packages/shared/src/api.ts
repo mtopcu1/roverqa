@@ -619,6 +619,8 @@ export const API_ROUTES = [
         fleet: z.array(FleetEntry).min(1),
         build_id: z.string().nullable().default(null),
         changelog: z.string().nullable().default(null),
+        /** File this run's confirmed findings to GitHub. null = the project's default (`github.auto_file`). */
+        file_issues: z.boolean().nullable().default(null),
       }),
     ),
     response: Run,

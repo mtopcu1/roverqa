@@ -23,6 +23,7 @@ import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import type { VisionCaller } from '../vision/client.js';
+import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
 import { asReplayDriver, parseScrollInstruction, type ReplayDriver, substituteCredentials } from './replay.js';
 
@@ -41,6 +42,8 @@ const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDr
 /** Inconclusive reasons shown on the finding (docs/reference/findings.md#repro). */
 export const WRONG_SCREEN = 'route ended on the wrong screen';
 export const SIGN_IN_FAILED = "couldn't get past sign-in";
+/** A date / time input didn't take the intended value, so the path didn't do what the recording did. */
+export const TYPED_VALUE = 'a typed value did not stick';
 
 export interface BrainRepro {
   /** Drive the app with the brain from the reported steps; resolves when the brain is done. Uses `hands`. */
@@ -294,8 +297,24 @@ export class ReproRunner {
     }
   }
 
+  /**
+   * A step that would type a credential outside the sign-in preamble (which runs right after a reset, on the fresh
+   * app) runs only on the sign-in form: a recorded step can have typed one elsewhere (a sign-in hop replayed while
+   * signed in). Returns an error when the screen isn't the sign-in form, before anything is typed.
+   */
+  private async credentialGate(h: ReplayDriver, s: ReproStep, index: number): Promise<string | null> {
+    if (index < 0 || s.role === 'preamble') return null;
+    const texts = [s.instruction, s.setup?.instruction, ...(s.actions ?? []).map((a) => a.text)];
+    if (!carriesCredential(...texts)) return null;
+    const a = await checkLoginScreen(this.d.vision, await h.screenshot());
+    this.d.link.sendDurable('usage', { records: [this.usage('symptom_check', a.usage, a.ms)] });
+    return a.ok ? null : credentialRefusal(a.explanation);
+  }
+
   /** One path step: a setup action, a scroll, its recorded actions (located), or an AI step from its instruction. */
   private async runStep(h: ReplayDriver, s: ReproStep, ai: boolean, index: number): Promise<string | null> {
+    const refused = await this.credentialGate(h, s, index);
+    if (refused) return refused;
     if (s.setup) return this.runSetup(h, s.setup);
     const scroll = parseScrollInstruction(s.instruction);
     if (scroll) {
@@ -621,6 +640,13 @@ export class ReproRunner {
       ...(this.located.length && p.mode !== 'brain' ? { located: this.located } : {}),
       ended_at: nowIso(),
     });
+    // A date / time input that didn't take the intended value: the path didn't do what the recording did, so a
+    // symptom that wasn't seen says nothing about the bug.
+    const typed = <P extends Pick<Attempt, 'outcome' | 'reason'>>(h: Hands, p: P): P => {
+      const m = h.takeTypedMismatches?.() ?? [];
+      if (!m.length || p.outcome !== 'not_reproduced') return p;
+      return { ...p, outcome: 'inconclusive', reason: `${TYPED_VALUE}: ${m[0]}`.slice(0, 300) };
+    };
     let mode: 'replay' | 'ai_steps' = 'replay';
     let aiFrom: number | null = null;
     let lastBreak: { at: number; why: string } | null = null;
@@ -642,13 +668,15 @@ export class ReproRunner {
         return done({ ...brain, note: b.note, outcome: 'inconclusive', reason: 'no before image for the change symptom' });
       this.beforeTrigger = null;
       const vc = await this.check(h);
-      return done({
-        ...brain,
-        note: `replay and AI steps broke at step ${brk.at + 1}; brain-guided`,
-        outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced',
-        failed_at_step: null,
-        vision_check: vc,
-      });
+      return done(
+        typed(h, {
+          ...brain,
+          note: `replay and AI steps broke at step ${brk.at + 1}; brain-guided`,
+          outcome: vc?.answer === 'yes' ? ('reproduced' as const) : ('not_reproduced' as const),
+          failed_at_step: null,
+          vision_check: vc,
+        }),
+      );
     };
     for (;;) {
       let h: ReplayDriver | null = null;
@@ -675,7 +703,7 @@ export class ReproRunner {
             : r.diverged
               ? `${r.diverged.why}; went on`
               : null;
-          return done({ mode, note, failed_at_step: null, ...v });
+          return done(typed(h, { mode, note, failed_at_step: null, ...v }));
         }
         if (r.why === 'stopped') return done({ mode, note: 'stopped', outcome: 'error', failed_at_step: r.at, vision_check: null });
         lastBreak = r;
