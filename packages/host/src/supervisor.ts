@@ -26,7 +26,7 @@ import {
   type HostRuntimeConfig,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { type ContainerSummary, type Docker, DockerError } from './docker.js';
+import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
@@ -608,6 +608,13 @@ export class Supervisor {
     const id = this.o.selfContainerId;
     const self = id ? await this.o.docker.inspect(id) : null;
     if (!self) throw new Error('the supervisor does not run in a container it can see; update it by hand (docker pull + docker run)');
+    // The new container gets this one's Docker socket and credential: only a newer version of the same image may
+    // take over, never an image control names freely (that would be root on this machine for whoever runs control).
+    const own = self.Config.Image ? imageRepository(self.Config.Image) : null;
+    if (!own || imageRepository(image) !== own)
+      throw new Error(
+        `refusing to replace the supervisor with ${image}: only ${own ?? 'its own image'} tags are allowed; update it by hand`,
+      );
     await this.o.docker.pull(image);
     const name = this.selfName(self.Name);
     const old = `${name}-old-${this.now().getTime()}`;

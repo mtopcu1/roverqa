@@ -126,6 +126,12 @@ export function splitImage(image: string): { fromImage: string; tag: string } {
   return { fromImage: image, tag: 'latest' };
 }
 
+/** Repository of an image reference, without tag or digest; Docker Hub's implicit prefixes removed. */
+export function imageRepository(image: string): string {
+  const repo = splitImage(image.split('@')[0]!).fromImage.toLowerCase();
+  return repo.replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, '').replace(/^library\//, '');
+}
+
 /** Docker multiplexes stdout/stderr of non-TTY containers in 8-byte-header frames. */
 export function demuxLogs(buf: Buffer): string {
   const out: Buffer[] = [];
