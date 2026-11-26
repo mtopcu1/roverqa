@@ -55,5 +55,9 @@ export interface Hands {
    */
   browserAction?(action: 'back' | 'reload' | 'resize_narrow' | 'resize_restore'): Promise<{ ok: boolean; detail: string }>;
   stats(): VisionCallStats;
+  /** A date / time input that didn't take the intended value (see runtime/typed-value.ts). */
+  noteTypedMismatch?(message: string): void;
+  /** The mismatches noted since the last call, and clear them. */
+  takeTypedMismatches?(): string[];
   close(): Promise<void>;
 }
