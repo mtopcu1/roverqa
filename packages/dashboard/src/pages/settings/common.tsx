@@ -195,6 +195,7 @@ export function NumField({
   value,
   onChange,
   min,
+  max,
   step,
   placeholder,
   nullable,
@@ -204,6 +205,8 @@ export function NumField({
   value: number | null;
   onChange: (v: number | null) => void;
   min?: number;
+  /** Control's upper limit: a larger value is lowered to it while typing. */
+  max?: number;
   step?: number;
   placeholder?: string;
   nullable?: boolean;
@@ -216,10 +219,15 @@ export function NumField({
         className="input"
         type="number"
         min={min}
+        max={max}
         step={step}
         placeholder={placeholder ?? (nullable ? 'off' : undefined)}
         value={value ?? ''}
-        onChange={(e) => onChange(e.target.value === '' ? (nullable ? null : (min ?? 0)) : Number(e.target.value))}
+        onChange={(e) => {
+          if (e.target.value === '') return onChange(nullable ? null : (min ?? 0));
+          const n = Number(e.target.value);
+          onChange(max !== undefined && n > max ? max : n);
+        }}
       />
       {hint && <span className="field-hint">{hint}</span>}
     </label>
