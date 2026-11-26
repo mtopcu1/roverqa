@@ -35,6 +35,8 @@ import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-p
 export interface FixtureOptions {
   /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
   queueDemo?: boolean;
+  /** Add offline agents left behind by earlier runs (ephemeral containers), one of them seen a minute ago. Default true. */
+  staleAgents?: boolean;
   /** Real-time clock (injected in tests). */
   clock?: () => number;
   /** Replay speed (virtual ms per real ms). Default 3. */
@@ -108,6 +110,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
   const now = () => replayStart + (realNow() - t0) * speed;
   // A repro running and three findings queued, so the Queue view and Watch live have something to show.
   if (opts.queueDemo !== false) addQueueDemo(data, now());
+  if (opts.staleAgents !== false) addStaleAgents(data, now());
   // Host timestamps in the sample are newer than the replay start: shift them so the newest sits at "now".
   {
     const stamps = hosts.flatMap((h) => [h.created_at, h.last_seen_at].filter((x): x is string => !!x)).map(Date.parse);
@@ -1024,4 +1027,24 @@ function fixtureAnalysing(f: Finding, at: string): ReproAnalysis {
     started_at: at,
     ended_at: null,
   };
+}
+
+/**
+ * Ephemeral agents keep an offline record after their run: five gone for hours, one that stopped a
+ * minute ago. The dashboard lists only the recent one and hides the rest behind "+N offline".
+ */
+function addStaleAgents(data: FixtureBundle, now: number): void {
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  const old = ['compose-agent-3', 'compose-agent-4', 'compose-agent-5', 'host-b-1', 'host-b-2'];
+  const make = (name: string, seen: string): FixtureBundle['agents'][number] => ({
+    id: `agt_old${name.replace(/[^a-z0-9]/g, '')}`,
+    name,
+    platform: 'linux-container',
+    version: '0.1.0',
+    status: 'offline',
+    current_job_id: null,
+    last_heartbeat_at: seen,
+    created_at: ago(30 * 3_600_000),
+  });
+  data.agents.push(...old.map((n, i) => make(n, ago((i + 2) * 3_600_000))), make('host-b-3', ago(60_000)));
 }

@@ -17,6 +17,7 @@ import {
   screenFlags,
   seesChips,
   shotFor,
+  splitAgents,
   stepsPerHour,
   summarizeUsage,
 } from '../src/data/derive.js';
@@ -92,6 +93,31 @@ describe('runs and agents', () => {
     expect(agentBadge({ status: 'busy' }, { kind: 'discovery' })).toEqual({ label: 'Running', tone: 'accent' });
     expect(agentBadge({ status: 'online' }, null).label).toBe('Idle');
     expect(agentBadge({ status: 'offline' }, null).label).toBe('Offline');
+  });
+  it('lists online and recently active agents and collapses old offline ones', () => {
+    const now = Date.parse('2026-11-26T12:00:00Z');
+    const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+    const a = (id: string, status: 'online' | 'busy' | 'paused' | 'offline', seen: string | null, job: string | null = null) => ({
+      id,
+      status,
+      current_job_id: job,
+      last_heartbeat_at: seen,
+    });
+    const agents = [
+      a('agt_busy', 'busy', ago(0), 'job_1'),
+      a('agt_idle', 'online', ago(1)),
+      a('agt_paused', 'paused', ago(30)),
+      a('agt_just_left', 'offline', ago(9)),
+      a('agt_old', 'offline', ago(11)),
+      a('agt_never', 'offline', null),
+      a('agt_stale_job', 'offline', ago(120), 'job_2'),
+    ];
+    const { shown, offline } = splitAgents(agents, now);
+    expect(shown.map((x) => x.id)).toEqual(['agt_busy', 'agt_idle', 'agt_paused', 'agt_just_left', 'agt_stale_job']);
+    expect(offline.map((x) => x.id)).toEqual(['agt_old', 'agt_never']);
+    // The agent a page is looking at always keeps its row.
+    expect(splitAgents(agents, now, 'agt_old').shown.map((x) => x.id)).toContain('agt_old');
+    expect(splitAgents([], now)).toEqual({ shown: [], offline: [] });
   });
   it('numbers runs by creation order and computes the planned end', () => {
     const running = b.runs.find((r) => r.status === 'running')!;
