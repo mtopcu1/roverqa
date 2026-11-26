@@ -506,6 +506,33 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       data.project.personas = data.project.personas.filter((p) => p.id !== a.params?.persona_id);
       return { ok: true };
     },
+    // Same rules as control (persona-stats.ts): finding → session → job → persona; repro jobs don't count.
+    listPersonaStats: () => {
+      const live = ['assigned', 'starting', 'running', 'paused', 'stopping'];
+      const jobs = data.jobs.filter((j) => j.kind !== 'repro');
+      const jobOfSession = new Map(data.sessions.map((s) => [s.id, s.job_id]));
+      const personaOfJob = new Map(jobs.map((j) => [j.id, j.persona_id]));
+      const found = data.findings
+        .filter((f) => f.status === 'confirmed' || f.status === 'filed')
+        .sort((a, b) => b.reported_at.localeCompare(a.reported_at));
+      return data.project.personas.map((p) => {
+        const mine = jobs.filter((j) => j.persona_id === p.id);
+        const bugs = found.filter((f) => personaOfJob.get(jobOfSession.get(f.reported_session_id) ?? '') === p.id);
+        const last =
+          mine
+            .map((j) => j.started_at ?? j.created_at)
+            .sort()
+            .at(-1) ?? null;
+        return {
+          persona_id: p.id,
+          runs: new Set(mine.map((j) => j.run_id).filter(Boolean)).size,
+          bugs_found: bugs.length,
+          last_run_at: last,
+          running: mine.some((j) => live.includes(j.status)),
+          recent_findings: bugs.slice(0, 3).map((f) => ({ id: f.id, title: f.title, severity: f.severity, reported_at: f.reported_at })),
+        };
+      });
+    },
     listAppInstances: () => {
       const active = ['assigned', 'starting', 'running', 'paused', 'stopping'];
       const holding = data.jobs.filter((j) => j.app_instance && active.includes(j.status));
