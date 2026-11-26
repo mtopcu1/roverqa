@@ -4,6 +4,7 @@ import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { Api, CallArgs } from './api.js';
+import { withFinding } from './file-issue.js';
 
 interface Ctx {
   api: Api;
@@ -54,6 +55,25 @@ export function useM<O extends OperationId>(op: O, invalidate: OperationId[] = [
     onSuccess: () => {
       for (const o of invalidate) qc.invalidateQueries({ queryKey: [o] });
     },
+  });
+}
+
+/**
+ * File a confirmed finding as a GitHub issue. Control answers with the filed finding (issue included), so it goes into
+ * every cached findings list and the finding's own query at once; the page shows "Open issue #N" without waiting for a
+ * refetch. The finding queries are invalidated either way (a 409 means someone else filed it: show that too).
+ */
+export function useFileIssue() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (findingId: string) =>
+      api.call('findingAction', { params: { finding_id: findingId }, body: { action: 'file_issue', note: null } }),
+    onSuccess: (f) => {
+      qc.setQueriesData<ApiResponse<'listFindings'>>({ queryKey: ['listFindings'] }, (page) => withFinding(page, f));
+      qc.setQueryData(qk('getFinding', { params: { finding_id: f.id } }), f);
+    },
+    onSettled: () => Promise.all(['listFindings', 'getFinding', 'getProject'].map((o) => qc.invalidateQueries({ queryKey: [o] }))),
   });
 }
 
