@@ -52,6 +52,14 @@ export interface JobResult {
   steps: number;
 }
 
+/** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
+export function brainErrorDetail(error: string): string {
+  const said = error.trim().slice(0, 300);
+  if (/not logged in|\/login|invalid api key|oauth|authenticat|unauthorized|\b401\b/i.test(said))
+    return `Claude token missing or invalid (claude said: "${said}"). Create one with \`claude setup-token\`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.`;
+  return `the brain made no move (claude said: "${said}")`;
+}
+
 /** Deadline from the job's mode (SPEC §8): mission timeout or discovery duration. */
 export function jobDeadline(a: JobAssignment, start: Date, maxMinutes: number | null = null): Date | null {
   let minutes: number | null = null;
@@ -164,7 +172,12 @@ export class JobRunner {
         detail = 'stopped';
       } else if (end === 'error') {
         status = 'failed';
-        detail = brainResult?.error ?? 'brain failed';
+        detail = brainResult?.error ? brainErrorDetail(brainResult.error) : 'brain failed';
+      } else if (steps === 0 && brainResult?.toolCalls === 0 && brainResult.error) {
+        // claude answered every turn with an error and never called a tool (no token: "Not logged in"). Not a
+        // finished exploration: fail the job and say why, instead of reporting it completed with nothing done.
+        status = 'failed';
+        detail = brainErrorDetail(brainResult.error);
       } else {
         detail = this.host?.doneResult ? `${this.host.doneResult.outcome}: ${this.host.doneResult.summary}` : (end ?? null);
       }
