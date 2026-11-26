@@ -147,6 +147,8 @@ describe('API contract', () => {
     const old = await op('putPersona', `/api/v1/projects/${created.id}/personas/per_tester`, { method: 'PUT', body: persona });
     expect(old).toMatchObject({ avatar: null, tagline: '' });
     // Stats: findings → session → job → persona; repro jobs and unconfirmed findings don't count.
+    // Run 3's jobs are live in the fixtures, but their agents are offline, so the lost-agent sweep may have failed them.
+    t.ctl.db.prepare("UPDATE jobs SET status = 'running' WHERE run_id = 'run_tb0003'").run();
     const stats = await op('listPersonaStats', `/api/v1/projects/${P}/persona-stats`);
     const by = Object.fromEntries(stats.map((s: { persona_id: string }) => [s.persona_id, s]));
     expect(by.per_explorer).toMatchObject({ runs: 2, bugs_found: 4, running: true });
