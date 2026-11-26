@@ -96,6 +96,8 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 | `flaky`, `not_reproduced`, `rejected_at_gate` | **Re-run repro**, **Dismiss** |
 | `rejected`, `dropped`, `known_limit` | **Re-run repro** |
 
+**Dismiss** during a repro stops it: queued repro jobs are cancelled, and results of a job already running are ignored.
+
 **Download all as PDF** is always there. If filing fails, the message above the buttons says what GitHub refused and what to do.
 
 ## Look at the evidence

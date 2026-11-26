@@ -1150,8 +1150,31 @@ export class ReproLayers {
     this.d.db.prepare('UPDATE repro_layer_jobs SET done = 1 WHERE job_id = ?').run(jobId);
   }
 
+  /**
+   * The user ended a running verification (rejected the finding, or marked it a known limit): its queued layer jobs
+   * are cancelled, late results of the ones already handed out are ignored, and no further layer is tried.
+   */
+  stopVerification(findingId: string, why: string): Finding {
+    this.cancelOpenJobs(findingId, why);
+    this.verdicts.delete(findingId);
+    const f = this.f.get(findingId);
+    const a = f.repro_analysis;
+    if (a?.status !== 'running') return f;
+    for (const h of a.hypotheses)
+      if (h.status === 'pending' || h.status === 'running') {
+        h.status = 'skipped';
+        h.note = `not tried: ${why}`;
+        h.ended_at = this.now();
+      }
+    a.status = 'done';
+    a.note = [why, a.note].filter(Boolean).join('. ');
+    a.ended_at = this.now();
+    this.log('info', 'verification stopped', { finding_id: f.id, why });
+    return this.save(f.id, a);
+  }
+
   /** Close the finding's open layer jobs (a re-run): queued ones are cancelled, late results are ignored. */
-  private cancelOpenJobs(findingId: string): void {
+  private cancelOpenJobs(findingId: string, why = 'superseded by a new verification'): void {
     for (const r of all<{ job_id: string }>(
       this.d.db,
       'SELECT job_id FROM repro_layer_jobs WHERE finding_id = ? AND done = 0',
@@ -1164,7 +1187,7 @@ export class ReproLayers {
         ...job,
         status: 'cancelled',
         ended_at: this.now(),
-        outcome_summary: 'superseded by a new verification',
+        outcome_summary: why,
       };
       this.d.store.putJob(cancelled);
       this.d.bus.publish(job.project_id, { type: 'job.updated', job: cancelled });

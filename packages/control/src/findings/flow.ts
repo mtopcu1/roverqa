@@ -149,6 +149,13 @@ export class FindingsPipeline implements FindingsFlow {
     });
   }
 
+  onDismissed(finding: Finding): Promise<void> {
+    return this.serial(finding.id, async () => {
+      const f = this.f.get(finding.id);
+      this.layers.stopVerification(f.id, `verification stopped: the finding was set to ${f.status} by a user`);
+    });
+  }
+
   async onReproResult(finding: Finding, _attempt: ReproAttempt): Promise<void> {
     await this.serial(finding.id, async () => {
       const cur = this.f.get(finding.id);
@@ -264,6 +271,9 @@ export class FindingsPipeline implements FindingsFlow {
    * finding moves to repro_queued and layer 1 is queued (or, with the layers off, the full path).
    */
   private async startVerification(finding: Finding): Promise<void> {
+    // The verdict comes in through the project's job.updated events. A project created after control started (or a
+    // finding retried or unmerged before anything else of its project was triaged) has no subscription yet.
+    this.watch(finding.project_id);
     let f = finding;
     if (f.repro_path.length === 0) {
       let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory, phashLookup(this.d.db));
