@@ -55,6 +55,8 @@ flowchart LR
 2. **Start:** `docker compose -f deploy/docker-compose.yml up -d --build`, handing it your Claude token once.
 3. **Watch:** open `http://localhost:8640` → **Live feed**. An agent explores the TaskBoard sample app.
 
+Recommended for parallel agents: `deploy/app-inside-agent.yml`, where every job gets its own fresh app ([a fresh app for every job](docs/quickstart.md#recommended-a-fresh-app-for-every-job)). macOS and Windows: [Docker Desktop notes](docs/quickstart.md#macos-and-windows).
+
 Full steps: [docs/quickstart.md](docs/quickstart.md). Then [vision model setup](docs/vision-model-setup.md), [app modes](docs/app-modes.md) (where your app runs) and [add your own app](docs/add-your-app.md).
 
 ## Important

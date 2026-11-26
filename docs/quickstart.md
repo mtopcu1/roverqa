@@ -11,7 +11,9 @@ Deeper: [reference/architecture.md](reference/architecture.md) (what each part d
 This quickstart uses **App next to Rover**: TaskBoard runs as a container in the compose stack. The other modes, **App at a URL** and **App inside the agent**, are in [app modes](app-modes.md).
 
 > [!TIP]
-> **Recommended for parallel agents:** the App inside the agent stack. Same `deploy/.env`, one other compose file, and every job gets its own fresh TaskBoard: [steps below](#recommended-a-fresh-app-for-every-job).
+> **Recommended for parallel agents:** the App inside the agent stack. Same `deploy/.env`, one other compose file, and every job gets its own fresh TaskBoard. To start there, do steps 1–4, then go to [a fresh app for every job](#recommended-a-fresh-app-for-every-job) instead of step 5.
+>
+> On macOS or Windows (Docker Desktop)? Read [macOS and Windows](#macos-and-windows) first.
 
 ```mermaid
 flowchart LR
@@ -71,12 +73,22 @@ flowchart LR
    ROVERQA_START_RUN_MINUTES=15
    ```
 
-   - `<ADMIN_PASSWORD>`: the dashboard login.
+   These lines are already in the file: change their values in place, don't add second copies.
+
+   - `<ADMIN_PASSWORD>`: the dashboard login. Control keeps the value from its **first** start: changing it later only works after `down -v` (deletes all data).
    - `<ENCRYPTION_KEY>`: any long random string, e.g. from `openssl rand -hex 32`. Keep it.
-   - `<VISION_BASE_URL>`: the endpoint, ending in `/v1`. Self-hosted: `http://<GPU_HOST>:8000/v1`, with `<GPU_HOST>` as **the containers see it** (not `localhost`). OpenRouter: `https://openrouter.ai/api/v1`.
+   - `<VISION_BASE_URL>`: the endpoint, ending in `/v1`. Self-hosted: `http://<GPU_HOST>:8000/v1`, with `<GPU_HOST>` as **the containers see it** (not `localhost`). A server on this same machine: `172.17.0.1` on Linux (it must listen on all interfaces, not only `127.0.0.1`), `host.docker.internal` on Docker Desktop. OpenRouter: `https://openrouter.ai/api/v1`.
    - `<VISION_MODEL>`: the model exactly as `/models` lists it, e.g. `Qwen/Qwen3-VL-8B-Instruct-FP8` (vLLM) or `qwen/qwen3-vl-8b-instruct` (OpenRouter).
    - `<VISION_KEY>`: the endpoint's key; `none` for a self-hosted server. Bootstrap stores it in **Settings → Secrets**.
    - `ROVERQA_START_RUN_MINUTES`: starts a 15-minute discovery run right away. Use `0` to start runs from the dashboard.
+
+   Check it works (bash, in the repo): this prints the names of the required settings that have a value, never the values.
+
+   ```bash
+   grep -oE '^(ROVERQA_ADMIN_PASSWORD|ROVERQA_ENCRYPTION_KEY|ROVER_VISION_BASE_URL|ROVER_VISION_MODEL)=.' deploy/.env | cut -d= -f1
+   ```
+
+   You should see all four names, once each.
 
 5. Build and start everything, handing the Claude token to bootstrap once (bash, in the repo). `read -s` keeps the token out of your shell history and off the screen; paste it when asked:
 
@@ -93,6 +105,8 @@ flowchart LR
    > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start the run from **Runs**.
 
 6. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
+
+   Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and **Settings → Health → Brain** warns.
 
 > [!WARNING]
 > Never put the Claude token in `deploy/.env`, a compose file or an image. It belongs in **Settings → Secrets** only. `deploy/.env` still holds the admin password and encryption key: it is git-ignored, so never commit it.
@@ -159,7 +173,7 @@ flowchart LR
   Sup -- "start / remove" --> J3["job 3: agent + TaskBoard"]
 ```
 
-1. **Stop the quickstart stack** if it runs (bash, in the repo). Both stacks use port 8640:
+1. **Stop the quickstart stack** if you started it in step 5 (bash, in the repo). Both stacks use port 8640. Skip this if you came here after step 4:
 
    ```bash
    docker compose -f deploy/docker-compose.yml down
@@ -184,19 +198,67 @@ Check it works (bash, in the repo):
 docker compose -f deploy/app-inside-agent.yml logs bootstrap host | grep -E "app inside|joined control" ; docker ps --filter label=io.roverqa.kind=agent
 ```
 
-You should see `app inside the agent at http://localhost:8080: every job gets its own fresh copy`, `joined control`, and one container per running job. **Settings → Agents & hosts** shows the host `local` with its slots in use and the running containers, live. Change its max agents there at any time: running jobs are never stopped.
+You should see `app inside the agent at http://localhost:8080: every job gets its own fresh copy`, `joined control`, and one container per running job. No run, no containers: the list stays empty until a run starts (and without a Claude token, bootstrap starts none). For the first minute, until the host joins, **Settings → Health → Agents** may warn. **Settings → Agents & hosts** shows the host `local` with its slots in use and the running containers, live. Change its max agents there at any time: running jobs are never stopped.
 
 More machines: [add another machine in one command](agent-hosts.md#add-another-machine-in-one-command). Your own app this way: [add-your-app.md](add-your-app.md#app-inside-the-agent).
+
+## macOS and Windows
+
+Rover is developed and tested on Linux. Docker Desktop runs the same stacks; these are the differences.
+
+| Step | macOS (zsh) | Windows (PowerShell 7.2 or newer) |
+|---|---|---|
+| 3: copy settings | same as bash | `Copy-Item deploy/.env.example deploy/.env` |
+| 4: encryption key | `openssl rand -hex 32` | `[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))` |
+| 4: vision server on this machine | `host.docker.internal` | `host.docker.internal` |
+| 5: start with the token | see below | see below |
+
+Step 5 on macOS (zsh, the default shell: its `read` takes the prompt differently from bash):
+
+```bash
+read -rs 'CLAUDE_CODE_OAUTH_TOKEN?Claude token: ' && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+Step 5 on Windows (PowerShell, in the repo):
+
+```powershell
+$env:CLAUDE_CODE_OAUTH_TOKEN = Read-Host 'Claude token' -MaskInput; docker compose -f deploy/docker-compose.yml up -d --build; Remove-Item Env:CLAUDE_CODE_OAUTH_TOKEN
+```
+
+For the App inside the agent stack, use `deploy/app-inside-agent.yml` in the same commands. If agent containers stop with exit code `137`, raise Docker Desktop's memory limit (**Settings → Resources**) or lower `ROVERQA_MAX_AGENTS`.
+
+## Upgrade
+
+Pull and rebuild (bash, in the repo). Data stays in the volumes; best done between runs:
+
+```bash
+git pull && docker compose -f deploy/app-inside-agent.yml up -d --build
+```
+
+Use the compose file you started with. Check it works: `curl -s http://localhost:8640/api/v1/health` shows the new `version`.
+
+## Uninstall
+
+Stop everything and delete the data, the images and the repo (bash, in the repo). This deletes all runs, maps and secrets:
+
+```bash
+docker compose -f deploy/app-inside-agent.yml down -v --rmi all && cd .. && rm -rf roverqa
+```
+
+Use the compose file you started with. Check it works: `docker ps -a --filter label=io.roverqa.kind=agent` lists nothing. Base images (`node`, Playwright) and one unnamed volume can stay: `docker image prune -a` and `docker volume prune` remove unused ones, machine-wide.
 
 ## Troubleshooting
 
 | Error | Fix |
 |---|---|
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | You skipped step 3/4: create `deploy/.env` from `deploy/.env.example`. |
+| `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` (or `401 … wrong password`) | Control keeps the password from its first start. Put the first value back in `deploy/.env`, or start over with `down -v` (deletes all data). |
+| Build fails with `self-signed certificate in certificate chain` or apt can't reach its mirrors | Your network re-signs or filters HTTPS (corporate proxy). Build on a network without it, or set `ROVERQA_AGENT_BASE` to the published agent image ([.env.example](../deploy/.env.example)) to skip the heaviest build. |
+| **Settings → Health**, embedder row: `ENOTFOUND huggingface.co` or `fetch failed` | Control downloads the embedder from `huggingface.co` on first start. Allow that host, then restart control. |
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
 | Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 5 again. |
-| Live feed: `claude exited with code 1`, no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
+| Job fails with `Claude token missing or invalid` (or Live feed: `claude exited with code 1`), no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then start the run from **Runs** (or repeat step 5). |
 | **Settings → Health**, vision row: `context <N> < 24000` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
