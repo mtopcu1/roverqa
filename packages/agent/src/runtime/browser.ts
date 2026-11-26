@@ -60,7 +60,42 @@ export function midsceneModelConfig(
 
 const POINTER_ACTIONS = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'Input']);
 
-type DeviceActionLike = { name: string; call: (param: Record<string, unknown>, ctx: unknown) => Promise<unknown> };
+export type DeviceActionLike = { name: string; call: (param: Record<string, unknown>, ctx: unknown) => Promise<unknown> };
+
+/**
+ * Why a direct navigation to `url` is refused, or null when it is allowed: only http(s) pages on the app's own
+ * origin. Links the app itself shows can still be followed by clicking them, like a user would.
+ */
+export function navigationBlockReason(url: unknown, appUrl: string): string | null {
+  const app = new URL(appUrl);
+  let u: URL;
+  try {
+    u = new URL(String(url ?? ''), app);
+  } catch {
+    return `not a valid URL: ${String(url).slice(0, 100)}`;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return `only http(s) pages of the app can be opened, not ${u.protocol} URLs`;
+  if (u.origin !== app.origin)
+    return `only pages of the app under test (${app.origin}) can be opened directly; click links in the app instead`;
+  return null;
+}
+
+/** Replace Midscene's `Navigate` action (in place) with one that refuses URLs outside the app. */
+export function guardNavigation(space: DeviceActionLike[], appUrl: string): void {
+  for (let i = 0; i < space.length; i++) {
+    const a = space[i]!;
+    if (a.name !== 'Navigate') continue;
+    const call = a.call;
+    space[i] = {
+      ...a,
+      call: async (param, ctx) => {
+        const reason = navigationBlockReason(param?.url, appUrl);
+        if (reason) throw new Error(`Navigate refused: ${reason}`);
+        return call({ ...param, url: new URL(String(param.url), appUrl).href }, ctx);
+      },
+    };
+  }
+}
 
 export class BrowserHands implements Hands {
   private browser: Browser | null = null;
@@ -115,7 +150,21 @@ export class BrowserHands implements Hands {
       screenshotShrinkFactor: Math.max(1, 1 / this.opts.vision.cost.screenshot_scale),
     } as never);
     this.installPngScreenshots();
+    this.installNavigationGuard();
     this.installDeepLocate();
+  }
+
+  /**
+   * Midscene's planner has a `Navigate` action that opens any URL, file:// included. The planner reads the target
+   * app's screens, so app content could steer it to local files (agent token, app secrets) or to another site.
+   */
+  private installNavigationGuard(): void {
+    const space = this.agent?.fullActionSpace as DeviceActionLike[] | undefined;
+    if (!Array.isArray(space)) {
+      this.log('navigation guard not installed: Midscene action space not found');
+      return;
+    }
+    guardNavigation(space, this.opts.appUrl);
   }
 
   /**
