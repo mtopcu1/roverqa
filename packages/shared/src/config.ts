@@ -174,17 +174,6 @@ export type BrainConfig = z.infer<typeof BrainConfig>;
 // Personas, modes, fleets, timeouts
 // ---------------------------------------------------------------------------------------------------------------
 
-/** True for a time zone Intl (and so the browser) accepts. */
-function isTimeZone(tz: string): boolean {
-  if (!tz) return false;
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export const Persona = named(
   'Persona',
   z.object({
@@ -200,7 +189,16 @@ export const Persona = named(
     act_granularity: z.enum(['coarse', 'fine']).default('coarse'),
     locale: z.string().default('en-US'),
     /** IANA zone the browser runs in; one Intl doesn't know would make the browser refuse to start. */
-    timezone: z.string().refine(isTimeZone, 'must be an IANA time zone, e.g. Europe/Berlin').default('UTC'),
+    timezone: z
+      .string()
+      .refine((tz) => {
+        try {
+          return !!tz && !!new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        } catch {
+          return false;
+        }
+      }, 'must be an IANA time zone, e.g. Europe/Berlin')
+      .default('UTC'),
     /** Brain model override for this persona. */
     brain_model: z.string().nullable().default(null),
   }),
