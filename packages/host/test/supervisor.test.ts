@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CloseCode, type HostResources, HOST_CONTAINER_LABELS as L } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Docker, demuxLogs, splitImage } from '../src/docker.js';
+import { Docker, demuxLogs, imageRepository, splitImage } from '../src/docker.js';
 import { parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
 import { FakeDocker, FakeSocket, muxed } from './fakes.js';
@@ -455,6 +455,35 @@ describe('update', () => {
     await nextSup.cleanupOldSelf();
     expect(docker.containers.has(SELF)).toBe(false);
     expect(docker.containers.has(next.Id)).toBe(true);
+  });
+
+  it.each(['attacker/host:0.2.0', 'ghcr.io/attacker/roverqa/host:0.2.0', 'roverqa/host-evil:0.2.0', 'alpine@sha256:' + 'a'.repeat(64)])(
+    'refuses to replace itself with an image from another repository (%s)',
+    async (image) => {
+      const SELF = 'self'.padEnd(64, 'f');
+      const { docker, connect, sup } = setup({ selfContainerId: SELF });
+      docker.add({
+        Id: SELF,
+        Name: 'roverqa-host',
+        Image: 'roverqa/host:0.1.0',
+        Env: [],
+        Labels: {},
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'] },
+      });
+      const { ws } = await connect();
+      ws.deliver('host.update', { request_id: 'u1', agent_image: null, supervisor_image: image });
+      await sup.idle();
+      expect(ws.of('update.result').at(-1)!.payload).toMatchObject({ state: 'failed', detail: expect.stringContaining('refusing') });
+      expect(sup.replaced).toBe(false);
+      expect(docker.find('roverqa-host')!.Id).toBe(SELF);
+      expect(docker.images.has(image)).toBe(false);
+    },
+  );
+
+  it('accepts the same repository by tag or digest, with or without the Docker Hub prefix', () => {
+    expect(imageRepository('roverqa/host:0.2.0')).toBe(imageRepository('docker.io/roverqa/host@sha256:abc'));
+    expect(imageRepository('ghcr.io/o/roverqa/host:1')).toBe('ghcr.io/o/roverqa/host');
+    expect(imageRepository('registry.example.com:5000/host')).toBe('registry.example.com:5000/host');
   });
 
   it('fails cleanly when not running in a visible container', async () => {
