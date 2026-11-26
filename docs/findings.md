@@ -131,9 +131,9 @@ flowchart LR
 |---|---|---|---|
 | **Slow response** | Rover itself, from the measured time | The first change comes at or after `slow_response_ms` in at least 2 of 3 replays | `rover:performance` |
 | **No reaction** | The brain, when the element should do something | Nothing changes within `grace_ms` in at least 2 of 3 replays | `rover:no-reaction` |
-| **Ignores the first click** | The brain | The symptom question, asked after the grace period, in the usual 2 of 3 replays | none extra |
+| **Ignores the first click** | The brain | The replay clicks once, waits `grace_ms`, then clicks the same element again: the first click changes nothing and the second does, in at least 2 of 3 replays | none extra |
 
-The repro measures again: each replay records its time, and the issue lists the time from discovery and from every replay, with the grace period and the limit. No vision model decides a slow response: the measured time does.
+The repro measures again: each replay records its time (and, for an ignored first click, the second click's), and the issue lists the time from discovery and from every replay, with the grace period and the limit. No vision model decides any of the three kinds: the measured time does.
 
 The finding keeps three screenshots, each with its caption:
 

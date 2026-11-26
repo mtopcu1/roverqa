@@ -4,7 +4,16 @@ import type { Finding, FindingTiming, ResponseTiming, SuspectGate } from '@rover
 import { describe, expect, it } from 'vitest';
 import { migrate, openDb } from '../src/db/migrate.js';
 import { evaluateGate } from '../src/findings/gate.js';
-import { confirmNeed, responseCheck, seconds, TIMING_CONFIRM_MIN, timingDedupeText } from '../src/findings/timing.js';
+import {
+  confirmNeed,
+  disagreeReason,
+  measuredOutcomes,
+  measurementReproduces,
+  responseCheck,
+  seconds,
+  TIMING_CONFIRM_MIN,
+  timingDedupeText,
+} from '../src/findings/timing.js';
 import {
   buildEvidence,
   emptyContext,
@@ -94,6 +103,44 @@ describe('repro measurement and confirmation', () => {
     expect(confirmNeed({ kind: 'slow_response' }, 2, 1)).toBe(2);
     expect(confirmNeed({}, 1, 3)).toBe(1);
     expect(confirmNeed({ kind: 'bug' }, 2, 1)).toBe(1);
+    // A second-click suspect is a bug decided by measuring: 2 of 3 fresh-app replays, like the timing kinds.
+    expect(confirmNeed({ timing: timing({ reaction: 'second_click', response_ms: null }) }, 1, 3)).toBe(2);
+    expect(confirmNeed({ timing: timing({ reaction: 'immediate' }) }, 1, 3)).toBe(1);
+  });
+
+  it('second click: the measurement decides each replay; first ignored + second works reproduces', () => {
+    const c = responseCheck(finding(undefined, timing({ reaction: 'second_click', response_ms: null })))!;
+    const r = (response_ms: number | null, second_click_ms?: number | null) => ({
+      response_ms,
+      ...(second_click_ms === undefined ? {} : { second_click_ms }),
+      grace_ms: 3000,
+      check_ms: 250,
+    });
+    expect(measurementReproduces(c, r(null, 0))).toBe(true);
+    // An agent that measured only the first click: "no change within 3.0 s" is what discovery measured.
+    expect(measurementReproduces(c, r(null))).toBe(true);
+    expect(measurementReproduces(c, r(250))).toBe(false);
+    expect(measurementReproduces(c, r(null, null))).toBeNull();
+    expect(measurementReproduces(c, null)).toBeNull();
+  });
+
+  it('measuredOutcomes: a symptom check that contradicts the measurement is overruled and counted', () => {
+    const f = finding(undefined, timing({ reaction: 'second_click', response_ms: null }));
+    const at = (outcome: 'reproduced' | 'not_reproduced', response_ms: number | null) => ({
+      outcome,
+      reason: null,
+      response: { response_ms, grace_ms: 3000, check_ms: 250 },
+    });
+    // The acceptance case: every replay measured "no change within 3.0 s", the vision check said no every time.
+    const m = measuredOutcomes(f, [at('not_reproduced', null), at('not_reproduced', null), at('not_reproduced', null)]);
+    expect(m.results.map((x) => x.outcome)).toEqual(['reproduced', 'reproduced', 'reproduced']);
+    expect(m.disagree).toBe(3);
+    // Inconclusive and error attempts stay what they are; a bug without a measurement is untouched.
+    const keep = [{ outcome: 'inconclusive' as const, reason: 'x', response: null }];
+    expect(measuredOutcomes(f, keep).results).toEqual(keep);
+    const plain = [at('not_reproduced', null)];
+    expect(measuredOutcomes(finding(undefined, null), plain)).toEqual({ results: plain, disagree: 0 });
+    expect(disagreeReason(1)).toBe('the measured response and the symptom check disagreed in 1 replay');
   });
 
   it('dedupes timing findings by kind and element, not by the measured time', () => {
