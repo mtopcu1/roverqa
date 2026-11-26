@@ -49,6 +49,16 @@ export interface EvidenceFile {
   content: Buffer;
 }
 
+/** Evidence commits in flight per repo and branch: they go one after the other (see commitFiles). */
+const branchChains = new Map<string, Promise<unknown>>();
+
+/** Lost ref races retried per commit: another writer (a second control, a person) moved the branch meanwhile. */
+const REF_RACE_RETRIES = 3;
+
+/** GitHub refused a ref update or creation because the branch moved (or appeared) since we read it. */
+const isRefRace = (e: unknown): boolean =>
+  e instanceof GitHubError && e.status === 422 && /fast.?forward|reference already exists/i.test(e.message);
+
 export class GitHubClient {
   constructor(
     private readonly token: string,
@@ -98,13 +108,38 @@ export class GitHubClient {
    *
    * An empty repo (no commits) rejects the git data API with 409, so Rover first gives it a root commit on `branch`
    * through the contents API (the documented way to create the first commit), then commits on top of it as usual.
+   *
+   * Commits to one branch go one after the other: two findings filed at once would both build on the same head, and
+   * GitHub refuses the second ref update (422, not a fast-forward). A race lost to another writer anyway is retried
+   * from the new head.
    */
-  async commitFiles(branch: string, files: EvidenceFile[], message: string): Promise<string> {
-    try {
-      return await this.commitOnto(branch, await this.branchHead(branch), files, message);
-    } catch (e) {
-      if (!isEmptyRepoError(e)) throw e;
-      return this.commitOnto(branch, await this.seedEmptyRepo(branch), files, message);
+  commitFiles(branch: string, files: EvidenceFile[], message: string): Promise<string> {
+    const key = `${this.apiBase} ${this.repo} ${branch}`;
+    const prev = branchChains.get(key) ?? Promise.resolve();
+    const next = prev.then(
+      () => this.commitWithRetry(branch, files, message),
+      () => this.commitWithRetry(branch, files, message),
+    );
+    const settled = next.catch(() => {});
+    branchChains.set(key, settled);
+    void settled.then(() => {
+      if (branchChains.get(key) === settled) branchChains.delete(key);
+    });
+    return next;
+  }
+
+  private async commitWithRetry(branch: string, files: EvidenceFile[], message: string): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        try {
+          return await this.commitOnto(branch, await this.branchHead(branch), files, message);
+        } catch (e) {
+          if (!isEmptyRepoError(e)) throw e;
+          return await this.commitOnto(branch, await this.seedEmptyRepo(branch), files, message);
+        }
+      } catch (e) {
+        if (!isRefRace(e) || attempt >= REF_RACE_RETRIES) throw e;
+      }
     }
   }
 
@@ -150,6 +185,19 @@ export class GitHubClient {
 
   async createIssue(p: { title: string; body: string; labels: string[] }): Promise<{ number: number; html_url: string }> {
     return (await this.req<{ number: number; html_url: string }>('POST', this.r('/issues'), p)).data;
+  }
+
+  /**
+   * The newest open issue among the last `recent` created whose body contains `marker`, or null. Listing is
+   * read-after-write consistent, unlike the search API, so an issue created a moment ago is found.
+   */
+  async findRecentIssue(marker: string, recent = 50): Promise<{ number: number; html_url: string } | null> {
+    const { data } = await this.req<{ number: number; html_url: string; state?: string; body?: string | null; pull_request?: unknown }[]>(
+      'GET',
+      this.r(`/issues?state=open&sort=created&direction=desc&per_page=${recent}`),
+    );
+    const hit = (data ?? []).find((i) => !i.pull_request && i.state !== 'closed' && (i.body ?? '').includes(marker));
+    return hit ? { number: hit.number, html_url: hit.html_url } : null;
   }
 
   async comment(issue: number, body: string): Promise<void> {

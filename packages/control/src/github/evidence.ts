@@ -660,7 +660,7 @@ export function issueBody(
     );
   }
   const ids = [
-    `finding \`${f.id}\``,
+    issueMarker(f).slice('**Ids**: '.length),
     ctx.run ? `run \`${ctx.run.id}\`` : null,
     ctx.job_id ? `job \`${ctx.job_id}\`` : null,
     `dedupe key \`${f.dedupe_key}\``,
@@ -668,6 +668,11 @@ export function issueBody(
   ].filter(Boolean);
   out.push(`**Ids**: ${ids.join(' · ')}`, '', '</details>', '', '---', FOOTER);
   return `${out.join('\n')}\n`;
+}
+
+/** The start of the Ids line: names the finding an issue was filed for (a filing retry finds its issue by it). */
+export function issueMarker(f: Pick<Finding, 'id'>): string {
+  return `**Ids**: finding \`${f.id}\``;
 }
 
 export function seenAgainComment(dup: Finding, count: number): string {
