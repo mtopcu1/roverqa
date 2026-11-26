@@ -189,6 +189,13 @@ function afterSecondClick(f: Finding, s: ReproStep): boolean {
   return !!s.trigger && (r === 'second_click' || r === 'none');
 }
 
+/** A replay's measurement; a second-click replay also says what the second click did. */
+function measuredText(r: { response_ms: number | null; second_click_ms?: number | null }, at: (ms: number | null) => string): string {
+  if (r.second_click_ms === undefined) return at(r.response_ms);
+  const second = r.second_click_ms === null ? 'no change either' : `first change after ${r.second_click_ms} ms`;
+  return `${at(r.response_ms)}; second click: ${second}`;
+}
+
 /** "Response time" lines: what was measured at discovery and on each replay, against the grace period and the limit. */
 export function responseSection(f: Finding): string[] | null {
   const t = f.timing;
@@ -206,7 +213,7 @@ export function responseSection(f: Finding): string[] | null {
   f.repro_attempts
     .filter((a) => a.outcome !== null && a.outcome !== 'error')
     .forEach((a, i) => {
-      const ms = a.response ? at(a.response.response_ms) : 'not measured';
+      const ms = a.response ? measuredText(a.response, at) : 'not measured';
       out.push(`| Replay ${(a.index ?? i) + 1} | ${ms}${a.outcome === 'reproduced' ? ' (reproduced)' : ''} |`);
     });
   const limit = kind === 'slow_response' ? `; slow from ${d.slow_response_ms} ms` : '';

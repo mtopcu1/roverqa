@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { imageRefFor } from '../src/image/png.js';
 import type { ReplayDriver } from '../src/repro/replay.js';
-import { ReproRunner, responseReproduces } from '../src/repro/runner.js';
+import { NEITHER_CLICK, ReproRunner, responseReproduces } from '../src/repro/runner.js';
 import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import { VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
@@ -270,7 +270,26 @@ class SlowDriver extends FakeHands implements ReplayDriver {
   }
 }
 
-function repro(kind: 'slow_response' | 'no_reaction', delays: (number | null)[]) {
+/** A fresh app with the planted second-click bug: `ignored` first clicks do nothing; the next opens the dialog at once. */
+class SecondClickDriver extends SlowDriver {
+  private clicks = 0;
+  constructor(
+    private readonly ignored: number,
+    c: { t: number },
+  ) {
+    super(null, c);
+  }
+  override async perform(): Promise<void> {
+    this.clicks++;
+    if (this.clicks > this.ignored) this.current = SCREENS.dialog;
+  }
+}
+
+function repro(
+  kind: 'slow_response' | 'no_reaction' | 'first_click',
+  delays: (number | null)[],
+  drivers?: ((c: { t: number }) => FakeHands & ReplayDriver)[],
+) {
   const clock = { t: 0 };
   const link = new FakeLink();
   const a = assignment('http://127.0.0.1:9/v1');
@@ -305,7 +324,7 @@ function repro(kind: 'slow_response' | 'no_reaction', delays: (number | null)[])
         throw new Error('timing findings need no vision call');
       },
     },
-    makeHands: async () => new SlowDriver(delays.shift() ?? null, clock),
+    makeHands: async () => drivers?.shift()?.(clock) ?? new SlowDriver(delays.shift() ?? null, clock),
     resetApp: async () => {},
     now: () => clock.t,
     sleep: async (ms) => {
@@ -343,11 +362,40 @@ describe('repro: timing findings are measured again', () => {
     expect(attempts.map((x) => x.response?.response_ms)).toEqual([null, null, 2000]);
   });
 
-  it('responseReproduces: the threshold counts as slow; first-click plans are decided by vision', () => {
+  it('responseReproduces: the threshold counts as slow; first click needs the first ignored and the second to work', () => {
     const c = { grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 };
-    expect(responseReproduces({ ...c, kind: 'slow_response' }, 1000)).toBe(true);
-    expect(responseReproduces({ ...c, kind: 'slow_response' }, 999)).toBe(false);
-    expect(responseReproduces({ ...c, kind: 'no_reaction' }, 250)).toBe(false);
-    expect(responseReproduces({ ...c, kind: 'first_click' }, null)).toBeNull();
+    expect(responseReproduces({ ...c, kind: 'slow_response' }, { response_ms: 1000 })).toBe(true);
+    expect(responseReproduces({ ...c, kind: 'slow_response' }, { response_ms: 999 })).toBe(false);
+    expect(responseReproduces({ ...c, kind: 'no_reaction' }, { response_ms: 250 })).toBe(false);
+    const first = { ...c, kind: 'first_click' as const };
+    expect(responseReproduces(first, { response_ms: null, second_click_ms: 0 })).toBe(true);
+    expect(responseReproduces(first, { response_ms: 250 })).toBe(false);
+    expect(responseReproduces(first, { response_ms: null, second_click_ms: null })).toBeNull();
+  });
+
+  it('second click: the first click is ignored, the replay clicks again and both are measured (no vision call)', async () => {
+    const bug = (c: { t: number }) => new SecondClickDriver(1, c);
+    const t = repro('first_click', [], [bug, bug, bug]);
+    const r = await t.runner.run();
+    expect(r.detail).toBe('3/3 attempts reproduced');
+    const attempts = (t.link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
+    expect(attempts.map((x) => [x.response?.response_ms, x.response?.second_click_ms])).toEqual([
+      [null, 0],
+      [null, 0],
+      [null, 0],
+    ]);
+    expect(t.calls()).toBe(0);
+  });
+
+  it('second click: a first click that works is not reproduced (no second click); a dead element is inconclusive', async () => {
+    const t = repro('first_click', [], [(c) => new SecondClickDriver(0, c), (c) => new SecondClickDriver(5, c)]);
+    (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 2;
+    await t.runner.run();
+    const attempts = (t.link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
+    expect(attempts.map((x) => [x.outcome, x.response?.response_ms, x.response?.second_click_ms])).toEqual([
+      ['not_reproduced', 0, undefined],
+      ['inconclusive', null, null],
+    ]);
+    expect(attempts[1]!.reason).toBe(NEITHER_CLICK);
   });
 });
