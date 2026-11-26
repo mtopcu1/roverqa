@@ -3,7 +3,7 @@
 # Your app image adds a second stage on top (FROM roverqa/agent); see deploy/agent-app.Dockerfile.
 # Secrets never go into the image: CLAUDE_CODE_OAUTH_TOKEN and ROVERQA_AGENT_TOKEN arrive as env at run time.
 
-FROM node:22-bookworm-slim AS base
+FROM node:25-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /app
@@ -26,7 +26,7 @@ COPY packages/agent/package.json packages/agent/
 RUN pnpm install --frozen-lockfile --prod --filter @roverqa/agent...
 
 # ---- runtime
-FROM node:22-bookworm-slim AS agent
+FROM node:25-bookworm-slim AS agent
 ARG CLAUDE_CODE_VERSION=latest
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \

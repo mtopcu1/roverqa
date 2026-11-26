@@ -6,7 +6,7 @@
 ARG BASE_IMAGE=roverqa/agent
 
 # ---- build TaskBoard (React SPA + a Node server without runtime dependencies)
-FROM node:22-bookworm-slim AS taskboard
+FROM node:25-bookworm-slim AS taskboard
 WORKDIR /src
 COPY examples/sample-app/package.json examples/sample-app/package-lock.json ./
 RUN npm ci --no-audit --no-fund

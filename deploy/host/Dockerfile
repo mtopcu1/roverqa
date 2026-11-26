@@ -3,7 +3,7 @@
 # Build (repo root):  docker build -f deploy/host/Dockerfile -t roverqa/host .
 # Run: see deploy/host/README.md.
 
-FROM node:22-bookworm-slim AS base
+FROM node:25-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /app
@@ -26,7 +26,7 @@ COPY packages/host/package.json packages/host/
 RUN pnpm install --frozen-lockfile --prod --filter @roverqa/host...
 
 # ---- runtime
-FROM node:22-bookworm-slim AS host
+FROM node:25-bookworm-slim AS host
 ENV NODE_ENV=production ROVERQA_STATE_DIR=/var/lib/roverqa-host
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules

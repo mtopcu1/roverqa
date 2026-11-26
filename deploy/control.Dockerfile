@@ -3,7 +3,7 @@
 # Run:                docker run -p 8640:8640 -v roverqa-data:/data -e ROVERQA_ADMIN_PASSWORD=<pw> roverqa-control
 # Debian slim, not Alpine: onnxruntime (the e5 embedder) and sqlite-vec ship glibc binaries.
 
-FROM node:22-bookworm-slim AS base
+FROM node:25-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /app
@@ -30,7 +30,7 @@ COPY packages/control/package.json packages/control/
 RUN pnpm install --frozen-lockfile --prod --filter @roverqa/control...
 
 # ---- runtime
-FROM node:22-bookworm-slim
+FROM node:25-bookworm-slim
 ENV NODE_ENV=production \
     ROVERQA_DATA_DIR=/data \
     ROVERQA_PORT=8640 \
