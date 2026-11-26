@@ -140,42 +140,66 @@ Your app runs as one more service in Rover's compose stack. Agents reach it by i
 
 ### App inside the agent
 
-Each agent container starts its own copy of the app. On [agent hosts](agent-hosts.md), every job gets a fresh container, so every job starts from a clean app. The compose stack's one agent container runs every job, so there the app is only fresh after a restart.
+Every job gets its own agent container with its own copy of your app, started fresh and removed when the job ends. The stack `deploy/app-inside-agent.yml` does this for TaskBoard ([quickstart](quickstart.md#recommended-a-fresh-app-for-every-job)); these steps put your app in its place.
 
-1. **Write a start script** next to your app's source, `app-entrypoint.sh` (any editor). It starts the app, waits until it answers, then starts the agent:
+Worked example: `deploy/agent-taskboard.Dockerfile` (TaskBoard). Template: `deploy/agent-app.Dockerfile`.
 
-   ```sh
-   #!/bin/sh
-   set -eu
-   (cd /opt/app && npm start >/tmp/app.log 2>&1 &)
-   i=0
-   until node -e 'fetch(process.argv[1]).then(() => process.exit(0), () => process.exit(1))' http://localhost:<APP_PORT>; do
-     i=$((i + 1)); [ "$i" -lt 60 ] || { echo "app did not start: /tmp/app.log" >&2; exit 1; }; sleep 1
-   done
-   exec roverqa-agent-entrypoint "$@"
-   ```
-   - `<APP_PORT>`: the port your app listens on.
-
-2. **Build an agent image with your app in it.** A Dockerfile (example for a Node app):
+1. **Add a Dockerfile to your app**, `rover-agent.Dockerfile` in your app's folder (any editor). It builds your app into the agent image. The base image's `roverqa-app-entrypoint` starts the app, waits until it answers, then starts the agent:
 
    ```dockerfile
-   FROM ghcr.io/mtopcu1/roverqa/agent:<VERSION>
-   USER root
-   COPY --chown=node:node <APP_DIR> /opt/app
+   FROM roverqa/agent
+   COPY --chown=node:node . /opt/app
    RUN cd /opt/app && npm ci && npm run build
-   COPY --chmod=755 <APP_DIR>/app-entrypoint.sh /usr/local/bin/app-entrypoint
-   USER node
-   ENTRYPOINT ["app-entrypoint"]
+   ENV ROVERQA_APP_URL=http://localhost:<APP_PORT> \
+       ROVERQA_APP_START="cd /opt/app && exec npm start" \
+       ROVERQA_APP_READY_URL=http://localhost:<APP_PORT><READY_PATH>
+   ENTRYPOINT ["roverqa-app-entrypoint"]
    CMD ["run"]
    ```
-   - `<VERSION>`: a Rover release tag, the same as control's.
-   - `<APP_DIR>`: your app's source folder, relative to the build context.
+   - `<APP_PORT>`: the port your app listens on. Listening on `127.0.0.1` is enough: only the agent in the same container opens it.
+   - `<READY_PATH>`: a path that answers once the app is up, e.g. `/health`. Any status below 500 counts.
+   - The `RUN` and `ROVERQA_APP_START` lines are for a Node app: use your app's own build and start commands.
 
-   Build it with `docker build -t <AGENT_IMAGE> .` and push `<AGENT_IMAGE>` to a registry your hosts can pull from. `deploy/agent-app.Dockerfile` is the compose stack's (empty) version of this stage.
+   | Variable | Default | Meaning |
+   |---|---|---|
+   | `ROVERQA_APP_START` | none: start nothing | Shell command that runs the app in the foreground |
+   | `ROVERQA_APP_READY_URL` | `ROVERQA_APP_URL` | URL to wait for before the agent starts |
+   | `ROVERQA_APP_READY_TIMEOUT_S` | `120` | Seconds to wait. The container exits with code 3 and the app's last 50 log lines if the app doesn't answer |
+   | `ROVERQA_APP_LOG` | `/tmp/roverqa-app.log` | Where the app's output goes |
 
-3. **Use it on your hosts:** set `<AGENT_IMAGE>` as each host's agent image ([agent-hosts.md](agent-hosts.md#set-the-agent-image)).
+2. **Point the stack at your app** with an override file, `deploy/my-app-inside.yml` (any editor):
 
-4. Continue with [Set up the project](#set-up-the-project). Set **Ready when this URL answers** to `http://localhost:<APP_PORT>`: hosts hand it to each agent container as the app URL.
+   ```yaml
+   services:
+     agent-image:
+       build:
+         context: <APP_DIR>
+         dockerfile: rover-agent.Dockerfile
+       image: my-app-agent:dev
+     bootstrap:
+       environment:
+         ROVERQA_HOST_AGENT_IMAGE: my-app-agent:dev
+         ROVERQA_APP_URL: http://localhost:<APP_PORT>
+         ROVERQA_APP_RESET_URL: http://localhost:<APP_PORT><RESET_PATH>
+         ROVERQA_PROJECT_NAME: <PROJECT_NAME>
+         ROVERQA_CRED_EMAIL: <TEST_EMAIL>
+         ROVERQA_CRED_PASSWORD: <TEST_PASSWORD>
+   ```
+   - `<APP_DIR>`: absolute path to your app's folder (the one with `rover-agent.Dockerfile`).
+   - `<RESET_PATH>`: the path of your app's reset URL, e.g. `/__reset`. The agent calls it on `localhost` before every session and every repro attempt.
+   - `<PROJECT_NAME>`, `<TEST_EMAIL>`, `<TEST_PASSWORD>`: the project and a test account, as in [Set up the project](#set-up-the-project).
+
+   `FROM roverqa/agent` resolves to the stack's own agent base image, so one build makes both.
+
+3. **Start the stack** (bash, in the repo, with `deploy/.env` filled in as in the [quickstart](quickstart.md)):
+
+   ```bash
+   docker compose -f deploy/app-inside-agent.yml -f deploy/my-app-inside.yml up -d --build
+   ```
+
+   The host supervisor starts up to `ROVERQA_MAX_AGENTS` agent containers at once (default 3), one per job. More machines: [agent hosts](agent-hosts.md#add-another-machine-in-one-command).
+
+4. Continue with [Set up the project](#set-up-the-project). Bootstrap has already set **Ready when this URL answers** to `http://localhost:<APP_PORT>` and the reset URL.
 
 ## Set up the project
 
@@ -256,13 +280,23 @@ Each running job gets its own app instance: a copy of the app with its own URL, 
 
 ## Check it works
 
-Same for all three modes when control runs in the compose stack:
+When control runs in the compose stack (bash, in the repo). App at a URL and App next to Rover:
 
 ```bash
-docker compose -f deploy/docker-compose.yml -f deploy/my-app.yml logs bootstrap | grep -E "project|credential"
+docker compose -f deploy/docker-compose.yml -f deploy/my-app.yml logs bootstrap | grep -E "project|credential|app"
 ```
 
-You should see `created project prj_… (<PROJECT_NAME>)`, one `app instances: …` line (or `one app at …: one job at a time`) and one `credential {{cred:…}} set` line per test credential. In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "not reachable from control" when only agents reach the app (always so for **App inside the agent**).
+App inside the agent: the same with `-f deploy/app-inside-agent.yml -f deploy/my-app-inside.yml`.
+
+You should see `created project prj_… (<PROJECT_NAME>)` and one `credential {{cred:…}} set` line per test credential. The app line depends on the mode:
+
+| Mode | App line |
+|---|---|
+| App at a URL | `app instances: …`, or `one app at …: one job at a time` |
+| App next to Rover | `app instances: …` |
+| App inside the agent | `app inside the agent at http://localhost:<APP_PORT>: every job gets its own fresh copy` |
+
+In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "not reachable from control" when only agents reach the app (always so for **App inside the agent**).
 
 ## Troubleshooting
 
@@ -280,7 +314,8 @@ You should see `created project prj_… (<PROJECT_NAME>)`, one `app instances: �
 | App at a URL | Reachability check prints `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` with the `extra_hosts` line, make the app listen on `0.0.0.0`, and allow its port in the machine's firewall. |
 | App at a URL | Health: target `not reachable from control` | Expected when only the agents' network reaches the app. Agents open it at job start. |
 | App next to Rover | `ENOTFOUND myapp` | The service isn't in the stack. Pass both `-f` files, and check `docker compose … ps myapp`. |
-| App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `app did not start` in that case; the start script waits 60 seconds. |
+| App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
+| App inside the agent | Every job tests TaskBoard, not your app | The override isn't applied. Pass both `-f` files on every compose command, then check **Settings → Agents & hosts**: the host's agent image is `my-app-agent:dev`. |
 | App inside the agent | Host **degraded**: "no agent image is set" | Set the host's agent image ([agent-hosts.md](agent-hosts.md#set-the-agent-image)). |
 
 More: [troubleshooting.md](troubleshooting.md).
