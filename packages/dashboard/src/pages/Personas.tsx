@@ -1,6 +1,6 @@
 // Personas: the people Rover plays. A stats strip, one card per persona (picture, style, tagline, status, Edit and
 // Launch), a dashed "New persona" card, and a 600px side sheet to edit one or add a new one (blank or a preset).
-import { PERSONA_AVATARS, Persona, type PersonaAvatar, type PersonaStats } from '@roverqa/shared';
+import { PERSONA_AVATARS, Persona, type PersonaAvatar, type PersonaStats, presetPersonas } from '@roverqa/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
@@ -28,6 +28,9 @@ const blankPersona = (): Persona =>
   });
 
 type Editing = { persona: Persona; isNew: boolean } | null;
+
+/** The size of the preset cast, for the "New persona" copy. */
+const PRESET_COUNT = presetPersonas().length;
 
 export function Personas() {
   const projectId = useProjectId();
@@ -81,6 +84,14 @@ export function Personas() {
         <Stat label="top finder" value={top ? `${top.name} · ${top.bugs} ${top.bugs === 1 ? 'bug' : 'bugs'}` : '—'} />
         <span className="meta persona-strip-hint">Habits are passed to the agent as exploration hints.</span>
       </div>
+      {project.data && personas.length === 0 && (
+        <div className="notice persona-empty" data-testid="persona-empty">
+          <span>No personas yet. Add people from the preset cast of {PRESET_COUNT}, or start a blank one.</span>
+          <button type="button" className="btn primary" onClick={startNew}>
+            Choose from the preset cast
+          </button>
+        </div>
+      )}
       <div className="persona-grid" data-testid="persona-list">
         {personas.map((p) => {
           const s = statOf(p.id);
@@ -102,8 +113,8 @@ export function Personas() {
               {p.hints.length > 0 && (
                 <ul className="persona-habits">
                   {p.hints.slice(0, 4).map((h) => (
-                    <li key={h} className="chip static">
-                      {h}
+                    <li key={h} className="chip static persona-habit" title={h}>
+                      <span className="persona-habit-text">{h}</span>
                     </li>
                   ))}
                 </ul>
@@ -131,7 +142,7 @@ export function Personas() {
             +
           </span>
           <span>New persona</span>
-          <span className="meta">Start blank or add a preset back</span>
+          <span className="meta">Pick from the preset cast of {PRESET_COUNT} or start blank</span>
         </button>
       </div>
       {editing && projectId && (
@@ -244,15 +255,20 @@ function PersonaSheet({
           </button>
         </header>
         <div className="sheet-body">
-          {presets.length > 0 && (
-            <Section title="Start from a preset" hint="adds them back as they came">
-              <div className="persona-presets">
+          {isNew && (
+            <Section
+              title={`Preset cast of ${PRESET_COUNT}`}
+              hint={presets.length === PRESET_COUNT ? 'pick one, or start blank below' : `${presets.length} not in this project yet`}
+            >
+              {presets.length === 0 && <p className="meta">All {PRESET_COUNT} presets are already in this project. Start blank below.</p>}
+              <div className="persona-presets" data-testid="persona-presets">
                 {presets.map((x) => (
                   <button
                     key={x.id}
                     type="button"
                     className={`chip persona-preset ${p.id === x.id ? 'active' : ''}`}
                     aria-pressed={p.id === x.id}
+                    title={x.tagline}
                     onClick={() => {
                       setP(x);
                       setScreen(screenOf(x.viewport));
@@ -347,8 +363,8 @@ function PersonaSheet({
           <Section title="Habits" hint="steer the exploration">
             <div className="persona-habits edit">
               {p.hints.map((h) => (
-                <span key={h} className="chip static persona-habit">
-                  {h}
+                <span key={h} className="chip static persona-habit" title={h}>
+                  <span className="persona-habit-text">{h}</span>
                   <button
                     type="button"
                     className="persona-habit-x"

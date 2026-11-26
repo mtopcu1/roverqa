@@ -3467,9 +3467,17 @@ fieldset.seg {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.persona-habit-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .persona-card-foot {
@@ -3605,13 +3613,26 @@ fieldset.seg {
   background: var(--status-danger-subtle);
 }
 
+/* A long habit stays inside its card or the sheet: the chip shrinks to the row and the text ends in "…" (full text in
+   the title). */
 .persona-habit {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.persona-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 16px;
 }
 
 .persona-habit-x {
+  flex: none;
   padding: 0 2px;
   border: none;
   background: none;

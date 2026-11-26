@@ -65,3 +65,58 @@ test('Launch on a card opens the sheet with only that persona', async ({ page })
   await expect(who.getByRole('checkbox', { checked: true })).toHaveCount(1);
   await expect(who.locator('.who-row.on')).toContainText('Adversarial tester');
 });
+
+const LONG_HABITS = [
+  'Uses keyboard shortcuts (Enter, Escape, Ctrl/Cmd+Z, Ctrl/Cmd+K, Ctrl/Cmd+Shift+P) instead of the mouse whenever one exists',
+  'Chaos monkey: double-submits every form, pastes 10 000 characters into every field and hammers the back button mid-request',
+];
+
+for (const width of [1280, 1440]) {
+  test(`long habits stay inside the card and the page never scrolls sideways at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/personas');
+    await page.getByTestId('persona-card-per_bigscreen').getByRole('button', { name: 'Edit' }).click();
+    const sheet = page.getByTestId('persona-sheet');
+    for (const h of LONG_HABITS) {
+      await sheet.getByLabel('Add habit').fill(h);
+      await sheet.getByLabel('Add habit').press('Enter');
+    }
+    // The edit sheet keeps them inside too.
+    const sheetBox = (await sheet.boundingBox())!;
+    for (const chip of await sheet.locator('.persona-habit').all()) {
+      const b = (await chip.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(sheetBox.x + sheetBox.width);
+    }
+    await sheet.getByTestId('persona-save').click();
+    await expect(sheet).toBeHidden();
+
+    const card = page.getByTestId('persona-card-per_bigscreen');
+    const cardBox = (await card.boundingBox())!;
+    const chips = card.locator('.persona-habit');
+    await expect(chips).toHaveCount(4);
+    for (const chip of await chips.all()) {
+      const b = (await chip.boundingBox())!;
+      expect(b.x).toBeGreaterThanOrEqual(cardBox.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    }
+    // Shortened on screen, full text on hover.
+    for (const h of LONG_HABITS) await expect(card.locator(`.persona-habit[title="${h}"]`)).toHaveCount(1);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+}
+
+test('New persona offers the preset cast of 10; Edit offers the pictures', async ({ page }) => {
+  await page.goto('/personas');
+  await expect(page.getByTestId('persona-new')).toContainText('preset cast of 10');
+  await page.getByTestId('persona-new').click();
+  const sheet = page.getByTestId('persona-sheet');
+  await expect(sheet).toContainText('Preset cast of 10');
+  await expect(sheet.getByTestId('persona-presets').getByRole('button')).toHaveCount(10);
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('persona-card-per_bigscreen').getByRole('button', { name: 'Edit' }).click();
+  // Initials plus the ten pictures.
+  await expect(sheet.locator('.persona-pic')).toHaveCount(11);
+});
