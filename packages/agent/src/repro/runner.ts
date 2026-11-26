@@ -5,13 +5,23 @@
 // from the break on; if that breaks too, an optional brain-guided attempt (signed in first) reproduces from the
 // reported steps. An attempt that never reaches the trigger is `inconclusive` with a reason, never `not_reproduced`.
 import { execFile } from 'node:child_process';
-import type { JobAssignment, LocatedAction, ReplayAction, ReproAttempt, ReproStep, SetupAction, UsageRecord } from '@roverqa/shared';
+import type {
+  JobAssignment,
+  LocatedAction,
+  ReplayAction,
+  ReproAttempt,
+  ReproResponse,
+  ReproStep,
+  SetupAction,
+  UsageRecord,
+} from '@roverqa/shared';
 import type { z } from 'zod';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
+import { hostLoad } from '../util/load.js';
 import type { VisionCaller } from '../vision/client.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult } from './gate.js';
 import { asReplayDriver, parseScrollInstruction, type ReplayDriver, substituteCredentials } from './replay.js';
@@ -53,20 +63,54 @@ export interface ReproDeps {
   /** Clock and sleep for response measurements (tests pass fake ones). */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Host load (1-minute load average per CPU) for response measurements; default: this host's (tests pass fake ones). */
+  hostLoad?: () => number;
 }
 
 type ResponseCheck = NonNullable<Plan['response_check']>;
 
 /**
- * Did one replay reproduce a timing finding? `slow_response`: the first change came at or after the threshold (or
- * never, within the grace period); `no_reaction`: nothing changed within the grace period. `first_click` (and no
- * check) are decided by the symptom question instead: null.
+ * Does one replay's measurement show the timing finding? `slow_response`: the first change came at or after the
+ * threshold (or never, within the grace period); `no_reaction`: nothing changed within the grace period;
+ * `first_click`: the first click changed nothing within the grace period and a second click on the same element did.
+ * false: the element reacted normally (or, first_click, late: a slow response). null: the measurement decides
+ * nothing (a first-click replay without a second click, or where neither click changed anything).
  */
-export function responseReproduces(check: ResponseCheck, responseMs: number | null): boolean | null {
-  if (check.kind === 'slow_response') return responseMs === null || responseMs >= check.slow_response_ms;
-  if (check.kind === 'no_reaction') return responseMs === null;
-  return null;
+export function responseReproduces(check: ResponseCheck, r: Pick<ReproResponse, 'response_ms' | 'second_click_ms'>): boolean | null {
+  if (check.kind === 'slow_response') return r.response_ms === null || r.response_ms >= check.slow_response_ms;
+  if (check.kind === 'no_reaction') return r.response_ms === null;
+  if (r.response_ms !== null) return false;
+  return r.second_click_ms == null ? null : true;
 }
+
+/** Why a first-click replay is inconclusive: neither click changed anything. */
+export const NEITHER_CLICK = 'neither the first nor a second click changed the screen within the grace period (no reaction)';
+/** "No change" without proof of the target: the replay may have clicked the wrong thing. */
+export const MISCLICK = 'misclick not ruled out: the trigger screen or the element located by its description is not proven';
+/** The element changed after the grace period, before a second click: a slow response; no second click was made. */
+export const LATE_REACTION = 'reacted after the grace period (slow response); no second click';
+/** Before a second click: the element wasn't found again where the first click hit it. */
+export const NOT_RELOCATED = 'the element was not found again where the first click hit it; no second click';
+
+/** Why a reproduction measured on a busy host doesn't count. */
+export function hostBusy(load: number): string {
+  return `host busy (load ${load.toFixed(2)} per CPU); measured times not counted`;
+}
+
+/** Is `p` on the element the first click hit (its rect; without one, within 24 px of where it was)? */
+function inRect(p: [number, number], r: LocatedAction['rect'], was: [number, number]): boolean {
+  if (r) return p[0] >= r.left && p[0] <= r.left + r.width && p[1] >= r.top && p[1] <= r.top + r.height;
+  return Math.hypot(p[0] - was[0], p[1] - was[1]) <= 24;
+}
+
+/** The vision question after a second click: did it produce what the first click should have? */
+export function secondClickQuestion(element: string, expected: string): string {
+  const want = expected.trim() ? `the expected result (${expected.trim()})` : 'the effect a click on it should have';
+  return `The left image is the screen before clicking ${JSON.stringify(element)}; the right one after clicking it twice. Does the right image show ${want}, beyond a focus ring or hover highlight?`;
+}
+
+/** The trigger's located pointer action: what to click again for a second click. */
+type Target = { action: ReplayAction; prompt: string; center: [number, number]; rect: LocatedAction['rect'] };
 
 export interface ReproJobResult {
   status: 'completed' | 'failed' | 'cancelled';
@@ -101,6 +145,12 @@ export class ReproRunner {
   private located: LocatedAction[] = [];
   /** The trigger's measured response in the current attempt (plans with a response_check). */
   private measured: Attempt['response'] = null;
+  /** The trigger's screen matched the recording before the trigger (proof of the target, with `target`). */
+  private screenOk = false;
+  /** Before a second click, the element wasn't found again where the first click hit it. */
+  private relocateFailed = false;
+  /** The trigger's last pointer action, located by its content description in the current attempt. */
+  private target: Target | null = null;
   private plan: Plan;
 
   constructor(private readonly d: ReproDeps) {
@@ -120,9 +170,8 @@ export class ReproRunner {
    * cause analysis: reproducing from the reported steps instead would prove nothing about that path.
    */
   private get brain(): BrainRepro | null {
-    // Timing findings are decided by measuring the trigger, which a brain-guided attempt can't do.
-    const timing = this.plan.response_check?.kind === 'slow_response' || this.plan.response_check?.kind === 'no_reaction';
-    return this.plan.purpose === 'shorten' || timing ? null : (this.d.brain ?? null);
+    // Timing findings and second-click suspects are decided by measuring the trigger, which a brain-guided attempt can't do.
+    return this.plan.purpose === 'shorten' || this.plan.response_check ? null : (this.d.brain ?? null);
   }
 
   private now(): number {
@@ -181,7 +230,7 @@ export class ReproRunner {
    * One recorded action at the place its description is found now. Keys, waits and typing into the focused field
    * need no locate; a scroll without a description scrolls the page. Returns an error when the target isn't there.
    */
-  private async performLocated(h: ReplayDriver, a: ReplayAction, step: number): Promise<string | null> {
+  private async performLocated(h: ReplayDriver, a: ReplayAction, step: number): Promise<string | Target | null> {
     if (!a.locate_prompt) {
       await h.perform({ ...a, center: null, to: null }, this.creds);
       return null;
@@ -197,7 +246,7 @@ export class ReproRunner {
     await h.perform({ ...a, center: at.center, to }, this.creds);
     if (step >= 0)
       this.located.push({ step, action_type: a.action_type, locate_prompt: a.locate_prompt, center: at.center, rect: at.rect ?? null });
-    return null;
+    return POINTER.has(a.action_type) ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect ?? null } : null;
   }
 
   /**
@@ -255,30 +304,78 @@ export class ReproRunner {
     }
     // The trigger of a timing finding or a second-click suspect: measure its response instead of the grace wait.
     const check = s.trigger && this.beforeTrigger ? (this.plan.response_check ?? null) : null;
+    const loadBefore = check ? this.load() : 0;
+    const first = await this.perform(h, s, ai, index);
+    if (typeof first === 'string') return first;
+    if (!check) return null;
+    const before = this.beforeTrigger!;
+    this.target = first.target ?? null;
+    const response_ms = await this.measure(h, before, first.t0, check);
+    const m: ReproResponse = {
+      response_ms,
+      grace_ms: check.grace_ms,
+      check_ms: check.check_ms,
+      proof: { screen: this.screenOk, located: !!this.target },
+    };
+    this.measured = m;
+    // A second-click suspect whose first click changed nothing for the grace period: click the same element again,
+    // as discovery did, and measure that too. Only with proof of the target (else "no change" may be a misclick), and
+    // only when the element is still as it was: a first click that was merely slow would be undone (a toggle) or
+    // repeated (a submit) by a second one.
+    if (check.kind === 'first_click' && response_ms === null && m.proof!.screen && this.target) {
+      const t = this.target;
+      const now = await h.screenshot();
+      const changed =
+        classifyChange(pixelDiff(before, now)) !== 'none' || (!!t.rect && classifyChange(pixelDiff(before, now, t.rect)) !== 'none');
+      if (changed) {
+        m.response_ms = Math.max(check.grace_ms + 1, Math.round(this.now() - first.t0));
+      } else {
+        const at = await h.locate(substituteCredentials(t.prompt, this.creds));
+        if (at && inRect(at.center, t.rect ?? null, t.center)) {
+          const t0 = this.now();
+          await h.perform({ ...t.action, center: at.center, to: null }, this.creds);
+          m.second_click_ms = await this.measure(h, before, t0, check);
+        } else {
+          this.relocateFailed = true;
+        }
+      }
+    }
+    m.host_load = Math.max(loadBefore, this.load());
+    return null;
+  }
+
+  /** This host's load per CPU, for a response measurement. */
+  private load(): number {
+    return (this.d.hostLoad ?? hostLoad)();
+  }
+
+  /** A step's actions, located by description, or as an AI step. Returns when the last one ended (`t0`), or an error. */
+  private async perform(
+    h: ReplayDriver,
+    s: ReproStep,
+    ai: boolean,
+    index: number,
+  ): Promise<{ t0: number; target?: Target | null } | string> {
     const actions = s.actions ?? [];
     let t0 = this.now();
     if (!ai && ReproRunner.locatable(actions)) {
+      let target: Target | null = null;
       for (const a of actions) {
         t0 = this.now();
-        const err = await this.performLocated(h, a, index);
-        if (err) return err;
+        const r = await this.performLocated(h, a, index);
+        if (typeof r === 'string') return r;
+        // The last action decides: a key press after the click leaves no single element to prove.
+        target = r;
       }
-    } else {
-      // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
-      const out = await h.act(substituteCredentials(s.instruction, this.creds), {
-        timeoutMs: this.d.assignment.timeouts.act_ms,
-        credentials: this.creds,
-      });
-      if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
-      t0 = this.now();
+      return { t0, target };
     }
-    if (check)
-      this.measured = {
-        response_ms: await this.measure(h, this.beforeTrigger!, t0, check),
-        grace_ms: check.grace_ms,
-        check_ms: check.check_ms,
-      };
-    return null;
+    // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
+    const out = await h.act(substituteCredentials(s.instruction, this.creds), {
+      timeoutMs: this.d.assignment.timeouts.act_ms,
+      credentials: this.creds,
+    });
+    if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
+    return { t0: this.now() };
   }
 
   /**
@@ -292,6 +389,9 @@ export class ReproRunner {
     this.captured = null;
     this.measured = null;
     this.located = [];
+    this.screenOk = false;
+    this.target = null;
+    this.relocateFailed = false;
     let diverged: { at: number; why: string } | null = null;
     for (let i = 0; i < path.length; i++) {
       if (this.d.isStopped?.()) return { ok: false, at: i, why: 'stopped' };
@@ -306,6 +406,7 @@ export class ReproRunner {
         }
         // Screen right before the trigger, for the before/after symptom comparison.
         this.beforeTrigger = frame;
+        this.screenOk = !!(want && frame);
       }
       const before = s.trigger ? this.beforeTrigger : await h.screenshot().catch(() => null);
       let err: string | null;
@@ -374,22 +475,98 @@ export class ReproRunner {
   }
 
   /**
-   * The verdict of a driven path: a timing finding by its measurement (no vision call), anything else by the symptom
+   * The verdict of a driven path. A timing finding or a second-click suspect by its measurement, which counts only
+   * with proof of the target and a vision check of the same replay (`timingVerdict`); anything else by the symptom
    * question on the final screen.
    */
   private async verdict(h: Hands): Promise<Verdict> {
     const c = this.plan.response_check ?? null;
     const m = this.measured;
     this.measured = null;
-    const byTime = c && m ? responseReproduces(c, m.response_ms) : null;
-    if (c && byTime !== null) {
+    if (c && m) {
+      const v = await this.timingVerdict(h, c, m);
       this.beforeTrigger = null;
-      return { outcome: byTime ? 'reproduced' : 'not_reproduced', vision_check: null, response: m };
+      this.captured = null;
+      // A busy host makes any app slow: a reproduction measured there proves nothing (retried later).
+      if (v.outcome === 'reproduced' && c.max_host_load !== undefined && (m.host_load ?? 0) > c.max_host_load)
+        return { ...v, outcome: 'inconclusive', reason: hostBusy(m.host_load!) };
+      return v;
     }
     if (this.plan.symptom_kind === 'change' && !(this.captured ?? this.beforeTrigger))
       return { outcome: 'inconclusive', reason: 'no before image for the change symptom', vision_check: null };
     const vc = await this.check(h);
     return { outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced', vision_check: vc, ...(m ? { response: m } : {}) };
+  }
+
+  /**
+   * A measured trigger. "No change within the grace period" is also what a misclick looks like (dead space, the
+   * wrong screen, a disabled element), so it counts only with proof: the trigger screen matched and the element was
+   * located by its description. first_click: the second click on the re-located element must produce the expected
+   * result (vision, before vs after). no_reaction (and a slow response that never changed): the element must look
+   * visible and enabled before the click (vision). A vision "no" on the same replay is a conflict: inconclusive.
+   * A normal (or late) reaction is plain not_reproduced.
+   */
+  private async timingVerdict(h: Hands, c: ResponseCheck, m: ReproResponse): Promise<Verdict> {
+    const byTime = responseReproduces(c, m);
+    const out = (outcome: Verdict['outcome'], reason?: string, vc: Attempt['vision_check'] = null): Verdict => ({
+      outcome,
+      vision_check: vc,
+      response: m,
+      ...(reason ? { reason } : {}),
+    });
+    if (c.kind === 'first_click' && m.response_ms !== null && m.response_ms > c.grace_ms) return out('not_reproduced', LATE_REACTION);
+    if (byTime === false) return out('not_reproduced');
+    const proven = !!m.proof?.screen && !!m.proof.located;
+    if (!proven) return out('inconclusive', MISCLICK);
+    if (byTime === null) return out('inconclusive', this.relocateFailed ? NOT_RELOCATED : NEITHER_CLICK);
+    // A slow response the screen did show (it changed, late): the click hit something that reacts.
+    if (c.kind === 'slow_response' && m.response_ms !== null) return out('reproduced');
+    const t = this.target!;
+    const before = this.beforeTrigger!;
+    let vc: Attempt['vision_check'];
+    try {
+      vc =
+        c.kind === 'first_click'
+          ? await this.askChange(h, before, secondClickQuestion(t.prompt, this.plan.expected))
+          : await this.askEnabled(before, t);
+    } catch (e) {
+      return out('inconclusive', `vision check failed: ${(e as Error).message}`.slice(0, 300));
+    }
+    if (vc?.answer === 'yes') return out('reproduced', undefined, vc);
+    m.conflict =
+      c.kind === 'first_click'
+        ? 'the second click changed the screen, but not into the expected result'
+        : `the element ${vc?.answer === 'no' ? 'looks disabled or is not visible' : 'could not be judged'}: not counted as no reaction`;
+    return out('inconclusive', m.conflict, vc);
+  }
+
+  /** Before (right before the first click) vs now, in one vision question. */
+  private async askChange(h: Hands, before: Buffer, question: string): Promise<Attempt['vision_check']> {
+    const png = await h.screenshot();
+    const shot = imageRefFor(png);
+    this.d.link.putBlob(shot.sha256, png, shot.mime);
+    const r = await checkChangeOn(this.d.vision, { png, ref: shot }, { png: before, ref: imageRefFor(before) }, question);
+    return this.uploaded(r);
+  }
+
+  /** On the screen right before the click: is the element there and does it look enabled? */
+  private async askEnabled(before: Buffer, t: Target): Promise<Attempt['vision_check']> {
+    const shot = imageRefFor(before);
+    this.d.link.putBlob(shot.sha256, before, shot.mime);
+    const q = `Is ${JSON.stringify(t.prompt)} visible on this screen, and does it look enabled (not greyed out, not disabled, not covered)?`;
+    const r = await checkSymptomOn(this.d.vision, before, shot, q, t.rect ?? null, null, {
+      decisionOnFull: this.d.assignment.vision.cost.symptom_decision_on_full,
+    });
+    return this.uploaded(r);
+  }
+
+  /** Upload a check's images and usage; returns the check. */
+  private uploaded(r: SymptomCheckResult): Attempt['vision_check'] {
+    this.d.link.putBlob(r.check.image.sha256, r.png, r.check.image.mime);
+    const b = r.check.before_image;
+    if (b && r.beforePng) this.d.link.putBlob(b.sha256, r.beforePng, b.mime);
+    this.d.link.sendDurable('usage', { records: r.calls.map((c) => this.usage('symptom_check', c.usage, c.ms)) });
+    return r.check;
   }
 
   /**

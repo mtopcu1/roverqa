@@ -38,6 +38,10 @@ You should see `9 passed` after about a minute once the images are built. `KEEP=
 | dashboard | real-API mode: Overview, Map, Live feed, Findings with that data, no console errors |
 | stop | graceful stop of the run and the job |
 
+## Scale test (real Docker)
+
+[scale/README.md](scale/README.md): App inside the agent with two host supervisors, one fresh container per job. Not in CI (about 9 minutes); run it with `bash e2e/scale/run.sh`.
+
 ## How the fakes work
 
 | Part | File | Behaviour |
