@@ -48,6 +48,16 @@ The brain's token is `brain.oauth_token_ref`, default `secret:CLAUDE_CODE_OAUTH_
 
 A vision endpoint's `api_key_ref` is `secret:ROVERQA_VISION_API_KEY` in the compose stack (bootstrap stores `ROVERQA_VISION_API_KEY` there). Control hands it to every agent per job, including agents started on hosts. `env:NAME` works only for agents that have the variable in their own env.
 
+## Credentials are typed only into the sign-in form
+
+An act, route hop or repro step that would type a `{{cred:name}}` first checks that the screen is the sign-in form. Anywhere else it is refused before anything is typed.
+
+| Where | Check |
+|---|---|
+| Agent `act` and `route_to` hops | The screen is described as `auth` (or titled sign-in / log-in). Otherwise one yes/no vision question; anything but "yes" refuses. |
+| Repro sign-in preamble | None: it runs right after the app reset, on the fresh app. |
+| Other repro steps | One yes/no vision question; anything but "yes" breaks the attempt there. |
+
 ## Credential masking in screenshots
 
 Test credentials (`{{cred:name}}`) are blurred in every screenshot the agent stores, before upload and before any describe call.
