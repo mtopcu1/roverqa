@@ -12,6 +12,7 @@ import type { Control } from '../context.js';
 import { GitHubError } from '../github/client.js';
 import { githubControlError } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
+import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
 
@@ -72,6 +73,7 @@ function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] 
 
 export function createApp(ctl: Control): Hono {
   const app = new Hono();
+  app.use('/api/*', csrfGuard(ctl));
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;
