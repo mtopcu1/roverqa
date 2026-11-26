@@ -8,6 +8,7 @@ import {
   type FrontierInput,
   type FrontierScreen,
   mergeAreas,
+  missionAreas,
   scoreOpenExits,
   seededRng,
   shortlist,
@@ -232,6 +233,30 @@ describe('diversity brake (spec §21.8)', () => {
     const r = shortlist(input({ screens: mixed, elements: els, area_steps }));
     expect(r.brake).toEqual({ area: 'tasks', share: 10 / 30 });
     expect(new Set(r.targets.map((t) => t.area))).toEqual(new Set(['members']));
+  });
+
+  it('a mission is never braked out of the area its goal names; other areas still are', () => {
+    // Dogfood: both missions were pushed out of the one area they were sent to test and reached no verdict.
+    const area_steps = new Map([
+      ['tasks', 5],
+      ['members', 9],
+      ['board', 6],
+    ]);
+    const r = shortlist(input({ screens, elements, area_steps, brake_exempt: new Set(['member']) }));
+    expect(r.brake?.area).toBe('board');
+    expect(r.targets.some((t) => t.area === 'members')).toBe(true);
+    expect(brakeOf(new Map([['members', 20]]), DEFAULT_FRONTIER, new Set(['member']))).toBeNull();
+  });
+
+  it('missionAreas: the map areas a goal names, as whole words, plural or not', () => {
+    const areas = ['Tasks', 'Members', 'Settings', 'Team Members', 'Board'];
+    expect(missionAreas('Try to break filtering on the task list', areas)).toEqual(new Set(['task']));
+    expect(missionAreas('Check Settings > Secrets and the team members page', areas)).toEqual(
+      new Set(['setting', 'member', 'team member']),
+    );
+    expect(missionAreas('Look around the dashboard', areas)).toEqual(new Set());
+    // Whole words only: "keyboard" is not the Board area.
+    expect(missionAreas('Use only the keyboard', areas)).toEqual(new Set());
   });
 
   it('waits for enough steps, and never empties the shortlist', () => {
