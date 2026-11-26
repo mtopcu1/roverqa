@@ -70,7 +70,10 @@ async function waitForControl() {
       const h = await api('get', '/health');
       if (h.ok) return h;
     } catch {}
-    if (Date.now() > until) fail(`control at ${CONTROL} did not answer /api/v1/health`);
+    if (Date.now() > until)
+      fail(
+        `control at ${CONTROL} did not answer /api/v1/health. See why with \`docker compose logs control\` (add the -f file you started the stack with), fix that, then run \`docker compose up -d\` again.`,
+      );
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
@@ -129,7 +132,12 @@ async function main() {
   if (!PASSWORD) fail('set ROVERQA_ADMIN_PASSWORD');
   const health = await waitForControl();
   log(`control ${health.version} is up at ${CONTROL}`);
-  await api('post', '/auth/login', { password: PASSWORD });
+  await api('post', '/auth/login', { password: PASSWORD }).catch((e) => {
+    if (!/-> 401 /.test(e.message)) throw e;
+    fail(
+      'control rejected ROVERQA_ADMIN_PASSWORD. Control keeps the admin password from its first start, so a changed value in deploy/.env does not apply. Put the first value back in deploy/.env and run `docker compose up -d` again, or start over with `docker compose down -v` (deletes all Rover data) and `up -d`.',
+    );
+  });
 
   // 1. vision key → Settings → Secrets, vision endpoint (+ brain model)
   if (env.ROVERQA_VISION_API_KEY) {
@@ -248,7 +256,9 @@ async function main() {
   let runId = null;
   const minutes = Number(env.ROVERQA_START_RUN_MINUTES ?? 0);
   if (minutes > 0 && !hasClaudeToken) {
-    log(`not starting a run: the brain has no Claude token yet`);
+    log(
+      `not starting a run: the brain has no Claude token yet. Add ${CLAUDE_SECRET} in Settings → Secrets, then start one in Runs → New run (or set CLAUDE_CODE_OAUTH_TOKEN and run \`docker compose up -d\` again)`,
+    );
   } else if (minutes > 0) {
     const active = (await api('get', `/projects/${project.id}/runs?limit=20`)).items.filter((r) =>
       ['queued', 'running', 'paused', 'stopping'].includes(r.status),

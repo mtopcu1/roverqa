@@ -322,7 +322,8 @@ function BrainStep() {
       </p>
       <ol className="secondary" style={{ paddingLeft: 18, margin: '0 0 12px' }}>
         <li>
-          On the control machine, run <code className="action-code">claude setup-token</code>.
+          On any machine where you use claude (your laptop is fine), run <code className="action-code">claude setup-token</code> and copy
+          the token it prints.
         </li>
         <li>
           Save it in <Link to="/settings/secrets">Settings › Secrets</Link> as <code className="action-code">CLAUDE_CODE_OAUTH_TOKEN</code>.
