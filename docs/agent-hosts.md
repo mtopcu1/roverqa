@@ -187,6 +187,15 @@ Each host can run as many agents at once as its **max agents**: one slot per age
 
 A suspect needs verification jobs (replays and cause analysis). Control always starts queued verification jobs before new agents, but it never stops a running job to make room. To keep a repro from waiting until an agent finishes, control keeps slots free for verification.
 
+```mermaid
+flowchart LR
+  F[A slot is free] --> V{Verification job queued?}
+  V -- yes --> RV[Start it]
+  V -- no --> R{Free slots > reserved?}
+  R -- yes --> RD[Start the next new agent]
+  R -- no --> W[Keep the slot free]
+```
+
 | Setting | Default | Where |
 |---|---|---|
 | `reserve_verification_slots` | `1` | **Settings → Agents & hosts → Slots kept for verification**, or **Launch → More options → Keep 1 slot for verification** |
