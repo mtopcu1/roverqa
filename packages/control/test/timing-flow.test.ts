@@ -233,7 +233,7 @@ describe('slow response and no reaction', () => {
     expect(queued.kind).toBe(kind);
     await finishJob(jobId);
     const plan = await playTimed([...measured], rule);
-    expect(plan.repro!.response_check).toEqual({ kind, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 });
+    expect(plan.repro!.response_check).toEqual({ kind, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000, max_host_load: 1 });
     const f = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced');
     expect(f.status).toBe(status);
     expect(f.history.find((h) => ['reproduced', 'flaky'].includes(h.to))!.note).toBe(note);

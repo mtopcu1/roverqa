@@ -573,7 +573,7 @@ describe('verification: the layers are the repro', () => {
   });
 });
 
-describe('second click: decided by measuring the trigger, never escalated on a contradicting symptom check', () => {
+describe('second click: decided by the agent with proof of the target; a conflict on one replay stops the escalation', () => {
   /** The planted bug: the first click on "Mark as done" is ignored for the grace period, a second click works. */
   const secondClick = (s: SuspectReport): SuspectReport => ({
     ...s,
@@ -586,11 +586,15 @@ describe('second click: decided by measuring the trigger, never escalated on a c
       discovery: { reaction: 'second_click', response_ms: null, grace_used: true, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 },
     },
   });
-  const r = (response_ms: number | null, second_click_ms?: number | null): ReproResponse => ({
+  const proof = { screen: true, located: true };
+  const r = (response_ms: number | null, second_click_ms?: number | null, more: Partial<ReproResponse> = {}): ReproResponse => ({
     response_ms,
     ...(second_click_ms === undefined ? {} : { second_click_ms }),
     grace_ms: 3000,
     check_ms: 250,
+    proof,
+    host_load: 0.3,
+    ...more,
   });
   const repros = () => (srv.control.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get() as { n: number }).n;
 
@@ -598,7 +602,13 @@ describe('second click: decided by measuring the trigger, never escalated on a c
     const { f } = await verifying(10, undefined, secondClick);
     expect(f.kind ?? null).toBeNull();
     const p = await playReplay(['reproduced', 'reproduced', 'reproduced'], null, [r(null, 0), r(null, 0), r(null, 0)]);
-    expect(p.repro!.response_check).toEqual({ kind: 'first_click', grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 });
+    expect(p.repro!.response_check).toEqual({
+      kind: 'first_click',
+      grace_ms: 3000,
+      check_ms: 250,
+      slow_response_ms: 1000,
+      max_host_load: 1,
+    });
     const done = await waitVerdict(f.id);
     expect(done.status).toBe('confirmed');
     expect(done.history.find((h) => h.to === 'reproduced')!.note).toBe('layer 1 (direct): 3/3 attempts reproduced');
@@ -606,24 +616,51 @@ describe('second click: decided by measuring the trigger, never escalated on a c
     expect(repros()).toBe(1);
   });
 
-  it('the acceptance run: every replay measured "no change" but the symptom check said no → the measurement confirms', async () => {
-    // An agent that measured the first click only and asked vision on that screen (no second click).
+  it('A: "no change" without proof of the target (the acceptance run: no second click, vision said no) never confirms', async () => {
     const { f } = await verifying(10, undefined, secondClick);
-    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced'], null, [r(null), r(null), r(null)]);
+    const old = { proof: undefined, host_load: undefined };
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced'], null, [
+      r(null, undefined, old),
+      r(null, undefined, old),
+      r(null, undefined, old),
+    ]);
+    // Not confirmed by the measurement: the layers go on.
+    expect((await nextRepro()).repro_analysis?.layer).toBe('recorded');
+    expect(srv.control.findings.get(f.id).status).not.toBe('confirmed');
+    expect(srv.control.findings.get(f.id).repro_analysis!.hypotheses[0]).toMatchObject({ status: 'not_reproduced' });
+  });
+
+  it('C: a replay where the element simply reacted is plain not_reproduced; escalation continues', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    await playReplay(['not_reproduced', 'not_reproduced', 'not_reproduced'], null, [r(250), r(250), r(250)]);
+    expect((await nextRepro()).repro_analysis?.layer).toBe('recorded');
+    expect(srv.control.findings.get(f.id).repro_analysis!.hypotheses[0]).toMatchObject({ layer: 'direct', status: 'not_reproduced' });
+  });
+
+  it('C: measurement and vision disagree on the same replay → inconclusive with the reason, no more hypotheses', async () => {
+    const { f } = await verifying(10, undefined, secondClick);
+    const conflict = 'the second click changed the screen, but not into the expected result';
+    await playReplay(['inconclusive', 'not_reproduced', 'not_reproduced'], conflict, [r(null, 0, { conflict }), r(250), r(250)]);
     const done = await waitVerdict(f.id);
-    expect(done.status).toBe('confirmed');
-    expect(done.repro_analysis).toMatchObject({ layer: 'direct', verified: true });
+    expect(done.status).toBe('inconclusive');
+    expect(done.history.at(-1)!.note).toContain(
+      'layer 1 (direct): the measured response and the vision check of the same replay disagreed in 1 replay',
+    );
+    expect(done.repro_analysis!.hypotheses).toEqual([expect.objectContaining({ layer: 'direct', status: 'inconclusive' })]);
     expect(repros()).toBe(1);
   });
 
-  it('measurement and symptom check disagree without a confirmation → inconclusive with the reason, no more hypotheses', async () => {
+  it('E: replays measured on a busy host are not counted: inconclusive "host busy", not escalated', async () => {
     const { f } = await verifying(10, undefined, secondClick);
-    // The first click worked every time (not this bug), yet the symptom check said yes once.
-    await playReplay(['reproduced', 'not_reproduced', 'not_reproduced'], null, [r(250), r(250), r(250)]);
+    const busy = 'host busy (load 2.50 per CPU); measured times not counted';
+    await playReplay(['reproduced', 'inconclusive', 'inconclusive'], busy, [
+      r(null, 0),
+      r(null, 0, { host_load: 2.5 }),
+      r(null, 0, { host_load: 2.5 }),
+    ]);
     const done = await waitVerdict(f.id);
     expect(done.status).toBe('inconclusive');
-    expect(done.history.at(-1)!.note).toContain('layer 1 (direct): the measured response and the symptom check disagreed in 1 replay');
-    expect(done.repro_analysis!.hypotheses).toEqual([expect.objectContaining({ layer: 'direct', status: 'inconclusive' })]);
+    expect(done.history.at(-1)!.note).toMatch(/layer 1 \(direct\): host busy: 2 replays measured under high load not counted; retry later/);
     expect(repros()).toBe(1);
   });
 

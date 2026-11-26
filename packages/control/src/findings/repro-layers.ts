@@ -64,7 +64,7 @@ import {
   sessionSteps,
   toReproStep,
 } from './repro-plan.js';
-import { confirmNeed, disagreeReason, measuredOutcomes } from './timing.js';
+import { confirmNeed, stopReason } from './timing.js';
 
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 type ScrollState = z.infer<typeof import('@roverqa/shared').ScrollState>;
@@ -919,18 +919,18 @@ export class ReproLayers {
       a.note = `${row.layer}: the analysis job ${job.status} without an answer${job.outcome_summary ? ` (${job.outcome_summary})` : ''}`;
       return this.escalate(this.save(f.id, a));
     }
-    // A finding decided by measuring counts each replay by its measurement (timing.ts).
-    const m = measuredOutcomes(f, this.results(job.id));
-    const v = replayVerdict(m.results, this.need(f));
+    const results = this.results(job.id);
+    const v = replayVerdict(results, this.need(f));
     a.metrics.replays += v.attempts;
-    // The measurement and the symptom check disagreed and the measurement didn't confirm: more hypotheses would only
-    // repeat the contradiction. Stop with inconclusive and say why.
-    const contradicted = m.disagree > 0 && v.status !== 'reproduced' && verifying(f);
+    // A measured finding whose measurement and vision check disagreed on the same replay, or that busy replays could
+    // have confirmed: more hypotheses would only repeat that. Stop with inconclusive and say why (timing.ts). A
+    // replay where the element simply reacted is plain not_reproduced and escalation goes on.
+    const stop = v.status !== 'reproduced' && verifying(f) ? stopReason(results, this.need(f)) : null;
     const lost = `the job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`;
     if (row.layer === 'full') {
       if (a.stage !== 'full') return f;
       if (v.status === 'reproduced') return this.finishFull(this.save(f.id, a), v);
-      if (contradicted) return this.contradicted(this.save(f.id, a), LAYER_NAME.full, m.disagree);
+      if (stop) return this.contradicted(this.save(f.id, a), LAYER_NAME.full, stop);
       a.note = [a.note, `full path: ${v.status === 'error' ? lost : verdictLine(v)}`].filter(Boolean).join('. ');
       return this.noCandidateConfirmed(this.save(f.id, a), v);
     }
@@ -944,10 +944,10 @@ export class ReproLayers {
     if (v.status === 'error') h.note = lost;
     else if (v.status === 'inconclusive') h.note = `inconclusive: ${v.reason}`;
     if (v.status === 'reproduced') return this.finish(this.save(f.id, a), h, !v.verified);
-    if (contradicted) {
+    if (stop) {
       h.status = 'inconclusive';
-      h.note = `inconclusive: ${disagreeReason(m.disagree)}`;
-      return this.contradicted(this.save(f.id, a), LAYER_NAME[h.layer], m.disagree);
+      h.note = `inconclusive: ${stop}`;
+      return this.contradicted(this.save(f.id, a), LAYER_NAME[h.layer], stop);
     }
     // Partial (some but fewer than needed), not reproduced, inconclusive: the next candidate, the next layer.
     return this.next(this.save(f.id, a));
@@ -1023,10 +1023,7 @@ export class ReproLayers {
       f.id,
       a.started_at,
     );
-    const results = measuredOutcomes(
-      f,
-      jobs.flatMap((j) => this.results(j.job_id)),
-    ).results;
+    const results = jobs.flatMap((j) => this.results(j.job_id));
     const reached = results.filter((r) => r.outcome === 'reproduced' || r.outcome === 'not_reproduced').length;
     const anyReproduced = results.some((r) => r.outcome === 'reproduced') || (full?.reproduced ?? 0) > 0;
     a.status = 'done';
@@ -1066,16 +1063,16 @@ export class ReproLayers {
     return this.save(f.id, a);
   }
 
-  /** The measured response and the symptom check disagreed: inconclusive, no further hypotheses. */
-  private contradicted(f: Finding, where: string, disagree: number): Finding {
+  /** A measured round that can't be settled by more hypotheses (`stopReason`): inconclusive, no further ones. */
+  private contradicted(f: Finding, where: string, why: string): Finding {
     const a = f.repro_analysis!;
     for (const h of a.hypotheses)
       if (h.status === 'pending') {
         h.status = 'skipped';
-        h.note = 'not tried: the measurement and the symptom check disagreed';
+        h.note = `not tried: ${why}`;
         h.ended_at = this.now();
       }
-    const reason = `${where}: ${disagreeReason(disagree)}`;
+    const reason = `${where}: ${why}`;
     a.status = 'done';
     a.layer = null;
     a.verified = false;
@@ -1084,7 +1081,7 @@ export class ReproLayers {
     a.note = [reason, a.note].filter(Boolean).join('. ');
     a.ended_at = this.now();
     this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
-    this.log('info', 'verification inconclusive: measurement and symptom check disagree', { finding_id: f.id, disagree });
+    this.log('info', 'verification inconclusive, stopped', { finding_id: f.id, why });
     return this.save(f.id, a);
   }
 

@@ -2,11 +2,19 @@
 // given time after the click, a fake clock that the session's sleep advances, and a mocked vision endpoint.
 
 import { type JobAssignment, ReproAttempt, type ReproStep, type SubStep, type SuspectReport } from '@roverqa/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
-import { imageRefFor } from '../src/image/png.js';
+import { imageRefFor, perceptualHash } from '../src/image/png.js';
 import type { ReplayDriver } from '../src/repro/replay.js';
-import { NEITHER_CLICK, ReproRunner, responseReproduces } from '../src/repro/runner.js';
+import {
+  hostBusy,
+  LATE_REACTION,
+  MISCLICK,
+  NEITHER_CLICK,
+  ReproRunner,
+  responseReproduces,
+  secondClickQuestion,
+} from '../src/repro/runner.js';
 import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import { VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
@@ -249,19 +257,23 @@ const trigger: ReproStep = {
   trigger: true,
   actions: [{ action_type: 'Tap', center: [140, 50], text: null, key: null, scroll: null, locate_prompt: 'Edit' }],
   expected_phash: null,
+  // The proof that the replay is on the trigger's screen.
+  from_screen: { screen_id: null, name: 'List', phash: perceptualHash(SCREENS.list) },
 };
 
-/** A fresh app whose dialog opens `delay` ms after the tap (null = never). */
+/** A fresh app whose dialog opens `delay` ms after the tap (null = never). Counts the clicks. */
 class SlowDriver extends FakeHands implements ReplayDriver {
   private opensAt: number | null = null;
+  clicks = 0;
   constructor(
     private readonly delay: number | null,
-    private readonly clock: { t: number },
+    protected readonly clock: { t: number },
   ) {
     super(SCREENS.list, []);
     this.locations = [{ match: 'Edit', rect: { left: 130, top: 40, width: 20, height: 20 } }];
   }
   async perform(): Promise<void> {
+    this.clicks++;
     if (this.delay !== null) this.opensAt = this.clock.t + this.delay;
   }
   override async screenshot(): Promise<Buffer> {
@@ -272,7 +284,6 @@ class SlowDriver extends FakeHands implements ReplayDriver {
 
 /** A fresh app with the planted second-click bug: `ignored` first clicks do nothing; the next opens the dialog at once. */
 class SecondClickDriver extends SlowDriver {
-  private clicks = 0;
   constructor(
     private readonly ignored: number,
     c: { t: number },
@@ -285,10 +296,32 @@ class SecondClickDriver extends SlowDriver {
   }
 }
 
+/** A slow toggle: the first click takes effect just after the grace period, before a second click would come. */
+class LateToggleDriver extends SlowDriver {
+  private atGrace = 0;
+  constructor(c: { t: number }) {
+    super(null, c);
+  }
+  override async screenshot(): Promise<Buffer> {
+    // The first frame at the end of the grace period is unchanged; the next one (before a second click) is toggled.
+    if (this.clicks && this.clock.t >= 3000 && ++this.atGrace > 1) this.current = SCREENS.dialog;
+    return this.current;
+  }
+}
+
+/** Vision answers for the repro checks, in order (default "yes"); every call is counted. */
+let answers: ('yes' | 'no')[] = [];
+let reproVision: MockVision;
+beforeAll(async () => {
+  reproVision = await new MockVision(() => JSON.stringify({ answer: answers.shift() ?? 'yes', explanation: 'checked' })).start();
+});
+afterAll(() => reproVision.stop());
+
 function repro(
   kind: 'slow_response' | 'no_reaction' | 'first_click',
   delays: (number | null)[],
-  drivers?: ((c: { t: number }) => FakeHands & ReplayDriver)[],
+  drivers?: ((c: { t: number }) => SlowDriver)[],
+  opts: { step?: Partial<ReproStep>; load?: number; maxLoad?: number } = {},
 ) {
   const clock = { t: 0 };
   const link = new FakeLink();
@@ -298,7 +331,7 @@ function repro(
     job: { ...a.job, kind: 'repro', run_id: null, mode: null, finding_id: 'fnd_test0001' },
     repro: {
       finding_id: 'fnd_test0001',
-      path: [trigger],
+      path: [{ ...trigger, ...opts.step }],
       symptom_check: 'Did the screen take longer than 1000 ms to react to "click Edit"?',
       crop_hint: null,
       attempts: 3,
@@ -306,47 +339,58 @@ function repro(
       hypothesis_id: null,
       reset: { url: null, command: null },
       title: 't',
-      expected: 'e',
+      expected: 'the edit dialog opens',
       actual: 'a',
       reported_steps: 's',
-      response_check: { kind, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 },
+      response_check: {
+        kind,
+        grace_ms: 3000,
+        check_ms: 250,
+        slow_response_ms: 1000,
+        ...(opts.maxLoad !== undefined ? { max_host_load: opts.maxLoad } : {}),
+      },
     },
   };
-  let calls = 0;
+  const made: SlowDriver[] = [];
+  const asked = reproVision.requests.length;
   const runner = new ReproRunner({
     assignment: asg,
     link,
     agentId: 'agt_mock0001',
-    vision: {
-      endpoint: asg.vision.insight,
-      async call() {
-        calls++;
-        throw new Error('timing findings need no vision call');
-      },
+    vision: new VisionClient(visionEndpoint(reproVision.url)),
+    makeHands: async () => {
+      const d = drivers?.shift()?.(clock) ?? new SlowDriver(delays.shift() ?? null, clock);
+      made.push(d);
+      return d;
     },
-    makeHands: async () => drivers?.shift()?.(clock) ?? new SlowDriver(delays.shift() ?? null, clock),
     resetApp: async () => {},
     now: () => clock.t,
     sleep: async (ms) => {
       clock.t += ms;
     },
+    hostLoad: () => opts.load ?? 0.2,
   });
-  return { runner, link, calls: () => calls };
+  const attempts = () => (link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
+  return { runner, link, attempts, clicks: () => made.map((d) => d.clicks), calls: () => reproVision.requests.length - asked };
 }
 
 describe('repro: timing findings are measured again', () => {
-  it('slow response: reproduced when slow (or never) in at least 2 of 3 replays; times stored per replay', async () => {
+  beforeEach(() => {
+    answers = [];
+  });
+
+  it('slow response: reproduced when slow (or never) in at least 2 of 3 replays; times and host load stored per replay', async () => {
     const t = repro('slow_response', [1500, 400, null]);
     const r = await t.runner.run();
     expect(r.detail).toBe('2/3 attempts reproduced');
-    const attempts = (t.link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
-    expect(attempts.map((x) => [x.outcome, x.response?.response_ms])).toEqual([
-      ['reproduced', 1500],
-      ['not_reproduced', 500],
-      ['reproduced', null],
+    expect(t.attempts().map((x) => [x.outcome, x.response?.response_ms, x.response?.host_load])).toEqual([
+      ['reproduced', 1500, 0.2],
+      ['not_reproduced', 500, 0.2],
+      ['reproduced', null, 0.2],
     ]);
-    expect(attempts.every((x) => x.vision_check === null)).toBe(true);
-    expect(t.calls()).toBe(0);
+    // A late change needs no vision call; "never changed" needs the element to look enabled (one call).
+    expect(t.calls()).toBe(1);
+    expect(t.attempts()[2]!.vision_check?.answer).toBe('yes');
   });
 
   it('a single slow replay is not enough', async () => {
@@ -354,12 +398,13 @@ describe('repro: timing findings are measured again', () => {
     expect(r.detail).toBe('1/3 attempts reproduced');
   });
 
-  it('no reaction: reproduced when nothing changes within the grace period', async () => {
+  it('no reaction: reproduced when nothing changes within the grace period and the element looks enabled', async () => {
     const t = repro('no_reaction', [null, null, 2000]);
     const r = await t.runner.run();
     expect(r.detail).toBe('2/3 attempts reproduced');
-    const attempts = (t.link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
-    expect(attempts.map((x) => x.response?.response_ms)).toEqual([null, null, 2000]);
+    expect(t.attempts().map((x) => x.response?.response_ms)).toEqual([null, null, 2000]);
+    expect(t.attempts()[0]!.response?.proof).toEqual({ screen: true, located: true });
+    expect(t.calls()).toBe(2);
   });
 
   it('responseReproduces: the threshold counts as slow; first click needs the first ignored and the second to work', () => {
@@ -373,29 +418,89 @@ describe('repro: timing findings are measured again', () => {
     expect(responseReproduces(first, { response_ms: null, second_click_ms: null })).toBeNull();
   });
 
-  it('second click: the first click is ignored, the replay clicks again and both are measured (no vision call)', async () => {
+  it('second click (regression): the first click is ignored, the replay clicks the re-located element again; 3/3', async () => {
     const bug = (c: { t: number }) => new SecondClickDriver(1, c);
     const t = repro('first_click', [], [bug, bug, bug]);
     const r = await t.runner.run();
     expect(r.detail).toBe('3/3 attempts reproduced');
-    const attempts = (t.link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
-    expect(attempts.map((x) => [x.response?.response_ms, x.response?.second_click_ms])).toEqual([
+    expect(t.attempts().map((x) => [x.response?.response_ms, x.response?.second_click_ms])).toEqual([
       [null, 0],
       [null, 0],
       [null, 0],
     ]);
-    expect(t.calls()).toBe(0);
+    expect(t.clicks()).toEqual([2, 2, 2]);
+    // Each second click is confirmed by vision: before the first click vs after the second, the expected result.
+    expect(t.calls()).toBe(3);
+    expect(t.attempts()[0]!.vision_check).toMatchObject({ kind: 'change', answer: 'yes' });
+    expect(secondClickQuestion('Edit', 'the edit dialog opens')).toMatch(/expected result \(the edit dialog opens\)/);
   });
 
   it('second click: a first click that works is not reproduced (no second click); a dead element is inconclusive', async () => {
     const t = repro('first_click', [], [(c) => new SecondClickDriver(0, c), (c) => new SecondClickDriver(5, c)]);
     (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 2;
     await t.runner.run();
-    const attempts = (t.link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
-    expect(attempts.map((x) => [x.outcome, x.response?.response_ms, x.response?.second_click_ms])).toEqual([
+    expect(t.attempts().map((x) => [x.outcome, x.response?.response_ms, x.response?.second_click_ms])).toEqual([
       ['not_reproduced', 0, undefined],
       ['inconclusive', null, null],
     ]);
-    expect(attempts[1]!.reason).toBe(NEITHER_CLICK);
+    expect(t.attempts()[1]!.reason).toBe(NEITHER_CLICK);
+  });
+
+  it('A: a click on dead space (screen or element not proven) is never confirmed, and gets no second click', async () => {
+    // No recorded trigger screen: "no change" may be the wrong screen.
+    const noScreen = repro('first_click', [], [(c) => new SecondClickDriver(1, c)], { step: { from_screen: null } });
+    (noScreen.runner as unknown as { plan: { attempts: number } }).plan.attempts = 1;
+    await noScreen.runner.run();
+    expect(noScreen.attempts()[0]).toMatchObject({ outcome: 'inconclusive', reason: MISCLICK, response: { proof: { screen: false } } });
+    expect(noScreen.clicks()).toEqual([1]);
+    // An AI step (no content description to locate): the element is not proven either.
+    const t = repro('no_reaction', [null], undefined, { step: { actions: [] } });
+    (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 1;
+    await t.runner.run();
+    expect(t.attempts()[0]).toMatchObject({ outcome: 'inconclusive', reason: MISCLICK, response: { proof: { located: false } } });
+    expect(t.calls()).toBe(0);
+  });
+
+  it('A: no reaction on an element that looks disabled is inconclusive (a conflict on the same replay)', async () => {
+    answers = ['no'];
+    const t = repro('no_reaction', [null]);
+    (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 1;
+    await t.runner.run();
+    const [x] = t.attempts();
+    expect(x).toMatchObject({ outcome: 'inconclusive', vision_check: { answer: 'no' } });
+    expect(x!.response?.conflict).toMatch(/looks disabled/);
+  });
+
+  it('A: a second click that changes the screen, but not into the expected result, is inconclusive', async () => {
+    answers = ['no'];
+    const t = repro('first_click', [], [(c) => new SecondClickDriver(1, c)]);
+    (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 1;
+    await t.runner.run();
+    expect(t.attempts()[0]!.outcome).toBe('inconclusive');
+    expect(t.attempts()[0]!.response?.conflict).toMatch(/not into the expected result/);
+  });
+
+  it('B: a slow toggle (changed after the grace period) gets no second click; a slow response is recorded', async () => {
+    const t = repro('first_click', [], [(c) => new LateToggleDriver(c)]);
+    (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 1;
+    await t.runner.run();
+    const [x] = t.attempts();
+    expect(t.clicks()).toEqual([1]);
+    expect(x).toMatchObject({ outcome: 'not_reproduced', reason: LATE_REACTION });
+    expect(x!.response?.response_ms).toBeGreaterThan(3000);
+    expect(x!.response?.second_click_ms).toBeUndefined();
+    expect(t.calls()).toBe(0);
+  });
+
+  it('E: a reproduction measured on a busy host is not counted ("host busy"); the load is stored', async () => {
+    const bug = (c: { t: number }) => new SecondClickDriver(1, c);
+    const busy = repro('first_click', [], [bug, bug, bug], { load: 2.5, maxLoad: 1 });
+    const r = await busy.runner.run();
+    expect(r.detail).toBe('0/3 attempts reproduced');
+    expect(busy.attempts().map((x) => [x.outcome, x.reason, x.response?.host_load])).toEqual(
+      Array(3).fill(['inconclusive', hostBusy(2.5), 2.5]),
+    );
+    const calm = repro('slow_response', [1500, 1500, 1500], undefined, { load: 0.4, maxLoad: 1 });
+    expect((await calm.runner.run()).detail).toBe('3/3 attempts reproduced');
   });
 });

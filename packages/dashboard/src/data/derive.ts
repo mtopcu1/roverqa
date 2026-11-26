@@ -997,11 +997,23 @@ export function kindBadge(f: Pick<Finding, 'kind' | 'timing'>): { label: string;
   return { label: FINDING_KIND_UI[kind].label, tone: 'danger' };
 }
 
-/** A replay's measurement; a second-click replay also says what the second click did. */
-function measuredText(r: { response_ms: number | null; second_click_ms?: number | null }, at: (ms: number | null) => string): string {
-  if (r.second_click_ms === undefined) return at(r.response_ms);
+/** " · load 0.42": the host load a measurement was taken at (1-minute load average per CPU); '' when not recorded. */
+function loadText(load: number | undefined): string {
+  return load === undefined ? '' : ` · load ${load.toFixed(2)}`;
+}
+
+/** A replay's measurement; a second-click replay also says what the second click did; the host load it was measured at. */
+function measuredText(
+  r: { response_ms: number | null; second_click_ms?: number | null; grace_ms: number; host_load?: number },
+  at: (ms: number | null) => string,
+): string {
+  const load = loadText(r.host_load);
+  // A first-click replay whose element changed only after the grace period: a slow response, no second click made.
+  if (r.second_click_ms === undefined && r.response_ms !== null && r.response_ms > r.grace_ms)
+    return `${at(r.response_ms)} (after the grace period; no second click)${load}`;
+  if (r.second_click_ms === undefined) return `${at(r.response_ms)}${load}`;
   const second = r.second_click_ms === null ? 'no change either' : `first change after ${r.second_click_ms} ms`;
-  return `${at(r.response_ms)}; second click: ${second}`;
+  return `${at(r.response_ms)}; second click: ${second}${load}`;
 }
 
 /** One row per measurement: discovery, then each finished replay. Empty when the finding was not timed. */
@@ -1018,7 +1030,7 @@ export function responseRows(
         ? `no change within ${secondsText(d.grace_ms)}, also not after a second click`
         : at(d.response_ms);
   return [
-    { run: 'Discovery', measured: discovery, reproduced: null },
+    { run: 'Discovery', measured: `${discovery}${loadText(d.host_load)}`, reproduced: null },
     ...f.repro_attempts
       .filter((a) => a.outcome !== null && a.outcome !== 'error')
       .map((a, i) => ({

@@ -37,7 +37,7 @@ import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { backfillSelection, ReproLayers, replayVerdict, setupPath } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
-import { confirmNeed, measuredOutcomes, responseCheck } from './timing.js';
+import { confirmNeed, responseCheck } from './timing.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
@@ -313,7 +313,7 @@ export class FindingsPipeline implements FindingsFlow {
       hypothesis_id: null,
       // Sign-in after every reset, before AI-located steps or a brain-guided attempt (never start logged out).
       setup: setupPath(this.layers.sourceSteps(f), phashLookup(this.d.db)),
-      response_check: responseCheck(f),
+      response_check: responseCheck(f, this.d.policy().timing_max_host_load),
     };
     return layer ? this.layers.replayPlan(job, plan) : plan;
   }
@@ -360,10 +360,7 @@ export class FindingsPipeline implements FindingsFlow {
     const policy = this.d.policy();
     const attempts = f.repro_attempts.filter((a) => a.job_id === job.id);
     const v = replayVerdict(
-      measuredOutcomes(
-        f,
-        attempts.map((a) => ({ outcome: a.outcome, reason: a.reason ?? null, response: a.response ?? null })),
-      ).results,
+      attempts.map((a) => ({ outcome: a.outcome, reason: a.reason ?? null })),
       confirmNeed(f, policy.repro_confirm_min, policy.repro_attempts),
     );
     const summary = `${v.reproduced}/${v.attempts} attempts reproduced${v.attempts > v.reached ? `, ${v.attempts - v.reached} did not reach the trigger` : ''}`;

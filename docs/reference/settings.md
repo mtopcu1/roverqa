@@ -307,6 +307,7 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `findings.repro_layers.max_hypotheses` | `integer` | `5` |
 | `findings.retry_unconfirmed_after_hours` | `number` | `24` |
 | `findings.seen_again_throttle_hours` | `number` | `24` |
+| `findings.timing_max_host_load` | `number` | `1` |
 | `timeouts.act_ms` | `integer` | `180000` |
 | `timeouts.act_replan_limit` | `integer` | `8` |
 | `timeouts.app_ready_ms` | `integer` | `120000` |

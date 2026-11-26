@@ -378,9 +378,11 @@ export const JobAssignment = named(
          * Measure the trigger's response on the fresh app: pixel checks every `check_ms` for up to `grace_ms` after
          * the trigger's actions, instead of a fixed settle. `slow_response`: an attempt reproduces when the first
          * change comes at or after `slow_response_ms` (or never); `no_reaction`: when nothing changes within
-         * `grace_ms` (no vision check for either); `first_click`: when the first click changed nothing within
-         * `grace_ms`, click the same element again and measure that too; reproduces when the first click changed
-         * nothing and the second did (no vision check). null or missing = the usual settle and symptom question.
+         * `grace_ms`; `first_click`: when the first click changed nothing within `grace_ms` and the element is
+         * unchanged, click the same element (located again) once more and measure that too; reproduces when the first
+         * click changed nothing and the second produced the expected result. "No change" counts only with proof of
+         * the target (`ReproResponse.proof`); a reproduction measured while the host load is above `max_host_load`
+         * is inconclusive ("host busy"). null or missing = the usual settle and symptom question.
          */
         response_check: z
           .object({
@@ -388,6 +390,8 @@ export const JobAssignment = named(
             grace_ms: z.number().int().nonnegative(),
             check_ms: z.number().int().positive(),
             slow_response_ms: z.number().int().positive(),
+            /** Highest host load (1-minute load average per CPU) a reproduction may be measured at. Missing = no limit. */
+            max_host_load: z.number().positive().optional(),
           })
           .nullable()
           .optional(),

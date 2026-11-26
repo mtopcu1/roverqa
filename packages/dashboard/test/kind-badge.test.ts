@@ -55,4 +55,20 @@ describe('response rows', () => {
     );
     expect(responseRows({ timing: null, repro_attempts: [] })).toEqual([]);
   });
+
+  it('shows the host load next to each measured time, and a late first-click reaction as such', () => {
+    const late = attempt(0, 3250, 'not_reproduced');
+    late.response = { ...late.response!, host_load: 0.42 };
+    const second = attempt(1, null, 'reproduced');
+    second.response = { ...second.response!, second_click_ms: 0, host_load: 1.5 };
+    const rows = responseRows({
+      timing: timing({ reaction: 'second_click', response_ms: null, host_load: 0.3 }),
+      repro_attempts: [late, second],
+    });
+    expect(rows.map((r) => r.measured)).toEqual([
+      'no change within 3.0 s; a second click worked · load 0.30',
+      'first change after 3250 ms (after the grace period; no second click) · load 0.42',
+      'no change within 3.0 s; second click: first change after 0 ms · load 1.50',
+    ]);
+  });
 });

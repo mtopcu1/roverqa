@@ -567,6 +567,12 @@ export const FindingsPolicy = named(
     /** Cosine between a suspect and a known-limit text above which the suspect is closed as known_limit. */
     known_limit_threshold: z.number().min(0).max(1).default(0.9),
     /**
+     * Slow response, no reaction and second-click replays: the highest host load (1-minute load average per CPU) a
+     * reproduction may be measured at. Above it the replay is inconclusive ("host busy") and retried later: a busy
+     * host makes any app slow.
+     */
+    timing_max_host_load: z.number().positive().default(1),
+    /**
      * Repro cause analysis after confirmation (docs/findings.md#shortest-repro-path): look for the shortest path that
      * still reproduces, layer by layer. Never delays confirmation or filing.
      */

@@ -8,17 +8,24 @@ type ResponseCheck = NonNullable<NonNullable<JobAssignment['repro']>['response_c
 export const TIMING_CONFIRM_MIN = 2;
 
 /**
- * What the repro measures on the trigger. Slow response and no reaction are decided by time alone; a "second click"
- * bug (the app ignored the first click for the grace period) waits like discovery did, then asks the symptom question.
+ * What the repro measures on the trigger: slow response, no reaction, and a "second click" bug (the app ignored the
+ * first click for the grace period; the replay clicks the re-located element again). The agent decides each replay by
+ * the measurement with proof of the target and a vision check; `maxHostLoad`: above it a reproduction doesn't count.
  * null = the usual settle and symptom question.
  */
-export function responseCheck(f: Pick<Finding, 'kind' | 'timing'>): ResponseCheck | null {
+export function responseCheck(f: Pick<Finding, 'kind' | 'timing'>, maxHostLoad?: number): ResponseCheck | null {
   const d = f.timing?.discovery;
   if (!d) return null;
   const kind = findingKind(f);
   const check = kind === 'bug' ? (d.reaction === 'second_click' ? 'first_click' : null) : kind;
   if (!check) return null;
-  return { kind: check, grace_ms: d.grace_ms, check_ms: d.check_ms, slow_response_ms: d.slow_response_ms };
+  return {
+    kind: check,
+    grace_ms: d.grace_ms,
+    check_ms: d.check_ms,
+    slow_response_ms: d.slow_response_ms,
+    ...(maxHostLoad !== undefined ? { max_host_load: maxHostLoad } : {}),
+  };
 }
 
 /**
@@ -31,52 +38,43 @@ export function confirmNeed(f: Pick<Finding, 'kind' | 'timing'>, policyMin: numb
   return findingKind(f) !== 'bug' || responseCheck(f) ? Math.max(TIMING_CONFIRM_MIN, need) : need;
 }
 
-/**
- * Does one replay's measurement show what discovery measured? `first_click`: the first click changed nothing within
- * the grace period and a second click did (a replay made by an agent that measured only the first click: that alone).
- * null = the replay measured nothing, or nothing it can be judged by (neither click changed anything).
- */
-export function measurementReproduces(c: ResponseCheck, r: ReproResponse | null | undefined): boolean | null {
-  if (!r) return null;
-  if (c.kind === 'slow_response') return r.response_ms === null || r.response_ms >= c.slow_response_ms;
-  if (c.kind === 'no_reaction') return r.response_ms === null;
-  if (r.response_ms !== null) return false;
-  return r.second_click_ms === null ? null : true;
-}
-
 export interface MeasuredResult {
   outcome: 'reproduced' | 'not_reproduced' | 'inconclusive' | 'path_failed' | 'error' | null;
   reason: string | null;
   response?: ReproResponse | null;
 }
 
+/** The agent's reason for a reproduction measured on a busy host (agent/src/repro/runner.ts `hostBusy`). */
+const HOST_BUSY = /^host busy\b/;
+
 /**
- * The outcomes of a replay round of a finding decided by measuring: each attempt that measured the trigger counts by
- * its measurement, never by a symptom question. `disagree`: attempts whose recorded outcome (a symptom question on
- * the screen) said the opposite of their measurement; when the measurement doesn't confirm, those make the round
- * inconclusive rather than a reason to try more hypotheses.
+ * What a replay round of a measured finding says beyond its outcomes. The agent decides each replay (the measurement
+ * counts only with proof of the target and its vision check, docs/findings.md#slow-response-and-no-reaction).
+ * `conflicts`: replays where the measurement and the vision check of that same replay disagreed. `busy`: replays
+ * that reproduced on a busy host and were not counted.
  */
-export function measuredOutcomes<R extends MeasuredResult>(
-  f: Pick<Finding, 'kind' | 'timing'>,
-  results: readonly R[],
-): { results: R[]; disagree: number } {
-  const c = responseCheck(f);
-  if (!c) return { results: [...results], disagree: 0 };
-  let disagree = 0;
-  const out = results.map((r) => {
-    if (r.outcome !== 'reproduced' && r.outcome !== 'not_reproduced') return r;
-    const m = measurementReproduces(c, r.response);
-    if (m === null) return r;
-    const outcome = m ? 'reproduced' : 'not_reproduced';
-    if (outcome !== r.outcome) disagree++;
-    return { ...r, outcome };
-  });
-  return { results: out, disagree };
+export function roundSignals(results: readonly MeasuredResult[]): { conflicts: number; busy: number } {
+  return {
+    conflicts: results.filter((r) => r.outcome === 'inconclusive' && !!r.response?.conflict).length,
+    busy: results.filter((r) => r.outcome === 'inconclusive' && HOST_BUSY.test(r.reason ?? '')).length,
+  };
 }
 
-/** Why a round whose measurement and symptom check disagreed is inconclusive. */
-export function disagreeReason(disagree: number): string {
-  return `the measured response and the symptom check disagreed in ${disagree} replay${disagree === 1 ? '' : 's'}`;
+/**
+ * Why a round that didn't confirm stops instead of trying more hypotheses, or null to go on. A conflict on the same
+ * replay would only repeat; a round that busy replays could have confirmed is retried later (Retry), not escalated.
+ */
+export function stopReason(results: readonly MeasuredResult[], need: number): string | null {
+  const s = roundSignals(results);
+  if (s.conflicts > 0) return `the measured response and the vision check of the same replay disagreed in ${plural(s.conflicts, 'replay')}`;
+  const reproduced = results.filter((r) => r.outcome === 'reproduced').length;
+  if (s.busy > 0 && reproduced + s.busy >= need)
+    return `host busy: ${plural(s.busy, 'replay')} measured under high load not counted; retry later`;
+  return null;
+}
+
+function plural(n: number, w: string): string {
+  return `${n} ${w}${n === 1 ? '' : 's'}`;
 }
 
 /**

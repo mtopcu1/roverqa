@@ -6,11 +6,10 @@ import { migrate, openDb } from '../src/db/migrate.js';
 import { evaluateGate } from '../src/findings/gate.js';
 import {
   confirmNeed,
-  disagreeReason,
-  measuredOutcomes,
-  measurementReproduces,
   responseCheck,
+  roundSignals,
   seconds,
+  stopReason,
   TIMING_CONFIRM_MIN,
   timingDedupeText,
 } from '../src/findings/timing.js';
@@ -108,39 +107,34 @@ describe('repro measurement and confirmation', () => {
     expect(confirmNeed({ timing: timing({ reaction: 'immediate' }) }, 1, 3)).toBe(1);
   });
 
-  it('second click: the measurement decides each replay; first ignored + second works reproduces', () => {
-    const c = responseCheck(finding(undefined, timing({ reaction: 'second_click', response_ms: null })))!;
-    const r = (response_ms: number | null, second_click_ms?: number | null) => ({
-      response_ms,
-      ...(second_click_ms === undefined ? {} : { second_click_ms }),
-      grace_ms: 3000,
-      check_ms: 250,
+  it('second click asks for the first-click kind; the host-load limit goes with every measured check', () => {
+    const f = finding(undefined, timing({ reaction: 'second_click', response_ms: null }));
+    expect(responseCheck(f)).toMatchObject({ kind: 'first_click', grace_ms: 3000 });
+    expect(responseCheck(f)).not.toHaveProperty('max_host_load');
+    expect(responseCheck(f, 1)).toMatchObject({ kind: 'first_click', max_host_load: 1 });
+    expect(responseCheck(finding('no_reaction', timing({ reaction: 'none' })), 0.8)).toMatchObject({
+      kind: 'no_reaction',
+      max_host_load: 0.8,
     });
-    expect(measurementReproduces(c, r(null, 0))).toBe(true);
-    // An agent that measured only the first click: "no change within 3.0 s" is what discovery measured.
-    expect(measurementReproduces(c, r(null))).toBe(true);
-    expect(measurementReproduces(c, r(250))).toBe(false);
-    expect(measurementReproduces(c, r(null, null))).toBeNull();
-    expect(measurementReproduces(c, null)).toBeNull();
   });
 
-  it('measuredOutcomes: a symptom check that contradicts the measurement is overruled and counted', () => {
-    const f = finding(undefined, timing({ reaction: 'second_click', response_ms: null }));
-    const at = (outcome: 'reproduced' | 'not_reproduced', response_ms: number | null) => ({
+  it('stopReason: a conflict on the same replay, or busy replays that could have confirmed, stop the escalation', () => {
+    const r = (outcome: 'reproduced' | 'not_reproduced' | 'inconclusive', reason: string | null = null, conflict?: string) => ({
       outcome,
-      reason: null,
-      response: { response_ms, grace_ms: 3000, check_ms: 250 },
+      reason,
+      response: { response_ms: null, grace_ms: 3000, check_ms: 250, ...(conflict ? { conflict } : {}) },
     });
-    // The acceptance case: every replay measured "no change within 3.0 s", the vision check said no every time.
-    const m = measuredOutcomes(f, [at('not_reproduced', null), at('not_reproduced', null), at('not_reproduced', null)]);
-    expect(m.results.map((x) => x.outcome)).toEqual(['reproduced', 'reproduced', 'reproduced']);
-    expect(m.disagree).toBe(3);
-    // Inconclusive and error attempts stay what they are; a bug without a measurement is untouched.
-    const keep = [{ outcome: 'inconclusive' as const, reason: 'x', response: null }];
-    expect(measuredOutcomes(f, keep).results).toEqual(keep);
-    const plain = [at('not_reproduced', null)];
-    expect(measuredOutcomes(finding(undefined, null), plain)).toEqual({ results: plain, disagree: 0 });
-    expect(disagreeReason(1)).toBe('the measured response and the symptom check disagreed in 1 replay');
+    // C: the element simply reacted (normal not_reproduced), or old replays without a conflict: go on.
+    expect(stopReason([r('not_reproduced'), r('not_reproduced'), r('not_reproduced')], 2)).toBeNull();
+    expect(stopReason([r('inconclusive', 'misclick not ruled out')], 2)).toBeNull();
+    expect(stopReason([r('inconclusive', 'x', 'the second click changed the screen, but not into the expected result')], 2)).toBe(
+      'the measured response and the vision check of the same replay disagreed in 1 replay',
+    );
+    // E: host busy counts only when the busy replays could have confirmed.
+    const busy = r('inconclusive', 'host busy (load 2.50 per CPU); measured times not counted');
+    expect(stopReason([r('reproduced'), busy, r('not_reproduced')], 2)).toMatch(/^host busy: 1 replay measured under high load/);
+    expect(stopReason([busy, r('not_reproduced'), r('not_reproduced')], 2)).toBeNull();
+    expect(roundSignals([busy, busy])).toEqual({ conflicts: 0, busy: 2 });
   });
 
   it('dedupes timing findings by kind and element, not by the measured time', () => {
@@ -179,6 +173,15 @@ describe('filing', () => {
     expect(body).toContain('### Response time');
     expect(body.indexOf('### Response time')).toBeGreaterThan(body.indexOf('### Actual'));
     expect(responseSection(finding(undefined, null))).toBeNull();
+
+    const loaded = finding('slow_response', timing({ host_load: 0.25 }), {
+      repro_attempts: [
+        { ...attempt(0, 1500, 'reproduced'), response: { response_ms: 1500, grace_ms: 3000, check_ms: 250, host_load: 0.42 } },
+      ],
+    });
+    const withLoad = responseSection(loaded)!.join('\n');
+    expect(withLoad).toContain('| Discovery | first change after 1800 ms · load 0.25 |');
+    expect(withLoad).toContain('| Replay 1 | first change after 1500 ms · load 0.42 (reproduced) |');
 
     const none = responseSection(finding('no_reaction', timing({ reaction: 'none', response_ms: null })))!.join('\n');
     expect(none).toContain('no change within 3.0 s, also not after a second click');
