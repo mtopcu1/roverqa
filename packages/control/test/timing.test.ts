@@ -138,6 +138,25 @@ describe('filing', () => {
     expect(none).not.toContain('slow from');
   });
 
+  it('groups the replays of a layered repro per round, so "Replay 1" is never ambiguous', () => {
+    const job = filed.repro_attempts[0]?.job_id ?? 'job_timing00001';
+    const f = finding('no_reaction', timing({ reaction: 'none', response_ms: null }), {
+      repro_attempts: [attempt(0, null, 'reproduced'), { ...attempt(1, 200, 'not_reproduced'), job_id: 'job_timing00002', index: 0 }],
+      repro_analysis: {
+        hypotheses: [
+          { job_id: job, layer: 'direct', rank: 1, summary: 'The trigger alone' },
+          { job_id: 'job_timing00002', layer: 'inferred', rank: 1, summary: 'reload | wait' },
+        ],
+      } as unknown as Finding['repro_analysis'],
+    });
+    expect(responseSection(f)!.slice(4, 8)).toEqual([
+      '| **Layer 1 · Direct** | |',
+      '| Replay 1 | no change within 3.0 s (reproduced) |',
+      '| **Layer 3 · Hypothesis 1: reload / wait** | |',
+      '| Replay 1 | first change after 200 ms |',
+    ]);
+  });
+
   it('commits the three captioned frames and never calls the post-second-click screenshot the first click', () => {
     const step = filed.reported_step_id;
     const f = finding(undefined, timing({ reaction: 'second_click', response_ms: null }), {

@@ -20,6 +20,7 @@ import {
   REPRO_LAYER_UI,
   type ReproLayer,
   type ReproStep,
+  replayRound,
   SEVERITY_MEANING,
   type SessionEnvironment,
   type Severity,
@@ -203,9 +204,14 @@ export function responseSection(f: Finding): string[] | null {
         ? `no change within ${seconds(d.grace_ms)}, also not after a second click`
         : at(d.response_ms);
   const out = ['### Response time', '| Run | Measured |', '|---|---|', `| Discovery | ${discovery} |`];
+  let group: string | null = null;
   f.repro_attempts
     .filter((a) => a.outcome !== null && a.outcome !== 'error')
     .forEach((a, i) => {
+      // Replays grouped per repro round (layer and hypothesis), so "Replay 1" is never ambiguous.
+      const round = replayRound(f.repro_analysis, a.job_id);
+      if (round && round !== group) out.push(`| **${round.replaceAll('|', '/')}** | |`);
+      group = round;
       const ms = a.response ? at(a.response.response_ms) : 'not measured';
       out.push(`| Replay ${(a.index ?? i) + 1} | ${ms}${a.outcome === 'reproduced' ? ' (reproduced)' : ''} |`);
     });

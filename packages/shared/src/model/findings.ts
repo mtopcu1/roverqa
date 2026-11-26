@@ -260,6 +260,27 @@ export const REPRO_LAYER_UI: Record<ReproLayer, { label: string; issue_label: st
 };
 
 /**
+ * Which round of the layered repro a replay job ran, for grouping its attempts ("Layer 1 · Direct", "Layer 3 ·
+ * Hypothesis 2: wait 60 s", "Full recorded path"). null = the finding has no layered repro (no grouping).
+ */
+export function replayRound(
+  a:
+    | { hypotheses: readonly { job_id: string | null; layer: 'direct' | 'recorded' | 'inferred'; rank: number; summary: string }[] }
+    | null
+    | undefined,
+  jobId: string,
+): string | null {
+  if (!a) return null;
+  const h = a.hypotheses.find((x) => x.job_id === jobId);
+  if (!h) return 'Full recorded path';
+  if (h.layer === 'direct') return `Layer 1 · ${REPRO_LAYER_UI.direct.label}`;
+  const summary = h.summary.length > 80 ? `${h.summary.slice(0, 79)}…` : h.summary;
+  return h.layer === 'recorded'
+    ? `Layer 2 · ${REPRO_LAYER_UI.recorded.label} ${h.rank}: ${summary}`
+    : `Layer 3 · Hypothesis ${h.rank}: ${summary}`;
+}
+
+/**
  * A setup action of a layer-3 hypothesis. The agent performs it (AI-driven, not exact replay): `wait` sleeps
  * `wait_ms`, `reload` reloads the page, `scroll` scrolls (to the end when `scroll.to_end`), `act` hands
  * `instruction` to the vision agent ("double-click Save within 300 ms", "focus the search field").
