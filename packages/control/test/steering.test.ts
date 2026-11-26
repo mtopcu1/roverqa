@@ -223,6 +223,21 @@ describe('shortlist and pick', () => {
     expect(list.targets.length).toBeGreaterThan(0);
     expect(list.targets.some((x) => x.area === area)).toBe(false);
   });
+
+  it('diversity brake: a mission is never braked out of the area its goal names', () => {
+    const steps = steering().areaSteps(['job_run1a']);
+    const [area] = [...steps.entries()].sort((a, b) => b[1] - a[1])[0]!;
+    t.ctl.db.prepare("UPDATE steps SET job_id = 'job_run3a' WHERE job_id = 'job_run1a'").run();
+    const job = t.ctl.store.job('job_run3a');
+    t.ctl.store.putJob({
+      ...job,
+      kind: 'mission',
+      mode: { kind: 'mission', goal: `Try to break the ${area} page`, timeout_minutes: 30, no_timeout_acknowledged: false },
+    } as Job);
+    const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
+    expect(list.brake?.area ?? null).not.toBe(area);
+    expect(list.targets.some((x) => x.area === area)).toBe(true);
+  });
 });
 
 describe('changed in this build', () => {
