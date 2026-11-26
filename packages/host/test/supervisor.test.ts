@@ -287,6 +287,45 @@ describe('agent containers', () => {
     expect(docker.byJob(JOB_A)).toBeUndefined(); // the failed container was removed
   });
 
+  it('keeps sending heartbeats while a long image pull or container stop is in progress', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect();
+    const statuses = () => ws.of('host.status').length;
+    let release!: () => void;
+    docker.slow = new Promise<void>((r) => {
+      release = r;
+    });
+    const launch = { job_id: JOB_A, agent_name: 'a', agent_token: 'rqa_x', control_url: 'http://control.example:8640', env: {} };
+    ws.deliver('agents.start', { request_id: 'r1', image: IMAGE, agents: [launch] });
+    await until(() => docker.calls.includes('POST /images/create'));
+
+    // The pull takes minutes; control drops a host after 3 missed heartbeats, so they must not wait behind it.
+    const before = statuses();
+    sup.heartbeat();
+    await until(() => statuses() > before);
+    expect(ws.of('agents.started')).toHaveLength(0);
+
+    docker.slow = null;
+    release();
+    await sup.idle();
+    expect(ws.of('agents.started')[0]!.payload.results[0]!.error).toBeNull();
+
+    // A container that ignores SIGTERM holds `docker stop` for the whole grace period.
+    let release2!: () => void;
+    docker.slow = new Promise<void>((r) => {
+      release2 = r;
+    });
+    ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 60_000 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    const mid = statuses();
+    sup.heartbeat();
+    await until(() => statuses() > mid);
+    docker.slow = null;
+    release2();
+    await sup.idle();
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
   it('an exited job container is reported (agent.exited) and removed on the next status', async () => {
     const { docker, connect, sup } = setup();
     docker.images.add(IMAGE);
@@ -346,6 +385,19 @@ describe('agent containers', () => {
     expect(docker.calls.filter((c) => c.endsWith('/stop'))).toHaveLength(1);
     expect(docker.byJob(JOB_A)).toBeUndefined();
     expect(docker.byJob(JOB_B)).toBeDefined();
+  });
+
+  it('agents.stop still stops the other containers when one stop fails, and reports status after', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    docker.stopFails.add(JOB_A);
+    const before = ws.of('host.status').length;
+    ws.deliver('agents.stop', { job_ids: [JOB_A, JOB_B], grace_ms: 10_000 });
+    await sup.idle();
+    expect(docker.byJob(JOB_B)).toBeUndefined();
+    expect(ws.of('host.status').length).toBeGreaterThan(before);
   });
 });
 

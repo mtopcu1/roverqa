@@ -35,6 +35,10 @@ export class FakeDocker {
   calls: string[] = [];
   down = false;
   pullError: string | null = null;
+  /** While set, pulls (and stops) hang until it resolves: a large image, a container that ignores SIGTERM. */
+  slow: Promise<void> | null = null;
+  /** Jobs whose container's `docker stop` fails (daemon error). */
+  stopFails = new Set<string>();
   startError: string | null = null;
   /** What `roverqa-agent doctor` prints in a doctor container, and its exit code. */
   doctorOutput = '';
@@ -103,6 +107,7 @@ export class FakeDocker {
       return this.images.has(decodeURIComponent(image[1]!)) ? json(200, {}) : json(404, { message: 'No such image' });
     }
     if (method === 'POST' && p === '/images/create') {
+      if (this.slow) await this.slow;
       if (this.pullError)
         return {
           status: 200,
@@ -169,6 +174,8 @@ export class FakeDocker {
         return { status: 204, body: Buffer.alloc(0) };
       }
       if (method === 'POST' && action === '/stop') {
+        if (this.slow) await this.slow;
+        if (this.stopFails.has(c.Labels['io.roverqa.job-id'] ?? '')) return json(500, { message: 'cannot stop container' });
         c.State = 'exited';
         c.ExitCode = 143;
         this.release(c.Id, 143);
