@@ -191,7 +191,13 @@ describe('agents check', () => {
       status: 'ok',
       detail: 'no agent connected · 2 free slots on 1 host (agents start per job)',
     });
-    expect(checkAgents({ ...deps, hostSlots: () => ({ hosts: 1, free: 0 }) })).toMatchObject({ status: 'warn' });
+    expect(checkAgents({ ...deps, hostSlots: () => ({ hosts: 1, free: 0 }) })).toMatchObject({
+      status: 'warn',
+      detail: 'no agent connected · no free slot on 1 host',
+      fix: expect.stringContaining('raise Max agents'),
+    });
+    // No host and no agent (e.g. right after start, before the bundled host joined): say how to get one.
+    expect(checkAgents(deps).fix).toMatch(/^Start an agent: open Hosts and add a host/);
   });
 });
 
