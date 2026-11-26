@@ -66,7 +66,9 @@ describe('route_to never replays a path that starts somewhere else', () => {
   it('refuses a route whose first hop starts on another screen than the current one', async () => {
     const { host, hands } = make(() => ({
       from_start: false,
-      path: [{ transition_id: 'trn_other001', from_screen_id: 'scr_elsewher', to_screen_id: 'scr_target01', action: 'tap "Save"', replay: [] }],
+      path: [
+        { transition_id: 'trn_other001', from_screen_id: 'scr_elsewher', to_screen_id: 'scr_target01', action: 'tap "Save"', replay: [] },
+      ],
     }));
     await host.call('look', {});
     const r = await host.call('route_to', { screen_id: 'scr_target01' });
@@ -78,7 +80,13 @@ describe('route_to never replays a path that starts somewhere else', () => {
     const { host, hands, link } = make((p) => ({
       from_start: false,
       path: [
-        { transition_id: 'trn_cred0001', from_screen_id: p.from_screen_id, to_screen_id: 'scr_target01', action: CRED_HOP, replay: credInput },
+        {
+          transition_id: 'trn_cred0001',
+          from_screen_id: p.from_screen_id,
+          to_screen_id: 'scr_target01',
+          action: CRED_HOP,
+          replay: credInput,
+        },
       ],
     }));
     await host.call('look', {});

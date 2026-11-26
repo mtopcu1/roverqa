@@ -55,9 +55,9 @@ import type { ActOutcome, Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import { checkSymptom, pickGreyZone } from '../vision/checks.js';
-import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
+import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import type { ControlLink } from './link.js';
 
 type Location = McpToolOutput<'look'>['location'];

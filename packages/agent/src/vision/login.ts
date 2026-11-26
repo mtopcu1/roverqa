@@ -2,8 +2,8 @@
 // field, a secret's value, a search box) leaks it into the app under test, so every act or replayed step that would
 // type one first checks that the screen is the sign-in form.
 import type { ScreenDescription } from '@roverqa/shared';
-import type { VisionCaller } from './client.js';
 import { checkSymptom, type SymptomAnswer } from './checks.js';
+import type { VisionCaller } from './client.js';
 
 const CREDENTIAL = /\{\{cred:[a-z0-9][a-z0-9_.-]{0,63}\}\}/;
 
