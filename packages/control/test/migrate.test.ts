@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { migrate, openDb } from '../src/db/migrate.js';
+import { copyFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MIGRATIONS_DIR, migrate, openDb } from '../src/db/migrate.js';
 
 const tables = (db: ReturnType<typeof openDb>) =>
   (db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table') ORDER BY name").all() as { name: string }[]).map((r) => r.name);
@@ -63,5 +66,79 @@ describe('migrations', () => {
     expect(rows.map((r) => r.rowid)).toEqual([1, 2]);
     expect(rows[0]?.distance).toBeCloseTo(0);
     db.close();
+  });
+});
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** A migrations dir with only the files a DB created before 0012_visible_pipeline had. */
+function oldMigrations(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'roverqa-mig-'));
+  dirs.push(dir);
+  for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql') && f < '0012_'))
+    copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
+  return dir;
+}
+
+describe('upgrades that rebuild tables', () => {
+  it('upgrading through 0012_visible_pipeline keeps a database that has a duplicate finding', () => {
+    const db = openDb(':memory:');
+    migrate(db, oldMigrations());
+    const now = '2026-11-20T10:00:00.000Z';
+    db.prepare("INSERT INTO projects (id, name, config_json, created_at) VALUES ('prj_a', 'A', '{}', ?)").run(now);
+    db.prepare("INSERT INTO agents (id, name, platform, version, status, created_at) VALUES ('agt_a', 'a', 'linux', '1', 'online', ?)").run(
+      now,
+    );
+    db.prepare(
+      "INSERT INTO jobs (id, project_id, kind, persona_id, status, created_at) VALUES ('job_a', 'prj_a', 'discovery', 'per_a', 'completed', ?)",
+    ).run(now);
+    db.prepare(
+      "INSERT INTO sessions (id, job_id, agent_id, idx, environment_json, started_at) VALUES ('ses_a', 'job_a', 'agt_a', 0, '{}', ?)",
+    ).run(now);
+    const ins = db.prepare(
+      `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, reported_step_id,
+       reported_session_id, reported_at, dedupe_key, duplicate_of, evidence_json, updated_at)
+     VALUES (?, 'prj_a', ?, 't', 'S3', 'e', 'a', 's', 'q', 'stp_a', 'ses_a', ?, 'k', ?, '[]', ?)`,
+    );
+    ins.run('fnd_head', 'filed', now, null, now);
+    ins.run('fnd_dup', 'duplicate', now, 'fnd_head', now);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    // Startup on the new version: apply the pending migrations.
+    expect(() => migrate(db)).not.toThrow();
+    expect(db.prepare("SELECT duplicate_of FROM findings WHERE id = 'fnd_dup'").get()).toEqual({ duplicate_of: 'fnd_head' });
+  });
+
+  it('a migration that leaves a broken foreign key still fails and is rolled back', () => {
+    const db = openDb(':memory:');
+    const dir = oldMigrations();
+    migrate(db, dir);
+    writeFileSync(
+      join(dir, '0011_zz_broken.sql'),
+      "INSERT INTO agent_outbox (agent_id, seq, type, message_json, created_at) VALUES ('agt_missing', 1, 'job.stop', '{}', 'x');",
+    );
+    expect(() => migrate(db, dir)).toThrow(/foreign key/i);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM agent_outbox').get()).toEqual({ n: 0 });
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+  });
+});
+
+describe('rows orphaned before an upgrade', () => {
+  it('do not block later migrations', () => {
+    const db = openDb(':memory:');
+    const dir = mkdtempSync(join(tmpdir(), 'roverqa-mig-'));
+    for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql') && f < '0012_'))
+      copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
+    migrate(db, dir);
+    db.pragma('foreign_keys = OFF');
+    db.prepare(
+      "INSERT INTO agent_outbox (agent_id, seq, type, message_json, created_at) VALUES ('agt_gone', 1, 'job.stop', '{}', 'x')",
+    ).run();
+    db.pragma('foreign_keys = ON');
+    expect(migrate(db).length).toBeGreaterThan(0);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

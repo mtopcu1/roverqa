@@ -26,14 +26,39 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR): string[] {
     .filter((f) => /^\d{4}_.+\.sql$/.test(f))
     .sort();
   const applied: string[] = [];
-  for (const f of files) {
-    if (done.has(f)) continue;
-    const sql = readFileSync(`${dir}/${f}`, 'utf8');
-    db.transaction(() => {
-      db.exec(sql);
-      db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(f, new Date().toISOString());
-    })();
-    applied.push(f);
+  // Migrations that rebuild a table (CREATE x_new, copy, DROP x, RENAME) must run with foreign keys off: with them on,
+  // DROP TABLE findings fails while rows point at findings (duplicate_of), and the server would never start. SQLite
+  // ignores this pragma inside a transaction, so it is set around each one; the keys are checked before the commit.
+  const fk = db.pragma('foreign_keys', { simple: true }) as number;
+  try {
+    for (const f of files) {
+      if (done.has(f)) continue;
+      const sql = readFileSync(`${dir}/${f}`, 'utf8');
+      db.pragma('foreign_keys = OFF');
+      db.transaction(() => {
+        // Only what this migration breaks: rows that were already orphaned before it don't block startup.
+        const before = new Set(fkViolations(db).map(fkKey));
+        db.exec(sql);
+        const broken = fkViolations(db).filter((v) => !before.has(fkKey(v)));
+        if (broken.length > 0) {
+          const first = broken[0]!;
+          throw new Error(`migration ${f} leaves ${broken.length} broken foreign key(s), e.g. ${first.table} → ${first.parent}`);
+        }
+        db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(f, new Date().toISOString());
+      })();
+      applied.push(f);
+    }
+  } finally {
+    db.pragma(`foreign_keys = ${fk ? 'ON' : 'OFF'}`);
   }
   return applied;
 }
+
+interface FkViolation {
+  table: string;
+  rowid: number | null;
+  parent: string;
+  fkid: number;
+}
+const fkViolations = (db: Db) => db.pragma('foreign_key_check') as FkViolation[];
+const fkKey = (v: FkViolation) => `${v.table}:${v.rowid}:${v.parent}:${v.fkid}`;
