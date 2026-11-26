@@ -203,6 +203,11 @@ export const Run = named(
     build_id: z.string().nullable(),
     /** Free-text changelog the missions were split from, if any. */
     changelog: z.string().nullable(),
+    /**
+     * File this run's confirmed findings to GitHub: true / false for this run, null = the project's default
+     * (`github.auto_file`). Missing on runs from older controls (= null).
+     */
+    file_issues: z.boolean().nullable().optional(),
     created_at: Timestamp,
     started_at: Timestamp.nullable(),
     ended_at: Timestamp.nullable(),

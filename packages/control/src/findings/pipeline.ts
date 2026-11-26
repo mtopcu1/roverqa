@@ -15,6 +15,7 @@ import {
   type PipelineLogEntry,
   type PipelineStage,
   type PipelineState,
+  queueOrder,
   type ReproHypothesis,
   type ReproProgress,
   stageName,
@@ -50,9 +51,8 @@ interface LayerRow {
   hypothesis_id: string | null;
 }
 
-/** Queue order: priority first (higher first), then the oldest. Same as the order agents take jobs (runs.ts). */
-const byQueueOrder = (a: Job, b: Job) =>
-  (b.priority ?? 0) - (a.priority ?? 0) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+/** Queue order: verification first, then priority, then the oldest. Same as the order agents take jobs (runs.ts). */
+const byQueueOrder = queueOrder;
 
 export class PipelineView {
   private readonly progress = new Map<string, ReproProgress>();

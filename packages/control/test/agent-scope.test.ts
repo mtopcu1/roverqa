@@ -93,6 +93,8 @@ function usage(a: Assign, agentId: string): UsageRecord {
 describe('agent scoping', () => {
   it("drops (and acks) durable messages about another agent's job, and refuses RPCs on it", async () => {
     appPerAgent(srv.control);
+    // Two discovery jobs on two agents: no slot kept for verification (Project.reserve_verification_slots).
+    srv.control.store.putProject({ ...srv.control.store.project('prj_taskboard'), reserve_verification_slots: 0 });
     await startDiscoveryRun();
     await startDiscoveryRun();
     const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim' });
