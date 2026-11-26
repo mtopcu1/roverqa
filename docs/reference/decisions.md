@@ -86,6 +86,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | R8 | Vision defaults: 32k context, one image per call, identical-screenshot skip at perceptual-hash distance ≤ 2, full-resolution screenshots, describe at temperature 0, max 2 concurrent agents per endpoint (raise for vLLM). | SPEC §20 vision cost rules; vLLM batches 8 concurrent requests without slowing down. |
 | R9 | Dashboard live feed uses **Server-Sent Events** (`/projects/{id}/events`), not a second WebSocket. | One-way, works through proxies, trivial in browsers. |
 | R10 | Dashboard auth: session cookie after `POST /auth/login`; automation uses bearer API tokens; agent tokens are a separate scope. | SPEC §13 access defaults. |
+| R11 | **Run metrics follow verification after the run**: usage counts the run's jobs and the verification jobs of its findings (those have no run). A final snapshot is computed again on read when its inputs (`inputs_mark`: usage, finding events, ended verification jobs) changed. A brain part with no `result` (cut off at the deadline or by a stop) is recorded from its per-message usage, with no cost. [`control/src/metrics/run-metrics.ts`, `agent/src/brain/usage.ts`] | A run's final metrics never counted verification that finished later, and brain usage of discovery read 0 because its parts were killed before the result that carried the totals. |
 
 ## Control (M1 W1)
 
