@@ -41,6 +41,12 @@ Rover QA runs with strong privileges by design. These are documented behaviours,
 
 Problems in those areas still count when they go beyond the documented behaviour, for example a way around the admin password, a secret leaking into logs, screenshots or issues, or an agent token that works for another job.
 
+## Past reviews
+
+| Date | Report |
+|---|---|
+| November 2026 | [docs/security/review-2026-11.md](docs/security/review-2026-11.md) |
+
 ## Hardening checklist
 
 - Set a long random `ROVERQA_ADMIN_PASSWORD` and `ROVERQA_ENCRYPTION_KEY` (compose refuses to start without them).

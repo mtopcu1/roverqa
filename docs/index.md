@@ -55,6 +55,7 @@ flowchart LR
 | [reference/hosts.md](reference/hosts.md) | Contributors, host admins | Host enrollment, messages, statuses, agent containers |
 | [reference/vision.md](reference/vision.md) | GPU owners | vLLM on Windows (WSL2), measurements, why the vision rules |
 | [reference/decisions.md](reference/decisions.md) | Contributors | Why things are built the way they are |
+| [security/review-2026-11.md](security/review-2026-11.md) | Admins, contributors | What the November 2026 security review found, how bad each finding is, and what is fixed |
 | [../SPEC.md](../SPEC.md) | Contributors | The full product spec |
 
 ## Writing docs
