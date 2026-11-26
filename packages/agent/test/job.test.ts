@@ -183,6 +183,57 @@ describe('job runner against a mock control', () => {
     expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
   });
+  it('records the brain usage of a part that is stopped before it sends a result', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-stopped-'));
+    const sent: { type: string; payload: unknown }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    // Two assistant messages (look, act), then the part hangs: no result line, like a part killed at the deadline.
+    const plan = [{ tools: [{ name: 'look' }, { name: 'act', args: { instruction: 'open the first task' } }], hang: true }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0003',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, [{ after: SCREENS.detail }]),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const done = runner.run();
+    const t0 = Date.now();
+    while (!sent.some((f) => f.type === 'step' && (f.payload as { step: { seq: number } }).step.seq === 2) && Date.now() - t0 < 10_000)
+      await new Promise((r) => setTimeout(r, 50));
+    runner.stop(100);
+    await done;
+    const brain = sent
+      .filter((f) => f.type === 'usage')
+      .flatMap((f) => (f.payload as { records: { source: string }[] }).records)
+      .filter((u) => u.source === 'brain');
+    // Before: nothing (only a result recorded usage). Now: one record per cut-off part, with its two messages' usage
+    // and no cost (the CLI reports cost only in the result).
+    const parts = Number(readFileSync(path.join(dir, 'count'), 'utf8'));
+    expect(parts).toBeGreaterThan(0);
+    expect(brain).toHaveLength(parts);
+    for (const u of brain)
+      expect(u).toMatchObject({
+        purpose: 'brain_turn',
+        model: 'fake-sonnet',
+        input_tokens: 10,
+        output_tokens: 80,
+        cache_read_tokens: 2000,
+        cache_write_tokens: 200,
+        cost_usd: null,
+      });
+  }, 20_000);
 });
 
 describe('brainErrorDetail', () => {
