@@ -1,6 +1,6 @@
 // React glue: the Api in context, typed query/mutation hooks keyed by operationId, and the live-feed subscription
 // that keeps the query cache fresh.
-import type { AgentSession, ApiResponse, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
+import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { Api, CallArgs } from './api.js';
@@ -156,6 +156,18 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
     case 'usage.cap':
       inv('getUsageCaps', 'listUsageCapEvents');
       break;
+    case 'host.updated': {
+      // In place, so containers appear and disappear on the Hosts page as they start and go.
+      const key = qk('listHosts', {});
+      const list = qc.getQueryData<Host[]>(key);
+      if (list) {
+        const i = list.findIndex((h) => h.id === e.host.id);
+        qc.setQueryData<Host[]>(key, i < 0 ? [...list, e.host] : list.map((h, j) => (j === i ? e.host : h)));
+      }
+      qc.setQueryData(qk('getHost', { params: { host_id: e.host.id } }), e.host);
+      inv('listAgents');
+      break;
+    }
   }
 }
 
