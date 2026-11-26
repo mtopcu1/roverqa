@@ -24,7 +24,7 @@ import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import type { VisionCaller } from '../vision/client.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
-import { checkChangeOn, checkSymptomOn, type SymptomCheckResult } from './gate.js';
+import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
 import { asReplayDriver, parseScrollInstruction, type ReplayDriver, substituteCredentials } from './replay.js';
 
 type Attempt = z.infer<typeof ReproAttempt>;
@@ -590,8 +590,8 @@ export class ReproRunner {
 
   /**
    * The symptom question on the final screen. static: on the full screenshot (legacy: crop first when the region is
-   * known), compared with the screen before the trigger. change: before and after in one question, where an
-   * unchanged screen is the evidence.
+   * known); the screen before the trigger is attached as evidence, never asked about. change: before and after in one
+   * question, where an unchanged screen is the evidence.
    */
   private async check(h: Hands): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
@@ -606,9 +606,14 @@ export class ReproRunner {
       r = await checkChangeOn(this.d.vision, { png, ref: shot }, before, this.plan.symptom_check);
     } else {
       const decisionOnFull = this.d.assignment.vision.cost.symptom_decision_on_full;
-      r = await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, before, {
-        decisionOnFull,
-      });
+      // Static: the before screen is evidence only, never a rejection ("already visible before the trigger" does not
+      // apply to a replay; it threw away replays that showed the bug).
+      r = withBefore(
+        await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, null, {
+          decisionOnFull,
+        }),
+        before,
+      );
     }
     if (r.check.image.sha256 !== shot.sha256) this.d.link.putBlob(r.check.image.sha256, r.png, r.check.image.mime);
     const b = r.check.before_image;
