@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { fmtSpan } from '../../data/format.js';
-import { useAgentSessions, useM, useNow, useQ } from '../../data/hooks.js';
+import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../../data/hooks.js';
 import {
   hostAgents,
   hostBadge,
@@ -17,7 +17,7 @@ import {
   shortImage,
 } from '../../data/settings-view.js';
 import { AddHostDialog } from './AddHost.js';
-import { CopyButton, Dot, SettingsPage } from './common.js';
+import { CopyButton, Dot, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
 const HOST_INVALIDATE = ['listHosts', 'getHost', 'listAgents', 'getHealthChecks'] as const;
 
@@ -35,9 +35,42 @@ export function HostsSection() {
     >
       <HostsSummary />
       <HostsTable />
+      <ReserveSlots />
       <RunningJobs />
       {adding && <AddHostDialog onClose={() => setAdding(false)} />}
     </SettingsPage>
+  );
+}
+
+/**
+ * Slots kept free for verification (project setting): discovery and missions never take the last N free slots, so
+ * replays and cause analysis start without waiting. Off below 2 slots in total. docs/agent-hosts.md#reserved-slots
+ */
+function ReserveSlots() {
+  const projectId = useProjectId();
+  const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
+  const update = useM('updateProject', ['getProject']);
+  const [n, setN, dirty] = useDraft<number>(project.data?.reserve_verification_slots);
+  if (!project.data || n === undefined) return null;
+  return (
+    <Section title="Slots kept for verification" testId="reserve-form">
+      <div className="form-grid">
+        <NumField
+          label="Free slots discovery and missions leave alone"
+          value={n}
+          min={0}
+          onChange={(v) => setN(Math.max(0, Math.min(16, v ?? 0)))}
+          hint="Replays and cause analysis take them first. 0 = off; no reserve below 2 slots in total. Also in Launch › More options."
+        />
+      </div>
+      <SaveRow
+        dirty={dirty}
+        pending={update.isPending}
+        saved={update.isSuccess}
+        error={update.error}
+        onSave={() => update.mutate({ params: { project_id: project.data!.id }, body: { reserve_verification_slots: n } })}
+      />
+    </Section>
   );
 }
 

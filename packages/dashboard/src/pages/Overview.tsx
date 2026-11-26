@@ -1,6 +1,7 @@
 import type { Finding } from '@roverqa/shared';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Badge, Card, Kpi, PageHead } from '../components/ui.js';
+import { Badge, Card, Kpi, OfflineToggle, PageHead } from '../components/ui.js';
 import {
   agentBadge,
   coverageByArea,
@@ -11,6 +12,7 @@ import {
   plannedEnd,
   runKindLabel,
   runNumber,
+  splitAgents,
   stepsPerHour,
 } from '../data/derive.js';
 import { fmtSpan, relTime } from '../data/format.js';
@@ -35,6 +37,10 @@ export function Overview() {
       : null,
   );
   const { rows, agents } = useAgentSessions();
+  // Ephemeral agents leave offline records behind; only recent ones get a row, the rest sit behind "+N offline".
+  const [showOffline, setShowOffline] = useState(false);
+  const { shown, offline } = splitAgents(agents, now);
+  const listed = showOffline ? [...shown, ...offline] : shown;
   const stopRun = useM('stopRun', ['listRuns', 'getRun']);
 
   const personas = project.data?.personas ?? [];
@@ -67,19 +73,15 @@ export function Overview() {
         title="Overview"
         sub={sub}
         actions={
-          <>
-            <button
-              type="button"
-              className="btn"
-              disabled={current?.status !== 'running' || stopRun.isPending}
-              onClick={() => current && stopRun.mutate({ params: { run_id: current.id }, body: { reason: 'manual stop' } })}
-            >
-              Stop run
-            </button>
-            <button type="button" className="btn primary" onClick={() => navigate('/personas#fleet')}>
-              New run
-            </button>
-          </>
+          // New runs start from the sidebar's Launch button; this page only stops the current one.
+          <button
+            type="button"
+            className="btn"
+            disabled={current?.status !== 'running' || stopRun.isPending}
+            onClick={() => current && stopRun.mutate({ params: { run_id: current.id }, body: { reason: 'manual stop' } })}
+          >
+            Stop run
+          </button>
         }
       />
 
@@ -87,7 +89,7 @@ export function Overview() {
         <Kpi
           label="Agents running"
           tone="accent"
-          value={`${running.length} / ${agents.length}`}
+          value={`${running.length} / ${shown.length}`}
           note={`${runPersonas.size} persona${runPersonas.size === 1 ? '' : 's'}`}
         />
         <Kpi
@@ -120,7 +122,7 @@ export function Overview() {
                 </tr>
               </thead>
               <tbody>
-                {agents.map((a) => {
+                {listed.map((a) => {
                   const ctx = rows.find((r) => r.agentId === a.id);
                   const job = ctx?.job ?? null;
                   const agentSteps = steps.filter((s) => s.session_id === ctx?.session?.id);
@@ -156,6 +158,20 @@ export function Overview() {
                   <tr>
                     <td colSpan={6} className="muted">
                       No agent has connected yet. See Setup.
+                    </td>
+                  </tr>
+                )}
+                {agents.length > 0 && !shown.length && !showOffline && (
+                  <tr>
+                    <td colSpan={6} className="muted">
+                      No agent online right now.
+                    </td>
+                  </tr>
+                )}
+                {offline.length > 0 && (
+                  <tr className="offline-toggle-row">
+                    <td colSpan={6}>
+                      <OfflineToggle count={offline.length} open={showOffline} onToggle={() => setShowOffline((v) => !v)} />
                     </td>
                   </tr>
                 )}

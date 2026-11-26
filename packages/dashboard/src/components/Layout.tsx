@@ -1,9 +1,12 @@
 // App shell: sidebar (brand, project switcher, nav, system health) + routed content.
-import type { ReactNode } from 'react';
-import { Link, Navigate, NavLink, Outlet } from 'react-router';
+import { type ReactNode, useCallback, useEffect } from 'react';
+import { Link, Navigate, NavLink, Outlet, useSearchParams } from 'react-router';
 import { useApiCtx, useQ } from '../data/hooks.js';
 import { healthHeadline, healthTone } from '../data/settings-view.js';
 import { BrandLockup } from './Brand.js';
+import { CapacityStrip } from './launch/Capacity.js';
+import { LaunchSheet } from './launch/LaunchSheet.js';
+import { isTyping, LAUNCH_PARAM, parseLaunchParam, useOpenLaunch } from './launch/open.js';
 
 const NAV = [
   ['/', 'Overview'],
@@ -25,6 +28,7 @@ export function Layout() {
           <BrandLockup size={17} />
         </Link>
         <ProjectSwitcher />
+        <LaunchButton />
         <nav className="nav">
           {NAV.map(([to, label]) => (
             <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
@@ -40,8 +44,53 @@ export function Layout() {
       <main className="main">
         <Outlet />
       </main>
+      <LaunchSheetHost />
     </div>
   );
+}
+
+/** Sidebar: the Launch button (shortcut `L` anywhere, not while typing) and the agent slots of the hosts. */
+function LaunchButton() {
+  const open = useOpenLaunch();
+  const { projectId } = useApiCtx();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'l' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTyping(e.target)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      open();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+  return (
+    <div className="launch-block">
+      <button type="button" className="launch-btn" disabled={!projectId} onClick={() => open()} data-testid="launch-button">
+        <span>▶ Launch</span>
+        <kbd aria-label="shortcut L">L</kbd>
+      </button>
+      <CapacityStrip />
+    </div>
+  );
+}
+
+/** Renders the Launch sheet while `?launch=` is in the URL; closing removes the parameter. */
+function LaunchSheetHost() {
+  const [params, setParams] = useSearchParams();
+  const request = parseLaunchParam(params.get(LAUNCH_PARAM));
+  const close = useCallback(
+    () =>
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.delete(LAUNCH_PARAM);
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+  return request ? <LaunchSheet request={request} onClose={close} /> : null;
 }
 
 function ProjectSwitcher() {
