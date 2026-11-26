@@ -1,8 +1,9 @@
 import { evidenceSteps, type Finding, findingKind as findingKindOf, fullPathAppendix, type ReproStep } from '@roverqa/shared';
-import { Fragment, useEffect } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
+import { FileIssueDialog, type FileIssueResult } from '../components/findings/FileIssueDialog.js';
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
@@ -30,7 +31,7 @@ import {
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
-import { useApi, useM, useNow, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { useApi, useFileIssue, useM, useNow, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { entryOfFinding, findingStatusLine } from '../data/pipeline-view.js';
 import { useFindingAgents } from '../data/useRun.js';
 
@@ -148,36 +149,38 @@ export function FindingsPage() {
       <div className="findings-grid">
         <Card className="finding-list" testId="finding-list">
           {shown.map((f) => (
-            <Link
-              key={f.id}
-              to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
-              className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
-              data-status={f.status}
-            >
-              <span className="row-badges">
-                <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
-                <KindBadge finding={f} />
-                <ReproBadge badge={reproBadge(f)} />
-              </span>
-              <span>{f.title}</span>
-              {f.duplicate_of && (
-                <span className="meta c-warn" data-testid="merged-into">
-                  Merged into "{titleOf(f.duplicate_of)}"
+            <div key={f.id} className="finding-row-wrap">
+              <Link
+                to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
+                className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
+                data-status={f.status}
+              >
+                <span className="row-badges">
+                  <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+                  <KindBadge finding={f} />
+                  <ReproBadge badge={reproBadge(f)} />
                 </span>
-              )}
-              <span className="meta status-line" data-testid="status-line">
-                {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
-              </span>
-              <span className="meta">
-                {f.issue ? (
-                  <>
-                    <span className="issue-ref">Issue #{f.issue.number}</span> · {relTime(f.updated_at, now)}
-                  </>
-                ) : (
-                  [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')
+                <span>{f.title}</span>
+                {f.duplicate_of && (
+                  <span className="meta c-warn" data-testid="merged-into">
+                    Merged into "{titleOf(f.duplicate_of)}"
+                  </span>
                 )}
-              </span>
-            </Link>
+                <span className="meta status-line" data-testid="status-line">
+                  {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
+                </span>
+                <span className="meta">
+                  {f.issue
+                    ? relTime(f.updated_at, now)
+                    : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')}
+                </span>
+              </Link>
+              {f.issue && (
+                <a className="issue-ref row-issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="row-issue-link">
+                  Open issue #{f.issue.number} ↗
+                </a>
+              )}
+            </div>
           ))}
           {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
         </Card>
@@ -217,6 +220,16 @@ function FindingDetail({
   const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const action = useM('findingAction', ['listFindings', 'getFinding']);
+  const fileIssue = useFileIssue();
+  const [filed, setFiled] = useState<FileIssueResult | null>(null);
+  const file = () =>
+    fileIssue.mutate(f.id, {
+      onSuccess: (x) =>
+        setFiled(
+          x.issue ? { ok: true, issue: x.issue } : { ok: false, error: new Error('Control filed the finding but returned no issue.') },
+        ),
+      onError: (error) => setFiled({ ok: false, error }),
+    });
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
   const allowed = findingActions(f.status);
   const reason = findingReason(f);
@@ -264,7 +277,7 @@ function FindingDetail({
   const hasReplay = f.evidence.some((e) => e.kind === 'replay') || f.repro_path.length > 0;
   const branch = project_?.github?.evidence_branch ?? null;
 
-  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro' | 'unmerge') =>
+  const act = (a: 'retry_repro' | 'reject' | 'mark_known_limit' | 'analyze_repro' | 'unmerge') =>
     action.mutate({ params: { finding_id: f.id }, body: { action: a, note: null } });
 
   return (
@@ -436,7 +449,7 @@ function FindingDetail({
       )}
       <div className="row" style={{ marginTop: 12 }}>
         {f.issue ? (
-          <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer">
+          <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="open-issue">
             Open issue #{f.issue.number}
           </a>
         ) : (
@@ -452,8 +465,21 @@ function FindingDetail({
               </span>
             </span>
           ) : (
-            <button type="button" className="btn primary" disabled={action.isPending || !project_} onClick={() => act('file_issue')}>
-              Create GitHub issue
+            <button
+              type="button"
+              className="btn primary"
+              disabled={fileIssue.isPending || action.isPending || !project_}
+              aria-busy={fileIssue.isPending}
+              data-testid="file-issue"
+              onClick={file}
+            >
+              {fileIssue.isPending ? (
+                <>
+                  <span className="spinner" aria-hidden /> Creating issue…
+                </>
+              ) : (
+                'Create GitHub issue'
+              )}
             </button>
           ))
         )}
@@ -495,6 +521,15 @@ function FindingDetail({
           </button>
         )}
       </div>
+      {filed && (
+        <FileIssueDialog
+          result={filed}
+          hasGithub={!!project_?.github}
+          retrying={fileIssue.isPending}
+          onRetry={file}
+          onClose={() => setFiled(null)}
+        />
+      )}
     </Card>
   );
 }
