@@ -20,8 +20,11 @@ export interface Api {
   call<O extends OperationId>(op: O, args?: CallArgs<O>): Promise<ApiResponse<O>>;
   /** URL of a blob (screenshot, crop) by its sha256. */
   blobUrl(sha256: string): string;
-  /** Live feed: one subscription per project. */
-  subscribe(projectId: string, onEvent: (e: LiveEvent) => void): Unsubscribe;
+  /**
+   * Live feed: one subscription per project. Events sent while the feed was down are not replayed, so `onResync` is
+   * called each time it comes back after a drop: cached views must be fetched again.
+   */
+  subscribe(projectId: string, onEvent: (e: LiveEvent) => void, onResync?: () => void): Unsubscribe;
   /** Current time in ms. Real time against control; the replay clock in fixture mode. */
   now(): number;
 }
@@ -115,9 +118,16 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       return parsed.data as ApiResponse<typeof op>;
     },
     blobUrl: (sha256) => `${base}/api/v1/blobs/${sha256}`,
-    subscribe(projectId, onEvent) {
+    subscribe(projectId, onEvent, onResync) {
       const url = base + buildPath(getRoute('streamEvents').path, { project_id: projectId });
       const es = opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true });
+      // Control sends `ready` on every connect. EventSource reconnects on its own after a drop; the first `ready` is
+      // the initial connect, every later one a reconnect.
+      let connected = false;
+      es.addEventListener('ready', (() => {
+        if (connected) onResync?.();
+        connected = true;
+      }) as EventListener);
       const handler = (m: MessageEvent) => {
         const parsed = LiveEvent.safeParse(safeJson(m.data));
         if (parsed.success) onEvent(parsed.data);
