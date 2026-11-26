@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { WatchHeader } from '../components/pipeline/WatchHeader.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Empty, PageHead } from '../components/ui.js';
-import { modeLabel } from '../data/derive.js';
+import { Empty, OfflineToggle, PageHead } from '../components/ui.js';
+import { modeLabel, splitAgents } from '../data/derive.js';
 import { useAgentSessions, useM, useNow, usePipeline, useSessionSteps } from '../data/hooks.js';
 import { entryOfAgent, reproChipLabel } from '../data/pipeline-view.js';
 
@@ -21,6 +21,10 @@ export function LiveFeed() {
   const pipeline = usePipeline().data;
   const watching = entryOfAgent(pipeline, agentId);
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
+  // One chip per online or recently active agent; old offline ones collapse into "+N offline" (the selected one stays).
+  const [showOffline, setShowOffline] = useState(false);
+  const { shown, offline } = splitAgents(agents, now, agentId);
+  const chips = showOffline ? [...shown, ...offline] : shown;
 
   const latest = [...steps].sort((a, b) => b.seq - a.seq)[0] ?? null;
   const selected = (pick && steps.find((s) => s.id === pick.stepId)) || latest;
@@ -56,7 +60,7 @@ export function LiveFeed() {
         }
       />
       <div className="chips" style={{ marginBottom: 20 }}>
-        {agents.map((a) => {
+        {chips.map((a) => {
           const r = rows.find((x) => x.agentId === a.id);
           const active = a.id === agentId;
           const mode = r?.job
@@ -80,6 +84,7 @@ export function LiveFeed() {
             </button>
           );
         })}
+        <OfflineToggle count={offline.length} open={showOffline} onToggle={() => setShowOffline((v) => !v)} />
         {!following && (
           <button type="button" className="chip" style={{ marginLeft: 'auto' }} onClick={() => setPick(null)}>
             Follow live
