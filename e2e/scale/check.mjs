@@ -118,6 +118,9 @@ async function main() {
   // Fill every slot: no slot kept for verification (Project.reserve_verification_slots) in this capacity check.
   await api('PATCH', `/projects/${project.id}`, { reserve_verification_slots: 0 });
 
+  // Fill every slot: no slot kept for verification (Project.reserve_verification_slots) in this capacity check.
+  await api('PATCH', `/projects/${project.id}`, { reserve_verification_slots: 0 });
+
   const sampling$ = sampler();
   const run = await api('POST', `/projects/${project.id}/runs`, {
     fleet: [{ persona_id: persona.id, mode: { kind: 'discovery', end: { kind: 'duration', minutes: 5 } }, count: JOBS }],

@@ -157,6 +157,21 @@ async function compareBefore(
   };
 }
 
+/**
+ * Attach the same region of the screen before the trigger to a static check as evidence, without asking about it.
+ * The replay of a static symptom never asks "already visible before?": a reproduced static bug is the symptom on the
+ * screen at the end of the path, whatever was on it before (the gate's walk-back already chose the trigger).
+ */
+export function withBefore(r: SymptomCheckResult, before: { png: Buffer; ref: ImageRef } | null): SymptomCheckResult {
+  if (!before || r.check.answer !== 'yes') return r;
+  const rect = r.check.image.crop_of?.rect ?? null;
+  const size = pngSize(before.png);
+  const same = rect && rect.left + rect.width <= size.width && rect.top + rect.height <= size.height;
+  const img = same ? cropPng(before.png, rect) : { png: before.png, rect: null };
+  const ref = same ? imageRefFor(img.png, { crop_of: { sha256: before.ref.sha256, rect: img.rect! } }) : before.ref;
+  return { ...r, beforePng: img.png, check: { ...r.check, before_image: ref } };
+}
+
 export interface GateInput {
   vision: VisionCaller;
   /** Current screenshot (the screen the brain is reporting about). */

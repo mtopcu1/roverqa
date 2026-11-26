@@ -48,6 +48,16 @@ The brain's token is `brain.oauth_token_ref`, default `secret:CLAUDE_CODE_OAUTH_
 
 A vision endpoint's `api_key_ref` is `secret:ROVERQA_VISION_API_KEY` in the compose stack (bootstrap stores `ROVERQA_VISION_API_KEY` there). Control hands it to every agent per job, including agents started on hosts. `env:NAME` works only for agents that have the variable in their own env.
 
+## Credentials are typed only into the sign-in form
+
+An act, route hop or repro step that would type a `{{cred:name}}` first checks that the screen is the sign-in form. Anywhere else it is refused before anything is typed.
+
+| Where | Check |
+|---|---|
+| Agent `act` and `route_to` hops | The screen is described as `auth` (or titled sign-in / log-in). Otherwise one yes/no vision question; anything but "yes" refuses. |
+| Repro sign-in preamble | None: it runs right after the app reset, on the fresh app. |
+| Other repro steps | One yes/no vision question; anything but "yes" breaks the attempt there. |
+
 ## Credential masking in screenshots
 
 Test credentials (`{{cred:name}}`) are blurred in every screenshot the agent stores, before upload and before any describe call.
@@ -124,6 +134,10 @@ stateDiagram-v2
 ## Run metrics
 
 Each run has one metrics row in SQLite (`run_metrics`). It is written every 3 minutes while the run is active, and once more (`final: true`) when it ends. The dashboard shows it under **Runs → Run metrics** and **Usage → Usage per run**.
+
+Verification goes on after a run ends. A final row is computed again on the next read when its inputs changed since: usage of the run's jobs or of its findings' verification jobs, finding status changes, or verification jobs ending (`inputs_mark`).
+
+Usage counts the run's own jobs and the verification jobs of the run's findings. Brain usage is one record per Claude part. A part cut off at the job's deadline, or by a stop, sends no totals: its record adds up the usage of its messages and has no cost.
 
 | Field | Meaning |
 |---|---|
