@@ -38,6 +38,47 @@ CI runs these on every pull request. Run them locally before you push.
 
 `pnpm lint:fix` fixes most lint and format issues.
 
+### Where CI runs
+
+By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back.
+
+| Variable | Jobs | Example value |
+|---|---|---|
+| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `links`, `private-terms`, `gitleaks` and the docs jobs | `["self-hosted","<LABEL>"]` |
+| `RQ_RUNS_ON_E2E` | `e2e` only | `["self-hosted","<E2E_LABEL>"]` |
+
+- `<LABEL>`: a label every runner in the pool has.
+- `<E2E_LABEL>`: a label only **one** runner per Docker host has. `e2e/run.sh` uses a fixed Compose project, fixed ports and shared image tags, so two `e2e` jobs on one Docker daemon collide.
+
+The value is a JSON `runs-on` value: a string or a list of labels. The release workflow always runs on GitHub-hosted runners.
+
+1. Prepare each self-hosted runner machine once (bash, as root on the runner machine): Docker with Compose v2, and the Playwright system libraries.
+
+   ```bash
+   npx -y playwright@<PLAYWRIGHT_VERSION> install-deps chromium
+   ```
+
+   - `<PLAYWRIGHT_VERSION>`: the `@playwright/test` version in `pnpm-lock.yaml`.
+
+   On self-hosted runners the `e2e` job skips the steps that need `sudo` (freeing disk space, `--with-deps`) and uses the Docker daemon's own layer cache.
+
+2. Point the jobs at the runners (bash, any machine with an authenticated `gh`):
+
+   ```bash
+   gh variable set RQ_RUNS_ON --body '["self-hosted","<LABEL>"]'
+   gh variable set RQ_RUNS_ON_E2E --body '["self-hosted","<E2E_LABEL>"]'
+   ```
+
+3. Go back to GitHub-hosted runners, for example before the self-hosted runners go offline (bash):
+
+   ```bash
+   gh variable delete RQ_RUNS_ON
+   gh variable delete RQ_RUNS_ON_E2E
+   ```
+
+> [!WARNING]
+> Jobs wait in the queue while no online runner has their label. Delete the variables before the runners go offline.
+
 ## Pull requests
 
 - Target `main`. Keep a PR to one topic; small PRs get reviewed and merged faster.
