@@ -192,20 +192,26 @@ export class AppInstances {
   }
 
   /**
-   * Fail the jobs of lost agents (offline longer than lostAfterMs) that hold an instance, so the instance is freed.
-   * Agents on hosts are also caught by the host's reconcile; this covers manually started ones.
+   * Fail the active jobs of lost agents (offline longer than lostAfterMs), so their instance (if they hold one) is
+   * freed and their run can end. Jobs without an instance (App inside the agent, a job without a browser) count too:
+   * nothing else ends them. Agents on hosts are also caught by the host's reconcile; this covers the rest.
    */
   sweep(): void {
     if (!this.d.onLost) return;
     const cutoff = this.d.clock.now().getTime() - (this.d.lostAfterMs ?? LOST_AGENT_MS);
-    for (const h of this.holders().values()) {
-      if (!h.agent_id) continue;
-      const a = one<Row>(this.d.db, 'SELECT status, last_heartbeat_at FROM agents WHERE id = ?', h.agent_id);
-      if (!a || a.status !== 'offline' || !a.last_heartbeat_at || Date.parse(a.last_heartbeat_at) > cutoff) continue;
-      const minutes = Math.round((this.d.lostAfterMs ?? LOST_AGENT_MS) / 60_000);
+    const minutes = Math.round((this.d.lostAfterMs ?? LOST_AGENT_MS) / 60_000);
+    for (const j of all<Row>(
+      this.d.db,
+      `SELECT j.id, j.agent_id, j.app_instance_json FROM jobs j JOIN agents a ON a.id = j.agent_id
+        WHERE j.status IN ${HOLDING_SQL} AND a.status = 'offline' AND a.last_heartbeat_at IS NOT NULL
+        ORDER BY j.created_at, j.id`,
+    )) {
+      const a = one<Row>(this.d.db, 'SELECT last_heartbeat_at FROM agents WHERE id = ?', j.agent_id)!;
+      if (Date.parse(a.last_heartbeat_at) > cutoff) continue;
+      const instance = j.app_instance_json ? (JSON.parse(j.app_instance_json) as JobAppInstance) : null;
       this.d.onLost(
-        { id: h.id, agent_id: h.agent_id },
-        `agent lost: offline for more than ${minutes} min; app instance ${h.instance.id} is freed for other jobs`,
+        { id: j.id, agent_id: j.agent_id },
+        `agent lost: offline for more than ${minutes} min${instance ? `; app instance ${instance.id} is freed for other jobs` : ''}`,
       );
     }
   }
