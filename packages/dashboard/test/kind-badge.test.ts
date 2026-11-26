@@ -13,10 +13,10 @@ const d = (over: Partial<ResponseTiming> = {}): ResponseTiming => ({
   ...over,
 });
 const timing = (over: Partial<ResponseTiming> = {}) => ({ element: 'Open details', screen_name: 'Tasks', discovery: d(over) });
-const attempt = (index: number, ms: number | null, outcome: 'reproduced' | 'not_reproduced') =>
+const attempt = (index: number, ms: number | null, outcome: 'reproduced' | 'not_reproduced', job = 'job_k') =>
   ({
-    id: `rep_k${index}`,
-    job_id: 'job_k',
+    id: `rep_k${job}${index}`,
+    job_id: job,
     started_at: '',
     ended_at: '',
     outcome,
@@ -43,17 +43,47 @@ describe('response rows', () => {
     const rows = responseRows({
       timing: timing(),
       repro_attempts: [attempt(0, 1500, 'reproduced'), attempt(1, 400, 'not_reproduced'), attempt(2, null, 'reproduced')],
+      repro_analysis: null,
     });
-    expect(rows).toEqual([
-      { run: 'Discovery', measured: 'first change after 1840 ms', reproduced: null },
-      { run: 'Replay 1', measured: 'first change after 1500 ms', reproduced: true },
-      { run: 'Replay 2', measured: 'first change after 400 ms', reproduced: false },
-      { run: 'Replay 3', measured: 'no change within 3.0 s', reproduced: true },
+    expect(rows.map(({ id: _, ...r }) => r)).toEqual([
+      { group: null, run: 'Discovery', measured: 'first change after 1840 ms', reproduced: null },
+      { group: null, run: 'Replay 1', measured: 'first change after 1500 ms', reproduced: true },
+      { group: null, run: 'Replay 2', measured: 'first change after 400 ms', reproduced: false },
+      { group: null, run: 'Replay 3', measured: 'no change within 3.0 s', reproduced: true },
     ]);
-    expect(responseRows({ timing: timing({ reaction: 'none', response_ms: null }), repro_attempts: [] })[0]!.measured).toBe(
-      'no change within 3.0 s, also not after a second click',
-    );
-    expect(responseRows({ timing: null, repro_attempts: [] })).toEqual([]);
+    const none = { timing: timing({ reaction: 'none', response_ms: null }), repro_attempts: [], repro_analysis: null };
+    expect(responseRows(none)[0]!.measured).toBe('no change within 3.0 s, also not after a second click');
+    expect(responseRows({ timing: null, repro_attempts: [], repro_analysis: null })).toEqual([]);
+  });
+
+  it('groups the replays per repro round: layer and hypothesis, then the full path', () => {
+    const hyp = (job_id: string, layer: 'direct' | 'recorded' | 'inferred', rank: number, summary: string) => ({
+      job_id,
+      layer,
+      rank,
+      summary,
+    });
+    const repro_analysis = {
+      hypotheses: [hyp('job_a', 'direct', 1, 'The trigger alone'), hyp('job_b', 'inferred', 2, 'reload before the click')],
+    } as unknown as Finding['repro_analysis'];
+    const rows = responseRows({
+      timing: timing(),
+      repro_attempts: [
+        attempt(0, null, 'reproduced', 'job_a'),
+        attempt(1, 300, 'not_reproduced', 'job_a'),
+        attempt(0, 200, 'not_reproduced', 'job_b'),
+        attempt(0, 100, 'not_reproduced', 'job_c'),
+      ],
+      repro_analysis,
+    });
+    expect(rows.map((r) => [r.group, r.run])).toEqual([
+      [null, 'Discovery'],
+      ['Layer 1 · Direct', 'Replay 1'],
+      ['Layer 1 · Direct', 'Replay 2'],
+      ['Layer 3 · Hypothesis 2: reload before the click', 'Replay 1'],
+      ['Full recorded path', 'Replay 1'],
+    ]);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
   });
 
   it('shows the host load next to each measured time, and a late first-click reaction as such', () => {

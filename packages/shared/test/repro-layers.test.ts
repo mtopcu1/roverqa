@@ -171,8 +171,8 @@ describe('repro cause analysis: findings without an analysis (backfill)', () => 
 });
 
 describe('repro cause analysis: protocol and settings', () => {
-  it('the policy is on by default: 2 candidates, 5 hypotheses, layer 3 on', () => {
-    expect(FindingsPolicy.parse({}).repro_layers).toEqual({ enabled: true, max_candidates: 2, max_hypotheses: 5, inferred: true });
+  it('the policy is on by default: 2 candidates, 3 hypotheses, layer 3 on', () => {
+    expect(FindingsPolicy.parse({}).repro_layers).toEqual({ enabled: true, max_candidates: 2, max_hypotheses: 3, inferred: true });
   });
 
   it('labels and texts exist for every layer', () => {

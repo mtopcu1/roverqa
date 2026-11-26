@@ -340,6 +340,33 @@ export function markFullPath(full: readonly ReproStep[], hyp: Hyp | null, releva
   });
 }
 
+/**
+ * The time that really passed right before a step in the discovery session (from the step timestamps, the brain's
+ * think time included): what a layer-3 wait in front of that step may use at most. `beforeStepId` null = the trigger.
+ */
+export function discoveryGap(steps: readonly Step[], beforeStepId: string | null): number {
+  const i = beforeStepId ? steps.findIndex((s) => s.id === beforeStepId) : steps.findLastIndex(isReplayable);
+  const prev = i > 0 ? steps[i - 1] : null;
+  if (!prev?.ended_at || !steps[i]?.started_at) return 0;
+  return Math.max(0, Date.parse(steps[i]!.started_at) - Date.parse(prev.ended_at));
+}
+
+const secs = (ms: number) => `${+(ms / 1000).toFixed(1)} s`;
+
+/**
+ * Why a hypothesis is not replayed: a setup wait longer than the time that passed at that point of the discovery
+ * session (an invented idle time). null = fine.
+ */
+export function longWait(setup: readonly Setup[], steps: readonly Step[]): string | null {
+  for (const x of setup) {
+    if (x.action.kind !== 'wait' || !x.action.wait_ms) continue;
+    const gap = discoveryGap(steps, x.before_step_id);
+    if (x.action.wait_ms > gap)
+      return `a wait of ${secs(x.action.wait_ms)} is longer than the ${secs(gap)} that passed there in the discovery session`;
+  }
+  return null;
+}
+
 /** One line naming the cause: the hypothesis summary for recorded, "needed: …" for inferred, null for direct. */
 export function causeLine(hyp: Hyp): string | null {
   if (hyp.layer === 'direct') return null;
@@ -883,9 +910,10 @@ export class ReproLayers {
       });
       // A recorded candidate needs causes; an inferred one needs setup or causes (else it is the direct path again).
       const empty = layer === 'recorded' ? c.causes.length === 0 : c.causes.length === 0 && c.setup.length === 0;
-      a.hypotheses.push(
-        this.hypothesis(layer, i + 1, c.summary, c.causes, c.setup, empty ? { path: null, note: 'no causes or setup steps given' } : built),
-      );
+      // Never an idle time longer than what really passed there in the discovery session.
+      const tooLong = layer === 'inferred' ? longWait(c.setup, steps) : null;
+      const skip = empty ? 'no causes or setup steps given' : tooLong;
+      a.hypotheses.push(this.hypothesis(layer, i + 1, c.summary, c.causes, c.setup, skip ? { path: null, note: skip } : built));
     });
     if (r.candidates.length > max) a.note = `${layer}: ${r.candidates.length - max} more candidates ignored (cap ${max})`;
     return this.next(this.save(f.id, a));
@@ -1046,10 +1074,14 @@ export class ReproLayers {
       const counts = win ? `${win.reproduced}/${win.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
       this.verdicts.set(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (fewer than needed)`, reason: null });
     } else if (reached > 0) {
-      a.layer = null;
+      // Every layer-3 hypothesis the cap allows was tried: say so ("Cause not found", retryable), never silently.
+      const max = this.d.policy().repro_layers.max_hypotheses;
+      const capped = a.hypotheses.filter((h) => h.layer === 'inferred').length >= max;
+      a.layer = capped ? 'unexplained' : null;
+      if (capped) a.note = [`cause not found: the ${max} hypotheses the cap allows were tried`, a.note].filter(Boolean).join('. ');
       this.verdicts.set(f.id, {
         status: 'not_reproduced',
-        summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom`,
+        summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom${capped ? `; cause not found (hypothesis cap ${max} reached)` : ''}`,
         reason: null,
       });
     } else {

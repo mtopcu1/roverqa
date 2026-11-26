@@ -542,7 +542,7 @@ export const ReproLayersPolicy = named(
     /** Layer 2: candidates the brain returns and control replays (best + runner-up). */
     max_candidates: z.number().int().positive().max(5).default(2),
     /** Layer 3: hypotheses replayed at most per finding (a count, never a time limit). */
-    max_hypotheses: z.number().int().positive().max(20).default(5),
+    max_hypotheses: z.number().int().positive().max(20).default(3),
     /** Try layer 3 (agent-performed setup steps). Off: a finding that layer 1 and 2 can't shorten is unexplained. */
     inferred: z.boolean().default(true),
   }),

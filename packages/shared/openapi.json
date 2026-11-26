@@ -6702,7 +6702,7 @@
               "repro_layers": {
                 "enabled": true,
                 "max_candidates": 2,
-                "max_hypotheses": 5,
+                "max_hypotheses": 3,
                 "inferred": true
               }
             },
@@ -8558,7 +8558,7 @@
             "default": {
               "enabled": true,
               "max_candidates": 2,
-              "max_hypotheses": 5,
+              "max_hypotheses": 3,
               "inferred": true
             },
             "$ref": "#/components/schemas/ReproLayersPolicy"
@@ -9043,6 +9043,12 @@
             "items": {
               "type": "string",
               "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostSlot"
             }
           },
           "draining": {
@@ -10254,6 +10260,86 @@
         ],
         "additionalProperties": false
       },
+      "HostSlot": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "agent_id": {
+            "type": "string",
+            "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "running",
+              "stopping"
+            ]
+          },
+          "container_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^run_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "persona_id": {
+            "type": "string",
+            "pattern": "^per_[0-9A-Za-z]{4,40}$"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "agent_id",
+          "state",
+          "container_id",
+          "started_at",
+          "project_id",
+          "run_id",
+          "kind",
+          "persona_id",
+          "finding_id",
+          "label"
+        ],
+        "additionalProperties": false
+      },
       "HostStatus": {
         "type": "string",
         "enum": [
@@ -11229,6 +11315,23 @@
             "required": [
               "type",
               "pipeline"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "host.updated"
+              },
+              "host": {
+                "$ref": "#/components/schemas/Host"
+              }
+            },
+            "required": [
+              "type",
+              "host"
             ],
             "additionalProperties": false
           }
@@ -13390,7 +13493,7 @@
             "maximum": 5
           },
           "max_hypotheses": {
-            "default": 5,
+            "default": 3,
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 20

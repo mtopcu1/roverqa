@@ -6,6 +6,7 @@
 // show up under the `manual` pseudo-host (MANUAL_HOST_ID).
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
+import { JobKind } from './runs.js';
 
 /** Join tokens expire this long after they are created. */
 export const JOIN_TOKEN_TTL_MS = 60 * 60_000;
@@ -91,6 +92,33 @@ export const HostUpdateState = named(
   }),
 );
 
+export const HostSlot = named(
+  'HostSlot',
+  z.object({
+    job_id: id('job'),
+    agent_id: id('agent'),
+    /**
+     * starting: control asked the supervisor for the container; running: the container is up; stopping: the job
+     * ended, the container is not gone yet (it still holds the slot).
+     */
+    state: z.enum(['starting', 'running', 'stopping']),
+    /** Docker container id, once the supervisor started it. */
+    container_id: z.string().nullable(),
+    /** When control placed the job here. */
+    started_at: Timestamp,
+    project_id: id('project'),
+    run_id: id('run').nullable(),
+    kind: JobKind,
+    persona_id: id('persona'),
+    /** Repro (verification) jobs: the finding they replay. */
+    finding_id: id('finding').nullable(),
+    /** What the job does, for people: the mission goal, "Discovery", or the finding's title for a verification. */
+    label: z.string(),
+  }),
+  'One agent slot in use on a host: a container and the job it runs.',
+);
+export type HostSlot = z.infer<typeof HostSlot>;
+
 export const Host = named(
   'Host',
   z.object({
@@ -103,6 +131,11 @@ export const Host = named(
     /** Agents (containers) on this host that hold a job right now. */
     agents_running: z.number().int().nonnegative(),
     agent_ids: z.array(id('agent')),
+    /**
+     * Slots in use (starting, running and stopping containers, oldest first). Capacity counts all of them, so slots
+     * in use = slots.length of max_agents. Missing on hosts from older controls; empty for the manual pseudo-host.
+     */
+    slots: z.array(HostSlot).optional(),
     /** Draining: running jobs finish, no new ones start. */
     draining: z.boolean(),
     /** Docker hosts: the agent image to start per job (our base `roverqa/agent` + the target app). */

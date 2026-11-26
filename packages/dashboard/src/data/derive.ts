@@ -17,6 +17,7 @@ import {
   type ReproLayerState,
   type ReproStep,
   type Run,
+  replayRound,
   reproLayerState,
   type Screen,
   type Step,
@@ -1016,10 +1017,13 @@ function measuredText(
   return `${at(r.response_ms)}; second click: ${second}${load}`;
 }
 
-/** One row per measurement: discovery, then each finished replay. Empty when the finding was not timed. */
+/**
+ * One row per measurement: discovery, then each finished replay, with the repro round it belongs to (`group`: the
+ * layer and hypothesis, null without a layered repro). Empty when the finding was not timed.
+ */
 export function responseRows(
-  f: Pick<Finding, 'timing' | 'repro_attempts'>,
-): { run: string; measured: string; reproduced: boolean | null }[] {
+  f: Pick<Finding, 'timing' | 'repro_attempts' | 'repro_analysis'>,
+): { id: string; group: string | null; run: string; measured: string; reproduced: boolean | null }[] {
   const d = f.timing?.discovery;
   if (!d) return [];
   const at = (ms: number | null) => (ms == null ? `no change within ${secondsText(d.grace_ms)}` : `first change after ${ms} ms`);
@@ -1030,10 +1034,12 @@ export function responseRows(
         ? `no change within ${secondsText(d.grace_ms)}, also not after a second click`
         : at(d.response_ms);
   return [
-    { run: 'Discovery', measured: `${discovery}${loadText(d.host_load)}`, reproduced: null },
+    { id: 'discovery', group: null, run: 'Discovery', measured: `${discovery}${loadText(d.host_load)}`, reproduced: null },
     ...f.repro_attempts
       .filter((a) => a.outcome !== null && a.outcome !== 'error')
       .map((a, i) => ({
+        id: a.id,
+        group: replayRound(f.repro_analysis, a.job_id),
         run: `Replay ${(a.index ?? i) + 1}`,
         measured: a.response ? measuredText(a.response, at) : 'not measured',
         reproduced: a.outcome === 'reproduced',
