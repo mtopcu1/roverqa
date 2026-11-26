@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrainConfig } from '@roverqa/shared';
+import { BrainConfig, presetPersonas } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from '../src/brain/reset.js';
@@ -88,6 +88,14 @@ describe('claude invocation', () => {
     const p = buildSystemPrompt({ ...a.persona, hints: ['Double-clicks buttons', 'Presses Escape'] }, a.briefing, null);
     expect(p).toContain('Your habits:\n- Double-clicks buttons\n- Presses Escape');
     expect(buildSystemPrompt({ ...a.persona, hints: [] }, a.briefing, null)).not.toContain('Your habits');
+  });
+  it('passes the habits of every preset persona unchanged, and never its tagline', () => {
+    const a = assignment('http://127.0.0.1:1/v1');
+    for (const persona of presetPersonas()) {
+      const p = buildSystemPrompt(persona, a.briefing, null);
+      expect(p).toContain(`Your habits:\n${persona.hints.map((h) => `- ${h}`).join('\n')}`);
+      expect(p).not.toContain(persona.tagline);
+    }
   });
 });
 

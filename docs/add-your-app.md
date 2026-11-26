@@ -38,7 +38,7 @@ Same for all three modes:
 > Never give Rover real accounts or real customer data. Evidence goes into GitHub issues.
 
 > [!NOTE]
-> **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the five default personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
+> **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the preset cast of ten personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
 
 ## Steps
 
@@ -72,7 +72,7 @@ Your app already runs somewhere: your machine, a LAN or tailnet machine, a stagi
        extra_hosts:
          - "host.docker.internal:host-gateway"
    ```
-   - `<PROJECT_NAME>`: the project name in the dashboard, e.g. `My app`. A new name creates a new project with the five default personas.
+   - `<PROJECT_NAME>`: the project name in the dashboard, e.g. `My app`. A new name creates a new project with the preset cast of ten personas.
    - `<APP_URL>`: from step 1. The `extra_hosts` line makes `host.docker.internal` work on Linux; Docker Desktop has it built in.
    - `<RESET_URL>`: the URL that puts the app back to its seed, e.g. `<APP_URL>/__reset` ([reset URL](#set-up-the-project)). Leave the line out if the app has none.
    - `<TEST_EMAIL>`, `<TEST_PASSWORD>`: a **test** account. Each `ROVERQA_CRED_<NAME>` becomes the credential `{{cred:<name>}}`.
@@ -229,7 +229,7 @@ Same for all three modes, except the reset URL in step 2.
 
 4. **Give Rover several app instances** to run more than one agent at a time: [next section](#give-rover-several-app-instances). With one app, jobs run one at a time.
 
-5. **Pick personas.** Five defaults are seeded: curious first-time user, impatient power user, keyboard-only user, chaos monkey, careful admin. Edit or add them under **Personas** ([personas.md](personas.md)).
+5. **Pick personas.** New projects get a preset cast of ten, from a tech novice to a saboteur. Edit or add them under **Personas** ([personas.md](personas.md)).
 
 6. **Start a run:** press **Launch** in the sidebar (or `L`). Leave the text empty to explore, tick the personas and their counts, then **Launch**.
 

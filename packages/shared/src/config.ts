@@ -2,6 +2,7 @@
 // Rule: secret values never appear here. Config holds SecretRefs (`env:NAME` / `secret:name`) and credential names.
 import { z } from 'zod';
 import { CredentialName, DEFAULT_VIEWPORT, id, named, SecretRef, Timestamp, Viewport } from './common.js';
+import { Severity } from './model/findings.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Vision (eyes and hands): one OpenAI-compatible endpoint per entry. Agents call it directly; control hands the
@@ -174,6 +175,21 @@ export type BrainConfig = z.infer<typeof BrainConfig>;
 // Personas, modes, fleets, timeouts
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Preset persona pictures: packages/dashboard/public/avatars/<key>.svg. */
+export const PERSONA_AVATARS = [
+  'grandpa',
+  'toddler',
+  'teen',
+  'parent',
+  'power',
+  'admin',
+  'screenreader',
+  'student',
+  'saboteur',
+  'owner',
+] as const;
+export type PersonaAvatar = (typeof PERSONA_AVATARS)[number];
+
 export const Persona = named(
   'Persona',
   z.object({
@@ -191,9 +207,31 @@ export const Persona = named(
     timezone: z.string().default('UTC'),
     /** Brain model override for this persona. */
     brain_model: z.string().nullable().default(null),
+    /** One of the preset pictures (PERSONA_AVATARS); null = initials on a neutral circle. */
+    avatar: z.enum(PERSONA_AVATARS).nullable().default(null),
+    /** Short line under the name, e.g. "78 · Tech novice". Display only: the brain never sees it. */
+    tagline: z.string().max(80).default(''),
   }),
 );
 export type Persona = z.infer<typeof Persona>;
+
+/** Per-persona track record for the Personas page, computed from jobs and findings (findings → session → job). */
+export const PersonaStats = named(
+  'PersonaStats',
+  z.object({
+    persona_id: id('persona'),
+    /** Runs with at least one job by this persona (verification jobs don't count). */
+    runs: z.number().int().nonnegative(),
+    /** Confirmed or filed findings this persona reported. */
+    bugs_found: z.number().int().nonnegative(),
+    last_run_at: Timestamp.nullable(),
+    /** A job by this persona is running now. */
+    running: z.boolean(),
+    /** The last 3 confirmed or filed findings, newest first. */
+    recent_findings: z.array(z.object({ id: z.string(), title: z.string(), severity: Severity, reported_at: Timestamp })),
+  }),
+);
+export type PersonaStats = z.infer<typeof PersonaStats>;
 
 export const DEFAULT_MISSION_TIMEOUT_MINUTES = 30;
 

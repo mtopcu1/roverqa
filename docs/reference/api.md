@@ -72,6 +72,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/projects/{project_id}/map/recompute` | session or API token | `recomputeMap` | Recompute the derived layer from raw observations and corrections |
 | `POST` | `/api/v1/projects/{project_id}/missions/split` | session or API token | `splitChangelog` | Split a free-text changelog into missions for review (spec §19) |
 | `GET` | `/api/v1/projects/{project_id}/observations` | session or API token | `listObservations` | Raw observations with their current assignment |
+| `GET` | `/api/v1/projects/{project_id}/persona-stats` | session or API token | `listPersonaStats` | Runs, confirmed bugs, last run and running-now per persona, plus its last 3 confirmed findings |
 | `DELETE` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `deletePersona` | Delete a persona |
 | `PUT` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `putPersona` | Create or replace a persona |
 | `GET` | `/api/v1/projects/{project_id}/pipeline` | session or API token | `getPipeline` | Everything running and queued, grouped by finding (stage, state, queue position); explore jobs listed apart |

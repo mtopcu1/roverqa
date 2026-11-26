@@ -1,6 +1,6 @@
 // Action-type coverage (Round A): kinds of actions per screen, the persona-aware "not tried here yet" hint, and the
 // browser actions (history Back, a narrow window) Rover performs itself.
-import { ScreenDescription, Step } from '@roverqa/shared';
+import { presetPersonas, ScreenDescription, Step } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActionCoverage, actionKindsOf, applicableKinds, browserActionOf, HINT_MAX_KINDS, personaStyle } from '../src/explore/actions.js';
 import { SessionHost } from '../src/host/session.js';
@@ -69,6 +69,9 @@ describe('action kinds', () => {
     expect(personaStyle({ name: 'Keyboard-only user', system_prompt: 'You use only the keyboard: no mouse.' })).toBe('keyboard');
     expect(personaStyle({ name: 'Newcomer', system_prompt: 'You are new here.' })).toBe('default');
     expect(personaStyle(null)).toBe('default');
+    // The preset cast: Daniel tabs, Max breaks things, everyone else explores.
+    const style = Object.fromEntries(presetPersonas().map((p) => [p.id, personaStyle(p)]));
+    expect(style).toMatchObject({ per_keyboard: 'keyboard', per_saboteur: 'chaos', per_grandpa: 'default', per_admin: 'default' });
   });
 
   it('offers only kinds that fit the screen, in the persona order', () => {

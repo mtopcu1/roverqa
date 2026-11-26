@@ -16,6 +16,7 @@ export * from './model/settings.js';
 export * from './model/steering.js';
 export * from './model/usage.js';
 export * from './openapi.js';
+export * from './persona-presets.js';
 export * from './pipeline.js';
 export * from './protocol.js';
 export * from './repro-analysis.js';
