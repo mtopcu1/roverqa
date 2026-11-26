@@ -28,7 +28,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const DAY = 86_400_000;
 
 const schemaOf = (op: OperationId) => API_ROUTES.find((r) => r.operationId === op)!.response as z.ZodType;
-const host = (over: Partial<Host> = {}): Host => ({ ...loadHosts()[0]!, ...over });
+// The sample host's own slots dropped, so agents_running counts unless a test passes slots.
+const host = (over: Partial<Host> = {}): Host => ({ ...loadHosts()[0]!, slots: undefined, ...over });
 
 describe('settings view: health', () => {
   it('summarises checks for the sidebar', () => {
