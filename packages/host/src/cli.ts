@@ -13,10 +13,11 @@ usage:
 environment:
   ROVERQA_CONTROL_URL        control URL as this host reaches it (required)
   ROVERQA_JOIN_TOKEN         single-use join token from "Add host" (first start only)
+  ROVERQA_JOIN_TOKEN_FILE    file with the join token, when ROVERQA_JOIN_TOKEN is not set (compose bootstrap)
   ROVERQA_STATE_DIR          where the host credential is kept (default ${DEFAULT_STATE_DIR})
   ROVERQA_DOCKER_SOCKET      Docker Engine socket (default ${DEFAULT_DOCKER_SOCKET})
   ROVERQA_AGENT_CONTROL_URL  control URL for agent containers, if not ROVERQA_CONTROL_URL
-  ROVERQA_AGENT_NETWORK      Docker network for agent containers
+  ROVERQA_AGENT_NETWORK      Docker network for agent containers; "self" = the supervisor container's network
   ROVERQA_AGENT_SHM_MB       /dev/shm size of agent containers (default 1024)`;
 
 function version(): string {
@@ -68,6 +69,7 @@ async function main(argv: string[]): Promise<number> {
   const sup = new Supervisor({
     controlUrl,
     joinToken: process.env.ROVERQA_JOIN_TOKEN || null,
+    joinTokenFile: process.env.ROVERQA_JOIN_TOKEN_FILE || null,
     stateDir: process.env.ROVERQA_STATE_DIR || DEFAULT_STATE_DIR,
     docker: new Docker(unixTransport(process.env.ROVERQA_DOCKER_SOCKET || DEFAULT_DOCKER_SOCKET)),
     version: version(),

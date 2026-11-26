@@ -1,0 +1,124 @@
+# Rover QA, App inside the agent (recommended for the sample): control + dashboard and ONE host supervisor on this
+# machine. No agent services: the supervisor starts one fresh agent container per job (TaskBoard inside it, on
+# localhost) and removes it when the job ends, up to ROVERQA_MAX_AGENTS at a time. Control keeps the queue.
+#   cp deploy/.env.example deploy/.env   # then fill in the values (compose refuses to start while they're empty)
+#   docker compose -f deploy/app-inside-agent.yml up -d --build
+# Capacity: ROVERQA_MAX_AGENTS in deploy/.env (default 3), or live per host in the dashboard (Settings › Hosts).
+# Another machine: Settings › Hosts › Add host, then run the command it shows there (docs/agent-hosts.md).
+# Images: ${ROVERQA_IMAGE_PREFIX}/{control,agent,host}:${ROVERQA_VERSION} and ROVERQA_SAMPLE_AGENT_IMAGE (always built
+# here). Dashboard: http://localhost:8640 (sign in with ROVERQA_ADMIN_PASSWORD). See docs/quickstart.md.
+name: roverqa-inside
+
+services:
+  control:
+    build:
+      context: ..
+      dockerfile: deploy/control.Dockerfile
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/control:${ROVERQA_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD:?set ROVERQA_ADMIN_PASSWORD in deploy/.env (no default password; e.g. openssl rand -base64 24)}
+      ROVERQA_ENCRYPTION_KEY: ${ROVERQA_ENCRYPTION_KEY:?set ROVERQA_ENCRYPTION_KEY in deploy/.env (no default key; e.g. openssl rand -hex 32)}
+      ROVERQA_PUBLIC_URL: ${ROVERQA_PUBLIC_URL:-http://localhost:8640}
+      ROVERQA_EMBEDDER: ${ROVERQA_EMBEDDER:-e5}
+      # Supervisor image in the dashboard's "Add host" command: the one this stack runs. For other machines, set it to
+      # an image they can pull (a release tag, or your registry).
+      ROVERQA_HOST_IMAGE: ${ROVERQA_HOST_IMAGE:-${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/host:${ROVERQA_VERSION:-dev}}
+    ports:
+      # Localhost only by default. Other machines that join as hosts need to reach it: see docs/agent-hosts.md.
+      - "${ROVERQA_BIND:-127.0.0.1}:${ROVERQA_PORT:-8640}:8640"
+    volumes:
+      - control-data:/data
+
+  # One-shot: vision endpoint, project (App inside the agent) + personas, and the local host's join token.
+  bootstrap:
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/control:${ROVERQA_VERSION:-dev}
+    pull_policy: never
+    depends_on:
+      control:
+        condition: service_healthy
+    user: root
+    restart: "no"
+    entrypoint: ["node", "/deploy/bootstrap.mjs"]
+    environment:
+      ROVERQA_CONTROL_URL: http://control:8640
+      ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD}
+      # The app as the agent reaches it: inside its own container. Reset before every session, as always.
+      ROVERQA_APP_MODE: inside_agent
+      ROVERQA_APP_URL: http://localhost:8080
+      ROVERQA_APP_RESET_URL: http://localhost:8080/__reset
+      ROVERQA_APP_INSTANCES: ""
+      # No static agent in this stack: no agent token file.
+      ROVERQA_AGENT_TOKEN_FILE: ""
+      ROVERQA_HOST_NAME: ${ROVERQA_HOST_NAME:-local}
+      ROVERQA_MAX_AGENTS: ${ROVERQA_MAX_AGENTS:-3}
+      ROVERQA_HOST_AGENT_IMAGE: ${ROVERQA_SAMPLE_AGENT_IMAGE:-roverqa/agent-taskboard:${ROVERQA_VERSION:-dev}}
+      ROVERQA_PROJECT_NAME: ${ROVERQA_PROJECT_NAME:-TaskBoard sample}
+      ROVERQA_CRED_EMAIL: ${ROVERQA_CRED_EMAIL:-alex@taskboard.test}
+      ROVERQA_CRED_PASSWORD: ${ROVERQA_CRED_PASSWORD:-demo1234}
+      ROVER_VISION_BASE_URL: ${ROVER_VISION_BASE_URL:?set ROVER_VISION_BASE_URL in deploy/.env}
+      ROVER_VISION_MODEL: ${ROVER_VISION_MODEL:?set ROVER_VISION_MODEL in deploy/.env}
+      ROVER_VISION_API_KEY_REF: ${ROVER_VISION_API_KEY_REF:-}
+      ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
+      ROVER_VISION_FAMILY: ${ROVER_VISION_FAMILY:-qwen3-vl}
+      ROVER_VISION_CONTEXT: ${ROVER_VISION_CONTEXT:-}
+      ROVERQA_BRAIN_MODEL: ${ROVERQA_BRAIN_MODEL:-}
+      ROVERQA_START_RUN_MINUTES: ${ROVERQA_START_RUN_MINUTES:-0}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+    volumes:
+      - ./bootstrap.mjs:/deploy/bootstrap.mjs:ro
+      - shared:/shared
+      # Read-only: bootstrap checks whether the supervisor still holds its credential.
+      - host-state:/host-state:ro
+
+  # The agent host supervisor for this machine. Starts and removes the per-job agent containers through the Docker
+  # socket, on this stack's network (ROVERQA_AGENT_NETWORK=self), so they reach control at http://control:8640.
+  host:
+    build:
+      context: ..
+      dockerfile: deploy/host/Dockerfile
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/host:${ROVERQA_VERSION:-dev}
+    restart: unless-stopped
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      agent-image:
+        condition: service_completed_successfully
+    environment:
+      ROVERQA_CONTROL_URL: http://control:8640
+      ROVERQA_JOIN_TOKEN_FILE: /shared/join-token
+      ROVERQA_AGENT_NETWORK: self
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - host-state:/var/lib/roverqa-host
+      - shared:/shared:ro
+
+  # Base image only (`roverqa/agent`); it never runs.
+  agent-base:
+    scale: 0
+    build:
+      context: ..
+      dockerfile: deploy/agent.Dockerfile
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/agent:${ROVERQA_VERSION:-dev}
+
+  # The per-job agent image: TaskBoard inside the agent (deploy/agent-taskboard.Dockerfile). This service only builds
+  # it and checks that it starts; the supervisor runs the real containers.
+  agent-image:
+    build:
+      context: ..
+      dockerfile: deploy/agent-taskboard.Dockerfile
+      additional_contexts:
+        # FROM roverqa/agent resolves to agent-base, so one `up --build` builds both. To use the published base:
+        #   ROVERQA_AGENT_BASE=docker-image://ghcr.io/mtopcu1/roverqa/agent:<VERSION>
+        roverqa/agent: ${ROVERQA_AGENT_BASE:-service:agent-base}
+    image: ${ROVERQA_SAMPLE_AGENT_IMAGE:-roverqa/agent-taskboard:${ROVERQA_VERSION:-dev}}
+    pull_policy: build
+    restart: "no"
+    entrypoint: ["roverqa-agent", "help"]
+    healthcheck:
+      disable: true
+
+volumes:
+  control-data:
+  shared:
+  host-state:

@@ -60,6 +60,8 @@ stateDiagram-v2
 | Setting | Value |
 |---|---|
 | Command | `run --once` (one job, then the container exits and is removed) |
+| Exit | Watched with `docker wait`: `agent.exited` and removal happen as soon as the container ends, so the slot frees at once. The heartbeat catches anything missed |
+| Init | `Init: true` (tini as PID 1 reaps Chromium's and the app's child processes) |
 | Env | `ROVERQA_CONTROL_URL` (the supervisor's URL, or `ROVERQA_AGENT_CONTROL_URL`), `ROVERQA_AGENT_TOKEN` (per job), `ROVERQA_AGENT_NAME`, `ROVERQA_APP_URL` (the project's ready URL) |
 | `/dev/shm` | `ROVERQA_AGENT_SHM_MB`, default 1024 MB |
 | Network | `ROVERQA_AGENT_NETWORK`, default Docker's bridge |
@@ -81,10 +83,11 @@ On every connect, the supervisor removes agent and doctor containers with its ho
 |---|---|---|
 | `ROVERQA_CONTROL_URL` | (required) | Control's URL as this host reaches it |
 | `ROVERQA_JOIN_TOKEN` | (none) | Single-use join token; only needed until the credential is stored |
+| `ROVERQA_JOIN_TOKEN_FILE` | (none) | Read the join token from this file instead (compose bootstrap writes it). With a file, a credential control no longer knows is dropped and the host joins again once |
 | `ROVERQA_STATE_DIR` | `/var/lib/roverqa-host` | Where the host credential is kept. Mount a volume here |
 | `ROVERQA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket inside the supervisor container |
 | `ROVERQA_AGENT_CONTROL_URL` | `ROVERQA_CONTROL_URL` | Control URL for agent containers (and the doctor), if it differs |
-| `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers |
+| `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers. `self`: the supervisor container's own network (compose) |
 | `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers (Chromium needs more than Docker's 64 MB) |
 
 Control side: `ROVERQA_HOST_IMAGE` (default `roverqa/host:latest`) is the image the **Add host** command uses.

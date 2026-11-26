@@ -100,6 +100,7 @@ export interface ContainerInspect {
   };
   HostConfig: Record<string, unknown>;
   Image: string;
+  NetworkSettings?: { Networks?: Record<string, unknown> | null };
 }
 
 export interface CreateContainer {
