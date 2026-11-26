@@ -257,6 +257,7 @@ export class Control {
       heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
       stopGraceMs: () => this.settings.get().timeouts.stop_grace_ms,
       supervisorImage: opts.supervisorImage ?? process.env.ROVERQA_HOST_IMAGE,
+      bus: this.bus,
       log: this.log,
     });
     this.hosts.agents = this.hub;

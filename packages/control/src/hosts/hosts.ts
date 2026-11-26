@@ -21,6 +21,7 @@ import {
   type HostJoinResponse,
   type HostMessage,
   type HostRuntimeConfig,
+  type HostSlot,
   JOIN_TOKEN_TTL_MS,
   type Job,
   MANUAL_HOST_ID,
@@ -29,6 +30,7 @@ import {
 import type { z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { Db } from '../db/migrate.js';
+import type { EventBus } from '../events.js';
 import type { Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type Row } from '../store/rows.js';
@@ -67,6 +69,8 @@ export interface HostsDeps {
   heartbeatMs: () => number;
   stopGraceMs: () => number;
   supervisorImage?: string;
+  /** Live feed: `host.updated` whenever a host's view changes (containers, status, settings). */
+  bus?: EventBus;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -94,14 +98,50 @@ interface SlotRow {
   ended_at: string | null;
 }
 
+/** Hosts methods after which a host's view may have changed (see announce()). */
+const MUTATIONS = [
+  'create',
+  'newJoinToken',
+  'join',
+  'update',
+  'requestUpdate',
+  'revoke',
+  'remove',
+  'onHello',
+  'onStatus',
+  'onDisconnected',
+  'onAgentsStarted',
+  'onAgentExited',
+  'onDoctorResult',
+  'onUpdateResult',
+  'place',
+  'release',
+  'tick',
+] as const satisfies readonly (keyof Hosts)[];
+
 export class Hosts {
   link: HostLink | null = null;
   agents: AgentTokenLink | null = null;
   private startErrors = new Map<string, { message: string; at: number }>();
   private doctorRequests = new Map<string, string>();
   private updateRequests = new Map<string, string>();
+  /** Last view sent as host.updated per host, without the fields every heartbeat changes. */
+  private announced = new Map<string, string>();
 
-  constructor(private d: HostsDeps) {}
+  constructor(private d: HostsDeps) {
+    // Everything that can change a host's view ends with announce() (host.updated for what changed), on every path.
+    const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
+    for (const name of MUTATIONS) {
+      const fn = self[name]!.bind(this);
+      self[name] = (...args: unknown[]) => {
+        try {
+          return fn(...args);
+        } finally {
+          this.announce();
+        }
+      };
+    }
+  }
 
   private now() {
     return this.d.clock.now().toISOString();
@@ -192,6 +232,7 @@ export class Hosts {
       max_agents: r.max_agents,
       agents_running: active.length,
       agent_ids: active.map((s) => s.agent_id),
+      slots: this.slots(r.id).flatMap((s) => this.slotView(s) ?? []),
       draining: r.draining === 1,
       agent_image: r.agent_image,
       version: r.version,
@@ -206,6 +247,42 @@ export class Hosts {
       enrolled_at: r.enrolled_at,
       revoked_at: r.revoked_at,
     };
+  }
+
+  private slotView(s: SlotRow): HostSlot | null {
+    if (!one(this.d.db, 'SELECT 1 FROM jobs WHERE id = ?', s.job_id)) return null;
+    const j = this.d.store.job(s.job_id);
+    const title = j.finding_id ? one<{ title: string }>(this.d.db, 'SELECT title FROM findings WHERE id = ?', j.finding_id)?.title : null;
+    const label = j.kind === 'repro' ? `Verify: ${title ?? 'a finding'}` : j.mode?.kind === 'mission' ? j.mode.goal : 'Discovery';
+    return {
+      job_id: s.job_id,
+      agent_id: s.agent_id,
+      state: s.state,
+      container_id: s.container_id,
+      started_at: s.created_at,
+      project_id: j.project_id,
+      run_id: j.run_id,
+      kind: j.kind,
+      persona_id: j.persona_id,
+      finding_id: j.finding_id,
+      label,
+    };
+  }
+
+  /**
+   * Send host.updated for every host whose view changed since the last one sent. Heartbeat-only fields (last seen,
+   * resources) don't count, so an idle host stays quiet. Called after everything that can change a host.
+   */
+  private announce(): void {
+    if (!this.d.bus) return;
+    for (const r of all<Row>(this.d.db, 'SELECT * FROM hosts ORDER BY created_at, id')) {
+      const host = this.view(r);
+      const { last_seen_at: _seen, resources: _res, ...rest } = host;
+      const key = JSON.stringify(rest);
+      if (this.announced.get(host.id) === key) continue;
+      this.announced.set(host.id, key);
+      this.d.bus.publish(null, { type: 'host.updated', host });
+    }
   }
 
   /** Agents started by hand (no supervisor), grouped as one pseudo-host. null when there are none. */
@@ -226,6 +303,7 @@ export class Hosts {
       max_agents: agents.length,
       agents_running: running.length,
       agent_ids: running.map((a) => a.id),
+      slots: [],
       draining: false,
       agent_image: null,
       version: null,
