@@ -354,6 +354,30 @@ export function agentBadge(agent: Pick<Agent, 'status'>, job: Pick<Job, 'kind'> 
   }
 }
 
+/** How long an offline agent stays in the lists after its last heartbeat. */
+export const RECENT_AGENT_MS = 10 * 60_000;
+
+/**
+ * Split agents into the ones worth a row (online, busy, paused, holding a job, or heard from in the
+ * last 10 minutes) and the offline rest. Ephemeral agents leave an offline record behind after every
+ * run; the rest go behind a "+N offline" toggle instead of filling the list. `keep` always stays shown
+ * (the agent the page is looking at). Nothing is deleted.
+ */
+export function splitAgents<A extends Pick<Agent, 'id' | 'status' | 'current_job_id' | 'last_heartbeat_at'>>(
+  agents: readonly A[],
+  now: number,
+  keep?: string | null,
+): { shown: A[]; offline: A[] } {
+  const shown: A[] = [];
+  const offline: A[] = [];
+  for (const a of agents) {
+    const seen = a.last_heartbeat_at ? Date.parse(a.last_heartbeat_at) : Number.NEGATIVE_INFINITY;
+    const recent = a.status !== 'offline' || a.current_job_id != null || now - seen <= RECENT_AGENT_MS || a.id === keep;
+    (recent ? shown : offline).push(a);
+  }
+  return { shown, offline };
+}
+
 /** Steps per hour over the last hour of the given steps (at least the session's age if shorter). */
 export function stepsPerHour(steps: readonly Pick<Step, 'started_at'>[], now: number): number | null {
   if (!steps.length) return null;
