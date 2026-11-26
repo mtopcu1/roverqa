@@ -140,7 +140,7 @@ The repro measures again. Each replay records its time, the second click's time,
 - **Proof of the target**: the trigger's screen matched the recording before the click, and the element was found by its description. Without both, the replay is `inconclusive` ("misclick not ruled out") and never confirms.
 - **Ignores the first click**: before the second click, the replay checks the element again. If it changed since the first click, there is no second click; the replay records "reacted after the grace period" (a slow response). A second click on a slow toggle would undo it, and a second submit would run twice. A vision check then compares the screen before the first click with the screen after the second: it must show the expected result.
 - **No reaction**: a vision check on the screen before the click asks if the element is visible and looks enabled.
-- **Disagreement**: when the measurement says "bug" and the vision check of the same replay says no, that replay is `inconclusive`. The verification stops there; more hypotheses would only repeat it. A replay where the element simply reacted is `not_reproduced`, and the layers go on.
+- **Disagreement**: when the measurement says "bug" and the vision check of the same replay says no, that replay is `inconclusive`. The verification stops there; more hypotheses would only repeat it. A replay where the element reacted normally is `not_reproduced`, and the layers go on.
 - **Host load**: a reproduction measured on a busy host doesn't count (`findings.timing_max_host_load`, 1-minute load per CPU). It is `inconclusive` ("host busy") and is retried later.
 
 Only the "ignores the first click" kind gets a second click in a replay.
