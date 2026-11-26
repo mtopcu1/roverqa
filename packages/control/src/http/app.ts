@@ -12,6 +12,7 @@ import type { Control } from '../context.js';
 import { GitHubError } from '../github/client.js';
 import { githubControlError } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
+import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
 
@@ -80,6 +81,7 @@ export function createApp(ctl: Control): Hono {
     if (!c.res.headers.has('content-security-policy')) c.header('content-security-policy', "frame-ancestors 'none'");
     c.header('referrer-policy', 'same-origin');
   });
+  app.use('/api/*', csrfGuard(ctl));
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;
