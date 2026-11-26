@@ -14,6 +14,8 @@ export interface FakeContainer {
   Env: string[];
   Cmd: string[] | null;
   HostConfig: Record<string, unknown>;
+  /** Networks the container is attached to (inspect's NetworkSettings.Networks). */
+  Networks?: string[];
 }
 
 const json = (status: number, body: unknown): DockerResponse => ({ status, body: Buffer.from(JSON.stringify(body)) });
@@ -38,6 +40,28 @@ export class FakeDocker {
   doctorOutput = '';
   doctorExit = 0;
   private n = 0;
+  /** Pending `wait` calls on agent containers: they return when the container exits, like the real API. */
+  private waiters = new Map<string, ((code: number) => void)[]>();
+
+  /** An agent container's process ends (the job is over, or it crashed). */
+  exit(jobId: string, code: number, oom = false): void {
+    const c = this.byJob(jobId);
+    if (!c) throw new Error(`no container for ${jobId}`);
+    c.State = 'exited';
+    c.ExitCode = code;
+    c.OOMKilled = oom;
+    this.release(c.Id, code);
+  }
+
+  /** Number of agent containers someone waits on. */
+  waiting(): number {
+    return [...this.waiters.values()].reduce((n, w) => n + w.length, 0);
+  }
+
+  private release(id: string, code: number): void {
+    for (const w of this.waiters.get(id) ?? []) w(code);
+    this.waiters.delete(id);
+  }
 
   add(c: Partial<FakeContainer> & { Labels: Record<string, string> }): FakeContainer {
     const id = (c.Id ?? `c${++this.n}`).padEnd(64, '0');
@@ -52,6 +76,7 @@ export class FakeDocker {
       Cmd: c.Cmd ?? null,
       HostConfig: c.HostConfig ?? {},
       Labels: c.Labels,
+      ...(c.Networks ? { Networks: c.Networks } : {}),
     };
     this.containers.set(id, full);
     return full;
@@ -135,6 +160,7 @@ export class FakeDocker {
           State: { Status: c.State, Running: c.State === 'running', ExitCode: c.ExitCode, OOMKilled: c.OOMKilled, Error: '' },
           Config: { Image: c.Image, Env: c.Env, Cmd: c.Cmd, Labels: c.Labels },
           HostConfig: c.HostConfig,
+          NetworkSettings: { Networks: Object.fromEntries((c.Networks ?? []).map((n) => [n, {}])) },
         });
       }
       if (method === 'POST' && action === '/start') {
@@ -145,7 +171,13 @@ export class FakeDocker {
       if (method === 'POST' && action === '/stop') {
         c.State = 'exited';
         c.ExitCode = 143;
+        this.release(c.Id, 143);
         return { status: 204, body: Buffer.alloc(0) };
+      }
+      if (method === 'POST' && action === '/wait' && c.Labels['io.roverqa.kind'] === 'agent') {
+        if (c.State === 'exited' || c.State === 'dead') return json(200, { StatusCode: c.ExitCode });
+        const code = await new Promise<number>((r) => this.waiters.set(c.Id, [...(this.waiters.get(c.Id) ?? []), r]));
+        return json(200, { StatusCode: code });
       }
       if (method === 'POST' && action === '/wait') {
         c.State = 'exited';
@@ -159,6 +191,7 @@ export class FakeDocker {
       }
       if (method === 'DELETE' && action === '') {
         this.containers.delete(c.Id);
+        this.release(c.Id, 137);
         return { status: 204, body: Buffer.alloc(0) };
       }
     }
