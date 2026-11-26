@@ -8,7 +8,7 @@ import { imageRefFor, perceptualHash, pngSize } from '../src/image/png.js';
 import { type RecordedStep, runSuspectGate, symptomCrop, walkBackTrigger } from '../src/repro/gate.js';
 import { quietLink } from '../src/repro/index.js';
 import { parseScrollInstruction, type ReplayDriver, substituteCredentials } from '../src/repro/replay.js';
-import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, WRONG_SCREEN } from '../src/repro/runner.js';
+import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, TYPED_VALUE, WRONG_SCREEN } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS } from './helpers/fixtures.js';
 
@@ -300,6 +300,43 @@ describe('repro runner', () => {
     expect(a!.vision_check).toMatchObject({ answer: 'unclear' });
     expect(a!.vision_check!.explanation).toMatch(/^Already visible before the trigger/);
     expect(a!.outcome).not.toBe('reproduced');
+  });
+});
+
+/** A driver whose date field doesn't take the typed value (it reads back something else). */
+class WrongDateDriver extends FakeDriver {
+  private noted: string[] = [];
+  noteTypedMismatch(m: string) {
+    this.noted.push(m);
+  }
+  takeTypedMismatches() {
+    return this.noted.splice(0);
+  }
+  override async perform(a: Parameters<ReplayDriver['perform']>[0], creds: Parameters<ReplayDriver['perform']>[1]) {
+    await super.perform(a, creds);
+    if (a.action_type === 'Input') this.noteTypedMismatch('a date input reads "122026-02-05" after typing, expected "2026-12-25"');
+  }
+}
+
+describe('typed values', () => {
+  it('a typed value that did not stick makes a "not seen" attempt inconclusive, never not reproduced', async () => {
+    const t = setup({ answers: ['no', 'yes'], drivers: () => new WrongDateDriver(), repro: { attempts: 2 } });
+    const r = await t.runner.run();
+    const as = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(as[0]).toMatchObject({
+      outcome: 'inconclusive',
+      reason: `${TYPED_VALUE}: a date input reads "122026-02-05" after typing, expected "2026-12-25"`,
+    });
+    // A symptom that showed anyway still counts.
+    expect(as[1]).toMatchObject({ outcome: 'reproduced' });
+    expect(r.detail).toBe('1/2 attempts reproduced');
+  });
+
+  it('without a mismatch, "not seen" stays not reproduced', async () => {
+    const t = setup({ answers: ['no'], drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+    await t.runner.run();
+    const [a] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(a).toMatchObject({ outcome: 'not_reproduced' });
   });
 });
 
