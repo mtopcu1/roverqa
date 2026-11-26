@@ -132,7 +132,7 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 |---|---|---|---|
 | 1 `direct` | Preamble (recorded sign-in) + the shortest map route to the trigger's from-screen + the trigger, verbatim | no | 1 |
 | 2 `recorded` | The recorded steps the brain picks as causes, map routes between them, the trigger | 1 call | `max_candidates` (2) |
-| 3 `inferred` | Layer 2's steps plus setup actions (`wait`, `reload`, `scroll`, `act`) at given places; the brain gets everything layers 1 and 2 tried | 1 call | `max_hypotheses` (5) |
+| 3 `inferred` | Layer 2's steps plus setup actions (`wait`, `reload`, `scroll`, `act`) at given places; the brain gets everything layers 1 and 2 tried | 1 call | `max_hypotheses` (3) |
 | `unexplained` | Only the full recorded path reproduced it | | |
 
 ### Rules
@@ -142,7 +142,8 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 | When | During verification: the layers are the repro. Confirmed or filed findings without an analysis (from before) get one through the backfill or `analyze_repro`. |
 | Replay | One ordinary repro job per candidate, `purpose: 'shorten'` (exact replay, no brain fallback), `findings.repro_attempts` (3) attempts on a fresh app. The full path is `purpose: 'confirm'`. |
 | Verdict | ≥ `repro_confirm_min` → the layer wins; `verified` when every attempt that reached the trigger reproduced. Fewer → the next candidate, then the next layer; the best partial path is kept if nothing better confirms (`flaky`). |
-| Cap | Layer 3 stops after `max_hypotheses` replays, never after a time limit |
+| Cap | Layer 3 stops after `max_hypotheses` (3) hypotheses, never after a time limit. A verification that tried them all without a confirmation ends `not_reproduced` with the layer `unexplained` ("Cause not found", retryable) and says so in its note and history |
+| Waits | A layer-3 `wait` may be at most the time that really passed before that step in the discovery session (step timestamps, the brain's think time included). A longer one is `skipped`: "a wait of 300 s is longer than the 2.4 s that passed there in the discovery session" |
 | Duplicates | A candidate path equal to one already tried is `skipped` |
 | Attempts | While verifying: stored with `purpose = 'confirm'`, so they are `Finding.repro_attempts`. Backfill and re-runs: `purpose = 'shorten'`, the verification's attempts stay. |
 | Re-run | `analyze_repro` cancels the open jobs, replaces the log and starts again; late results are ignored |
@@ -247,7 +248,7 @@ Per-finding GitHub errors are returned, not thrown. No webhooks are needed.
 | `findings.known_limit_threshold` | settings | 0.9 | Embedding cosine for known-limit matches |
 | `findings.repro_layers.enabled` | settings | `true` | Run the repro cause analysis after confirmation |
 | `findings.repro_layers.max_candidates` | settings | 2 | Layer 2: candidate paths replayed |
-| `findings.repro_layers.max_hypotheses` | settings | 5 | Layer 3: hypotheses replayed at most (a count, not a time) |
+| `findings.repro_layers.max_hypotheses` | settings | 3 | Layer 3: hypotheses replayed at most (a count, not a time) |
 | `findings.repro_layers.inferred` | settings | `true` | Try layer 3; off: what layers 1 and 2 can't shorten is `unexplained` |
 
 ## Evidence branch

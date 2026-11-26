@@ -6701,7 +6701,7 @@
               "repro_layers": {
                 "enabled": true,
                 "max_candidates": 2,
-                "max_hypotheses": 5,
+                "max_hypotheses": 3,
                 "inferred": true
               }
             },
@@ -8552,7 +8552,7 @@
             "default": {
               "enabled": true,
               "max_candidates": 2,
-              "max_hypotheses": 5,
+              "max_hypotheses": 3,
               "inferred": true
             },
             "$ref": "#/components/schemas/ReproLayersPolicy"
@@ -13482,7 +13482,7 @@
             "maximum": 5
           },
           "max_hypotheses": {
-            "default": 5,
+            "default": 3,
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 20
