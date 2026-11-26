@@ -153,8 +153,8 @@ function setup(opts: {
 
 describe('repro runner', () => {
   it('replays the recorded actions on a fresh app per attempt and checks the symptom each time', async () => {
-    // Each "yes" is compared with the screen before the trigger ("no" there = caused by the trigger).
-    const t = setup({ answers: ['yes', 'no', 'yes', 'no', 'no'], drivers: () => new FakeDriver() });
+    // One question per attempt on the final screen (a static symptom is never asked about the screen before).
+    const t = setup({ answers: ['yes', 'yes', 'no'], drivers: () => new FakeDriver() });
     const r = await t.runner.run();
     expect(r).toMatchObject({ status: 'completed', detail: '2/3 attempts reproduced' });
     expect(t.resets()).toBe(3);
@@ -263,7 +263,7 @@ describe('repro runner', () => {
 
   it('decides on the full screenshot by default, even with a crop hint', async () => {
     const t = setup({
-      answers: ['yes', 'no'],
+      answers: ['yes'],
       drivers: () => new FakeDriver(),
       repro: { attempts: 1, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },
     });
@@ -272,13 +272,13 @@ describe('repro runner', () => {
     expect(a0!.vision_check!.image.crop_of).toBeUndefined();
     expect(a0!.vision_check!.before_image!.crop_of).toBeUndefined();
     expect(a0!.vision_check!.answer).toBe('yes');
-    expect(t.vision.prompts).toHaveLength(2);
+    expect(t.vision.prompts).toHaveLength(1);
   });
 
   it('legacy: crops the symptom check to the hint and falls back to the full screen when the crop says no', async () => {
     const t = setup({
       decisionOnFull: false,
-      answers: ['no', 'yes', 'no', 'yes', 'no'],
+      answers: ['no', 'yes', 'yes'],
       drivers: () => new FakeDriver(),
       repro: { attempts: 2, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },
     });
@@ -290,16 +290,25 @@ describe('repro runner', () => {
     // The before image is the same crop of the screen before the trigger.
     expect(a1!.vision_check!.before_image!.crop_of?.rect).toEqual({ left: 0, top: 0, width: 100, height: 60 });
     expect(a1!.vision_check!.answer).toBe('yes');
-    expect(t.vision.prompts).toHaveLength(5);
+    expect(t.vision.prompts).toHaveLength(3);
   });
 
-  it('a symptom already visible before the trigger does not reproduce', async () => {
-    const t = setup({ answers: ['yes', 'yes'], drivers: () => new FakeDriver(), repro: { attempts: 1 } });
-    await t.runner.run();
-    const [a] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
-    expect(a!.vision_check).toMatchObject({ answer: 'unclear' });
-    expect(a!.vision_check!.explanation).toMatch(/^Already visible before the trigger/);
-    expect(a!.outcome).not.toBe('reproduced');
+  it('static: a symptom already visible before the trigger still reproduces (regression: replays were thrown away)', async () => {
+    // Every screen shows the symptom, also the one before the trigger. Before the fix the replay asked about the
+    // before screen too and turned each "yes" into "unclear", so only the brain-guided fallback could confirm it.
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 3 } });
+    const r = await t.runner.run();
+    const as = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(as.map((a) => [a.mode, a.outcome])).toEqual([
+      ['replay', 'reproduced'],
+      ['replay', 'reproduced'],
+      ['replay', 'reproduced'],
+    ]);
+    expect(r.detail).toBe('3/3 attempts reproduced');
+    // One question per attempt, none about the before screen; the before screen is still attached as evidence.
+    expect(t.vision.prompts).toHaveLength(3);
+    expect(as[0]!.vision_check!.before_image).toBeDefined();
+    expect(as[0]!.vision_check!.explanation).not.toMatch(/Already visible/);
   });
 });
 
