@@ -1,10 +1,21 @@
 // Settings › Agents & hosts: summary cards, the hosts table with a row menu, and the Add host dialog.
 import type { Host } from '@roverqa/shared';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { fmtSpan } from '../../data/format.js';
 import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../../data/hooks.js';
-import { hostAgents, hostBadge, hostDot, hostLoad, hostsSummary, lastSeen, platformLabel, shortImage } from '../../data/settings-view.js';
+import {
+  hostAgents,
+  hostBadge,
+  hostDot,
+  hostLoad,
+  hostSlotRows,
+  hostsSummary,
+  lastSeen,
+  platformLabel,
+  shortImage,
+} from '../../data/settings-view.js';
 import { AddHostDialog } from './AddHost.js';
 import { CopyButton, Dot, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
@@ -99,7 +110,7 @@ function RunningJobs() {
 }
 
 function HostsSummary() {
-  const hosts = useQ('listHosts', {}, { refetchInterval: 5_000 });
+  const hosts = useQ('listHosts', {}, { refetchInterval: 30_000 });
   const now = useNow(10_000);
   const s = hostsSummary(hosts.data ?? [], now);
   return (
@@ -127,8 +138,9 @@ function SummaryCard({ label, value, tone, title }: { label: string; value: stri
   );
 }
 
+// Kept current by host.updated on the live feed (containers start and go); the poll is only a fallback.
 function HostsTable() {
-  const hosts = useQ('listHosts', {}, { refetchInterval: 5_000 });
+  const hosts = useQ('listHosts', {}, { refetchInterval: 30_000 });
   const now = useNow(1000);
   const list = hosts.data ?? [];
   return (
@@ -199,6 +211,7 @@ function HostRows({ h, now }: { h: Host; now: number }) {
           <HostMenu h={h} />
         </td>
       </tr>
+      {h.status !== 'pending' && h.status !== 'revoked' && h.platform !== 'manual' && <HostSlots h={h} now={now} />}
       {problem && (
         <tr className="fix-row" data-testid="host-fix">
           <td colSpan={8}>
@@ -213,6 +226,43 @@ function HostRows({ h, now }: { h: Host; now: number }) {
         </tr>
       )}
     </>
+  );
+}
+
+/** The host's containers and the job each one runs. They appear and go away live. */
+function HostSlots({ h, now }: { h: Host; now: number }) {
+  const rows = hostSlotRows(h, now);
+  return (
+    <tr className="slots-row" data-testid="host-slots">
+      <td colSpan={8}>
+        {rows.length === 0 ? (
+          <span className="meta">No containers: {h.max_agents === 0 ? 'max agents is 0' : 'waiting for queued jobs'}</span>
+        ) : (
+          <ul className="host-slots" aria-label={`Containers on ${h.name}`}>
+            {rows.map((r) => (
+              <li key={r.key} className="host-slot" data-testid="host-slot">
+                <Dot tone={r.tone} />
+                <span className="slot-state secondary">{r.state}</span>
+                <span className="slot-kind meta">{r.kind}</span>
+                <span className="slot-label ellipsis" title={r.label}>
+                  {r.href ? (
+                    <Link className="slot-link" to={r.href}>
+                      {r.label}
+                    </Link>
+                  ) : (
+                    r.label
+                  )}
+                </span>
+                <span className="mono meta" title="Container">
+                  {r.container}
+                </span>
+                <span className="meta slot-age">{fmtSpan(r.age)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </td>
+    </tr>
   );
 }
 

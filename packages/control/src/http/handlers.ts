@@ -20,6 +20,7 @@ import {
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { SESSION_COOKIE } from '../auth.js';
+import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { noGitHubRepo } from '../github/errors.js';
@@ -533,8 +534,17 @@ export const handlers: Handlers = {
     const meta = ctl.blobs.meta(params.sha256!);
     if (!meta) throw notFound('blob', params.sha256!);
     const stream = Readable.toWeb(createReadStream(ctl.blobs.path(params.sha256!))) as ReadableStream;
+    // Served on the dashboard's origin: only images render inline (older rows may carry an uploader's mime).
+    const image = IMAGE_MIMES.has(meta.mime);
     return new Response(stream, {
-      headers: { 'content-type': meta.mime, 'content-length': String(meta.bytes), 'cache-control': 'private, max-age=31536000, immutable' },
+      headers: {
+        'content-type': image ? meta.mime : 'application/octet-stream',
+        'content-length': String(meta.bytes),
+        'cache-control': 'private, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        ...(image ? {} : { 'content-disposition': `attachment; filename="${params.sha256}.bin"` }),
+      },
     });
   },
   streamEvents: (ctl, { c, params }) => {
