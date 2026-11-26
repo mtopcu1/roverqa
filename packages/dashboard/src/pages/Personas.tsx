@@ -1,6 +1,6 @@
-import { DEFAULT_MISSION_TIMEOUT_MINUTES, type FleetEntry, Persona } from '@roverqa/shared';
+import { Persona } from '@roverqa/shared';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
 import { useM, useProjectId, useQ } from '../data/hooks.js';
 
@@ -44,30 +44,40 @@ export function Personas() {
     }
   }, [draft, personas]);
 
+  // `?new=1` (the Launch sheet's "+ New persona") starts a blank persona.
+  const [params, setParams] = useSearchParams();
+  const wantsNew = params.get('new') === '1';
+  const startNew = () => {
+    const p = blankPersona();
+    p.id = personaIdFor(
+      p.name,
+      personas.map((x) => x.id),
+    );
+    setSelected(p.id);
+    setDraft(p);
+    setIsNew(true);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per `?new=1`, when the personas are loaded
   useEffect(() => {
-    if (window.location.hash === '#fleet') document.getElementById('fleet')?.scrollIntoView();
-  }, []);
+    if (!wantsNew || !project.data) return;
+    startNew();
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur);
+        next.delete('new');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [wantsNew, project.data]);
 
   return (
     <>
       <PageHead
-        title="Personas & fleet"
-        sub="Who the agents pretend to be, and how many of them run"
+        title="Personas"
+        sub="Who the agents pretend to be. Start agents with Launch."
         actions={
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              const p = blankPersona();
-              p.id = personaIdFor(
-                p.name,
-                personas.map((x) => x.id),
-              );
-              setSelected(p.id);
-              setDraft(p);
-              setIsNew(true);
-            }}
-          >
+          <button type="button" className="btn" onClick={startNew}>
             New persona
           </button>
         }
@@ -119,7 +129,6 @@ export function Personas() {
           </Card>
         )}
       </div>
-      {projectId && <FleetLauncher projectId={projectId} personas={personas} />}
     </>
   );
 }
@@ -232,230 +241,6 @@ function PersonaForm({
         <span className="meta mono" style={{ marginLeft: 'auto' }}>
           {p.id}
         </span>
-      </div>
-    </Card>
-  );
-}
-
-let rowKey = 0;
-const nextKey = () => ++rowKey;
-
-interface FleetRow {
-  key: number;
-  persona_id: string;
-  kind: 'discovery' | 'mission';
-  minutes: number;
-  goal: string;
-  count: number;
-}
-
-/** Fleet rows → contract FleetEntry[]. */
-export function toFleet(rows: readonly Omit<FleetRow, 'key'>[]): FleetEntry[] {
-  return rows.map((r) =>
-    r.kind === 'mission'
-      ? {
-          persona_id: r.persona_id,
-          count: r.count,
-          mode: {
-            kind: 'mission',
-            goal: r.goal.trim(),
-            timeout_minutes: r.minutes || DEFAULT_MISSION_TIMEOUT_MINUTES,
-            no_timeout_acknowledged: false,
-          },
-        }
-      : {
-          persona_id: r.persona_id,
-          count: r.count,
-          mode: { kind: 'discovery', end: { kind: 'duration', minutes: r.minutes }, randomness: 0.15 },
-        },
-  );
-}
-
-function FleetLauncher({ projectId, personas }: { projectId: string; personas: Persona[] }) {
-  const navigate = useNavigate();
-  const [rows, setRows] = useState<FleetRow[]>([]);
-  const [build, setBuild] = useState('');
-  const [changelog, setChangelog] = useState('');
-  const start = useM('startRun', ['listRuns']);
-  const split = useM('splitChangelog');
-
-  useEffect(() => {
-    if (!rows.length && personas[0])
-      setRows([{ key: nextKey(), persona_id: personas[0].id, kind: 'discovery', minutes: 60, goal: '', count: 1 }]);
-  }, [rows.length, personas]);
-
-  const upd = (i: number, patch: Partial<FleetRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const invalid = !rows.length || rows.some((r) => r.count < 1 || (r.kind === 'mission' ? !r.goal.trim() : r.minutes < 1));
-  const agents = rows.reduce((n, r) => n + r.count, 0);
-  const instances = useQ('listAppInstances', { params: { project_id: projectId } });
-  const discoveryApps = instances.data?.instances.filter((i) => i.instance.serves !== 'verification').length ?? null;
-
-  return (
-    <Card title="Fleet · start a run" testId="fleet" style={{ scrollMarginTop: 24 }}>
-      <div id="fleet" />
-      <table className="table">
-        <thead>
-          <tr>
-            <th style={{ width: '24%' }}>Persona</th>
-            <th style={{ width: 130 }}>Mode</th>
-            <th>Goal</th>
-            <th style={{ width: 110 }}>Minutes</th>
-            <th style={{ width: 80 }}>Agents</th>
-            <th style={{ width: 40 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={r.key}>
-              <td>
-                <select
-                  className="select"
-                  style={{ width: '95%' }}
-                  value={r.persona_id}
-                  onChange={(e) => upd(i, { persona_id: e.target.value })}
-                >
-                  {personas.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </td>
-              <td>
-                <select className="select" value={r.kind} onChange={(e) => upd(i, { kind: e.target.value as FleetRow['kind'] })}>
-                  <option value="discovery">Discovery</option>
-                  <option value="mission">Mission</option>
-                </select>
-              </td>
-              <td>
-                {r.kind === 'mission' ? (
-                  <input
-                    className="input"
-                    style={{ width: '98%' }}
-                    placeholder="e.g. try to break filtering on the task list"
-                    value={r.goal}
-                    onChange={(e) => upd(i, { goal: e.target.value })}
-                  />
-                ) : (
-                  <span className="muted">Explore least-visited screens first</span>
-                )}
-              </td>
-              <td>
-                <input
-                  className="input"
-                  style={{ width: 90 }}
-                  type="number"
-                  min={1}
-                  value={r.minutes}
-                  onChange={(e) => upd(i, { minutes: Number(e.target.value) })}
-                />
-              </td>
-              <td>
-                <input
-                  className="input"
-                  style={{ width: 64 }}
-                  type="number"
-                  min={1}
-                  max={64}
-                  value={r.count}
-                  onChange={(e) => upd(i, { count: Number(e.target.value) })}
-                />
-              </td>
-              <td>
-                <button
-                  type="button"
-                  className="btn sm"
-                  aria-label="Remove row"
-                  onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
-                >
-                  ×
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="form-grid" style={{ marginTop: 16 }}>
-        <label className="field full">
-          Changelog (optional) · split into one mission per change
-          <textarea
-            className="textarea"
-            rows={3}
-            value={changelog}
-            onChange={(e) => setChangelog(e.target.value)}
-            placeholder="- New filter for assignee&#10;- Invite dialog validates email"
-          />
-        </label>
-        <label className="field">
-          Build id (optional)
-          <input className="input" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="e.g. v1.4.0 or an image tag" />
-        </label>
-      </div>
-      <ErrorNote error={start.error ?? split.error} />
-      <div className="row" style={{ marginTop: 16 }}>
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            personas[0] &&
-            setRows((rs) => [...rs, { key: nextKey(), persona_id: personas[0]!.id, kind: 'discovery', minutes: 60, goal: '', count: 1 }])
-          }
-        >
-          Add row
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={!changelog.trim() || split.isPending}
-          onClick={() =>
-            split.mutate(
-              { params: { project_id: projectId }, body: { changelog } },
-              {
-                onSuccess: (r) =>
-                  setRows((rs) => [
-                    ...rs,
-                    ...r.missions.map((m) => ({
-                      key: nextKey(),
-                      persona_id: personas[0]?.id ?? '',
-                      kind: 'mission' as const,
-                      minutes: DEFAULT_MISSION_TIMEOUT_MINUTES,
-                      goal: m.goal,
-                      count: 1,
-                    })),
-                  ]),
-              },
-            )
-          }
-        >
-          Split into missions
-        </button>
-        <span style={{ flex: 1 }} />
-        {discoveryApps !== null && instances.data?.mode !== 'inside_agent' && (discoveryApps === 1 || agents > discoveryApps) && (
-          <span className="notice warn" data-testid="fleet-app-instances">
-            {discoveryApps === 1
-              ? 'One app URL: jobs run one at a time. Add app instances in Settings › Target app to run them in parallel.'
-              : `${discoveryApps} app instances: at most ${discoveryApps} jobs run at once, the rest wait.`}
-          </span>
-        )}
-        <span className="meta">
-          {agents} agent{agents === 1 ? '' : 's'}
-        </span>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={invalid || start.isPending}
-          onClick={() =>
-            start.mutate(
-              {
-                params: { project_id: projectId },
-                body: { fleet: toFleet(rows), build_id: build.trim() || null, changelog: changelog.trim() || null },
-              },
-              { onSuccess: () => navigate('/live') },
-            )
-          }
-        >
-          Start run
-        </button>
       </div>
     </Card>
   );

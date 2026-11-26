@@ -98,3 +98,13 @@ export function ErrorNote({ error }: { error: unknown }) {
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
+
+/** Quiet "+N offline" / "Hide offline" switch for agent lists (collapsed by default where it is used). */
+export function OfflineToggle({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  if (!count) return null;
+  return (
+    <button type="button" className="chip quiet" aria-expanded={open} data-testid="offline-toggle" onClick={onToggle}>
+      {open ? 'Hide offline' : `+${count} offline`}
+    </button>
+  );
+}

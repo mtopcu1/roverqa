@@ -231,7 +231,7 @@ Same for all three modes, except the reset URL in step 2.
 
 5. **Pick personas.** Five defaults are seeded: curious first-time user, impatient power user, keyboard-only user, chaos monkey, careful admin. Edit or add them under **Personas** ([personas.md](personas.md)).
 
-6. **Start a run:** **Runs → New run** opens the fleet on the **Personas** page. Add a row per persona (mode, count, length), then **Start run**.
+6. **Start a run:** press **Launch** in the sidebar (or `L`). Leave the text empty to explore, tick the personas and their counts, then **Launch**.
 
 ## Give Rover several app instances
 
