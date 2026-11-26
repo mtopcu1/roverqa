@@ -14,7 +14,9 @@ if [ -n "${ROVERQA_APP_START:-}" ]; then
     echo "roverqa-app: set ROVERQA_APP_READY_URL or ROVERQA_APP_URL so the app's start can be checked" >&2
     exit 2
   fi
-  sh -c "$ROVERQA_APP_START" >"$LOG" 2>&1 &
+  # The app never gets the agent's credentials (it serves content the agent treats as untrusted).
+  env -u ROVERQA_AGENT_TOKEN -u ROVERQA_AGENT_TOKEN_FILE -u CLAUDE_CODE_OAUTH_TOKEN -u ROVERQA_VISION_API_KEY \
+    sh -c "$ROVERQA_APP_START" >"$LOG" 2>&1 &
   APP_PID=$!
   LIMIT="${ROVERQA_APP_READY_TIMEOUT_S:-120}"
   i=0
