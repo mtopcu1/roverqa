@@ -53,6 +53,7 @@ import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { ActOutcome, Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
+import { hostLoad } from '../util/load.js';
 import { checkSymptom, pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
@@ -919,6 +920,7 @@ export class SessionHost {
       grace_ms: graceMs,
       check_ms: GRACE_CHECK_MS,
       slow_response_ms: slowMs,
+      host_load: hostLoad(),
     });
     let response: ResponseTiming | null = null;
     // Last frame of the grace period that still showed no change (in memory; evidence for timing findings).
