@@ -26,7 +26,7 @@ import {
   type HostRuntimeConfig,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { type ContainerSummary, type Docker, DockerError } from './docker.js';
+import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
@@ -250,7 +250,7 @@ export class Supervisor {
     let status: NodeJS.Timeout | null = null;
     const schedule = () => {
       status = setTimeout(() => {
-        this.enqueue(() => this.sendStatus());
+        this.heartbeat();
         schedule();
       }, this.config?.heartbeat_interval_ms ?? 15_000);
       status.unref();
@@ -277,8 +277,35 @@ export class Supervisor {
   }
 
   private enqueue(fn: () => Promise<void> | void): void {
-    this.queue = this.queue.then(fn).catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }));
+    this.pending++;
+    this.queue = this.queue
+      .then(fn)
+      .catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }))
+      .finally(() => {
+        this.pending--;
+      });
   }
+
+  /**
+   * The periodic host.status (it doubles as the heartbeat). Normally queued behind the frame handlers; while one of
+   * them takes long (an image pull, `docker stop` waiting out its grace, a doctor run) it goes out on its own, at
+   * most one at a time: control drops a host after a few missed heartbeats.
+   */
+  heartbeat(): void {
+    if (this.pending === 0) {
+      this.enqueue(() => this.sendStatus());
+      return;
+    }
+    if (this.outOfBand) return;
+    this.outOfBand = true;
+    void this.sendStatus()
+      .catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }))
+      .finally(() => {
+        this.outOfBand = false;
+      });
+  }
+  private pending = 0;
+  private outOfBand = false;
 
   /** Wait until every queued frame handler ran (tests). */
   idle(): Promise<void> {
@@ -550,9 +577,14 @@ export class Supervisor {
     for (const c of await this.agentContainers()) {
       const job = c.Labels[HOST_CONTAINER_LABELS.job];
       if (!job || !wanted.has(job)) continue;
-      await this.o.docker.stop(c.Id, graceMs);
-      await this.o.docker.remove(c.Id);
-      this.log('info', 'agent container stopped', { job_id: job });
+      try {
+        await this.o.docker.stop(c.Id, graceMs);
+        await this.o.docker.remove(c.Id);
+        this.log('info', 'agent container stopped', { job_id: job });
+      } catch (e) {
+        // The others still get stopped; the next agents.stop (or status) deals with this one.
+        this.log('warn', 'agent container did not stop', { job_id: job, error: (e as Error).message });
+      }
     }
   }
 
@@ -608,6 +640,13 @@ export class Supervisor {
     const id = this.o.selfContainerId;
     const self = id ? await this.o.docker.inspect(id) : null;
     if (!self) throw new Error('the supervisor does not run in a container it can see; update it by hand (docker pull + docker run)');
+    // The new container gets this one's Docker socket and credential: only a newer version of the same image may
+    // take over, never an image control names freely (that would be root on this machine for whoever runs control).
+    const own = self.Config.Image ? imageRepository(self.Config.Image) : null;
+    if (!own || imageRepository(image) !== own)
+      throw new Error(
+        `refusing to replace the supervisor with ${image}: only ${own ?? 'its own image'} tags are allowed; update it by hand`,
+      );
     await this.o.docker.pull(image);
     const name = this.selfName(self.Name);
     const old = `${name}-old-${this.now().getTime()}`;

@@ -30,13 +30,15 @@ Every health row has a copyable fix. Most problems show up there first.
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
+| Dashboard actions fail with `cross-site request refused` behind a reverse proxy | The proxy rewrites the `Host` header. Set `ROVERQA_PUBLIC_URL` to the address you open in the browser, or pass `Host` through. |
+| First sign-in fails with `first start: set the admin password from localhost` | Set `ROVERQA_ADMIN_PASSWORD`, or open the dashboard on `localhost` or `ROVERQA_PUBLIC_URL` for the first sign-in. |
 
 ## No steps in the Live feed
 
 | Symptom | Fix |
 |---|---|
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Secrets**, then **Runs → New run**. |
-| `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
+| `Claude token missing or invalid` or `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
 | Live feed says "No steps yet" | No run is going. **Runs → New run**. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
@@ -60,7 +62,7 @@ Same for all three modes:
 | Agents still test TaskBoard | Pass your override file (`-f deploy/my-app.yml`) on every compose command ([add-your-app.md](add-your-app.md#troubleshooting)). |
 | Job fails: `app reset failed (…); the session did not start` | The app's reset URL or command failed or didn't answer in 2 minutes, so Rover didn't test on a dirty app. Press **Check** on the instance under **Settings → Target app → App instances** ([fresh start](app-modes.md#fresh-start)). |
 | Jobs stay queued while agents are idle | Every app instance is in use: one job per instance at a time. Add instances ([how](add-your-app.md#give-rover-several-app-instances)); with one app URL, jobs run one at a time. |
-| Job fails: `agent lost: offline for more than 10 min; app instance … is freed` | The agent went away mid-job. Its app instance is free again for other jobs; check the agent's logs. |
+| Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed`) | The agent went away mid-job. The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
 | Every repro attempt is `inconclusive` ("replay broke at step N") | The reset URL doesn't put the app back to its seed. Call it from inside an agent container and check. |
 | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project: `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
 

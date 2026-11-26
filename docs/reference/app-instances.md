@@ -48,7 +48,7 @@ sequenceDiagram
 - **Held across projects.** Instances are keyed by URL key, so two projects pointing at one app still never run two jobs on it.
 - **Preference.** Repro jobs prefer `verification` instances, others `discovery` ones; `all` serves both, ranked after the job's own kind.
 - **No app needed.** `inside_agent`, a target without a URL, and repro cause-analysis jobs (no browser) take no instance.
-- **Lost agents.** Every tick, `sweep()` looks at holders whose agent is `offline` with a last heartbeat older than `LOST_AGENT_MS` (10 minutes). Control sends a durable `job.stop` and fails the job with `agent lost: …; app instance <ID> is freed for other jobs`. Shorter outages keep the instance held: the agent buffers and resumes.
+- **Lost agents.** Every tick, `sweep()` looks at active jobs whose agent is `offline` with a last heartbeat older than `LOST_AGENT_MS` (10 minutes), with or without an instance. Control sends a durable `job.stop` and fails the job with `agent lost: offline for more than 10 min`, plus `; app instance <ID> is freed for other jobs` when it held one. Shorter outages keep the job and its instance: the agent buffers and resumes.
 
 ## What the agent gets
 

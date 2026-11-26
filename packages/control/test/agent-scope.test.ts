@@ -1,0 +1,155 @@
+// Agent scoping: an agent may only write to and read from its own jobs. Another agent's token (or an agent whose
+// target app hijacked it) must not plant steps, findings, sessions or usage in someone else's job, nor read its memory.
+import type { AgentSession, ControlMessage, Step, SuspectReport, UsageRecord } from '@roverqa/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeAgent } from './fake-agent.js';
+import { appPerAgent, serverControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+
+type Srv = Awaited<ReturnType<typeof serverControl>>;
+let srv: Srv;
+
+beforeEach(async () => {
+  srv = await serverControl({ helloTimeoutMs: 500, log: () => {} });
+});
+afterEach(async () => {
+  await srv.cleanup();
+});
+
+const startDiscoveryRun = async () => {
+  const res = await fetch(`${srv.url}/api/v1/projects/prj_taskboard/runs`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${srv.apiToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }] }),
+  });
+  expect(res.status).toBe(201);
+};
+
+type Assign = Extract<ControlMessage, { type: 'job.assign' }>['payload'];
+const jobOf = async (x: FakeAgent): Promise<Assign> =>
+  ((await x.waitFor((m) => m.type === 'job.assign', { includePast: true })) as Extract<ControlMessage, { type: 'job.assign' }>).payload;
+
+const base = () =>
+  fixtures()
+    .steps.filter((s) => s.session_id === 'ses_run1a1')
+    .sort((a, c) => a.seq - c.seq)[0]!;
+
+function session(id: string, jobId: string, agentId: string): AgentSession {
+  return {
+    ...fixtures().sessions.find((s) => s.id === 'ses_run1a1')!,
+    id,
+    job_id: jobId,
+    agent_id: agentId,
+    ended_at: null,
+    end_reason: null,
+  };
+}
+function step(id: string, a: Assign, sessionId: string): Step {
+  return { ...base(), id, job_id: a.job.id, run_id: a.job.run_id!, session_id: sessionId };
+}
+function suspect(a: Assign, sessionId: string, st: Step): SuspectReport {
+  return {
+    finding_id: 'fnd_forged0001',
+    project_id: a.job.project_id,
+    job_id: a.job.id,
+    session_id: sessionId,
+    step_id: st.id,
+    screen_id: null,
+    title: 'Forged finding',
+    severity: 'S1',
+    expected: 'x',
+    actual: 'y',
+    reported_steps: 'z',
+    symptom_check: 'Is it broken?',
+    evidence: [{ kind: 'screenshot', image: st.screenshot_after, step_id: st.id, caption: 'x' }],
+    reported_at: new Date().toISOString(),
+    gate: null,
+  };
+}
+function usage(a: Assign, agentId: string): UsageRecord {
+  return {
+    id: 'usg_forged0001',
+    project_id: a.job.project_id,
+    at: new Date().toISOString(),
+    source: 'brain',
+    purpose: 'brain_turn',
+    model: 'm',
+    agent_id: agentId,
+    job_id: a.job.id,
+    session_id: null,
+    persona_id: null,
+    step_id: null,
+    vision_endpoint_id: null,
+    input_tokens: 1,
+    output_tokens: 1,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    image_count: 0,
+    duration_ms: 1,
+    cost_usd: 1000,
+  };
+}
+
+describe('agent scoping', () => {
+  it("drops (and acks) durable messages about another agent's job, and refuses RPCs on it", async () => {
+    appPerAgent(srv.control);
+    await startDiscoveryRun();
+    await startDiscoveryRun();
+    const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim' });
+    const rogue = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'rogue' });
+    await victim.connect();
+    await rogue.connect();
+    const v = await jobOf(victim);
+    const r = await jobOf(rogue);
+    expect(v.job.id).not.toBe(r.job.id);
+
+    victim.durable('job.accepted', { job_id: v.job.id });
+    victim.durable('session.started', { session: session('ses_victim0001', v.job.id, victim.agentId!) });
+    await victim.acked(victim.durable('step', { step: step('stp_victim0001', v, 'ses_victim0001') }));
+    const claim = await victim.rpc('claim.acquire', { job_id: v.job.id, area: 'settings' });
+    expect(claim.granted).toBe(true);
+
+    rogue.durable('job.accepted', { job_id: r.job.id });
+    rogue.durable('session.started', { session: session('ses_rogue00001', r.job.id, rogue.agentId!) });
+
+    // Writes aimed at the victim's job: every one is acked (the rogue's outbox keeps moving) and none is stored.
+    rogue.durable('step', { step: step('stp_forged0001', v, 'ses_victim0001') });
+    rogue.durable('step', { step: { ...step('stp_forged0002', r, 'ses_victim0001') } }); // own job, victim's session
+    rogue.durable('step', { step: { ...step('stp_forged0003', r, 'ses_rogue00001'), run_id: v.job.run_id! } }); // wrong run
+    const vStep = step('stp_victim0001', v, 'ses_victim0001');
+    rogue.durable('finding.suspect', { suspect: suspect(v, 'ses_victim0001', vStep) });
+    rogue.durable('usage', { records: [usage(v, rogue.agentId!)] });
+    rogue.durable('usage', { records: [{ ...usage(r, victim.agentId!), id: 'usg_forged0002' }] }); // someone else's agent id
+    rogue.durable('session.started', { session: session('ses_victim0001', v.job.id, rogue.agentId!) });
+    rogue.durable('session.started', { session: session('ses_victim0001', r.job.id, rogue.agentId!) }); // take over by id
+    rogue.durable('session.ended', {
+      session_id: 'ses_victim0001',
+      ended_at: new Date().toISOString(),
+      end_reason: 'job_end',
+      continuations: 0,
+      peak_context_tokens: 0,
+    });
+    // Its own step still goes through.
+    await rogue.acked(rogue.durable('step', { step: step('stp_rogue00001', r, 'ses_rogue00001') }));
+
+    const db = srv.control.db;
+    const n = (sql: string, ...a: unknown[]) => (db.prepare(sql).get(...a) as { n: number }).n;
+    expect(n("SELECT COUNT(*) AS n FROM steps WHERE id LIKE 'stp_forged%'")).toBe(0);
+    expect(n('SELECT COUNT(*) AS n FROM steps WHERE id = ?', 'stp_rogue00001')).toBe(1);
+    expect(n('SELECT COUNT(*) AS n FROM findings WHERE id = ?', 'fnd_forged0001')).toBe(0);
+    expect(n("SELECT COUNT(*) AS n FROM usage_records WHERE id LIKE 'usg_forged%'")).toBe(0);
+    const vs = db.prepare('SELECT job_id, agent_id, ended_at FROM sessions WHERE id = ?').get('ses_victim0001');
+    expect(vs).toEqual({ job_id: v.job.id, agent_id: victim.agentId, ended_at: null });
+
+    // Reads and claim changes on the victim's job are refused.
+    await expect(rogue.rpc('memory.recall', { job_id: v.job.id })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(rogue.rpc('claim.acquire', { job_id: v.job.id, area: 'tasks' })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(rogue.rpc('claim.release', { claim_id: claim.claim_id! })).rejects.toMatchObject({ code: 'not_found' });
+    expect(n('SELECT COUNT(*) AS n FROM claims WHERE id = ? AND released_at IS NULL', claim.claim_id)).toBe(1);
+    // ...while the rogue's own job works as before.
+    expect((await rogue.rpc('memory.recall', { job_id: r.job.id })).claimed_areas).toEqual([{ area: 'settings', mine: false }]);
+
+    await victim.close();
+    await rogue.close();
+  });
+});
