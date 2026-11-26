@@ -100,6 +100,7 @@ export interface ContainerInspect {
   };
   HostConfig: Record<string, unknown>;
   Image: string;
+  NetworkSettings?: { Networks?: Record<string, unknown> | null };
 }
 
 export interface CreateContainer {
@@ -123,6 +124,12 @@ export function splitImage(image: string): { fromImage: string; tag: string } {
   const colon = image.lastIndexOf(':');
   if (colon > slash) return { fromImage: image.slice(0, colon), tag: image.slice(colon + 1) };
   return { fromImage: image, tag: 'latest' };
+}
+
+/** Repository of an image reference, without tag or digest; Docker Hub's implicit prefixes removed. */
+export function imageRepository(image: string): string {
+  const repo = splitImage(image.split('@')[0]!).fromImage.toLowerCase();
+  return repo.replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, '').replace(/^library\//, '');
 }
 
 /** Docker multiplexes stdout/stderr of non-TTY containers in 8-byte-header frames. */

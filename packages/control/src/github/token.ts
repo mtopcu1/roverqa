@@ -16,6 +16,7 @@ import { ControlError } from '../util/errors.js';
 import { type AppCredentials, type AppSecretStore, readAppCredentials } from './app/credentials.js';
 import { appJwt } from './app/jwt.js';
 import type { FetchLike } from './client.js';
+import { noGitHubRepo } from './errors.js';
 
 export interface SecretResolver {
   resolve?: (ref: string) => string | null;
@@ -94,7 +95,7 @@ export class GitHubTokenProvider {
   /** Token for a project's repo: installation token, else PAT, else `unavailable`. */
   async getGitHubToken(project: Pick<ProjectConfig, 'github'> & { id?: string }): Promise<GitHubAuth> {
     const gh = project.github;
-    if (!gh) throw new ControlError('unavailable', `project ${project.id ?? '(unsaved)'} has no GitHub target configured`);
+    if (!gh) throw noGitHubRepo();
     return this.forTarget(gh);
   }
 

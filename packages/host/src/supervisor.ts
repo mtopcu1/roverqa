@@ -3,10 +3,11 @@
 //   first start: POST /host/join {join_token} → host credential, kept in <state dir>/credential.json (0600)
 //   then: WebSocket OUT to control (never listens) → host.hello → host.welcome {config, keep_job_ids}
 //   agents.start → one fresh container per job (agent token + control URL as env) → agents.started
-//   every heartbeat: host.status {resources, docker, containers}; exited job containers → agent.exited + removed
+//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}; exited job
+//   containers → agent.exited + removed
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
-import { chmodSync, existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -25,7 +26,7 @@ import {
   type HostRuntimeConfig,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import type { ContainerSummary, Docker } from './docker.js';
+import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
@@ -52,10 +53,18 @@ export interface SupervisorOptions {
   agentControlUrl?: string | null;
   /** Single-use join token; only needed until the credential is stored. */
   joinToken?: string | null;
+  /**
+   * File with the join token (e.g. written by the compose bootstrap), read whenever a join is needed. Used when
+   * `joinToken` is not set.
+   */
+  joinTokenFile?: string | null;
   stateDir?: string;
   docker: Docker;
   version: string;
-  /** Docker network for agent containers (e.g. the one control runs in). Default: Docker's default bridge. */
+  /**
+   * Docker network for agent containers (e.g. the one control runs in). Default: Docker's default bridge.
+   * `self`: the network this supervisor's own container is on (compose: the stack's network, wherever it is).
+   */
   agentNetwork?: string | null;
   agentShmMb?: number;
   /** This supervisor's own container id (for self-update and cleanup); null when not in a container. */
@@ -141,7 +150,8 @@ export class Supervisor {
       }
       this.log('warn', 'stored credential is for another control URL; joining again', { stored: c.control_url });
     }
-    if (!this.o.joinToken) {
+    const joinToken = this.joinToken();
+    if (!joinToken) {
       throw new FatalError(
         'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
       );
@@ -156,7 +166,7 @@ export class Supervisor {
     const res = await (this.o.fetch ?? fetch)(this.o.controlUrl.replace(/\/$/, '') + HOST_JOIN_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ join_token: this.o.joinToken, hostname, platform: 'docker', supervisor_version: this.o.version }),
+      body: JSON.stringify({ join_token: joinToken, hostname, platform: 'docker', supervisor_version: this.o.version }),
     });
     const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
     if (!res.ok) {
@@ -171,7 +181,29 @@ export class Supervisor {
     chmodSync(this.credFile(), 0o600);
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
     this.cred = c;
+    this.joinedNow = true;
     return c;
+  }
+
+  /** Set once this process exchanged a join token: a credential control rejects then is a real error. */
+  private joinedNow = false;
+
+  private joinToken(): string | null {
+    if (this.o.joinToken) return this.o.joinToken;
+    if (!this.o.joinTokenFile || !existsSync(this.o.joinTokenFile)) return null;
+    return readFileSync(this.o.joinTokenFile, 'utf8').trim() || null;
+  }
+
+  /**
+   * Control doesn't know the stored credential (its data was reset) but a join token is at hand (compose bootstrap
+   * enrolled this host again): forget the credential and join with the token on the next connect.
+   */
+  private forgetCredentialForRejoin(): boolean {
+    if (this.joinedNow || !this.joinToken()) return false;
+    rmSync(this.credFile(), { force: true });
+    this.cred = null;
+    this.log('warn', 'control does not know the stored host credential; joining again with the join token');
+    return true;
   }
 
   // ------------------------------------------------------------------------------------------- connection
@@ -203,6 +235,7 @@ export class Supervisor {
     await this.queue;
     if (code === CloseCode.revoked)
       throw new FatalError('this host was revoked in the dashboard. Remove the container; add the host again to re-enroll.');
+    if (code === CloseCode.badToken && this.forgetCredentialForRejoin()) return code;
     if (code === CloseCode.badToken)
       throw new FatalError('control does not know this host credential. Delete the roverqa-host volume and enroll again.');
     if (code === CloseCode.versionUnsupported)
@@ -373,7 +406,10 @@ export class Supervisor {
     if (!docker.reachable) return;
     for (const c of await this.agentContainers()) {
       const job = c.Labels[HOST_CONTAINER_LABELS.job];
-      if (job && keepSet.has(job)) continue;
+      if (job && keepSet.has(job)) {
+        this.watchExit(c.Id, job); // started before this connection (or before a supervisor restart)
+        continue;
+      }
       await this.o.docker.remove(c.Id);
       this.log('info', 'removed orphan agent container', { container_id: c.Id.slice(0, 12), job_id: job ?? null });
     }
@@ -400,7 +436,26 @@ export class Supervisor {
     await p;
   }
 
-  private agentSpec(image: string, a: AgentLaunch) {
+  private network: Promise<string | null> | null = null;
+
+  /** The agent containers' network: as configured, or with `self` the first network of this supervisor's container. */
+  agentNetwork(): Promise<string | null> {
+    const want = this.o.agentNetwork ?? null;
+    if (want !== 'self') return Promise.resolve(want);
+    this.network ??= (async () => {
+      const self = this.o.selfContainerId ? await this.o.docker.inspect(this.o.selfContainerId) : null;
+      const name = Object.keys(self?.NetworkSettings?.Networks ?? {})[0] ?? null;
+      if (!name) throw new Error('ROVERQA_AGENT_NETWORK=self, but the supervisor does not run in a container it can see');
+      this.log('info', 'agent containers join the supervisor network', { network: name });
+      return name;
+    })().catch((e: unknown) => {
+      this.network = null; // try again on the next start
+      throw e;
+    });
+    return this.network;
+  }
+
+  private agentSpec(image: string, a: AgentLaunch, network: string | null) {
     return {
       Image: image,
       Cmd: ['run', '--once'],
@@ -418,8 +473,10 @@ export class Supervisor {
         [HOST_CONTAINER_LABELS.job]: a.job_id,
       },
       HostConfig: {
+        // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
+        Init: true,
         ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
-        ...(this.o.agentNetwork ? { NetworkMode: this.o.agentNetwork } : {}),
+        ...(network ? { NetworkMode: network } : {}),
       },
     };
   }
@@ -427,10 +484,16 @@ export class Supervisor {
   private async startAgents(p: Payload<'agents.start'>): Promise<void> {
     const results: { job_id: string; container_id: string | null; error: string | null }[] = [];
     let imageError: string | null = null;
+    let network: string | null = null;
     try {
       await this.ensureImage(p.image);
     } catch (e) {
       imageError = `image ${p.image}: ${(e as Error).message}`;
+    }
+    try {
+      network = await this.agentNetwork();
+    } catch (e) {
+      imageError ??= (e as Error).message;
     }
     for (const a of p.agents) {
       if (imageError) {
@@ -441,8 +504,9 @@ export class Supervisor {
       let id: string | null = null;
       try {
         await this.o.docker.remove(name); // a leftover with the same name (retry of the same job)
-        id = await this.o.docker.create(name, this.agentSpec(p.image, a));
+        id = await this.o.docker.create(name, this.agentSpec(p.image, a, network));
         await this.o.docker.start(id);
+        this.watchExit(id, a.job_id);
         results.push({ job_id: a.job_id, container_id: id, error: null });
         this.log('info', 'agent container started', { job_id: a.job_id, container_id: id.slice(0, 12) });
       } catch (e) {
@@ -452,6 +516,33 @@ export class Supervisor {
       }
     }
     this.send('agents.started', { request_id: p.request_id, results });
+  }
+
+  private watching = new Set<string>();
+
+  /**
+   * Report a job container's exit as soon as it happens (agent.exited, then removed), not at the next heartbeat: the
+   * slot frees up and the next queued job starts right away. The heartbeat still catches anything this misses.
+   */
+  private watchExit(id: string, jobId: string): void {
+    if (this.watching.has(id)) return;
+    this.watching.add(id);
+    void (async () => {
+      for (;;) {
+        try {
+          await this.o.docker.wait(id);
+          break;
+        } catch (e) {
+          // Requests time out (docker.ts); a container that still runs is simply waited on again.
+          // Any other failure: leave it to the heartbeat.
+          const c = await this.o.docker.inspect(id).catch(() => null);
+          if (!c?.State.Running || e instanceof DockerError) break;
+        }
+      }
+      this.watching.delete(id);
+      this.log('debug', 'agent container ended', { job_id: jobId, container_id: id.slice(0, 12) });
+      this.enqueue(() => this.sendStatus());
+    })();
   }
 
   private async stopAgents(jobIds: string[], graceMs: number): Promise<void> {
@@ -468,12 +559,16 @@ export class Supervisor {
   // ------------------------------------------------------------------------------------------- doctor & update
 
   private async doctor(p: Payload<'doctor.run'>): Promise<void> {
+    const network = await this.agentNetwork().catch((e: unknown) => {
+      this.log('warn', 'agent network unknown', { error: (e as Error).message });
+      return null;
+    });
     const report = await runHostDoctor(
       {
         docker: this.o.docker,
         hostId: this.cred!.host_id,
         agentControlUrl: this.o.agentControlUrl ?? this.o.controlUrl,
-        agentNetwork: this.o.agentNetwork ?? null,
+        agentNetwork: network,
         diskFreeMb: () => this.resources().disk_free_mb,
         now: () => this.now(),
         ensureImage: (image) => this.ensureImage(image),
@@ -513,6 +608,13 @@ export class Supervisor {
     const id = this.o.selfContainerId;
     const self = id ? await this.o.docker.inspect(id) : null;
     if (!self) throw new Error('the supervisor does not run in a container it can see; update it by hand (docker pull + docker run)');
+    // The new container gets this one's Docker socket and credential: only a newer version of the same image may
+    // take over, never an image control names freely (that would be root on this machine for whoever runs control).
+    const own = self.Config.Image ? imageRepository(self.Config.Image) : null;
+    if (!own || imageRepository(image) !== own)
+      throw new Error(
+        `refusing to replace the supervisor with ${image}: only ${own ?? 'its own image'} tags are allowed; update it by hand`,
+      );
     await this.o.docker.pull(image);
     const name = this.selfName(self.Name);
     const old = `${name}-old-${this.now().getTime()}`;

@@ -32,6 +32,7 @@ import type {
   ReproCandidate,
   ReproHypothesis,
   ReproLayer,
+  ReproResponse,
   ReproStep,
   ScreenDescription,
   SetupAction,
@@ -63,7 +64,7 @@ import {
   sessionSteps,
   toReproStep,
 } from './repro-plan.js';
-import { confirmNeed } from './timing.js';
+import { confirmNeed, stopReason } from './timing.js';
 
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 type ScrollState = z.infer<typeof import('@roverqa/shared').ScrollState>;
@@ -339,6 +340,33 @@ export function markFullPath(full: readonly ReproStep[], hyp: Hyp | null, releva
   });
 }
 
+/**
+ * The time that really passed right before a step in the discovery session (from the step timestamps, the brain's
+ * think time included): what a layer-3 wait in front of that step may use at most. `beforeStepId` null = the trigger.
+ */
+export function discoveryGap(steps: readonly Step[], beforeStepId: string | null): number {
+  const i = beforeStepId ? steps.findIndex((s) => s.id === beforeStepId) : steps.findLastIndex(isReplayable);
+  const prev = i > 0 ? steps[i - 1] : null;
+  if (!prev?.ended_at || !steps[i]?.started_at) return 0;
+  return Math.max(0, Date.parse(steps[i]!.started_at) - Date.parse(prev.ended_at));
+}
+
+const secs = (ms: number) => `${+(ms / 1000).toFixed(1)} s`;
+
+/**
+ * Why a hypothesis is not replayed: a setup wait longer than the time that passed at that point of the discovery
+ * session (an invented idle time). null = fine.
+ */
+export function longWait(setup: readonly Setup[], steps: readonly Step[]): string | null {
+  for (const x of setup) {
+    if (x.action.kind !== 'wait' || !x.action.wait_ms) continue;
+    const gap = discoveryGap(steps, x.before_step_id);
+    if (x.action.wait_ms > gap)
+      return `a wait of ${secs(x.action.wait_ms)} is longer than the ${secs(gap)} that passed there in the discovery session`;
+  }
+  return null;
+}
+
 /** One line naming the cause: the hypothesis summary for recorded, "needed: …" for inferred, null for direct. */
 export function causeLine(hyp: Hyp): string | null {
   if (hyp.layer === 'direct') return null;
@@ -351,6 +379,8 @@ type ReproAttemptOutcome = 'reproduced' | 'not_reproduced' | 'inconclusive' | 'p
 export interface AttemptResult {
   outcome: ReproAttemptOutcome | null;
   reason: string | null;
+  /** The trigger's measured response (timing findings and second-click suspects). */
+  response?: ReproResponse | null;
 }
 
 export interface ReplayVerdict {
@@ -880,16 +910,21 @@ export class ReproLayers {
       });
       // A recorded candidate needs causes; an inferred one needs setup or causes (else it is the direct path again).
       const empty = layer === 'recorded' ? c.causes.length === 0 : c.causes.length === 0 && c.setup.length === 0;
-      a.hypotheses.push(
-        this.hypothesis(layer, i + 1, c.summary, c.causes, c.setup, empty ? { path: null, note: 'no causes or setup steps given' } : built),
-      );
+      // Never an idle time longer than what really passed there in the discovery session.
+      const tooLong = layer === 'inferred' ? longWait(c.setup, steps) : null;
+      const skip = empty ? 'no causes or setup steps given' : tooLong;
+      a.hypotheses.push(this.hypothesis(layer, i + 1, c.summary, c.causes, c.setup, skip ? { path: null, note: skip } : built));
     });
     if (r.candidates.length > max) a.note = `${layer}: ${r.candidates.length - max} more candidates ignored (cap ${max})`;
     return this.next(this.save(f.id, a));
   }
 
   private results(jobId: string): AttemptResult[] {
-    return all<AttemptResult>(this.d.db, 'SELECT outcome, reason FROM repro_attempts WHERE job_id = ? ORDER BY started_at, id', jobId);
+    return all<AttemptResult & { response_json: string | null }>(
+      this.d.db,
+      'SELECT outcome, reason, response_json FROM repro_attempts WHERE job_id = ? ORDER BY started_at, id',
+      jobId,
+    ).map(({ response_json, ...r }) => ({ ...r, response: response_json ? (JSON.parse(response_json) as ReproResponse) : null }));
   }
 
   private need(f: Finding): number {
@@ -912,12 +947,18 @@ export class ReproLayers {
       a.note = `${row.layer}: the analysis job ${job.status} without an answer${job.outcome_summary ? ` (${job.outcome_summary})` : ''}`;
       return this.escalate(this.save(f.id, a));
     }
-    const v = replayVerdict(this.results(job.id), this.need(f));
+    const results = this.results(job.id);
+    const v = replayVerdict(results, this.need(f));
     a.metrics.replays += v.attempts;
+    // A measured finding whose measurement and vision check disagreed on the same replay, or that busy replays could
+    // have confirmed: more hypotheses would only repeat that. Stop with inconclusive and say why (timing.ts). A
+    // replay where the element simply reacted is plain not_reproduced and escalation goes on.
+    const stop = v.status !== 'reproduced' && verifying(f) ? stopReason(results, this.need(f)) : null;
     const lost = `the job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`;
     if (row.layer === 'full') {
       if (a.stage !== 'full') return f;
       if (v.status === 'reproduced') return this.finishFull(this.save(f.id, a), v);
+      if (stop) return this.contradicted(this.save(f.id, a), LAYER_NAME.full, stop);
       a.note = [a.note, `full path: ${v.status === 'error' ? lost : verdictLine(v)}`].filter(Boolean).join('. ');
       return this.noCandidateConfirmed(this.save(f.id, a), v);
     }
@@ -931,6 +972,11 @@ export class ReproLayers {
     if (v.status === 'error') h.note = lost;
     else if (v.status === 'inconclusive') h.note = `inconclusive: ${v.reason}`;
     if (v.status === 'reproduced') return this.finish(this.save(f.id, a), h, !v.verified);
+    if (stop) {
+      h.status = 'inconclusive';
+      h.note = `inconclusive: ${stop}`;
+      return this.contradicted(this.save(f.id, a), LAYER_NAME[h.layer], stop);
+    }
     // Partial (some but fewer than needed), not reproduced, inconclusive: the next candidate, the next layer.
     return this.next(this.save(f.id, a));
   }
@@ -1028,10 +1074,14 @@ export class ReproLayers {
       const counts = win ? `${win.reproduced}/${win.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
       this.verdicts.set(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (fewer than needed)`, reason: null });
     } else if (reached > 0) {
-      a.layer = null;
+      // Every layer-3 hypothesis the cap allows was tried: say so ("Cause not found", retryable), never silently.
+      const max = this.d.policy().repro_layers.max_hypotheses;
+      const capped = a.hypotheses.filter((h) => h.layer === 'inferred').length >= max;
+      a.layer = capped ? 'unexplained' : null;
+      if (capped) a.note = [`cause not found: the ${max} hypotheses the cap allows were tried`, a.note].filter(Boolean).join('. ');
       this.verdicts.set(f.id, {
         status: 'not_reproduced',
-        summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom`,
+        summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom${capped ? `; cause not found (hypothesis cap ${max} reached)` : ''}`,
         reason: null,
       });
     } else {
@@ -1042,6 +1092,28 @@ export class ReproLayers {
       this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
     }
     this.log('info', 'verification ended without confirmation', { finding_id: f.id, verdict: this.verdicts.get(f.id)?.status });
+    return this.save(f.id, a);
+  }
+
+  /** A measured round that can't be settled by more hypotheses (`stopReason`): inconclusive, no further ones. */
+  private contradicted(f: Finding, where: string, why: string): Finding {
+    const a = f.repro_analysis!;
+    for (const h of a.hypotheses)
+      if (h.status === 'pending') {
+        h.status = 'skipped';
+        h.note = `not tried: ${why}`;
+        h.ended_at = this.now();
+      }
+    const reason = `${where}: ${why}`;
+    a.status = 'done';
+    a.layer = null;
+    a.verified = false;
+    a.flaky = false;
+    a.cause = null;
+    a.note = [reason, a.note].filter(Boolean).join('. ');
+    a.ended_at = this.now();
+    this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
+    this.log('info', 'verification inconclusive, stopped', { finding_id: f.id, why });
     return this.save(f.id, a);
   }
 

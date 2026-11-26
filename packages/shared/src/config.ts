@@ -542,7 +542,7 @@ export const ReproLayersPolicy = named(
     /** Layer 2: candidates the brain returns and control replays (best + runner-up). */
     max_candidates: z.number().int().positive().max(5).default(2),
     /** Layer 3: hypotheses replayed at most per finding (a count, never a time limit). */
-    max_hypotheses: z.number().int().positive().max(20).default(5),
+    max_hypotheses: z.number().int().positive().max(20).default(3),
     /** Try layer 3 (agent-performed setup steps). Off: a finding that layer 1 and 2 can't shorten is unexplained. */
     inferred: z.boolean().default(true),
   }),
@@ -566,6 +566,12 @@ export const FindingsPolicy = named(
     dedupe_recent_closed_days: z.number().int().positive().default(30),
     /** Cosine between a suspect and a known-limit text above which the suspect is closed as known_limit. */
     known_limit_threshold: z.number().min(0).max(1).default(0.9),
+    /**
+     * Slow response, no reaction and second-click replays: the highest host load (1-minute load average per CPU) a
+     * reproduction may be measured at. Above it the replay is inconclusive ("host busy") and retried later: a busy
+     * host makes any app slow.
+     */
+    timing_max_host_load: z.number().positive().default(1),
     /**
      * Repro cause analysis after confirmation (docs/findings.md#shortest-repro-path): look for the shortest path that
      * still reproduces, layer by layer. Never delays confirmation or filing.

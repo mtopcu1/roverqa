@@ -145,6 +145,7 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | Error | Fix |
 |---|---|
 | Many **Slow response** findings on an app that is slow everywhere | Raise `timeouts.slow_response_ms` ([above](#set-the-grace-period-and-slow-response-limit)). |
+| Timing findings stay `inconclusive` with "host busy" | The agent's host was loaded above `findings.timing_max_host_load` (1-minute load per CPU, default `1`) while it measured. Run fewer agents per host, or retry the finding when the host is quiet. |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` in `deploy/.env`, or `ROVER_SECRET_KEY` / `ROVER_SECRET_KEY_FILE` for a standalone control. |
 | `The secret-store key does not match the key this database was created with.` | Start with the original key. |
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |

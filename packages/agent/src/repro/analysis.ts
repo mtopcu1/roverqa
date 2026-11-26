@@ -91,8 +91,9 @@ export function analysisPrompt(r: ReproAnalysisRequest): string {
           `Task: the shorter paths below did not reproduce the bug. Rank up to ${r.max} hypotheses, best first, for a`,
           'condition that is needed but was not a recorded step: timing (a wait), a reload, a scroll position, or an',
           'action described in words ("double-click Save within 300 ms"). Each hypothesis has setup actions and may also',
-          'name recorded cause steps. Setup kinds: wait (wait_ms, at most 600000), reload, scroll (direction, to_end),',
-          'act (instruction for a vision agent). Do not repeat what was already tried.',
+          'name recorded cause steps. Setup kinds: wait (wait_ms: at most the gap of the step it goes before, the time',
+          'that really passed there; a longer idle time never happened, so it is not the cause), reload, scroll',
+          '(direction, to_end), act (instruction for a vision agent). Do not repeat what was already tried.',
         ];
   const tried = r.tried.length
     ? [

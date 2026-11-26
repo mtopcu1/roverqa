@@ -30,7 +30,7 @@ flowchart TD
 | Summary | One bold sentence: what goes wrong, and where | Everyone |
 | Facts | Severity, Screen, Reproduced (`3 / 3 on a fresh app`), Found (`run #14 · persona "…" · date`), Build | Triage |
 | Steps / Expected / Actual | Numbered steps with visible labels in **bold** and typed text as `code`, exactly as typed; short sentences. The shortest verified path when Rover found one, with one line naming its layer ([below](#steps-to-reproduce)) | The developer fixing it |
-| Response time | Slow response, no reaction and "ignores the first click" only: the time measured at discovery and on each replay, the grace period and the limit | The developer fixing it |
+| Response time | Slow response, no reaction and "ignores the first click" only: the time measured at discovery and on each replay (grouped per repro round: layer and hypothesis), the grace period and the limit | The developer fixing it |
 | Key screenshot | The image the symptom check confirmed | Everyone |
 | **Full path (N steps)** | Everything Rover did up to the trigger, the steps that matter marked `cause`, `setup` or `trigger` with `verified` or `likely`. Only when the steps above are shorter | Someone who wants the whole story |
 | **Evidence** | **Full repro as PDF** link; a table Step · Screenshot · What Rover saw; before/after images; for timed findings the three captioned frames (before the click, after the wait, after the second click); **Checks** (vision check with its answer and count, act check, duplicates) | A doubtful reviewer |

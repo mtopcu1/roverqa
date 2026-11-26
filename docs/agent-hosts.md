@@ -4,7 +4,7 @@ reviewed: 2026-11-25
 
 # Agent hosts
 
-Turn a machine with Docker into an agent host, so Rover can run more agents than the one in the quickstart. One small supervisor container connects **out** to control and starts a fresh agent container for each job. For anyone scaling Rover past one machine.
+Turn a machine with Docker into an agent host, so Rover can run more agents at once. One small supervisor container connects **out** to control and starts a fresh agent container for each job. For anyone scaling Rover past one machine.
 
 Deeper: [reference/hosts.md](reference/hosts.md) (protocol, status machine, container settings, every variable).
 
@@ -67,6 +67,43 @@ flowchart LR
 
 5. **Watch the checklist in the dialog.** It ticks off: connected → Docker reachable + image present → resources and slots → doctor. When everything is green, the host shows **online** and takes jobs.
 
+## Add another machine in one command
+
+For a stack started from `deploy/app-inside-agent.yml` ([App inside the agent](app-modes.md#how-app-inside-the-agent-scales)): this machine already runs a supervisor, so a second machine adds slots. It takes waiting jobs as soon as it's online.
+
+1. **Let the new machine reach control.** On the control machine, set these in `deploy/.env` and run the stack's `up -d` again:
+
+   ```bash
+   ROVERQA_BIND=<PRIVATE_IP>
+   ROVERQA_PUBLIC_URL=http://<PRIVATE_IP>:8640
+   ```
+   - `<PRIVATE_IP>`: the control machine's LAN or tailnet IP. Never `0.0.0.0` on a public server.
+
+2. **Put the agent image on the new machine** (bash, in a checkout of this repo, on the new machine). For the sample, build it there:
+
+   ```bash
+   docker build -f deploy/agent.Dockerfile -t roverqa/agent . && docker build -f deploy/agent-taskboard.Dockerfile -t roverqa/agent-taskboard:dev .
+   ```
+
+   To skip building the base, add `--build-arg BASE_IMAGE=ghcr.io/mtopcu1/roverqa/agent:<VERSION>` to the second build and drop the first. For your own app, `docker pull` your image from your registry instead.
+
+3. **Join** (bash, on the new machine). One command creates the host in control and starts its supervisor:
+
+   ```bash
+   TOKEN=$(curl -fsS -X POST '<CONTROL_URL>/api/v1/hosts' -H 'authorization: Bearer <API_TOKEN>' -H 'content-type: application/json' -d '{"name": "<HOST_NAME>", "platform": "docker", "max_agents": <MAX_AGENTS>, "agent_image": "<AGENT_IMAGE>"}' | jq -r .join_token.secret) && docker run -d --name roverqa-host --restart unless-stopped -v /var/run/docker.sock:/var/run/docker.sock -v roverqa-host:/var/lib/roverqa-host -e ROVERQA_CONTROL_URL='<CONTROL_URL>' -e ROVERQA_JOIN_TOKEN="$TOKEN" <HOST_IMAGE>
+   ```
+   - `<CONTROL_URL>`: `http://<PRIVATE_IP>:8640` from step 1.
+   - `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
+   - `<HOST_NAME>`: the name in the dashboard, e.g. `worker-2`.
+   - `<MAX_AGENTS>`: agent containers this machine runs at once, e.g. `2`. Change it later in the dashboard.
+   - `<AGENT_IMAGE>`: `roverqa/agent-taskboard:dev` for the sample, or your image.
+   - `<HOST_IMAGE>`: the supervisor image: `ghcr.io/mtopcu1/roverqa/host:<VERSION>` (the same release as control), or `roverqa/host` built as in [Steps](#steps) step 1.
+
+Check: **Settings → Agents & hosts** shows `<HOST_NAME>` **online** within seconds, and its running containers while jobs run. The [Check it works](#check-it-works) command works on this machine too.
+
+> [!TIP]
+> The dashboard's **+ Add host** does the same in two steps (create the token, then run the command it shows) and sets the agent image afterwards ([below](#set-the-agent-image)).
+
 ## Set the agent image
 
 The dashboard has no field for it yet, so set it with the API (bash). Same for all three modes; only `<AGENT_IMAGE>` differs:
@@ -125,7 +162,7 @@ Each host row in **Settings → Agents & hosts** has a menu:
 |---|---|
 | Set max agents | The new limit applies at once. Running jobs are never stopped. `0` takes no jobs. |
 | Run doctor | Host checks plus `roverqa-agent doctor` in a throwaway agent container. The first failing check shows up as the fix hint. |
-| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). |
+| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). A remote update only accepts a new tag of the image the supervisor already runs from. |
 | Drain | Running jobs finish; no new ones start here. |
 | Revoke & remove | The credential stops working at once; the host's jobs fail. On the host: `docker rm -f roverqa-host && docker volume rm roverqa-host`. |
 
@@ -133,6 +170,7 @@ Each host row in **Settings → Agents & hosts** has a menu:
 
 | Way | When | How |
 |---|---|---|
+| App inside the agent stack | One machine, a fresh app per job | `deploy/app-inside-agent.yml` runs control and a supervisor for this machine ([quickstart](quickstart.md#recommended-a-fresh-app-for-every-job)) |
 | Compose agent | One machine, trying Rover | Already in the [quickstart](quickstart.md) |
 | Manual agent | You start containers yourself | **Add host → Manual** creates an agent token; run your agent image with `ROVERQA_CONTROL_URL`, `ROVERQA_AGENT_TOKEN`, `ROVERQA_APP_URL`. It shows up under the **manual** host |
 | Windows | Desktop apps on Windows | Planned. The dashboard lists it, but the native installer is not released yet |

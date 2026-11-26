@@ -4,7 +4,15 @@ import type { Finding, FindingTiming, ResponseTiming, SuspectGate } from '@rover
 import { describe, expect, it } from 'vitest';
 import { migrate, openDb } from '../src/db/migrate.js';
 import { evaluateGate } from '../src/findings/gate.js';
-import { confirmNeed, responseCheck, seconds, TIMING_CONFIRM_MIN, timingDedupeText } from '../src/findings/timing.js';
+import {
+  confirmNeed,
+  responseCheck,
+  roundSignals,
+  seconds,
+  stopReason,
+  TIMING_CONFIRM_MIN,
+  timingDedupeText,
+} from '../src/findings/timing.js';
 import {
   buildEvidence,
   emptyContext,
@@ -94,6 +102,39 @@ describe('repro measurement and confirmation', () => {
     expect(confirmNeed({ kind: 'slow_response' }, 2, 1)).toBe(2);
     expect(confirmNeed({}, 1, 3)).toBe(1);
     expect(confirmNeed({ kind: 'bug' }, 2, 1)).toBe(1);
+    // A second-click suspect is a bug decided by measuring: 2 of 3 fresh-app replays, like the timing kinds.
+    expect(confirmNeed({ timing: timing({ reaction: 'second_click', response_ms: null }) }, 1, 3)).toBe(2);
+    expect(confirmNeed({ timing: timing({ reaction: 'immediate' }) }, 1, 3)).toBe(1);
+  });
+
+  it('second click asks for the first-click kind; the host-load limit goes with every measured check', () => {
+    const f = finding(undefined, timing({ reaction: 'second_click', response_ms: null }));
+    expect(responseCheck(f)).toMatchObject({ kind: 'first_click', grace_ms: 3000 });
+    expect(responseCheck(f)).not.toHaveProperty('max_host_load');
+    expect(responseCheck(f, 1)).toMatchObject({ kind: 'first_click', max_host_load: 1 });
+    expect(responseCheck(finding('no_reaction', timing({ reaction: 'none' })), 0.8)).toMatchObject({
+      kind: 'no_reaction',
+      max_host_load: 0.8,
+    });
+  });
+
+  it('stopReason: a conflict on the same replay, or busy replays that could have confirmed, stop the escalation', () => {
+    const r = (outcome: 'reproduced' | 'not_reproduced' | 'inconclusive', reason: string | null = null, conflict?: string) => ({
+      outcome,
+      reason,
+      response: { response_ms: null, grace_ms: 3000, check_ms: 250, ...(conflict ? { conflict } : {}) },
+    });
+    // C: the element simply reacted (normal not_reproduced), or old replays without a conflict: go on.
+    expect(stopReason([r('not_reproduced'), r('not_reproduced'), r('not_reproduced')], 2)).toBeNull();
+    expect(stopReason([r('inconclusive', 'misclick not ruled out')], 2)).toBeNull();
+    expect(stopReason([r('inconclusive', 'x', 'the second click changed the screen, but not into the expected result')], 2)).toBe(
+      'the measured response and the vision check of the same replay disagreed in 1 replay',
+    );
+    // E: host busy counts only when the busy replays could have confirmed.
+    const busy = r('inconclusive', 'host busy (load 2.50 per CPU); measured times not counted');
+    expect(stopReason([r('reproduced'), busy, r('not_reproduced')], 2)).toMatch(/^host busy: 1 replay measured under high load/);
+    expect(stopReason([busy, r('not_reproduced'), r('not_reproduced')], 2)).toBeNull();
+    expect(roundSignals([busy, busy])).toEqual({ conflicts: 0, busy: 2 });
   });
 
   it('dedupes timing findings by kind and element, not by the measured time', () => {
@@ -133,9 +174,37 @@ describe('filing', () => {
     expect(body.indexOf('### Response time')).toBeGreaterThan(body.indexOf('### Actual'));
     expect(responseSection(finding(undefined, null))).toBeNull();
 
+    const loaded = finding('slow_response', timing({ host_load: 0.25 }), {
+      repro_attempts: [
+        { ...attempt(0, 1500, 'reproduced'), response: { response_ms: 1500, grace_ms: 3000, check_ms: 250, host_load: 0.42 } },
+      ],
+    });
+    const withLoad = responseSection(loaded)!.join('\n');
+    expect(withLoad).toContain('| Discovery | first change after 1800 ms · load 0.25 |');
+    expect(withLoad).toContain('| Replay 1 | first change after 1500 ms · load 0.42 (reproduced) |');
+
     const none = responseSection(finding('no_reaction', timing({ reaction: 'none', response_ms: null })))!.join('\n');
     expect(none).toContain('no change within 3.0 s, also not after a second click');
     expect(none).not.toContain('slow from');
+  });
+
+  it('groups the replays of a layered repro per round, so "Replay 1" is never ambiguous', () => {
+    const job = filed.repro_attempts[0]?.job_id ?? 'job_timing00001';
+    const f = finding('no_reaction', timing({ reaction: 'none', response_ms: null }), {
+      repro_attempts: [attempt(0, null, 'reproduced'), { ...attempt(1, 200, 'not_reproduced'), job_id: 'job_timing00002', index: 0 }],
+      repro_analysis: {
+        hypotheses: [
+          { job_id: job, layer: 'direct', rank: 1, summary: 'The trigger alone' },
+          { job_id: 'job_timing00002', layer: 'inferred', rank: 1, summary: 'reload | wait' },
+        ],
+      } as unknown as Finding['repro_analysis'],
+    });
+    expect(responseSection(f)!.slice(4, 8)).toEqual([
+      '| **Layer 1 · Direct** | |',
+      '| Replay 1 | no change within 3.0 s (reproduced) |',
+      '| **Layer 3 · Hypothesis 1: reload / wait** | |',
+      '| Replay 1 | first change after 200 ms |',
+    ]);
   });
 
   it('commits the three captioned frames and never calls the post-second-click screenshot the first click', () => {

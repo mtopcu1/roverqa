@@ -144,6 +144,8 @@ export const ResponseTiming = named(
     grace_ms: z.number().int().nonnegative(),
     check_ms: z.number().int().positive(),
     slow_response_ms: z.number().int().positive(),
+    /** Host load while measuring: the 1-minute load average per CPU. Missing = not recorded. */
+    host_load: z.number().nonnegative().optional(),
   }),
 );
 export type ResponseTiming = z.infer<typeof ResponseTiming>;
@@ -165,10 +167,28 @@ export type FindingTiming = z.infer<typeof FindingTiming>;
 export const ReproResponse = named(
   'ReproResponse',
   z.object({
-    /** First visible change after the trigger; null = none within `grace_ms`. */
+    /**
+     * First visible change after the trigger; null = none within `grace_ms`. Above `grace_ms`: the screen changed only
+     * after the grace period, before a second click (a slow response; no second click was made).
+     */
     response_ms: z.number().int().nonnegative().nullable(),
+    /**
+     * Second-click suspects: the first visible change after a second click on the same element, made when the first
+     * changed nothing within `grace_ms`; null = none within `grace_ms` either. Missing = no second click was made.
+     */
+    second_click_ms: z.number().int().nonnegative().nullable().optional(),
     grace_ms: z.number().int().nonnegative(),
     check_ms: z.number().int().positive(),
+    /**
+     * Proof that the replay acted on the right thing: `screen` = the trigger's screen matched the recording before the
+     * click; `located` = the clicked element was found by its content description (not an AI step). "No change" only
+     * counts with both: otherwise it may be a misclick.
+     */
+    proof: z.object({ screen: z.boolean(), located: z.boolean() }).optional(),
+    /** Host load while measuring: the 1-minute load average per CPU (the higher of before and after). */
+    host_load: z.number().nonnegative().optional(),
+    /** The measurement and the vision check of the same replay disagreed: why (the attempt is inconclusive). */
+    conflict: z.string().optional(),
   }),
 );
 export type ReproResponse = z.infer<typeof ReproResponse>;
@@ -258,6 +278,27 @@ export const REPRO_LAYER_UI: Record<ReproLayer, { label: string; issue_label: st
   inferred: { label: 'Inferred cause', issue_label: 'rover:repro-inferred' },
   unexplained: { label: 'Cause not found: full path shown', issue_label: 'rover:repro-unexplained' },
 };
+
+/**
+ * Which round of the layered repro a replay job ran, for grouping its attempts ("Layer 1 · Direct", "Layer 3 ·
+ * Hypothesis 2: wait 60 s", "Full recorded path"). null = the finding has no layered repro (no grouping).
+ */
+export function replayRound(
+  a:
+    | { hypotheses: readonly { job_id: string | null; layer: 'direct' | 'recorded' | 'inferred'; rank: number; summary: string }[] }
+    | null
+    | undefined,
+  jobId: string,
+): string | null {
+  if (!a) return null;
+  const h = a.hypotheses.find((x) => x.job_id === jobId);
+  if (!h) return 'Full recorded path';
+  if (h.layer === 'direct') return `Layer 1 · ${REPRO_LAYER_UI.direct.label}`;
+  const summary = h.summary.length > 80 ? `${h.summary.slice(0, 79)}…` : h.summary;
+  return h.layer === 'recorded'
+    ? `Layer 2 · ${REPRO_LAYER_UI.recorded.label} ${h.rank}: ${summary}`
+    : `Layer 3 · Hypothesis ${h.rank}: ${summary}`;
+}
 
 /**
  * A setup action of a layer-3 hypothesis. The agent performs it (AI-driven, not exact replay): `wait` sleeps

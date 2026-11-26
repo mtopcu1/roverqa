@@ -6698,10 +6698,11 @@
               "seen_again_throttle_hours": 24,
               "dedupe_recent_closed_days": 30,
               "known_limit_threshold": 0.9,
+              "timing_max_host_load": 1,
               "repro_layers": {
                 "enabled": true,
                 "max_candidates": 2,
-                "max_hypotheses": 5,
+                "max_hypotheses": 3,
                 "inferred": true
               }
             },
@@ -8548,11 +8549,16 @@
             "minimum": 0,
             "maximum": 1
           },
+          "timing_max_host_load": {
+            "default": 1,
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
           "repro_layers": {
             "default": {
               "enabled": true,
               "max_candidates": 2,
-              "max_hypotheses": 5,
+              "max_hypotheses": 3,
               "inferred": true
             },
             "$ref": "#/components/schemas/ReproLayersPolicy"
@@ -8567,6 +8573,7 @@
           "seen_again_throttle_hours",
           "dedupe_recent_closed_days",
           "known_limit_threshold",
+          "timing_max_host_load",
           "repro_layers"
         ],
         "additionalProperties": false
@@ -11034,6 +11041,10 @@
                             "type": "integer",
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
+                          },
+                          "max_host_load": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
                           }
                         },
                         "required": [
@@ -13482,7 +13493,7 @@
             "maximum": 5
           },
           "max_hypotheses": {
-            "default": 5,
+            "default": 3,
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 20
@@ -13701,6 +13712,18 @@
               }
             ]
           },
+          "second_click_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "grace_ms": {
             "type": "integer",
             "minimum": 0,
@@ -13710,6 +13733,29 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "proof": {
+            "type": "object",
+            "properties": {
+              "screen": {
+                "type": "boolean"
+              },
+              "located": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "screen",
+              "located"
+            ],
+            "additionalProperties": false
+          },
+          "host_load": {
+            "type": "number",
+            "minimum": 0
+          },
+          "conflict": {
+            "type": "string"
           }
         },
         "required": [
@@ -13948,6 +13994,10 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "host_load": {
+            "type": "number",
+            "minimum": 0
           }
         },
         "required": [

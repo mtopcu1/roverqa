@@ -1,5 +1,5 @@
 import { evidenceSteps, type Finding, findingKind as findingKindOf, fullPathAppendix, type ReproStep } from '@roverqa/shared';
-import { useEffect } from 'react';
+import { Fragment, useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
@@ -386,14 +386,23 @@ function FindingDetail({
             <div className="k">Response time</div>
             <table className="response-times">
               <tbody>
-                {timing.map((r) => (
-                  <tr key={r.run}>
-                    <th scope="row">{r.run}</th>
-                    <td>
-                      {r.measured}
-                      {r.reproduced ? <span className="c-accent"> · reproduced</span> : null}
-                    </td>
-                  </tr>
+                {timing.map((r, i) => (
+                  <Fragment key={r.id}>
+                    {r.group && r.group !== timing[i - 1]?.group ? (
+                      <tr className="response-group" data-testid="response-group">
+                        <th colSpan={2} scope="rowgroup" className="meta">
+                          {r.group}
+                        </th>
+                      </tr>
+                    ) : null}
+                    <tr>
+                      <th scope="row">{r.run}</th>
+                      <td>
+                        {r.measured}
+                        {r.reproduced ? <span className="c-accent"> · reproduced</span> : null}
+                      </td>
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -431,11 +440,22 @@ function FindingDetail({
             Open issue #{f.issue.number}
           </a>
         ) : (
-          allowed.file && (
-            <button type="button" className="btn primary" disabled={action.isPending} onClick={() => act('file_issue')}>
+          allowed.file &&
+          (project_ && !project_.github ? (
+            // No repository to file to: say how to connect one instead of letting the click fail.
+            <span className="row file-issue-off" data-testid="file-issue-disabled">
+              <button type="button" className="btn primary" disabled aria-describedby="file-issue-hint">
+                Create GitHub issue
+              </button>
+              <span id="file-issue-hint" className="meta">
+                <Link to="/settings/github">Connect a GitHub repository in Settings</Link> to file issues
+              </span>
+            </span>
+          ) : (
+            <button type="button" className="btn primary" disabled={action.isPending || !project_} onClick={() => act('file_issue')}>
               Create GitHub issue
             </button>
-          )
+          ))
         )}
         <ReproPdfButton
           api={api}

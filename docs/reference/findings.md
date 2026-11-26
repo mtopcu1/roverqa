@@ -111,7 +111,10 @@ flowchart LR
 | Lost jobs | A crashed or stopped job is `inconclusive` ("no attempt finished (the repro jobs were lost)"), never `not_reproduced` |
 | Retries | `inconclusive` is retried like `flaky` (24 h, `drop_after_unconfirmed_attempts`). Each retry builds the paths from the next sighting's recording (`path_source`). |
 | Turned off | `findings.repro_layers.enabled: false`: only the full recorded path is replayed |
-| Timed findings | The plan's `response_check` comes from the finding (`control/src/findings/timing.ts`). `slow_response`: an attempt reproduces when the first change comes at or after `slow_response_ms`, or never; `no_reaction`: when nothing changes within `grace_ms`. Both skip the vision check and the brain fallback, store `response.response_ms` per attempt, and need at least 2 reproduced attempts (`TIMING_CONFIRM_MIN`), whatever `repro_confirm_min` says. `first_click` (an "ignores the first click" bug): wait like discovery did, then ask the symptom question |
+| Timed findings | The plan's `response_check` comes from the finding (`control/src/findings/timing.ts`), with `max_host_load` from `findings.timing_max_host_load`. `slow_response`: an attempt reproduces when the first change comes at or after `slow_response_ms`, or never; `no_reaction`: when nothing changes within `grace_ms`. `first_click` (an "ignores the first click" bug, kind `bug`, from `timing.discovery.reaction: second_click`): measure the first click for `grace_ms`; when it changed nothing and the element is unchanged, locate it again by its description and click it once more (`response.second_click_ms`). No brain fallback; at least 2 reproduced attempts (`TIMING_CONFIRM_MIN`), whatever `repro_confirm_min` says |
+| Proof and vision | "No change" counts only with `response.proof` (`screen`: the trigger's `from_screen` matched; `located`: the trigger's pointer action was located by its description, not an AI step); without it the attempt is `inconclusive` ("misclick not ruled out") and no second click is made. `first_click`: a vision check compares the screen before the first click with the screen after the second ("the expected result"); `no_reaction`, and a slow response that never changed: a vision check on the before screen asks if the element is visible and enabled. A late change (after `grace_ms`, before a second click) is `not_reproduced` ("reacted after the grace period (slow response); no second click"), `response_ms` > `grace_ms` |
+| Same-replay conflict | The measurement says "bug" and the vision check of that replay says no: the attempt is `inconclusive` with `response.conflict`. A round with a conflict that didn't confirm ends the verification `inconclusive` ("the measured response and the vision check of the same replay disagreed in N replays") without more hypotheses. A replay where the element reacted normally is `not_reproduced` and the layers go on |
+| Host load | Every measurement stores `response.host_load` (1-minute load average per CPU; discovery: `timing.discovery.host_load`); the issue and dashboard show it next to the time. A reproduction above `max_host_load` is `inconclusive` ("host busy (load X per CPU)"). A round that busy replays could have confirmed ends `inconclusive` ("host busy: … retry later") instead of escalating |
 | Long sessions | Over 25 steps: the last 25 behind the shortest known route, keeping the recorded sign-in in front |
 | Clicks | Every pointer action (tap, double/right click, hover, drag) is located by its content description (`locate_prompt`, drop target `to_locate_prompt`) and done where it is found now. Recorded coordinates are data only. A pointer action without a description runs as an AI step from the step's instruction. Where located clicks landed is stored per attempt (`ReproAttempt.located`) |
 | Waits | After each step the agent waits up to `timeouts.grace_ms` (checked every 250 ms) for the recorded screen, or for any change when nothing was recorded. A description not found yet is looked for again within the same period |
@@ -132,7 +135,7 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 |---|---|---|---|
 | 1 `direct` | Preamble (recorded sign-in) + the shortest map route to the trigger's from-screen + the trigger, verbatim | no | 1 |
 | 2 `recorded` | The recorded steps the brain picks as causes, map routes between them, the trigger | 1 call | `max_candidates` (2) |
-| 3 `inferred` | Layer 2's steps plus setup actions (`wait`, `reload`, `scroll`, `act`) at given places; the brain gets everything layers 1 and 2 tried | 1 call | `max_hypotheses` (5) |
+| 3 `inferred` | Layer 2's steps plus setup actions (`wait`, `reload`, `scroll`, `act`) at given places; the brain gets everything layers 1 and 2 tried | 1 call | `max_hypotheses` (3) |
 | `unexplained` | Only the full recorded path reproduced it | | |
 
 ### Rules
@@ -142,7 +145,8 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 | When | During verification: the layers are the repro. Confirmed or filed findings without an analysis (from before) get one through the backfill or `analyze_repro`. |
 | Replay | One ordinary repro job per candidate, `purpose: 'shorten'` (exact replay, no brain fallback), `findings.repro_attempts` (3) attempts on a fresh app. The full path is `purpose: 'confirm'`. |
 | Verdict | ≥ `repro_confirm_min` → the layer wins; `verified` when every attempt that reached the trigger reproduced. Fewer → the next candidate, then the next layer; the best partial path is kept if nothing better confirms (`flaky`). |
-| Cap | Layer 3 stops after `max_hypotheses` replays, never after a time limit |
+| Cap | Layer 3 stops after `max_hypotheses` (3) hypotheses, never after a time limit. A verification that tried them all without a confirmation ends `not_reproduced` with the layer `unexplained` ("Cause not found", retryable) and says so in its note and history |
+| Waits | A layer-3 `wait` may be at most the time that really passed before that step in the discovery session (step timestamps, the brain's think time included). A longer one is `skipped`: "a wait of 300 s is longer than the 2.4 s that passed there in the discovery session" |
 | Duplicates | A candidate path equal to one already tried is `skipped` |
 | Attempts | While verifying: stored with `purpose = 'confirm'`, so they are `Finding.repro_attempts`. Backfill and re-runs: `purpose = 'shorten'`, the verification's attempts stay. |
 | Re-run | `analyze_repro` cancels the open jobs, replaces the log and starts again; late results are ignored |
@@ -245,9 +249,10 @@ Per-finding GitHub errors are returned, not thrown. No webhooks are needed.
 | `findings.dedupe_threshold` | settings | 0.92 | Embedding cosine for the same symptom (and, for change symptoms, the same trigger element) |
 | `findings.seen_again_throttle_hours` | settings | 24 | At most one "seen again" comment per issue in this window |
 | `findings.known_limit_threshold` | settings | 0.9 | Embedding cosine for known-limit matches |
+| `findings.timing_max_host_load` | settings | 1 | Highest host load (1-minute load average per CPU) a timing reproduction may be measured at; above it the replay is `inconclusive` ("host busy") |
 | `findings.repro_layers.enabled` | settings | `true` | Run the repro cause analysis after confirmation |
 | `findings.repro_layers.max_candidates` | settings | 2 | Layer 2: candidate paths replayed |
-| `findings.repro_layers.max_hypotheses` | settings | 5 | Layer 3: hypotheses replayed at most (a count, not a time) |
+| `findings.repro_layers.max_hypotheses` | settings | 3 | Layer 3: hypotheses replayed at most (a count, not a time) |
 | `findings.repro_layers.inferred` | settings | `true` | Try layer 3; off: what layers 1 and 2 can't shorten is `unexplained` |
 
 ## Evidence branch
