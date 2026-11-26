@@ -38,7 +38,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | Symptom | Fix |
 |---|---|
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Secrets**, then **Runs → New run**. |
-| `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
+| `Claude token missing or invalid` or `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
 | Live feed says "No steps yet" | No run is going. **Runs → New run**. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
