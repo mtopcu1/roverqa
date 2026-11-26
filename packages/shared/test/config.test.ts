@@ -39,6 +39,22 @@ describe('config', () => {
     expect(approxImageTokens(p.viewport)).toBe(900);
   });
 
+  it('persona name must have a visible character', () => {
+    const base = { id: 'per_test01', system_prompt: 'y' };
+    expect(Persona.safeParse({ ...base, name: '   ' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, name: '\t\n' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, name: ' Ada ' }).success).toBe(true);
+  });
+
+  it('persona time zone must be one the browser knows', () => {
+    const base = { id: 'per_test01', name: 'x', system_prompt: 'y' };
+    expect(Persona.safeParse({ ...base, timezone: 'Mars/Olympus_Mons' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, timezone: '' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, timezone: 'Europe/Berlin' }).success).toBe(true);
+    expect(Persona.safeParse({ ...base, timezone: 'UTC' }).success).toBe(true);
+    expect(Persona.parse(base).timezone).toBe('UTC');
+  });
+
   it('vision endpoint defaults to a 32k context and no thinking', () => {
     const v = VisionEndpoint.parse({
       id: 'vep_test01',

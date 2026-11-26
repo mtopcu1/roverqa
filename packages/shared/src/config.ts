@@ -194,7 +194,7 @@ export const Persona = named(
   'Persona',
   z.object({
     id: id('persona'),
-    name: z.string().min(1),
+    name: z.string().regex(/\S/, 'must not be blank'),
     /** Editable system prompt: a short description of who this user is. */
     system_prompt: z.string().min(1),
     /** Behaviour hints the brain gets with the prompt, one habit each (e.g. "double-clicks buttons"). */
@@ -204,7 +204,17 @@ export const Persona = named(
     /** Hint for act() granularity: adversarial personas go fine-grained. */
     act_granularity: z.enum(['coarse', 'fine']).default('coarse'),
     locale: z.string().default('en-US'),
-    timezone: z.string().default('UTC'),
+    /** IANA zone the browser runs in; one Intl doesn't know would make the browser refuse to start. */
+    timezone: z
+      .string()
+      .refine((tz) => {
+        try {
+          return !!tz && !!new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        } catch {
+          return false;
+        }
+      }, 'must be an IANA time zone, e.g. Europe/Berlin')
+      .default('UTC'),
     /** Brain model override for this persona. */
     brain_model: z.string().nullable().default(null),
     /** One of the preset pictures (PERSONA_AVATARS); null = initials on a neutral circle. */
