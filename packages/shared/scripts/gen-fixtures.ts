@@ -2594,6 +2594,7 @@ function main() {
     known_limits: ['Password reset emails are not sent in demo mode.'],
     personas,
     vision_roles: { insight_endpoint_id: VEP, locate_endpoint_id: null },
+    reserve_verification_slots: 1,
     created_at: '2026-11-19T08:00:00.000Z',
   };
 

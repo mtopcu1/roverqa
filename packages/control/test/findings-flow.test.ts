@@ -75,9 +75,10 @@ function waitFinding(id: string, ...statuses: FindingStatus[]): Promise<Finding>
 }
 
 /** Discovery job with 10 recorded steps (observations + screenshots uploaded). Returns the steps sent. */
-async function exploreSteps(): Promise<{ jobId: string; steps: Step[] }> {
+async function exploreSteps(file_issues: boolean | null = null): Promise<{ jobId: string; steps: Step[] }> {
   const run = await api('POST', '/api/v1/projects/prj_taskboard/runs', {
     fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    file_issues,
   });
   agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
   await agent.connect();
@@ -310,6 +311,26 @@ describe('findings flow', () => {
     expect(gh.commits.get(gh.refs.get('rover-evidence')!)!.parents).toEqual([firstHead]);
     expect(gh.issues[0]!.body).toContain('> filed by hand');
   });
+
+  it.each([
+    [true, false, 'confirmed'],
+    [false, true, 'filed'],
+  ] as const)(
+    "the run's own choice wins over the project default (auto_file %s, run file_issues %s → %s)",
+    async (autoFile, fileIssues, status) => {
+      const p = srv.control.store.project('prj_taskboard');
+      srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: autoFile } });
+      const { jobId, steps } = await exploreSteps(fileIssues);
+      const s = suspect(steps);
+      agent.durable('finding.suspect', { suspect: s });
+      await waitFinding(s.finding_id, 'repro_queued');
+      await finishJob(jobId);
+      await playRepro(['reproduced', 'reproduced', 'reproduced']);
+      const f = await waitFinding(s.finding_id, status);
+      expect(f.status).toBe(status);
+      expect(gh.issues).toHaveLength(status === 'filed' ? 1 : 0);
+    },
+  );
 
   async function confirmedManual(): Promise<string> {
     const { jobId, steps } = await exploreSteps();

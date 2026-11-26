@@ -1,5 +1,6 @@
 // @roverqa/shared: the contract between control, agent and dashboard.
 export * from './api.js';
+export * from './capacity.js';
 export * from './common.js';
 export * from './config.js';
 export * from './evidence-steps.js';
