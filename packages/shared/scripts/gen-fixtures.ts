@@ -665,6 +665,8 @@ const personas: Persona[] = [
     locale: 'en-US',
     timezone: 'UTC',
     brain_model: null,
+    avatar: 'student',
+    tagline: 'First visit',
   },
   {
     id: 'per_breaker',
@@ -677,6 +679,8 @@ const personas: Persona[] = [
     locale: 'en-US',
     timezone: 'UTC',
     brain_model: null,
+    avatar: 'saboteur',
+    tagline: 'Tries to break things',
   },
   {
     id: 'per_bigscreen',
@@ -688,6 +692,8 @@ const personas: Persona[] = [
     locale: 'en-GB',
     timezone: 'Europe/London',
     brain_model: null,
+    avatar: null,
+    tagline: 'Large monitor',
   },
 ];
 

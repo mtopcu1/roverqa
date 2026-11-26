@@ -26,6 +26,7 @@ import { noGitHubRepo } from '../github/errors.js';
 import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
+import { personaStats } from '../projects/persona-stats.js';
 import {
   all,
   correctionFromRow,
@@ -279,7 +280,7 @@ export const handlers: Handlers = {
   // --- projects
   listProjects: (ctl) => ctl.store.projects(),
   createProject: (ctl, { body }) => {
-    // New projects without personas get the five defaults (docs/settings.md); they stay editable.
+    // New projects without personas get the preset cast of ten (docs/personas.md); they stay editable.
     const personas = body.personas?.length ? body.personas : defaultPersonas();
     const p = ProjectConfig.parse({
       ...body,
@@ -331,6 +332,14 @@ export const handlers: Handlers = {
       : [...cur.personas, body];
     ctl.store.putProject({ ...cur, personas });
     return body;
+  },
+  listPersonaStats: (ctl, { params }) => {
+    const p = ctl.store.project(params.project_id!);
+    return personaStats(
+      ctl.db,
+      p.id,
+      p.personas.map((x) => x.id),
+    );
   },
   deletePersona: (ctl, { params }) => {
     const cur = ctl.store.project(params.project_id!);

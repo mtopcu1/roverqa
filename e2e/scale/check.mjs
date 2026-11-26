@@ -113,7 +113,7 @@ async function main() {
   if (agentContainers().length) throw new Error('agent containers exist before the run; tear the stack down first');
   const project = (await api('GET', '/projects')).find((p) => p.name === 'TaskBoard sample');
   if (!project) throw new Error('project "TaskBoard sample" not found (bootstrap)');
-  const persona = project.personas.find((p) => p.id === 'per_curious0001') ?? project.personas[0];
+  const persona = project.personas.find((p) => p.id === 'per_admin') ?? project.personas[0];
 
   // Fill every slot: no slot kept for verification (Project.reserve_verification_slots) in this capacity check.
   await api('PATCH', `/projects/${project.id}`, { reserve_verification_slots: 0 });

@@ -42,7 +42,9 @@
    "act_granularity": "coarse",
    "locale": "en-US",
    "timezone": "UTC",
-   "brain_model": null
+   "brain_model": null,
+   "avatar": "student",
+   "tagline": "First visit"
   },
   {
    "id": "per_breaker",
@@ -57,7 +59,9 @@
    "act_granularity": "fine",
    "locale": "en-US",
    "timezone": "UTC",
-   "brain_model": null
+   "brain_model": null,
+   "avatar": "saboteur",
+   "tagline": "Tries to break things"
   },
   {
    "id": "per_bigscreen",
@@ -72,7 +76,9 @@
    "act_granularity": "coarse",
    "locale": "en-GB",
    "timezone": "Europe/London",
-   "brain_model": null
+   "brain_model": null,
+   "avatar": null,
+   "tagline": "Large monitor"
   }
  ],
  "vision_roles": {

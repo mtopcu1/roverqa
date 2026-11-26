@@ -15,6 +15,7 @@ import {
   FindingsPolicy,
   FleetEntry,
   Persona,
+  PersonaStats,
   ProjectConfig,
   ProjectPatch,
   Timeouts,
@@ -442,6 +443,15 @@ export const API_ROUTES = [
     tag: 'projects',
     params: z.object({ project_id: id('project'), persona_id: id('persona') }),
     response: Ok,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/persona-stats'),
+    operationId: 'listPersonaStats',
+    summary: 'Runs, confirmed bugs, last run and running-now per persona, plus its last 3 confirmed findings',
+    tag: 'projects',
+    params: P.project,
+    response: named('PersonaStatsList', z.array(PersonaStats)),
   },
   {
     method: 'get',
