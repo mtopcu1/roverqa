@@ -57,6 +57,7 @@ import { hostLoad } from '../util/load.js';
 import { checkSymptom, pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
+import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import type { ControlLink } from './link.js';
 
 type Location = McpToolOutput<'look'>['location'];
@@ -413,7 +414,17 @@ export class SessionHost {
     draft.visionTokens.input += tokens.input;
     draft.visionTokens.output += tokens.output;
     draft.visionTokens.calls += calls;
-    draft.usage.push({
+    draft.usage.push(this.usageRecord(draft.id, purpose, tokens, ms, calls));
+  }
+
+  private usageRecord(
+    stepId: string | null,
+    purpose: UsageRecord['purpose'],
+    tokens: { input: number; output: number },
+    ms: number,
+    calls = 1,
+  ): UsageRecord {
+    return {
       id: newId('usage'),
       project_id: this.ctx.projectId,
       at: nowIso(),
@@ -424,7 +435,7 @@ export class SessionHost {
       job_id: this.ctx.jobId,
       session_id: this.ctx.sessionId,
       persona_id: this.ctx.personaId,
-      step_id: draft.id,
+      step_id: stepId,
       vision_endpoint_id: this.ctx.visionEndpointId,
       input_tokens: tokens.input,
       output_tokens: tokens.output,
@@ -433,7 +444,7 @@ export class SessionHost {
       image_count: calls,
       duration_ms: Math.max(0, Math.round(ms)),
       cost_usd: null,
-    });
+    };
   }
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
@@ -850,6 +861,25 @@ export class SessionHost {
     return { passed, refHash };
   }
 
+  /**
+   * May a credential be typed here? Yes on a screen described as the sign-in form; otherwise one yes/no question on
+   * the screen as it is now (the description can miss a sign-in form, or be of an earlier screen). Anything but
+   * "yes" refuses. The check's cost goes to the act's step, or on its own when the act is refused.
+   */
+  private async credentialGate(): Promise<{
+    refusal: string | null;
+    check: { tokens: { input: number; output: number }; ms: number } | null;
+  }> {
+    const d = this.lastObs?.description;
+    if (d && describesLogin(d)) return { refusal: null, check: null };
+    const shot = await this.peek();
+    const a = await checkLoginScreen(this.vision, shot.png);
+    if (a.ok) return { refusal: null, check: { tokens: a.usage, ms: a.ms } };
+    this.count('credential_refused');
+    this.link.sendDurable('usage', { records: [this.usageRecord(null, 'symptom_check', a.usage, a.ms)] });
+    return { refusal: credentialRefusal(a.explanation), check: null };
+  }
+
   private async rejectAct(hint: string): Promise<McpToolOutput<'act'>> {
     return {
       status: 'failed',
@@ -878,10 +908,21 @@ export class SessionHost {
       if (refusal) return this.rejectAct(refusal);
       await this.implicitPick(instruction);
     }
+    // A credential is typed only into the sign-in form: checked before anything is typed (SPEC §10).
+    let loginCheck: { tokens: { input: number; output: number }; ms: number } | null = null;
+    if (carriesCredential(instruction) || replayTypesCredential(run.replay)) {
+      const gate = await this.credentialGate();
+      if (gate.refusal) {
+        this.nextExpect = null;
+        return this.rejectAct(gate.refusal);
+      }
+      loginCheck = gate.check;
+    }
     const expect = run.expect !== undefined ? run.expect : this.nextExpect;
     this.nextExpect = null;
     const prevObs = this.lastObs;
     const draft = this.beginStep();
+    if (loginCheck) this.usage(draft, 'symptom_check', loginCheck.tokens, loginCheck.ms);
     const before = await this.capture();
     const beforeHash = perceptualHash(before.png);
     const actOpts = { timeoutMs: this.ctx.timeouts.act_ms, credentials: this.ctx.credentials };
@@ -1484,6 +1525,10 @@ export class SessionHost {
       return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     }
     if (route.path.length === 0) return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
+    // A path from the app's start (the sign-in screen) or from another screen can't be replayed from here: its first
+    // hop would act on the wrong screen (a sign-in hop replayed while signed in typed the password into a settings field).
+    if (from !== null && (route.from_start || route.path[0]!.from_screen_id !== from))
+      return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     let last: McpToolOutput<'act'> | null = null;
     for (let i = 0; i < route.path.length; i++) {
       if (this.stopRequested) throw new StopRequested();
@@ -1495,6 +1540,8 @@ export class SessionHost {
         replay: hop.replay.length ? hop.replay : null,
         cheapCheck: final ? null : { screenId: hop.to_screen_id, name },
       });
+      // Refused before acting (a credential off the sign-in form): nothing happened, so no edge is broken.
+      if (last.rejected) return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: last.screen };
       const v = last.verification;
       const arrived = last.screen.location.screen_id === hop.to_screen_id || v?.verified === true;
       if (last.status === 'failed' || !arrived) {

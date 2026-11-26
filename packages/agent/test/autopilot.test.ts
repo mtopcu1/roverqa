@@ -54,12 +54,13 @@ function make(on: boolean, targets: ShortlistTarget[]) {
         route_needed: true,
       };
     },
-    'memory.route': () => ({
+    // Memory's path starts on the screen it was asked from.
+    'memory.route': (p: { from_screen_id: string | null }) => ({
       from_start: false,
       path: [
         {
           transition_id: 'trn_test0001',
-          from_screen_id: 'scr_x0000001',
+          from_screen_id: p.from_screen_id ?? 'scr_x0000001',
           to_screen_id: 'scr_target001',
           action: 'click Members',
           replay: [{ aiTap: 'Members' }],
