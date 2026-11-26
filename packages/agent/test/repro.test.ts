@@ -8,7 +8,7 @@ import { imageRefFor, perceptualHash, pngSize } from '../src/image/png.js';
 import { type RecordedStep, runSuspectGate, symptomCrop, walkBackTrigger } from '../src/repro/gate.js';
 import { quietLink } from '../src/repro/index.js';
 import { parseScrollInstruction, type ReplayDriver, substituteCredentials } from '../src/repro/replay.js';
-import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, WRONG_SCREEN } from '../src/repro/runner.js';
+import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, TYPED_VALUE, WRONG_SCREEN } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS } from './helpers/fixtures.js';
 
@@ -38,7 +38,7 @@ function plan(): ReproStep[] {
       transition_id: null,
       expected_screen_id: null,
       trigger: false,
-      actions: [{ action_type: 'Input', center: [5, 5], text: '{{cred:demo-user}}', key: null, scroll: null, locate_prompt: 'title' }],
+      actions: [{ action_type: 'Input', center: [5, 5], text: 'Buy milk', key: null, scroll: null, locate_prompt: 'title' }],
       expected_phash: perceptualHash(detail),
     },
     { instruction: 'click Save', transition_id: null, expected_screen_id: null, trigger: true, actions: [tap(3)], expected_phash: null },
@@ -152,6 +152,31 @@ function setup(opts: {
 }
 
 describe('repro runner', () => {
+  it('never types a credential outside the sign-in preamble unless the screen is the sign-in form', async () => {
+    // A recorded step that typed the password into a settings field (a sign-in hop replayed while signed in).
+    const path = plan();
+    path[1] = { ...path[1]!, role: 'step', instruction: 'Type {{cred:demo-user}} and press Enter' };
+    path[1]!.actions = [{ ...path[1]!.actions![0]!, text: '{{cred:demo-user}}' }];
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    for (const d of t.made) {
+      expect(d.performed.join(' ')).not.toContain('s3cret-pass');
+      expect(d.acts.join(' ')).not.toContain('s3cret-pass');
+    }
+    expect(t.vision.prompts.some((p) => p.includes('sign-in'))).toBe(true);
+    expect(attemptsOf(t.link)[0]!.reason).toMatch(/not the sign-in form/);
+  });
+
+  it('types a credential outside the preamble on the sign-in form', async () => {
+    const path = plan();
+    path[1] = { ...path[1]!, role: 'step' };
+    path[1]!.actions = [{ ...path[1]!.actions![0]!, text: '{{cred:demo-user}}' }];
+    // Login check yes, then the symptom yes on the trigger and no on the screen before it.
+    const t = setup({ answers: ['yes', 'yes', 'no'], drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+  });
+
   it('replays the recorded actions on a fresh app per attempt and checks the symptom each time', async () => {
     // Each "yes" is compared with the screen before the trigger ("no" there = caused by the trigger).
     const t = setup({ answers: ['yes', 'no', 'yes', 'no', 'no'], drivers: () => new FakeDriver() });
@@ -160,8 +185,8 @@ describe('repro runner', () => {
     expect(t.resets()).toBe(3);
     expect(t.made).toHaveLength(3);
     expect(t.made.every((d) => d.closed)).toBe(true);
-    // Exact inputs, credentials substituted at typing time; no model-driven acts.
-    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+    // Exact inputs; no model-driven acts.
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type Buy milk', 'tap 3']);
     expect(t.made[0]!.acts).toEqual([]);
     const results = t.link.of('repro.result') as { attempt: unknown }[];
     expect(results.map((x) => ReproAttempt.parse(x.attempt))).toMatchObject([
@@ -303,6 +328,43 @@ describe('repro runner', () => {
   });
 });
 
+/** A driver whose date field doesn't take the typed value (it reads back something else). */
+class WrongDateDriver extends FakeDriver {
+  private noted: string[] = [];
+  noteTypedMismatch(m: string) {
+    this.noted.push(m);
+  }
+  takeTypedMismatches() {
+    return this.noted.splice(0);
+  }
+  override async perform(a: Parameters<ReplayDriver['perform']>[0], creds: Parameters<ReplayDriver['perform']>[1]) {
+    await super.perform(a, creds);
+    if (a.action_type === 'Input') this.noteTypedMismatch('a date input reads "122026-02-05" after typing, expected "2026-12-25"');
+  }
+}
+
+describe('typed values', () => {
+  it('a typed value that did not stick makes a "not seen" attempt inconclusive, never not reproduced', async () => {
+    const t = setup({ answers: ['no', 'yes'], drivers: () => new WrongDateDriver(), repro: { attempts: 2 } });
+    const r = await t.runner.run();
+    const as = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(as[0]).toMatchObject({
+      outcome: 'inconclusive',
+      reason: `${TYPED_VALUE}: a date input reads "122026-02-05" after typing, expected "2026-12-25"`,
+    });
+    // A symptom that showed anyway still counts.
+    expect(as[1]).toMatchObject({ outcome: 'reproduced' });
+    expect(r.detail).toBe('1/2 attempts reproduced');
+  });
+
+  it('without a mismatch, "not seen" stays not reproduced', async () => {
+    const t = setup({ answers: ['no'], drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+    await t.runner.run();
+    const [a] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(a).toMatchObject({ outcome: 'not_reproduced' });
+  });
+});
+
 type A = z.infer<typeof ReproAttempt>;
 const attemptsOf = (link: FakeLink) => (link.of('repro.result') as { attempt: A }[]).map((x) => x.attempt);
 const failedAct = (d: FakeHands) => async (i: string) => {
@@ -324,7 +386,7 @@ describe('repro runner: path execution rules', () => {
     path[2]!.actions![0]!.center = [95, 10];
     const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
     await t.runner.run();
-    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type Buy milk', 'tap 3']);
     const [a] = attemptsOf(t.link);
     expect(a).toMatchObject({ mode: 'replay', outcome: 'reproduced' });
     expect(ReproAttempt.parse(a).located).toEqual([
@@ -340,7 +402,7 @@ describe('repro runner: path execution rules', () => {
     const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
     await t.runner.run();
     expect(t.made[0]!.acts).toEqual(['open the first task']);
-    expect(t.made[0]!.performed).toEqual(['type s3cret-pass', 'tap 3']);
+    expect(t.made[0]!.performed).toEqual(['type Buy milk', 'tap 3']);
   });
 
   it('regression: a map step with no recorded actions runs as an AI step', async () => {

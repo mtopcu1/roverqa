@@ -9,6 +9,7 @@ import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
 import type { ActOptions, ActOutcome, Hands, ScrollAmount, ScrollDirection, VisionCallStats } from './hands.js';
+import { typeIntoDateLike } from './typed-value.js';
 import { guardOpenAIClient, newVisionStats } from './vision-guard.js';
 
 export interface BrowserHandsOptions {
@@ -108,6 +109,8 @@ export class BrowserHands implements Hands {
   private forceDeepLocate = false;
   /** Deep-locate refinements in the current run: Midscene's dump keeps the first-pass point, Rover records the real one. */
   private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
+  /** Date / time inputs that didn't take the intended value, until the repro runner takes them. */
+  private typedMismatches: string[] = [];
   readonly viewport: { width: number; height: number };
 
   constructor(private readonly opts: BrowserHandsOptions) {
@@ -116,6 +119,15 @@ export class BrowserHands implements Hands {
 
   private log(msg: string): void {
     this.opts.log?.(msg);
+  }
+
+  noteTypedMismatch(message: string): void {
+    this.typedMismatches.push(message);
+    this.log(`typed value: ${message}`);
+  }
+
+  takeTypedMismatches(): string[] {
+    return this.typedMismatches.splice(0);
   }
 
   async start(): Promise<void> {
@@ -222,6 +234,16 @@ export class BrowserHands implements Hands {
             } catch (e) {
               this.log(`deep-locate skipped: ${(e as Error).message}`);
             }
+          }
+          // A date / time input: set the value the text means and read it back, instead of typing into its segments.
+          if (a.name === 'Input' && this.page && typeof param?.value === 'string' && param.value) {
+            // No located target: the focused element.
+            const typed = await typeIntoDateLike(this.page, loc?.center ?? null, param.value);
+            if (typed.kind === 'mismatch') {
+              this.noteTypedMismatch(typed.message);
+              throw new Error(`Input: ${typed.message}`);
+            }
+            if (typed.kind === 'ok') return undefined;
           }
           return call.call(iface, param, ctx);
         },

@@ -8,6 +8,7 @@ import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
+import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
 import { startToolBridge } from './mcp/bridge.js';
@@ -272,38 +273,55 @@ export class JobRunner {
 
     // claude reports total_cost_usd cumulatively for the whole (resumed) session; usage tokens are per part.
     const costSoFar = new Map<string, number>();
+    // A part killed at the deadline (or stopped) sends no `result`: its per-message usage is recorded instead.
+    const meter = new BrainUsageMeter();
+    const brainRecord = (
+      usage: { input: number; output: number; cacheRead: number; cacheWrite: number },
+      model: string | null,
+      durationMs: number,
+      cost: number | null,
+    ): UsageRecord => ({
+      id: newId('usage'),
+      project_id: a.job.project_id,
+      at: nowIso(),
+      source: 'brain',
+      purpose: 'brain_turn',
+      model: model ?? brainModel,
+      agent_id: this.d.agentId,
+      job_id: a.job.id,
+      session_id: sessionId,
+      persona_id: a.persona.id,
+      step_id: null,
+      vision_endpoint_id: null,
+      input_tokens: usage.input,
+      output_tokens: usage.output,
+      cache_read_tokens: usage.cacheRead,
+      cache_write_tokens: usage.cacheWrite,
+      image_count: 0,
+      duration_ms: Math.max(0, Math.round(durationMs)),
+      cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
+    });
+    const flushUsage = () => {
+      const p = meter.flush();
+      if (p) link.sendDurable('usage', { records: [brainRecord(p.usage, p.model, 0, null)] });
+    };
     const onEvent = (e: StreamEvent) => {
       if (e.kind === 'text') host.setBrainThought(e.text);
-      if (e.kind === 'message_usage') this.contextTokens = e.context;
+      // A new part while the last one sent no result: that one was cut off, record what it spent.
+      if (e.kind === 'init') flushUsage();
+      if (e.kind === 'message_usage') {
+        this.contextTokens = e.context;
+        meter.onMessage(e.usage, e.model);
+      }
       if (e.kind === 'result') {
+        meter.onResult();
         let cost = e.costUsd;
         if (cost !== null && e.sessionId) {
           const prev = costSoFar.get(e.sessionId) ?? 0;
           costSoFar.set(e.sessionId, Math.max(prev, cost));
           cost = Math.max(0, cost - prev);
         }
-        const rec: UsageRecord = {
-          id: newId('usage'),
-          project_id: a.job.project_id,
-          at: nowIso(),
-          source: 'brain',
-          purpose: 'brain_turn',
-          model: e.model ?? brainModel,
-          agent_id: this.d.agentId,
-          job_id: a.job.id,
-          session_id: sessionId,
-          persona_id: a.persona.id,
-          step_id: null,
-          vision_endpoint_id: null,
-          input_tokens: e.usage.input,
-          output_tokens: e.usage.output,
-          cache_read_tokens: e.usage.cacheRead,
-          cache_write_tokens: e.usage.cacheWrite,
-          image_count: 0,
-          duration_ms: Math.max(0, Math.round(e.durationMs)),
-          cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
-        };
-        link.sendDurable('usage', { records: [rec] });
+        link.sendDurable('usage', { records: [brainRecord(e.usage, e.model, e.durationMs, cost)] });
       }
       if (e.kind === 'rate_limit' && (e.sevenDayPct !== null || e.fiveHourPct !== null)) {
         link.sendDurable('account_limits', {
@@ -361,6 +379,7 @@ export class JobRunner {
         : {}),
     });
     const brain = await this.brain.run();
+    flushUsage();
     const endReason: AgentSession['end_reason'] =
       brain.endReason === 'context_cutoff'
         ? 'context_cutoff'
