@@ -27,7 +27,7 @@ concurrency:
 jobs:
   vale:
     # Errors fail the job; warnings and suggestions show up as annotations on the PR only.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +39,7 @@ jobs:
         run: node scripts/docs/vale.mjs
 
   markdownlint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +53,7 @@ jobs:
 
   docs-gen-drift:
     # The tables between <!-- generated:…:start/end --> in docs/reference/ come from the code (scripts/docs/gen.ts).
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +74,7 @@ jobs:
   review-dates:
     # Every user doc carries `reviewed: YYYY-MM-DD`. Older than 90 days: a warning annotation, never a failure.
     # A missing date fails, so new pages start with one.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
