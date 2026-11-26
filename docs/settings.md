@@ -151,7 +151,7 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
 | Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. |
-| Agent logs `claude` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
+| Job fails with `Claude token missing or invalid`, agent logs `claude` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
 

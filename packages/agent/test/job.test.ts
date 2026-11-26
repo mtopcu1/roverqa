@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { type JobAssignment, Step } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
-import { JobRunner, jobDeadline } from '../src/job.js';
+import { brainErrorDetail, JobRunner, jobDeadline } from '../src/job.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
@@ -149,5 +149,45 @@ describe('job runner against a mock control', () => {
     const seqs = [...control.stored.keys()].sort((x, y) => x - y);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
     await client.close();
+  });
+
+  it('fails the job with what to do next when claude is not logged in (no Claude token)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-nologin-'));
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+    };
+    // What the real CLI does without a token: a result line flagged as an error, no tool call, every turn.
+    const plan = [{ resultError: 'Not logged in · Please run /login', exitCode: 1 }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0002',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', steps: 0 });
+    expect(r.detail).toContain('Claude token missing or invalid');
+    expect(r.detail).toContain('Not logged in');
+    expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
+  });
+});
+
+describe('brainErrorDetail', () => {
+  it('points auth errors at the Claude token secret and keeps other errors as they are', () => {
+    expect(brainErrorDetail('Invalid API key · Please run /login')).toMatch(/^Claude token missing or invalid .*claude setup-token/);
+    expect(brainErrorDetail('API Error: 529 overloaded')).toBe('the brain made no move (claude said: "API Error: 529 overloaded")');
   });
 });
