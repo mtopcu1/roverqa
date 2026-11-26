@@ -5,8 +5,8 @@ import {
   agentBadge,
   coverageByArea,
   FINDING_UI,
-  isOpenFinding,
   modeLabel,
+  openFindingsSummary,
   personaName,
   plannedEnd,
   runKindLabel,
@@ -26,7 +26,8 @@ export function Overview() {
   const { runs, current, steps, detail } = useCurrentRun();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
-  const findings = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
+  // The Findings page's query: both pages count the same list.
+  const findings = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const hourStart = Math.floor(now / HOUR) * HOUR;
   const usage = useQ(
     'getUsageSummary',
@@ -40,7 +41,7 @@ export function Overview() {
   const personas = project.data?.personas ?? [];
   const screens = map.data?.screens ?? [];
   const allFindings = findings.data?.items ?? [];
-  const open = allFindings.filter((f) => isOpenFinding(f.status));
+  const openSummary = openFindingsSummary(allFindings);
   const running = agents.filter((a) => a.status === 'busy');
   const stepsHour = steps.filter((s) => Date.parse(s.started_at) >= now - HOUR).length;
   const newScreens = current?.started_at ? screens.filter((s) => s.first_seen_at && s.first_seen_at >= current.started_at!).length : 0;
@@ -99,8 +100,8 @@ export function Overview() {
         <Kpi
           label="Open findings"
           tone="warn"
-          value={open.length}
-          note={`${open.filter((f) => f.status === 'confirmed').length} confirmed · ${open.filter((f) => f.status === 'suspect' || f.status === 'unconfirmed').length} suspect`}
+          value={openSummary.open}
+          note={`${openSummary.confirmed} confirmed · ${openSummary.suspect} suspect`}
         />
         <Kpi label="Claude usage" value={lastLimit ? `${lastLimit.seven_day_pct}%` : '—'} note="of weekly limit" />
       </div>
