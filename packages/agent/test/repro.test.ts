@@ -38,7 +38,7 @@ function plan(): ReproStep[] {
       transition_id: null,
       expected_screen_id: null,
       trigger: false,
-      actions: [{ action_type: 'Input', center: [5, 5], text: '{{cred:demo-user}}', key: null, scroll: null, locate_prompt: 'title' }],
+      actions: [{ action_type: 'Input', center: [5, 5], text: 'Buy milk', key: null, scroll: null, locate_prompt: 'title' }],
       expected_phash: perceptualHash(detail),
     },
     { instruction: 'click Save', transition_id: null, expected_screen_id: null, trigger: true, actions: [tap(3)], expected_phash: null },
@@ -152,6 +152,31 @@ function setup(opts: {
 }
 
 describe('repro runner', () => {
+  it('never types a credential outside the sign-in preamble unless the screen is the sign-in form', async () => {
+    // A recorded step that typed the password into a settings field (a sign-in hop replayed while signed in).
+    const path = plan();
+    path[1] = { ...path[1]!, role: 'step', instruction: 'Type {{cred:demo-user}} and press Enter' };
+    path[1]!.actions = [{ ...path[1]!.actions![0]!, text: '{{cred:demo-user}}' }];
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    for (const d of t.made) {
+      expect(d.performed.join(' ')).not.toContain('s3cret-pass');
+      expect(d.acts.join(' ')).not.toContain('s3cret-pass');
+    }
+    expect(t.vision.prompts.some((p) => p.includes('sign-in'))).toBe(true);
+    expect(attemptsOf(t.link)[0]!.reason).toMatch(/not the sign-in form/);
+  });
+
+  it('types a credential outside the preamble on the sign-in form', async () => {
+    const path = plan();
+    path[1] = { ...path[1]!, role: 'step' };
+    path[1]!.actions = [{ ...path[1]!.actions![0]!, text: '{{cred:demo-user}}' }];
+    // Login check yes, then the symptom yes on the trigger and no on the screen before it.
+    const t = setup({ answers: ['yes', 'yes', 'no'], drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+  });
+
   it('replays the recorded actions on a fresh app per attempt and checks the symptom each time', async () => {
     // Each "yes" is compared with the screen before the trigger ("no" there = caused by the trigger).
     const t = setup({ answers: ['yes', 'no', 'yes', 'no', 'no'], drivers: () => new FakeDriver() });
@@ -160,8 +185,8 @@ describe('repro runner', () => {
     expect(t.resets()).toBe(3);
     expect(t.made).toHaveLength(3);
     expect(t.made.every((d) => d.closed)).toBe(true);
-    // Exact inputs, credentials substituted at typing time; no model-driven acts.
-    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+    // Exact inputs; no model-driven acts.
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type Buy milk', 'tap 3']);
     expect(t.made[0]!.acts).toEqual([]);
     const results = t.link.of('repro.result') as { attempt: unknown }[];
     expect(results.map((x) => ReproAttempt.parse(x.attempt))).toMatchObject([
@@ -324,7 +349,7 @@ describe('repro runner: path execution rules', () => {
     path[2]!.actions![0]!.center = [95, 10];
     const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
     await t.runner.run();
-    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type Buy milk', 'tap 3']);
     const [a] = attemptsOf(t.link);
     expect(a).toMatchObject({ mode: 'replay', outcome: 'reproduced' });
     expect(ReproAttempt.parse(a).located).toEqual([
@@ -340,7 +365,7 @@ describe('repro runner: path execution rules', () => {
     const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
     await t.runner.run();
     expect(t.made[0]!.acts).toEqual(['open the first task']);
-    expect(t.made[0]!.performed).toEqual(['type s3cret-pass', 'tap 3']);
+    expect(t.made[0]!.performed).toEqual(['type Buy milk', 'tap 3']);
   });
 
   it('regression: a map step with no recorded actions runs as an AI step', async () => {

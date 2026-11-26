@@ -168,7 +168,12 @@ describe('session host: automatic recording', () => {
 
   it('substitutes credentials only at typing time and never records values', async () => {
     const { host, hands, link } = make(SCREENS.list, [{ after: SCREENS.detail }]);
+    // The screen is the sign-in form (credentials are typed nowhere else).
+    const responder = vision.responder;
+    vision.responder = (req, i) =>
+      req.prompt.includes('sign-in') ? '{"answer":"yes","explanation":"A sign-in form."}' : responder(req, i);
     await host.call('act', { instruction: 'type {{cred:demo-user}} into Password' });
+    vision.responder = responder;
     expect(hands.acts[0]).toBe('type s3cret-pass into Password');
     expect(JSON.stringify(link.durable)).not.toContain('s3cret-pass');
     const { step } = (link.of('step') as { step: Step }[])[0]!;
