@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-26
 ---
 
 # Agent hosts
@@ -165,6 +165,34 @@ Each host row in **Settings → Agents & hosts** has a menu:
 | Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). A remote update only accepts a new tag of the image the supervisor already runs from. |
 | Drain | Running jobs finish; no new ones start here. |
 | Revoke & remove | The credential stops working at once; the host's jobs fail. On the host: `docker rm -f roverqa-host && docker volume rm roverqa-host`. |
+
+## Slots in the Launch sheet
+
+Each host can run as many agents at once as its **max agents**: one slot per agent. The sidebar shows the slots of every host that can take an agent now, with "N of M free". The **Where** part of the Launch sheet shows them per host:
+
+| Square | Means |
+|---|---|
+| Filled (accent) | An agent is running a job here |
+| Filled (violet) | A verification (repro) job is running here |
+| Highlighted | An agent from this launch starts here now |
+| Dashed | An agent from this launch has to wait for a free slot |
+| Outline | Free |
+| Violet outline | Kept free for verification ([reserved slots](#reserved-slots)) |
+
+- Offline, draining and degraded hosts are listed but their slots don't count.
+- The **manual** host has one slot per agent you started by hand.
+- Change a host's limit in **Settings → Agents & hosts**: host menu → **Set max agents**. The sheet links there ("Limits: Settings › Hosts").
+
+## Reserved slots
+
+A suspect needs verification jobs (replays and cause analysis). Control always starts queued verification jobs before new agents, but it never stops a running job to make room. To keep a repro from waiting until an agent finishes, control keeps slots free for verification.
+
+| Setting | Default | Where |
+|---|---|---|
+| `reserve_verification_slots` | `1` | **Settings → Agents & hosts → Slots kept for verification**, or **Launch → More options → Keep 1 slot for verification** |
+
+- Only applies when the hosts that count have 2 or more slots together. With 1 slot, agents use it.
+- `0` turns it off: launches can use every slot.
 
 ## Other ways to run agents
 
