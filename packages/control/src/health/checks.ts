@@ -235,9 +235,13 @@ export function checkAgents(d: CheckDeps): CheckResult {
   if (connected.length === 0)
     return {
       status: 'warn',
-      detail: 'no agent connected',
+      detail:
+        hosts.hosts > 0 ? `no agent connected · no free slot on ${hosts.hosts} host${hosts.hosts === 1 ? '' : 's'}` : 'no agent connected',
       metric: null,
-      fix: 'docker compose up -d agent   # or: roverqa-agent run --control <CONTROL_URL> with an agent token',
+      fix:
+        hosts.hosts > 0
+          ? 'Every online host is full or its agents have not connected yet: open Hosts, raise Max agents or wait for a job to end.'
+          : 'Start an agent: open Hosts and add a host (App inside the agent: the bundled host joins within a minute of start; if not, check `docker compose logs host`), or run `docker compose up -d agent` with deploy/docker-compose.yml.',
     };
   const ages = connected.map((r) => (r.last_heartbeat_at ? now - Date.parse(r.last_heartbeat_at) : Number.POSITIVE_INFINITY));
   const worst = Math.max(...ages);
