@@ -8,7 +8,7 @@ import type { Clock } from './util/clock.js';
 import { badRequest } from './util/errors.js';
 import { sha256Hex } from './util/ids.js';
 
-const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export class BlobStore {
   constructor(
@@ -35,10 +35,12 @@ export class BlobStore {
   }
 
   /** Store bytes under their hash. Idempotent; rejects a body whose hash doesn't match. */
-  put(sha: string, data: Buffer, mime: string): { stored: boolean; image: ImageRef | null } {
+  put(sha: string, data: Buffer, _mime?: string): { stored: boolean; image: ImageRef | null } {
     if (sha256Hex(data) !== sha) throw badRequest('body does not match the sha256 in the path');
     const dims = imageSize(data);
-    const kind = dims?.mime ?? (IMAGE_MIMES.has(mime) ? mime : mime || 'application/octet-stream');
+    // The type comes from the bytes, never from the uploader: a blob is served on the dashboard's origin, so an
+    // agent-chosen text/html or image/svg+xml would be stored XSS against the admin.
+    const kind = dims?.mime ?? 'application/octet-stream';
     const image: ImageRef | null =
       dims && IMAGE_MIMES.has(dims.mime)
         ? { sha256: sha, mime: dims.mime as ImageRef['mime'], width: dims.width, height: dims.height, masked: false }
