@@ -1,6 +1,7 @@
 import type { Run } from '@roverqa/shared';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
 import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
@@ -29,6 +30,7 @@ export function Runs() {
 function RunList() {
   const projectId = useProjectId();
   const navigate = useNavigate();
+  const openLaunch = useOpenLaunch();
   const now = useNow(10_000);
   const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
@@ -39,7 +41,7 @@ function RunList() {
         title="Runs"
         sub="Every fleet launch, with its report and a step-by-step replay"
         actions={
-          <button type="button" className="btn primary" onClick={() => navigate('/personas#fleet')}>
+          <button type="button" className="btn primary" onClick={() => openLaunch()}>
             New run
           </button>
         }
@@ -59,6 +61,7 @@ function RunList() {
               <th>Screens</th>
               <th>Findings</th>
               <th>Tokens (brain / vision)</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -87,13 +90,31 @@ function RunList() {
                       ? `${fmtTokens(r.report.brain_tokens.input + r.report.brain_tokens.output)} / ${fmtTokens(r.report.vision_tokens.input + r.report.vision_tokens.output)}`
                       : '—'}
                   </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn xs"
+                      title="Open Launch with this run's lines"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openLaunch({ kind: 'run', runId: r.id });
+                      }}
+                    >
+                      Run again
+                    </button>
+                  </td>
                 </tr>
               );
             })}
             {!items.length && !runs.isLoading && (
               <tr>
-                <td colSpan={10} className="muted">
-                  No runs yet.
+                <td colSpan={11}>
+                  <div className="row empty-launch">
+                    <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
+                    <button type="button" className="btn primary sm" onClick={() => openLaunch()}>
+                      ▶ Launch
+                    </button>
+                  </div>
                 </td>
               </tr>
             )}

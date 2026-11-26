@@ -1,5 +1,6 @@
 import type { Finding } from '@roverqa/shared';
 import { Link, useNavigate } from 'react-router';
+import { useOpenLaunch } from '../components/launch/open.js';
 import { Badge, Card, Kpi, PageHead } from '../components/ui.js';
 import {
   agentBadge,
@@ -23,6 +24,7 @@ export function Overview() {
   const projectId = useProjectId();
   const now = useNow(5000);
   const navigate = useNavigate();
+  const openLaunch = useOpenLaunch();
   const { runs, current, steps, detail } = useCurrentRun();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
@@ -76,7 +78,7 @@ export function Overview() {
             >
               Stop run
             </button>
-            <button type="button" className="btn primary" onClick={() => navigate('/personas#fleet')}>
+            <button type="button" className="btn primary" onClick={() => openLaunch()}>
               New run
             </button>
           </>

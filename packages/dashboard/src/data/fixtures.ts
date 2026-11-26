@@ -672,6 +672,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         fleet: (a.body!.fleet as never[]).map((f) => f),
         build_id: a.body!.build_id ?? null,
         changelog: a.body!.changelog ?? null,
+        file_issues: a.body!.file_issues ?? null,
         created_at: t,
         started_at: null,
         ended_at: null,
