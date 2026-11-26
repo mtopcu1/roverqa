@@ -5,7 +5,7 @@
 //   2. stores ROVERQA_VISION_API_KEY (when passed in) as the control secret of the same name and creates or updates
 //      the vision endpoint from ROVER_VISION_* env, its key ref pointing at that secret (so host-started agents,
 //      which only get what control sends, can use it too),
-//   3. creates the project for the app under test (control seeds the five default personas), sets its app mode and
+//   3. creates the project for the app under test (control seeds the ten preset personas), sets its app mode and
 //      app instances (one app per agent, docs/app-modes.md) and stores the app's test credentials,
 //   4. stores CLAUDE_CODE_OAUTH_TOKEN (when passed in) as the control secret of the same name, so it never sits in an
 //      agent's environment or in deploy/.env; control hands it to agents per job,
@@ -31,8 +31,8 @@ const JOIN_TOKEN_FILE = env.ROVERQA_JOIN_TOKEN_FILE ?? '/shared/join-token';
 // The supervisor's state volume, mounted read-only: tells whether it still holds a credential for the host.
 const HOST_STATE_DIR = env.ROVERQA_HOST_STATE_DIR ?? '/host-state';
 const ENDPOINT_ID = env.ROVER_VISION_ENDPOINT_ID ?? 'vep_compose0001';
-// Persona for the optional first run; per_curious0001 is one of control's five default personas.
-const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_curious0001';
+// Persona for the optional first run; per_admin (Sofia) is one of control's ten preset personas.
+const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_admin';
 const PROJECT_NAME = env.ROVERQA_PROJECT_NAME ?? 'Sample app';
 const APP_URL = env.ROVERQA_APP_URL ?? 'http://taskboard:8080';
 // App at a URL (default), App next to Rover or App inside the agent.
@@ -159,7 +159,7 @@ async function main() {
   await api('patch', '/settings', patch);
   log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url} (key ${keyRef})`);
 
-  // 2. project (+ default personas) + credentials
+  // 2. project (+ preset personas) + credentials
   const projects = await api('get', '/projects');
   let project = projects.find((p) => p.name === PROJECT_NAME);
   // Only used when the project has no persona PERSONA_ID (an older control that does not seed defaults, or a custom id).
@@ -188,7 +188,7 @@ async function main() {
     project = await api('post', '/projects', {
       name: PROJECT_NAME,
       target,
-      personas: [], // empty → control seeds its five default personas
+      personas: [], // empty → control seeds its ten preset personas
       vision_roles: visionRoles,
       known_limits: [],
     });

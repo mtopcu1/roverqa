@@ -660,11 +660,13 @@ const personas: Persona[] = [
     system_prompt:
       'You are a curious first-time user of this app. Explore everything, try the obvious things a new user would try, and report anything that looks broken.',
     viewport: { width: 1280, height: 720, device_scale_factor: 1 },
-    hints: [],
+    hints: ['Reads every label', 'Opens menus just to see', 'Fills forms with everyday values'],
     act_granularity: 'coarse',
     locale: 'en-US',
     timezone: 'UTC',
     brain_model: null,
+    avatar: 'student',
+    tagline: 'First visit',
   },
   {
     id: 'per_breaker',
@@ -672,22 +674,26 @@ const personas: Persona[] = [
     system_prompt:
       'You try to break things: empty inputs, very long text, odd characters, double submits, back and forward at bad moments. One action at a time.',
     viewport: { width: 1280, height: 720, device_scale_factor: 1 },
-    hints: [],
+    hints: ['Double submits', 'Pastes very long text', 'Empty forms', 'Back at bad moments'],
     act_granularity: 'fine',
     locale: 'en-US',
     timezone: 'UTC',
     brain_model: null,
+    avatar: 'saboteur',
+    tagline: 'Tries to break things',
   },
   {
     id: 'per_bigscreen',
     name: 'Large-monitor user',
     system_prompt: 'You use the app on a large monitor. Explore normally and watch for layout problems at this size.',
     viewport: { width: 1920, height: 1080, device_scale_factor: 1 },
-    hints: [],
+    hints: ['Wide windows', 'Many columns at once'],
     act_granularity: 'coarse',
     locale: 'en-GB',
     timezone: 'Europe/London',
     brain_model: null,
+    avatar: null,
+    tagline: 'Large monitor',
   },
 ];
 
