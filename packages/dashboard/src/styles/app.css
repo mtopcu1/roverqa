@@ -2048,7 +2048,8 @@ button.finding-row.selected {
 .table.hosts tr.has-fix td {
   border-bottom: 0;
 }
-.table.hosts .fix-row td {
+.table.hosts .fix-row td,
+.table.hosts .slots-row td {
   padding-top: 0;
   padding-left: 30px;
 }
@@ -2943,4 +2944,39 @@ fieldset.seg {
 
 .full-path[open] summary {
   margin-bottom: 8px;
+}
+
+/* Settings › Hosts: the containers under each host (live). */
+.host-slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.host-slot {
+  display: grid;
+  grid-template-columns: auto 72px 84px minmax(0, 1fr) auto 56px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+}
+.host-slot .slot-age {
+  text-align: right;
+}
+.slot-link {
+  color: var(--text-primary);
+}
+@media (max-width: 720px) {
+  .host-slot {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .host-slot .slot-kind,
+  .host-slot .mono {
+    display: none;
+  }
 }

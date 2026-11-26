@@ -394,6 +394,60 @@ describe('scheduling onto hosts', () => {
     expect(starts()).toHaveLength(1);
   });
 
+  it('a job whose container failed to start is placed on another host, and that host keeps its slot', async () => {
+    const { t, link, enroll, startRun, starts, job, now } = setup();
+    const a = await enroll('first', 2);
+    const b = await enroll('second', 1);
+    await startRun(1);
+    expect(starts(a)).toHaveLength(1);
+    const jobId = starts(a)[0]!.payload.agents[0].job_id as string;
+
+    // The start on A fails: the job goes back to the queue and is placed on B in the same tick.
+    expect(() => t.ctl.hosts.onAgentsStarted(a, [{ job_id: jobId, container_id: null, error: 'pull access denied' }])).not.toThrow();
+    expect(starts(b)).toHaveLength(1);
+    expect(job(jobId).status).toBe('assigned');
+    const agentOnB = job(jobId).agent_id!;
+    expect(starts(b)[0]!.payload.agents[0].job_id).toBe(jobId);
+    const hostB = (await t.call('GET', `/api/v1/hosts/${b}`)).body;
+    expect(hostB.agents_running).toBe(1);
+    expect(hostB.agent_ids).toEqual([agentOnB]);
+
+    // B's container comes up and is reported: it belongs to a known slot, so it is not stopped as a stray.
+    t.ctl.hosts.onAgentsStarted(b, [{ job_id: jobId, container_id: 'cb', error: null }]);
+    t.ctl.hosts.onStatus(b, {
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [{ container_id: 'cb', job_id: jobId, image: IMAGE, state: 'running', exit_code: null }],
+    });
+    expect(link.of('agents.stop')).toHaveLength(0);
+    expect(job(jobId).status).toBe('assigned');
+  });
+
+  it('a job a host agent rejects starts again once its old container is gone, never two containers for one job', async () => {
+    const { t, link, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c1', error: null }]);
+    const first = job(jobId).agent_id!;
+
+    // The host has a free slot, but the job's first container still winds down: the job waits in the queue.
+    expect(() => t.ctl.runs.onJobRejected(first, jobId, 'app reset failed')).not.toThrow();
+    expect(job(jobId).status).toBe('queued');
+    expect(starts()).toHaveLength(1);
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(1);
+
+    // The first container exits: the job starts again at once, in a fresh container with a fresh agent.
+    t.ctl.hosts.onAgentExited(hostId, jobId, 0, null);
+    expect(starts()).toHaveLength(2);
+    const second = job(jobId).agent_id!;
+    expect(second).not.toBe(first);
+    expect(job(jobId).status).toBe('assigned');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.agent_ids).toEqual([second]);
+    expect(link.of('agents.stop')).toHaveLength(0);
+  });
+
   it('reconciles: an exited or vanished container fails its job; unknown containers are stopped; a start that never shows up times out', async () => {
     const { t, link, clock, enroll, startRun, starts, job, now } = setup();
     const hostId = await enroll('buildbox', 3);
