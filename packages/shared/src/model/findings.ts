@@ -167,6 +167,11 @@ export const ReproResponse = named(
   z.object({
     /** First visible change after the trigger; null = none within `grace_ms`. */
     response_ms: z.number().int().nonnegative().nullable(),
+    /**
+     * Second-click suspects: the first visible change after a second click on the same element, made when the first
+     * changed nothing within `grace_ms`; null = none within `grace_ms` either. Missing = no second click was made.
+     */
+    second_click_ms: z.number().int().nonnegative().nullable().optional(),
     grace_ms: z.number().int().nonnegative(),
     check_ms: z.number().int().positive(),
   }),

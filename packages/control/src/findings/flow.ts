@@ -37,7 +37,7 @@ import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { backfillSelection, ReproLayers, replayVerdict, setupPath } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
-import { confirmNeed, responseCheck } from './timing.js';
+import { confirmNeed, measuredOutcomes, responseCheck } from './timing.js';
 
 type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
@@ -360,7 +360,10 @@ export class FindingsPipeline implements FindingsFlow {
     const policy = this.d.policy();
     const attempts = f.repro_attempts.filter((a) => a.job_id === job.id);
     const v = replayVerdict(
-      attempts.map((a) => ({ outcome: a.outcome, reason: a.reason ?? null })),
+      measuredOutcomes(
+        f,
+        attempts.map((a) => ({ outcome: a.outcome, reason: a.reason ?? null, response: a.response ?? null })),
+      ).results,
       confirmNeed(f, policy.repro_confirm_min, policy.repro_attempts),
     );
     const summary = `${v.reproduced}/${v.attempts} attempts reproduced${v.attempts > v.reached ? `, ${v.attempts - v.reached} did not reach the trigger` : ''}`;

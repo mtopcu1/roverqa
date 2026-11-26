@@ -32,6 +32,7 @@ import type {
   ReproCandidate,
   ReproHypothesis,
   ReproLayer,
+  ReproResponse,
   ReproStep,
   ScreenDescription,
   SetupAction,
@@ -63,7 +64,7 @@ import {
   sessionSteps,
   toReproStep,
 } from './repro-plan.js';
-import { confirmNeed } from './timing.js';
+import { confirmNeed, disagreeReason, measuredOutcomes } from './timing.js';
 
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 type ScrollState = z.infer<typeof import('@roverqa/shared').ScrollState>;
@@ -351,6 +352,8 @@ type ReproAttemptOutcome = 'reproduced' | 'not_reproduced' | 'inconclusive' | 'p
 export interface AttemptResult {
   outcome: ReproAttemptOutcome | null;
   reason: string | null;
+  /** The trigger's measured response (timing findings and second-click suspects). */
+  response?: ReproResponse | null;
 }
 
 export interface ReplayVerdict {
@@ -889,7 +892,11 @@ export class ReproLayers {
   }
 
   private results(jobId: string): AttemptResult[] {
-    return all<AttemptResult>(this.d.db, 'SELECT outcome, reason FROM repro_attempts WHERE job_id = ? ORDER BY started_at, id', jobId);
+    return all<AttemptResult & { response_json: string | null }>(
+      this.d.db,
+      'SELECT outcome, reason, response_json FROM repro_attempts WHERE job_id = ? ORDER BY started_at, id',
+      jobId,
+    ).map(({ response_json, ...r }) => ({ ...r, response: response_json ? (JSON.parse(response_json) as ReproResponse) : null }));
   }
 
   private need(f: Finding): number {
@@ -912,12 +919,18 @@ export class ReproLayers {
       a.note = `${row.layer}: the analysis job ${job.status} without an answer${job.outcome_summary ? ` (${job.outcome_summary})` : ''}`;
       return this.escalate(this.save(f.id, a));
     }
-    const v = replayVerdict(this.results(job.id), this.need(f));
+    // A finding decided by measuring counts each replay by its measurement (timing.ts).
+    const m = measuredOutcomes(f, this.results(job.id));
+    const v = replayVerdict(m.results, this.need(f));
     a.metrics.replays += v.attempts;
+    // The measurement and the symptom check disagreed and the measurement didn't confirm: more hypotheses would only
+    // repeat the contradiction. Stop with inconclusive and say why.
+    const contradicted = m.disagree > 0 && v.status !== 'reproduced' && verifying(f);
     const lost = `the job ${job.status} without finished attempts${job.outcome_summary ? `: ${job.outcome_summary}` : ''}`;
     if (row.layer === 'full') {
       if (a.stage !== 'full') return f;
       if (v.status === 'reproduced') return this.finishFull(this.save(f.id, a), v);
+      if (contradicted) return this.contradicted(this.save(f.id, a), LAYER_NAME.full, m.disagree);
       a.note = [a.note, `full path: ${v.status === 'error' ? lost : verdictLine(v)}`].filter(Boolean).join('. ');
       return this.noCandidateConfirmed(this.save(f.id, a), v);
     }
@@ -931,6 +944,11 @@ export class ReproLayers {
     if (v.status === 'error') h.note = lost;
     else if (v.status === 'inconclusive') h.note = `inconclusive: ${v.reason}`;
     if (v.status === 'reproduced') return this.finish(this.save(f.id, a), h, !v.verified);
+    if (contradicted) {
+      h.status = 'inconclusive';
+      h.note = `inconclusive: ${disagreeReason(m.disagree)}`;
+      return this.contradicted(this.save(f.id, a), LAYER_NAME[h.layer], m.disagree);
+    }
     // Partial (some but fewer than needed), not reproduced, inconclusive: the next candidate, the next layer.
     return this.next(this.save(f.id, a));
   }
@@ -1005,7 +1023,10 @@ export class ReproLayers {
       f.id,
       a.started_at,
     );
-    const results = jobs.flatMap((j) => this.results(j.job_id));
+    const results = measuredOutcomes(
+      f,
+      jobs.flatMap((j) => this.results(j.job_id)),
+    ).results;
     const reached = results.filter((r) => r.outcome === 'reproduced' || r.outcome === 'not_reproduced').length;
     const anyReproduced = results.some((r) => r.outcome === 'reproduced') || (full?.reproduced ?? 0) > 0;
     a.status = 'done';
@@ -1042,6 +1063,28 @@ export class ReproLayers {
       this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
     }
     this.log('info', 'verification ended without confirmation', { finding_id: f.id, verdict: this.verdicts.get(f.id)?.status });
+    return this.save(f.id, a);
+  }
+
+  /** The measured response and the symptom check disagreed: inconclusive, no further hypotheses. */
+  private contradicted(f: Finding, where: string, disagree: number): Finding {
+    const a = f.repro_analysis!;
+    for (const h of a.hypotheses)
+      if (h.status === 'pending') {
+        h.status = 'skipped';
+        h.note = 'not tried: the measurement and the symptom check disagreed';
+        h.ended_at = this.now();
+      }
+    const reason = `${where}: ${disagreeReason(disagree)}`;
+    a.status = 'done';
+    a.layer = null;
+    a.verified = false;
+    a.flaky = false;
+    a.cause = null;
+    a.note = [reason, a.note].filter(Boolean).join('. ');
+    a.ended_at = this.now();
+    this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
+    this.log('info', 'verification inconclusive: measurement and symptom check disagree', { finding_id: f.id, disagree });
     return this.save(f.id, a);
   }
 

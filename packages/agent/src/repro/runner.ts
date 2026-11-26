@@ -5,7 +5,16 @@
 // from the break on; if that breaks too, an optional brain-guided attempt (signed in first) reproduces from the
 // reported steps. An attempt that never reaches the trigger is `inconclusive` with a reason, never `not_reproduced`.
 import { execFile } from 'node:child_process';
-import type { JobAssignment, LocatedAction, ReplayAction, ReproAttempt, ReproStep, SetupAction, UsageRecord } from '@roverqa/shared';
+import type {
+  JobAssignment,
+  LocatedAction,
+  ReplayAction,
+  ReproAttempt,
+  ReproResponse,
+  ReproStep,
+  SetupAction,
+  UsageRecord,
+} from '@roverqa/shared';
 import type { z } from 'zod';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
@@ -59,14 +68,19 @@ type ResponseCheck = NonNullable<Plan['response_check']>;
 
 /**
  * Did one replay reproduce a timing finding? `slow_response`: the first change came at or after the threshold (or
- * never, within the grace period); `no_reaction`: nothing changed within the grace period. `first_click` (and no
- * check) are decided by the symptom question instead: null.
+ * never, within the grace period); `no_reaction`: nothing changed within the grace period; `first_click`: the first
+ * click changed nothing within the grace period and a second click on the same element did. null: the measurement
+ * decides nothing (a first-click replay where neither click changed anything: no reaction, not this bug).
  */
-export function responseReproduces(check: ResponseCheck, responseMs: number | null): boolean | null {
-  if (check.kind === 'slow_response') return responseMs === null || responseMs >= check.slow_response_ms;
-  if (check.kind === 'no_reaction') return responseMs === null;
-  return null;
+export function responseReproduces(check: ResponseCheck, r: Pick<ReproResponse, 'response_ms' | 'second_click_ms'>): boolean | null {
+  if (check.kind === 'slow_response') return r.response_ms === null || r.response_ms >= check.slow_response_ms;
+  if (check.kind === 'no_reaction') return r.response_ms === null;
+  if (r.response_ms !== null) return false;
+  return r.second_click_ms == null ? null : true;
 }
+
+/** Why a first-click replay is inconclusive: neither click changed anything. */
+export const NEITHER_CLICK = 'neither the first nor a second click changed the screen within the grace period (no reaction)';
 
 export interface ReproJobResult {
   status: 'completed' | 'failed' | 'cancelled';
@@ -120,9 +134,8 @@ export class ReproRunner {
    * cause analysis: reproducing from the reported steps instead would prove nothing about that path.
    */
   private get brain(): BrainRepro | null {
-    // Timing findings are decided by measuring the trigger, which a brain-guided attempt can't do.
-    const timing = this.plan.response_check?.kind === 'slow_response' || this.plan.response_check?.kind === 'no_reaction';
-    return this.plan.purpose === 'shorten' || timing ? null : (this.d.brain ?? null);
+    // Timing findings and second-click suspects are decided by measuring the trigger, which a brain-guided attempt can't do.
+    return this.plan.purpose === 'shorten' || this.plan.response_check ? null : (this.d.brain ?? null);
   }
 
   private now(): number {
@@ -255,6 +268,23 @@ export class ReproRunner {
     }
     // The trigger of a timing finding or a second-click suspect: measure its response instead of the grace wait.
     const check = s.trigger && this.beforeTrigger ? (this.plan.response_check ?? null) : null;
+    const first = await this.perform(h, s, ai, index);
+    if (typeof first === 'string') return first;
+    if (!check) return null;
+    const response_ms = await this.measure(h, this.beforeTrigger!, first.t0, check);
+    this.measured = { response_ms, grace_ms: check.grace_ms, check_ms: check.check_ms };
+    // A second-click suspect whose first click changed nothing for the grace period: click the same element again,
+    // as discovery did, and measure that too. The symptom ("only a second click works") needs both.
+    if (check.kind === 'first_click' && response_ms === null) {
+      const second = await this.perform(h, s, ai, -1);
+      if (typeof second === 'string') return `second click: ${second}`;
+      this.measured.second_click_ms = await this.measure(h, this.beforeTrigger!, second.t0, check);
+    }
+    return null;
+  }
+
+  /** A step's actions, located by description, or as an AI step. Returns when the last one ended (`t0`), or an error. */
+  private async perform(h: ReplayDriver, s: ReproStep, ai: boolean, index: number): Promise<{ t0: number } | string> {
     const actions = s.actions ?? [];
     let t0 = this.now();
     if (!ai && ReproRunner.locatable(actions)) {
@@ -263,22 +293,15 @@ export class ReproRunner {
         const err = await this.performLocated(h, a, index);
         if (err) return err;
       }
-    } else {
-      // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
-      const out = await h.act(substituteCredentials(s.instruction, this.creds), {
-        timeoutMs: this.d.assignment.timeouts.act_ms,
-        credentials: this.creds,
-      });
-      if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
-      t0 = this.now();
+      return { t0 };
     }
-    if (check)
-      this.measured = {
-        response_ms: await this.measure(h, this.beforeTrigger!, t0, check),
-        grace_ms: check.grace_ms,
-        check_ms: check.check_ms,
-      };
-    return null;
+    // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
+    const out = await h.act(substituteCredentials(s.instruction, this.creds), {
+      timeoutMs: this.d.assignment.timeouts.act_ms,
+      credentials: this.creds,
+    });
+    if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
+    return { t0: this.now() };
   }
 
   /**
@@ -374,16 +397,18 @@ export class ReproRunner {
   }
 
   /**
-   * The verdict of a driven path: a timing finding by its measurement (no vision call), anything else by the symptom
-   * question on the final screen.
+   * The verdict of a driven path: a timing finding or a second-click suspect by its measurement (no vision call),
+   * anything else by the symptom question on the final screen.
    */
   private async verdict(h: Hands): Promise<Verdict> {
     const c = this.plan.response_check ?? null;
     const m = this.measured;
     this.measured = null;
-    const byTime = c && m ? responseReproduces(c, m.response_ms) : null;
-    if (c && byTime !== null) {
+    if (c && m) {
       this.beforeTrigger = null;
+      this.captured = null;
+      const byTime = responseReproduces(c, m);
+      if (byTime === null) return { outcome: 'inconclusive', reason: NEITHER_CLICK, vision_check: null, response: m };
       return { outcome: byTime ? 'reproduced' : 'not_reproduced', vision_check: null, response: m };
     }
     if (this.plan.symptom_kind === 'change' && !(this.captured ?? this.beforeTrigger))

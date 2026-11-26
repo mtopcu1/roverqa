@@ -378,8 +378,9 @@ export const JobAssignment = named(
          * Measure the trigger's response on the fresh app: pixel checks every `check_ms` for up to `grace_ms` after
          * the trigger's actions, instead of a fixed settle. `slow_response`: an attempt reproduces when the first
          * change comes at or after `slow_response_ms` (or never); `no_reaction`: when nothing changes within
-         * `grace_ms` (no vision check for either); `first_click`: wait for the first change (or the end of the grace
-         * period), then ask the symptom question as usual. null or missing = the usual settle and symptom question.
+         * `grace_ms` (no vision check for either); `first_click`: when the first click changed nothing within
+         * `grace_ms`, click the same element again and measure that too; reproduces when the first click changed
+         * nothing and the second did (no vision check). null or missing = the usual settle and symptom question.
          */
         response_check: z
           .object({

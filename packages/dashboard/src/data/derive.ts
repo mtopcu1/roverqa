@@ -997,6 +997,13 @@ export function kindBadge(f: Pick<Finding, 'kind' | 'timing'>): { label: string;
   return { label: FINDING_KIND_UI[kind].label, tone: 'danger' };
 }
 
+/** A replay's measurement; a second-click replay also says what the second click did. */
+function measuredText(r: { response_ms: number | null; second_click_ms?: number | null }, at: (ms: number | null) => string): string {
+  if (r.second_click_ms === undefined) return at(r.response_ms);
+  const second = r.second_click_ms === null ? 'no change either' : `first change after ${r.second_click_ms} ms`;
+  return `${at(r.response_ms)}; second click: ${second}`;
+}
+
 /** One row per measurement: discovery, then each finished replay. Empty when the finding was not timed. */
 export function responseRows(
   f: Pick<Finding, 'timing' | 'repro_attempts'>,
@@ -1016,7 +1023,7 @@ export function responseRows(
       .filter((a) => a.outcome !== null && a.outcome !== 'error')
       .map((a, i) => ({
         run: `Replay ${(a.index ?? i) + 1}`,
-        measured: a.response ? at(a.response.response_ms) : 'not measured',
+        measured: a.response ? measuredText(a.response, at) : 'not measured',
         reproduced: a.outcome === 'reproduced',
       })),
   ];
