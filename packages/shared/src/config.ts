@@ -197,6 +197,9 @@ export type Persona = z.infer<typeof Persona>;
 
 export const DEFAULT_MISSION_TIMEOUT_MINUTES = 30;
 
+/** Default of `ProjectConfig.reserve_verification_slots` (capacity.ts). */
+export const DEFAULT_RESERVE_VERIFICATION_SLOTS = 1;
+
 export const MissionMode = named(
   'MissionMode',
   z.object({
@@ -439,6 +442,11 @@ export const ProjectConfig = named(
     known_limits: z.array(z.string()).default([]),
     personas: z.array(Persona).default([]),
     vision_roles: VisionRoles,
+    /**
+     * Free agent slots discovery and mission jobs leave for verification (replays, layers), so findings keep getting
+     * verified during long runs (docs/agent-hosts.md#reserved-slots). Applies from 2 slots in total; never all of them.
+     */
+    reserve_verification_slots: z.number().int().min(0).max(16).default(DEFAULT_RESERVE_VERIFICATION_SLOTS),
     created_at: Timestamp,
   }),
 );

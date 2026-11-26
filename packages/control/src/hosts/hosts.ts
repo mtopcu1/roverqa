@@ -300,10 +300,11 @@ export class Hosts {
       name: 'manual',
       platform: 'manual',
       status: online.length > 0 ? 'online' : 'offline',
-      max_agents: agents.length,
+      // One slot per agent started by hand: the connected ones while any is (offline agents take no jobs).
+      max_agents: online.length > 0 ? online.length : agents.length,
       agents_running: running.length,
       agent_ids: running.map((a) => a.id),
-      slots: [],
+      slots: running.flatMap((a) => this.manualSlot(a) ?? []),
       draining: false,
       agent_image: null,
       version: null,
@@ -318,6 +319,23 @@ export class Hosts {
       enrolled_at: agents[0]!.created_at,
       revoked_at: null,
     };
+  }
+
+  /** The slot view of a busy agent started by hand (no container; the job's assignment time). */
+  private manualSlot(a: Row): HostSlot | null {
+    const j = one<Row>(this.d.db, 'SELECT id, started_at, created_at FROM jobs WHERE id = ?', a.current_job_id);
+    if (!j) return null;
+    const view = this.slotView({
+      job_id: j.id,
+      host_id: MANUAL_HOST_ID,
+      agent_id: a.id,
+      token_id: '',
+      container_id: null,
+      state: 'running',
+      created_at: j.started_at ?? j.created_at,
+      ended_at: null,
+    });
+    return view;
   }
 
   list(): Host[] {
@@ -636,17 +654,28 @@ export class Hosts {
 
   // ------------------------------------------------------------------------------------------- scheduling
 
-  /** Hosts that can take a job now, most free slots first. */
-  private candidates(): { id: string; free: number }[] {
+  /** Hosts that take jobs (online, not draining), with their slots and how many are free. */
+  private schedulable(): { id: string; max: number; free: number }[] {
     return (
       all<Row>(this.d.db, "SELECT * FROM hosts WHERE platform = 'docker' AND revoked_at IS NULL AND draining = 0 ORDER BY created_at, id")
         .map((r) => ({ r, h: this.view(r) }))
         .filter(({ h }) => h.status === 'online')
         // Containers of finished jobs still count until they are gone: never more than max_agents containers.
-        .map(({ r, h }) => ({ id: r.id as string, free: h.max_agents - this.slots(r.id).length }))
-        .filter((c) => c.free > 0)
-        .sort((a, b) => b.free - a.free)
+        .map(({ r, h }) => ({ id: r.id as string, max: h.max_agents, free: Math.max(0, h.max_agents - this.slots(r.id).length) }))
     );
+  }
+
+  /** Hosts that can take a job now, most free slots first. */
+  private candidates(): { id: string; free: number }[] {
+    return this.schedulable()
+      .filter((c) => c.free > 0)
+      .sort((a, b) => b.free - a.free);
+  }
+
+  /** JobPlacer: slots of the hosts that take jobs now, and the free ones (the dispatcher's verification reserve). */
+  capacity(): { total: number; free: number } {
+    const hosts = this.schedulable();
+    return { total: hosts.reduce((n, h) => n + h.max, 0), free: hosts.reduce((n, h) => n + h.free, 0) };
   }
 
   /**

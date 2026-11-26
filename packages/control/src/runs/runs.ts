@@ -1,18 +1,20 @@
 // Runs, jobs and the job queue: start a run (one job per fleet slot), hand queued jobs to idle connected agents as
 // durable `job.assign` frames, track job/session events, enforce timeouts and stop runs gracefully.
-import type {
-  AgentSession,
-  ApiBody,
-  AppAssignment,
-  ControlMessage,
-  Job,
-  JobAppInstance,
-  JobAssignment,
-  JobStatus as JobStatusSchema,
-  Mode,
-  Persona,
-  Run,
-  SessionBriefing,
+import {
+  type AgentSession,
+  type ApiBody,
+  type AppAssignment,
+  type ControlMessage,
+  type Job,
+  type JobAppInstance,
+  type JobAssignment,
+  type JobStatus as JobStatusSchema,
+  type Mode,
+  mayTakeSlot,
+  type Persona,
+  QUEUE_ORDER_SQL,
+  type Run,
+  type SessionBriefing,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import { assignmentRefs } from '../credentials/outbox.js';
@@ -41,6 +43,8 @@ export interface JobPlacer {
   place(job: Job): string | null;
   /** The job ended or went back to the queue; its host slot is freed once the container is gone. */
   release(jobId: string): void;
+  /** Slots of the hosts that take jobs now (online, not draining), and how many of them are free. */
+  capacity?(): { total: number; free: number };
 }
 /** App instances, one job per instance at a time (runs/app-instances.ts). */
 export interface InstanceAllocator {
@@ -129,6 +133,7 @@ export class Runs {
       fleet: body.fleet.map((f) => ({ ...f, count: f.count ?? 1 })) as Run['fleet'],
       build_id: body.build_id ?? null,
       changelog: body.changelog ?? null,
+      file_issues: body.file_issues ?? null,
       created_at: this.now(),
       started_at: null,
       ended_at: null,
@@ -220,6 +225,20 @@ export class Runs {
 
   // ------------------------------------------------------------------------------------------- queue
 
+  /**
+   * Agent slots right now: connected agents started by hand (one slot each; `idle` are the free ones) plus the slots
+   * of hosts that take jobs. Used for the verification reserve (capacity.ts).
+   */
+  private capacity(idle: readonly string[]): { total: number; free: number } | null {
+    // A placer that can't tell its capacity (older test doubles): no reserve.
+    if (this.placer && !this.placer.capacity) return null;
+    const manual = all<Row>(this.db, "SELECT id FROM agents WHERE status IN ('online', 'busy') AND host_id IS NULL").filter((a) =>
+      this.link?.isConnected(a.id),
+    ).length;
+    const hosts = this.placer?.capacity?.() ?? { total: 0, free: 0 };
+    return { total: Math.max(manual, idle.length) + hosts.total, free: idle.length + hosts.free };
+  }
+
   /** Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically. */
   tick(): void {
     this.caps?.evaluate();
@@ -240,12 +259,30 @@ export class Runs {
 
   private assignQueued(): void {
     if (!this.link) return;
-    const queued = all<Row>(this.db, "SELECT id FROM jobs WHERE status = 'queued' ORDER BY priority DESC, created_at, id").map((r) =>
+    // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
+    const queued = all<Row>(this.db, `SELECT id FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map((r) =>
       this.store.job(r.id),
     );
+    if (!queued.length) return;
     let idle = this.idleAgents();
+    const slots = this.capacity(idle);
+    const reserves = new Map<string, number>();
+    const reserveOf = (projectId: string) => {
+      if (!reserves.has(projectId)) {
+        let n = 0;
+        try {
+          n = this.store.project(projectId).reserve_verification_slots;
+        } catch {
+          // A removed project: no reserve (its jobs fail on assignment anyway).
+        }
+        reserves.set(projectId, n);
+      }
+      return reserves.get(projectId)!;
+    };
     for (const job of queued) {
       if (this.caps && !this.caps.canDispatch(job)) continue;
+      // Discovery and missions leave the last free slots to verification (Project.reserve_verification_slots).
+      if (slots && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) continue;
       // No free app instance: the job waits; never two jobs on one app.
       const instance = this.instances ? this.instances.pick(job) : null;
       if (instance === false) continue;
@@ -254,6 +291,7 @@ export class Runs {
         idle = idle.filter((a) => a !== agentId);
         try {
           this.assign(job, agentId, instance);
+          if (slots) slots.free--;
         } catch (e) {
           this.failUnassignable(job, e);
           idle.push(agentId);
@@ -263,6 +301,7 @@ export class Runs {
       // No idle agent: start a fresh one on a host (its job.assign waits in the outbox until it says hello).
       const placed = this.placer?.place(job);
       if (!placed) continue;
+      if (slots) slots.free--;
       try {
         this.assign(job, placed, instance);
       } catch (e) {

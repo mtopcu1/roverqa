@@ -66,11 +66,13 @@ afterEach(async () => {
   cleanup = null;
 });
 
-function setup() {
+/** `reserve`: the project's reserve_verification_slots. Placement tests use 0 (every slot); the reserve has its own. */
+function setup({ reserve = 0 }: { reserve?: number } = {}) {
   const clock = new ManualClock();
   const t = testControl({ clock });
   cleanup = t.close;
   appPerAgent(t.ctl);
+  t.ctl.store.putProject({ ...t.ctl.store.project('prj_taskboard'), reserve_verification_slots: reserve });
   const link = new RecordingLink();
   t.ctl.hosts.link = link;
   const now = () => clock.now().toISOString();
@@ -499,6 +501,26 @@ describe('revoke and remove', () => {
   });
 });
 
+describe('slots reserved for verification', () => {
+  it('discovery leaves the last free slot of the hosts free; capacity counts only hosts that take jobs', async () => {
+    const { t, enroll, startRun, starts } = setup({ reserve: 1 });
+    await enroll('buildbox', 2);
+    const broken = await enroll('brokenbox', 4, { docker: { ...dockerOk, image_present: false } });
+    expect(t.ctl.hosts.capacity()).toEqual({ total: 2, free: 2 });
+    await startRun(3);
+    expect(starts()).toHaveLength(1);
+    expect(starts(broken)).toHaveLength(0);
+    expect(t.ctl.hosts.capacity()).toEqual({ total: 2, free: 1 });
+  });
+
+  it('a single slot still runs discovery', async () => {
+    const { enroll, startRun, starts } = setup({ reserve: 1 });
+    await enroll('buildbox', 1);
+    await startRun(2);
+    expect(starts()).toHaveLength(1);
+  });
+});
+
 describe('manual pseudo-host', () => {
   it('groups agents started by hand; hidden while there are none', async () => {
     const { t } = setup();
@@ -513,6 +535,30 @@ describe('manual pseudo-host', () => {
     expect(list[0]).toMatchObject({ id: MANUAL_HOST_ID, platform: 'manual', status: 'online', max_agents: 1 });
     expect((await t.call('GET', `/api/v1/hosts/${MANUAL_HOST_ID}`)).status).toBe(200);
     expect((await t.call('POST', `/api/v1/hosts/${MANUAL_HOST_ID}/revoke`)).status).toBe(400);
+  });
+
+  it('one slot per connected agent; a busy agent shows its job as a slot', async () => {
+    const { t } = setup();
+    const add = (id: string, status: string) =>
+      t.ctl.db
+        .prepare(
+          "INSERT INTO agents (id, name, platform, version, status, token_id, created_at) VALUES (?, ?, 'linux-container', '0.1.0', ?, NULL, ?)",
+        )
+        .run(id, id, status, '2026-11-24T09:00:00.000Z');
+    add('agt_manual1', 'online');
+    add('agt_manual2', 'online');
+    add('agt_manual3', 'offline');
+    const run = t.ctl.runs.startRun('prj_taskboard', {
+      fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const [job] = t.ctl.store.jobsOfRun(run.id);
+    t.ctl.store.putJob({ ...job!, agent_id: 'agt_manual1', status: 'running' });
+    t.ctl.db.prepare("UPDATE agents SET current_job_id = ?, status = 'busy' WHERE id = 'agt_manual1'").run(job!.id);
+    const manual = (await t.call('GET', `/api/v1/hosts/${MANUAL_HOST_ID}`)).body;
+    expect(manual).toMatchObject({ max_agents: 2, agents_running: 1 });
+    expect(manual.slots).toEqual([
+      expect.objectContaining({ job_id: job!.id, agent_id: 'agt_manual1', kind: 'discovery', container_id: null }),
+    ]);
   });
 });
 
