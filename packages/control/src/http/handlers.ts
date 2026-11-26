@@ -22,6 +22,7 @@ import { streamSSE } from 'hono/streaming';
 import { SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
+import { noGitHubRepo } from '../github/errors.js';
 import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
@@ -309,7 +310,7 @@ export const handlers: Handlers = {
   },
   syncIssues: async (ctl, { params }) => {
     const p = ctl.store.project(params.project_id!);
-    if (!p.github) throw new ControlError('unavailable', `project ${p.id} has no GitHub target configured`);
+    if (!p.github) throw noGitHubRepo();
     return ctl.findingsFlow.syncIssues(p.id); // 503 when the token is not set
   },
   updateProject: (ctl, { params, body }) => {
