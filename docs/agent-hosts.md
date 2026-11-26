@@ -162,7 +162,7 @@ Each host row in **Settings → Agents & hosts** has a menu:
 |---|---|
 | Set max agents | The new limit applies at once. Running jobs are never stopped. `0` takes no jobs. |
 | Run doctor | Host checks plus `roverqa-agent doctor` in a throwaway agent container. The first failing check shows up as the fix hint. |
-| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). |
+| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). A remote update only accepts a new tag of the image the supervisor already runs from. |
 | Drain | Running jobs finish; no new ones start here. |
 | Revoke & remove | The credential stops working at once; the host's jobs fail. On the host: `docker rm -f roverqa-host && docker volume rm roverqa-host`. |
 
