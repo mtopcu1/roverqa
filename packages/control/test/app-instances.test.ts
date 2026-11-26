@@ -1,8 +1,9 @@
 // App instances (docs/app-modes.md#one-app-per-agent): listing, the dashboard's Check, and the shared helpers.
 import { type AppInstance, appInstanceKey, appInstanceProblems, appInstances, type Job, type ProjectConfig } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AppInstances } from '../src/runs/app-instances.js';
-import { testControl } from './helpers/control.js';
+import { AppInstances, LOST_AGENT_MS } from '../src/runs/app-instances.js';
+import { ManualClock } from '../src/util/clock.js';
+import { appPerAgent, testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 
 const A1: AppInstance = {
@@ -277,5 +278,41 @@ describe('allocation: one app instance per job', () => {
     t.ctl.store.putJob({ ...c, status: 'running', app_instance: { id: 'verify', url: V.url } });
     ai.sweep();
     expect(lost).toEqual([{ id: a.id, detail: expect.stringMatching(/agent lost.*app-1 is freed/) }]);
+  });
+});
+
+describe('lost agents without an app instance', () => {
+  it('App inside the agent: the job of an agent offline for more than 10 min fails, and its run ends', () => {
+    const clock = new ManualClock('2026-11-25T12:00:00.000Z');
+    const t = testControl({ clock });
+    try {
+      appPerAgent(t.ctl);
+      const P = fixtures().project.id;
+      const run = t.ctl.runs.startRun(P, {
+        fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+      } as never);
+      const [j] = t.ctl.store.jobsOfRun(run.id);
+      t.ctl.db
+        .prepare(
+          "INSERT INTO agents (id, name, platform, version, status, current_job_id, last_heartbeat_at, created_at) VALUES ('agt_gone', 'gone', 'linux-container', '0', 'offline', ?, ?, ?)",
+        )
+        .run(j!.id, clock.now().toISOString(), clock.now().toISOString());
+      t.ctl.store.putJob({ ...j!, agent_id: 'agt_gone', status: 'running', started_at: clock.now().toISOString(), app_instance: null });
+      t.ctl.store.putRun({ ...t.ctl.store.run(run.id), status: 'running' });
+
+      clock.advance(LOST_AGENT_MS - 1);
+      t.ctl.runs.tick();
+      expect(t.ctl.store.job(j!.id).status).toBe('running');
+
+      clock.advance(2);
+      t.ctl.runs.tick();
+      const failed = t.ctl.store.job(j!.id);
+      expect(failed.status).toBe('failed');
+      expect(failed.outcome_summary).toMatch(/^agent lost: offline for more than 10 min/);
+      expect(failed.outcome_summary).not.toMatch(/instance/);
+      expect(t.ctl.store.run(run.id).status).not.toBe('running');
+    } finally {
+      t.close();
+    }
   });
 });
