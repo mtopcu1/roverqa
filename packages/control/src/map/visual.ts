@@ -10,6 +10,7 @@
 // empty state looks different). Overlays over the same page look alike, so overlay identity stays with the
 // description (`overlay` name), never with the picture.
 import { PNG } from 'pngjs';
+import { imageSize, imageWithinLimits } from '../blobs.js';
 
 /** Bump when the signature changes; stored signatures with another version are recomputed. */
 export const VISUAL_VERSION = 1;
@@ -23,6 +24,9 @@ const STEP = 2;
 
 /** Edge-density grid of a PNG, quantised to bytes (GRID_W × GRID_H). null when the image can't be decoded. */
 export function visualSignature(png: Buffer): Uint8Array | null {
+  // Check the header before decoding: a small file can claim gigabytes of pixels (decompression bomb).
+  const dims = imageSize(png);
+  if (dims?.mime !== 'image/png' || !imageWithinLimits(dims)) return null;
   let img: PNG;
   try {
     img = PNG.sync.read(png);

@@ -4,6 +4,7 @@
 // Pure and browser-safe: images come in through `readImage`, so the dashboard's fixture mode can build the same file.
 import type { AppendixStep, EvidenceStep, ImageRef, Severity } from '@roverqa/shared';
 import { PDFDocument, type PDFFont, type PDFImage, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
+import { safeToDecode } from '../blobs.js';
 
 export interface ReproPdfInput {
   finding: { id: string; title: string; severity: Severity; status: string };
@@ -67,6 +68,11 @@ export async function buildReproPdf(input: ReproPdfInput): Promise<Uint8Array> {
     if (images.has(img.sha256)) return images.get(img.sha256)!;
     const bytes = input.readImage(img.sha256);
     let out: PDFImage | null = null;
+    // Never decode an image whose header is over the limits (decompression bomb): it gets the missing-image note.
+    if (bytes && !safeToDecode(bytes)) {
+      images.set(img.sha256, null);
+      return null;
+    }
     try {
       if (bytes && img.mime === 'image/png') out = await doc.embedPng(bytes);
       else if (bytes && img.mime === 'image/jpeg') out = await doc.embedJpg(bytes);
