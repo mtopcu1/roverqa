@@ -158,4 +158,26 @@ describe('blob uploader', () => {
     expect(up.pending).toBe(0);
     expect(control.blobs.get(sha)?.toString()).toBe('png-bytes');
   });
+
+  it('drops a blob control refuses for good and uploads the rest', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const bad = '0'.repeat(64);
+    const good = 'f'.repeat(64);
+    const stored: string[] = [];
+    const fake = (async (url: string) => {
+      if (url.endsWith(bad)) return new Response('{"error":{"code":"bad_request","message":"image too large"}}', { status: 400 });
+      stored.push(url.slice(-64));
+      return new Response(null, { status: 201 });
+    }) as unknown as typeof fetch;
+    const logs: string[] = [];
+    const up = new BlobUploader(dir, 'http://control', 'tok', fake, (m) => logs.push(m));
+    up.put(bad, Buffer.from('bomb'));
+    up.put(good, Buffer.from('ok'));
+    await up.drain();
+    await up.drain(); // the pass scheduled by the second put
+    expect(stored).toEqual([good]);
+    expect(up.pending).toBe(0);
+    expect(up.refused).toBe(1);
+    expect(logs.join('\n')).toMatch(/refused blob 0+ \(HTTP 400\): .*image too large/);
+  });
 });

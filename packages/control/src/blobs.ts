@@ -10,6 +10,23 @@ import { sha256Hex } from './util/ids.js';
 
 export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
+/**
+ * Largest image control stores or decodes. A screenshot is a viewport (1920 × 1080 at scale 2 is 8.3 MP); a decoded
+ * image costs width × height × 4 bytes, so a tiny compressed file with a huge header would otherwise take gigabytes.
+ */
+export const MAX_IMAGE_SIDE = 8192;
+export const MAX_IMAGE_PIXELS = 40_000_000;
+
+export function imageWithinLimits(d: { width: number; height: number }): boolean {
+  return d.width <= MAX_IMAGE_SIDE && d.height <= MAX_IMAGE_SIDE && d.width * d.height <= MAX_IMAGE_PIXELS;
+}
+
+/** Header dimensions of a PNG or JPEG that is safe to decode; false when the header is missing or over the limits. */
+export function safeToDecode(b: Uint8Array): boolean {
+  const d = imageSize(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+  return !!d && d.mime !== 'image/webp' && imageWithinLimits(d);
+}
+
 export class BlobStore {
   constructor(
     private db: Db,
@@ -38,6 +55,10 @@ export class BlobStore {
   put(sha: string, data: Buffer, _mime?: string): { stored: boolean; image: ImageRef | null } {
     if (sha256Hex(data) !== sha) throw badRequest('body does not match the sha256 in the path');
     const dims = imageSize(data);
+    if (dims && !imageWithinLimits(dims))
+      throw badRequest(
+        `image too large: ${dims.width} × ${dims.height} (at most ${MAX_IMAGE_SIDE} px a side and ${MAX_IMAGE_PIXELS / 1e6} MP)`,
+      );
     // The type comes from the bytes, never from the uploader: a blob is served on the dashboard's origin, so an
     // agent-chosen text/html or image/svg+xml would be stored XSS against the admin.
     const kind = dims?.mime ?? 'application/octet-stream';
@@ -60,7 +81,7 @@ export class BlobStore {
 
 /** Width/height from PNG, JPEG or WebP headers; null for anything else. */
 export function imageSize(b: Buffer): { mime: string; width: number; height: number } | null {
-  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47)
+  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47 && b.toString('ascii', 12, 16) === 'IHDR')
     return { mime: 'image/png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
     let i = 2;
