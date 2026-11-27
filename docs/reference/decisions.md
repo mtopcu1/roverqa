@@ -15,6 +15,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | D7 | **Raw records get agent-generated ids** (steps, observations, findings, usage). | Upload after a disconnect is an idempotent upsert; the brain gets a finding id immediately even when control is offline. |
 | D8 | Timestamps are ISO-8601 UTC strings; durations are integer ms; tokens are integers. | JSON-native and sortable as text in SQLite. |
 | D9 | Images and other blobs are **content-addressed by SHA-256**. `ImageRef` carries hash, mime and size, and for crops the parent hash plus rect. | Deduplicates identical screenshots for free; stable links; the identical-screenshot skip needs hashes anyway. |
+| D10 | **Fork PRs never run on self-hosted runners.** Every `runs-on` that reads `RQ_RUNS_ON` / `RQ_RUNS_ON_E2E` is guarded with `github.event.pull_request.head.repo.full_name == github.repository && … \|\| 'ubuntu-latest'`; `scripts/ci/check-runs-on.mjs` in the `check` job fails on an unguarded one. Since a fork PR runs its own workflow files, the repo setting "require approval for outside contributors" and ephemeral runners stay necessary ([CONTRIBUTING.md](../../CONTRIBUTING.md#where-ci-runs)). [`.github/workflows/*.yml`] | A fork's `pnpm install`, tests and `e2e/run.sh` (Docker) would otherwise run on persistent machines with Docker access once the repo is public. |
 
 ## Protocol (agent ↔ control)
 
