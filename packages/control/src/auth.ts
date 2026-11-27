@@ -1,6 +1,7 @@
 // Access (decision R10): one admin with a password set at first start → session cookie; bearer API tokens for
 // automation; agent tokens (separate scope) only for the agent transport. Only token hashes are stored.
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { MIN_ADMIN_PASSWORD_LENGTH } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
 import { all, one, type Row } from './store/rows.js';
 import type { Clock } from './util/clock.js';
@@ -61,10 +62,44 @@ export class Auth {
     return timingSafeEqual(expected, got);
   }
 
+  /**
+   * Apply ROVERQA_ADMIN_PASSWORD at start: it sets the password on first start, and replaces it later when it no
+   * longer matches (then every session is signed out). Returns what happened.
+   */
+  applyEnvPassword(password: string): 'set' | 'changed' | 'unchanged' {
+    if (this.isFirstStart()) {
+      this.setPassword(password);
+      return 'set';
+    }
+    if (this.checkPassword(password)) return 'unchanged';
+    this.setPassword(password);
+    this.logoutAll();
+    return 'changed';
+  }
+
+  /**
+   * Change the password: needs the current one. Every session except `keepSessionId` (the caller's, if any) is
+   * signed out.
+   */
+  changePassword(current: string, next: string, keepSessionId: string | null): void {
+    if (!this.checkPassword(current)) throw new ControlError('forbidden', 'current password is wrong');
+    if (next.length < MIN_ADMIN_PASSWORD_LENGTH)
+      throw new ControlError('bad_request', `new password: at least ${MIN_ADMIN_PASSWORD_LENGTH} characters`);
+    if (next === current) throw new ControlError('bad_request', 'new password is the same as the current one');
+    this.setPassword(next);
+    this.db.prepare('DELETE FROM admin_sessions WHERE id != ?').run(keepSessionId ? sha256Hex(keepSessionId) : '');
+  }
+
+  /** Sign out every session, including the caller's. Returns how many were signed out. */
+  logoutAll(): number {
+    return this.db.prepare('DELETE FROM admin_sessions').run().changes as number;
+  }
+
   /** Login. On first start the given password becomes the admin password. */
   login(password: string): { session_id: string; expires_at: string } {
     if (this.isFirstStart()) this.setPassword(password);
     else if (!this.checkPassword(password)) throw new ControlError('unauthorized', 'wrong password');
+    this.db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').run(this.now());
     const id = randomBytes(24).toString('base64url');
     const expires_at = new Date(this.clock.now().getTime() + SESSION_TTL_MS).toISOString();
     this.db.prepare('INSERT INTO admin_sessions (id, expires_at) VALUES (?, ?)').run(sha256Hex(id), expires_at);

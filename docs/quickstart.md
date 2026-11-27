@@ -75,7 +75,7 @@ flowchart LR
 
    These lines are already in the file: change their values in place, don't add second copies.
 
-   - `<ADMIN_PASSWORD>`: the dashboard login. Control keeps the value from its **first** start: changing it later only works after `down -v` (deletes all data).
+   - `<ADMIN_PASSWORD>`: the dashboard login, at least 12 characters (e.g. `openssl rand -base64 24`). Control applies it at every start, so to change it later, edit it here and run `up -d` again ([change the admin password](settings.md#change-the-admin-password)).
    - `<ENCRYPTION_KEY>`: any long random string, e.g. from `openssl rand -hex 32`. Keep it.
    - `<VISION_BASE_URL>`: the endpoint, ending in `/v1`. Self-hosted: `http://<GPU_HOST>:8000/v1`, with `<GPU_HOST>` as **the containers see it** (not `localhost`). A server on this same machine: `172.17.0.1` on Linux (it must listen on all interfaces, not only `127.0.0.1`), `host.docker.internal` on Docker Desktop. OpenRouter: `https://openrouter.ai/api/v1`.
    - `<VISION_MODEL>`: the model exactly as `/models` lists it, e.g. `Qwen/Qwen3-VL-8B-Instruct-FP8` (vLLM) or `qwen/qwen3-vl-8b-instruct` (OpenRouter).
@@ -265,7 +265,7 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | Error | Fix |
 |---|---|
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | You skipped step 3/4: create `deploy/.env` from `deploy/.env.example`. |
-| `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` (or `401 … wrong password`) | Control keeps the password from its first start. Put the first value back in `deploy/.env`, or start over with `down -v` (deletes all data). |
+| `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` (or `401 … wrong password`) | The password was changed in the dashboard after control started. Run `docker compose -f deploy/docker-compose.yml up -d --force-recreate control`: control applies the `deploy/.env` value at start, then run `up -d` again. |
 | Build fails with `self-signed certificate in certificate chain` or apt can't reach its mirrors | Your network re-signs or filters HTTPS (corporate proxy). Build on a network without it, or set `ROVERQA_AGENT_BASE` to the published agent image ([.env.example](../deploy/.env.example)) to skip the heaviest build. |
 | **Settings → Health**, embedder row: `ENOTFOUND huggingface.co` or `fetch failed` | Control downloads the embedder from `huggingface.co` on first start. Allow that host, then restart control. |
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
@@ -286,7 +286,7 @@ More: [troubleshooting.md](troubleshooting.md).
 
 | Variable in `deploy/.env` | Default | Meaning |
 |---|---|---|
-| `ROVERQA_ADMIN_PASSWORD` | required | Dashboard login; bootstrap uses it for the API |
+| `ROVERQA_ADMIN_PASSWORD` | required | Dashboard login; bootstrap uses it for the API. Applied at every start: a new value replaces the password and signs every session out |
 | `ROVERQA_ENCRYPTION_KEY` | required | Secret-store key: encrypts secrets and test credentials at rest |
 | `ROVER_VISION_BASE_URL`, `ROVER_VISION_MODEL` | required | Vision endpoint (OpenAI-compatible) |
 | `ROVERQA_VISION_API_KEY` | `none` | The vision key. Bootstrap stores it as the secret `ROVERQA_VISION_API_KEY` on every `up`; agents get it per job |

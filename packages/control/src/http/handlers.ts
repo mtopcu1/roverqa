@@ -269,6 +269,21 @@ export const handlers: Handlers = {
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return { ok: true };
   },
+  changePassword: (ctl, { c, body, caller }) => {
+    ctl.auth.changePassword(
+      body.current_password,
+      body.new_password,
+      caller.via === 'session' ? (getCookie(c, SESSION_COOKIE) ?? null) : null,
+    );
+    ctl.log('info', 'admin password changed; other sessions signed out', { via: caller.via });
+    return { ok: true };
+  },
+  logoutAll: (ctl, { c, caller }) => {
+    const signed_out = ctl.auth.logoutAll();
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    ctl.log('info', 'all admin sessions signed out', { via: caller.via, signed_out });
+    return { ok: true, signed_out };
+  },
   getMe: (ctl, { caller }) => ({ user: 'admin', via: caller.via === 'token' ? 'token' : 'session', first_start: ctl.auth.isFirstStart() }),
   listTokens: (ctl) => ctl.auth.tokens(),
   createToken: (ctl, { body }) => ctl.auth.createToken(body.name, body.scope),
@@ -547,8 +562,16 @@ export const handlers: Handlers = {
       },
     });
   },
-  streamEvents: (ctl, { c, params }) => {
+  streamEvents: (ctl, { c, params, caller }) => {
     projectExists(ctl, params.project_id!);
+    // A stream ends once its session is signed out (logout-all, password change) or its token is revoked.
+    const sid = getCookie(c, SESSION_COOKIE);
+    const stillAllowed = () =>
+      caller.via === 'session'
+        ? !!sid && ctl.auth.checkSession(sid)
+        : caller.via === 'token'
+          ? !ctl.auth.token(caller.token_id)?.revoked_at
+          : false;
     return streamSSE(c, async (stream) => {
       const pending: LiveEvent[] = [];
       let wake: (() => void) | null = null;
@@ -564,6 +587,7 @@ export const handlers: Handlers = {
       });
       await stream.writeSSE({ event: 'ready', data: JSON.stringify({ map_version: ctl.map.mapVersion(params.project_id!) }) });
       while (open) {
+        if (!stillAllowed()) break;
         while (pending.length > 0) {
           const e = pending.shift()!;
           await stream.writeSSE({ event: e.type, data: JSON.stringify(e) });

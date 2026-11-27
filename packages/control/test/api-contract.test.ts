@@ -60,6 +60,13 @@ describe('API contract', () => {
     await op('logout', '/api/v1/auth/logout', { headers: { authorization: '', cookie } });
     expect((await t.app.request('/api/v1/auth/me', { headers: { cookie } })).status).toBe(401);
     expect((await op('getMe', '/api/v1/auth/me')).via).toBe('token');
+    await op('changePassword', '/api/v1/auth/password', {
+      body: { current_password: 'wrong', new_password: 'pw-2-long-enough' },
+      expect: 403,
+    });
+    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'short' }, expect: 400 });
+    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'pw-2-long-enough' } });
+    expect(await op('logoutAll', '/api/v1/auth/logout-all')).toEqual({ ok: true, signed_out: 0 });
   });
 
   it('tokens', async () => {
