@@ -2,7 +2,7 @@
   "name": "@roverqa/shared",
   "version": "0.0.0",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "description": "Rover QA contract: zod schemas and TS types for config, data model, agent protocol, REST API and MCP tools.",
   "type": "module",
   "exports": {

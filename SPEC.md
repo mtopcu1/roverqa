@@ -1,7 +1,7 @@
 # Rover QA: M1 specification
 
 Status: M1 specification, draft v2 (2026-11-24): includes the results of the first spike (§20). Where §20 conflicts with earlier sections, §20 wins. Contract and scaffold: see [docs/reference/architecture.md](docs/reference/architecture.md) and [docs/reference/decisions.md](docs/reference/decisions.md).
-Licence: Apache-2.0. CLI: `roverqa`.
+Licence: AGPL-3.0-only, with commercial licences available (see LICENSING.md). CLI: `roverqa`.
 
 ## 1. What Rover QA is
 Rover QA is a generic, open-source, self-hosted AI tester. It uses an app the way an end user does, purely by looking at the screen. It remembers where it has been and reports bugs as GitHub issues with evidence, for developers or fixing agents to pick up. It runs continuously, in fleets of configurable personas, and is controlled from a web dashboard.
