@@ -89,7 +89,7 @@ export function buildOpenApi(): Json {
       title: 'Rover QA control API',
       version: API_VERSION,
       description: `Generated from @roverqa/shared zod schemas. Agent protocol version ${PROTOCOL_VERSION}. Do not edit by hand; run \`pnpm gen\`.`,
-      license: { name: 'Apache-2.0', identifier: 'Apache-2.0' },
+      license: { name: 'AGPL-3.0-only', identifier: 'AGPL-3.0-only' },
     },
     servers: [{ url: '/' }],
     security: [{ session: [] }, { bearer: [] }],

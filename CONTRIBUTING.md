@@ -111,6 +111,12 @@ This repository is public and must stay generic.
 
 Don't open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
 
-## License
+## Licence and contributor agreement
 
-By contributing you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).
+Rover QA is released under the [GNU AGPL-3.0](LICENSE) and is also offered under commercial licences (see [LICENSING.md](LICENSING.md)). To make that possible, every contributor signs the [Contributor Licence Agreement](CLA.md) once.
+
+1. Open your pull request as usual.
+2. A bot comments with a link to the agreement.
+3. Reply to that comment with the exact sentence the bot shows. It records your signature in this repository.
+
+You keep the copyright on your work. The agreement lets the project distribute your contribution under the AGPL and under commercial licences. The check is quick and applies to all your later pull requests.

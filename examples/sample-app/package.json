@@ -2,7 +2,7 @@
   "name": "taskboard-sample-app",
   "version": "1.0.0",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "description": "TaskBoard: a small task tracker used as a sample target app for Rover QA.",
   "type": "module",
   "engines": {

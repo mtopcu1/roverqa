@@ -5,8 +5,8 @@
     "version": "0.1.0",
     "description": "Generated from @roverqa/shared zod schemas. Agent protocol version 1. Do not edit by hand; run `pnpm gen`.",
     "license": {
-      "name": "Apache-2.0",
-      "identifier": "Apache-2.0"
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
     }
   },
   "servers": [

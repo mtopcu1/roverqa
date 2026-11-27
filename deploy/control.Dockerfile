@@ -60,5 +60,5 @@ LABEL org.opencontainers.image.title="roverqa-control" \
       org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
       org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
       org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
-      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.vendor="Rover QA"
