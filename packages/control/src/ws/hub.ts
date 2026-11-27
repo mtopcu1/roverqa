@@ -4,7 +4,7 @@
 //   durable frames: per-direction seq, cumulative ack, resend after reconnect
 //   rpc.request → rpc.response, heartbeat → heartbeat.ack, offline after MISSED_HEARTBEATS_OFFLINE
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
@@ -232,16 +232,31 @@ export class AgentHub implements AgentLink {
       this.reject(c, 'bad_token', `agent ${agentId} belongs to another token`, CloseCode.badToken);
       return;
     }
+    // Agents can share one token (compose), so the token alone doesn't prove which agent is talking: claiming an
+    // existing id also needs the resume token control gave that agent in its last welcome.
+    if (h.agent_id && existing?.resume_token && !resumeTokenMatches(existing.resume_token as string, h.resume.resume_token)) {
+      this.log('warn', 'agent claimed an existing agent id without its resume token: rejected', { agent_id: agentId });
+      this.reject(
+        c,
+        'bad_token',
+        `agent ${agentId}: resume token does not match (if this agent lost its state, clear its buffer directory to register as a new agent)`,
+        CloseCode.badToken,
+      );
+      return;
+    }
     agentId ??= newId('agent', this.d.clock.now().getTime());
-    const resumeToken = randomBytes(18).toString('base64url');
+    // The resume token stays the same across reconnects (a lost welcome must not lock the agent out); only its hash
+    // is stored. A first contact, a host-started agent's first hello, or a row from before hashing gets a new one.
+    const resumeToken =
+      h.agent_id && existing?.resume_token && h.resume.resume_token ? h.resume.resume_token : randomBytes(18).toString('base64url');
     if (existing) {
       db.prepare(
         "UPDATE agents SET name = ?, platform = ?, version = ?, token_id = ?, resume_token = ?, last_heartbeat_at = ?, status = CASE WHEN current_job_id IS NULL THEN 'online' ELSE 'busy' END WHERE id = ?",
-      ).run(h.agent_name, h.platform, h.agent_version, c.tokenId, resumeToken, now, agentId);
+      ).run(h.agent_name, h.platform, h.agent_version, c.tokenId, hashResumeToken(resumeToken), now, agentId);
     } else {
       db.prepare(
         "INSERT INTO agents (id, name, platform, version, status, token_id, last_heartbeat_at, resume_token, created_at) VALUES (?, ?, ?, ?, 'online', ?, ?, ?, ?)",
-      ).run(agentId, h.agent_name, h.platform, h.agent_version, c.tokenId, now, resumeToken, now);
+      ).run(agentId, h.agent_name, h.platform, h.agent_version, c.tokenId, now, hashResumeToken(resumeToken), now);
     }
     const prev = this.conns.get(agentId);
     if (prev && prev !== c) {
@@ -529,4 +544,18 @@ function rpcCode(code: ControlError['code']): 'not_found' | 'invalid_params' | '
     default:
       return 'internal';
   }
+}
+
+const RESUME_HASH_PREFIX = 'sha256:';
+
+function hashResumeToken(token: string): string {
+  return RESUME_HASH_PREFIX + createHash('sha256').update(token).digest('hex');
+}
+
+/** Constant-time check of a presented resume token against the stored one (a hash; plain text in rows from before). */
+export function resumeTokenMatches(stored: string, presented: string | null): boolean {
+  if (!presented) return false;
+  const want = Buffer.from(stored.startsWith(RESUME_HASH_PREFIX) ? stored : hashResumeToken(stored));
+  const got = Buffer.from(hashResumeToken(presented));
+  return want.length === got.length && timingSafeEqual(want, got);
 }
