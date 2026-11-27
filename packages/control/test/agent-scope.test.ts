@@ -190,4 +190,53 @@ describe('agent scoping', () => {
     await victim.close();
     await rogue.close();
   });
+
+  it("refuses an agent that claims another agent's id with the same token", async () => {
+    await startDiscoveryRun();
+    const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim', manualAck: true });
+    expect((await victim.connect()).type).toBe('welcome');
+    const v = await jobOf(victim);
+    // Same (shared) token, the victim's id, but not its resume token.
+    for (const resumeToken of [null, 'guessed-token']) {
+      const rogue = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'rogue' });
+      rogue.agentId = victim.agentId;
+      rogue.resumeToken = resumeToken;
+      const reply = await rogue.connect();
+      expect(reply).toMatchObject({ type: 'reject', payload: { code: 'bad_token' } });
+      expect(rogue.received.some((m) => m.type === 'job.assign')).toBe(false);
+      await rogue.close();
+    }
+    // The victim keeps its connection and its job.
+    expect(victim.connected).toBe(true);
+    expect(victim.closeCode).toBeNull();
+    expect(srv.control.db.prepare('SELECT current_job_id FROM agents WHERE id = ?').get(victim.agentId)).toEqual({
+      current_job_id: v.job.id,
+    });
+    // The real agent resumes with its own token and gets its unacked job back.
+    await victim.close();
+    victim.lastControlSeq = 0; // never acked: control resends the job
+    const since = victim.received.length;
+    expect((await victim.connect()).type).toBe('welcome');
+    const again = await victim.waitFor((m) => m.type === 'job.assign', { since });
+    expect((again as Extract<ControlMessage, { type: 'job.assign' }>).payload.job.id).toBe(v.job.id);
+    // Only a hash of the resume token is stored.
+    const stored = srv.control.db.prepare('SELECT resume_token FROM agents WHERE id = ?').get(victim.agentId) as { resume_token: string };
+    expect(stored.resume_token).not.toContain(victim.resumeToken!);
+    await victim.close();
+  });
+
+  it('still resumes an agent whose row holds a plain resume token from before hashing', async () => {
+    const a = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    await a.connect();
+    await a.close();
+    srv.control.db.prepare('UPDATE agents SET resume_token = ? WHERE id = ?').run('legacy-plain-token', a.agentId);
+    a.resumeToken = 'legacy-plain-token';
+    expect((await a.connect()).type).toBe('welcome');
+    // ...and the row now holds a hash.
+    const row = srv.control.db.prepare('SELECT resume_token FROM agents WHERE id = ?').get(a.agentId) as { resume_token: string };
+    expect(row.resume_token.startsWith('sha256:')).toBe(true);
+    await a.close();
+    expect((await a.connect()).type).toBe('welcome');
+    await a.close();
+  });
 });
