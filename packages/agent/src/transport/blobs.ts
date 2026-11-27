@@ -9,6 +9,8 @@ export class BlobUploader {
   private draining: Promise<void> | null = null;
   private again = false;
   uploaded = 0;
+  /** Blobs control refused for good (too large, malformed): dropped so they don't block the rest. */
+  refused = 0;
   lastError: string | null = null;
 
   constructor(
@@ -16,6 +18,7 @@ export class BlobUploader {
     private readonly controlUrl: string,
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly log: (message: string) => void = () => {},
   ) {
     this.dir = path.join(bufferDir, 'blobs');
     mkdirSync(this.dir, { recursive: true });
@@ -63,6 +66,15 @@ export class BlobUploader {
           headers: { authorization: `Bearer ${this.token}`, 'content-type': ext === 'png' ? 'image/png' : 'application/octet-stream' },
           body: readFileSync(file),
         });
+        if (res.status === 400 || res.status === 413) {
+          // Control will never take this blob (over its size limits, or malformed): drop it so it doesn't hold back
+          // every blob after it. The step or observation keeps its reference; the picture is missing.
+          const why = await res.text().catch(() => '');
+          this.log(`control refused blob ${sha} (HTTP ${res.status}): ${why.slice(0, 300)}; dropped`);
+          unlinkSync(file);
+          this.refused++;
+          continue;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         unlinkSync(file);
         this.uploaded++;

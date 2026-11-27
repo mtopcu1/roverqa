@@ -112,6 +112,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | C12 | A manually stopped run ends `completed` with `end_reason: manual_stop` (`cancelled` if no job ever started). | The run still has a report worth reading. |
 | C13 | Tests use a deterministic hash embedder; e5 runs only in the real server (cached in `<data_dir>/models`). | CI has no network and stays fast. |
 | C14 | The dev seed loads a fixture's derived map as-is; `rebuild-map` re-derives it. | The dashboard sees exactly the fixture ids it was built against. |
+| C15 | **Image size limits:** control refuses a blob whose image header says more than 8192 px a side or 40 MP (`400 image too large`), and checks the header again before every decode (layout signature, repro PDF). The agent drops a blob control refuses with 400 or 413 and logs it, instead of retrying it forever. [`control/src/blobs.ts` `imageWithinLimits`, `agent/src/transport/blobs.ts`] | A small PNG with a huge header is a decompression bomb: 875 KB that decode to gigabytes and block control for seconds. A viewport screenshot is at most 8.3 MP at scale 2. |
 
 ## Steering (M1 W2)
 
