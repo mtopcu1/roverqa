@@ -1,9 +1,10 @@
 Rover QA
 Copyright 2026 The Rover QA authors
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+This product is licensed under the GNU Affero General Public License, version 3 (see LICENSE). Commercial licences are
+available from the copyright holder (see LICENSING.md).
 
 The container images built from this repository also contain third-party software under their own licenses,
 including Node.js, Debian packages, Chromium (installed by Playwright) and the npm dependencies listed in
 pnpm-lock.yaml. The agent image installs the Claude Code CLI (@anthropic-ai/claude-code), which is distributed
-under Anthropic's own terms, not under Apache-2.0.
+under Anthropic's own terms, not under the AGPL.

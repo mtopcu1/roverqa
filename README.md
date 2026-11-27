@@ -102,4 +102,4 @@ Internals: [architecture](docs/reference/architecture.md), [decisions](docs/refe
 
 ## Licence
 
-Apache-2.0
+Rover QA is free software under the [GNU AGPL-3.0](LICENSE). Individuals, researchers and open-source projects can use it for free. Companies that cannot comply with the AGPL can buy a commercial licence. See [LICENSING.md](LICENSING.md).

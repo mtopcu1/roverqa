@@ -1,7 +1,7 @@
 {
   "name": "roverqa",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "description": "A vision-only AI tester with memory that explores your app like a user and reports bugs as GitHub issues.",
   "homepage": "https://github.com/mtopcu1/roverqa#readme",
   "repository": {
