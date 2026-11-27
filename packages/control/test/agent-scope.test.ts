@@ -154,4 +154,89 @@ describe('agent scoping', () => {
     await victim.close();
     await rogue.close();
   });
+
+  it("drops repro progress for another agent's job or another finding", async () => {
+    appPerAgent(srv.control);
+    srv.control.store.putProject({ ...srv.control.store.project('prj_taskboard'), reserve_verification_slots: 0 });
+    await startDiscoveryRun();
+    await startDiscoveryRun();
+    const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim' });
+    const rogue = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'rogue' });
+    await victim.connect();
+    await rogue.connect();
+    const v = await jobOf(victim);
+    const r = await jobOf(rogue);
+    // Make both jobs repro jobs of a fixture finding, so only the agent decides.
+    srv.control.db.prepare("UPDATE jobs SET finding_id = 'fnd_tb0001' WHERE id IN (?, ?)").run(v.job.id, r.job.id);
+    const progress = (jobId: string, findingId = 'fnd_tb0001') => ({
+      job_id: jobId,
+      finding_id: findingId,
+      attempt: 0,
+      attempts: 3,
+      phase: 'replay' as const,
+      step: 1,
+      steps: 4,
+      expected_screen: 'Forged screen',
+    });
+    rogue.sendRaw('repro.progress', progress(v.job.id)); // someone else's job
+    rogue.sendRaw('repro.progress', progress(r.job.id, 'fnd_tb0004')); // own job, another finding
+    await rogue.rpc('memory.recall', { job_id: r.job.id }); // frames are handled in order: the two above are done
+    expect(srv.control.pipeline.progressOf(v.job.id)).toBeNull();
+    expect(srv.control.pipeline.progressOf(r.job.id)).toBeNull();
+    // Its own job and finding still go through.
+    rogue.sendRaw('repro.progress', progress(r.job.id));
+    await rogue.rpc('memory.recall', { job_id: r.job.id });
+    expect(srv.control.pipeline.progressOf(r.job.id)).toMatchObject({ job_id: r.job.id, step: 1 });
+    await victim.close();
+    await rogue.close();
+  });
+
+  it("refuses an agent that claims another agent's id with the same token", async () => {
+    await startDiscoveryRun();
+    const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim', manualAck: true });
+    expect((await victim.connect()).type).toBe('welcome');
+    const v = await jobOf(victim);
+    // Same (shared) token, the victim's id, but not its resume token.
+    for (const resumeToken of [null, 'guessed-token']) {
+      const rogue = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'rogue' });
+      rogue.agentId = victim.agentId;
+      rogue.resumeToken = resumeToken;
+      const reply = await rogue.connect();
+      expect(reply).toMatchObject({ type: 'reject', payload: { code: 'bad_token' } });
+      expect(rogue.received.some((m) => m.type === 'job.assign')).toBe(false);
+      await rogue.close();
+    }
+    // The victim keeps its connection and its job.
+    expect(victim.connected).toBe(true);
+    expect(victim.closeCode).toBeNull();
+    expect(srv.control.db.prepare('SELECT current_job_id FROM agents WHERE id = ?').get(victim.agentId)).toEqual({
+      current_job_id: v.job.id,
+    });
+    // The real agent resumes with its own token and gets its unacked job back.
+    await victim.close();
+    victim.lastControlSeq = 0; // never acked: control resends the job
+    const since = victim.received.length;
+    expect((await victim.connect()).type).toBe('welcome');
+    const again = await victim.waitFor((m) => m.type === 'job.assign', { since });
+    expect((again as Extract<ControlMessage, { type: 'job.assign' }>).payload.job.id).toBe(v.job.id);
+    // Only a hash of the resume token is stored.
+    const stored = srv.control.db.prepare('SELECT resume_token FROM agents WHERE id = ?').get(victim.agentId) as { resume_token: string };
+    expect(stored.resume_token).not.toContain(victim.resumeToken!);
+    await victim.close();
+  });
+
+  it('still resumes an agent whose row holds a plain resume token from before hashing', async () => {
+    const a = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    await a.connect();
+    await a.close();
+    srv.control.db.prepare('UPDATE agents SET resume_token = ? WHERE id = ?').run('legacy-plain-token', a.agentId);
+    a.resumeToken = 'legacy-plain-token';
+    expect((await a.connect()).type).toBe('welcome');
+    // ...and the row now holds a hash.
+    const row = srv.control.db.prepare('SELECT resume_token FROM agents WHERE id = ?').get(a.agentId) as { resume_token: string };
+    expect(row.resume_token.startsWith('sha256:')).toBe(true);
+    await a.close();
+    expect((await a.connect()).type).toBe('welcome');
+    await a.close();
+  });
 });

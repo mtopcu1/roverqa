@@ -45,6 +45,9 @@ Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses
 > [!WARNING]
 > **Screen sizes are window sizes only.** Tablet (820×1180) and Phone (390×844) make the browser window that size, so the app shows its narrow layout. The browser is still a desktop browser: mouse clicks, no touch events, a desktop user agent. Apps that check the user agent or need touch won't show their mobile behaviour.
 
+> [!NOTE]
+> **Screenshots have a size limit.** Control stores and reads screenshots up to 8192 px a side and 40 megapixels, and refuses bigger ones. The limit applies to the screenshot's pixels: the viewport times `device_scale_factor` on each side. Every preset (scale 1) is far below it. 3840×2160 works up to scale 2; at scale 3 its screenshots are refused and the agent logs `control refused blob`.
+
 ## Steps
 
 1. Create a project without `personas` to get the preset cast.
