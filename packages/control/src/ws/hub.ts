@@ -208,9 +208,23 @@ export class AgentHub implements AgentLink {
       case 'log':
         this.log(msg.payload.level, `agent: ${msg.payload.message}`, { agent_id: c.agentId, job_id: msg.payload.job_id });
         return;
-      case 'repro.progress':
-        this.d.reproProgress?.(msg.payload);
+      case 'repro.progress': {
+        // Not durable, so nothing to ack: progress about a job or finding that isn't this agent's is logged and dropped.
+        const p = msg.payload;
+        try {
+          this.scope.reproProgress(c.agentId, p);
+        } catch (e) {
+          if (!(e instanceof ControlError)) throw e;
+          this.log('warn', 'agent sent repro progress outside its jobs: dropped', {
+            agent_id: c.agentId,
+            job_id: p.job_id,
+            message: e.message,
+          });
+          return;
+        }
+        this.d.reproProgress?.(p);
         return;
+      }
     }
   }
 

@@ -155,6 +155,42 @@ describe('agent scoping', () => {
     await rogue.close();
   });
 
+  it("drops repro progress for another agent's job or another finding", async () => {
+    appPerAgent(srv.control);
+    srv.control.store.putProject({ ...srv.control.store.project('prj_taskboard'), reserve_verification_slots: 0 });
+    await startDiscoveryRun();
+    await startDiscoveryRun();
+    const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim' });
+    const rogue = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'rogue' });
+    await victim.connect();
+    await rogue.connect();
+    const v = await jobOf(victim);
+    const r = await jobOf(rogue);
+    // Make both jobs repro jobs of a fixture finding, so only the agent decides.
+    srv.control.db.prepare("UPDATE jobs SET finding_id = 'fnd_tb0001' WHERE id IN (?, ?)").run(v.job.id, r.job.id);
+    const progress = (jobId: string, findingId = 'fnd_tb0001') => ({
+      job_id: jobId,
+      finding_id: findingId,
+      attempt: 0,
+      attempts: 3,
+      phase: 'replay' as const,
+      step: 1,
+      steps: 4,
+      expected_screen: 'Forged screen',
+    });
+    rogue.sendRaw('repro.progress', progress(v.job.id)); // someone else's job
+    rogue.sendRaw('repro.progress', progress(r.job.id, 'fnd_tb0004')); // own job, another finding
+    await rogue.rpc('memory.recall', { job_id: r.job.id }); // frames are handled in order: the two above are done
+    expect(srv.control.pipeline.progressOf(v.job.id)).toBeNull();
+    expect(srv.control.pipeline.progressOf(r.job.id)).toBeNull();
+    // Its own job and finding still go through.
+    rogue.sendRaw('repro.progress', progress(r.job.id));
+    await rogue.rpc('memory.recall', { job_id: r.job.id });
+    expect(srv.control.pipeline.progressOf(r.job.id)).toMatchObject({ job_id: r.job.id, step: 1 });
+    await victim.close();
+    await rogue.close();
+  });
+
   it("refuses an agent that claims another agent's id with the same token", async () => {
     await startDiscoveryRun();
     const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim', manualAck: true });
