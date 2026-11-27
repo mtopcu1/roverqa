@@ -75,7 +75,7 @@ Your app already runs somewhere: your machine, a LAN or tailnet machine, a stagi
    - `<PROJECT_NAME>`: the project name in the dashboard, e.g. `My app`. A new name creates a new project with the preset cast of ten personas.
    - `<APP_URL>`: from step 1. The `extra_hosts` line makes `host.docker.internal` work on Linux; Docker Desktop has it built in.
    - `<RESET_URL>`: the URL that puts the app back to its seed, e.g. `<APP_URL>/__reset` ([reset URL](#set-up-the-project)). Leave the line out if the app has none.
-   - `<TEST_EMAIL>`, `<TEST_PASSWORD>`: a **test** account. Each `ROVERQA_CRED_<NAME>` becomes the credential `{{cred:<name>}}`.
+   - `<TEST_EMAIL>`, `<TEST_PASSWORD>`: a **test** account. Each `ROVERQA_CRED_<NAME>` becomes the credential `{{cred:<name>}}`. If the app shows a value back (a search that repeats it, a profile page), Rover records `{{cred:<name>}}` instead; values under 4 characters are not replaced there, so use longer ones.
 
 3. **Start it** (bash, in the repo):
 

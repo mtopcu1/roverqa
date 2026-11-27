@@ -11,7 +11,7 @@ Secrets are API keys and tokens (Claude token, GitHub token, vision API key) tha
 | Write-only | The API sets, replaces and deletes; it never returns a value, only a masked hint (`••••9f2c`, or `local` for values under 12 characters). |
 | Encrypted at rest | AES-256-GCM per value, bound to its row (AAD). The key is never in the database. |
 | Never logged | Every control log line goes through a redactor that knows every stored value. |
-| Never sent to the brain | Claude only sees `{{cred:name}}` references; values are substituted when the agent types. |
+| Never sent to the brain | Claude only sees `{{cred:name}}` references; values are substituted when the agent types. A value the app shows back is replaced too ([below](#credential-values-the-app-shows-back)). |
 | Resolved at the point of use | Control resolves `secret:` refs when it builds a job or runs a check, not before. |
 | Job-scoped on the agent | Values arrive in `job.assign`, stay in memory and are dropped when the job ends. The Claude token goes into the env of the `claude` child only. |
 
@@ -73,6 +73,22 @@ Turn masking off per credential with `mask_in_screenshots: false` (not recommend
 
 > [!NOTE]
 > The vision model still sees the value while Midscene types it: the act instruction carries it, because Midscene types what it is told. Use a self-hosted vision server for apps with real-looking credentials.
+
+## Credential values the app shows back
+
+An app can show a credential value again: a search page that repeats the query, a profile with an API key, an error that echoes the input. The agent replaces each value with its `{{cred:name}}` reference before the text leaves it.
+
+| Text | Where it would go |
+|---|---|
+| Every free-text field of the vision description (title, areas, controls, anomalies, element labels, counters) | Observations and their canonical text, the map, screen matching, the brain |
+| Step `instruction`, `brain_thought`, result `summary` / `error` and the act check's note | The live feed and the run history |
+| The suspect gate's explanations | Findings and the issue text |
+| Every tool reply to Claude, errors included | The brain |
+
+Values shorter than 4 characters are not replaced in this text: they would match unrelated words and counters. Typed text is masked at any length. Code: `agent/src/masking/credentials.ts`.
+
+> [!NOTE]
+> The screenshots themselves still show a value the app displays outside the field it was typed into. Use test accounts only.
 
 ## System health
 
