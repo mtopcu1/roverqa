@@ -28,6 +28,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | P6 | Live memory queries (identify, recall, route, claims) are **RPCs over the socket**, not durable. Offline → the MCP tool degrades (identification deferred, control matches on upload). | Those answers are only useful now; replaying them later makes no sense. |
 | P7 | Heartbeat every 15 s from the agent; offline after 3 missed. | Matches typical proxy idle timeouts; ~45 s to detect a dead agent is fine for M1. |
 | P8 | Credentials travel only inside the `job.assign` that needs them, are held in memory and never logged. | SPEC §10. |
+| P9 | **An agent id is bound to its resume token.** A `hello` that names an existing agent must carry the resume token of that agent's last `welcome` (control stores a SHA-256 hash and compares in constant time), else `reject bad_token`; the token stays the same across reconnects. A host-started agent's first hello (no id, per-job token) is unchanged. [`control/src/ws/hub.ts`] | Agents can share one token (compose), so the token alone did not prove which agent was talking: one could claim another's id and receive its job and secrets. A token that rotated on every hello would lock out an agent whose `welcome` was lost. |
 
 ## Map and matching
 
