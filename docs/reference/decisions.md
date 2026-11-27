@@ -111,6 +111,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | C12 | A manually stopped run ends `completed` with `end_reason: manual_stop` (`cancelled` if no job ever started). | The run still has a report worth reading. |
 | C13 | Tests use a deterministic hash embedder; e5 runs only in the real server (cached in `<data_dir>/models`). | CI has no network and stays fast. |
 | C14 | The dev seed loads a fixture's derived map as-is; `rebuild-map` re-derives it. | The dashboard sees exactly the fixture ids it was built against. |
+| C16 | **Request body limits:** every body is read with a cap before anything parses it: 64 KB on unauthenticated routes (login, host join), 1 MB on every other route, 64 MB for `PUT /agent/blobs/{sha256}` (checked after the agent token, while the body streams in). Over the cap → `413`; a declared `Content-Length` over it is refused unread. A login password over 1024 characters is refused before scrypt. **Blob quota:** a new blob is refused with `507` past `ROVERQA_BLOB_QUOTA_GB` (default 50) or when the data volume would keep less than `ROVERQA_BLOB_MIN_FREE_GB` (default 1) free; the agent keeps it and retries. [`control/src/http/body.ts`, `control/src/blobs.ts`] | Without a cap, anyone who could reach control's port could make it buffer hundreds of MB per request; blobs are never deleted, so one agent token could fill the disk and break SQLite. A garbage collector for unreferenced blobs is left for M2. |
 
 ## Steering (M1 W2)
 

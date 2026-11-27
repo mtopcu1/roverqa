@@ -24,6 +24,9 @@ services:
       ROVERQA_ENCRYPTION_KEY: ${ROVERQA_ENCRYPTION_KEY:?set ROVERQA_ENCRYPTION_KEY in deploy/.env (no default key; e.g. openssl rand -hex 32)}
       ROVERQA_PUBLIC_URL: ${ROVERQA_PUBLIC_URL:-http://localhost:8640}
       ROVERQA_EMBEDDER: ${ROVERQA_EMBEDDER:-e5}
+      # Blob storage limits (screenshots): total size, and free disk to keep on the data volume. 0 = no limit.
+      ROVERQA_BLOB_QUOTA_GB: ${ROVERQA_BLOB_QUOTA_GB:-50}
+      ROVERQA_BLOB_MIN_FREE_GB: ${ROVERQA_BLOB_MIN_FREE_GB:-1}
       # Supervisor image in the dashboard's "Add host" command; set it to the published one for remote hosts.
       ROVERQA_HOST_IMAGE: ${ROVERQA_HOST_IMAGE:-roverqa/host:latest}
     ports:

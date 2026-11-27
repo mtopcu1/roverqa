@@ -46,10 +46,11 @@ import {
   usageFromRow,
 } from '../store/rows.js';
 import { capHandlers } from '../usage/http.js';
-import { badRequest, ControlError, notFound } from '../util/errors.js';
+import { badRequest, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
+import { BODY_LIMITS, readBody } from './body.js';
 
 export const VERSION = '0.1.0';
 const execFileP = promisify(execFile);
@@ -584,8 +585,7 @@ export const handlers: Handlers = {
 
   // --- agent transport
   agentPutBlob: async (ctl, { c, params }) => {
-    const data = Buffer.from(await c.req.arrayBuffer());
-    if (data.length > 64 * 1024 * 1024) throw new ControlError('bad_request', 'blob too large (64 MB max)');
+    const data = await readBody(c, BODY_LIMITS.blob);
     return ctl.blobs.put(params.sha256!, data, c.req.header('content-type') ?? 'application/octet-stream');
   },
 };
