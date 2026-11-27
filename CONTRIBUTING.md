@@ -32,6 +32,7 @@ CI runs these on every pull request. Run them locally before you push.
 |---|---|---|
 | `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests |
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
+| Runner guard | `node scripts/ci/check-runs-on.mjs` | Part of `check`: every `runs-on` that can pick a self-hosted runner sends fork PRs to GitHub-hosted runners |
 | `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
 | `gitleaks` | `gitleaks git .` (optional locally) | Secret scan over the PR's commits, rules in `.gitleaks.toml` |
 | `vale`, `markdownlint`, `docs-gen-drift`, `review-dates` | `pnpm docs:lint && pnpm docs:gen:check && pnpm docs:review-dates` | Docs prose style, Markdown structure, reference tables generated from the code (`pnpm docs:gen` rewrites them), and each user doc's `reviewed:` date. See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
@@ -40,7 +41,14 @@ CI runs these on every pull request. Run them locally before you push.
 
 ### Where CI runs
 
-By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back.
+By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back. They apply only to pull requests from branches of this repository: a pull request from a fork always runs on GitHub-hosted runners.
+
+> [!CAUTION]
+> **Never let a fork's code reach a self-hosted runner.** Every self-hosted `runs-on` sends fork PRs to `ubuntu-latest`, and the `check` job fails when one doesn't (`node scripts/ci/check-runs-on.mjs`). But a fork PR runs its own copy of the workflow files, so that guard alone can't stop a fork that edits them. While self-hosted runners are registered on a public repo:
+>
+> - set **Settings → Actions → General → Fork pull request workflows** to require approval for all outside contributors;
+> - read every change under `.github/` in a fork PR before you approve its run;
+> - run the runners as ephemeral (`--ephemeral`, a fresh VM or container per job), on machines that hold no secrets and run no live stacks.
 
 | Variable | Jobs | Example value |
 |---|---|---|
