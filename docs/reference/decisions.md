@@ -124,6 +124,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
 
+## Agent image
+
+| # | Decision | Reason |
+|---|---|---|
+| A1 | **The app inside the agent runs as its own user.** The image starts as root; `roverqa-app-entrypoint` starts the app as `app` (uid 1001) without the agent's secrets, and `roverqa-agent-entrypoint` drops to `node`. Both use `setpriv` with no capabilities and `no_new_privs`. The buffer and `/home/node` are `0700`. Started as non-root, it warns and runs as before. [`deploy/app-entrypoint.sh`, `deploy/agent-entrypoint.sh`, `deploy/agent.Dockerfile`] | With one user, the app under test could read the agent's tokens from `/proc/<pid>/environ` and its buffer. |
+
 ## W2 polish
 
 | # | Decision | Reason |
