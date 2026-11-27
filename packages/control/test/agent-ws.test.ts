@@ -299,6 +299,7 @@ describe('agent WebSocket: handshake', () => {
     await a.connect();
     const b = new FakeAgent({ url: srv.url, token: srv.agentToken });
     b.agentId = a.agentId;
+    b.resumeToken = a.resumeToken;
     const closed = a.waitClose();
     expect((await b.connect()).type).toBe('welcome');
     expect(await closed).toBe(CloseCode.replacedByNewConnection);
