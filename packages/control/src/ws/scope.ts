@@ -31,6 +31,12 @@ export class AgentScope {
       throw refuse(`project ${projectId}`);
   }
 
+  /** Live repro progress: the job must be this agent's, and the finding the one that job reproduces. */
+  reproProgress(agentId: string, p: { job_id: string; finding_id: string }): void {
+    const j = this.job(agentId, p.job_id);
+    if (j.finding_id !== p.finding_id) throw refuse(`finding ${p.finding_id}`);
+  }
+
   /** The session, if it belongs to one of this agent's jobs; returns that job's id. */
   session(agentId: string, sessionId: string): string {
     const s = one<{ job_id: string }>(
