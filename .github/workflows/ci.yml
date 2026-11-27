@@ -12,6 +12,9 @@ permissions:
 #   RQ_RUNS_ON      every job except e2e, e.g. ["self-hosted","<LABEL>"]
 #   RQ_RUNS_ON_E2E  the e2e job; give it a label only ONE runner per Docker host has, because e2e/run.sh uses a
 #                   fixed compose project, fixed ports and shared image tags (two e2e jobs on one daemon collide).
+# The variables apply only to PRs from branches of this repository. A PR from a fork always runs on GitHub-hosted
+# ubuntu-latest: its code must never run on a persistent self-hosted machine. scripts/ci/check-runs-on.mjs (in the
+# check job) fails when a runs-on can pick a self-hosted runner without that guard.
 # Delete the variables to go back to GitHub-hosted. See CONTRIBUTING.md#where-ci-runs.
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,7 +22,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +32,8 @@ jobs:
           node-version-file: .nvmrc
           # Self-hosted runners keep their pnpm store on disk; uploading it to the Actions cache only costs time there.
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      - name: Self-hosted runner guard
+        run: node scripts/ci/check-runs-on.mjs
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Typecheck
@@ -40,7 +45,7 @@ jobs:
 
   links:
     # Relative links and #anchors in every Markdown file. Offline: no network calls, external URLs are skipped.
-    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +58,7 @@ jobs:
   e2e:
     # The whole stack in Docker Compose: control + dashboard, the sample app, one agent with a fake brain and a mock
     # vision endpoint. No network calls to models, no Claude. See e2e/README.md.
-    runs-on: ${{ fromJSON(vars.RQ_RUNS_ON_E2E || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON_E2E || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       # An uncached build of all images (any package.json or lockfile change) doesn't fit on the runner's disk
