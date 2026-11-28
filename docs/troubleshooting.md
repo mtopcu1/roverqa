@@ -95,7 +95,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
-| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
+| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)), then start a new run. Suspects reported during the outage are under `rejected_at_gate`: **Retry repro** verifies them. |
 | Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
 
 ## Your app
@@ -145,6 +145,7 @@ Same for all three modes:
 | Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
 | Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
+| Repro job fails: `stopped, but the repro did not stop within N s` | The repro was stopped (deadline or a manual stop) while a browser or brain call hung. The finding is retried later. If it keeps happening, check the app for a dialog that blocks the page, and the vision endpoint's response times. |
 | Job failed with `frame <TYPE> rejected: <REASON>` | Control couldn't store one of the agent's messages five times in a row, over at least a minute. It set the message aside and failed the job, so the agent isn't blocked. The reason names the cause (often the embedder). Fix it, then launch again. The message is kept in control's `dead_frames` table. |
 | By-design behaviour keeps coming back | Label the issue `rover:intended`, or add a known limit. |
 
