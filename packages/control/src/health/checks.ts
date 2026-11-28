@@ -33,6 +33,8 @@ export interface CheckDeps {
   isConnected: (agentId: string) => boolean;
   /** Agent hosts that are online and take jobs: free slots start agents on demand. */
   hostSlots?: () => { hosts: number; free: number };
+  /** Active jobs per vision endpoint, counting jobs sent to a fallback (Runs.visionLoad). */
+  visionActive?: () => Map<string, number>;
   dataDir: string;
   version: string;
   fetch: FetchFn;
@@ -214,6 +216,13 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
     }
   }
 
+  if (activeAgents > ep.max_concurrent_agents) {
+    // Max parallel was lowered while jobs ran: running jobs finish, new ones wait.
+    if (status === 'ok') status = 'warn';
+    problems.push(`${activeAgents} jobs use it, Max parallel is ${ep.max_concurrent_agents}`);
+    fix ??=
+      'Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.';
+  }
   const detail = [ep.model, ...marks, ...problems].join(' · ');
   return { status, detail, metric: [locate, slots].filter(Boolean).join(' · '), fix: status === 'ok' ? null : fix };
 }

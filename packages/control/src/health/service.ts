@@ -107,13 +107,15 @@ export class HealthService {
     const s = this.d.settings.get();
     const projects = this.store.projects();
     const active = (endpointId: string) =>
-      all<{ n: number }>(
-        this.d.db,
-        `SELECT COUNT(*) AS n FROM jobs j JOIN projects p ON p.id = j.project_id
+      this.d.visionActive
+        ? (this.d.visionActive().get(endpointId) ?? 0)
+        : all<{ n: number }>(
+            this.d.db,
+            `SELECT COUNT(*) AS n FROM jobs j JOIN projects p ON p.id = j.project_id
           WHERE j.status IN ('assigned', 'starting', 'running', 'paused', 'stopping')
             AND json_extract(p.config_json, '$.vision_roles.insight_endpoint_id') = ?`,
-        endpointId,
-      )[0]!.n;
+            endpointId,
+          )[0]!.n;
     return [
       { id: 'control', kind: 'control', name: 'Control', run: () => checkControl(this.d) },
       ...s.vision_endpoints.map(
@@ -233,6 +235,11 @@ export class HealthService {
         },
     );
     return { checks, summary: this.summarize(checks), interval_ms: HEALTH_INTERVAL_MS, running: this.inflight !== null };
+  }
+
+  /** Latest status of one check; null before it ran. */
+  status(checkId: string): HealthStatus | null {
+    return this.results.get(checkId)?.status ?? null;
   }
 
   summary(): HealthSummary {

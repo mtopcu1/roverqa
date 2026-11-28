@@ -148,6 +148,15 @@ describe('vision check', () => {
     expect(refusedKey.fix).toContain('ROVERQA_TEST_VISION_KEY');
   });
 
+  it('warns when more jobs use the endpoint than its Max parallel (lowered while jobs ran)', async () => {
+    const { deps } = setup(vllm());
+    const r = await checkVision(deps, VisionEndpoint.parse({ ...VISION, max_concurrent_agents: 1 }), 3);
+    expect(r.status).toBe('warn');
+    expect(r.detail).toContain('3 jobs use it, Max parallel is 1');
+    expect(r.metric).toContain('3/1 slots');
+    expect(r.fix).toContain('Max parallel');
+  });
+
   it('fails when the account cannot cover a real call (402 on the locate probe, which asks for the real max_tokens)', async () => {
     const routes = vllm();
     const chat = routes[`${BASE}/chat/completions`]!;

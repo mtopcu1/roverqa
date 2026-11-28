@@ -293,6 +293,7 @@ export class Control {
           const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
           return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
         },
+        visionActive: () => this.runs.visionLoad(),
         dataDir,
         version: VERSION,
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
@@ -304,6 +305,8 @@ export class Control {
       this.bus,
       (m) => this.log('warn', m),
     );
+    // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
+    this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
   }
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
