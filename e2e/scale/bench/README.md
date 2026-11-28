@@ -40,6 +40,7 @@ Check it works: the first line prints the grown size, for example `size: {"steps
 | Section | Measures |
 |---|---|
 | `getRun` | `GET /runs/{id}` of the run with the most jobs: with the clock moved past every cache (`uncached`) and back to back |
+| `history` | Run metrics computed from raw rows, and the run report written when a run ends |
 | `statements` | Microseconds per call of a primary-key lookup and a small join through `one`/`all`, preparing included |
 
 ## Troubleshooting

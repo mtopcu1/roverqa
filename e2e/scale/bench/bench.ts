@@ -176,6 +176,11 @@ const sections: Record<string, Section> = {
     const repeat = await time(() => b.get(path));
     return { uncached: fresh, back_to_back: repeat };
   },
+  /** Queries over all project history that run per request or per run end: run metrics, the run report. */
+  history: async (b) => ({
+    run_metrics_compute: await time(() => b.ctl.runMetrics.compute(RUN, false)),
+    run_report: await time(() => b.ctl.runs.report(RUN)),
+  }),
   /** Cost per call of a primary-key lookup and of a small join through `one`/`all` (prepare included). */
   statements: async (b) => {
     const calls = 20_000;
