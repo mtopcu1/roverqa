@@ -16,6 +16,7 @@ import {
   type Run,
   type SessionBriefing,
   type VisionEndpoint,
+  type WaitReason,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import { assignmentRefs } from '../credentials/outbox.js';
@@ -283,7 +284,29 @@ export class Runs {
       .map((a) => a.id);
   }
 
+  /** Why each queued job is still queued, from the last queue pass (rebuilt every tick). */
+  private waits = new Map<string, WaitReason>();
+
+  /** Why a queued job hasn't started; null when it isn't queued or the last pass didn't hold it back. */
+  waitReason(jobId: string): WaitReason | null {
+    return this.waits.get(jobId) ?? null;
+  }
+
+  /** Why no agent took the job: no host online, every slot busy, or no agent free. */
+  private noAgentReason(): WaitReason {
+    const cap = this.placer?.capacity?.();
+    const detail = !cap
+      ? 'no agent is free; it starts when one connects or finishes a job'
+      : cap.total === 0
+        ? 'no agent is connected and no host is online (see Hosts)'
+        : cap.free === 0
+          ? 'every host slot is busy; it starts when a job ends'
+          : 'no host could start an agent for it (see Hosts)';
+    return { code: 'no_agent', detail };
+  }
+
   private assignQueued(): void {
+    this.waits = new Map();
     if (!this.link) return;
     // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
     const queued = all<Row>(this.db, `SELECT id FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map((r) =>
@@ -305,17 +328,41 @@ export class Runs {
       }
       return reserves.get(projectId)!;
     };
+    const wait = (job: Job, code: WaitReason['code'], detail: string) => this.waits.set(job.id, { code, detail });
     const load = this.visionLoad();
     for (const job of queued) {
-      if (this.caps && !this.caps.canDispatch(job)) continue;
+      if (this.caps && !this.caps.canDispatch(job)) {
+        wait(job, 'usage_cap', 'a usage cap is stopping new jobs (Settings → Limits)');
+        continue;
+      }
       // Discovery and missions leave the last free slots to verification (Project.reserve_verification_slots).
-      if (slots && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) continue;
+      if (slots && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) {
+        const n = reserveOf(job.project_id);
+        if (slots.free <= 0) this.waits.set(job.id, this.noAgentReason());
+        else
+          wait(
+            job,
+            'verification_reserve',
+            n === 1 ? 'the last free slot is kept for verification' : `the last ${n} free slots are kept for verification`,
+          );
+        continue;
+      }
       // Every vision endpoint the job may use is at its Max parallel: the job waits.
       const vision = this.pickVision(job, load);
-      if (vision === false) continue;
+      if (vision === false) {
+        wait(
+          job,
+          'vision_busy',
+          'every vision endpoint it may use is at its Max parallel; it starts when one has room (Settings → Vision models)',
+        );
+        continue;
+      }
       // No free app instance: the job waits; never two jobs on one app.
       const instance = this.instances ? this.instances.pick(job) : null;
-      if (instance === false) continue;
+      if (instance === false) {
+        wait(job, 'app_instance', 'every app instance is in use; it starts when one is free (Settings → App instances)');
+        continue;
+      }
       const take = () => {
         if (!vision) return;
         load.set(vision.chosen, (load.get(vision.chosen) ?? 0) + 1);
@@ -337,7 +384,11 @@ export class Runs {
       }
       // No idle agent: start a fresh one on a host (its job.assign waits in the outbox until it says hello).
       const placed = this.placer?.place(job);
-      if (!placed) continue;
+      if (!placed) {
+        if (idle.length > 0) wait(job, 'rejected', 'every free agent rejected it; waiting for another agent');
+        else this.waits.set(job.id, this.noAgentReason());
+        continue;
+      }
       if (slots) slots.free--;
       try {
         take();

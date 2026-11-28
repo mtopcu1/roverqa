@@ -286,7 +286,14 @@ describe('verification: the layers are the repro', () => {
 
     const done = await waitVerdict(f.id);
     expect(done.status).toBe('confirmed');
-    expect(done.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
+    // Status changes only: a confirmed finding that isn't auto-filed also gets a note row saying why.
+    expect(done.history.filter((h) => h.from !== h.to).map((h) => h.to)).toEqual([
+      'suspect',
+      'repro_queued',
+      'repro_running',
+      'reproduced',
+      'confirmed',
+    ]);
     expect(done.history.find((h) => h.to === 'reproduced')!.note).toBe('layer 1 (direct): 3/3 attempts reproduced');
     // The layer's attempts are the finding's repro attempts.
     expect(done.repro_attempts).toHaveLength(3);
