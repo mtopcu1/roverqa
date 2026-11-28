@@ -15,6 +15,7 @@ import {
   QUEUE_ORDER_SQL,
   type Run,
   type SessionBriefing,
+  type VisionEndpoint,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import { assignmentRefs } from '../credentials/outbox.js';
@@ -89,6 +90,10 @@ export class Runs {
   caps: { evaluate(): unknown; canDispatch(job: Job): boolean } | null = null;
   /** One app instance per job (docs/app-modes.md#one-app-per-agent). null = no allocation (tests, older setups). */
   instances: InstanceAllocator | null = null;
+  /** Latest health status of a vision endpoint (health service); `fail` sends new jobs to its fallback. */
+  visionHealth: ((endpointId: string) => 'ok' | 'warn' | 'fail' | 'unknown' | null) | null = null;
+  /** Jobs assigned to their project's fallback vision endpoint instead of the insight endpoint (in memory). */
+  private visionChoice = new Map<string, string>();
 
   constructor(
     private db: Db,
@@ -315,18 +320,29 @@ export class Runs {
       }
       return reserves.get(projectId)!;
     };
+    const load = this.visionLoad();
     for (const job of queued) {
       if (this.caps && !this.caps.canDispatch(job)) continue;
       // Discovery and missions leave the last free slots to verification (Project.reserve_verification_slots).
       if (slots && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) continue;
+      // Every vision endpoint the job may use is at its Max parallel: the job waits.
+      const vision = this.pickVision(job, load);
+      if (vision === false) continue;
       // No free app instance: the job waits; never two jobs on one app.
       const instance = this.instances ? this.instances.pick(job) : null;
       if (instance === false) continue;
+      const take = () => {
+        if (!vision) return;
+        load.set(vision.chosen, (load.get(vision.chosen) ?? 0) + 1);
+        if (vision.chosen === vision.primary) this.visionChoice.delete(job.id);
+        else this.visionChoice.set(job.id, vision.chosen);
+      };
       const rejected = this.rejectedBy(job.id);
       const agentId = idle.find((a) => !rejected.has(a));
       if (agentId) {
         idle = idle.filter((a) => a !== agentId);
         try {
+          take();
           this.assign(job, agentId, instance);
           if (slots) slots.free--;
         } catch (e) {
@@ -340,12 +356,66 @@ export class Runs {
       if (!placed) continue;
       if (slots) slots.free--;
       try {
+        take();
         this.assign(job, placed, instance);
       } catch (e) {
         this.placer!.release(job.id);
         this.failUnassignable(job, e);
       }
     }
+  }
+
+  /** The vision endpoint a job uses: its project's insight endpoint, or the fallback control picked for it. */
+  private visionEndpointOf(job: Job): string | null {
+    const chosen = this.visionChoice.get(job.id);
+    if (chosen) return chosen;
+    try {
+      return this.store.project(job.project_id).vision_roles.insight_endpoint_id;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Active jobs per vision endpoint (the endpoint's "slots" in use). */
+  visionLoad(): Map<string, number> {
+    const load = new Map<string, number>();
+    const active = new Set<string>();
+    for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN (${ACTIVE.map(() => '?').join(', ')})`, ...ACTIVE)) {
+      const job = this.store.job(r.id);
+      active.add(job.id);
+      const ep = this.visionEndpointOf(job);
+      if (ep) load.set(ep, (load.get(ep) ?? 0) + 1);
+    }
+    for (const id of this.visionChoice.keys()) if (!active.has(id)) this.visionChoice.delete(id);
+    return load;
+  }
+
+  /**
+   * Which vision endpoint a queued job gets (VisionEndpoint.max_concurrent_agents / fallback_endpoint_id): the
+   * project's insight endpoint while it has a free slot and doesn't fail its health check, else its fallback when that
+   * one is healthy and has room. false: every candidate is full, the job waits. null: no endpoint to gate on (the
+   * assignment itself reports a missing endpoint).
+   */
+  private pickVision(job: Job, load: Map<string, number>): { primary: string; chosen: string } | false | null {
+    let primaryId: string;
+    try {
+      primaryId = this.store.project(job.project_id).vision_roles.insight_endpoint_id;
+    } catch {
+      return null;
+    }
+    const endpoints = this.settings.get().vision_endpoints;
+    const byId = (id: string | null) => endpoints.find((e) => e.id === id) ?? null;
+    const primary = byId(primaryId);
+    if (!primary) return null;
+    const room = (ep: VisionEndpoint) => (load.get(ep.id) ?? 0) < ep.max_concurrent_agents;
+    const failing = (ep: VisionEndpoint) => this.visionHealth?.(ep.id) === 'fail';
+    const fallback = primary.fallback_endpoint_id !== primary.id ? byId(primary.fallback_endpoint_id) : null;
+    const useFallback = { primary: primary.id, chosen: fallback?.id ?? primary.id };
+    // A failing endpoint with a healthy fallback: jobs go to the fallback, or wait for a slot there.
+    if (failing(primary) && fallback && !failing(fallback)) return room(fallback) ? useFallback : false;
+    if (room(primary)) return { primary: primary.id, chosen: primary.id };
+    if (fallback && !failing(fallback) && room(fallback)) return useFallback;
+    return false;
   }
 
   /**
@@ -406,7 +476,7 @@ export class Runs {
     const persona = project.personas.find((p) => p.id === job.persona_id);
     if (!persona) throw badRequest(`persona ${job.persona_id} not found`);
     const endpoint = (id: string | null) => settings.vision_endpoints.find((e) => e.id === id) ?? null;
-    const insight = endpoint(project.vision_roles.insight_endpoint_id);
+    const insight = endpoint(this.visionChoice.get(job.id) ?? project.vision_roles.insight_endpoint_id);
     if (!insight) throw badRequest(`vision endpoint ${project.vision_roles.insight_endpoint_id} is not configured`);
     const run = job.run_id ? this.store.run(job.run_id) : null;
     const brain = { ...settings.brain, model: persona.brain_model ?? settings.brain.model };
