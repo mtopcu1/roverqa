@@ -188,6 +188,7 @@ Rover tries the cheapest layer first and stops at the first one that confirms.
 | 1 of 3 | The next layer. If nothing confirms, the finding is **flaky** with this path. |
 | 0 of 3 | The next layer. |
 | No attempt got to the bug | The next layer; if none does, **inconclusive** with the reason, retried later. Never "not reproduced". |
+| The vision answer is not a clear yes or no | The attempt is **inconclusive** ("vision answer unclear"). Only a clear "no" counts as not seen. |
 
 ### Read it in the dashboard
 

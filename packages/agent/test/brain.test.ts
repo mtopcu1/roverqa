@@ -151,6 +151,7 @@ describe('continuation loop (fake claude binary)', () => {
       cwd: dir,
       env: claudeEnv(process.env, { FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) }),
       deadline: over.deadline ?? null,
+      retryDelayMs: 0,
       isDone: () => h.doneResult !== null,
       isStopped: () => h.stopping,
       ...(over.reset ? { contextReset: over.reset } : {}),
@@ -233,11 +234,32 @@ describe('continuation loop (fake claude binary)', () => {
   });
 
   it('keeps the error of turns that end in an error result (no tool calls, no usage)', async () => {
-    const { runner } = setup([{ resultError: 'API Error: 429 rate limited' }, { resultError: 'API Error: 429 rate limited' }], {
-      maxIdle: 2,
-    });
+    const { runner } = setup([{ resultError: 'API Error: 500 internal' }, { resultError: 'API Error: 500 internal' }], { maxIdle: 2 });
     const r = await runner.run();
-    expect(r).toMatchObject({ endReason: 'idle', toolCalls: 0, error: 'API Error: 429 rate limited' });
+    expect(r).toMatchObject({ endReason: 'idle', toolCalls: 0, error: 'API Error: 500 internal' });
+  });
+
+  it('a usage limit mid-job ends the brain with an error at once, not as an idle finish', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }] }, { resultError: 'Claude AI usage limit reached|1796097600' }]);
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'error', parts: 2, toolCalls: 1 });
+    expect(r.error).toMatch(/usage limit/);
+  });
+
+  it('a rate limit or overload is retried after a pause, then ends with an error, never as idle', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }] }, { resultError: 'API Error: 429 rate_limit_error' }], { maxIdle: 1 });
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'error', parts: 4, error: 'API Error: 429 rate_limit_error' });
+  });
+
+  it('a rate limit that clears lets the brain carry on', async () => {
+    const { runner } = setup([
+      { tools: [{ name: 'look' }] },
+      { resultError: 'API Error: 529 overloaded_error' },
+      { tools: [{ name: 'done', args: { outcome: 'completed', summary: 'ok' } }] },
+    ]);
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'done', parts: 3 });
   });
 
   it('hands over at the context cutoff', async () => {
