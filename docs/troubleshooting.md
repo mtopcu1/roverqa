@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-26
+reviewed: 2026-11-27
 ---
 
 # Troubleshooting
@@ -92,6 +92,7 @@ Same for all three modes:
 | Host **degraded**: "no agent image is set" | [Set the agent image](agent-hosts.md#set-the-agent-image). |
 | Jobs fail with "never connected" | The app in the image didn't start, so the agent didn't either: `docker run --rm <AGENT_IMAGE> doctor` on the host. |
 | Health: target `warn` | Expected: control can't reach an app inside the agent. |
+| Log: `roverqa-app: WARNING: started as uid …, not root` | The app image has a `USER` line, so the app can read the agent's tokens. Remove it ([app modes](app-modes.md#how-the-app-and-the-agent-are-kept-apart)). |
 
 ## Exploring and findings
 

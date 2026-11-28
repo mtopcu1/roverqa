@@ -89,7 +89,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | Term | Meaning |
 |---|---|
 | **Secret** | An API key or token in control's encrypted store, referenced as `secret:NAME`. Set in **Settings → Secrets**. |
-| **Admin password** | Logs in to the dashboard (`ROVERQA_ADMIN_PASSWORD`). |
+| **Admin password** | Logs in to the dashboard. Set by `ROVERQA_ADMIN_PASSWORD` at every start, or in **Settings → Account**. |
 | **API token** | A bearer token for scripts (`<API_TOKEN>`), see [Get an API token](../settings.md#get-an-api-token). |
 | **Agent token** | What an agent uses to connect to control. Compose writes it to a shared volume. |
 | **Join token** | A one-time, 60-minute token that enrolls an agent host. |
