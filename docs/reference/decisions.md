@@ -167,6 +167,14 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
 | DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
 
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI4 | **One table says what each finding status means in the dashboard.** `FINDING_STATUS_VIEW` is a `Record<FindingStatus, …>` with the Findings group and the Map chip, so a new contract status fails the typecheck. The Findings chips, the Map chips and the picker order read from it. Retry, Reject and File come from `canTransition`; Known limit stays suspect-only (a filed finding gets there through its issue label). [`dashboard/src/data/finding-status.ts`] | Copies of the rules drifted: an inconclusive finding had no Retry or Reject and showed as "Rejected" on the Map. |
+| UI5 | **A form starts from the entity it edits and forgets it for another one.** Components that copy server data into local state are keyed by the entity id (`<TargetStep key>`, `<ScreenPanel key>`), and the wizard's Target step waits for the project before it renders its form. Each settings form has its own mutation. [`dashboard/src/pages/Setup.tsx`, `pages/MapPage.tsx`, `pages/settings/Limits.tsx`] | The Target step could save its placeholders over a real project on a cold cache, a half-made split could carry another screen's observations, and a failed Timeouts save showed its error under Caps too. |
+| UI6 | **The fixture adapter applies control's rules, not copies of them.** Finding actions are gated by `canTransition` (a refused one answers 409), and `updateProject` deep-merges like control (W1); a test checks the merge against control's own `deepMerge`. The usage summary is still computed twice (dashboard `summarizeUsage`, control's SQL layer): one shared function needs a `packages/shared` change in its own PR. [`dashboard/src/data/fixtures.ts`, `data/merge.ts`] | The demo and every e2e test accepted actions control refuses (retry on a filed finding) and dropped project fields on a partial save. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
