@@ -48,7 +48,7 @@ export function quietLink(link: ControlLink, sessionIndex: { next: number }): Co
   };
 }
 
-export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): BrainRepro {
+export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean, adopt?: (r: JobRunner) => () => void): BrainRepro {
   const sessionIndex = { next: 1 };
   return {
     async run(hands: Hands, plan) {
@@ -74,8 +74,13 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): Brain
         skipAppReset: true,
       });
       if (isStopped()) return { ok: false, note: 'stopped' };
-      const r: JobResult = await runner.run();
-      return { ok: r.status === 'completed', note: r.detail };
+      const release = adopt?.(runner);
+      try {
+        const r: JobResult = await runner.run();
+        return { ok: r.status === 'completed', note: r.detail };
+      } finally {
+        release?.();
+      }
     },
   };
 }
@@ -91,7 +96,7 @@ function keepOpen(h: Hands): Hands {
   });
 }
 
-export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean): Promise<JobResult> {
+export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean, adopt?: (r: JobRunner) => () => void): Promise<JobResult> {
   const a = deps.assignment;
   if (!a.repro && a.repro_analysis) {
     // Repro cause analysis (layer 2 or 3): one brain call, no browser.
@@ -116,7 +121,7 @@ export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean)
     agentId: deps.agentId,
     vision: deps.vision,
     makeHands: deps.makeHands,
-    brain: brainRepro(deps, isStopped),
+    brain: brainRepro(deps, isStopped, adopt),
     // The job's own app instance and its reset win over the plan's (project-level) reset.
     ...(deps.assignment.app ? { resetApp: () => (deps.resetApp ?? defaultResetApp)(deps.assignment.app!.reset) } : {}),
     ...(!deps.assignment.app && deps.resetApp ? { resetApp: deps.resetApp } : {}),
