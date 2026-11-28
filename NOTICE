@@ -6,5 +6,8 @@ available from the copyright holder (see LICENSING.md).
 
 The container images built from this repository also contain third-party software under their own licenses,
 including Node.js, Debian packages, Chromium (installed by Playwright) and the npm dependencies listed in
-pnpm-lock.yaml. The agent image installs the Claude Code CLI (@anthropic-ai/claude-code), which is distributed
-under Anthropic's own terms, not under the AGPL.
+pnpm-lock.yaml.
+
+Rover QA does not include or distribute the Claude Code CLI (@anthropic-ai/claude-code). The agent starts a `claude`
+program that the user installs in their own agent image (docs/quickstart.md#add-the-claude-cli-to-the-agent-image)
+and uses under Anthropic's own terms.

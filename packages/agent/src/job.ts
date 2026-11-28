@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
+import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, brainErrorKind, claudeEnv } from './brain/runner.js';
@@ -178,6 +179,15 @@ export class JobRunner {
       } finally {
         releaseSecrets();
       }
+    }
+    // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
+    // opens or the app resets. Control shows the same reason on Settings → Health.
+    if (!findClaudeCli(this.d.claudeBin, env)) {
+      releaseSecrets();
+      const detail = claudeCliMissingDetail(this.d.claudeBin);
+      this.log(`job failed: ${detail}`);
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
     }
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });

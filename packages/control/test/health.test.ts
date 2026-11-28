@@ -461,6 +461,39 @@ describe('Claude token row fed by jobs', () => {
   });
 });
 
+describe('Agents row: Claude CLI missing on an agent', () => {
+  const failedJob = (outcome: string) => ({ ...fixtures().jobs[0]!, status: 'failed' as const, outcome_summary: outcome });
+  const agentsRow = () => t.ctl.health.report().checks.find((c) => c.id === 'agents')!;
+
+  it('fails the Agents row with the job, the reason and the doc section until an agent makes a step', async () => {
+    setup({});
+    await t.ctl.health.run('agents');
+    const before = agentsRow().status;
+    expect(before).not.toBe('fail');
+
+    // What the agent sends (agent/src/brain/find-cli.ts claudeCliMissingDetail).
+    const job = failedJob(
+      'Claude CLI not found on this agent (looked for `claude`). The Rover agent image does not include it: add it to your agent image (docs/quickstart.md#add-the-claude-cli-to-the-agent-image) or set ROVERQA_CLAUDE_BIN to its path, then start the run again.',
+    );
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job });
+    const row = agentsRow();
+    expect(row.status).toBe('fail');
+    expect(row.detail).toContain(job.id);
+    expect(row.detail).toContain('Claude CLI not found');
+    expect(row.fix).toContain('docs/quickstart.md#add-the-claude-cli-to-the-agent-image');
+    expect(t.ctl.health.summary().problems.map((p) => p.check_id)).toContain('agents');
+
+    // The periodic run doesn't hide what a job saw.
+    await t.ctl.health.run(null, false);
+    expect(agentsRow().status).toBe('fail');
+
+    // A step means an agent with the CLI ran the brain: back to the normal Agents check.
+    t.ctl.bus.publish('prj_taskboard', { type: 'step.created', step: fixtures().steps[0]! });
+    await t.ctl.health.run('agents');
+    expect(agentsRow().status).toBe(before);
+  });
+});
+
 describe('target app check', () => {
   const project = () => fixtures().project;
   it('reports the health URL and the reset hook', async () => {

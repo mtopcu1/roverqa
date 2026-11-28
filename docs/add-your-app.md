@@ -190,7 +190,7 @@ Worked example: `deploy/agent-taskboard.Dockerfile` (TaskBoard). Template: `depl
    - `<RESET_PATH>`: the path of your app's reset URL, e.g. `/__reset`. The agent calls it on `localhost` before every session and every repro attempt.
    - `<PROJECT_NAME>`, `<TEST_EMAIL>`, `<TEST_PASSWORD>`: the project and a test account, as in [Set up the project](#set-up-the-project).
 
-   `FROM roverqa/agent` resolves to the stack's own agent base image, so one build makes both.
+   `FROM roverqa/agent` resolves to `ROVERQA_AGENT_BASE` from `deploy/.env`: your agent image with the Claude CLI added ([how](quickstart.md#add-the-claude-cli-to-the-agent-image)). Unset, it is the stack's own agent base image, which has no Claude CLI.
 
 3. **Start the stack** (bash, in the repo, with `deploy/.env` filled in as in the [quickstart](quickstart.md)):
 

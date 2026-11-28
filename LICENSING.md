@@ -47,4 +47,6 @@ Contributors sign a [Contributor Licence Agreement](CLA.md) once. The agreement 
 
 ## Third-party software
 
-Rover QA depends on open-source packages under permissive licences (mainly MIT, ISC, BSD and Apache-2.0) and two under MPL-2.0 or LGPL-3.0, which are compatible with the AGPL. The agent container image also installs the Claude Code CLI, which is distributed under Anthropic's own terms. See [NOTICE](NOTICE).
+Rover QA uses open-source packages, each under its own licence. Most use MIT, Apache-2.0, ISC or BSD licences; a few use others, such as MPL-2.0 and LGPL-3.0-or-later. `pnpm-lock.yaml` lists every package and version, and `pnpm licenses list` prints each package's licence. The container images also contain Node.js, Debian packages and Chromium. See [NOTICE](NOTICE).
+
+Rover QA does not include or distribute the Claude Code CLI. The agent starts a `claude` program that you install in your own agent image ([how](docs/quickstart.md#add-the-claude-cli-to-the-agent-image)) and use under Anthropic's own terms.
