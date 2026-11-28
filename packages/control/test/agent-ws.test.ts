@@ -9,9 +9,17 @@ import { fixtures } from './helpers/env.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
 let srv: Srv;
+let logs: { level: string; msg: string; extra: Record<string, unknown> }[] = [];
 
 beforeEach(async () => {
-  srv = await serverControl({ helloTimeoutMs: 200, log: process.env.DEBUG_CTL ? (l, m, e) => console.log(l, m, e) : () => {} });
+  logs = [];
+  srv = await serverControl({
+    helloTimeoutMs: 200,
+    log: (l, m, e) => {
+      logs.push({ level: l, msg: m, extra: e ?? {} });
+      if (process.env.DEBUG_CTL) console.log(l, m, e);
+    },
+  });
 });
 afterEach(async () => {
   await srv.cleanup();
@@ -226,6 +234,7 @@ describe('agent WebSocket: pause', () => {
     const jobId = assign.payload.job.id;
     await agent.acked(agent.durable('job.rejected', { job_id: jobId, reason: 'agent paused' }));
     expect(srv.control.store.job(jobId)).toMatchObject({ status: 'queued', agent_id: null });
+    expect(logs.find((l) => l.msg === 'agent rejected job')?.extra).toMatchObject({ job_id: jobId, reason: 'agent paused' });
     expect(srv.control.store.agent(agent.agentId!)?.status).toBe('paused');
     await agent.heartbeat('paused');
     expect(srv.control.store.job(jobId).status).toBe('queued');
@@ -316,6 +325,10 @@ describe('agent WebSocket: handshake', () => {
     srv.control.hub.checkHeartbeats();
     await closed;
     expect(srv.control.store.agent(agent.agentId!)?.status).toBe('offline');
+    expect(logs.filter((l) => l.msg.startsWith('agent ')).map((l) => [l.level, l.msg, l.extra.agent_id])).toEqual([
+      ['info', 'agent connected', agent.agentId],
+      ['warn', 'agent offline (missed heartbeats)', agent.agentId],
+    ]);
   });
 });
 

@@ -37,6 +37,7 @@ import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
+import { logLifecycle } from './util/lifecycle-log.js';
 import { AgentHub } from './ws/hub.js';
 
 export interface ControlOptions {
@@ -282,6 +283,8 @@ export class Control {
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
+    // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
+    logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
     this.health = new HealthService(
       {
         db: this.db,

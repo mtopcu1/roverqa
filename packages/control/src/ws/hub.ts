@@ -181,6 +181,7 @@ export class AgentHub implements AgentLink {
     if (!this.shuttingDown && c.agentId && this.conns.get(c.agentId) === c) {
       this.conns.delete(c.agentId);
       this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(c.agentId);
+      this.log('info', 'agent disconnected', { agent_id: c.agentId });
       this.d.runs.onAgentOffline(c.agentId);
     }
   }
@@ -296,6 +297,13 @@ export class AgentHub implements AgentLink {
     c.agentId = agentId;
     this.conns.set(agentId, c);
     const row = one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId)!;
+    this.log('info', 'agent connected', {
+      agent_id: agentId,
+      agent_name: row.name,
+      host_id: row.host_id ?? null,
+      version: h.agent_version,
+      resumed: !!prev,
+    });
     this.send(c, 'welcome', {
       protocol_version: PROTOCOL_VERSION,
       agent_id: agentId,
@@ -429,6 +437,7 @@ export class AgentHub implements AgentLink {
       case 'job.accepted':
         return runs.onJobAccepted(agentId, msg.payload.job_id);
       case 'job.rejected':
+        this.log('warn', 'agent rejected job', { agent_id: agentId, job_id: msg.payload.job_id, reason: msg.payload.reason });
         return runs.onJobRejected(agentId, msg.payload.job_id, msg.payload.reason);
       case 'job.status':
         return runs.onJobStatus(agentId, msg.payload.job_id, msg.payload.status, msg.payload.detail);
@@ -545,6 +554,7 @@ export class AgentHub implements AgentLink {
       if (!r?.last_heartbeat_at || Date.parse(r.last_heartbeat_at) < cutoff) {
         this.conns.delete(agentId);
         this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(agentId);
+        this.log('warn', 'agent offline (missed heartbeats)', { agent_id: agentId, last_heartbeat_at: r?.last_heartbeat_at ?? null });
         this.close(c, 1001, 'missed heartbeats');
         this.d.runs.onAgentOffline(agentId);
       }

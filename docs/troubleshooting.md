@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-27
+reviewed: 2026-11-28
 ---
 
 # Troubleshooting
@@ -20,6 +20,18 @@ flowchart TD
 ```
 
 Every health row has a copyable fix. Most problems show up there first.
+
+### Follow one run in the logs
+
+Control logs each run and job as it changes: `run started`, `job failed`, `job requeued`, `run ended`, plus `agent connected`, `agent disconnected`, `agent offline (missed heartbeats)` and `agent rejected job`. Each line has the ids, so one search finds a run's whole story.
+
+Run this in a shell on the compose machine:
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep <RUN_ID>
+```
+
+`<RUN_ID>` is the id in the run's page address (`run_…`). Use a job id (`job_…`) or agent id (`agt_…`) the same way.
 
 ## Starting the stack
 
