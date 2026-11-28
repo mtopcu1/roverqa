@@ -17,7 +17,6 @@ import {
   type ReproLayerState,
   type ReproStep,
   type Run,
-  replayRound,
   reproLayerState,
   type Screen,
   type Step,
@@ -308,9 +307,15 @@ export function plannedEnd(run: Pick<Run, 'started_at' | 'fleet'>): number | nul
 }
 
 /** Run label "#3": 1-based position in creation order. */
-export function runNumber(run: Pick<Run, 'id'>, runs: readonly Pick<Run, 'id' | 'created_at'>[]): number {
-  const sorted = [...runs].sort((a, b) => a.created_at.localeCompare(b.created_at));
-  return sorted.findIndex((r) => r.id === run.id) + 1;
+/**
+ * A run's number in its project: 1 for the first run. `runs` is the first page of listRuns (newest first) and `total`
+ * its `page.total`, so the number is the same whatever page size a view loaded. Runs are never deleted, so a number
+ * never changes. 0 when the run isn't in `runs`.
+ */
+export function runNumber(run: Pick<Run, 'id'>, runs: readonly Pick<Run, 'id' | 'created_at'>[], total: number | undefined): number {
+  const newestFirst = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  const i = newestFirst.findIndex((r) => r.id === run.id);
+  return i < 0 ? 0 : (total ?? runs.length) - i;
 }
 
 export function runKindLabel(run: Pick<Run, 'fleet'>): string {
@@ -896,53 +901,4 @@ export function kindBadge(f: Pick<Finding, 'kind' | 'timing'>): { label: string;
   const ms = f.timing?.discovery.response_ms;
   if (kind === 'slow_response') return { label: `${FINDING_KIND_UI[kind].label}${ms != null ? ` ${secondsText(ms)}` : ''}`, tone: 'warn' };
   return { label: FINDING_KIND_UI[kind].label, tone: 'danger' };
-}
-
-/** " · load 0.42": the host load a measurement was taken at (1-minute load average per CPU); '' when not recorded. */
-function loadText(load: number | undefined): string {
-  return load === undefined ? '' : ` · load ${load.toFixed(2)}`;
-}
-
-/** A replay's measurement; a second-click replay also says what the second click did; the host load it was measured at. */
-function measuredText(
-  r: { response_ms: number | null; second_click_ms?: number | null; grace_ms: number; host_load?: number },
-  at: (ms: number | null) => string,
-): string {
-  const load = loadText(r.host_load);
-  // A first-click replay whose element changed only after the grace period: a slow response, no second click made.
-  if (r.second_click_ms === undefined && r.response_ms !== null && r.response_ms > r.grace_ms)
-    return `${at(r.response_ms)} (after the grace period; no second click)${load}`;
-  if (r.second_click_ms === undefined) return `${at(r.response_ms)}${load}`;
-  const second = r.second_click_ms === null ? 'no change either' : `first change after ${r.second_click_ms} ms`;
-  return `${at(r.response_ms)}; second click: ${second}${load}`;
-}
-
-/**
- * One row per measurement: discovery, then each finished replay, with the repro round it belongs to (`group`: the
- * layer and hypothesis, null without a layered repro). Empty when the finding was not timed.
- */
-export function responseRows(
-  f: Pick<Finding, 'timing' | 'repro_attempts' | 'repro_analysis'>,
-): { id: string; group: string | null; run: string; measured: string; reproduced: boolean | null }[] {
-  const d = f.timing?.discovery;
-  if (!d) return [];
-  const at = (ms: number | null) => (ms == null ? `no change within ${secondsText(d.grace_ms)}` : `first change after ${ms} ms`);
-  const discovery =
-    d.reaction === 'second_click'
-      ? `no change within ${secondsText(d.grace_ms)}; a second click worked`
-      : d.reaction === 'none'
-        ? `no change within ${secondsText(d.grace_ms)}, also not after a second click`
-        : at(d.response_ms);
-  return [
-    { id: 'discovery', group: null, run: 'Discovery', measured: `${discovery}${loadText(d.host_load)}`, reproduced: null },
-    ...f.repro_attempts
-      .filter((a) => a.outcome !== null && a.outcome !== 'error')
-      .map((a, i) => ({
-        id: a.id,
-        group: replayRound(f.repro_analysis, a.job_id),
-        run: `Replay ${(a.index ?? i) + 1}`,
-        measured: a.response ? measuredText(a.response, at) : 'not measured',
-        reproduced: a.outcome === 'reproduced',
-      })),
-  ];
 }
