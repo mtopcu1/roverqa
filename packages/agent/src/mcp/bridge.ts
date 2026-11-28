@@ -38,14 +38,15 @@ export async function startToolBridge(getHost: () => SessionHost | null, log?: (
     if (!host) return send(200, { text: 'No session is running. End your turn.', isError: true });
     try {
       const out = await host.call(name, body.args ?? {});
-      return send(200, { text: renderToolOutput(name, out), isError: false });
+      // Masked last, over the whole reply: screen texts, route names, recalled memory, errors.
+      return send(200, { text: host.maskText(renderToolOutput(name, out)), isError: false });
     } catch (e) {
       log?.(`tool ${name} failed: ${(e as Error).message.slice(0, 300)}`);
       const msg =
         e instanceof ZodError
           ? `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`
           : (e as Error).message;
-      return send(200, { text: msg, isError: true });
+      return send(200, { text: host.maskText(msg), isError: true });
     }
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
