@@ -13,6 +13,7 @@ import {
   hostLoad,
   hostSlotRows,
   hostsSummary,
+  hostUpdateLine,
   joinTokenExpiry,
   lastSeen,
   secretAge,
@@ -82,6 +83,20 @@ describe('settings view: vision test', () => {
     ]);
     const bad = visionTestItems({ ...base, thinking_detected: true, context_tokens: 8192, latency_ms: null } as never);
     expect(bad.map((i) => i.ok)).toEqual([true, false, false, false]);
+  });
+});
+
+describe('settings view: host update', () => {
+  const upd = (state: NonNullable<Host['update']>['state'], detail: string | null) =>
+    hostUpdateLine(host({ update: { requested_at: '2026-01-01T00:00:00Z', requested_version: null, state, detail } }));
+  it('shows a failed update with its reason, a running one as in progress, and nothing when none was asked for', () => {
+    expect(upd('failed', 'pull access denied for roverqa/host')).toEqual({
+      text: 'Update failed: pull access denied for roverqa/host',
+      tone: 'danger',
+    });
+    expect(upd('pulling', null)).toEqual({ text: 'Update: pulling…', tone: 'info' });
+    expect(upd('done', 'now 0.2.0')).toEqual({ text: 'Updated: now 0.2.0', tone: 'neutral' });
+    expect(hostUpdateLine(host({ update: null }))).toBeNull();
   });
 });
 

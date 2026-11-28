@@ -33,7 +33,7 @@ import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './he
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
-import { VERSION } from './http/handlers.js';
+import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
@@ -44,6 +44,7 @@ import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
+import { logLifecycle } from './util/lifecycle-log.js';
 import { PeriodicTasks } from './util/periodic.js';
 import { AgentHub } from './ws/hub.js';
 
@@ -233,6 +234,7 @@ export class Control {
       clock: this.clock,
       bus: this.bus,
       attempts: () => this.settings.get().findings.repro_attempts,
+      waitReason: (jobId) => this.runs.waitReason(jobId),
     });
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
@@ -295,6 +297,8 @@ export class Control {
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
+    // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
+    logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
     this.health = new HealthService(
       {
         db: this.db,
@@ -311,7 +315,7 @@ export class Control {
         visionActive: () => this.runs.visionLoad(),
         periodicFailures: () => this.periodic.failing(),
         dataDir,
-        version: VERSION,
+        version: controlVersion(),
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
         validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
         githubApi: opts.githubApi ?? 'https://api.github.com',
