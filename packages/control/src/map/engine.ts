@@ -24,6 +24,7 @@ import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
 import { type Decision, type Hint, MATCHER_VERSION, MatchState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
+import { VisualPool } from './visual-pool.js';
 
 export interface MapEngineDeps {
   db: Db;
@@ -33,6 +34,9 @@ export interface MapEngineDeps {
   embedderConfig: () => EmbedderConfig;
   /** Screenshot bytes by sha256 (the blob store); null when missing. Without it the matcher runs on text only. */
   readImage?: (sha256: string) => Buffer | null;
+  /** Where screenshots are decoded (default: a pool of worker threads, `VisualPool`). */
+  visualPool?: VisualPool;
+  log?: (msg: string) => void;
 }
 
 type IdentifyResult = RpcResult<'screen.identify'>;
@@ -51,8 +55,18 @@ const ACTION_KIND: Record<string, string> = {
 
 export class MapEngine {
   private states = new Map<string, MatchState>();
+  /** Bumped when memberships are rewritten (`membershipEpoch`). */
+  private epoch = 0;
+  private readonly pool: VisualPool;
 
-  constructor(private d: MapEngineDeps) {}
+  constructor(private d: MapEngineDeps) {
+    this.pool = d.visualPool ?? new VisualPool({ log: d.log });
+  }
+
+  /** Stop the screenshot decoding workers. */
+  close(): void {
+    this.pool.close();
+  }
 
   private get db() {
     return this.d.db;
@@ -165,6 +179,15 @@ export class MapEngine {
   invalidate(projectId?: string): void {
     if (projectId) this.states.delete(projectId);
     else this.states.clear();
+    this.epoch++;
+  }
+
+  /**
+   * Changes whenever screen memberships may have been rewritten rather than appended to (a rebuild, an invalidation).
+   * Readers that cache what they derived from memberships (steering's element candidates) start over when it moves.
+   */
+  membershipEpoch(): number {
+    return this.epoch;
   }
 
   private vecOf(observationId: string): Float32Array | undefined {
@@ -179,7 +202,9 @@ export class MapEngine {
   /**
    * The observation's screenshot layout signature, from the cache table or computed from the stored image (and
    * cached). null without an image reader, while the image is not uploaded yet (retried later), or when it can't be
-   * decoded (cached as such).
+   * decoded (cached as such). Ingest and rebuild compute signatures beforehand on worker threads (`prepareVisuals`),
+   * so this decodes on the main thread only for a canonical whose screenshot arrived after the project's map state
+   * was loaded.
    */
   private visualOf(observationId: string): Uint8Array | null {
     const cached = one<{ version: number; signature: Buffer | null }>(
@@ -193,14 +218,7 @@ export class MapEngine {
     if (!r) return null;
     const bytes = this.d.readImage((JSON.parse(r.image_json) as { sha256: string }).sha256);
     if (!bytes) return null;
-    const sig = visualSignature(bytes);
-    this.db
-      .prepare(
-        `INSERT INTO observation_visuals (observation_id, version, signature) VALUES (?, ?, ?)
-           ON CONFLICT (observation_id) DO UPDATE SET version = excluded.version, signature = excluded.signature`,
-      )
-      .run(observationId, VISUAL_VERSION, sig ? Buffer.from(sig) : null);
-    return sig;
+    return this.storeVisual(observationId, visualSignature(bytes));
   }
 
   /**
@@ -210,19 +228,70 @@ export class MapEngine {
    */
   private async ensureVisuals(projectId: string): Promise<void> {
     if (!this.d.readImage) return;
-    const missing = all<{ id: string }>(
-      this.db,
-      `SELECT o.id FROM observations o LEFT JOIN observation_visuals v ON v.observation_id = o.id
-        WHERE o.project_id = ? AND (v.observation_id IS NULL OR v.version != ?) ORDER BY o.rowid`,
-      projectId,
-      VISUAL_VERSION,
+    await this.prepareVisuals(
+      all<{ id: string; image_json: string }>(
+        this.db,
+        `SELECT o.id, o.image_json FROM observations o LEFT JOIN observation_visuals v ON v.observation_id = o.id
+          WHERE o.project_id = ? AND (v.observation_id IS NULL OR v.version != ?) ORDER BY o.rowid`,
+        projectId,
+        VISUAL_VERSION,
+      ),
     );
-    for (let i = 0; i < missing.length; i += 20) {
+  }
+
+  /**
+   * Compute and store the signatures of these observations on the worker threads, a few at a time, so the main thread
+   * only reads files and writes rows. Observations whose image is not uploaded yet are left for later.
+   */
+  private async prepareVisuals(rows: { id: string; image_json: string }[]): Promise<void> {
+    if (!this.d.readImage) return;
+    const BATCH = 8;
+    for (let i = 0; i < rows.length; i += BATCH) {
+      const done = await Promise.all(
+        rows.slice(i, i + BATCH).map(async (r) => {
+          const sha = (JSON.parse(r.image_json) as { sha256: string }).sha256;
+          const sig = await this.signatureOfImage(sha);
+          return sig === undefined ? null : { id: r.id, sig };
+        }),
+      );
       this.db.transaction(() => {
-        for (const m of missing.slice(i, i + 20)) this.visualOf(m.id);
+        for (const d of done) if (d && this.exists(d.id)) this.storeVisual(d.id, d.sig);
       })();
-      if (i + 20 < missing.length) await new Promise((r) => setImmediate(r));
     }
+  }
+
+  /** Before the project's map state is loaded: compute its canonicals' missing signatures off the main thread. */
+  private async prepareStateVisuals(projectId: string): Promise<void> {
+    if (!this.d.readImage || this.states.has(projectId)) return;
+    await this.prepareVisuals(
+      all<{ id: string; image_json: string }>(
+        this.db,
+        `SELECT o.id, o.image_json FROM observations o LEFT JOIN observation_visuals v ON v.observation_id = o.id AND v.version = ?
+          WHERE v.observation_id IS NULL AND o.id IN (
+            SELECT canonical_observation_id FROM screens WHERE project_id = ?
+            UNION SELECT c.observation_id FROM screen_canonicals c JOIN screens s ON s.id = c.screen_id WHERE s.project_id = ?)`,
+        VISUAL_VERSION,
+        projectId,
+        projectId,
+      ),
+    );
+  }
+
+  /** The signature of a stored image, decoded on a worker thread; undefined while the image is not uploaded. */
+  private async signatureOfImage(sha256: string): Promise<Uint8Array | null | undefined> {
+    const bytes = this.d.readImage?.(sha256);
+    if (!bytes) return undefined;
+    return this.pool.signature(sha256, bytes);
+  }
+
+  private storeVisual(observationId: string, sig: Uint8Array | null): Uint8Array | null {
+    this.db
+      .prepare(
+        `INSERT INTO observation_visuals (observation_id, version, signature) VALUES (?, ?, ?)
+           ON CONFLICT (observation_id) DO UPDATE SET version = excluded.version, signature = excluded.signature`,
+      )
+      .run(observationId, VISUAL_VERSION, sig ? Buffer.from(sig) : null);
+    return sig;
   }
 
   private hintOf(observationId: string): Hint | null {
@@ -246,6 +315,9 @@ export class MapEngine {
     if (!this.exists(raw.id)) {
       const obs = this.withDerivedIdentity(raw);
       const [vec] = await this.d.embedder.embed([obs.canonical_text]);
+      // Screenshots are decoded on worker threads before the synchronous part below.
+      const visual = await this.signatureOfImage(obs.image.sha256);
+      await this.prepareStateVisuals(obs.project_id);
       this.guard(obs.project_id, () => {
         if (this.exists(obs.id)) return;
         const st = this.state(obs.project_id);
@@ -272,7 +344,7 @@ export class MapEngine {
           key: obs.identity_key,
           vec: vec!,
           layout: deriveLayoutKey(obs.description, obs.identity_key),
-          visual: this.visualOf(obs.id),
+          visual: visual === undefined ? this.visualOf(obs.id) : this.storeVisual(obs.id, visual),
         };
         const prev = one<{ id: string }>(
           this.db,
@@ -926,6 +998,7 @@ export class MapEngine {
       while (ci < corrections.length) st.applyCorrection(corrections[ci++]!.c);
 
       this.clearDerived(projectId);
+      this.epoch++;
       for (const s of st.screens.values()) this.writeScreen(st, s, drv.id);
       for (const obsId of st.members.keys()) this.writeMember(obsId, st, drv.id);
       // Resolved pairs first: an open pair for a pair of screens the user already decided is not asked again.
