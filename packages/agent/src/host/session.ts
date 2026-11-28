@@ -18,6 +18,7 @@ import {
   type McpToolOutput,
   type Rect,
   type ResponseTiming,
+  type RpcResult,
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
@@ -37,7 +38,6 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { RecentShots } from '../explore/reuse.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
-import { type ShortlistResult, Steering } from '../explore/steering.js';
 import {
   type Expectation,
   mayBeInvisible,
@@ -234,7 +234,6 @@ export class SessionHost {
   readonly actionCoverage = new ActionCoverage();
   /** Acts per screen key since its last action-coverage hint. */
   private readonly actsSinceHint = new Map<string, number>();
-  private readonly steering: Steering;
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
   /** The diversity brake from the latest shortlist: while the agent works in that area, every act says "move on". */
   private brake: { area: string; share: number } | null = null;
@@ -271,7 +270,6 @@ export class SessionHost {
     /** Clock for response times (tests pass a fake one that `sleep` advances). */
     private readonly now: () => number = Date.now,
   ) {
-    this.steering = new Steering(link);
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
   }
 
@@ -635,7 +633,7 @@ export class SessionHost {
   /** Map vocabulary for the describe prompt: the job's areas plus control's live areas/overlays (fetched once). */
   private async vocabulary(): Promise<DescribeVocabulary> {
     if (this.vocab) return this.vocab;
-    const v = await this.steering.vocabulary(this.ctx.jobId).catch((e: unknown) => {
+    const v = await this.link.rpc('memory.vocabulary', { job_id: this.ctx.jobId }).catch((e: unknown) => {
       this.controlFailed('memory.vocabulary', e);
       return null;
     });
@@ -1075,17 +1073,24 @@ export class SessionHost {
 
     // Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1).
     let o: ObserveResult | null = null;
-    let cheap: { ok: boolean; note: string } | null = null;
-    if (run.cheapCheck && change !== 'none') {
-      const a = await checkSymptom(this.vision, after.png, `Is this the "${run.cheapCheck.name}" screen of the app?`);
+    let cheap: { ok: boolean; note: string; target: { screenId: string; name: string } } | null = null;
+    const target = run.cheapCheck;
+    if (target && change !== 'none') {
+      const a = await checkSymptom(this.vision, after.png, `Is this the "${target.name}" screen of the app?`);
       this.usage(draft, 'symptom_check', a.usage, a.ms);
-      cheap = { ok: a.answer === 'yes', note: a.explanation };
+      cheap = { ok: a.answer === 'yes', note: a.explanation, target };
     }
+    // The route stop the yes/no check confirmed; without it, `o` (a full observe) says where the act landed.
+    const reached = cheap?.ok ? cheap.target : null;
+    const landedOn = (): { screenId: string; name: string } => {
+      if (!reached) throw new Error('internal: an act with neither an observation nor a confirmed route stop');
+      return reached;
+    };
     let atCapture: AtCapture;
-    if (cheap?.ok) {
+    if (reached) {
       atCapture = {
-        screen_id: run.cheapCheck!.screenId,
-        name: run.cheapCheck!.name,
+        screen_id: reached.screenId,
+        name: reached.name,
         is_new: false,
         method: 'route_prediction',
         similarity: null,
@@ -1094,13 +1099,13 @@ export class SessionHost {
       o = await this.observe(draft, after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
       atCapture = o.atCapture;
     }
-    if (cheap?.ok) {
+    if (reached) {
       // The screen is known; the next observe must describe it again (no reuse of the old screen's description).
       this.lastObs = null;
-      this.currentScreen = { id: run.cheapCheck!.screenId, name: run.cheapCheck!.name };
+      this.currentScreen = { id: reached.screenId, name: reached.name };
     }
 
-    const afterScreenId = o ? o.location.screen_id : run.cheapCheck!.screenId;
+    const afterScreenId = o ? o.location.screen_id : landedOn().screenId;
     const outcomeClass = actionOutcome(
       change,
       prevObs && o
@@ -1119,7 +1124,7 @@ export class SessionHost {
             verified: cheap.ok,
             method: 'vision' as const,
             retried,
-            note: cheap.ok ? `reached ${run.cheapCheck!.name}` : `expected ${run.cheapCheck!.name}: ${cheap.note}`,
+            note: cheap.ok ? `reached ${cheap.target.name}` : `expected ${cheap.target.name}: ${cheap.note}`,
           },
           vision: null,
         }
@@ -1194,7 +1199,7 @@ export class SessionHost {
     const screen: ScreenView = o
       ? this.view(o, draft.seq)
       : {
-          location: { screen_id: run.cheapCheck!.screenId, name: run.cheapCheck!.name, status: 'known', visits: 0, expected_screen: null },
+          location: { screen_id: landedOn().screenId, name: landedOn().name, status: 'known', visits: 0, expected_screen: null },
           description: prevObs?.description ?? emptyDescription(),
           unchanged: false,
           step_seq: draft.seq,
@@ -1377,8 +1382,8 @@ export class SessionHost {
     this.unansweredShortlist = null;
     this.brakeRefusals = 0;
     const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
-    const pick = await this.steering
-      .pick({
+    const pick = await this.link
+      .rpc('steer.pick', {
         job_id: this.ctx.jobId,
         shortlist_id: this.shortlistState?.id ?? null,
         target_id: hit?.target_id ?? null,
@@ -1487,7 +1492,7 @@ export class SessionHost {
     if (!p?.claimId) return;
     if (++p.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
     p.stepsSinceRenew = 0;
-    void this.steering.renew(p.claimId).catch((e: unknown) => {
+    void this.link.rpc('claim.renew', { claim_id: p.claimId }).catch((e: unknown) => {
       this.controlFailed('claim.renew', e);
     });
   }
@@ -1647,9 +1652,9 @@ export class SessionHost {
 
   /** Shortlist of scored targets from control (spec §21.2). Offline: an empty list and free exploration. */
   async shortlist(): Promise<McpToolOutput<'shortlist'>> {
-    let r: ShortlistResult;
+    let r: RpcResult<'steer.shortlist'>;
     try {
-      r = await this.steering.shortlist(this.ctx.jobId, this.currentScreenId());
+      r = await this.link.rpc('steer.shortlist', { job_id: this.ctx.jobId, screen_id: this.currentScreenId(), limit: 5 });
     } catch (e) {
       this.controlFailed('steer.shortlist', e);
       this.shortlistState = null;
@@ -1678,8 +1683,8 @@ export class SessionHost {
       if (refusal) throw new Error(refusal);
     }
     const free = !!a.free && !target && !a.override;
-    const pick = await this.steering
-      .pick({
+    const pick = await this.link
+      .rpc('steer.pick', {
         job_id: this.ctx.jobId,
         shortlist_id: this.shortlistState?.id ?? null,
         target_id: target?.target_id ?? null,
