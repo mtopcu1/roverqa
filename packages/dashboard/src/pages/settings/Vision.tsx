@@ -63,7 +63,7 @@ export function VisionEndpointCard({
   const [draft, setDraft] = useState<VisionEndpoint | null>(null);
   const ep = draft ?? saved ?? (endpointId === null ? newEndpoint(all.length + 1) : undefined);
   const dirty = endpointId === null || (draft !== null && JSON.stringify(draft) !== JSON.stringify(saved));
-  const save = useM('updateSettings', ['getSettings', 'getVisionHealth', 'listSecrets', 'getHealthChecks']);
+  const save = useM('updateSettings');
   const health = useQ('getVisionHealth', saved ? { params: { endpoint_id: saved.id } } : null);
   if (!ep) return null;
   const set = <K extends keyof VisionEndpoint>(k: K, v: VisionEndpoint[K]) => setDraft({ ...ep, [k]: v });
@@ -120,7 +120,13 @@ export function VisionEndpointCard({
               ))}
             </select>
           </label>
-          <NumField label="Max parallel" min={1} value={ep.max_concurrent_agents} onChange={(v) => set('max_concurrent_agents', v ?? 1)} />
+          <NumField
+            label="Max parallel"
+            min={1}
+            value={ep.max_concurrent_agents}
+            onChange={(v) => set('max_concurrent_agents', v ?? 1)}
+            hint="Jobs on this endpoint at once; more wait in the queue or use the fallback"
+          />
           {!compact && (
             <>
               <NumField
@@ -146,6 +152,7 @@ export function VisionEndpointCard({
                       </option>
                     ))}
                 </select>
+                <span className="field-hint">New jobs use it while this endpoint fails its health check or is full</span>
               </label>
             </>
           )}
@@ -194,7 +201,7 @@ function RolesCard() {
   const settings = useQ('getSettings', {});
   const projectId = useProjectId();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null).data;
-  const update = useM('updateProject', ['getProject', 'listProjects']);
+  const update = useM('updateProject');
   const eps = settings.data?.vision_endpoints ?? [];
   if (!project || eps.length < 2) return null;
   const roles = project.vision_roles;

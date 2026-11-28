@@ -76,7 +76,7 @@ export const entryOfAgent = (p: Pipeline | undefined, agentId: string | null): P
   (agentId && p?.findings.find((f) => f.agent_id === agentId)) || null;
 
 /** What the status line says about the repro path once the analysis is done. */
-export const LAYER_LINE: Record<ReproLayer, string> = {
+const LAYER_LINE: Record<ReproLayer, string> = {
   direct: 'direct path · layer 1',
   recorded: 'direct path · layer 2, recorded cause',
   inferred: 'direct path · layer 3, inferred cause',

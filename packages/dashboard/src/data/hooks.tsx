@@ -5,6 +5,7 @@ import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } f
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { Api, CallArgs } from './api.js';
 import { withFinding } from './file-issue.js';
+import { invalidateAfter } from './freshness.js';
 
 interface Ctx {
   api: Api;
@@ -46,15 +47,16 @@ export function useQ<O extends OperationId>(op: O, args: CallArgs<O> | null, opt
   });
 }
 
-/** Typed mutation for one route; invalidates the listed operations on success. */
-export function useM<O extends OperationId>(op: O, invalidate: OperationId[] = []) {
+/**
+ * Typed mutation for one route. On success it invalidates what the freshness table (`AFFECTS`) lists for `op`, so every
+ * page that runs the same write refreshes the same views. `extra` adds queries outside the table; prefer the table.
+ */
+export function useM<O extends OperationId>(op: O, extra: readonly OperationId[] = []) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: CallArgs<O>) => api.call(op, args),
-    onSuccess: () => {
-      for (const o of invalidate) qc.invalidateQueries({ queryKey: [o] });
-    },
+    onSuccess: () => invalidateAfter(qc, op, extra),
   });
 }
 
@@ -73,7 +75,7 @@ export function useFileIssue() {
       qc.setQueriesData<ApiResponse<'listFindings'>>({ queryKey: ['listFindings'] }, (page) => withFinding(page, f));
       qc.setQueryData(qk('getFinding', { params: { finding_id: f.id } }), f);
     },
-    onSettled: () => Promise.all(['listFindings', 'getFinding', 'getProject'].map((o) => qc.invalidateQueries({ queryKey: [o] }))),
+    onSettled: () => invalidateAfter(qc, 'findingAction'),
   });
 }
 
@@ -191,15 +193,35 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
   }
 }
 
+/**
+ * Keep the query cache in step with the project's live feed. After a reconnect every cached view is fetched again:
+ * what happened while the feed was down never arrives as an event. Exported for tests.
+ */
+export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLive?: (live: boolean) => void): () => void {
+  return api.subscribe(
+    projectId,
+    (e) => applyLiveEvent(qc, e),
+    () => void qc.invalidateQueries(),
+    onLive,
+  );
+}
+
 /** Subscribe to the project's live feed for the lifetime of the app. */
 export function LiveBridge() {
   const { api, projectId } = useApiCtx();
   const qc = useQueryClient();
+  const [live, setLive] = useState(true);
   useEffect(() => {
     if (!projectId) return;
-    return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
+    setLive(true);
+    return subscribeLive(api, projectId, qc, setLive);
   }, [api, projectId, qc]);
-  return null;
+  if (live) return null;
+  return (
+    <div className="notice warn live-paused" role="status" data-testid="live-paused">
+      Live updates paused: reconnecting to control…
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------ pipeline

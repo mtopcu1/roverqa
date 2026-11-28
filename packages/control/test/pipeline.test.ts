@@ -220,6 +220,17 @@ describe('pipeline view', () => {
     expect(t.ctl.pipeline.build(P).findings[0]!.stage).toMatchObject({ kind: 'analysis', stage: 'inferred', action: 'replay' });
   });
 
+  it('a job whose finding is gone is left out instead of breaking the view and its live update', async () => {
+    const a = await finding('A');
+    reproJob(a);
+    const orphan = reproJob(a);
+    t.ctl.db.pragma('foreign_keys = OFF');
+    t.ctl.db.prepare("UPDATE jobs SET finding_id = 'fnd_gone0001' WHERE id = ?").run(orphan.id);
+    t.ctl.db.pragma('foreign_keys = ON');
+    expect(t.ctl.pipeline.build(P).findings.map((f) => f.finding_id)).toEqual([a]);
+    expect(() => t.ctl.pipeline.flush(P)).not.toThrow();
+  });
+
   it('a just-reported finding is triage on control', async () => {
     const a = await finding('Fresh');
     t.ctl.db.prepare("UPDATE findings SET status = 'suspect' WHERE id = ?").run(a);
@@ -251,6 +262,8 @@ describe('dispatch: verification first, and slots reserved for it', () => {
   beforeEach(() => {
     // Only this test's agents count as capacity.
     t.ctl.db.prepare("UPDATE agents SET status = 'offline'").run();
+    // Slot reserves, not the vision endpoint's Max parallel (hosts.test.ts › vision endpoint limits).
+    t.ctl.settings.update({ vision_endpoints: t.ctl.settings.get().vision_endpoints.map((e) => ({ ...e, max_concurrent_agents: 50 })) });
   });
 
   it('hands queued verification out before queued discovery, whatever was queued first', async () => {
