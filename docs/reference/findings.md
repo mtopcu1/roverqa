@@ -109,6 +109,7 @@ flowchart LR
 | Counting | Only attempts that reached the trigger count (`reproduced`, `not_reproduced`). `error`, `path_failed` and `inconclusive` say nothing about the bug. |
 | Verdict | ≥ `repro_confirm_min` (2) reproduced → `reproduced`; fewer → the next layer; after the full path: some reproduced → `flaky`, reached but never seen → `not_reproduced`, never reached → `inconclusive` with the most common reason |
 | Lost jobs | A crashed or stopped job is `inconclusive` ("no attempt finished (the repro jobs were lost)"), never `not_reproduced` |
+| Deadline | A repro job is stopped 60 min after it started (`repro timed out after 60 min`). Its layer counts it like a lost job: `inconclusive`, retried later |
 | Recovery | The verdict is stored on the finding (`pending_verdict_json`) until the status move applies it. The 10-minute sweep and control's start finish what a throw or crash left: a repro job that ended unseen is handled, a stored verdict is applied, a finding left `reproduced` (its dedupe or confirm step threw; the history says so) runs that step again, and a verifying finding with no repro job and no verdict for 10 minutes ends `inconclusive` ("verification lost: …") |
 | Retries | `inconclusive` is retried like `flaky` (24 h, `drop_after_unconfirmed_attempts`). Each retry builds the paths from the next sighting's recording (`path_source`). |
 | Turned off | `findings.repro_layers.enabled: false`: only the full recorded path is replayed |
