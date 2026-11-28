@@ -12,6 +12,7 @@ import {
   type LiveEvent,
   type LiveStreamReady,
   MIN_VISION_CONTEXT_TOKENS,
+  mergePatch,
   type OperationId,
   PROTOCOL_VERSION,
   ProjectConfig,
@@ -27,6 +28,7 @@ import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { noGitHubRepo } from '../github/errors.js';
+import { probeVisionModels } from '../health/checks.js';
 import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
@@ -51,7 +53,6 @@ import {
 import { capHandlers } from '../usage/http.js';
 import { badRequest, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
-import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
 import { githubAppHandlers } from './github-app.js';
@@ -157,28 +158,12 @@ async function visionHealth(ctl: Control, endpointId: string): Promise<ApiRespon
   const ep = ctl.settings.get().vision_endpoints.find((e) => e.id === endpointId);
   if (!ep) throw notFound('vision endpoint', endpointId);
   const problems: string[] = [];
-  const key = ep.api_key_ref.startsWith('env:') ? process.env[ep.api_key_ref.slice(4)] : undefined;
-  const started = Date.now();
-  let reachable = false;
-  let latency: number | null = null;
-  let context: number | null = null;
-  try {
-    const res = await fetch(`${ep.base_url.replace(/\/$/, '')}/models`, {
-      headers: key ? { authorization: `Bearer ${key}` } : {},
-      signal: AbortSignal.timeout(5000),
-    });
-    latency = Date.now() - started;
-    reachable = res.ok;
-    if (!res.ok) problems.push(`GET /models answered ${res.status}`);
-    else {
-      const body = (await res.json()) as { data?: { id: string; max_model_len?: number }[] };
-      const model = body.data?.find((m) => m.id === ep.model);
-      if (!model) problems.push(`model ${ep.model} is not served by this endpoint`);
-      context = model?.max_model_len ?? null;
-    }
-  } catch (e) {
-    problems.push(`unreachable: ${(e as Error).message}`);
-  }
+  // The same /models probe as the vision health check, with the key from the secret store (env: or secret:).
+  const probe = await probeVisionModels((url, init) => fetch(url, init), ep, ctl.secrets.resolve(ep.api_key_ref));
+  const reachable = probe.ok;
+  const latency = probe.latency_ms;
+  const context = probe.ok ? probe.context : null;
+  if (!probe.ok) problems.push(probe.detail);
   const effective = context ?? ep.max_context_tokens;
   if (effective < MIN_VISION_CONTEXT_TOKENS) problems.push(`context ${effective} is below the ${MIN_VISION_CONTEXT_TOKENS} minimum`);
   const active = all<Row>(
@@ -339,7 +324,7 @@ export const handlers: Handlers = {
   updateProject: (ctl, { params, body }) => {
     const cur = ctl.store.project(params.project_id!);
     // A true partial update: objects deep-merge, arrays replace only when given, omitted fields stay as stored.
-    const p = ProjectConfig.parse({ ...deepMerge(cur, body), id: cur.id, created_at: cur.created_at });
+    const p = ProjectConfig.parse({ ...mergePatch(cur, body), id: cur.id, created_at: cur.created_at });
     checkInstances(p);
     ctl.store.putProject(p);
     return p;
