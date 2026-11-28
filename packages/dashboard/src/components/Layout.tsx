@@ -7,6 +7,7 @@ import { BrandLockup } from './Brand.js';
 import { CapacityStrip } from './launch/Capacity.js';
 import { LaunchSheet } from './launch/LaunchSheet.js';
 import { isTyping, LAUNCH_PARAM, parseLaunchParam, useOpenLaunch } from './launch/open.js';
+import { LoadError, Loading } from './ui.js';
 
 const NAV = [
   ['/', 'Overview'],
@@ -42,7 +43,9 @@ export function Layout() {
         </div>
       </aside>
       <main className="main">
-        <Outlet />
+        <ProjectsGate>
+          <Outlet />
+        </ProjectsGate>
       </main>
       <LaunchSheetHost />
     </div>
@@ -103,8 +106,26 @@ function ProjectSwitcher() {
           {p.name}
         </option>
       ))}
-      {!projects.data?.length && <option value="">No project yet</option>}
+      {!projects.data?.length && (
+        <option value="">{projects.error ? "Couldn't load projects" : projects.isLoading ? 'Loading…' : 'No project yet'}</option>
+      )}
     </select>
+  );
+}
+
+/**
+ * Every page depends on the project list: until it has loaded, pages would render their "no project" state, so show
+ * a loading status instead. When it fails, say so above the page (which then has no project).
+ */
+function ProjectsGate({ children }: { children: ReactNode }) {
+  const projects = useQ('listProjects', {});
+  // First load only: a refetch after a failure (which TanStack reports as pending again) keeps the page mounted.
+  if (projects.isLoading && !projects.errorUpdatedAt) return <Loading what="Loading projects" />;
+  return (
+    <>
+      {projects.error ? <LoadError what="projects" errors={[projects.error]} onRetry={() => projects.refetch()} /> : null}
+      {children}
+    </>
   );
 }
 
