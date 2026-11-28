@@ -252,7 +252,7 @@ One line under every finding says where it is. The same text shows in **Findings
 
 | Where the finding is | Status line, for example |
 |---|---|
-| Waiting in the queue | `Queued · position 4` |
+| Waiting in the queue | `Queued · position 4`, plus why when something holds it back, for example `Queued · position 1 · every host slot is busy; it starts when a job ends` |
 | Waiting for an agent | `Repro · layer 1 · waiting for an agent` |
 | On an agent | `Repro · layer 1 · attempt 2/3 · running on agent-1` |
 | Brain picks causes | `Analysing · layer 2 · asking the brain` |
@@ -354,6 +354,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
+| Queued with `no agent is connected and no host is online (see Hosts)` | Start a host or an agent: [agent-hosts.md](agent-hosts.md). Other reasons name their page: **Settings → Limits** for a usage cap, **App instances** when every instance is in use. |
 | `409` when moving a finding in **Queue** | Only queued findings move. It started meanwhile, or it isn't in the queue any more. |
 | A finding says **Direct path not computed yet** | The analysis hasn't finished, or never ran. Its status line says which; **Find shortest path** starts it. |
 | **Watch live** is missing on a running finding | Control works on it (no agent), or its agent hasn't started yet: the status line says `waiting for an agent`. |

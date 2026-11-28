@@ -219,6 +219,7 @@ export class Control {
       clock: this.clock,
       bus: this.bus,
       attempts: () => this.settings.get().findings.repro_attempts,
+      waitReason: (jobId) => this.runs.waitReason(jobId),
     });
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
