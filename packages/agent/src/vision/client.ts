@@ -1,6 +1,7 @@
 // OpenAI-compatible vision client for Rover's own calls (describe, symptom check, grey zone, deep-locate).
 // Vision cost rule 2: every call is stateless and carries exactly ONE image. There is no conversation history.
 import type { VisionEndpoint } from '@roverqa/shared';
+import { firstJson } from '../util/json.js';
 import { resolveSecretRef } from '../util/secrets.js';
 
 export interface VisionCallOptions {
@@ -113,13 +114,7 @@ export class VisionClient implements VisionCaller {
   }
 }
 
-/** First JSON object in a model reply (models sometimes wrap it in prose or code fences). */
+/** First JSON object in a model reply (models sometimes wrap it in prose or code fences); null when none parses. */
 export function extractJson(text: string): unknown | null {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
-  }
+  return firstJson(text) ?? null;
 }
