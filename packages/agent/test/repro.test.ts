@@ -621,6 +621,29 @@ describe('repro runner: symptom kinds', () => {
     expect(a!.vision_check!.image.sha256).toBe(imageRefFor(dialog).sha256);
   });
 
+  it('change: a replay with no screen before the trigger is inconclusive, not judged on the after screen alone', async () => {
+    class NoShotBeforeTrigger extends FakeDriver {
+      private shotsAfterTyping = 0;
+      override async screenshot(): Promise<Buffer> {
+        // After the second action: the first screenshot ends that step's grace wait, the second is the trigger's before.
+        if (this.performed.length === 2 && ++this.shotsAfterTyping === 2) throw new Error('screenshot failed');
+        return super.screenshot();
+      }
+    }
+    const t = setup({
+      answers: ['yes'],
+      drivers: () => new NoShotBeforeTrigger(),
+      repro: { attempts: 1, path: plan(), symptom_kind: 'change' },
+    });
+    await t.runner.run();
+    expect(attemptsOf(t.link)[0]).toMatchObject({
+      outcome: 'inconclusive',
+      reason: 'no before image for the change symptom',
+      vision_check: null,
+    });
+    expect(t.vision.prompts).toHaveLength(0);
+  });
+
   it('change: a brain-guided attempt has no before image and is inconclusive', async () => {
     const brain: BrainRepro = {
       async run(h) {

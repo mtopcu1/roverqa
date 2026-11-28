@@ -128,6 +128,19 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
 
+## M1 hardening: verification recovery
+
+| # | Decision | Reason |
+|---|---|---|
+| VR1 | **A throw after "reproduced" never strands the finding.** The steps after it (dedupe, confirm, auto-file) run in a guard: a throw adds a history note ("confirmation step failed: …; the sweep retries it") and the finding stays `reproduced`; the sweep runs the steps again after 10 minutes. [`control/src/findings/flow.ts` `confirmReproduced`] | An embedder outage left a 3/3-reproduced finding in `reproduced` for good, with only a log line. `reproduced` → `inconclusive` is not a transition, and the verdict was right. |
+| VR2 | **The verification verdict is stored, and reconcile finishes half-done verifications.** The layers write the verdict to `findings.pending_verdict_json`; the flow moves the finding and clears it in one transaction. The sweep and control's start: handle layer jobs that ended unseen, apply stored verdicts, and end a verifying finding with no repro job and no verdict `inconclusive` ("verification lost: …") after 10 minutes. The scheduler runs only after the analysis pointing at a new job is saved, and a scheduler throw there is logged. [`flow.ts` `reconcile`, `repro-layers.ts` `pendingVerdict`, `place`] | The verdict was an in-memory handoff: a restart between the job's end and the status move left the finding verifying forever. Inconclusive keeps it retryable; it is never a wrong `not_reproduced`. |
+
+## Agent image
+
+| # | Decision | Reason |
+|---|---|---|
+| A1 | **The app inside the agent runs as its own user.** The image starts as root; `roverqa-app-entrypoint` starts the app as `app` (uid 1001) without the agent's secrets, and `roverqa-agent-entrypoint` drops to `node`. Both use `setpriv` with no capabilities and `no_new_privs`. The buffer and `/home/node` are `0700`. Started as non-root, it warns and runs as before. [`deploy/app-entrypoint.sh`, `deploy/agent-entrypoint.sh`, `deploy/agent.Dockerfile`] | With one user, the app under test could read the agent's tokens from `/proc/<pid>/environ` and its buffer. |
+
 ## W2 polish
 
 | # | Decision | Reason |
@@ -142,3 +155,10 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | VL1 | **Only a clear "no" is not reproduced.** The symptom answer is normalised (case, quotes, trailing punctuation); anything else is `unclear` and the attempt is `inconclusive` ("vision answer unclear: …"). A reply cut off at the token limit, or one without a choice, is a vision error. [`agent/src/vision/checks.ts normalizeAnswer`, `agent/src/repro/runner.ts symptomOutcome`] | An empty, garbled or truncated reply used to count as "no", a wrong verdict. |
 | VL2 | **A brain-guided repro attempt counts only after `done(completed)`.** `gave_up`, `blocked`, a timeout or going idle end the attempt `inconclusive`. [`agent/src/repro/index.ts brainRepro`] | The screen a brain stopped on was judged even when it never reached the trigger. |
 | VL3 | **A Claude usage limit or bad token fails the job at once; a rate limit or overload is retried after a pause (15 s × failures in a row), then fails it.** Neither counts as an idle turn. [`agent/src/brain/runner.ts brainErrorKind`] | A job cut short by a quota ended `completed`, which reads as a clean run with no bugs. |
+
+## Host supervisor (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| H1 | **The host status is read only.** Building `host.status` lists and inspects containers and nothing else. Exits are kept by container id, sent once as `agent.exited` on an open socket, and the container is removed after that. One status runs at a time; requests while one runs share the next run. A container that can't be inspected or removed is listed or retried, never fatal to the status. [`host/src/supervisor.ts`] | One container Docker couldn't remove stopped every heartbeat, so the host went offline in a loop; a socket that closed mid-status lost the exit code, and overlapping heartbeats reported one exit twice. |
+| H2 | **Starts and stops are ordered per job, not on one queue.** A start gives up at 2.5 min (`START_DEADLINE_MS`, under control's 3-minute start timeout) without creating the container; the pull goes on. A stop is bounded by grace + 30 s, then `docker kill`. [`host/src/supervisor.ts`] | One slow pull held every other job's start; a start that finished after control's timeout ran a container with a revoked token; a hung `docker stop` stalled the whole host. |
