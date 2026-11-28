@@ -11,6 +11,7 @@ import {
   forecast,
   lifecycle,
   modeLabel,
+  openFindingsSummary,
   plannedEnd,
   runNumber,
   screenFlags,
@@ -59,6 +60,16 @@ describe('findings', () => {
   });
   it('counts filter groups', () => {
     expect(countByGroup(b.findings)).toEqual({ all: 6, suspect: 1, repro: 0, confirmed: 3, filed: 2, merged: 0, dismissed: 0 });
+  });
+  it('the Overview counts open findings the way the Findings filter chips do', () => {
+    const statuses = ['suspect', 'flaky', 'not_reproduced', 'inconclusive', 'repro_running', 'confirmed', 'filed', 'rejected'] as const;
+    const findings = statuses.map((status) => ({ status }));
+    const chips = countByGroup(findings);
+    expect(openFindingsSummary(findings)).toEqual({
+      open: chips.suspect + chips.repro + chips.confirmed,
+      confirmed: chips.confirmed,
+      suspect: chips.suspect,
+    });
   });
   it('offers only actions the contract allows', () => {
     expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false, unmerge: false });

@@ -171,6 +171,8 @@ function envVars(): string {
   // Default secret refs in the contract (`SecretRef.default('env:…')`): read by whoever loads that config.
   for (const file of walk('packages/shared/src')) {
     for (const m of strip(read(file)).matchAll(READ[2]!)) add(m[1]!, 'shared (default ref)', file);
+    // Read at run time by shared code every component uses (the logger).
+    for (const m of strip(read(file)).matchAll(READ[0]!)) add(m[1]!, 'shared (logger)', file);
   }
   const rows = [...found.keys()].sort().map((name) => {
     const e = found.get(name)!;
@@ -278,8 +280,9 @@ function fixHints(): Map<string, string[]> {
 function healthChecks(): string {
   const stubSettings = { get: () => ({ vision_endpoints: [{ id: '<ENDPOINT_ID>', name: '<ENDPOINT_NAME>' }] }) };
   const stubStore = { projects: () => [{ id: '<PROJECT_ID>', name: '<PROJECT_NAME>', github: { repo: '<OWNER>/<REPO>' } }] };
-  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings and projects; nothing else is touched.
-  const svc = new HealthService({ settings: stubSettings } as any, stubStore as any, {} as any);
+  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings and projects; the bus is only tapped.
+  const stubBus = { tap: () => () => {} };
+  const svc = new HealthService({ settings: stubSettings } as any, stubStore as any, stubBus as any);
   const fnOf = (run: string) => run.match(/\b(check\w+)\(/)?.[1] ?? null;
   const hints = fixHints();
   const rows = svc.defs().map((d) => {

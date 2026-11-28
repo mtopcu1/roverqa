@@ -57,7 +57,10 @@ export const PutSecretRequest = named(
 export const HealthStatus = named('HealthStatus', z.enum(['ok', 'warn', 'fail', 'unknown']));
 export type HealthStatus = z.infer<typeof HealthStatus>;
 
-export const HealthCheckKind = named('HealthCheckKind', z.enum(['control', 'vision', 'agents', 'brain', 'target', 'github', 'embedder']));
+export const HealthCheckKind = named(
+  'HealthCheckKind',
+  z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder']),
+);
 
 export const HealthCheck = named(
   'HealthCheck',
