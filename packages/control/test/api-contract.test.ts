@@ -1,6 +1,8 @@
 // Contract tests: every route in API_ROUTES is exercised, and every response body is parsed with the route's
 // `response` schema (errors with ApiError). A route without a case fails the coverage test.
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { API_ROUTES, ApiError, type ApiRoute, LiveEvent, type OperationId } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -176,6 +178,21 @@ describe('API contract', () => {
     expect(s.embedder.match_threshold).toBe(0.985);
     const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
     expect(u.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80, run_max_agent_hours: null });
+    // PATCH is a deep partial: a second nested field keeps the first one, in every section.
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { no_new_job_five_hour_pct: 60 } } });
+    const timeouts = s.timeouts;
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { timeouts: { settle_ms: 700 } } });
+    const both = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { brain: { model: 'opus' } } });
+    expect(both.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 60 });
+    expect(both.timeouts).toEqual({ ...timeouts, settle_ms: 700 });
+    expect(both.brain).toEqual({ ...s.brain, model: 'opus' });
+    // `null` clears a nullable field.
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { run_max_agent_hours: 4 } } });
+    const cleared = await op('updateSettings', '/api/v1/settings', {
+      method: 'PATCH',
+      body: { usage_caps: { run_max_agent_hours: null } },
+    });
+    expect(cleared.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 60, run_max_agent_hours: null });
     // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
     const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
     expect(h.reachable).toBe(false);
@@ -192,6 +209,41 @@ describe('API contract', () => {
     expect(withToken).toMatchObject({ ok: true, cli_found: false, token_present: true });
     expect(JSON.stringify(withToken)).not.toContain('contracttest');
     await op('deleteSecret', '/api/v1/settings/secrets/CLAUDE_CODE_OAUTH_TOKEN?force=true');
+  });
+
+  it('vision endpoint health sends a secret: API key', async () => {
+    const seen: (string | undefined)[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      if (req.headers.authorization !== 'Bearer s3cret-key') return res.writeHead(401).end();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'test-vl', max_model_len: 32768 }] }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const s = await op('getSettings', '/api/v1/settings');
+      const ep = {
+        ...s.vision_endpoints[0],
+        id: 'vep_keyed',
+        base_url: `http://127.0.0.1:${port}/v1`,
+        api_key_ref: 'secret:VISION_API_KEY',
+      };
+      await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: [...s.vision_endpoints, ep] } });
+      await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 's3cret-key', kind: 'api_key' } });
+      const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
+      expect(h).toMatchObject({ reachable: true, context_tokens: 32768, problems: [] });
+      expect(seen).toEqual(['Bearer s3cret-key']);
+      // A wrong key is reported as a refused key, not as an unreachable server.
+      await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 'wrong', kind: 'api_key' } });
+      const refused = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
+      expect(refused.reachable).toBe(false);
+      expect(refused.problems.join(' ')).toContain('refused the API key (401)');
+      await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: s.vision_endpoints } });
+      await op('deleteSecret', '/api/v1/settings/secrets/VISION_API_KEY?force=true');
+    } finally {
+      server.close();
+    }
   });
 
   it('code discovery status', async () => {
@@ -464,6 +516,26 @@ describe('API contract', () => {
     await op('removeHost', H, { method: 'DELETE' });
     await op('getHost', H, { expect: 404 });
     await op('hostWebSocket', '/api/v1/host/ws', { expect: 400 });
+  });
+
+  it('request bodies and queries with unknown keys are 400s, not silent no-ops', async () => {
+    const before = await op('getProject', `/api/v1/projects/${P}`);
+    const typo = await op('updateProject', `/api/v1/projects/${P}`, {
+      method: 'PATCH',
+      body: { nmae: 'typo', github: { lables: ['x'] } },
+      expect: 400,
+    });
+    expect(typo.error.details).toEqual([
+      expect.objectContaining({ path: '', message: expect.stringContaining('nmae') }),
+      expect.objectContaining({ path: 'github', message: expect.stringContaining('lables') }),
+    ]);
+    expect(await op('getProject', `/api/v1/projects/${P}`)).toEqual(before);
+    // Inside arrays and unions too, and in queries that have a schema.
+    const settings = await op('getSettings', '/api/v1/settings');
+    const ep = { ...settings.vision_endpoints[0], api_key: 'x' };
+    const arr = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: [ep] }, expect: 400 });
+    expect(arr.error.details[0]).toMatchObject({ path: 'vision_endpoints.0', message: expect.stringContaining('api_key') });
+    await op('listRuns', `/api/v1/projects/${P}/runs?statsu=running`, { expect: 400 });
   });
 
   it('unknown API paths are ApiError 404s', async () => {

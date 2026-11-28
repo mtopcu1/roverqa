@@ -945,14 +945,14 @@
       },
       "patch": {
         "operationId": "updateSettings",
-        "summary": "Update global settings (partial)",
+        "summary": "Update global settings: a true partial update (objects deep-merged, arrays replaced only when given)",
         "tags": [
           "settings"
         ],
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Update global settings (partial)",
+            "description": "Update global settings: a true partial update (objects deep-merged, arrays replaced only when given)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17899,7 +17899,82 @@
         "type": "object",
         "properties": {
           "brain": {
-            "$ref": "#/components/schemas/BrainConfig"
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "claude-code-cli"
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "oauth_token_ref": {
+                "$ref": "#/components/schemas/SecretRef"
+              },
+              "context_window_tokens": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "session_cutoff_tokens": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "continuation": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "resume",
+                      "stop_hook"
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "max_idle_continuations": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claude_memory": {
+                "type": "boolean",
+                "const": false
+              },
+              "context_reset": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "after_steps": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "at_area_change": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "autopilot_obvious_steps": {
+                "type": "boolean"
+              },
+              "action_coverage_hints": {
+                "type": "boolean"
+              },
+              "setup_chain_hints": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
           },
           "vision_endpoints": {
             "type": "array",
@@ -17908,19 +17983,317 @@
             }
           },
           "vision_cost": {
-            "$ref": "#/components/schemas/VisionCostPolicy"
+            "type": "object",
+            "properties": {
+              "skip_identical": {
+                "type": "boolean"
+              },
+              "identical_phash_distance": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "skip_on_route_prediction": {
+                "type": "boolean"
+              },
+              "max_images_per_call": {
+                "type": "number",
+                "const": 1
+              },
+              "crop_when_region_known": {
+                "type": "boolean"
+              },
+              "screenshot_scale": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              },
+              "describe_temperature": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "identical_match": {
+                "type": "string",
+                "enum": [
+                  "pixels",
+                  "phash"
+                ]
+              },
+              "identical_max_changed_pixels": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "reuse_recent_descriptions": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "symptom_decision_on_full": {
+                "type": "boolean"
+              },
+              "ask_clipping_contrast": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
           },
           "timeouts": {
-            "$ref": "#/components/schemas/Timeouts"
+            "type": "object",
+            "properties": {
+              "act_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "act_replan_limit": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "settle_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "grace_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "slow_response_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "stop_grace_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "app_ready_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "heartbeat_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "claim_lease_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "additionalProperties": false
           },
           "usage_caps": {
-            "$ref": "#/components/schemas/UsageCaps"
+            "type": "object",
+            "properties": {
+              "pause_fleet_seven_day_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "no_new_job_five_hour_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "run_max_agent_hours": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "run_max_claude_pct": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "run_max_vision_calls": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "day_max_agent_hours": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "day_max_claude_pct": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "day_max_vision_calls": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "findings": {
-            "$ref": "#/components/schemas/FindingsPolicy"
+            "type": "object",
+            "properties": {
+              "repro_attempts": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "repro_confirm_min": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "retry_unconfirmed_after_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "drop_after_unconfirmed_attempts": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "dedupe_threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "seen_again_throttle_hours": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "dedupe_recent_closed_days": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "known_limit_threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "timing_max_host_load": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "repro_layers": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "max_candidates": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 5
+                  },
+                  "max_hypotheses": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 20
+                  },
+                  "inferred": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
           },
           "embedder": {
-            "$ref": "#/components/schemas/EmbedderConfig"
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": "string"
+              },
+              "dims": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "match_threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "grey_zone_floor": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "grey_zone_candidates": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "visual_match_threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "visual_doubt_floor": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "cross_area_penalty": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "flow_intent_threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
