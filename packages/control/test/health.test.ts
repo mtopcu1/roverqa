@@ -172,6 +172,66 @@ describe('vision check', () => {
     expect(r.detail).toContain('locate call failed: 402');
     expect(r.fix).toMatch(/^Top up the vision provider account/);
   });
+
+  describe('provider errors on the chat call keep the provider message and get a fix', () => {
+    const failingChat = (status: number, body: unknown) => {
+      const routes = vllm({ maxLen: null });
+      routes[`${BASE}/chat/completions`] = () => (typeof body === 'string' ? new Response(body, { status }) : json(body, status));
+      return routes;
+    };
+    it.each([
+      [
+        429,
+        { error: { message: 'Rate limit exceeded: free-models-per-day. Add 10 credits to unlock' } },
+        'Rate limit exceeded: free-models-per-day',
+        /rate-limits|fallback/,
+      ],
+      [402, { error: { message: 'Insufficient credits' } }, 'Insufficient credits', /Top up/],
+      [404, { error: { message: 'No endpoints found for test-vl' } }, 'No endpoints found for test-vl', /model/i],
+      [503, '<html>upstream connect error</html>', 'upstream connect error', /status page|retry/i],
+    ])('%i', async (status, body, message, fix) => {
+      const r = await checkVision(setup(failingChat(status, body)).deps, VISION, 0);
+      expect(r.status).toBe('fail');
+      expect(r.detail).toContain(`chat call failed: ${status}`);
+      expect(r.detail).toContain(message);
+      expect(r.fix).toMatch(fix);
+      // Context not reported is not the problem here: no Ollama hint.
+      expect(r.fix).not.toContain('OLLAMA_CONTEXT_LENGTH');
+    });
+
+    it('every failing result has a fix (/models errors and timeouts too)', async () => {
+      const timeout = () => {
+        throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      };
+      const scenarios: Record<string, Route>[] = [
+        {},
+        { [`${BASE}/models`]: () => json({ error: { message: 'internal' } }, 500) },
+        { [`${BASE}/models`]: () => json({}, 403) },
+        { [`${BASE}/models`]: timeout },
+        { ...vllm(), [`${BASE}/chat/completions`]: timeout },
+        { ...vllm(), [`${BASE}/chat/completions`]: () => json({ error: 'bad image' }, 400) },
+        vllm({ models: ['other'] }),
+        vllm({ reasoning: 'hmm' }),
+        vllm({ maxLen: 1000 }),
+      ];
+      for (const [i, routes] of scenarios.entries()) {
+        const r = await checkVision(setup(routes).deps, VISION, 0);
+        expect(r.status, `scenario ${i}`).toBe('fail');
+        expect(r.fix, `scenario ${i}: ${r.detail}`).toBeTruthy();
+        t.close();
+      }
+      const models500 = await checkVision(setup(scenarios[1]!).deps, VISION, 0);
+      expect(models500.detail).toBe('GET /models failed: 500 internal');
+    });
+
+    it('redacts secrets echoed by the provider', async () => {
+      const { deps, put } = setup(failingChat(401, { error: { message: 'bad key vision-key-abcdef123456' } }));
+      put('VLLM_API_KEY', 'vision-key-abcdef123456');
+      const r = await checkVision(deps, VisionEndpoint.parse({ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' }), 0);
+      expect(r.status).toBe('fail');
+      expect(JSON.stringify(r)).not.toContain('vision-key-abcdef123456');
+    });
+  });
 });
 
 describe('agents check', () => {

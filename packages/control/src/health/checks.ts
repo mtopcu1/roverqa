@@ -108,6 +108,59 @@ interface ChatAnswer {
   ms: number;
 }
 
+/** A non-2xx answer from the vision server, with the provider's own explanation (secrets scrubbed). */
+class ProviderError extends Error {
+  constructor(
+    readonly status: number,
+    readonly what: string,
+    readonly providerMessage: string,
+  ) {
+    super(`${status}${providerMessage ? ` ${providerMessage}` : ''}`);
+  }
+}
+
+/** The provider's error text: JSON `error.message` (OpenAI style) or `message`, else the start of the body. */
+async function providerError(res: Response, what: string, key: string | null): Promise<ProviderError> {
+  let text = '';
+  try {
+    text = await res.text();
+  } catch {
+    // no body
+  }
+  let msg = '';
+  try {
+    const j = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown };
+    const m = typeof j.error === 'string' ? j.error : (j.error?.message ?? j.message ?? j.detail);
+    if (typeof m === 'string') msg = m;
+  } catch {
+    msg = text.replace(/<[^>]*>/g, ' ');
+  }
+  msg = msg.replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (key && key.length >= 6) msg = msg.split(key).join('[redacted]');
+  return new ProviderError(res.status, what, msg);
+}
+
+/** What to do about a failed vision call, by HTTP status (or timeout / connection error). */
+function visionFix(e: unknown, ep: VisionEndpoint, base: string): string {
+  const err = e as Error;
+  if (err instanceof ProviderError) {
+    const s = err.status;
+    if (s === 401 || s === 403)
+      return `Replace the secret ${ep.api_key_ref.replace(/^(secret|env):/, '')} in Settings → Secrets with a valid key`;
+    if (s === 402) return `Top up the vision provider account: real calls reserve up to ${VISION_CALL_MAX_TOKENS} output tokens each`;
+    if (s === 429)
+      return 'The provider rate-limits this model: add credit, pick a model with more providers, set a Fallback endpoint, or lower Max parallel (Settings → Vision models)';
+    if (s === 404) return `curl -s ${base}/models   # the model id is not served for chat: fix the model name in Settings → Vision models`;
+    if (s === 400 || s === 422)
+      return 'The server refused the request: check that the model takes image input and the model name is right (Settings → Vision models)';
+    if (s >= 500)
+      return "The provider failed (server error): retry later or check the provider's status page; set a Fallback endpoint to keep jobs running";
+  }
+  if (errText(e) === 'timed out')
+    return 'The server did not answer in time: check its load, lower Max parallel, or raise the endpoint request timeout';
+  return `curl -s ${base}/models   # start the vision server, or fix the base URL`;
+}
+
 async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, content: unknown, maxTokens: number): Promise<ChatAnswer> {
   const t0 = Date.now();
   const res = await d.fetch(`${ep.base_url.replace(/\/$/, '')}/chat/completions`, {
@@ -116,8 +169,7 @@ async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, conten
     body: JSON.stringify({ model: ep.model, temperature: 0, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
     signal: AbortSignal.timeout(Math.min(ep.request_timeout_ms, 60_000)),
   });
-  if (res.status === 402) throw new Error('402: the provider wants more credit for this call (account balance)');
-  if (!res.ok) throw new Error(`chat/completions answered ${res.status}`);
+  if (!res.ok) throw await providerError(res, 'chat/completions', key);
   const body = (await res.json()) as { choices?: { message?: { content?: string; reasoning_content?: string; reasoning?: string } }[] };
   const m = body.choices?.[0]?.message ?? {};
   return { text: m.content ?? '', reasoning: m.reasoning_content ?? m.reasoning ?? '', ms: Date.now() - t0 };
@@ -147,7 +199,10 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
         detail: `the server refused the API key (${res.status})`,
         fix: `Replace the secret ${ep.api_key_ref.replace(/^secret:/, '')} in Settings → Secrets with a valid key`,
       };
-    if (!res.ok) throw new Error(`GET /models answered ${res.status}`);
+    if (!res.ok) {
+      const e = await providerError(res, 'GET /models', key);
+      return { status: 'fail', detail: `GET /models failed: ${e.message}`, fix: visionFix(e, ep, base) };
+    }
     const body = (await res.json()) as { data?: { id: string; max_model_len?: number; context_length?: number }[] };
     const model = body.data?.find((m) => m.id === ep.model);
     if (!model)
@@ -182,11 +237,13 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
   } catch (e) {
     status = 'fail';
     problems.push(`chat call failed: ${errText(e)}`);
+    fix = visionFix(e, ep, base);
   }
 
   if (context === null) {
     if (status === 'ok') status = 'warn';
     problems.push('context length not reported');
+    // Only the fix when nothing else failed: a chat error has its own.
     fix ??= 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768';
   } else if (context < HEALTH_MIN_CONTEXT) {
     status = 'fail';
@@ -226,8 +283,7 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
     } catch (e) {
       status = 'fail';
       problems.push(`locate call failed: ${errText(e)}`);
-      if (/^402/.test(errText(e)))
-        fix = `Top up the vision provider account: real calls reserve up to ${VISION_CALL_MAX_TOKENS} output tokens each`;
+      fix = visionFix(e, ep, base);
     }
   }
 
@@ -431,7 +487,13 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
   }
   if (res.status === 404 || res.status === 403)
     return { status: 'fail', detail: `${via}: no access to ${gh.repo} (${res.status})`, metric: via, fix };
-  if (!res.ok) return { status: 'warn', detail: `GitHub answered ${res.status}`, metric: via, fix: null };
+  if (!res.ok)
+    return {
+      status: 'warn',
+      detail: `GitHub answered ${res.status}`,
+      metric: via,
+      fix: 'Retry in a few minutes; check https://www.githubstatus.com if it persists',
+    };
   const repo = (await res.json()) as { has_issues?: boolean; permissions?: { push?: boolean } };
   const problems: string[] = [];
   if (auth.app) {
