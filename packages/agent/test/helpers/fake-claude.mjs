@@ -70,7 +70,9 @@ out({
   rate_limit_info: { status: 'allowed', unifiedWindows: { seven_day: { utilization: 0.08, resetsAt: 1796097600 } } },
   session_id: sessionId,
 });
-if (part.hang) await new Promise(() => {});
+// A real hang until killed: an unresolved await alone lets Node exit (code 13) once nothing else is pending, which
+// ended the part early and started the next one.
+if (part.hang) await new Promise(() => setInterval(() => {}, 60_000));
 out({
   type: 'result',
   subtype: part.resultError ? 'error_during_execution' : 'success',

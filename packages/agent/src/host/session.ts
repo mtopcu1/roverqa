@@ -53,6 +53,7 @@ import { CredentialFieldMasker } from '../masking/index.js';
 import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { ActOutcome, Hands } from '../runtime/hands.js';
+import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import { checkSymptom, pickGreyZone } from '../vision/checks.js';
@@ -153,6 +154,8 @@ export interface SessionContext {
   brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
   /** The persona's prompt and habits, for persona-aware steering hints. */
   persona?: { name: string; system_prompt: string; hints: readonly string[] };
+  /** The agent log: control calls that failed (an error answer each time; unreachable once until it answers again). */
+  log?: (msg: string) => void;
 }
 
 const BRAIN_DEFAULTS = BrainConfig.parse({});
@@ -341,12 +344,13 @@ export class SessionHost {
         return this.recall((args as McpToolInput<'recall'>).area);
       case 'find_screen': {
         const a = args as McpToolInput<'find_screen'>;
-        return this.offlineSafe(() => this.link.rpc('memory.find_screen', a), { matches: [] });
+        return this.offlineSafe('memory.find_screen', () => this.link.rpc('memory.find_screen', a), { matches: [] });
       }
       case 'report_suspect':
         return this.reportSuspect(args as McpToolInput<'report_suspect'>);
       case 'claim':
         return this.offlineSafe(
+          'claim.acquire',
           () => this.link.rpc('claim.acquire', { job_id: this.ctx.jobId, area: (args as McpToolInput<'claim'>).area }),
           {
             claim_id: null,
@@ -356,7 +360,9 @@ export class SessionHost {
           },
         );
       case 'release_claim':
-        return this.offlineSafe(() => this.link.rpc('claim.release', args as McpToolInput<'release_claim'>), { released: false });
+        return this.offlineSafe('claim.release', () => this.link.rpc('claim.release', args as McpToolInput<'release_claim'>), {
+          released: false,
+        });
       case 'done':
         // Mission mode only: discovery ends on its timespan or a stop, never because the brain feels done.
         if (this.ctx.mode !== 'mission') return { acknowledged: false };
@@ -365,12 +371,36 @@ export class SessionHost {
     }
   }
 
-  private async offlineSafe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  /**
+   * A control call with a degrade: `fallback` when control is unreachable (decision P6), `onError` (default the same)
+   * when it answered with an error or an answer that doesn't fit the contract. Both are logged (`controlFailed`).
+   */
+  private async offlineSafe<T>(method: string, fn: () => Promise<T>, fallback: T, onError: T = fallback): Promise<T> {
     try {
-      return await fn();
-    } catch {
-      return fallback;
+      const r = await fn();
+      this.offlineLogged = false;
+      return r;
+    } catch (e) {
+      return this.controlFailed(method, e) === 'offline' ? fallback : onError;
     }
+  }
+
+  /** Control was unreachable: logged once until a call succeeds again. */
+  private offlineLogged = false;
+
+  /**
+   * Which way a control call failed: `offline` (an OfflineError: the designed degrade) or `error` (control answered
+   * with an error, or with something the contract doesn't allow: a bug to look at, so it is logged every time).
+   */
+  private controlFailed(method: string, e: unknown): 'offline' | 'error' {
+    if (e instanceof OfflineError) {
+      if (!this.offlineLogged) this.ctx.log?.(`control unreachable (${method}): degrading until it answers again`);
+      this.offlineLogged = true;
+      return 'offline';
+    }
+    const msg = maskCredentials(e instanceof Error ? e.message : String(e), this.ctx.credentials);
+    this.ctx.log?.(`control error on ${method}: ${msg}`.slice(0, 500));
+    return 'error';
   }
 
   // ------------------------------------------------ steps ------------------------------------------------------
@@ -605,12 +635,17 @@ export class SessionHost {
   /** Map vocabulary for the describe prompt: the job's areas plus control's live areas/overlays (fetched once). */
   private async vocabulary(): Promise<DescribeVocabulary> {
     if (this.vocab) return this.vocab;
-    const v = await this.steering.vocabulary(this.ctx.jobId).catch(() => null);
-    this.vocab = {
+    const v = await this.steering.vocabulary(this.ctx.jobId).catch((e: unknown) => {
+      this.controlFailed('memory.vocabulary', e);
+      return null;
+    });
+    const vocab = {
       areas: [...new Set([...this.ctx.vocabulary, ...(v?.areas ?? [])])],
       overlays: v?.overlays ?? [],
     };
-    return this.vocab;
+    // A failed fetch is asked again at the next describe, not replaced by the job's list for the rest of the session.
+    if (v) this.vocab = vocab;
+    return vocab;
   }
 
   private localName(d: ScreenDescription): string {
@@ -626,11 +661,13 @@ export class SessionHost {
     let r: Awaited<ReturnType<ControlLink['rpc']>> & { outcome?: string };
     try {
       r = await this.link.rpc('screen.identify', { observation, predicted_screen_id: predictedScreenId });
-    } catch {
-      // Offline: identification is deferred, control matches on upload (decision P6).
+    } catch (e) {
+      // Identification is deferred, control matches on upload (decision P6). Unreachable is `offline`; an error answer
+      // is `control_error` (logged).
+      const method = this.controlFailed('screen.identify', e) === 'offline' ? 'offline' : 'control_error';
       return {
         location: { screen_id: null, name: this.localName(observation.description), status: 'unknown', visits: 0, expected_screen: null },
-        atCapture: { screen_id: null, name: null, is_new: false, method: 'offline', similarity: null },
+        atCapture: { screen_id: null, name: null, is_new: false, method, similarity: null },
       };
     }
     const res = r as Awaited<ReturnType<typeof this.link.rpc<'screen.identify'>>>;
@@ -657,7 +694,8 @@ export class SessionHost {
             similarity: res.similarity,
           },
         };
-      } catch {
+      } catch (e) {
+        this.controlFailed('screen.resolve_grey_zone', e);
         // fall through to the unresolved grey zone
       }
     }
@@ -1349,7 +1387,10 @@ export class SessionHost {
         free: false,
         why,
       })
-      .catch(() => null);
+      .catch((e: unknown) => {
+        this.controlFailed('steer.pick', e);
+        return null;
+      });
     this.actsSincePick = 0;
     this.picked = {
       targetId: hit?.target_id ?? null,
@@ -1447,7 +1488,9 @@ export class SessionHost {
     if (!p?.claimId) return;
     if (++p.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
     p.stepsSinceRenew = 0;
-    void this.steering.renew(p.claimId).catch(() => undefined);
+    void this.steering.renew(p.claimId).catch((e: unknown) => {
+      this.controlFailed('claim.renew', e);
+    });
   }
 
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
@@ -1541,7 +1584,8 @@ export class SessionHost {
     let route: Awaited<ReturnType<typeof this.link.rpc<'memory.route'>>>;
     try {
       route = await this.link.rpc('memory.route', { from_screen_id: from, to_screen_id: screenId });
-    } catch {
+    } catch (e) {
+      this.controlFailed('memory.route', e);
       return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     }
     if (route.path.length === 0) return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
@@ -1607,7 +1651,8 @@ export class SessionHost {
     let r: ShortlistResult;
     try {
       r = await this.steering.shortlist(this.ctx.jobId, this.currentScreenId());
-    } catch {
+    } catch (e) {
+      this.controlFailed('steer.shortlist', e);
       this.shortlistState = null;
       return {
         targets: [],
@@ -1645,7 +1690,10 @@ export class SessionHost {
         free,
         why: a.why,
       })
-      .catch(() => null);
+      .catch((e: unknown) => {
+        this.controlFailed('steer.pick', e);
+        return null;
+      });
     const kind = pick?.kind ?? (target ? (target.random ? 'random' : 'shortlist') : a.override ? 'override' : 'free');
     const screenId = target?.screen_id ?? a.override?.screen_id ?? null;
     const element = target?.element?.label ?? a.override?.element ?? null;
@@ -1667,7 +1715,8 @@ export class SessionHost {
     const checklist = await this.checklist();
     return {
       kind,
-      granted: pick?.granted ?? true,
+      // No answer from control, no claim: not granted (another agent may be on the same target).
+      granted: pick?.granted ?? false,
       held_by_other: pick?.held_by_other ?? false,
       element,
       route,
@@ -1738,14 +1787,13 @@ export class SessionHost {
   }
 
   async recall(area: string | undefined): Promise<McpToolOutput<'recall'>> {
-    return this.offlineSafe(() => this.link.rpc('memory.recall', { job_id: this.ctx.jobId, ...(area ? { area } : {}) }), {
-      screens: [],
-      flows_tested: [],
-      open_findings: [],
-      claimed_areas: [],
-      vocabulary: this.ctx.vocabulary,
-      suggestions: ['Control is unreachable right now; memory is unavailable. Keep exploring and try again later.'],
-    });
+    const empty = { screens: [], flows_tested: [], open_findings: [], claimed_areas: [], vocabulary: this.ctx.vocabulary };
+    return this.offlineSafe(
+      'memory.recall',
+      () => this.link.rpc('memory.recall', { job_id: this.ctx.jobId, ...(area ? { area } : {}) }),
+      { ...empty, suggestions: ['Control is unreachable right now; memory is unavailable. Keep exploring and try again later.'] },
+      { ...empty, suggestions: ['Control answered with an error; memory is unavailable for this call. Keep exploring.'] },
+    );
   }
 
   /**
@@ -1936,7 +1984,7 @@ export class SessionHost {
         gate: this.maskGate(g.gate),
       },
     });
-    const hint = await this.offlineSafe(() => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
+    const hint = await this.offlineSafe('finding.dedupe_hint', () => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
       possible_duplicate: null,
     });
     if (g.gate.symptom?.answer !== 'yes')
