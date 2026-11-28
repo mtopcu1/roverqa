@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI10 | **The live feed reopens itself and says while it is down.** When the browser closes the event stream for good (a non-200 answer on reconnect), the dashboard opens a new one after 1, 2, 4 … 30 s. A **Live updates paused** note shows from the first error to the next `ready`, and a `ready` after a drop refetches every cached view (#280). [`dashboard/src/data/api.ts subscribe`, `hooks.tsx LiveBridge`] | Behind a proxy, a 502 while control restarts ended the live layer silently: the Live feed kept showing an old step list as if it were current. |
