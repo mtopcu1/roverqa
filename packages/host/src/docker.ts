@@ -216,6 +216,11 @@ export class Docker {
     await this.call('POST', `/containers/${id}/stop${q({ t: Math.ceil(graceMs / 1000) })}`, undefined, [204, 304, 404]);
   }
 
+  /** SIGKILL. A container that is no longer running (409) or gone (404) is fine. */
+  async kill(id: string): Promise<void> {
+    await this.call('POST', `/containers/${id}/kill`, undefined, [204, 404, 409]);
+  }
+
   async remove(id: string): Promise<void> {
     await this.call('DELETE', `/containers/${id}${q({ force: true, v: true })}`, undefined, [204, 404]);
   }
