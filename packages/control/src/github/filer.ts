@@ -10,6 +10,7 @@ import {
   type IssueContext,
   issueBody,
   issueLabels,
+  issueMarker,
   issueTitle,
   issueView,
   labelColor,
@@ -66,7 +67,11 @@ export class IssueFiler {
     const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${f.title}`);
     const labels = issueLabels(gh.labels, shown, ctx.area);
     await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
-    const issue = await client.createIssue({ title: issueTitle(f, ctx.screen), body: withNote(body, note), labels });
+    // A retry after a lost answer (a gateway timeout after GitHub created the issue) finds that issue and brings it up
+    // to date instead of opening a second one.
+    const existing = await client.findRecentIssue(issueMarker(f));
+    if (existing) await client.updateIssue(existing.number, { body: withNote(body, note), labels });
+    const issue = existing ?? (await client.createIssue({ title: issueTitle(f, ctx.screen), body: withNote(body, note), labels }));
     return {
       repo: gh.repo,
       number: issue.number,
