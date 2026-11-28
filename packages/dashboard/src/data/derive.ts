@@ -82,10 +82,11 @@ export function countByGroup(findings: readonly Pick<Finding, 'status'>[]): Reco
   return out;
 }
 
-/** Findings still being worked on (not yet filed or dismissed). */
-export function isOpenFinding(status: FindingStatus): boolean {
-  const g = findingGroup(status);
-  return g === 'suspect' || g === 'repro' || g === 'confirmed';
+/** The Overview's "Open findings" tile: open findings (suspect, repro or confirmed: not yet filed or dismissed), and how many are confirmed and suspect. */
+export function openFindingsSummary(findings: readonly Pick<Finding, 'status'>[]): { open: number; confirmed: number; suspect: number } {
+  // The same groups as the Findings filter chips, so both pages show the same numbers.
+  const g = countByGroup(findings);
+  return { open: g.suspect + g.repro + g.confirmed, confirmed: g.confirmed, suspect: g.suspect };
 }
 
 export type StageState = 'done' | 'current' | 'pending' | 'failed';

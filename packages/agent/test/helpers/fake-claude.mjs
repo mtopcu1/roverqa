@@ -17,6 +17,8 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.sta
 appendFileSync(path.join(dir, 'invocations.jsonl'), `${JSON.stringify({ args, stdin, env, cwd: process.cwd() })}\n`);
 
 const part = plan[Math.min(n, plan.length - 1)] ?? {};
+// ignoreTerm: a CLI that doesn't stop on SIGTERM, so only SIGKILL ends it.
+if (part.ignoreTerm) process.on('SIGTERM', () => {});
 const resumeIdx = args.indexOf('--resume');
 const sessionId = resumeIdx >= 0 ? args[resumeIdx + 1] : `sess-${n + 1}`;
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
