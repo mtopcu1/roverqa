@@ -2,6 +2,7 @@
 // Plan → Locate → Action Space tasks, in order, with the screenshot each plan reasoned on.
 import type { Rect, SubStep } from '@roverqa/shared';
 import { toPng } from '../image/png.js';
+import { maskCredentials, maskDeep } from '../masking/credentials.js';
 
 /** Loose view of a Midscene task; the dump format is not a stable API, so every field is optional. */
 export interface MidsceneTaskLike {
@@ -106,7 +107,8 @@ function statusOf(t: MidsceneTaskLike): SubStep['status'] {
 
 /**
  * Map the executions recorded since `fromIndex` into SubSteps. `credentialValues` are masked back to their
- * `{{cred:name}}` references in typed text, so no credential value is ever recorded.
+ * `{{cred:name}}` references in every text field (typed text, thoughts, locate prompts, errors), so no credential
+ * value is ever recorded.
  */
 export function mapExecutions(
   executions: MidsceneExecutionLike[],
@@ -116,8 +118,7 @@ export function mapExecutions(
   const substeps: SubStep[] = [];
   const planShots = new Map<number, Buffer>();
   const tokens = { input: 0, output: 0, calls: 0 };
-  const mask = (s: string): string =>
-    credentialValues.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+  const mask = (s: string): string => maskCredentials(s, credentialValues, 1);
 
   for (const ex of executions.slice(fromIndex)) {
     for (const t of ex.tasks ?? []) {
@@ -212,7 +213,8 @@ export function mapExecutions(
       }
     }
   }
-  return { substeps, planShots, tokens };
+  // Errors and locate prompts can quote a typed value too ("Input \"…\" failed"): no string leaves unmasked.
+  return { substeps: maskDeep(substeps, credentialValues), planShots, tokens };
 }
 
 /** Human-readable atomic actions for the brain ("Tap 'Save'", "Input 'abc' into 'Name'"). */

@@ -2,15 +2,11 @@
 // field, a secret's value, a search box) leaks it into the app under test, so every act or replayed step that would
 // type one first checks that the screen is the sign-in form.
 import type { ScreenDescription } from '@roverqa/shared';
+import { carriesCredential } from '../masking/credentials.js';
 import { checkSymptom, type SymptomAnswer } from './checks.js';
 import type { VisionCaller } from './client.js';
 
-const CREDENTIAL = /\{\{cred:[a-z0-9][a-z0-9_.-]{0,63}\}\}/;
-
-/** Does any of these texts carry a {{cred:name}} placeholder? */
-export function carriesCredential(...texts: (string | null | undefined)[]): boolean {
-  return texts.some((t) => !!t && CREDENTIAL.test(t));
-}
+export { carriesCredential };
 
 /** Does a recorded replay action list type a credential? */
 export function replayTypesCredential(actions: readonly Record<string, unknown>[] | null | undefined): boolean {
