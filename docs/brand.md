@@ -49,7 +49,7 @@ The default palette is **Mission**. The dashboard reads these as CSS variables f
 | `--border-default` | `#2A2F3A` | Borders, dividers |
 | `--text-primary` | `#E7E9EE` | Body text, "rover" in the wordmark |
 | `--text-secondary` | `#9AA1B0` | Secondary text |
-| `--text-muted` | `#6B7282` | Hints, "QA" in the wordmark |
+| `--text-muted` | `#818897` | Hints and meta text (4.5:1 on every background). The wordmark keeps `#6B7282` for "QA" |
 | `--accent-default` | `#4ADE9B` | Mark, primary buttons, OK states |
 | `--status-info` | `#6CB6FF` | Info, links, second series |
 | `--status-warn` | `#F5B14C` | Warnings |
