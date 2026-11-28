@@ -41,7 +41,10 @@ const running = await startControl({ ...opts, ...(values.port ? { port: Number(v
 });
 const ctl = running.control;
 const pw = process.env.ROVERQA_ADMIN_PASSWORD;
-if (pw && ctl.auth.isFirstStart()) ctl.auth.setPassword(pw);
+// The env password wins: a new value replaces the stored one and signs every session out (docs/troubleshooting.md).
+if (pw && ctl.auth.applyEnvPassword(pw) === 'changed') {
+  ctl.log('warn', 'ROVERQA_ADMIN_PASSWORD changed: admin password replaced, all sessions signed out', {});
+}
 ctl.log('info', 'control started', {
   url: running.url,
   data_dir: ctl.config.data_dir,

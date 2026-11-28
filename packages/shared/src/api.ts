@@ -329,6 +329,9 @@ const P = {
 
 const v1 = (p: string) => `${API_PREFIX}${p}`;
 
+/** A new admin password set through the API (POST /auth/password) has at least this many characters. */
+export const MIN_ADMIN_PASSWORD_LENGTH = 12;
+
 export const API_ROUTES = [
   // --- health & auth
   {
@@ -351,6 +354,26 @@ export const API_ROUTES = [
     response: named('LoginResponse', z.object({ ok: z.literal(true), expires_at: Timestamp })),
   },
   { method: 'post', path: v1('/auth/logout'), operationId: 'logout', summary: 'End the session', tag: 'auth', response: Ok },
+  {
+    method: 'post',
+    path: v1('/auth/password'),
+    operationId: 'changePassword',
+    summary: 'Change the admin password; signs out every other session',
+    tag: 'auth',
+    body: named(
+      'ChangePasswordRequest',
+      z.object({ current_password: z.string().min(1).max(1024), new_password: z.string().min(MIN_ADMIN_PASSWORD_LENGTH).max(1024) }),
+    ),
+    response: Ok,
+  },
+  {
+    method: 'post',
+    path: v1('/auth/logout-all'),
+    operationId: 'logoutAll',
+    summary: 'Sign out every session, this one included',
+    tag: 'auth',
+    response: named('LogoutAllResponse', z.object({ ok: z.literal(true), signed_out: z.number().int() })),
+  },
   {
     method: 'get',
     path: v1('/auth/me'),

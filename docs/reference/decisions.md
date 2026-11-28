@@ -108,7 +108,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | C7 | Transitions aggregate per-step edges (`step_edges`): previous step's screen → this `act` step's screen, keyed by the normalised instruction. | Idempotent incremental updates; `outcome_count` > 1 flags non-determinism. |
 | C8 | Flows = `act` steps with ≥ 2 atomic actions that cross ≥ 2 screens; intent = the instruction; grouped by screen sequence + intent cosine ≥ `flow_intent_threshold`. | No LLM needed; flows only feed coverage (M9). |
 | C9 | Durable agent frames must arrive as `last + 1`: duplicates are acked and dropped, a gap or a processing error closes with 4006 (the agent resends). | Nothing is acked that wasn't stored. |
-| C10 | Dashboard sessions are server-side rows (cookie `roverqa_session`, 7 days). The first login sets the admin password unless `ROVERQA_ADMIN_PASSWORD` is set. | SPEC §13: password set at first start. |
+| C10 | Dashboard sessions are server-side rows (cookie `roverqa_session`, 7 days; expired rows are deleted at login). The first login sets the admin password unless `ROVERQA_ADMIN_PASSWORD` is set. A set `ROVERQA_ADMIN_PASSWORD` is applied at every start: a new value replaces the password and deletes every session. `POST /auth/password` (current + new, at least 12 characters) deletes every other session; `POST /auth/logout-all` deletes all of them, and live event streams of a deleted session end within 15 s. | SPEC §13: password set at first start. Changed 2026-11: a leaked password or cookie must be revocable without deleting all data. |
 | C11 | Credentials and secrets are AES-256-GCM in `secrets` (row-bound AAD); key from `ROVER_SECRET_KEY` / `ROVER_SECRET_KEY_FILE` / `encryption_key_ref`, never in the DB. No dev fallback: control refuses to start without a key, and a key fingerprint catches a wrong key at start. | SPEC §10, Settings section; values only leave control inside `job.assign`, and the outbox stores that frame with values blanked (re-resolved on resend). |
 | C12 | A manually stopped run ends `completed` with `end_reason: manual_stop` (`cancelled` if no job ever started). | The run still has a report worth reading. |
 | C13 | Tests use a deterministic hash embedder; e5 runs only in the real server (cached in `<data_dir>/models`). | CI has no network and stays fast. |
@@ -128,11 +128,18 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
 
+## Agent image
+
+| # | Decision | Reason |
+|---|---|---|
+| A1 | **The app inside the agent runs as its own user.** The image starts as root; `roverqa-app-entrypoint` starts the app as `app` (uid 1001) without the agent's secrets, and `roverqa-agent-entrypoint` drops to `node`. Both use `setpriv` with no capabilities and `no_new_privs`. The buffer and `/home/node` are `0700`. Started as non-root, it warns and runs as before. [`deploy/app-entrypoint.sh`, `deploy/agent-entrypoint.sh`, `deploy/agent.Dockerfile`] | With one user, the app under test could read the agent's tokens from `/proc/<pid>/environ` and its buffer. |
+
 ## W2 polish
 
 | # | Decision | Reason |
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
+| W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
 
 ## Observability (M1 hardening)
 

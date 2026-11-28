@@ -137,7 +137,7 @@ async function main() {
   await api('post', '/auth/login', { password: PASSWORD }).catch((e) => {
     if (!/-> 401 /.test(e.message)) throw e;
     fail(
-      'control rejected ROVERQA_ADMIN_PASSWORD. Control keeps the admin password from its first start, so a changed value in deploy/.env does not apply. Put the first value back in deploy/.env and run `docker compose up -d` again, or start over with `docker compose down -v` (deletes all Rover data) and `up -d`.',
+      'control rejected ROVERQA_ADMIN_PASSWORD. Control applies it at start, so the password was probably changed in the dashboard since. Run `docker compose up -d --force-recreate control` (control then applies the deploy/.env value and signs every session out), then `docker compose up -d` again.',
     );
   });
 

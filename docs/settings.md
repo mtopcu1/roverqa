@@ -23,6 +23,7 @@ Everything is in the dashboard under **Settings**:
 | **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, repo, labels, **Send test issue**. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | How long raw data is kept |
+| **Account** | The admin password and **Sign out all sessions**. See [change the admin password](#change-the-admin-password) |
 | **Appearance** | The dashboard's colour theme, in this browser only |
 
 <img src="images/settings-health.png" width="800" alt="Settings › Health: every check green, from control and the vision model to the target app and GitHub">
@@ -89,6 +90,41 @@ curl -s -c rover.cookie -X POST "<CONTROL_URL>/api/v1/auth/login" -H 'content-ty
 
 The printed value is `<API_TOKEN>`. It is shown only once.
 
+## Change the admin password
+
+Change it after it leaks, or when someone who knew it leaves. Every other browser is signed out at once.
+
+> [!IMPORTANT]
+> When `ROVERQA_ADMIN_PASSWORD` is set (Docker Compose sets it from `deploy/.env`), control applies it at **every start**. Change it there: a password changed only in the dashboard goes back to the `deploy/.env` value at the next restart.
+
+**With Docker Compose:**
+
+1. Put the new password in `deploy/.env` (any editor), in place of the old value:
+
+   ```bash
+   ROVERQA_ADMIN_PASSWORD=<NEW_PASSWORD>
+   ```
+
+   - `<NEW_PASSWORD>`: at least 12 characters, e.g. from `openssl rand -base64 24`.
+
+2. Restart control with the new value (bash, in the repo):
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d
+   ```
+
+   Control replaces the stored password and signs every session out. Its log says `ROVERQA_ADMIN_PASSWORD changed`.
+
+**Without `ROVERQA_ADMIN_PASSWORD`:** open **Settings → Account → Admin password**, type the current and the new password, and select **Change password**. You stay signed in; every other browser is signed out.
+
+**Check it works:** sign in with the new password. The old one fails with `wrong password`.
+
+### Sign out every session
+
+**Settings → Account → Sign out all sessions** signs out every browser, yours included. Open live feeds close within 15 seconds. API and agent tokens keep working: revoke them with `DELETE /api/v1/tokens/<TOKEN_ID>`.
+
+Do this after a cookie may have leaked, e.g. a shared or lost computer. Changing the password does it too.
+
 ## Set usage caps
 
 In **Settings → Limits & usage caps**, or with the API (bash):
@@ -149,6 +185,8 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` in `deploy/.env`, or `ROVER_SECRET_KEY` / `ROVER_SECRET_KEY_FILE` for a standalone control. |
 | `The secret-store key does not match the key this database was created with.` | Start with the original key. |
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |
+| Signed out right after changing the password in the dashboard, and the new password fails after a restart | `ROVERQA_ADMIN_PASSWORD` is set and control applied it at start. Sign in with that value, and put the new password in `deploy/.env` ([change the admin password](#change-the-admin-password)). |
+| `403 current password is wrong` | Type the password you signed in with. If it was changed in `deploy/.env`, that value is the current one after control restarted. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
 | Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. If a job then fails on the token, the row turns `fail`. |
 | Health: Claude token `fail`: `job … failed … Claude token missing or invalid` | The token expired or was revoked. Run `claude setup-token` again and replace the secret. The row clears when the secret changes or the next job makes a step. |
