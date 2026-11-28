@@ -26,7 +26,9 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/agents/{agent_id}/commands` | session or API token | `commandAgent` | Pause, resume, wipe, reset or stop an agent |
 | `POST` | `/api/v1/auth/login` | none | `login` | Admin login; sets the session cookie |
 | `POST` | `/api/v1/auth/logout` | session or API token | `logout` | End the session |
+| `POST` | `/api/v1/auth/logout-all` | session or API token | `logoutAll` | Sign out every session, this one included |
 | `GET` | `/api/v1/auth/me` | session or API token | `getMe` | Who is calling |
+| `POST` | `/api/v1/auth/password` | session or API token | `changePassword` | Change the admin password; signs out every other session |
 | `GET` | `/api/v1/blobs/{sha256}` | session or API token | `getBlob` | Fetch an image or blob by hash |
 | `POST` | `/api/v1/corrections/{correction_id}/undo` | session or API token | `undoCorrection` | Undo a correction; triggers a recompute |
 | `GET` | `/api/v1/findings/{finding_id}` | session or API token | `getFinding` | Get a finding |
