@@ -39,6 +39,8 @@ export class MockControl {
   /** Acks the agent sent for control's durable frames. */
   readonly agentAcks: number[] = [];
   autoAck: boolean;
+  /** Close with 4006 (protocol error, like control when storing fails) whenever this durable seq arrives. */
+  rejectSeq: number | null = null;
   rpc: Partial<Record<RpcMethod, RpcImpl>>;
   private controlSeq = 0;
   private readonly outbound: Extract<ControlMessage, { seq: number }>[] = [];
@@ -153,6 +155,10 @@ export class MockControl {
         }
       } else if ((DURABLE_AGENT_MESSAGES as readonly string[]).includes(frame.type)) {
         const seq = (frame as { seq: number }).seq;
+        if (seq === this.rejectSeq) {
+          ws.close(4006, 'protocol error');
+          return;
+        }
         if (!this.stored.has(seq)) this.stored.set(seq, frame);
         if (this.autoAck) this.send(ws, { ...this.base(), type: 'ack', payload: { up_to_seq: this.lastAgentSeq } });
       }
