@@ -31,6 +31,22 @@ import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
+/**
+ * An agents.start that isn't done after this (mostly: a slow image pull) is reported as failed and its container is
+ * never created. Below control's 3-minute start timeout, after which control has given up on the start and revoked
+ * the job's agent token. The pull goes on, so the next start finds the image.
+ */
+export const START_DEADLINE_MS = 150_000;
+const STOP_SLACK_MS = 30_000;
+
+/** Rejects with `message` after `ms`; `p` goes on (and its rejection stays handled). */
+function withDeadline<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), Math.max(0, ms));
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type Ctl = HostControlMessage;
@@ -72,6 +88,10 @@ export interface SupervisorOptions {
   fetch?: typeof fetch;
   openSocket?: (url: string, headers: Record<string, string>) => HostSocket;
   resources?: () => HostResources;
+  /** How long an agents.start may take before it is reported as failed (default START_DEADLINE_MS). */
+  startDeadlineMs?: number;
+  /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
+  stopSlackMs?: number;
   now?: () => Date;
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
 }
@@ -242,9 +262,7 @@ export class Supervisor {
         this.live = ws;
         this.enqueue(() => this.hello());
       });
-      ws.on('message', (d) => {
-        this.enqueue(() => this.onFrame(d.toString()));
-      });
+      ws.on('message', (d) => this.dispatch(d.toString()));
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
         if (this.live === ws) this.live = null;
@@ -297,8 +315,73 @@ export class Supervisor {
     }
   }
 
-  private enqueue(fn: () => Promise<void> | void): void {
+  /** Run after everything enqueued before; never rejects. */
+  private enqueue(fn: () => Promise<void> | void): Promise<void> {
     this.queue = this.queue.then(fn).catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }));
+    return this.queue;
+  }
+
+  /** The current connection's welcome (orphan cleanup): job frames wait for it. Never rejects. */
+  private welcomed: Promise<void> = Promise.resolve();
+  /** Per job: the last start or stop for it. Frames for one job run in order; different jobs run side by side. */
+  private jobChains = new Map<string, Promise<void>>();
+  /** Jobs with a stop in progress: another agents.stop for them joins it. */
+  private stopping = new Set<string>();
+
+  private forJobs(jobIds: string[], fn: () => Promise<void>): void {
+    const before = [this.welcomed, ...jobIds.map((j) => this.jobChains.get(j))];
+    const p: Promise<void> = Promise.all(before)
+      .then(fn)
+      .catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }))
+      .finally(() => {
+        for (const j of jobIds) if (this.jobChains.get(j) === p) this.jobChains.delete(j);
+      });
+    for (const j of jobIds) this.jobChains.set(j, p);
+  }
+
+  /**
+   * Control frames: agents.start and agents.stop are ordered per job (after the welcome); a slow pull or stop of one
+   * job doesn't hold another. Everything else runs in order on one queue.
+   */
+  private dispatch(raw: string): void {
+    let msg: HostControlMessage;
+    try {
+      msg = HostControlMessage.parse(JSON.parse(raw));
+    } catch (e) {
+      this.log('error', 'invalid frame from control', { error: (e as Error).message });
+      return;
+    }
+    const received = Date.now();
+    switch (msg.type) {
+      case 'agents.start': {
+        const p = msg.payload;
+        this.forJobs(
+          p.agents.map((a) => a.job_id),
+          () => this.startAgents(p, received),
+        );
+        return;
+      }
+      case 'agents.stop': {
+        const jobs = msg.payload.job_ids.filter((j) => !this.stopping.has(j));
+        if (jobs.length === 0) return;
+        const grace = msg.payload.grace_ms;
+        for (const j of jobs) this.stopping.add(j);
+        this.forJobs(jobs, async () => {
+          try {
+            await this.stopAgents(jobs, grace);
+          } finally {
+            for (const j of jobs) this.stopping.delete(j);
+          }
+          await this.sendStatus();
+        });
+        return;
+      }
+      case 'host.welcome':
+        this.welcomed = this.enqueue(() => this.onFrame(msg));
+        return;
+      default:
+        this.enqueue(() => this.onFrame(msg));
+    }
   }
 
   /**
@@ -314,9 +397,10 @@ export class Supervisor {
     for (;;) {
       const q = this.queue;
       await q;
+      await Promise.all(this.jobChains.values());
       await this.statusRun?.catch(() => {});
       await this.statusNext?.catch(() => {});
-      if (q === this.queue && !this.statusRun && !this.statusNext) return;
+      if (q === this.queue && this.jobChains.size === 0 && !this.statusRun && !this.statusNext) return;
     }
   }
 
@@ -353,8 +437,7 @@ export class Supervisor {
     });
   }
 
-  private async onFrame(raw: string): Promise<void> {
-    const msg = HostControlMessage.parse(JSON.parse(raw));
+  private async onFrame(msg: HostControlMessage): Promise<void> {
     switch (msg.type) {
       case 'host.welcome':
         this.config = msg.payload.config;
@@ -369,12 +452,8 @@ export class Supervisor {
         this.config = msg.payload.config;
         return;
       case 'agents.start':
-        await this.startAgents(msg.payload);
-        return;
       case 'agents.stop':
-        await this.stopAgents(msg.payload.job_ids, msg.payload.grace_ms);
-        await this.sendStatus();
-        return;
+        return; // dispatch() runs these per job
       case 'doctor.run':
         await this.doctor(msg.payload);
         return;
@@ -597,12 +676,17 @@ export class Supervisor {
     };
   }
 
-  private async startAgents(p: Payload<'agents.start'>): Promise<void> {
+  private async startAgents(p: Payload<'agents.start'>, received: number): Promise<void> {
     const results: { job_id: string; container_id: string | null; error: string | null }[] = [];
     let imageError: string | null = null;
     let network: string | null = null;
+    const deadline = this.o.startDeadlineMs ?? START_DEADLINE_MS;
     try {
-      await this.ensureImage(p.image);
+      await withDeadline(
+        this.ensureImage(p.image),
+        deadline - (Date.now() - received),
+        `still being pulled after ${Math.round(deadline / 1000)} s; the pull goes on, and the next start uses it`,
+      );
     } catch (e) {
       imageError = `image ${p.image}: ${(e as Error).message}`;
     }
@@ -663,17 +747,31 @@ export class Supervisor {
 
   private async stopAgents(jobIds: string[], graceMs: number): Promise<void> {
     const wanted = new Set(jobIds);
-    for (const c of await this.agentContainers()) {
-      const job = c.Labels[HOST_CONTAINER_LABELS.job];
-      if (!job || !wanted.has(job)) continue;
+    const mine = (await this.agentContainers()).filter((c) => wanted.has(c.Labels[HOST_CONTAINER_LABELS.job] ?? ''));
+    await Promise.all(mine.map((c) => this.stopContainer(c.Id, c.Labels[HOST_CONTAINER_LABELS.job]!, graceMs)));
+  }
+
+  /** `docker stop`, bounded: a stop that fails or doesn't return in grace + slack is followed by `docker kill`. */
+  private async stopContainer(id: string, job: string, graceMs: number): Promise<void> {
+    const slack = this.o.stopSlackMs ?? STOP_SLACK_MS;
+    try {
+      await withDeadline(this.o.docker.stop(id, graceMs), graceMs + slack, `docker stop did not return within ${graceMs + slack} ms`);
+    } catch (e) {
+      this.log('warn', 'agent container did not stop; killing it', { job_id: job, error: (e as Error).message });
       try {
-        await this.o.docker.stop(c.Id, graceMs);
-        await this.o.docker.remove(c.Id);
-        this.log('info', 'agent container stopped', { job_id: job });
-      } catch (e) {
-        // The others still get stopped; the next agents.stop (or status) deals with this one.
-        this.log('warn', 'agent container did not stop', { job_id: job, error: (e as Error).message });
+        await this.o.docker.kill(id);
+      } catch (k) {
+        // The next agents.stop (control repeats it while the slot is stopping) tries again.
+        this.log('warn', 'agent container could not be killed', { job_id: job, error: (k as Error).message });
+        return;
       }
+    }
+    try {
+      await this.o.docker.remove(id);
+      this.log('info', 'agent container stopped', { job_id: job });
+    } catch (e) {
+      // It has stopped: the status reports its exit and retries the removal.
+      this.log('warn', 'stopped agent container could not be removed', { job_id: job, error: (e as Error).message });
     }
   }
 

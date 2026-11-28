@@ -40,6 +40,10 @@ export class FakeDocker {
   /** Jobs whose container's `docker stop` fails (daemon error). */
   stopFails = new Set<string>();
   startError: string | null = null;
+  /** Images whose pull hangs until the promise resolves (`repo:tag`). */
+  slowImages = new Map<string, Promise<void>>();
+  /** Jobs whose container's `docker stop` never returns (a hung daemon call). */
+  stopHangs = new Set<string>();
   /** Container ids whose `docker rm` fails (e.g. "device or resource busy"). */
   removeFails = new Set<string>();
   /** Container ids whose `docker inspect` fails (daemon error). */
@@ -114,6 +118,8 @@ export class FakeDocker {
     }
     if (method === 'POST' && p === '/images/create') {
       if (this.slow) await this.slow;
+      const gate = this.slowImages.get(`${query.get('fromImage')}:${query.get('tag')}`);
+      if (gate) await gate;
       if (this.pullError)
         return {
           status: 200,
@@ -183,10 +189,18 @@ export class FakeDocker {
       }
       if (method === 'POST' && action === '/stop') {
         if (this.slow) await this.slow;
+        if (this.stopHangs.has(c.Labels['io.roverqa.job-id'] ?? '')) await new Promise(() => {});
         if (this.stopFails.has(c.Labels['io.roverqa.job-id'] ?? '')) return json(500, { message: 'cannot stop container' });
         c.State = 'exited';
         c.ExitCode = 143;
         this.release(c.Id, 143);
+        return { status: 204, body: Buffer.alloc(0) };
+      }
+      if (method === 'POST' && action === '/kill') {
+        if (c.State !== 'running') return json(409, { message: `Container ${c.Id} is not running` });
+        c.State = 'exited';
+        c.ExitCode = 137;
+        this.release(c.Id, 137);
         return { status: 204, body: Buffer.alloc(0) };
       }
       if (method === 'POST' && action === '/wait' && c.Labels['io.roverqa.kind'] === 'agent') {
