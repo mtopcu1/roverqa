@@ -100,7 +100,7 @@ On every connect, the supervisor removes agent and doctor containers with its ho
 > [!NOTE]
 > A bad value (a URL that isn't http(s), a non-number `ROVERQA_AGENT_SHM_MB`) stops the supervisor at start with exit code 2 and `bad environment: <VARIABLE>: <reason>` in its log.
 
-Control side: `ROVERQA_HOST_IMAGE` (default `roverqa/host:latest`) is the image the **Add host** command uses.
+Control side: `ROVERQA_HOST_IMAGE` is the image the **Add host** command uses. Both compose stacks set it to `${ROVERQA_IMAGE_PREFIX}/host:${ROVERQA_VERSION}` (from `deploy/compose.base.yml`); without it control uses `roverqa/host:latest`.
 
 The supervisor talks to the Docker Engine API directly and negotiates the API version, so Docker 29 (minimum API 1.44) works.
 
