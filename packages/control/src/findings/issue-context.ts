@@ -46,6 +46,5 @@ export function issueContext(db: Db, project: ProjectConfig, f: Finding): IssueC
     job_id: s?.job_id ?? null,
     environment,
     screen_names,
-    closest: null,
   };
 }

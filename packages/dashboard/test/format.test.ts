@@ -92,5 +92,8 @@ describe('step labels', () => {
   });
   it('never shows credential values, only names', () => {
     expect(showCredRefs('sign in with {{cred:demo-user.email}}')).toBe('sign in with ‹demo-user.email›');
+    // Only names the agent would substitute (at most 64 characters) are shown as references.
+    const long = `{{cred:${'a'.repeat(65)}}}`;
+    expect(showCredRefs(long)).toBe(long);
   });
 });

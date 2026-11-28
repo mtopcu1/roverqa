@@ -1,6 +1,8 @@
 // Filing a confirmed finding as a GitHub issue: the cache patch that shows the issue at once, and the words the
 // result dialog uses when filing fails.
+
 import type { Finding } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { ApiRequestError } from './api.js';
 
 /** A findings page (listFindings) with `f` swapped in by id; other pages and findings stay as they are. */
@@ -20,7 +22,7 @@ export interface FileIssueHelp {
 
 /** The failure dialog's text for an error from `findingAction` file_issue. */
 export function fileIssueHelp(error: unknown, hasGithub: boolean): FileIssueHelp {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   if (!hasGithub) return { message, hint: 'No GitHub repository is connected. Connect one in Settings, then retry.', settings: true };
   if (error instanceof ApiRequestError) {
     if (error.code === 'network')

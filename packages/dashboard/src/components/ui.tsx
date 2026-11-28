@@ -1,10 +1,14 @@
 // Small shared components: Badge, Card, PageHead, Kpi, BlobImg, states.
+
 import type { ImageRef } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
+
+export const errorText = errorMessage;
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
@@ -92,12 +96,64 @@ export function BlobImg({
 }
 
 export function Loading({ what = 'Loading' }: { what?: string }) {
-  return <div className="empty">{what}…</div>;
+  return (
+    <div className="empty" role="status" aria-busy="true" data-testid="loading">
+      {what}…
+    </div>
+  );
+}
+
+/** The parts of a TanStack query (or `useQ`) that `QueryState` reads. */
+export interface QueryLike {
+  isLoading: boolean;
+  error: unknown;
+  data?: unknown;
+  refetch: () => unknown;
+}
+
+/** "Couldn't load <what>: <message>" with a Retry that refetches the failed queries. */
+export function LoadError({ what, errors, onRetry }: { what: string; errors: unknown[]; onRetry: () => void }) {
+  const messages = [...new Set(errors.map(errorText))];
+  return (
+    <div className="notice danger row load-error" role="alert" data-testid="load-error">
+      <span>
+        Couldn't load {what}: {messages.join(' · ')}
+      </span>
+      <button type="button" className="btn sm" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Loading, then error, then the content: a failed query never renders as an empty state. A query that failed with no
+ * data replaces the content with the error; one that failed to refresh keeps its last data and shows the error above.
+ * Disabled queries (a parameter isn't known yet) count as neither loading nor failed.
+ */
+export function QueryState({ q, what, children }: { q: QueryLike | readonly QueryLike[]; what: string; children?: ReactNode }) {
+  const qs: readonly QueryLike[] = Array.isArray(q) ? q : [q as QueryLike];
+  const failed = qs.filter((x) => x.error);
+  const retry = () => {
+    for (const x of failed) x.refetch();
+  };
+  if (failed.some((x) => x.data === undefined)) return <LoadError what={what} errors={failed.map((x) => x.error)} onRetry={retry} />;
+  if (qs.some((x) => x.isLoading)) return <Loading what={`Loading ${what}`} />;
+  return (
+    <>
+      {failed.length > 0 && <LoadError what={what} errors={failed.map((x) => x.error)} onRetry={retry} />}
+      {children}
+    </>
+  );
 }
 
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
-  return <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div>;
+  return (
+    <div className="notice danger" role="alert">
+      {errorText(error)}
+    </div>
+  );
 }
 
 /** True when control answered 404 for the thing asked for. */

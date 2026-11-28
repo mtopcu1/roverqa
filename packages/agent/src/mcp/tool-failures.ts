@@ -2,6 +2,8 @@
 // that used to live only on the agent's stderr shows up in control's log. Repeated vision failures in a row end the
 // job with a message that names the endpoint and what to check, instead of letting it run to its deadline.
 
+import { errorMessage } from '@roverqa/shared';
+
 /** Vision failures in a row (no vision tool call succeeding in between) that end the job. */
 export const VISION_FAILURE_LIMIT = 5;
 /** At most this many log frames per minute per job; the rest stay on the agent's stderr. */
@@ -12,7 +14,7 @@ export type ToolFailureClass = 'vision' | 'control' | 'input' | 'other';
 /** What kind of failure an error from a tool call is. Only `vision` counts towards ending the job. */
 export function classifyToolError(e: unknown): ToolFailureClass {
   const name = (e as Error)?.name ?? '';
-  const msg = String((e as Error)?.message ?? e);
+  const msg = errorMessage(e);
   if (name === 'ZodError') return 'input';
   if (/^vision (endpoint|call)\b/i.test(msg)) return 'vision';
   if (name === 'OfflineError' || /\bcontrol\b.*\b(unreachable|timed out|timeout)\b/i.test(msg)) return 'control';
@@ -57,6 +59,14 @@ export interface ToolFailureOptions {
   limit?: number;
 }
 
+/** Why a job ends after `inARow` failed vision calls: the same text whichever check notices the outage first. */
+export function visionOutageDetail(endpointName: string, message: string, inARow: number): string {
+  return (
+    `vision endpoint ${endpointName} failing: ${visionCause(message)} (${inARow} calls in a row). ` +
+    'Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.'
+  );
+}
+
 export class ToolFailures {
   private visionInARow = 0;
   /** Why the job is ending, once it gave up; tool calls after that are refused with this text. */
@@ -64,14 +74,12 @@ export class ToolFailures {
   constructor(private readonly o: ToolFailureOptions) {}
 
   failed(tool: string, e: unknown): void {
-    const msg = String((e as Error)?.message ?? e);
+    const msg = errorMessage(e);
     this.o.report(`tool ${tool} failed: ${msg.slice(0, 300)}`);
     if (classifyToolError(e) !== 'vision') return;
     this.visionInARow++;
     if (this.ending || this.visionInARow < (this.o.limit ?? VISION_FAILURE_LIMIT)) return;
-    this.ending =
-      `vision endpoint ${this.o.endpointName()} failing: ${visionCause(msg)} (${this.visionInARow} calls in a row). ` +
-      'Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.';
+    this.ending = visionOutageDetail(this.o.endpointName(), msg, this.visionInARow);
     this.o.onGiveUp(this.ending);
   }
 

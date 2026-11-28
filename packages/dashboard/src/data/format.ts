@@ -1,5 +1,5 @@
 // Pure formatters for times, sizes, steps and sub-steps. No React here, so they are unit-tested directly.
-import type { Step, SubStep } from '@roverqa/shared';
+import { highlightCredRefs, type Step, type SubStep } from '@roverqa/shared';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -162,5 +162,5 @@ export const capitalize = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slic
 
 /** Render `{{cred:name}}` references as `‹name›` so it is obvious no value is shown. */
 export function showCredRefs(s: string): string {
-  return s.replace(/\{\{cred:([a-z0-9][a-z0-9_.-]*)\}\}/g, '‹$1›');
+  return highlightCredRefs(s);
 }

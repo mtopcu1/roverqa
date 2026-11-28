@@ -5,7 +5,7 @@ import { type FindingPriorityRequest, type Pipeline, type PipelineFinding, queue
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Badge, Card, Empty, ErrorNote, Loading, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
 import { personaName } from '../data/derive.js';
 import { relTime } from '../data/format.js';
 import { qk, useApi, useNow, usePipeline, useProjectId, useQ } from '../data/hooks.js';
@@ -50,93 +50,93 @@ export function Queue() {
     <>
       <PageHead title="Queue" sub="What Rover works on now and next. Move a finding up, or run it next." />
       {error ? <ErrorNote error={error} /> : null}
-      {pipeline.isLoading && <Loading what="Loading the queue" />}
-      {pipeline.error ? <ErrorNote error={pipeline.error} /> : null}
-      {empty && (
-        <Card testId="queue-empty">
-          <Empty>
-            Nothing running or queued. A finding shows up here as soon as an agent reports it, and stays until it is confirmed or dropped.
-          </Empty>
-        </Card>
-      )}
-      {p && !empty && (
-        <div className="queue">
-          <Card title={`Running (${active.length})`} testId="queue-running">
-            {active.map((f) => (
-              <QueueRow key={f.finding_id} f={f} now={now} line={statusLine(f, agentName)}>
-                {f.agent_id && (
-                  <Link className="btn sm" to={`/live?agent=${f.agent_id}`} data-testid="watch-live">
-                    Watch live
-                  </Link>
-                )}
-              </QueueRow>
-            ))}
-            {!active.length && <Empty>Nothing running.</Empty>}
+      <QueryState q={pipeline} what="the queue">
+        {empty && (
+          <Card testId="queue-empty">
+            <Empty>
+              Nothing running or queued. A finding shows up here as soon as an agent reports it, and stays until it is confirmed or dropped.
+            </Empty>
           </Card>
-          <Card title={`Queued (${queued.length})`} testId="queue-queued">
-            {queued.map((f, i) => (
-              <QueueRow key={f.finding_id} f={f} now={now} line={statusLine(f, agentName)}>
-                <button
-                  type="button"
-                  className="btn sm"
-                  aria-label={`Move "${f.title}" up`}
-                  disabled={i === 0}
-                  onClick={() => move(f.finding_id, 'up')}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  aria-label={`Move "${f.title}" down`}
-                  disabled={i === queued.length - 1}
-                  onClick={() => move(f.finding_id, 'down')}
-                >
-                  ↓
-                </button>
-                <button type="button" className="btn sm" disabled={i === 0} onClick={() => move(f.finding_id, 'next')}>
-                  Run next
-                </button>
-              </QueueRow>
-            ))}
-            {!queued.length && <Empty>The queue is empty.</Empty>}
-          </Card>
-          {jobs.length > 0 && (
-            <Card title={`Explore and discovery (${jobs.length})`} testId="queue-jobs">
-              {jobs.map((j) => (
-                <div key={j.job_id} className="queue-row" data-testid="queue-job">
-                  <span className="queue-pos">{j.position ?? ''}</span>
-                  <span className="queue-main">
-                    <span className="queue-title">
-                      {j.kind === 'mission' ? 'Mission' : 'Discovery'} · {personaName(project.data?.personas ?? [], j.persona_id)}
-                      {j.run_id && (
-                        <>
-                          {' · '}
-                          <Link to={`/runs/${j.run_id}`}>open run</Link>
-                        </>
+        )}
+        {p && !empty && (
+          <div className="queue">
+            <Card title={`Running (${active.length})`} testId="queue-running">
+              {active.map((f) => (
+                <QueueRow key={f.finding_id} f={f} now={now} line={statusLine(f, agentName)}>
+                  {f.agent_id && (
+                    <Link className="btn sm" to={`/live?agent=${f.agent_id}`} data-testid="watch-live">
+                      Watch live
+                    </Link>
+                  )}
+                </QueueRow>
+              ))}
+              {!active.length && <Empty>Nothing running.</Empty>}
+            </Card>
+            <Card title={`Queued (${queued.length})`} testId="queue-queued">
+              {queued.map((f, i) => (
+                <QueueRow key={f.finding_id} f={f} now={now} line={statusLine(f, agentName)}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    aria-label={`Move "${f.title}" up`}
+                    disabled={i === 0}
+                    onClick={() => move(f.finding_id, 'up')}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    aria-label={`Move "${f.title}" down`}
+                    disabled={i === queued.length - 1}
+                    onClick={() => move(f.finding_id, 'down')}
+                  >
+                    ↓
+                  </button>
+                  <button type="button" className="btn sm" disabled={i === 0} onClick={() => move(f.finding_id, 'next')}>
+                    Run next
+                  </button>
+                </QueueRow>
+              ))}
+              {!queued.length && <Empty>The queue is empty.</Empty>}
+            </Card>
+            {jobs.length > 0 && (
+              <Card title={`Explore and discovery (${jobs.length})`} testId="queue-jobs">
+                {jobs.map((j) => (
+                  <div key={j.job_id} className="queue-row" data-testid="queue-job">
+                    <span className="queue-pos">{j.position ?? ''}</span>
+                    <span className="queue-main">
+                      <span className="queue-title">
+                        {j.kind === 'mission' ? 'Mission' : 'Discovery'} · {personaName(project.data?.personas ?? [], j.persona_id)}
+                        {j.run_id && (
+                          <>
+                            {' · '}
+                            <Link to={`/runs/${j.run_id}`}>open run</Link>
+                          </>
+                        )}
+                      </span>
+                      <span className="meta">
+                        {j.state === 'queued'
+                          ? queuedLine(j.position, j.wait_reason)
+                          : j.agent_id
+                            ? `Running on ${agentName(j.agent_id)} · started ${relTime(j.started_at, now)}`
+                            : 'Waiting for an agent'}
+                      </span>
+                    </span>
+                    <span className="queue-actions">
+                      {j.agent_id && j.state === 'running' && (
+                        <Link className="btn sm" to={`/live?agent=${j.agent_id}`}>
+                          Watch live
+                        </Link>
                       )}
                     </span>
-                    <span className="meta">
-                      {j.state === 'queued'
-                        ? queuedLine(j.position, j.wait_reason)
-                        : j.agent_id
-                          ? `Running on ${agentName(j.agent_id)} · started ${relTime(j.started_at, now)}`
-                          : 'Waiting for an agent'}
-                    </span>
-                  </span>
-                  <span className="queue-actions">
-                    {j.agent_id && j.state === 'running' && (
-                      <Link className="btn sm" to={`/live?agent=${j.agent_id}`}>
-                        Watch live
-                      </Link>
-                    )}
-                  </span>
-                </div>
-              ))}
-            </Card>
-          )}
-        </div>
-      )}
+                  </div>
+                ))}
+              </Card>
+            )}
+          </div>
+        )}
+      </QueryState>
     </>
   );
 }

@@ -44,9 +44,20 @@ export class DurableOutbox {
       for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         try {
-          const frame = JSON.parse(line) as DurableFrame;
+          const json: unknown = JSON.parse(line);
+          const seq = (json as { seq?: unknown } | null)?.seq;
+          // Never hand out a seq again, even one whose frame is dropped below.
+          if (typeof seq === 'number' && seq >= this.state.next_seq) this.state.next_seq = seq + 1;
+          // Replayed frames are checked like new ones: a line that is JSON but not a protocol frame would make control
+          // reject it on every reconnect.
+          const parsed = AgentMessage.safeParse(json);
+          if (!parsed.success || !('seq' in parsed.data)) {
+            this.log(`outbox: dropped a line that is not a valid protocol frame (${Buffer.byteLength(line)} bytes) from ${this.logFile}`);
+            rewrite = true;
+            continue;
+          }
+          const frame = parsed.data as DurableFrame;
           if (frame.seq > this.state.acked_seq) this.frames.push({ frame, bytes: Buffer.byteLength(line) });
-          if (frame.seq >= this.state.next_seq) this.state.next_seq = frame.seq + 1;
         } catch {
           // A torn line after a crash: the frame was never acknowledged as written, so it is dropped.
           this.log(`outbox: dropped an unreadable line (${Buffer.byteLength(line)} bytes) from ${this.logFile}`);

@@ -4,7 +4,7 @@
 // that repeats the query, a profile that shows an API key, an error that echoes the input) is masked from
 // MIN_MASKED_LENGTH on: the vision description of such a screen, the step texts and every tool reply to the brain go
 // through here before they leave SessionHost.
-import { CRED_REF_PATTERN, type ScreenDescription } from '@roverqa/shared';
+import { CRED_REF_PATTERN, credRefNames, type ScreenDescription, substituteCredRefs } from '@roverqa/shared';
 import type { ActOutcome } from '../runtime/hands.js';
 
 export interface NamedValue {
@@ -24,12 +24,12 @@ export function carriesCredential(...texts: (string | null | undefined)[]): bool
 
 /** The credential names `text` refers to, in order. */
 export function credentialRefNames(text: string | null | undefined): string[] {
-  return text ? [...text.matchAll(credRefs())].map((m) => m[1]!) : [];
+  return text ? credRefNames(text) : [];
 }
 
 /** `{{cred:name}}` → value, at typing time only. Unknown names stay as they are. */
 export function substituteCredentials(text: string, credentials: readonly NamedValue[]): string {
-  return text.replace(credRefs(), (m, name: string) => credentials.find((c) => c.name === name)?.value ?? m);
+  return substituteCredRefs(text, (name) => credentials.find((c) => c.name === name)?.value);
 }
 
 /**

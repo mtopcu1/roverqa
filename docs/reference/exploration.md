@@ -142,6 +142,7 @@ flowchart LR
   C -->|1 of 3, 2 of 3| C
   C -->|3 screens| D[Done: change it back]
   B -->|changed back right away| E[Reminder: check other screens first]
+  C -->|changed back after 1 or 2| F[Chain ends early]
 ```
 
 | Detected | How |

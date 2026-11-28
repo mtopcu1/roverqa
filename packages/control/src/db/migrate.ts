@@ -1,7 +1,9 @@
 // Applies migrations/*.sql in name order, each once, inside a transaction. sqlite-vec is loaded first because the
 // schema has vec0 tables.
+
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { errorMessage } from '@roverqa/shared';
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 
@@ -53,7 +55,7 @@ export class MigrationError extends Error {
     readonly dbPath: string,
     override readonly cause: unknown,
   ) {
-    super(`migration ${file} failed on ${dbPath}: ${(cause as Error)?.message ?? String(cause)}`);
+    super(`migration ${file} failed on ${dbPath}: ${errorMessage(cause)}`);
   }
 }
 

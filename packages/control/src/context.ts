@@ -8,6 +8,7 @@ import {
   ControlConfig as ControlConfigSchema,
   HELLO_TIMEOUT_MS,
   type JobAssignment,
+  type Logger,
   makeLogger,
 } from '@roverqa/shared';
 import Database from 'better-sqlite3';
@@ -22,7 +23,7 @@ import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
-import { Findings } from './findings/findings.js';
+import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
 import type { FetchLike } from './github/client.js';
@@ -50,6 +51,8 @@ import { AgentHub } from './ws/hub.js';
 
 export interface ControlOptions {
   config?: Partial<ControlConfig>;
+  /** Control's environment for `env:` secret refs and `ROVERQA_SECRET_<NAME>`; default `process.env`. */
+  env?: NodeJS.ProcessEnv;
   /** SQLite file; default <data_dir>/control.db. ':memory:' for tests. */
   dbPath?: string;
   /** Directory with the dashboard's built files (index.html). null = don't serve. */
@@ -76,7 +79,7 @@ export interface ControlOptions {
   blobMinFreeBytes?: number;
   /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
   supervisorImage?: string;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
   /** HTTP client for health checks (tests inject a fake; no network in CI). */
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
@@ -154,6 +157,7 @@ export class Control {
       this.redactor,
       () => configRefs(this.settings.get(), this.store.projects()),
       (m) => this.log('warn', m),
+      opts.env ?? process.env,
     );
     const githubFetch = opts.githubFetch ?? (fetch as unknown as FetchLike);
     this.githubTokens = new GitHubTokenProvider({
@@ -179,7 +183,7 @@ export class Control {
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
-    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
+    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
     this.appInstances = new AppInstances({
       db: this.db,
@@ -291,6 +295,7 @@ export class Control {
       supervisorImage: opts.supervisorImage ?? process.env.ROVERQA_HOST_IMAGE,
       bus: this.bus,
       log: this.log,
+      redact: (text) => this.redactor.string(text),
     });
     this.hosts.agents = this.hub;
     this.runs.placer = this.hosts;
@@ -334,7 +339,32 @@ export class Control {
     );
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
+    this.assertWired();
     this.dirLock?.ready();
+  }
+
+  /** Throws when a service wired after construction is missing a wire: calls through it would otherwise do nothing. */
+  assertWired(): void {
+    const wires: Record<string, unknown> = {
+      'runs.link': this.runs.link,
+      'runs.instances': this.runs.instances,
+      'runs.reproPlan': this.runs.reproPlan,
+      'runs.reproAnalysis': this.runs.reproAnalysis,
+      'runs.failOnReject': this.runs.failOnReject,
+      'runs.caps': this.runs.caps,
+      'runs.placer': this.runs.placer,
+      'runs.onRunEnded': this.runs.onRunEnded,
+      'runs.visionHealth': this.runs.visionHealth,
+      'caps.actions': this.caps.actions,
+      'usage.onChange': this.usage.onChange,
+      'findings.flow': this.findings.flow === noopFindingsFlow ? null : this.findings.flow,
+      'hosts.agents': this.hosts.agents,
+      'hosts.link': this.hosts.link,
+    };
+    const missing = Object.entries(wires)
+      .filter(([, v]) => v === null || v === undefined)
+      .map(([k]) => k);
+    if (missing.length > 0) throw new Error(`control wiring incomplete: ${missing.join(', ')}`);
   }
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */

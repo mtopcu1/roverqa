@@ -2,7 +2,7 @@
 // (job, session, finding, claim, observation, screen, project) must belong to a job control assigned to that agent,
 // so one agent (or a target app that hijacked it) cannot write steps, findings, usage or memory into another job or
 // project, or read another project's memory.
-import type { AgentMessage as AgentMsg } from '@roverqa/shared';
+import type { AgentMessage as AgentMsg, RpcMethod, RpcParams } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { one } from '../store/rows.js';
 import { ControlError } from '../util/errors.js';
@@ -144,37 +144,47 @@ export class AgentScope {
   }
 
   /** Throws ControlError('not_found') when an RPC names something outside the agent's jobs. */
-  // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params by the caller.
-  rpc(agentId: string, method: string, p: any): void {
-    switch (method) {
+  rpc<M extends RpcMethod>(agentId: string, method: M, params: RpcParams<M>): void {
+    // A union of { method, params } pairs, so each case below narrows params to its method's type.
+    const call = { method, params } as RpcCall;
+    switch (call.method) {
       case 'steer.shortlist':
       case 'steer.pick':
       case 'memory.vocabulary':
       case 'memory.recall':
       case 'claim.acquire':
-        this.job(agentId, p.job_id);
+        this.job(agentId, call.params.job_id);
         return;
       case 'claim.renew':
       case 'claim.release': {
-        const c = one<{ job_id: string }>(this.db, 'SELECT job_id FROM claims WHERE id = ?', p.claim_id);
+        const c = one<{ job_id: string }>(this.db, 'SELECT job_id FROM claims WHERE id = ?', call.params.claim_id);
         if (c) this.job(agentId, c.job_id);
         return;
       }
       case 'screen.identify':
-        this.project(agentId, p.observation.project_id);
-        this.sessionIn(p.observation.session_id, p.observation.project_id);
+        this.project(agentId, call.params.observation.project_id);
+        this.sessionIn(call.params.observation.session_id, call.params.observation.project_id);
         return;
       case 'screen.resolve_grey_zone':
-        this.rowProject(agentId, 'observations', p.observation_id);
+        this.rowProject(agentId, 'observations', call.params.observation_id);
         return;
       case 'memory.route':
-        this.rowProject(agentId, 'screens', p.to_screen_id);
-        if (p.from_screen_id) this.rowProject(agentId, 'screens', p.from_screen_id);
+        this.rowProject(agentId, 'screens', call.params.to_screen_id);
+        if (call.params.from_screen_id) this.rowProject(agentId, 'screens', call.params.from_screen_id);
         return;
       case 'finding.dedupe_hint':
-        this.rowProject(agentId, 'findings', p.finding_id);
+        this.rowProject(agentId, 'findings', call.params.finding_id);
         return;
       // memory.find_screen: already scoped to the agent's current job. blob.missing: content-addressed, no ids.
+      case 'memory.find_screen':
+      case 'blob.missing':
+        return;
+      default:
+        // A method added to the contract has to be placed here (scoped, or listed above as needing no check).
+        call satisfies never;
     }
   }
 }
+
+/** One RPC call as a union of `{ method, params }` pairs, so a switch on `method` narrows `params`. */
+type RpcCall = { [M in RpcMethod]: { method: M; params: RpcParams<M> } }[RpcMethod];

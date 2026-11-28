@@ -3,13 +3,55 @@
 
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<{
   status: number;
   ok: boolean;
   json(): Promise<unknown>;
   text(): Promise<string>;
 }>;
+
+/**
+ * Every GitHub request gives up after this long. Without a bound, a GitHub that accepts the connection and never
+ * answers stalls the caller (issue filing runs one finding at a time) until undici's 5-minute header timeout.
+ */
+export const GITHUB_TIMEOUT_MS = 30_000;
+
+/** The headers every GitHub REST request sends; `token` null for the unauthenticated app-manifest exchange. */
+export function githubHeaders(token: string | null, hasBody = false): Record<string, string> {
+  return {
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+    'user-agent': 'roverqa',
+    ...(hasBody ? { 'content-type': 'application/json' } : {}),
+  };
+}
+
+/**
+ * One GitHub REST request: the standard headers, a JSON body, and a timeout. Every call to GitHub goes through this
+ * (the REST client, the app JWT requests, the app setup routes). A timeout throws an Error that says so.
+ */
+export async function githubFetch(
+  fetchImpl: FetchLike,
+  url: string,
+  init: { method: string; token: string | null; body?: unknown },
+  timeoutMs = GITHUB_TIMEOUT_MS,
+): ReturnType<FetchLike> {
+  const hasBody = init.body !== undefined;
+  try {
+    return await fetchImpl(url, {
+      method: init.method,
+      headers: githubHeaders(init.token, hasBody),
+      ...(hasBody ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if ((e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError')
+      throw new Error(`GitHub did not answer within ${timeoutMs / 1000} s (${init.method} ${new URL(url).pathname})`);
+    throw e;
+  }
+}
 
 export class GitHubError extends Error {
   constructor(
@@ -55,26 +97,20 @@ export class GitHubClient {
     readonly repo: string,
     private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
     private readonly apiBase = 'https://api.github.com',
+    private readonly timeoutMs = GITHUB_TIMEOUT_MS,
   ) {}
 
   private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<{ status: number; data: T }> {
-    const res = await this.fetchImpl(`${this.apiBase}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${this.token}`,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'roverqa',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
+    const res = await githubFetch(this.fetchImpl, `${this.apiBase}${path}`, { method, token: this.token, body }, this.timeoutMs);
     if (!res.ok && !okStatuses.includes(res.status)) {
       const text = (await res.text().catch(() => '')).split(this.token).join('‹token›');
       throw new GitHubError(res.status, path, text.slice(0, 300));
     }
-    const data = res.status === 204 ? (null as T) : ((await res.json().catch(() => null)) as T);
-    return { status: res.status, data };
+    if (res.status === 204) return { status: res.status, data: null as T };
+    const data = (await res.json().catch(() => undefined)) as T | undefined;
+    // A 2xx that isn't JSON (a proxy's login page, a cut-off body) would only fail later as a TypeError on `data.x`.
+    if (data === undefined && res.ok) throw new GitHubError(res.status, path, 'unexpected response: the body is not JSON');
+    return { status: res.status, data: (data ?? null) as T };
   }
 
   private r(path: string): string {
@@ -180,9 +216,5 @@ export class GitHubClient {
   /** Raw link that renders images in private repos for members (spike S0: raw/<commit-sha>/<path>). */
   rawUrl(sha: string, path: string): string {
     return `https://github.com/${this.repo}/raw/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`;
-  }
-
-  blobUrl(sha: string, path: string): string {
-    return `https://github.com/${this.repo}/blob/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`;
   }
 }

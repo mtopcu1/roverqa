@@ -1,7 +1,8 @@
 // The repro steps of a finding as one list, for the dashboard's step viewer and the repro PDF (docs/findings.md).
 // Each repro-path step shows the screenshot after it; the last row is the symptom check with its before/after images.
 // Pure: the caller passes the screenshots of the latest repro session and the map's screen thumbnails.
-import { CRED_REF_PATTERN, type ImageRef } from './common.js';
+import type { ImageRef } from './common.js';
+import { maskCredRefs } from './credential-refs.js';
 import type { Finding, ReproStep } from './model/findings.js';
 
 export interface EvidenceStep {
@@ -29,7 +30,6 @@ export interface EvidenceStepSources {
 }
 
 /** `{{cred:name}}` → `‹secret›`. */
-export const maskCredRefs = (s: string): string => s.replace(new RegExp(CRED_REF_PATTERN.source, 'g'), '‹secret›');
 
 /** The check that confirmed the symptom (first reproduced attempt's, else the gate's), with its 1-based attempt. */
 export function symptomCheck(f: Finding) {
