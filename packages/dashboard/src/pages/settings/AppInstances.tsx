@@ -70,7 +70,9 @@ export function AppInstancesEditor({ target: t, onChange }: { target: TargetApp;
                   <th>URL</th>
                   <th>Reset URL or command</th>
                   <th style={{ width: '14%' }}>Used for</th>
-                  <th style={{ width: 70 }} />
+                  <th style={{ width: 70 }}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
