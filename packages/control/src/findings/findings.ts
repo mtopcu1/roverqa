@@ -4,16 +4,14 @@ import {
   canTransition,
   FINDING_USER_ACTION_FROM,
   type Finding,
+  type FindingActor,
   type FindingStatus,
   type FindingUserAction,
   type ReproAnalysisResult,
-  type ReproAttempt as ReproAttemptSchema,
+  type ReproAttempt,
   type SuspectReport,
   userActionAllowed,
 } from '@roverqa/shared';
-import type { z } from 'zod';
-
-type ReproAttempt = z.infer<typeof ReproAttemptSchema>;
 
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -24,7 +22,7 @@ import { newId, sha256Hex } from '../util/ids.js';
 import { evaluateGate } from './gate.js';
 import { timingDedupeText } from './timing.js';
 
-export type Actor = 'agent' | 'control' | 'user';
+export type Actor = FindingActor;
 
 /** Seam for the W2 findings flow (repro jobs, vision check, dedupe, issues). The default does nothing. */
 export interface FindingsFlow {

@@ -72,6 +72,7 @@ export const ApiToken = named(
     revoked_at: Timestamp.nullable(),
   }),
 );
+export type ApiToken = z.infer<typeof ApiToken>;
 
 export const Settings = named(
   'Settings',
@@ -85,6 +86,7 @@ export const Settings = named(
     embedder: EmbedderConfig,
   }),
 );
+export type Settings = z.infer<typeof Settings>;
 
 export const VisionHealth = named(
   'VisionHealth',
@@ -100,6 +102,7 @@ export const VisionHealth = named(
     problems: z.array(z.string()),
   }),
 );
+export type VisionHealth = z.infer<typeof VisionHealth>;
 
 /** Result of checking the brain on control: the claude CLI and the user's setup token (spec §5.1, §13 setup). */
 export const BrainCheck = named(
@@ -118,6 +121,7 @@ export const BrainCheck = named(
     problems: z.array(z.string()),
   }),
 );
+export type BrainCheck = z.infer<typeof BrainCheck>;
 
 /** Code discovery (spec §7.7): Claude reads the target repo once and writes a seed map (screens with seed_only). */
 export const CodeDiscovery = named(
@@ -135,8 +139,10 @@ export const CodeDiscovery = named(
     error: z.string().nullable(),
   }),
 );
+export type CodeDiscovery = z.infer<typeof CodeDiscovery>;
 
 export const RunDetail = named('RunDetail', z.object({ run: Run, jobs: z.array(Job), sessions: z.array(AgentSession) }));
+export type RunDetail = z.infer<typeof RunDetail>;
 
 export const MapSnapshot = named(
   'MapSnapshot',
@@ -151,8 +157,10 @@ export const MapSnapshot = named(
     active_claims: z.array(Claim),
   }),
 );
+export type MapSnapshot = z.infer<typeof MapSnapshot>;
 
 export const ObservationView = named('ObservationView', z.object({ observation: ScreenObservation, member: ScreenMember.nullable() }));
+export type ObservationView = z.infer<typeof ObservationView>;
 
 export const ScreenDetail = named(
   'ScreenDetail',
@@ -165,8 +173,10 @@ export const ScreenDetail = named(
     finding_ids: z.array(id('finding')),
   }),
 );
+export type ScreenDetail = z.infer<typeof ScreenDetail>;
 
 export const CorrectionRequest = named('CorrectionRequest', MapCorrection.shape.change);
+export type CorrectionRequest = z.infer<typeof CorrectionRequest>;
 
 export const UsageSummary = named(
   'UsageSummary',
@@ -207,6 +217,7 @@ export const UsageSummary = named(
     tokens_per_confirmed_finding: z.number().nullable(),
   }),
 );
+export type UsageSummary = z.infer<typeof UsageSummary>;
 
 export const LiveEvent = named(
   'LiveEvent',

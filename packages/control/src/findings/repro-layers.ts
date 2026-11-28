@@ -39,7 +39,7 @@ import type {
   Step,
   SymptomKind,
 } from '@roverqa/shared';
-import { reproLayerState } from '@roverqa/shared';
+import { type ReproAttemptOutcome, reproLayerState } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -375,7 +375,6 @@ export function causeLine(hyp: Hyp): string | null {
   return /^needed:/i.test(s) ? s : `needed: ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
 }
 
-type ReproAttemptOutcome = 'reproduced' | 'not_reproduced' | 'inconclusive' | 'path_failed' | 'error';
 export interface AttemptResult {
   outcome: ReproAttemptOutcome | null;
   reason: string | null;

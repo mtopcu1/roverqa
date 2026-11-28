@@ -549,6 +549,7 @@ export const VisionCheck = named(
     kind: SymptomKind.optional(),
   }),
 );
+export type VisionCheck = z.infer<typeof VisionCheck>;
 
 /**
  * Where a content-located action of a verification attempt landed. Stored as data only (which clicks worked on a
@@ -601,6 +602,9 @@ export const ReproAttempt = named(
     located: z.array(LocatedAction).optional(),
   }),
 );
+export type ReproAttempt = z.infer<typeof ReproAttempt>;
+/** A finished attempt's outcome (`path_failed` is stored for older attempts only). */
+export type ReproAttemptOutcome = NonNullable<ReproAttempt['outcome']>;
 
 /**
  * What the reporting agent verified before calling it a suspect (spec §22): the act that led to the symptom was
@@ -647,16 +651,21 @@ export const GateResult = named(
 );
 export type GateResult = z.infer<typeof GateResult>;
 
+/** Who moved a finding: the agent that reported it, control's own flow, or a user action. */
+export const FindingActor = z.enum(['agent', 'control', 'user']);
+export type FindingActor = z.infer<typeof FindingActor>;
+
 export const FindingEvent = named(
   'FindingEvent',
   z.object({
     at: Timestamp,
     from: FindingStatus.nullable(),
     to: FindingStatus,
-    actor: z.enum(['agent', 'control', 'user']),
+    actor: FindingActor,
     note: z.string().nullable(),
   }),
 );
+export type FindingEvent = z.infer<typeof FindingEvent>;
 
 export const IssueLink = named(
   'IssueLink',
@@ -676,6 +685,7 @@ export const IssueLink = named(
     synced_at: Timestamp.nullable().optional(),
   }),
 );
+export type IssueLink = z.infer<typeof IssueLink>;
 
 /** One report of a bug in a cluster (Finding.sightings). */
 export const FindingSighting = named(
