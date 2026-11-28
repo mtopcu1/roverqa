@@ -1,7 +1,9 @@
 // Agent scoping: an agent may only write to and read from its own jobs. Another agent's token (or an agent whose
 // target app hijacked it) must not plant steps, findings, sessions or usage in someone else's job, nor read its memory.
-import type { AgentSession, ControlMessage, Step, SuspectReport, UsageRecord } from '@roverqa/shared';
+import type { AgentMessage, AgentSession, ControlMessage, Step, SuspectReport, UsageRecord } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { seedFixtures } from '../src/seed.js';
+import { AgentScope } from '../src/ws/scope.js';
 import { FakeAgent } from './fake-agent.js';
 import { appPerAgent, serverControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -187,6 +189,96 @@ describe('agent scoping', () => {
     rogue.sendRaw('repro.progress', progress(r.job.id));
     await rogue.rpc('memory.recall', { job_id: r.job.id });
     expect(srv.control.pipeline.progressOf(r.job.id)).toMatchObject({ job_id: r.job.id, step: 1 });
+    await victim.close();
+    await rogue.close();
+  });
+
+  it("drops (and acks) repro results and analyses that name a finding other than the job's", async () => {
+    appPerAgent(srv.control);
+    srv.control.store.putProject({ ...srv.control.store.project('prj_taskboard'), reserve_verification_slots: 0 });
+    await startDiscoveryRun();
+    await startDiscoveryRun();
+    const victim = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'victim' });
+    const rogue = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'rogue' });
+    await victim.connect();
+    await rogue.connect();
+    const v = await jobOf(victim);
+    const r = await jobOf(rogue);
+    // Two fixture findings (only the finding rows: FKs off for the seed, as their sessions and steps aren't loaded).
+    const b = fixtures();
+    const only = Object.fromEntries(Object.entries(b).map(([k, x]) => [k, Array.isArray(x) ? [] : x])) as unknown as typeof b;
+    srv.control.db.pragma('foreign_keys = OFF');
+    await seedFixtures(srv.control, { ...only, findings: b.findings.filter((f) => ['fnd_tb0001', 'fnd_tb0004'].includes(f.id)) });
+    srv.control.db.pragma('foreign_keys = ON');
+    // The rogue holds a repro job of its own finding; the victim's finding is another one (in a job of its own).
+    srv.control.db.prepare("UPDATE jobs SET finding_id = 'fnd_tb0001' WHERE id = ?").run(r.job.id);
+    srv.control.db.prepare("UPDATE jobs SET finding_id = 'fnd_tb0004' WHERE id = ?").run(v.job.id);
+    const db = srv.control.db;
+    const attempts = (findingId: string) =>
+      (db.prepare('SELECT COUNT(*) AS n FROM repro_attempts WHERE finding_id = ?').get(findingId) as { n: number }).n;
+    const victimBefore = srv.control.findings.get('fnd_tb0004');
+    const attemptsBefore = attempts('fnd_tb0004');
+    const at = new Date().toISOString();
+    const attempt = (id: string, jobId: string) => ({
+      id,
+      job_id: jobId,
+      index: 0,
+      mode: 'replay' as const,
+      note: null,
+      started_at: at,
+      ended_at: at,
+      outcome: 'reproduced' as const,
+      failed_at_step: null,
+      vision_check: { question: 'Is it broken?', answer: 'yes' as const, explanation: 'forged', image: base().screenshot_after },
+    });
+
+    rogue.durable('job.accepted', { job_id: r.job.id });
+    await rogue.acked(rogue.durable('session.started', { session: session('ses_rogue00001', r.job.id, rogue.agentId!) }));
+    // Own job, the victim's finding: refused for both message types.
+    const forged = [
+      rogue.durable('repro.result', { finding_id: 'fnd_tb0004', attempt: attempt('rep_forged0001', r.job.id) }),
+      rogue.durable('repro.analysis', { finding_id: 'fnd_tb0004', job_id: r.job.id, layer: 'recorded', candidates: [], error: 'forged' }),
+      // The victim's job, named directly: refused too.
+      rogue.durable('repro.result', { finding_id: 'fnd_tb0004', attempt: attempt('rep_forged0002', v.job.id) }),
+      rogue.durable('repro.analysis', { finding_id: 'fnd_tb0004', job_id: v.job.id, layer: 'recorded', candidates: [], error: 'forged' }),
+    ];
+    // Every one is acked: the rogue's outbox keeps moving.
+    for (const seq of forged) await rogue.acked(seq);
+
+    expect(db.prepare("SELECT COUNT(*) AS n FROM repro_attempts WHERE id LIKE 'rep_forged%'").get()).toEqual({ n: 0 });
+    expect(attempts('fnd_tb0004')).toBe(attemptsBefore);
+    const victimAfter = srv.control.findings.get('fnd_tb0004');
+    expect(victimAfter.status).toBe(victimBefore.status);
+    expect(victimAfter.repro_analysis).toEqual(victimBefore.repro_analysis);
+    expect(victimAfter.history).toEqual(victimBefore.history);
+
+    // The rogue's own finding through its own job still goes through.
+    await rogue.acked(rogue.durable('repro.result', { finding_id: 'fnd_tb0001', attempt: attempt('rep_rogue00001', r.job.id) }));
+    expect(db.prepare('SELECT finding_id FROM repro_attempts WHERE id = ?').get('rep_rogue00001')).toEqual({ finding_id: 'fnd_tb0001' });
+
+    // The scope check itself, message by message: each is refused before it reaches a handler (which may or may not
+    // catch it a second time).
+    const scope = new AgentScope(db);
+    const check = (type: string, payload: unknown) => () => scope.durable(rogue.agentId!, { type, payload } as unknown as AgentMessage);
+    const refused = /is not part of this agent's jobs/;
+    const analysis = (finding_id: string) => ({ finding_id, job_id: r.job.id, layer: 'recorded', candidates: [], error: null });
+    expect(check('repro.analysis', analysis('fnd_tb0004'))).toThrow(refused);
+    expect(check('repro.analysis', analysis('fnd_tb0001'))).not.toThrow();
+    expect(check('repro.result', { finding_id: 'fnd_tb0004', attempt: attempt('rep_unit00001', r.job.id) })).toThrow(refused);
+    expect(check('repro.result', { finding_id: 'fnd_tb0001', attempt: attempt('rep_unit00002', r.job.id) })).not.toThrow();
+    const own = { job_id: r.job.id, project_id: 'prj_taskboard', session_id: 'ses_rogue00001' };
+    for (const [type, key] of [
+      ['element.outcome', 'outcome'],
+      ['route.edge_broken', 'edge'],
+    ] as const) {
+      expect(check(type, { [key]: own })).not.toThrow();
+      expect(check(type, { [key]: { ...own, project_id: 'prj_other0001' } })).toThrow(refused); // another project
+      expect(check(type, { [key]: { ...own, job_id: v.job.id } })).toThrow(refused); // the victim's job
+      expect(check(type, { [key]: { ...own, session_id: 'ses_nosuch0001' } })).toThrow(refused); // no such session
+    }
+    expect(check('observation', { observation: { project_id: 'prj_taskboard', session_id: 'ses_rogue00001' } })).not.toThrow();
+    expect(check('observation', { observation: { project_id: 'prj_other0001', session_id: 'ses_rogue00001' } })).toThrow(refused);
+
     await victim.close();
     await rogue.close();
   });
