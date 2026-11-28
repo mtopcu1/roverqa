@@ -170,7 +170,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export function Avatar({ persona, size }: { persona: Pick<Persona, 'avatar' | 'name'>; size: number }) {
+function Avatar({ persona, size }: { persona: Pick<Persona, 'avatar' | 'name'>; size: number }) {
   const style = { width: size, height: size };
   if (persona.avatar) return <img className="avatar" src={AVATARS[persona.avatar].src} alt={AVATARS[persona.avatar].alt} style={style} />;
   return (
@@ -212,8 +212,8 @@ function PersonaSheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [screen, setScreen] = useState<ScreenKey>(screenOf(persona.viewport));
   const [habit, setHabit] = useState('');
-  const save = useM('putPersona', ['getProject', 'listProjects', 'listPersonaStats']);
-  const del = useM('deletePersona', ['getProject', 'listProjects', 'listPersonaStats']);
+  const save = useM('putPersona');
+  const del = useM('deletePersona');
   const set = <K extends keyof Persona>(k: K, v: Persona[K]) => setP((cur) => ({ ...cur, [k]: v }));
   const presets = isNew ? missingPresets(personas) : [];
   const st = statusLine(stats, now);

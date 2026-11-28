@@ -2,7 +2,7 @@
 // and focus goes back to the opener on close. Only the topmost open modal reacts, so a dialog over a sheet works.
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
-export const FOCUSABLE =
+const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export type ModalOptions = {
@@ -22,7 +22,7 @@ export function focusables(root: HTMLElement): HTMLElement[] {
 }
 
 /** Keep Tab inside `root`: wrap at both ends, and pull focus back in when it is outside. */
-export function trapTab(e: KeyboardEvent, root: HTMLElement) {
+function trapTab(e: KeyboardEvent, root: HTMLElement) {
   const els = focusables(root);
   if (!els.length) {
     e.preventDefault();

@@ -9,7 +9,6 @@ import {
   findingActions,
   findingReason,
   forecast,
-  layoutMap,
   lifecycle,
   modeLabel,
   plannedEnd,
@@ -140,15 +139,6 @@ describe('coverage and map', () => {
     const cov = coverageByArea(b.screens, visited);
     expect(cov.find((c) => c.area === 'Tasks')).toEqual({ area: 'Tasks', total: 6, visited: 2 });
     expect(cov.reduce((n, c) => n + c.total, 0)).toBe(b.screens.length);
-  });
-  it('layout places every screen, roots at the entry screen and keeps a spanning tree', () => {
-    const l = layoutMap(b.screens, b.transitions);
-    expect(l.root).toBe('scr_signin');
-    expect(l.positions.size).toBe(b.screens.length);
-    expect(l.treeEdges.size).toBe(b.screens.length - 1);
-    expect(l.positions.get('scr_signin')!.x).toBe(0);
-    const keys = new Set([...l.positions.values()].map((p) => `${p.x},${p.y}`));
-    expect(keys.size).toBe(b.screens.length);
   });
   it('flags screens under review or never visited', () => {
     const open = b.uncertain_pairs.filter((p) => p.status === 'open');

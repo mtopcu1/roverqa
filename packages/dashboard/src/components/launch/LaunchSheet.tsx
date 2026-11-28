@@ -87,8 +87,8 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
   const github = project.data?.github ?? null;
   const fileDefault = github?.auto_file ?? false;
 
-  const start = useM('startRun', ['listRuns']);
-  const patchProject = useM('updateProject', ['getProject']);
+  const start = useM('startRun');
+  const patchProject = useM('updateProject');
   const navigate = useNavigate();
   const problem = draft ? launchProblem(draft, personas) : 'Loading…';
 
