@@ -2,7 +2,7 @@
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
 import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
-import type { HealthStatus, ProjectConfig, VisionEndpoint } from '@roverqa/shared';
+import { type HealthStatus, type Host, MANUAL_HOST_ID, type ProjectConfig, type VisionEndpoint } from '@roverqa/shared';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -10,6 +10,7 @@ import type { GitHubAuth, GitHubTokenProvider } from '../github/token.js';
 import type { SettingsStore } from '../settings.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
+import { isDiskFull, type PeriodicFailure } from '../util/periodic.js';
 import { PROBE_BUTTON, PROBE_SIZE, probePng } from './png.js';
 
 export interface CheckResult {
@@ -33,6 +34,12 @@ export interface CheckDeps {
   isConnected: (agentId: string) => boolean;
   /** Agent hosts that are online and take jobs: free slots start agents on demand. */
   hostSlots?: () => { hosts: number; free: number };
+  /** Every host as the Hosts page shows it (status and problem), the manual pseudo-host included. */
+  hosts?: () => Host[];
+  /** Periodic tasks that are failing right now (util/periodic.ts). */
+  periodicFailures?: () => PeriodicFailure[];
+  /** Active jobs per vision endpoint, counting jobs sent to a fallback (Runs.visionLoad). */
+  visionActive?: () => Map<string, number>;
   dataDir: string;
   version: string;
   fetch: FetchFn;
@@ -73,6 +80,18 @@ export async function checkControl(d: CheckDeps): Promise<CheckResult> {
   } catch {
     // in-memory test database: no data dir
   }
+  const failing = d.periodicFailures?.() ?? [];
+  if (failing.length > 0) {
+    const full = failing.some((f) => isDiskFull(f.code, f.error));
+    return {
+      status: 'fail',
+      detail: failing.map((f) => `${f.task} failing since ${f.since}: ${f.code ?? f.error}`).join(' · '),
+      metric,
+      fix: full
+        ? `du -sh ${d.dataDir}/*   # the data volume is full: free space or move the data dir to a bigger disk`
+        : 'docker compose logs control | grep "periodic task failed"   # the error and its cause',
+    };
+  }
   if (free !== null && free < 1024 * MB)
     return {
       status: free < 200 * MB ? 'fail' : 'warn',
@@ -91,6 +110,59 @@ interface ChatAnswer {
   ms: number;
 }
 
+/** A non-2xx answer from the vision server, with the provider's own explanation (secrets scrubbed). */
+class ProviderError extends Error {
+  constructor(
+    readonly status: number,
+    readonly what: string,
+    readonly providerMessage: string,
+  ) {
+    super(`${status}${providerMessage ? ` ${providerMessage}` : ''}`);
+  }
+}
+
+/** The provider's error text: JSON `error.message` (OpenAI style) or `message`, else the start of the body. */
+async function providerError(res: Response, what: string, key: string | null): Promise<ProviderError> {
+  let text = '';
+  try {
+    text = await res.text();
+  } catch {
+    // no body
+  }
+  let msg = '';
+  try {
+    const j = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown };
+    const m = typeof j.error === 'string' ? j.error : (j.error?.message ?? j.message ?? j.detail);
+    if (typeof m === 'string') msg = m;
+  } catch {
+    msg = text.replace(/<[^>]*>/g, ' ');
+  }
+  msg = msg.replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (key && key.length >= 6) msg = msg.split(key).join('[redacted]');
+  return new ProviderError(res.status, what, msg);
+}
+
+/** What to do about a failed vision call, by HTTP status (or timeout / connection error). */
+function visionFix(e: unknown, ep: VisionEndpoint, base: string): string {
+  const err = e as Error;
+  if (err instanceof ProviderError) {
+    const s = err.status;
+    if (s === 401 || s === 403)
+      return `Replace the secret ${ep.api_key_ref.replace(/^(secret|env):/, '')} in Settings → Secrets with a valid key`;
+    if (s === 402) return `Top up the vision provider account: real calls reserve up to ${VISION_CALL_MAX_TOKENS} output tokens each`;
+    if (s === 429)
+      return 'The provider rate-limits this model: add credit, pick a model with more providers, set a Fallback endpoint, or lower Max parallel (Settings → Vision models)';
+    if (s === 404) return `curl -s ${base}/models   # the model id is not served for chat: fix the model name in Settings → Vision models`;
+    if (s === 400 || s === 422)
+      return 'The server refused the request: check that the model takes image input and the model name is right (Settings → Vision models)';
+    if (s >= 500)
+      return "The provider failed (server error): retry later or check the provider's status page; set a Fallback endpoint to keep jobs running";
+  }
+  if (errText(e) === 'timed out')
+    return 'The server did not answer in time: check its load, lower Max parallel, or raise the endpoint request timeout';
+  return `curl -s ${base}/models   # start the vision server, or fix the base URL`;
+}
+
 async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, content: unknown, maxTokens: number): Promise<ChatAnswer> {
   const t0 = Date.now();
   const res = await d.fetch(`${ep.base_url.replace(/\/$/, '')}/chat/completions`, {
@@ -99,8 +171,7 @@ async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, conten
     body: JSON.stringify({ model: ep.model, temperature: 0, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
     signal: AbortSignal.timeout(Math.min(ep.request_timeout_ms, 60_000)),
   });
-  if (res.status === 402) throw new Error('402: the provider wants more credit for this call (account balance)');
-  if (!res.ok) throw new Error(`chat/completions answered ${res.status}`);
+  if (!res.ok) throw await providerError(res, 'chat/completions', key);
   const body = (await res.json()) as { choices?: { message?: { content?: string; reasoning_content?: string; reasoning?: string } }[] };
   const m = body.choices?.[0]?.message ?? {};
   return { text: m.content ?? '', reasoning: m.reasoning_content ?? m.reasoning ?? '', ms: Date.now() - t0 };
@@ -115,6 +186,7 @@ export const VISION_CALL_MAX_TOKENS = 2048;
 
 /** Reachable, model served, instruct (no thinking output), context ≥ 24k, locate latency. */
 export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents: number): Promise<CheckResult> {
+  const base = ep.base_url.replace(/\/$/, '');
   const key = d.secrets.resolve(ep.api_key_ref);
   const slots = `${activeAgents}/${ep.max_concurrent_agents} slots`;
   const probe = await probeVisionModels(d.fetch, ep, key);
@@ -138,11 +210,13 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
   } catch (e) {
     status = 'fail';
     problems.push(`chat call failed: ${errText(e)}`);
+    fix = visionFix(e, ep, base);
   }
 
   if (context === null) {
     if (status === 'ok') status = 'warn';
     problems.push('context length not reported');
+    // Only the fix when nothing else failed: a chat error has its own.
     fix ??= 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768';
   } else if (context < HEALTH_MIN_CONTEXT) {
     status = 'fail';
@@ -182,11 +256,17 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
     } catch (e) {
       status = 'fail';
       problems.push(`locate call failed: ${errText(e)}`);
-      if (/^402/.test(errText(e)))
-        fix = `Top up the vision provider account: real calls reserve up to ${VISION_CALL_MAX_TOKENS} output tokens each`;
+      fix = visionFix(e, ep, base);
     }
   }
 
+  if (activeAgents > ep.max_concurrent_agents) {
+    // Max parallel was lowered while jobs ran: running jobs finish, new ones wait.
+    if (status === 'ok') status = 'warn';
+    problems.push(`${activeAgents} jobs use it, Max parallel is ${ep.max_concurrent_agents}`);
+    fix ??=
+      'Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.';
+  }
   const detail = [ep.model, ...marks, ...problems].join(' · ');
   return { status, detail, metric: [locate, slots].filter(Boolean).join(' · '), fix: status === 'ok' ? null : fix };
 }
@@ -219,7 +299,10 @@ export async function probeVisionModels(fetchFn: FetchFn, ep: VisionEndpoint, ke
         detail: `the server refused the API key (${res.status})`,
         fix: `Replace the secret ${ep.api_key_ref.replace(/^secret:/, '')} in Settings → Secrets with a valid key`,
       };
-    if (!res.ok) throw new Error(`GET /models answered ${res.status}`);
+    if (!res.ok) {
+      const e = await providerError(res, 'GET /models', key);
+      return { ok: false, reachable: true, latency_ms, detail: `GET /models failed: ${e.message}`, fix: visionFix(e, ep, base) };
+    }
     const body = (await res.json()) as { data?: { id: string; max_model_len?: number; context_length?: number }[] };
     const model = body.data?.find((m) => m.id === ep.model);
     if (!model)
@@ -248,7 +331,7 @@ export const VISION_MODELS_TIMEOUT_MS = 5000;
 export function checkAgents(d: CheckDeps): CheckResult {
   const hbMs = d.settings.get().timeouts.heartbeat_ms;
   const now = d.clock.now().getTime();
-  const rows = all<Row>(d.db, "SELECT id, name, status, last_heartbeat_at FROM agents WHERE status != 'offline'");
+  const rows = all<Row>(d.db, "SELECT id, name, status, current_job_id, host_id, last_heartbeat_at FROM agents WHERE status != 'offline'");
   const connected = rows.filter((r) => d.isConnected(r.id));
   const hosts = d.hostSlots?.() ?? { hosts: 0, free: 0 };
   if (connected.length === 0 && hosts.free > 0)
@@ -257,6 +340,18 @@ export function checkAgents(d: CheckDeps): CheckResult {
       detail: `no agent connected · ${hosts.free} free slot${hosts.free === 1 ? '' : 's'} on ${hosts.hosts} host${hosts.hosts === 1 ? '' : 's'} (agents start per job)`,
       metric: null,
     };
+  // Hosts exist but none takes jobs: say which one and why rather than "add a host".
+  const broken = enrolledHosts(d).filter((h) => h.status !== 'online');
+  if (connected.length === 0 && hosts.hosts === 0 && broken.length > 0) {
+    const h = broken[0]!;
+    const more = broken.length > 1 ? ` (+${broken.length - 1} more)` : '';
+    return {
+      status: 'warn',
+      detail: `no agent connected · host ${h.name}: ${h.problem?.message ?? h.status}${more} (see Hosts)`,
+      metric: null,
+      fix: h.problem?.fix ?? 'Open Hosts and check the host menu.',
+    };
+  }
   if (connected.length === 0)
     return {
       status: 'warn',
@@ -279,9 +374,40 @@ export function checkAgents(d: CheckDeps): CheckResult {
       status: 'warn',
       detail: `${detail} · late heartbeat: ${stale.map((r) => r.name).join(', ')}`,
       metric,
-      fix: `docker logs --tail 50 <AGENT_CONTAINER>   # agent ${stale[0]!.name} misses heartbeats`,
+      fix: agentLogsFix(stale[0]!),
     };
   return { status: 'ok', detail, metric };
+}
+
+/** A host's supervisor names each agent container after its job (host AGENT_CONTAINER_PREFIX). */
+const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
+
+function agentLogsFix(r: Row): string {
+  const why = `# agent ${r.name} misses heartbeats`;
+  if (r.host_id && r.host_id !== MANUAL_HOST_ID && r.current_job_id)
+    return `docker logs --tail 50 ${AGENT_CONTAINER_PREFIX}${r.current_job_id}   ${why}; run it on the agent's host`;
+  return `docker logs --tail 50 <AGENT_CONTAINER>   ${why}`;
+}
+
+const enrolledHosts = (d: CheckDeps): Host[] => (d.hosts?.() ?? []).filter((h) => h.id !== MANUAL_HOST_ID);
+
+// ------------------------------------------------------------------------------------------- hosts
+
+/** One row for all hosts: ok when each one added takes jobs; names every host that doesn't, with its fix. */
+export function checkHosts(d: CheckDeps): CheckResult {
+  const hosts = enrolledHosts(d);
+  if (hosts.length === 0) return { status: 'ok', detail: 'no hosts added', metric: null };
+  const online = hosts.filter((h) => h.status === 'online');
+  const broken = hosts.filter((h) => h.status !== 'online');
+  const free = online.filter((h) => !h.draining).reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0);
+  const metric = `${online.length}/${hosts.length} online${online.length ? ` · ${free} free slot${free === 1 ? '' : 's'}` : ''}`;
+  if (broken.length === 0) return { status: 'ok', detail: hosts.map((h) => h.name).join(', '), metric };
+  return {
+    status: online.length === 0 ? 'fail' : 'warn',
+    detail: broken.map((h) => `${h.name}: ${h.problem?.message ?? h.status}`).join(' · '),
+    metric,
+    fix: broken.map((h) => `${h.name}: ${h.problem?.fix ?? 'open the host menu on Hosts'}`).join(' · '),
+  };
 }
 
 // ------------------------------------------------------------------------------------------- brain
@@ -320,7 +446,12 @@ export async function checkBrainToken(
       ? { status: 'ok', detail: `token valid · model ${brain.model}`, metric: 'checked with one short call' }
       : v.ok === false
         ? { status: 'fail', detail: `token rejected: ${v.detail}`, metric: null, fix: SETUP_TOKEN_FIX.replace('add it', 'replace it') }
-        : { status: 'unknown', detail: `token present; ${v.detail}`, metric: null };
+        : {
+            status: 'unknown',
+            detail: `token present; ${v.detail}. If jobs fail with "Claude token missing or invalid", this row turns red.`,
+            metric: null,
+            fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
+          };
   return { result, cache: { hash, at: now, result } };
 }
 
@@ -427,7 +558,13 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
   }
   if (res.status === 404 || res.status === 403)
     return { status: 'fail', detail: `${via}: no access to ${gh.repo} (${res.status})`, metric: via, fix };
-  if (!res.ok) return { status: 'warn', detail: `GitHub answered ${res.status}`, metric: via, fix: null };
+  if (!res.ok)
+    return {
+      status: 'warn',
+      detail: `GitHub answered ${res.status}`,
+      metric: via,
+      fix: 'Retry in a few minutes; check https://www.githubstatus.com if it persists',
+    };
   const repo = (await res.json()) as { has_issues?: boolean; permissions?: { push?: boolean } };
   const problems: string[] = [];
   if (auth.app) {

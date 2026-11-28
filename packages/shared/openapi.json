@@ -9041,6 +9041,7 @@
           "control",
           "vision",
           "agents",
+          "hosts",
           "brain",
           "target",
           "github",

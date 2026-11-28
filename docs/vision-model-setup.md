@@ -94,6 +94,20 @@ Anything that speaks `POST /v1/chat/completions` with image input works. Set the
 
 Other model families Midscene supports: set `ROVER_VISION_FAMILY` to `qwen2.5-vl`, `gemini`, `glm-v`, `doubao-vision`, `vlm-ui-tars` or `vlm-ui-tars-doubao-1.5`.
 
+## Max parallel and a fallback endpoint
+
+Each endpoint in **Settings → Vision models** has two scheduling fields. Control enforces both when it hands out a job.
+
+| Field | What control does |
+|---|---|
+| **Max parallel** | At most this many jobs use the endpoint at once (verification jobs included). More wait in the queue. Default 2; with compose, set `ROVER_VISION_MAX_PARALLEL` in `deploy/.env` |
+| **Fallback endpoint** | New jobs go to the fallback while this endpoint fails its health check, or while it is full and the fallback has room |
+
+> [!NOTE]
+> The switch happens when a job starts. A running job keeps its endpoint until it ends.
+
+A hosted provider takes many parallel calls: raise **Max parallel** there (for example to the number of host slots). A second model on the same provider makes a good fallback.
+
 ## Check it works
 
 ```bash
@@ -115,7 +129,9 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
 | **Test**: `the server refused the API key (401)` | The endpoint got the key and refused it. Replace the secret the endpoint's **API key** points at in **Settings → Secrets**. |
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
-| `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK). |
+| `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK), or set a **Fallback endpoint**. |
+| Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |
+| Jobs stay queued while hosts have free slots | Every job's vision endpoint is at **Max parallel**. Raise it, or set a **Fallback endpoint**. |
 | Many missed clicks (`act_failed`) | Check locate accuracy with `roverqa-agent doctor`; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
 
 More: [troubleshooting.md](troubleshooting.md).

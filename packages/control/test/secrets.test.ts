@@ -189,6 +189,15 @@ describe('secrets API', () => {
     expect(t.ctl.secrets.resolve('secret:GITHUB_TOKEN')).toBeNull();
   });
 
+  it('scrubs a value resolved from an env: ref from log lines', () => {
+    const lines: string[] = [];
+    t = testControl({ log: (level, msg, extra) => lines.push(JSON.stringify({ level, msg, ...extra })) });
+    expect(t.ctl.secrets.resolve('env:ROVERQA_TEST_FOO', { ROVERQA_TEST_FOO: 'supersecret-from-env' })).toBe('supersecret-from-env');
+    t.ctl.log('warn', 'vision answered 401 for key supersecret-from-env', { detail: 'Bearer supersecret-from-env' });
+    expect(lines.join('\n')).not.toContain('supersecret-from-env');
+    expect(lines.at(-1)).toContain('[redacted]');
+  });
+
   it('resolves refs only at the point of use', () => {
     t = testControl();
     t.ctl.secrets.putSecret('VLLM_API_KEY', {

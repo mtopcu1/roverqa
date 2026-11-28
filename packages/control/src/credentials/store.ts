@@ -174,14 +174,21 @@ export class SecretStore {
    * `secret:NAME` → the decrypted value, else `ROVERQA_SECRET_<NAME>` from control's env (NAME upper-cased, other
    * characters as `_`). null when unset or empty. Never log or return the result through the API.
    */
-  resolve(ref: string): string | null {
-    if (ref.startsWith('env:')) return this.env[ref.slice(4)] || null;
+  resolve(ref: string, env: NodeJS.ProcessEnv = this.env): string | null {
+    if (ref.startsWith('env:')) return this.fromEnv(env[ref.slice(4)]);
     const name = secretName(ref);
     if (name === null) return null;
     const r = this.row({ project: null, kind: 'secret' }, name);
     const stored = r ? this.open(r) : null;
     if (stored) return stored;
-    return this.env[`ROVERQA_SECRET_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`] || null;
+    return this.fromEnv(env[`ROVERQA_SECRET_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`]);
+  }
+
+  /** A key read from control's own env is as secret as a stored one: the log redactor learns it too. */
+  private fromEnv(value: string | undefined): string | null {
+    if (!value) return null;
+    this.redactor.add(value);
+    return value;
   }
 
   /** `secret:` refs a job's config uses, resolved for JobAssignment.secrets. `env:` refs stay on the agent's side. */

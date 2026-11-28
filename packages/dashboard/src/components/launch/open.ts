@@ -15,7 +15,7 @@ export function parseLaunchParam(v: string | null): LaunchRequest | null {
   return { kind: 'new' };
 }
 
-export function launchParam(r: LaunchRequest): string {
+function launchParam(r: LaunchRequest): string {
   return r.kind === 'run' ? `run:${r.runId}` : r.kind === 'persona' ? `persona:${r.personaId}` : '1';
 }
 
