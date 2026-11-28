@@ -117,6 +117,8 @@ function setup(opts: {
   drivers: () => FakeDriver;
   brain?: BrainRepro;
   repro?: Partial<NonNullable<JobAssignment['repro']>>;
+  /** Replaces the scripted vision (raw replies). */
+  vision?: VisionCaller & { prompts: string[] };
   /** vision_cost.symptom_decision_on_full (default true). */
   decisionOnFull?: boolean;
   clock?: { t: number };
@@ -124,7 +126,7 @@ function setup(opts: {
   const link = new FakeLink();
   const made: FakeDriver[] = [];
   let resets = 0;
-  const v = vision(opts.answers);
+  const v = opts.vision ?? vision(opts.answers);
   const assignment = reproAssignment(opts.repro);
   if (opts.decisionOnFull === false) assignment.vision.cost.symptom_decision_on_full = false;
   const clock = opts.clock ?? { t: 0 };
@@ -839,5 +841,86 @@ describe('brain repro link', () => {
     }
     expect(link.durable.map((d) => d.type)).toEqual(['session.started', 'session.started']);
     expect((link.of('session.started') as { session: { index: number } }[]).map((p) => p.session.index)).toEqual([1, 2]);
+  });
+});
+
+/** Vision that answers every call with this raw reply text. */
+function rawVision(text: string): VisionCaller & { prompts: string[] } {
+  const prompts: string[] = [];
+  return {
+    prompts,
+    endpoint: assignment('http://127.0.0.1:9/v1').vision.insight,
+    async call(_img, prompt) {
+      prompts.push(prompt);
+      return { text, reasoning: null, usage: { input: 900, output: 10 }, ms: 3, model: 'm' };
+    },
+  };
+}
+
+describe('repro verdicts: only a clear "no" is not reproduced', () => {
+  const replies: [string, string][] = [
+    ['empty reply', ''],
+    ['garbled text', 'garbled !!'],
+    ['answer "unclear"', '{"answer":"unclear","explanation":"the dialog is half hidden"}'],
+    ['an answer that is neither yes nor no', '{"answer":"maybe","explanation":"hard to tell"}'],
+    ['truncated JSON', '{"explanation": "The dialog shows'],
+  ];
+  for (const [name, text] of replies) {
+    it(`${name} → inconclusive with the reason, never not reproduced`, async () => {
+      const t = setup({ answers: [], vision: rawVision(text), drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+      const r = await t.runner.run();
+      expect(r.detail).toBe('0/1 attempts reproduced');
+      const [a] = attemptsOf(t.link);
+      expect(a!.outcome).toBe('inconclusive');
+      expect(a!.reason).toMatch(/^vision answer unclear/);
+    });
+  }
+
+  it('"Yes." with punctuation and case is yes; two objects in one reply read the first', async () => {
+    const yes = setup({ answers: [], vision: rawVision('{"answer": "Yes."}'), drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+    await yes.runner.run();
+    expect(attemptsOf(yes.link)[0]!.outcome).toBe('reproduced');
+    const two = setup({
+      answers: [],
+      vision: rawVision('{"explanation":"an error is shown","answer":"yes"} and {"answer":"no"}'),
+      drivers: () => new FakeDriver(),
+      repro: { attempts: 1 },
+    });
+    await two.runner.run();
+    expect(attemptsOf(two.link)[0]!.outcome).toBe('reproduced');
+  });
+
+  it('a clear "no" stays not reproduced', async () => {
+    const t = setup({
+      answers: [],
+      vision: rawVision('{"answer":" NO ","explanation":"no error"}'),
+      drivers: () => new FakeDriver(),
+      repro: { attempts: 1 },
+    });
+    await t.runner.run();
+    expect(attemptsOf(t.link)[0]!.outcome).toBe('not_reproduced');
+  });
+
+  it('a brain-guided attempt with an unclear answer is inconclusive', async () => {
+    const brain: BrainRepro = {
+      async run(h) {
+        (h as FakeDriver).current = dialog;
+        return { ok: true, note: 'completed: there' };
+      },
+    };
+    const broken = () => {
+      const d = new FakeDriver(1);
+      d.act = async () => ({
+        status: 'failed',
+        summary: null,
+        error: 'nope',
+        ms: 1,
+        mapped: { substeps: [], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+      });
+      return d;
+    };
+    const t = setup({ answers: [], vision: rawVision('{"answer":"unclear"}'), drivers: broken, brain, repro: { attempts: 1 } });
+    await t.runner.run();
+    expect(attemptsOf(t.link)[0]).toMatchObject({ mode: 'brain', outcome: 'inconclusive' });
   });
 });
