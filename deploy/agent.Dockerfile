@@ -2,6 +2,7 @@
 # Build (repo root):  docker build -f deploy/agent.Dockerfile -t roverqa/agent .
 # Your app image adds a second stage on top (FROM roverqa/agent); see deploy/agent-app.Dockerfile.
 # Secrets never go into the image: CLAUDE_CODE_OAUTH_TOKEN and ROVERQA_AGENT_TOKEN arrive as env at run time.
+# Users: `node` (1000) runs the agent, `app` (1001) runs an app inside the agent (docs/app-modes.md).
 
 FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
@@ -48,12 +49,18 @@ RUN node packages/agent/node_modules/playwright/cli.js install --with-deps chrom
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /app/packages/agent/bin/roverqa-agent.mjs /usr/local/bin/roverqa-agent \
- && mkdir -p /var/lib/roverqa/buffer /shared && chown -R node:node /var/lib/roverqa /shared
+ && mkdir -p /var/lib/roverqa/buffer /shared && chown -R node:node /var/lib/roverqa /shared \
+ && chmod 0700 /var/lib/roverqa /var/lib/roverqa/buffer /home/node \
+ && groupadd --system --gid 1001 app \
+ && useradd --system --uid 1001 --gid app --create-home --home-dir /home/app --shell /usr/sbin/nologin app \
+ && chmod 0700 /home/app
 COPY deploy/agent-entrypoint.sh /usr/local/bin/roverqa-agent-entrypoint
 # App inside the agent: starts the app (ROVERQA_APP_START), waits for it, then runs the agent entrypoint.
 COPY deploy/app-entrypoint.sh /usr/local/bin/roverqa-app-entrypoint
-# claude refuses bypassPermissions as root; Chromium runs with --no-sandbox either way.
-USER node
+# Starts as root on purpose: roverqa-app-entrypoint runs the app under test as `app` and the agent as `node`, so
+# the app can't read the agent's tokens from /proc. Both entrypoints drop root before anything else runs; the agent
+# never runs as root (claude refuses bypassPermissions as root; Chromium runs with --no-sandbox either way).
+USER root
 # Healthy = the agent process runs and control answers from inside this container.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
   CMD node -e "fetch(process.env.ROVERQA_CONTROL_URL+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
