@@ -174,6 +174,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | A4 | **A skip link is the first tab stop**: `Skip to main content` links to `<main id="main" tabIndex={-1}>`, hidden until focused. `e2e/skip-link.spec.ts` checks it. | The sidebar put 13 tab stops before the page content on every page. |
 | A5 | **Card titles are `h2` by default** (`Card as="h3"` for a card inside a titled section); action columns have screen-reader-only header text; a step row's header is its one button, with the sub-step buttons beside it, not inside it. `test/structure.test.tsx` checks all three. | Card titles were `h3` straight under the page `h1`, four tables had empty header cells, and the selected step row was a button containing buttons. |
 
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI10 | **The live feed reopens itself and says while it is down.** When the browser closes the event stream for good (a non-200 answer on reconnect), the dashboard opens a new one after 1, 2, 4 … 30 s. A **Live updates paused** note shows from the first error to the next `ready`, and a `ready` after a drop refetches every cached view (#280). [`dashboard/src/data/api.ts subscribe`, `hooks.tsx LiveBridge`] | Behind a proxy, a 502 while control restarts ended the live layer silently: the Live feed kept showing an old step list as if it were current. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |

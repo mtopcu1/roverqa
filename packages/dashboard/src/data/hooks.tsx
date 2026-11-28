@@ -193,15 +193,35 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
   }
 }
 
+/**
+ * Keep the query cache in step with the project's live feed. After a reconnect every cached view is fetched again:
+ * what happened while the feed was down never arrives as an event. Exported for tests.
+ */
+export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLive?: (live: boolean) => void): () => void {
+  return api.subscribe(
+    projectId,
+    (e) => applyLiveEvent(qc, e),
+    () => void qc.invalidateQueries(),
+    onLive,
+  );
+}
+
 /** Subscribe to the project's live feed for the lifetime of the app. */
 export function LiveBridge() {
   const { api, projectId } = useApiCtx();
   const qc = useQueryClient();
+  const [live, setLive] = useState(true);
   useEffect(() => {
     if (!projectId) return;
-    return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
+    setLive(true);
+    return subscribeLive(api, projectId, qc, setLive);
   }, [api, projectId, qc]);
-  return null;
+  if (live) return null;
+  return (
+    <div className="notice warn live-paused" role="status" data-testid="live-paused">
+      Live updates paused: reconnecting to control…
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------ pipeline
