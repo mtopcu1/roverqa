@@ -1,6 +1,8 @@
 // Contract tests: every route in API_ROUTES is exercised, and every response body is parsed with the route's
 // `response` schema (errors with ApiError). A route without a case fails the coverage test.
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { API_ROUTES, ApiError, type ApiRoute, LiveEvent, type OperationId } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -207,6 +209,41 @@ describe('API contract', () => {
     expect(withToken).toMatchObject({ ok: true, cli_found: false, token_present: true });
     expect(JSON.stringify(withToken)).not.toContain('contracttest');
     await op('deleteSecret', '/api/v1/settings/secrets/CLAUDE_CODE_OAUTH_TOKEN?force=true');
+  });
+
+  it('vision endpoint health sends a secret: API key', async () => {
+    const seen: (string | undefined)[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      if (req.headers.authorization !== 'Bearer s3cret-key') return res.writeHead(401).end();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'test-vl', max_model_len: 32768 }] }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const s = await op('getSettings', '/api/v1/settings');
+      const ep = {
+        ...s.vision_endpoints[0],
+        id: 'vep_keyed',
+        base_url: `http://127.0.0.1:${port}/v1`,
+        api_key_ref: 'secret:VISION_API_KEY',
+      };
+      await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: [...s.vision_endpoints, ep] } });
+      await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 's3cret-key', kind: 'api_key' } });
+      const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
+      expect(h).toMatchObject({ reachable: true, context_tokens: 32768, problems: [] });
+      expect(seen).toEqual(['Bearer s3cret-key']);
+      // A wrong key is reported as a refused key, not as an unreachable server.
+      await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 'wrong', kind: 'api_key' } });
+      const refused = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
+      expect(refused.reachable).toBe(false);
+      expect(refused.problems.join(' ')).toContain('refused the API key (401)');
+      await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: s.vision_endpoints } });
+      await op('deleteSecret', '/api/v1/settings/secrets/VISION_API_KEY?force=true');
+    } finally {
+      server.close();
+    }
   });
 
   it('code discovery status', async () => {

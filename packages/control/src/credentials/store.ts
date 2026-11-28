@@ -25,6 +25,8 @@ export class SecretStore {
     /** Current config refs, for `used_by` and delete protection. */
     private uses: () => SecretUse[] = () => [],
     private warn: (msg: string) => void = () => {},
+    /** Control's environment, for `env:NAME` refs and the `ROVERQA_SECRET_<NAME>` fallback. */
+    private env: NodeJS.ProcessEnv = process.env,
   ) {
     this.checkKey();
     // Every stored value is known to the log redactor from the start.
@@ -168,15 +170,18 @@ export class SecretStore {
   }
 
   /**
-   * Resolve a SecretRef at the point of use. `secret:NAME` → the decrypted value; `env:NAME` → control's own env.
-   * null when unset. Never log or return the result through the API.
+   * Resolve a SecretRef at the point of use; the only resolver in control. `env:NAME` → control's own env;
+   * `secret:NAME` → the decrypted value, else `ROVERQA_SECRET_<NAME>` from control's env (NAME upper-cased, other
+   * characters as `_`). null when unset or empty. Never log or return the result through the API.
    */
-  resolve(ref: string, env: NodeJS.ProcessEnv = process.env): string | null {
-    if (ref.startsWith('env:')) return env[ref.slice(4)] || null;
+  resolve(ref: string): string | null {
+    if (ref.startsWith('env:')) return this.env[ref.slice(4)] || null;
     const name = secretName(ref);
     if (name === null) return null;
     const r = this.row({ project: null, kind: 'secret' }, name);
-    return r ? this.open(r) : null;
+    const stored = r ? this.open(r) : null;
+    if (stored) return stored;
+    return this.env[`ROVERQA_SECRET_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`] || null;
   }
 
   /** `secret:` refs a job's config uses, resolved for JobAssignment.secrets. `env:` refs stay on the agent's side. */

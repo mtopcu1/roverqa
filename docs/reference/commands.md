@@ -65,7 +65,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_PLATFORM` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_PORT` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_PUBLIC_URL` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
-| `ROVERQA_SECRET_<NAME>` | control | [control/src/github/token.ts](../../packages/control/src/github/token.ts) |
+| `ROVERQA_SECRET_<NAME>` | control | [control/src/credentials/store.ts](../../packages/control/src/credentials/store.ts) |
 | `ROVERQA_SELF_CONTAINER` | host | [host/src/cli.ts](../../packages/host/src/cli.ts) |
 | `ROVERQA_STATE_DIR` | host | [host/src/cli.ts](../../packages/host/src/cli.ts) |
 | `ROVERQA_VISION_API_KEY` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |

@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-28
 ---
 
 # Vision model setup
@@ -113,6 +113,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | Health: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
 | Health: `context length not reported` | Ollama doesn't report it. Set `OLLAMA_CONTEXT_LENGTH=32768`; the row stays `warn` (can't verify). |
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
+| **Test**: `the server refused the API key (401)` | The endpoint got the key and refused it. Replace the secret the endpoint's **API key** points at in **Settings → Secrets**. |
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK). |
 | Many missed clicks (`act_failed`) | Check locate accuracy with `roverqa-agent doctor`; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
