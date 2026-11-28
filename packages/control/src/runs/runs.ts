@@ -376,7 +376,7 @@ export class Runs {
       return;
     }
     // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
-    const queued = all<Row>(this.db, `SELECT * FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map(jobFromRow);
+    const queued = all<RowOf<'jobs'>>(this.db, `SELECT * FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map(jobFromRow);
     if (!queued.length) return;
     const reserves = new Map<string, number>();
     const reserveOf = (projectId: string) => {
