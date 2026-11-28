@@ -18,6 +18,7 @@ import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
+import { VisionOutageGuard } from './vision/outage.js';
 
 export interface JobRunnerDeps {
   assignment: JobAssignment;
@@ -85,7 +86,14 @@ export class JobRunner {
   private contextTokens: number | null = null;
   readonly jobId: string;
 
+  /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
+  private readonly vision: VisionOutageGuard;
+
   constructor(private readonly d: JobRunnerDeps) {
+    this.vision = new VisionOutageGuard(d.vision, (reason) => {
+      this.log(`job ends: ${reason}`);
+      this.stop(d.assignment.timeouts.stop_grace_ms);
+    });
     this.jobId = d.assignment.job.id;
   }
 
@@ -198,7 +206,10 @@ export class JobRunner {
         handover = r.brain.lastText;
       }
       const end = brainResult?.endReason;
-      if (this.stopped || end === 'stopped') {
+      if (this.vision.down) {
+        status = 'failed';
+        detail = this.vision.down;
+      } else if (this.stopped || end === 'stopped') {
         status = 'cancelled';
         detail = 'stopped';
       } else if (end === 'error') {
@@ -293,7 +304,7 @@ export class JobRunner {
         persona: { name: a.persona.name, system_prompt: a.persona.system_prompt, hints: a.persona.hints },
       },
       hands,
-      this.d.vision,
+      this.vision,
       link,
     );
     if (this.stopped) this.host.requestStop();

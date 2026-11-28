@@ -54,6 +54,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
+| Job fails: `vision endpoint unavailable: … (5 calls in a row failed)` | The vision endpoint was down during the job. Fix the endpoint (**Settings → Health** tests it), then start a new run. Suspects reported during the outage are under `rejected_at_gate`: **Retry repro** verifies them. |
 | Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
 
 ## Your app
