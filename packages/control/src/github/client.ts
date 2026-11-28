@@ -181,8 +181,4 @@ export class GitHubClient {
   rawUrl(sha: string, path: string): string {
     return `https://github.com/${this.repo}/raw/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`;
   }
-
-  blobUrl(sha: string, path: string): string {
-    return `https://github.com/${this.repo}/blob/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`;
-  }
 }
