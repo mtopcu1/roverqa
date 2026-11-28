@@ -20,8 +20,17 @@ export interface Api {
   call<O extends OperationId>(op: O, args?: CallArgs<O>): Promise<ApiResponse<O>>;
   /** URL of a blob (screenshot, crop) by its sha256. */
   blobUrl(sha256: string): string;
-  /** Live feed: one subscription per project. */
-  subscribe(projectId: string, onEvent: (e: LiveEvent) => void): Unsubscribe;
+  /**
+   * Live feed: one subscription per project. Events sent while the feed was down are not replayed, so `onResync` is
+   * called each time it comes back after a drop: cached views must be fetched again.
+   */
+  subscribe(
+    projectId: string,
+    onEvent: (e: LiveEvent) => void,
+    onResync?: () => void,
+    /** `false` while the feed is down (the dashboard says so), `true` once control answers again. */
+    onLive?: (live: boolean) => void,
+  ): Unsubscribe;
   /** Current time in ms. Real time against control; the replay clock in fixture mode. */
   now(): number;
 }
@@ -46,7 +55,7 @@ export class ApiRequestError extends Error {
 }
 
 /** The `{path, message}` entries of an error's `details`; anything else is ignored. */
-export function fieldErrors(details: unknown): FieldError[] {
+function fieldErrors(details: unknown): FieldError[] {
   if (!Array.isArray(details)) return [];
   return details.flatMap((d) =>
     d && typeof d === 'object' && typeof (d as FieldError).message === 'string'
@@ -137,16 +146,51 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       return parsed.data as ApiResponse<typeof op>;
     },
     blobUrl: (sha256) => `${base}/api/v1/blobs/${sha256}`,
-    subscribe(projectId, onEvent) {
+    subscribe(projectId, onEvent, onResync, onLive) {
       const url = base + buildPath(getRoute('streamEvents').path, { project_id: projectId });
-      const es = opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true });
+      const make = () => (opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true }));
+      // Control sends `ready` on every connect. EventSource reconnects on its own after a drop; the first `ready` is
+      // the initial connect, every later one a reconnect.
+      let connected = false;
+      let stopped = false;
+      let failures = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const handler = (m: MessageEvent) => {
         const parsed = LiveEvent.safeParse(safeJson(m.data));
         if (parsed.success) onEvent(parsed.data);
       };
-      for (const t of LIVE_EVENT_TYPES) es.addEventListener(t, handler as EventListener);
-      es.onmessage = handler;
-      return () => es.close();
+      const open = (): EventSource => {
+        const s = make();
+        s.addEventListener('ready', (() => {
+          failures = 0;
+          onLive?.(true);
+          if (connected) onResync?.();
+          connected = true;
+        }) as EventListener);
+        for (const t of LIVE_EVENT_TYPES) s.addEventListener(t, handler as EventListener);
+        s.onmessage = handler;
+        s.onerror = () => {
+          onLive?.(false);
+          // CONNECTING: the browser retries by itself. CLOSED: it gave up for good (a non-200 answer on reconnect,
+          // e.g. a proxy's 502 while control restarts), so open a new stream after 1, 2, 4 … 30 s.
+          if (stopped || s.readyState !== 2) return;
+          s.close();
+          clearTimeout(timer);
+          timer = setTimeout(
+            () => {
+              if (!stopped) es = open();
+            },
+            Math.min(30_000, 1000 * 2 ** failures++),
+          );
+        };
+        return s;
+      };
+      let es = open();
+      return () => {
+        stopped = true;
+        clearTimeout(timer);
+        es.close();
+      };
     },
     now: () => Date.now(),
   };

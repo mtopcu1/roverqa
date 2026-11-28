@@ -1,7 +1,8 @@
-import { mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame, OfflineError, wsUrlFor } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
@@ -132,22 +133,24 @@ describe('control client', () => {
   });
 });
 
+const shaOf = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex');
+
 describe('blob uploader', () => {
   it('uploads blobs added after a pass over an empty directory', async () => {
     const control = await new MockControl().start();
     cleanups.push(() => control.stop());
     const up = new BlobUploader(mkdtempSync(path.join(tmpdir(), 'agent-blob-')), control.url, control.token);
     await up.drain();
-    up.put('c'.repeat(64), Buffer.from('later'));
+    up.put(shaOf('later'), Buffer.from('later'));
     await up.drain();
-    expect(control.blobs.get('c'.repeat(64))?.toString()).toBe('later');
+    expect(control.blobs.get(shaOf('later'))?.toString()).toBe('later');
   });
 
   it('keeps blobs on disk while control is down and uploads them later', async () => {
     const control = await new MockControl().start();
     cleanups.push(() => control.stop());
     const dir = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
-    const sha = 'b'.repeat(64);
+    const sha = shaOf('png-bytes');
     const down = new BlobUploader(dir, 'http://127.0.0.1:9', control.token);
     down.put(sha, Buffer.from('png-bytes'));
     await down.drain();
@@ -161,8 +164,8 @@ describe('blob uploader', () => {
 
   it('drops a blob control refuses for good and uploads the rest', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
-    const bad = '0'.repeat(64);
-    const good = 'f'.repeat(64);
+    const bad = shaOf('bomb');
+    const good = shaOf('ok');
     const stored: string[] = [];
     const fake = (async (url: string) => {
       if (url.endsWith(bad)) return new Response('{"error":{"code":"bad_request","message":"image too large"}}', { status: 400 });
@@ -178,6 +181,101 @@ describe('blob uploader', () => {
     expect(stored).toEqual([good]);
     expect(up.pending).toBe(0);
     expect(up.refused).toBe(1);
-    expect(logs.join('\n')).toMatch(/refused blob 0+ \(HTTP 400\): .*image too large/);
+    expect(logs.join('\n')).toMatch(/refused blob [0-9a-f]+ \(HTTP 400\): .*image too large/);
+  });
+
+  it('sets aside a blob control refuses with any 4xx, keeps going, and keeps the image type', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const bad = shaOf('bad');
+    const good = shaOf('jpeg-bytes');
+    const types: Record<string, string | null> = {};
+    const fake = (async (url: string, init: RequestInit) => {
+      if (url.endsWith(bad)) return new Response('{"error":{"code":"bad_request","message":"unsupported"}}', { status: 422 });
+      types[url.slice(-64)] = new Headers(init.headers).get('content-type');
+      return new Response(null, { status: 201 });
+    }) as unknown as typeof fetch;
+    const logs: string[] = [];
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake, (m) => logs.push(m));
+    up.put(bad, Buffer.from('bad'));
+    up.put(good, Buffer.from('jpeg-bytes'), 'image/jpeg');
+    await up.drain();
+    await up.drain();
+    expect(types).toEqual({ [good]: 'image/jpeg' });
+    expect(up.pending).toBe(0);
+    expect(up.refused).toBe(1);
+    expect(readdirSync(path.join(buffer, 'blobs-rejected'))).toEqual([`${bad}.png`]);
+    expect(logs.join('\n')).toMatch(/refused blob [0-9a-f]+ \(HTTP 422\)/);
+  });
+
+  it('keeps a blob for later when control is busy or the token is refused', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const sha = shaOf('x');
+    let status = 429;
+    const fake = (async () => new Response(null, { status })) as unknown as typeof fetch;
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake);
+    up.put(sha, Buffer.from('x'));
+    await up.drain();
+    expect(up.pending).toBe(1);
+    status = 401;
+    await up.drain();
+    expect(up.pending).toBe(1);
+    expect(up.refused).toBe(0);
+  });
+
+  it('gives up on an upload that hangs and still uploads the blobs after it', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    // The hanging blob is the one the pass reaches first (readdir order is name order here).
+    const [hung, fine] = [shaOf('hung'), shaOf('fine')].sort() as [string, string];
+    const bytesOf = { [shaOf('hung')]: 'hung', [shaOf('fine')]: 'fine' };
+    const stored: string[] = [];
+    const fake = ((url: string, init: RequestInit) => {
+      if (url.endsWith(hung)) return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+      stored.push(url.slice(-64));
+      return Promise.resolve(new Response(null, { status: 201 }));
+    }) as unknown as typeof fetch;
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake, () => {}, { uploadTimeoutMs: 50 });
+    // Written straight to disk, so both wait for the same pass.
+    up.store(hung, Buffer.from(bytesOf[hung] as string));
+    up.store(fine, Buffer.from(bytesOf[fine] as string));
+    await up.drain();
+    expect(stored).toEqual([fine]);
+    expect(up.pending).toBe(1);
+    expect(up.lastError).toMatch(/timed out/);
+  });
+
+  it('retries a pass that left blobs behind on its own', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    let calls = 0;
+    const fake = (async () => new Response(null, { status: ++calls === 1 ? 503 : 201 })) as unknown as typeof fetch;
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake, () => {}, { retryMs: 20 });
+    up.put(shaOf('later'), Buffer.from('later'));
+    await vi.waitFor(() => expect(up.pending).toBe(0));
+    expect(calls).toBe(2);
+  });
+
+  it('never uploads a blob whose bytes on disk no longer match its hash, and rewrites it on the next put', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const sha = shaOf('whole picture');
+    const bodies: string[] = [];
+    const fake = (async (_url: string, init: RequestInit) => {
+      bodies.push(Buffer.from(init.body as Uint8Array).toString());
+      return new Response(null, { status: 201 });
+    }) as unknown as typeof fetch;
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake);
+    writeFileSync(path.join(buffer, 'blobs', `${sha}.png`), 'whole pic'); // torn by a crash
+    up.put(sha, Buffer.from('whole picture'));
+    await up.drain();
+    expect(bodies).toEqual(['whole picture']);
+    expect(readdirSync(path.join(buffer, 'blobs'))).toEqual([]);
+  });
+
+  it('bounds a final drain', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const fake = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake, () => {}, { uploadTimeoutMs: 60_000 });
+    up.store(shaOf('a'), Buffer.from('a'));
+    const t0 = Date.now();
+    expect(await up.drainWithin(50)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 });

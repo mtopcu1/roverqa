@@ -7,7 +7,7 @@ import { fmtClock, showCredRefs, stepLabel, stepTiming, substepText, toolCall, v
 import { useApi, useProjectId, useQ } from '../data/hooks.js';
 import { BlobImg, Card, Empty } from './ui.js';
 
-export function ShotCard({ step, subIndex }: { step: Step | null; subIndex: number | null }) {
+function ShotCard({ step, subIndex }: { step: Step | null; subIndex: number | null }) {
   const api = useApi();
   const [view, setView] = useState<'action' | 'after'>('action');
   if (!step) return <Card testId="shot-card">{<Empty>No step yet.</Empty>}</Card>;
@@ -71,7 +71,7 @@ export function ShotCard({ step, subIndex }: { step: Step | null; subIndex: numb
   );
 }
 
-export function ThinkingCard({ step }: { step: Step | null }) {
+function ThinkingCard({ step }: { step: Step | null }) {
   const projectId = useProjectId();
   const obsId = step?.observation_ids.at(-1);
   const obs = useQ(
