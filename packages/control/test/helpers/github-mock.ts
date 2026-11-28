@@ -115,6 +115,18 @@ export class GitHubMock {
       this.issues.push({ number, title: body.title, body: body.body, labels: body.labels, state: 'open' });
       return reply(201, { number, html_url: `https://github.com/example-org/taskboard/issues/${number}` });
     }
+    if (M === 'GET' && p === '/issues') {
+      // Newest first, as `sort=created&direction=desc` asks.
+      return reply(
+        200,
+        [...this.issues].reverse().map((i) => ({
+          number: i.number,
+          state: i.state,
+          body: i.body,
+          html_url: `https://github.com/example-org/taskboard/issues/${i.number}`,
+        })),
+      );
+    }
     if (M === 'GET' && on(/^\/issues\/(\d+)$/)) {
       const issue = this.issues.find((i) => i.number === Number(r[1]));
       if (!issue) return reply(404, { message: 'Not Found' });
