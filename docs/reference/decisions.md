@@ -92,6 +92,14 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | R10 | Dashboard auth: session cookie after `POST /auth/login`; automation uses bearer API tokens; agent tokens are a separate scope. | SPEC §13 access defaults. |
 | R11 | **Run metrics follow verification after the run**: usage counts the run's jobs and the verification jobs of its findings (those have no run). A final snapshot is computed again on read when its inputs (`inputs_mark`: usage, finding events, ended verification jobs) changed. A brain part with no `result` (cut off at the deadline or by a stop) is recorded from its per-message usage, with no cost. [`control/src/metrics/run-metrics.ts`, `agent/src/brain/usage.ts`] | A run's final metrics never counted verification that finished later, and brain usage of discovery read 0 because its parts were killed before the result that carried the totals. |
 
+## M1 hardening: agent stops
+
+| # | Decision | Reason |
+|---|---|---|
+| AS1 | **A stop always ends a repro job.** `job.stop` reaches the brain runner of a repro attempt too. If the repro still hasn't returned when the stop grace is over, the agent sends `job.status failed` ("the repro did not stop within N s") and the job ends there. [`agent/src/job.ts`, `agent/src/repro/index.ts`] | A browser call stuck on a modal or a hung brain call never returns. The job then stayed `running` and the agent kept heartbeating it as busy. |
+| AS2 | **The reconnect backoff resets only on progress:** when control acks a seq it hadn't acked before, or when the agent has nothing to resend. A welcome alone doesn't reset it. [`agent/src/transport/client.ts`] | Control closing on the same frame each time (4006) made the agent reconnect about once a second, for ever, without a heartbeat. |
+| AS3 | **A vision outage fails the job.** After 5 vision calls in a row fail (each already retried on 429 and 5xx), the job stops and ends `failed` with `vision endpoint unavailable: <error>`. A suspect whose gate check can't run is still sent, with no symptom check: control keeps it as `rejected_at_gate`, and **Retry repro** verifies it. An `unclear` gate answer is no longer told to the brain as "the screen doesn't show it". The fallback endpoint (`fallback_endpoint_id`) is still unused: it needs the endpoint in the job assignment, a contract change. [`agent/src/vision/outage.ts`, `agent/src/host/session.ts`, `agent/src/vision/client.ts`] | During an outage the brain carried on blind, findings were lost as tool errors, and the job still ended `completed`. |
+
 ## Control (M1 W1)
 
 | # | Decision | Reason |
