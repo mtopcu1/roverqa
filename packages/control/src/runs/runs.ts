@@ -25,7 +25,7 @@ import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import { agentFromRow, all, jobFromRow, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -260,6 +260,23 @@ export class Runs {
     return { total: Math.max(manual, idle.length) + hosts.total, free: idle.length + hosts.free };
   }
 
+  private tickTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** tick() soon: calls within 250 ms share one tick. For frequent events (usage reports) that need no instant dispatch. */
+  scheduleTick(): void {
+    if (this.tickTimer) return;
+    this.tickTimer = setTimeout(() => {
+      this.tickTimer = null;
+      this.tick();
+    }, 250);
+    this.tickTimer.unref?.();
+  }
+
+  close(): void {
+    if (this.tickTimer) clearTimeout(this.tickTimer);
+    this.tickTimer = null;
+  }
+
   /** Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically. */
   tick(): void {
     this.caps?.evaluate();
@@ -280,13 +297,14 @@ export class Runs {
 
   private assignQueued(): void {
     if (!this.link) return;
-    // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
-    const queued = all<Row>(this.db, `SELECT id FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map((r) =>
-      this.store.job(r.id),
-    );
-    if (!queued.length) return;
     let idle = this.idleAgents();
     const slots = this.capacity(idle);
+    // Nothing can start: no idle agent and no free host slot. The queue is not read.
+    const full = () => slots !== null && slots.free <= 0 && idle.length === 0;
+    if (full()) return;
+    // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
+    const queued = all<Row>(this.db, `SELECT * FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map(jobFromRow);
+    if (!queued.length) return;
     const reserves = new Map<string, number>();
     const reserveOf = (projectId: string) => {
       if (!reserves.has(projectId)) {
@@ -302,6 +320,7 @@ export class Runs {
     };
     const load = this.visionLoad();
     for (const job of queued) {
+      if (full()) break;
       if (this.caps && !this.caps.canDispatch(job)) continue;
       // Discovery and missions leave the last free slots to verification (Project.reserve_verification_slots).
       if (slots && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) continue;
