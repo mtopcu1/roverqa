@@ -33,6 +33,16 @@ docker compose -f deploy/docker-compose.yml logs control | grep <RUN_ID>
 
 `<RUN_ID>` is the id in the run's page address (`run_…`). Use a job id (`job_…`) or agent id (`agt_…`) the same way.
 
+### Match a dashboard error to the log
+
+A server error in the dashboard ends with `(ref <REQUEST_ID>)`. Search control's log for that id: the `unhandled error` line has the cause, and the `request failed` line has the route, status and caller. Refused requests (`401`, `403`), such as a wrong password or a bad API token, also log `request failed`, without the password or token.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep <REQUEST_ID>
+```
+
+`<REQUEST_ID>` is the text after `ref` in the message. A reverse proxy that sets `x-request-id` keeps its own id.
+
 ## Starting the stack
 
 | Symptom | Fix |

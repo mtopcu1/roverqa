@@ -5880,7 +5880,10 @@
               "message": {
                 "type": "string"
               },
-              "details": {}
+              "details": {},
+              "request_id": {
+                "type": "string"
+              }
             },
             "required": [
               "code",
