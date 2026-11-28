@@ -22,8 +22,10 @@ sequenceDiagram
   C->>A: job.assign (job, secrets in memory)
 ```
 
-- The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600).
+- The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600), written atomically. A credential file it can't read is renamed to `credential.json.unreadable-<ms>` and treated as missing: the supervisor joins again if it has a join token. The compose bootstrap re-adds the host only when that file is missing and the host is not online.
 - The host socket is not durable: every `host.status` carries the full container list, and control reconciles (missing containers → job failed, unknown containers → stopped).
+- Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute.
+- On SIGTERM or SIGINT (`docker stop`, Ctrl-C) the supervisor closes its socket with a normal close and exits 0 at once. Agent containers keep running; the next supervisor takes them over after its welcome.
 - Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
 
 ## Messages
@@ -31,9 +33,9 @@ sequenceDiagram
 | Direction | Message | Meaning |
 |---|---|---|
 | supervisor → control | `host.hello` | Identity, version, Docker info, containers |
-| supervisor → control | `host.status` | Resources, slots, `draining`, full container list |
+| supervisor → control | `host.status` | Resources, Docker state, full container list. Slots and draining are control's; the supervisor doesn't enforce them |
 | supervisor → control | `agents.started`, `agent.exited` | Container lifecycle per job |
-| supervisor → control | `doctor.result`, `update.result`, `log` | Answers and logs |
+| supervisor → control | `doctor.result`, `update.result`, `log` | Answers. Every supervisor warning and error also goes to control's log as `log` (`host: <message>`, with the host id) |
 | control → supervisor | `host.welcome` / `host.reject` | Handshake (`bad_token`, `version_unsupported`, `revoked`, `protocol_error`) |
 | control → supervisor | `host.config` | Max agents, agent image, draining |
 | control → supervisor | `agents.start`, `agents.stop` | Start one container per job; stop with a grace period |
@@ -91,7 +93,11 @@ On every connect, the supervisor removes agent and doctor containers with its ho
 | `ROVERQA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket inside the supervisor container |
 | `ROVERQA_AGENT_CONTROL_URL` | `ROVERQA_CONTROL_URL` | Control URL for agent containers (and the doctor), if it differs |
 | `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers. `self`: the supervisor container's own network (compose) |
-| `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers (Chromium needs more than Docker's 64 MB) |
+| `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers in MB, 64 to 65536 (Chromium needs more than Docker's 64 MB) |
+| `ROVERQA_SELF_CONTAINER` | (found in `/proc`) | This supervisor's container id, for self-update. Set it only if the supervisor can't find its own container |
+
+> [!NOTE]
+> A bad value (a URL that isn't http(s), a non-number `ROVERQA_AGENT_SHM_MB`) stops the supervisor at start with exit code 2 and `bad environment: <VARIABLE>: <reason>` in its log.
 
 Control side: `ROVERQA_HOST_IMAGE` (default `roverqa/host:latest`) is the image the **Add host** command uses.
 

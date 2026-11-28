@@ -40,8 +40,14 @@ function setup(
     joinTokenFile?: string;
     startDeadlineMs?: number;
     stopSlackMs?: number;
+    /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
+    onSocket?: (s: FakeSocket) => void;
   } = {},
 ) {
+  const sleeps: number[] = [];
+  /** Replaces the supervisor's timers: records each wait and returns at once. Set `onSleep` to act on a wait. */
+  const timing = { onSleep: (_ms: number, _sup: Supervisor) => {} };
+  const clock = { ms: 1_000_000 };
   const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
   dirs.push(stateDir);
   const docker = new FakeDocker();
@@ -57,8 +63,8 @@ function setup(
         : { error: { code: 'unauthorized', message: 'unknown or already used join token' } };
     return new Response(JSON.stringify(body), { status });
   }) as unknown as typeof fetch;
-  const make = (joinToken: string | null = 'rqj_jointoken') =>
-    new Supervisor({
+  const make = (joinToken: string | null = 'rqj_jointoken') => {
+    current = new Supervisor({
       controlUrl: 'http://control.example:8640',
       joinToken,
       joinTokenFile: opts.joinTokenFile ?? null,
@@ -71,15 +77,25 @@ function setup(
       openSocket: (url, headers) => {
         const s = new FakeSocket(url, headers);
         sockets.push(s);
+        if (opts.onSocket) queueMicrotask(() => opts.onSocket?.(s));
         return s;
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        timing.onSleep(ms, current);
       },
       resources: () => resources,
       ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
       ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
       now: () => NOW,
+      clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
     });
+    return current;
+  };
+  let current: Supervisor;
   const sup = make();
+  current = sup;
 
   /** connect() + open + welcome; returns the socket and the pending connect promise. */
   const connect = async (s: Supervisor = sup, keep: string[] = []) => {
@@ -92,7 +108,7 @@ function setup(
     await s.idle();
     return { ws, done };
   };
-  return { stateDir, docker, sockets, logs, joins, sup, make, connect };
+  return { stateDir, docker, sockets, logs, joins, sup, make, connect, clock, sleeps, timing };
 }
 
 /** Wait for a condition that becomes true after pending promises settle (no timers). */
@@ -116,6 +132,23 @@ describe('enrollment', () => {
     const again = make(null); // restart without a join token
     expect((await again.credential()).credential).toBe('rqh_secretcredential');
     expect(joins).toHaveLength(1);
+  });
+
+  it('an unreadable stored credential is set aside and the host joins again with its join token', async () => {
+    const { make, joins, stateDir, logs } = setup();
+    writeFileSync(join(stateDir, 'credential.json'), '{"host_id":"hst_01JHOSTAAAA'); // a write cut short
+    const c = await make('rqj_jointoken').credential();
+    expect(c.host_id).toBe(HOST);
+    expect(joins).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(stateDir, 'credential.json'), 'utf8')).credential).toBe('rqh_secretcredential');
+    expect(logs.join('\n')).toContain('unreadable');
+  });
+
+  it('an unreadable stored credential without a join token is a clear fatal error', async () => {
+    const { make, stateDir } = setup();
+    writeFileSync(join(stateDir, 'credential.json'), 'not json');
+    await expect(make(null).credential()).rejects.toThrow(FatalError);
+    await expect(make(null).credential()).rejects.toThrow(/join token/);
   });
 
   it('a used or expired join token is fatal (no retry loop)', async () => {
@@ -206,6 +239,61 @@ describe('enrollment', () => {
       sockets[i]!.serverClose(code);
       await expect(done).resolves.toBe(code);
     }
+  });
+});
+
+describe('stop', () => {
+  it('stop() closes the control socket normally and ends run()', async () => {
+    const { sup, sockets } = setup();
+    const running = sup.run({ status: false });
+    await until(() => sockets.length === 1);
+    const ws = sockets[0]!;
+    ws.open();
+    await sup.idle();
+    sup.stop();
+    await expect(running).resolves.toBeUndefined();
+    expect(ws.closed).toBe(1000);
+    expect(sockets).toHaveLength(1); // no reconnect
+  });
+});
+
+describe('run loop', () => {
+  it('reconnects with a doubling backoff capped at 30 s', async () => {
+    const { sup, sleeps, timing } = setup({ onSocket: (s) => s.serverClose(1006) });
+    timing.onSleep = () => {
+      if (sleeps.length === 7) sup.stop();
+    };
+    await sup.run({ status: false });
+    expect(sleeps).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]);
+  });
+
+  it('starts the backoff again at 1 s after a connection that lasted over a minute', async () => {
+    let n = 0;
+    const { sup, sleeps, timing, clock } = setup({
+      onSocket: (s) => {
+        if (++n === 3) clock.ms += 61_000;
+        s.serverClose(1006);
+      },
+    });
+    timing.onSleep = () => {
+      if (sleeps.length === 4) sup.stop();
+    };
+    await sup.run({ status: false });
+    expect(sleeps).toEqual([1000, 2000, 1000, 2000]);
+  });
+
+  it('serve() waits 60 s after a fatal error, then returns 1', async () => {
+    const { make, sleeps, logs } = setup();
+    const sup = make(null); // no credential, no join token
+    await expect(sup.serve()).resolves.toBe(1);
+    expect(sleeps).toEqual([60_000]);
+    expect(logs.join('\n')).toContain('no host credential stored');
+  });
+
+  it('serve() returns 0 when stopped during the fatal wait', async () => {
+    const { make, timing } = setup();
+    timing.onSleep = (_ms, s) => s.stop();
+    await expect(make(null).serve()).resolves.toBe(0);
   });
 });
 
@@ -495,6 +583,16 @@ describe('exit reporting', () => {
     expect(ws.of('agent.exited')).toHaveLength(1);
   });
 
+  it("warnings go to control as log frames too, so they show in control's log", async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
+    docker.removeFails.add(stuck.Id);
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.of('log').map((m) => m.payload)).toEqual([{ level: 'warn', message: expect.stringContaining('could not remove') }]);
+  });
+
   it('a socket that closes mid-status loses no exit: the container stays and the exit is reported after reconnect', async () => {
     const { docker, connect, sup } = setup();
     const first = await connect(undefined, [JOB_A]);
@@ -631,6 +729,40 @@ describe('frame ordering', () => {
     await sup.idle();
     expect(docker.calls.filter((c) => c.endsWith('/kill'))).toHaveLength(1);
     expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+});
+
+describe('control socket liveness', () => {
+  it('pings control with every heartbeat and drops a connection that stays silent for 3 intervals', async () => {
+    const { connect, sup, clock } = setup();
+    const { ws, done } = await connect();
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.pings).toBe(1);
+    // Control answers: the connection stays up however long it lasts.
+    for (let i = 0; i < 5; i++) {
+      clock.ms += config.heartbeat_interval_ms;
+      ws.pong();
+      sup.heartbeat();
+      await sup.idle();
+    }
+    expect(ws.closed).toBeNull();
+    // Half-open: nothing comes back any more.
+    clock.ms += 3 * config.heartbeat_interval_ms + 1;
+    sup.heartbeat();
+    await expect(done).resolves.toBe(1006);
+    expect(ws.terminated).toBe(true);
+  });
+
+  it('any frame from control counts as a sign of life', async () => {
+    const { connect, sup, clock } = setup();
+    const { ws } = await connect();
+    clock.ms += 2 * config.heartbeat_interval_ms;
+    ws.deliver('host.config', { config });
+    clock.ms += 2 * config.heartbeat_interval_ms;
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.closed).toBeNull();
   });
 });
 
