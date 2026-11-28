@@ -1,17 +1,10 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  type Persona,
-  type Rect,
-  type SubStep,
-  substituteCredRefs,
-  type Timeouts,
-  type VisionCostPolicy,
-  type VisionEndpoint,
-} from '@roverqa/shared';
+import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
+import { maskOutcome, substituteCredentials } from '../masking/credentials.js';
 import { resolveSecretRef } from '../util/secrets.js';
 import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -299,16 +292,11 @@ export class BrowserHands implements Hands {
     }
     const mapped = mapExecutions(executions(), from, opts.credentials);
     applyNudges(mapped.substeps, this.nudges);
-    // Mask credential values in the summary/error too.
-    for (const c of opts.credentials) {
-      if (!c.value) continue;
-      if (summary) summary = summary.split(c.value).join(`{{cred:${c.name}}}`);
-      if (error) error = error.split(c.value).join(`{{cred:${c.name}}}`);
-    }
     if (status === 'failed' && mapped.substeps.some((s) => s.kind === 'action' && s.status === 'finished')) status = 'partial';
     const lastPlan = [...mapped.substeps].reverse().find((s) => s.kind === 'plan' && s.output);
     if (!summary && lastPlan?.output) summary = lastPlan.output;
-    return { status, summary, error, mapped, ms: Date.now() - t0 };
+    // What leaves these hands carries references, never values: summary, error and every sub-step string.
+    return maskOutcome({ status, summary, error, mapped, ms: Date.now() - t0 }, opts.credentials);
   }
 
   act(instruction: string, opts: ActOptions): Promise<ActOutcome> {
@@ -430,7 +418,7 @@ export async function replayEntry(
   e: Record<string, unknown>,
   credentials: { name: string; value: string }[] = [],
 ): Promise<void> {
-  const sub = (v: unknown): string => substituteCredRefs(String(v ?? ''), (n) => credentials.find((c) => c.name === n)?.value);
+  const sub = (v: unknown): string => substituteCredentials(String(v ?? ''), credentials);
   const target = (key: string): string | undefined => {
     const v = (typeof e[key] === 'string' && e[key]) || e.locate;
     return typeof v === 'string' && v ? v : undefined;

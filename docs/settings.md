@@ -127,7 +127,7 @@ Do this after a cookie may have leaked, e.g. a shared or lost computer. Changing
 
 ## Set usage caps
 
-In **Settings → Limits & usage caps**, or with the API (bash):
+In **Settings → Limits & usage caps**, or with the API (bash). **Caps** and **Timeouts** save separately, and each shows only its own error.
 
 ```bash
 curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
@@ -167,6 +167,18 @@ curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_
 
 Running jobs keep their values; the next job uses the new ones.
 
+## Accessibility
+
+The dashboard follows these rules in every theme:
+
+| What | How the dashboard does it |
+|---|---|
+| Text contrast | All text, hints included, keeps 4.5:1 or more on its background (WCAG AA) |
+| Keyboard focus | Every field, button and link shows an accent outline when you reach it with Tab |
+| Skip link | The first Tab on any page shows **Skip to main content**; press Enter to jump past the sidebar |
+| Screen readers | Card titles are headings one level under the page title, every table column has a name, and no button sits inside another |
+| Long text | Long titles, URLs and IDs wrap inside their card. Narrow cells (Runs › Build, the project picker) cut the value short; hover to see all of it |
+
 ## Check it works
 
 ```bash
@@ -189,7 +201,7 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
 | Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. If a job then fails on the token, the row turns `fail`. |
 | Health: Claude token `fail`: `job … failed … Claude token missing or invalid` | The token expired or was revoked. Run `claude setup-token` again and replace the secret. The row clears when the secret changes or the next job makes a step. |
-| Job fails with `Claude token missing or invalid`, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
+| Job fails with `Claude token missing or invalid`, control's log has `agent: claude: …` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
 | After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run checks**. |

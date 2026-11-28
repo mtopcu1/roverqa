@@ -41,6 +41,13 @@ import { newId, ulid } from '../util/ids.js';
 import { dispatchRpc, type RpcHandlers, rpcHandlers } from './rpc.js';
 import { AgentScope } from './scope.js';
 
+/** Why control refused an agent's connection (AgentHub.lastReject). */
+export interface AgentRejection {
+  code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error';
+  message: string;
+  at: string;
+}
+
 export interface HubDeps {
   db: Db;
   clock: Clock;
@@ -86,6 +93,7 @@ export class AgentHub implements AgentLink {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   private conns = new Map<string, Conn>();
   private all = new Set<Conn>();
+  private rejections = new Map<string, AgentRejection>();
   private shuttingDown = false;
   private scope: AgentScope;
   private readonly rpcHandlers: RpcHandlers;
@@ -94,6 +102,20 @@ export class AgentHub implements AgentLink {
     d.runs.link = this;
     this.scope = new AgentScope(d.db);
     this.rpcHandlers = rpcHandlers(d);
+    this.markAllOffline();
+  }
+
+  /**
+   * At startup no agent is connected yet. After a crash (no graceful closeAll) the rows still say idle/busy, and
+   * nothing would ever mark them offline: their jobs and runs stayed running forever. An agent that reconnects goes
+   * back to idle/busy on hello; one that doesn't is lost after LOST_AGENT_MS like any offline agent. An agent that
+   * never sent a heartbeat counts from now.
+   */
+  private markAllOffline(): void {
+    const n = this.d.db
+      .prepare("UPDATE agents SET status = 'offline', last_heartbeat_at = COALESCE(last_heartbeat_at, ?) WHERE status != 'offline'")
+      .run(this.now()).changes;
+    if (n) this.log('info', 'agents marked offline until they reconnect', { agents: n });
   }
 
   private now() {
@@ -130,9 +152,17 @@ export class AgentHub implements AgentLink {
     c.ws.close(code, reason.slice(0, 120));
   }
 
-  private reject(c: Conn, code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error', message: string, close: number): void {
+  private reject(c: Conn, code: AgentRejection['code'], message: string, close: number): void {
+    // Without this the agent's job later reads as "never connected" (a network problem), and control logs nothing.
+    this.log('warn', 'agent rejected', { code, message, token_id: c.tokenId || null, agent_id: c.agentId });
+    if (c.tokenId) this.rejections.set(c.tokenId, { code, message, at: this.now() });
     this.send(c, 'reject', { code, message, supported_versions: [...SUPPORTED_PROTOCOL_VERSIONS] });
     this.close(c, close, message);
+  }
+
+  /** The last time control refused a connection with this agent token (kept in memory), or null. */
+  lastReject(tokenId: string): AgentRejection | null {
+    return this.rejections.get(tokenId) ?? null;
   }
 
   private onConnection(ws: WebSocket, secret: string | null): void {
@@ -157,8 +187,7 @@ export class AgentHub implements AgentLink {
   }
 
   private fail(c: Conn, e: unknown): void {
-    const message =
-      e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : String((e as Error)?.message ?? e);
+    const message = errorText(e);
     this.log('warn', 'agent protocol error', { agent_id: c.agentId, message });
     this.close(c, CloseCode.protocolError, message);
   }
@@ -170,6 +199,7 @@ export class AgentHub implements AgentLink {
     if (!this.shuttingDown && c.agentId && this.conns.get(c.agentId) === c) {
       this.conns.delete(c.agentId);
       this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(c.agentId);
+      this.log('info', 'agent disconnected', { agent_id: c.agentId });
       this.d.runs.onAgentOffline(c.agentId);
     }
   }
@@ -285,6 +315,13 @@ export class AgentHub implements AgentLink {
     c.agentId = agentId;
     this.conns.set(agentId, c);
     const row = one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId)!;
+    this.log('info', 'agent connected', {
+      agent_id: agentId,
+      agent_name: row.name,
+      host_id: row.host_id ?? null,
+      version: h.agent_version,
+      resumed: !!prev,
+    });
     this.send(c, 'welcome', {
       protocol_version: PROTOCOL_VERSION,
       agent_id: agentId,
@@ -356,7 +393,8 @@ export class AgentHub implements AgentLink {
 
   private markAcked(agentId: string, upTo: number): void {
     const db = this.d.db;
-    db.prepare('UPDATE agent_outbox SET acked_at = ? WHERE agent_id = ? AND seq <= ? AND acked_at IS NULL').run(this.now(), agentId, upTo);
+    // An acked frame is never resent: delete it, so the outbox holds only what the agent still has to take.
+    db.prepare('DELETE FROM agent_outbox WHERE agent_id = ? AND seq <= ?').run(agentId, upTo);
     db.prepare('UPDATE agents SET acked_control_seq = MAX(acked_control_seq, ?) WHERE id = ?').run(upTo, agentId);
   }
 
@@ -406,9 +444,60 @@ export class AgentHub implements AgentLink {
       outside = e.message;
     }
     if (outside) this.log('warn', 'dropped an agent message outside its own jobs', { agent_id: agentId, type: msg.type, reason: outside });
-    else await this.process(agentId, msg);
+    else {
+      try {
+        await this.process(agentId, msg);
+        this.d.db.prepare('DELETE FROM dead_frames WHERE agent_id = ? AND seq = ? AND parked_at IS NULL').run(agentId, msg.seq);
+      } catch (e) {
+        // Closing with 4006 makes the agent resend (decision C9): right for a passing error, a livelock for one that
+        // fails every time. Past the limit the frame is parked and acked, and its job fails with the error.
+        if (!this.park(agentId, msg, e)) throw e;
+      }
+    }
     this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(msg.seq, agentId);
     this.send(c, 'ack', { up_to_seq: msg.seq });
+  }
+
+  /**
+   * Count a failure of a durable frame; true when it is parked now: it failed DEAD_FRAME_MAX_FAILURES times, over at
+   * least DEAD_FRAME_MIN_MS (a short outage of the embedder or the disk is waited out, not parked).
+   */
+  private park(agentId: string, msg: AgentMsg & { seq: number }, e: unknown): boolean {
+    const db = this.d.db;
+    const now = this.now();
+    const error = errorText(e);
+    const jobId = frameJobId(db, msg);
+    db.prepare(
+      `INSERT INTO dead_frames (agent_id, seq, type, job_id, frame_json, error, failures, first_failed_at, last_failed_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT (agent_id, seq) DO UPDATE SET failures = failures + 1, type = excluded.type, job_id = excluded.job_id,
+         frame_json = excluded.frame_json, error = excluded.error, last_failed_at = excluded.last_failed_at, parked_at = NULL`,
+    ).run(agentId, msg.seq, msg.type, jobId, JSON.stringify(msg), error, now, now);
+    const r = one<{ failures: number; first_failed_at: string }>(
+      db,
+      'SELECT failures, first_failed_at FROM dead_frames WHERE agent_id = ? AND seq = ?',
+      agentId,
+      msg.seq,
+    )!;
+    if (r.failures < DEAD_FRAME_MAX_FAILURES || Date.parse(now) - Date.parse(r.first_failed_at) < DEAD_FRAME_MIN_MS) return false;
+    db.prepare('UPDATE dead_frames SET parked_at = ? WHERE agent_id = ? AND seq = ?').run(now, agentId, msg.seq);
+    const reason = `frame ${msg.type} rejected: ${error}`;
+    this.log('error', 'parked a durable agent frame that keeps failing', {
+      agent_id: agentId,
+      seq: msg.seq,
+      type: msg.type,
+      job_id: jobId,
+      failures: r.failures,
+      error,
+    });
+    if (jobId) {
+      try {
+        this.d.runs.failJob(jobId, reason);
+      } catch (err) {
+        this.log('error', 'could not fail the job of a parked frame', { job_id: jobId, error: String(err) });
+      }
+    }
+    return true;
   }
 
   /** Apply one durable agent message. Every branch is idempotent (re-delivery after a crash is harmless). */
@@ -418,6 +507,7 @@ export class AgentHub implements AgentLink {
       case 'job.accepted':
         return runs.onJobAccepted(agentId, msg.payload.job_id);
       case 'job.rejected':
+        this.log('warn', 'agent rejected job', { agent_id: agentId, job_id: msg.payload.job_id, reason: msg.payload.reason });
         return runs.onJobRejected(agentId, msg.payload.job_id, msg.payload.reason);
       case 'job.status':
         return runs.onJobStatus(agentId, msg.payload.job_id, msg.payload.status, msg.payload.detail);
@@ -506,13 +596,14 @@ export class AgentHub implements AgentLink {
       if (!r?.last_heartbeat_at || Date.parse(r.last_heartbeat_at) < cutoff) {
         this.conns.delete(agentId);
         this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(agentId);
+        this.log('warn', 'agent offline (missed heartbeats)', { agent_id: agentId, last_heartbeat_at: r?.last_heartbeat_at ?? null });
         this.close(c, 1001, 'missed heartbeats');
         this.d.runs.onAgentOffline(agentId);
       }
     }
   }
 
-  /** For the dev seed / tests: JSON of an outbox frame. */
+  /** For the dev seed / tests: the frames the agent has not acked yet (acked ones are deleted). */
   outbox(agentId: string): { seq: number; type: string; acked: boolean }[] {
     return all<Row>(this.d.db, 'SELECT seq, type, acked_at FROM agent_outbox WHERE agent_id = ? ORDER BY seq', agentId).map((r) => ({
       seq: r.seq,
@@ -558,4 +649,25 @@ export function resumeTokenMatches(stored: string, presented: string | null): bo
   const want = Buffer.from(stored.startsWith(RESUME_HASH_PREFIX) ? stored : hashResumeToken(stored));
   const got = Buffer.from(hashResumeToken(presented));
   return want.length === got.length && timingSafeEqual(want, got);
+}
+
+/** A durable frame that failed this many times (over at least DEAD_FRAME_MIN_MS) is parked in dead_frames. */
+export const DEAD_FRAME_MAX_FAILURES = 5;
+export const DEAD_FRAME_MIN_MS = 60_000;
+
+function errorText(e: unknown): string {
+  return e instanceof ZodError
+    ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`
+    : String((e as Error)?.message ?? e);
+}
+
+/** The job a durable frame belongs to: a `job_id` in its payload (or one level down), else its session's job. */
+function frameJobId(db: Db, msg: AgentMsg): string | null {
+  const p = (msg.payload ?? {}) as Record<string, unknown>;
+  const nested = Object.values(p).filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v));
+  const pick = (key: string) => [p, ...nested].map((o) => o[key]).find((v): v is string => typeof v === 'string') ?? null;
+  const job = pick('job_id');
+  if (job) return job;
+  const session = pick('session_id');
+  return session ? (one<{ job_id: string }>(db, 'SELECT job_id FROM sessions WHERE id = ?', session)?.job_id ?? null) : null;
 }

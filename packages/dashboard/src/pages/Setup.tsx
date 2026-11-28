@@ -9,7 +9,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Card, ErrorNote, PageHead } from '../components/ui.js';
+import { Card, ErrorNote, Loading, PageHead } from '../components/ui.js';
 import { fmtDateTime, relTime } from '../data/format.js';
 import { invalidateAfter } from '../data/freshness.js';
 import { useApi, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
@@ -61,7 +61,17 @@ export function Setup() {
           {step === 'control' && <ControlStep />}
           {step === 'vision' && <VisionStep />}
           {step === 'brain' && <BrainStep />}
-          {step === 'target' && <TargetStep project={project.data ?? null} />}
+          {step === 'target' &&
+            // The step copies the project into its form once, so it waits for the project and starts over for another.
+            (projectId && project.data === undefined ? (
+              project.error ? (
+                <ErrorNote error={project.error} />
+              ) : (
+                <Loading what="Loading the project" />
+              )
+            ) : (
+              <TargetStep key={project.data?.id ?? 'new'} project={project.data ?? null} />
+            ))}
           {step === 'discovery' && <DiscoveryStep />}
           {next && (
             <div className="row">
@@ -116,7 +126,9 @@ function ControlStep() {
               <th>Scope</th>
               <th>Created</th>
               <th>Last used</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>

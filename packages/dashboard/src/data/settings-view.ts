@@ -104,6 +104,15 @@ const PLATFORM_LABEL: Record<Host['platform'], string> = {
 };
 export const platformLabel = (p: Host['platform']) => PLATFORM_LABEL[p];
 
+/** The last software update of a host, under its version: in progress, done, or failed with the supervisor's reason. */
+export function hostUpdateLine(h: Pick<Host, 'update'>): { text: string; tone: Tone } | null {
+  const u = h.update;
+  if (!u) return null;
+  if (u.state === 'failed') return { text: `Update failed: ${u.detail ?? 'no reason given'}`, tone: 'danger' };
+  if (u.state === 'done') return { text: u.detail ? `Updated: ${u.detail}` : 'Updated', tone: 'neutral' };
+  return { text: `Update: ${u.state}…`, tone: 'info' };
+}
+
 /** Status badge of a host row. */
 export function hostBadge(h: Pick<Host, 'status' | 'draining' | 'agents_running'>): { label: string; tone: Tone } {
   if (h.status === 'revoked') return { label: 'Revoked', tone: 'danger' };

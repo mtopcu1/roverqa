@@ -1,12 +1,35 @@
-// Credential values → `{{cred:name}}` in text that leaves the agent (spec §10). Typed text is masked where it is
-// recorded (runtime/dump.ts); this covers what the app shows back: a search page that repeats the query, a profile
-// that shows an API key, an error that echoes the input. The vision description of such a screen, the step texts
-// and every tool reply to the brain go through here before they leave SessionHost.
-import type { ScreenDescription } from '@roverqa/shared';
+// The agent's one place for credential references (spec §10): the `{{cred:name}}` grammar (shared
+// CRED_REF_PATTERN), value substitution at typing time, and value → reference masking of text that leaves the agent.
+// Everything a Hands adapter reports (`maskOutcome`) is masked at any length; what the app shows back (a search page
+// that repeats the query, a profile that shows an API key, an error that echoes the input) is masked from
+// MIN_MASKED_LENGTH on: the vision description of such a screen, the step texts and every tool reply to the brain go
+// through here before they leave SessionHost.
+import { CRED_REF_PATTERN, credRefNames, type ScreenDescription, substituteCredRefs } from '@roverqa/shared';
+import type { ActOutcome } from '../runtime/hands.js';
 
 export interface NamedValue {
   name: string;
   value: string;
+}
+
+/** A fresh global matcher for `{{cred:name}}` (group 1: the name). */
+export function credRefs(): RegExp {
+  return new RegExp(CRED_REF_PATTERN.source, 'g');
+}
+
+/** Does any of these texts carry a `{{cred:name}}` reference? */
+export function carriesCredential(...texts: (string | null | undefined)[]): boolean {
+  return texts.some((t) => !!t && credRefs().test(t));
+}
+
+/** The credential names `text` refers to, in order. */
+export function credentialRefNames(text: string | null | undefined): string[] {
+  return text ? credRefNames(text) : [];
+}
+
+/** `{{cred:name}}` → value, at typing time only. Unknown names stay as they are. */
+export function substituteCredentials(text: string, credentials: readonly NamedValue[]): string {
+  return substituteCredRefs(text, (name) => credentials.find((c) => c.name === name)?.value);
 }
 
 /**
@@ -50,4 +73,36 @@ export function maskDescription(d: ScreenDescription, credentials: readonly Name
 
 function byLength(credentials: readonly NamedValue[], minLength: number): NamedValue[] {
   return credentials.filter((c) => c.value && c.value.length >= minLength).sort((a, b) => b.value.length - a.value.length);
+}
+
+/**
+ * Every string in `v` masked (arrays and plain objects are walked; Buffers, Maps and other objects are kept as they
+ * are). Values of any length: this is for text the agent itself produced about what it typed.
+ */
+export function maskDeep<T>(v: T, credentials: readonly NamedValue[], minLength = 1): T {
+  if (!byLength(credentials, minLength).length) return v;
+  const walk = (x: unknown): unknown => {
+    if (typeof x === 'string') return maskCredentials(x, credentials, minLength);
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === 'object') {
+      const proto = Object.getPrototypeOf(x);
+      if (proto !== Object.prototype && proto !== null) return x;
+      return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)]));
+    }
+    return x;
+  };
+  return walk(v) as T;
+}
+
+/**
+ * An act's outcome as it leaves a Hands adapter: summary, error and every string of every sub-step (thoughts, typed
+ * text, locate prompts, errors, yaml flow) with credential values replaced by their references. Plan shots are kept.
+ */
+export function maskOutcome(o: ActOutcome, credentials: readonly NamedValue[]): ActOutcome {
+  return {
+    ...o,
+    summary: o.summary == null ? o.summary : maskCredentials(o.summary, credentials, 1),
+    error: o.error == null ? o.error : maskCredentials(o.error, credentials, 1),
+    mapped: { ...maskDeep({ ...o.mapped, planShots: null }, credentials), planShots: o.mapped.planShots },
+  };
 }

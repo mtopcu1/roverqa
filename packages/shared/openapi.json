@@ -5880,7 +5880,10 @@
               "message": {
                 "type": "string"
               },
-              "details": {}
+              "details": {},
+              "request_id": {
+                "type": "string"
+              }
             },
             "required": [
               "code",
@@ -12234,6 +12237,16 @@
               }
             ]
           },
+          "wait_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "job_id": {
             "anyOf": [
               {
@@ -12341,6 +12354,16 @@
                 "type": "integer",
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wait_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitReason"
               },
               {
                 "type": "null"
@@ -19354,6 +19377,30 @@
         "required": [
           "insight_endpoint_id",
           "locate_endpoint_id"
+        ],
+        "additionalProperties": false
+      },
+      "WaitReason": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "no_agent",
+              "rejected",
+              "app_instance",
+              "vision_busy",
+              "verification_reserve",
+              "usage_cap"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
         ],
         "additionalProperties": false
       }

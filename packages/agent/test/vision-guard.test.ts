@@ -72,4 +72,11 @@ describe('Rover vision client', () => {
     await expect(always(401).call(Buffer.from('png'), 'q')).rejects.toThrow('vision endpoint 401');
     expect(calls).toBe(1);
   });
+
+  it('retries a 500 like a busy answer (a gateway passing on an upstream hiccup)', async () => {
+    let calls = 0;
+    const c = new VisionClient(endpoint, {}, (async () => (++calls === 1 ? busy(500) : ok())) as typeof fetch, async () => {});
+    expect((await c.call(Buffer.from('png'), 'q')).text).toBe('yes');
+    expect(calls).toBe(2);
+  });
 });
