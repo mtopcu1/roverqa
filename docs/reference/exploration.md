@@ -89,6 +89,8 @@ Questions are rejected the same way: `act()` does things, `look()` finds things 
 3. The final stop is described and identified as usual.
 4. A hop that lands elsewhere is sent as `route.edge_broken` and the replay stops there.
 
+The replay only starts from the current screen. A path that starts on another screen, or one control can only offer from app start (the sign-in screen), returns `no_path` without acting.
+
 ## Describe reuse
 
 `observe()` skips the describe call when the screenshot was already described moments ago (`vision_cost.skip_identical`, default on).
@@ -140,6 +142,7 @@ flowchart LR
   C -->|1 of 3, 2 of 3| C
   C -->|3 screens| D[Done: change it back]
   B -->|changed back right away| E[Reminder: check other screens first]
+  C -->|changed back after 1 or 2| F[Chain ends early]
 ```
 
 | Detected | How |

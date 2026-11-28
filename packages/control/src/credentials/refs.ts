@@ -1,5 +1,5 @@
 // Where config refers to secrets (`secret:NAME` / `env:NAME`), for the "used by" column and delete protection.
-import type { ProjectConfig, SecretMeta } from '@roverqa/shared';
+import { type ProjectConfig, parseSecretRef, type SecretMeta } from '@roverqa/shared';
 import type { SettingsT } from '../settings.js';
 
 export type SecretUse = SecretMeta['used_by'][number];
@@ -21,5 +21,6 @@ export function configRefs(settings: SettingsT, projects: ProjectConfig[]): Secr
 
 /** The secret name of a `secret:NAME` ref, or null for `env:` refs. */
 export function secretName(ref: string): string | null {
-  return ref.startsWith('secret:') ? ref.slice(7) : null;
+  const p = parseSecretRef(ref);
+  return p?.source === 'secret' ? p.name : null;
 }

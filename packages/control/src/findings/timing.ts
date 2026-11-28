@@ -44,8 +44,16 @@ export interface MeasuredResult {
   response?: ReproResponse | null;
 }
 
-/** The agent's reason for a reproduction measured on a busy host (agent/src/repro/runner.ts `hostBusy`). */
-const HOST_BUSY = /^host busy\b/;
+/**
+ * Replays recorded before `response.host_busy` existed carry the busy signal only in their reason text
+ * (agent/src/repro/runner.ts `hostBusy`).
+ */
+const LEGACY_HOST_BUSY = /^host busy\b/;
+
+/** Did the agent not count this replay because the host was busy? The flag decides; old replays have only the text. */
+function hostWasBusy(r: MeasuredResult): boolean {
+  return r.response?.host_busy ?? LEGACY_HOST_BUSY.test(r.reason ?? '');
+}
 
 /**
  * What a replay round of a measured finding says beyond its outcomes. The agent decides each replay (the measurement
@@ -56,7 +64,7 @@ const HOST_BUSY = /^host busy\b/;
 export function roundSignals(results: readonly MeasuredResult[]): { conflicts: number; busy: number } {
   return {
     conflicts: results.filter((r) => r.outcome === 'inconclusive' && !!r.response?.conflict).length,
-    busy: results.filter((r) => r.outcome === 'inconclusive' && HOST_BUSY.test(r.reason ?? '')).length,
+    busy: results.filter((r) => r.outcome === 'inconclusive' && hostWasBusy(r)).length,
   };
 }
 

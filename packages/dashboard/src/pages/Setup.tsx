@@ -9,8 +9,9 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Card, ErrorNote, PageHead } from '../components/ui.js';
+import { Card, ErrorNote, Loading, PageHead } from '../components/ui.js';
 import { fmtDateTime, relTime } from '../data/format.js';
+import { invalidateAfter } from '../data/freshness.js';
 import { useApi, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 
 const STEPS = [
@@ -60,7 +61,17 @@ export function Setup() {
           {step === 'control' && <ControlStep />}
           {step === 'vision' && <VisionStep />}
           {step === 'brain' && <BrainStep />}
-          {step === 'target' && <TargetStep project={project.data ?? null} />}
+          {step === 'target' &&
+            // The step copies the project into its form once, so it waits for the project and starts over for another.
+            (projectId && project.data === undefined ? (
+              project.error ? (
+                <ErrorNote error={project.error} />
+              ) : (
+                <Loading what="Loading the project" />
+              )
+            ) : (
+              <TargetStep key={project.data?.id ?? 'new'} project={project.data ?? null} />
+            ))}
           {step === 'discovery' && <DiscoveryStep />}
           {next && (
             <div className="row">
@@ -84,8 +95,8 @@ function ControlStep() {
   const health = useQ('getHealth', {});
   const tokens = useQ('listTokens', {});
   const agents = useQ('listAgents', {});
-  const create = useM('createToken', ['listTokens']);
-  const revoke = useM('revokeToken', ['listTokens']);
+  const create = useM('createToken');
+  const revoke = useM('revokeToken');
   const now = useNow(30_000);
   const [name, setName] = useState('agents');
   const url = window.location.origin;
@@ -115,7 +126,9 @@ function ControlStep() {
               <th>Scope</th>
               <th>Created</th>
               <th>Last used</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -157,7 +170,7 @@ function ControlStep() {
             </pre>
           </div>
         )}
-        <ErrorNote error={create.error ?? tokens.error} />
+        <ErrorNote error={create.error ?? revoke.error ?? tokens.error} />
       </Card>
     </>
   );
@@ -191,7 +204,7 @@ function VisionStep() {
 
 function VisionForm({ initial }: { initial: VisionEndpoint }) {
   const [ep, setEp] = useState(initial);
-  const save = useM('updateSettings', ['getSettings', 'getVisionHealth']);
+  const save = useM('updateSettings');
   const [testing, setTesting] = useState(false);
   const health = useQ('getVisionHealth', testing ? { params: { endpoint_id: ep.id } } : null);
   const settings = useQ('getSettings', {});
@@ -304,7 +317,7 @@ function VisionForm({ initial }: { initial: VisionEndpoint }) {
 function BrainStep() {
   const api = useApi();
   const settings = useQ('getSettings', {});
-  const save = useM('updateSettings', ['getSettings']);
+  const save = useM('updateSettings');
   const brain = settings.data?.brain;
   const [model, setModel] = useState<string | null>(null);
   const [cutoff, setCutoff] = useState<number | null>(null);
@@ -322,7 +335,8 @@ function BrainStep() {
       </p>
       <ol className="secondary" style={{ paddingLeft: 18, margin: '0 0 12px' }}>
         <li>
-          On the control machine, run <code className="action-code">claude setup-token</code>.
+          On any machine where you use claude (your laptop is fine), run <code className="action-code">claude setup-token</code> and copy
+          the token it prints.
         </li>
         <li>
           Save it in <Link to="/settings/secrets">Settings › Secrets</Link> as <code className="action-code">CLAUDE_CODE_OAUTH_TOKEN</code>.
@@ -398,8 +412,8 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
     known_limits: [],
   };
   const [d, setD] = useState<TargetDraft>(initial);
-  const update = useM('updateProject', ['getProject', 'listProjects']);
-  const create = useM('createProject', ['listProjects']);
+  const update = useM('updateProject');
+  const create = useM('createProject');
   const settings = useQ('getSettings', {});
   const t = d.target;
   const setT = (patch: Partial<TargetDraft['target']>) =>
@@ -470,15 +484,17 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
               }
             />
           </label>
-          <label className="field">
-            Evidence branch
-            <input
-              className="input"
-              disabled={!d.github}
-              value={d.github?.evidence_branch ?? 'rover-evidence'}
-              onChange={(e) => d.github && setD({ ...d, github: { ...d.github, evidence_branch: e.target.value } })}
-            />
-          </label>
+          {/* Evidence goes to a branch of the issue repo: only asked for once there is one. */}
+          {d.github && (
+            <label className="field">
+              Evidence branch
+              <input
+                className="input"
+                value={d.github.evidence_branch}
+                onChange={(e) => d.github && setD({ ...d, github: { ...d.github, evidence_branch: e.target.value } })}
+              />
+            </label>
+          )}
           <label className="field">
             Frozen app clock (ISO, optional)
             <input
@@ -523,8 +539,8 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
 
 export function Credentials({ projectId }: { projectId: string }) {
   const list = useQ('listCredentials', { params: { project_id: projectId } });
-  const put = useM('putCredential', ['listCredentials']);
-  const del = useM('deleteCredential', ['listCredentials']);
+  const put = useM('putCredential');
+  const del = useM('deleteCredential');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   return (
@@ -568,7 +584,7 @@ export function Credentials({ projectId }: { projectId: string }) {
         </button>
       </div>
       <div style={{ marginTop: 8 }}>
-        <ErrorNote error={put.error ?? list.error} />
+        <ErrorNote error={put.error ?? del.error ?? list.error} />
       </div>
     </Card>
   );
@@ -592,7 +608,7 @@ function DiscoveryStep() {
     setStartError(null);
     try {
       await api.call('startCodeDiscovery', { params: { project_id: projectId! }, body: { source, notes: null } });
-      await qc.invalidateQueries({ queryKey: ['getCodeDiscovery'] });
+      await invalidateAfter(qc, 'startCodeDiscovery');
     } catch (e) {
       setStartError(e);
     }

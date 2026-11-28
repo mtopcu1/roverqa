@@ -1,5 +1,6 @@
 // Host doctor: the supervisor's own checks plus `roverqa-agent doctor` run in a throwaway agent container.
-import { type DoctorCheck, HOST_CONTAINER_LABELS, type HostDoctorReport } from '@roverqa/shared';
+import { type DoctorCheck, errorMessage, HOST_CONTAINER_LABELS, type HostDoctorReport, worstStatus } from '@roverqa/shared';
+import { z } from 'zod';
 import type { Docker } from './docker.js';
 
 export const DOCTOR_TIMEOUT_MS = 120_000;
@@ -32,15 +33,44 @@ export function parseDoctorTable(text: string): DoctorCheck[] {
   return out;
 }
 
-export const worst = (checks: DoctorCheck[]): HostDoctorReport['status'] =>
-  checks.some((c) => c.status === 'fail') ? 'fail' : checks.some((c) => c.status === 'warn') ? 'warn' : 'ok';
+const AgentDoctorJson = z.object({
+  roverqa_doctor: z.literal(1),
+  checks: z.array(
+    z.object({ check: z.string().min(1), status: z.enum(['ok', 'warn', 'fail', 'skip']), detail: z.string(), fix: z.string().nullable() }),
+  ),
+});
+
+/**
+ * The JSON line `roverqa-agent doctor` prints with ROVERQA_DOCTOR_JSON=1. Null when there is none (an agent image older
+ * than the JSON output prints only the table). A skipped check is reported as ok with a "skipped:" detail.
+ */
+export function parseDoctorJson(text: string): DoctorCheck[] | null {
+  for (const line of text.split('\n').reverse()) {
+    if (!line.trimStart().startsWith('{"roverqa_doctor"')) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const r = AgentDoctorJson.safeParse(parsed);
+    if (!r.success) continue;
+    return r.data.checks.map((c) =>
+      c.status === 'skip'
+        ? { ...c, status: 'ok' as const, detail: `skipped${c.detail ? `: ${c.detail}` : ''}` }
+        : { ...c, status: c.status },
+    );
+  }
+  return null;
+}
 
 export interface DoctorDeps {
   docker: Docker;
   hostId: string;
   /** URL the agent container would dial. */
   agentControlUrl: string;
-  agentNetwork: string | null;
+  /** HostConfig of job containers (Init, /dev/shm, network), so the doctor's browser check sees what a job sees. */
+  hostConfig: Record<string, unknown>;
   diskFreeMb: () => number;
   now: () => Date;
   timeoutMs?: number;
@@ -50,14 +80,14 @@ export interface DoctorDeps {
 
 export async function runHostDoctor(d: DoctorDeps, image: string | null): Promise<HostDoctorReport> {
   const checks: DoctorCheck[] = [];
-  const done = () => ({ ran_at: d.now().toISOString(), status: worst(checks), checks });
+  const done = () => ({ ran_at: d.now().toISOString(), status: worstStatus(checks), checks });
   try {
     checks.push({ check: 'docker', status: 'ok', detail: `Docker ${await d.docker.version()} reachable`, fix: null });
   } catch (e) {
     checks.push({
       check: 'docker',
       status: 'fail',
-      detail: (e as Error).message,
+      detail: errorMessage(e),
       fix: 'Start the supervisor with -v /var/run/docker.sock:/var/run/docker.sock and check that Docker runs.',
     });
     return done();
@@ -79,7 +109,7 @@ export async function runHostDoctor(d: DoctorDeps, image: string | null): Promis
     checks.push({
       check: 'agent image',
       status: 'fail',
-      detail: (e as Error).message,
+      detail: errorMessage(e),
       fix: 'Push the image to a registry this host can pull from (docker login on the host), or docker load it.',
     });
     return done();
@@ -97,9 +127,15 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
       Cmd: ['doctor'],
       // The agent needs a token to load its config; doctor never connects with it. PER_JOB: the vision endpoint and
       // the Claude token come from control with each job, so the doctor skips them instead of failing the host.
-      Env: [`ROVERQA_CONTROL_URL=${d.agentControlUrl}`, 'ROVERQA_AGENT_TOKEN=doctor-only', 'ROVERQA_DOCTOR_PER_JOB=1'],
+      Env: [
+        `ROVERQA_CONTROL_URL=${d.agentControlUrl}`,
+        'ROVERQA_AGENT_TOKEN=doctor-only',
+        'ROVERQA_DOCTOR_PER_JOB=1',
+        // Older agent images ignore this and print the table, which parseDoctorTable still reads.
+        'ROVERQA_DOCTOR_JSON=1',
+      ],
       Labels: { [HOST_CONTAINER_LABELS.kind]: 'doctor', [HOST_CONTAINER_LABELS.host]: d.hostId },
-      HostConfig: d.agentNetwork ? { NetworkMode: d.agentNetwork } : {},
+      HostConfig: d.hostConfig,
     });
     await d.docker.start(id);
     let timer: NodeJS.Timeout | undefined;
@@ -112,7 +148,7 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
     });
     const code = await Promise.race([d.docker.wait(id), timeout]).finally(() => clearTimeout(timer));
     const out = await d.docker.logs(id);
-    const rows = parseDoctorTable(out);
+    const rows = parseDoctorJson(out) ?? parseDoctorTable(out);
     if (rows.length > 0) return rows.map((r) => ({ ...r, check: `agent: ${r.check}` }));
     const last = out.trim().split('\n').at(-1) ?? '';
     return [
@@ -128,7 +164,7 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
       {
         check: 'agent doctor',
         status: 'fail',
-        detail: (e as Error).message,
+        detail: errorMessage(e),
         fix: 'Check that the agent image is built FROM roverqa/agent.',
       },
     ];

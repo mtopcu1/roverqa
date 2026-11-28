@@ -1,6 +1,7 @@
 // Minimal Docker Engine API client over the local unix socket (no CLI, no SDK). The transport is injectable so the
 // supervisor can be tested against a mocked Docker API.
 import { request } from 'node:http';
+import { splitImage } from '@roverqa/shared';
 
 export interface DockerResponse {
   status: number;
@@ -117,15 +118,6 @@ const q = (params: Record<string, string | number | boolean>) =>
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&')}`;
 
-/** `repo:tag` → fromImage/tag for /images/create (handles registry ports and digests). */
-export function splitImage(image: string): { fromImage: string; tag: string } {
-  if (image.includes('@')) return { fromImage: image, tag: '' };
-  const slash = image.lastIndexOf('/');
-  const colon = image.lastIndexOf(':');
-  if (colon > slash) return { fromImage: image.slice(0, colon), tag: image.slice(colon + 1) };
-  return { fromImage: image, tag: 'latest' };
-}
-
 /** Docker multiplexes stdout/stderr of non-TTY containers in 8-byte-header frames. */
 export function demuxLogs(buf: Buffer): string {
   const out: Buffer[] = [];
@@ -210,6 +202,11 @@ export class Docker {
     await this.call('POST', `/containers/${id}/stop${q({ t: Math.ceil(graceMs / 1000) })}`, undefined, [204, 304, 404]);
   }
 
+  /** SIGKILL. A container that is no longer running (409) or gone (404) is fine. */
+  async kill(id: string): Promise<void> {
+    await this.call('POST', `/containers/${id}/kill`, undefined, [204, 404, 409]);
+  }
+
   async remove(id: string): Promise<void> {
     await this.call('DELETE', `/containers/${id}${q({ force: true, v: true })}`, undefined, [204, 404]);
   }
@@ -223,7 +220,9 @@ export class Docker {
     return (await this.json<{ StatusCode: number }>('POST', `/containers/${id}/wait`)).StatusCode;
   }
 
-  async logs(id: string): Promise<string> {
-    return demuxLogs((await this.call('GET', `/containers/${id}/logs${q({ stdout: 1, stderr: 1 })}`)).body);
+  /** What the container printed (stdout and stderr); with `tail`, only its last lines. */
+  async logs(id: string, opts: { tail?: number } = {}): Promise<string> {
+    const params = { stdout: 1, stderr: 1, ...(opts.tail ? { tail: opts.tail } : {}) };
+    return demuxLogs((await this.call('GET', `/containers/${id}/logs${q(params)}`)).body);
   }
 }

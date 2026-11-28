@@ -2,21 +2,24 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
-import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
+import { BrainRunner, type BrainRunResult, brainErrorKind, claudeEnv } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
+import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
-import { startToolBridge } from './mcp/bridge.js';
+import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
+import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
-import type { Hands } from './runtime/hands.js';
+import { closeWithin, type Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
+import { VisionOutageGuard } from './vision/outage.js';
 
 export interface JobRunnerDeps {
   assignment: JobAssignment;
@@ -32,6 +35,8 @@ export interface JobRunnerDeps {
   env?: NodeJS.ProcessEnv;
   workDir?: string;
   log?: (msg: string) => void;
+  /** How long a browser gets to close (default 10 s); a job never waits longer for it. */
+  closeTimeoutMs?: number;
   /** Override the job deadline (minutes from now). */
   maxMinutes?: number | null;
   onHeartbeatState?: (s: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null }) => void;
@@ -50,6 +55,25 @@ export interface JobResult {
   sessions: number;
   brain: BrainRunResult | null;
   steps: number;
+  /** What the brain said in its done() call, if it made one. */
+  done?: { outcome: string; summary: string } | null;
+}
+
+/** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
+export function brainErrorDetail(error: string): string {
+  const said = error.trim().slice(0, 300);
+  const kind = brainErrorKind(said);
+  if (kind === 'usage_limit') {
+    // The CLI writes "Claude AI usage limit reached|<epoch seconds of the reset>".
+    const reset = Number(/\|(\d{9,11})\b/.exec(said)?.[1]);
+    const when = Number.isFinite(reset) ? ` (resets ${new Date(reset * 1000).toISOString()})` : '';
+    return `Claude usage limit reached${when}: the job stopped early, so it is not a full run. Start it again after the reset.`;
+  }
+  if (kind === 'rate_limit')
+    return `Claude rate limit or overload: the job stopped early, so it is not a full run (claude said: "${said}"). Start it again later.`;
+  if (kind === 'auth' || /oauth/i.test(said))
+    return `Claude token missing or invalid (claude said: "${said}"). Create one with \`claude setup-token\`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.`;
+  return `the brain made no move (claude said: "${said}")`;
 }
 
 /** Deadline from the job's mode (SPEC §8): mission timeout or discovery duration. */
@@ -62,19 +86,48 @@ export function jobDeadline(a: JobAssignment, start: Date, maxMinutes: number | 
   return minutes == null ? null : new Date(start.getTime() + minutes * 60_000);
 }
 
+interface JobSetup {
+  work: string;
+  brainCwd: string;
+  mcpConfigPath: string;
+  bridge: ToolBridge;
+}
+
 export class JobRunner {
   private host: SessionHost | null = null;
   private brain: BrainRunner | null = null;
   private stopped = false;
+  /** The brain runners of a repro job's attempts: a stop reaches them too. */
+  private readonly inner = new Set<JobRunner>();
+  /** Resolves with the grace (ms) once a stop's grace period is over. */
+  private graceOver: (graceMs: number) => void = () => {};
+  private readonly afterGrace = new Promise<number>((r) => {
+    this.graceOver = r;
+  });
   private contextTokens: number | null = null;
   readonly jobId: string;
 
+  /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
+  private readonly vision: VisionOutageGuard;
+
   constructor(private readonly d: JobRunnerDeps) {
+    this.vision = new VisionOutageGuard(d.vision, (reason) => {
+      this.failure ??= reason;
+      this.log(`job ends: ${reason}`);
+      this.stop(d.assignment.timeouts.stop_grace_ms);
+    });
     this.jobId = d.assignment.job.id;
   }
 
+  /** Set when the job is ended from inside (repeated vision failures): the job fails with this detail. */
+  private failure: string | null = null;
+  /** Warnings for control's log, with this job's id; rate-limited so a failing loop can't flood control. */
+  private readonly toControl = rateLimited((line) => this.d.link.sendLog?.('warn', line, this.jobId));
+
   private log(m: string): void {
     this.d.log?.(m);
+    // Lines that explain a failure also go to control: the container, and its stderr, are gone after the job.
+    if (/^(warning|job failed|claude:)/i.test(m)) this.toControl(m);
   }
 
   get currentHost(): SessionHost | null {
@@ -85,8 +138,18 @@ export class JobRunner {
   stop(graceMs: number): void {
     this.stopped = true;
     this.host?.requestStop();
-    const t = setTimeout(() => this.brain?.kill(), graceMs);
+    for (const r of this.inner) r.stop(graceMs);
+    const t = setTimeout(() => {
+      this.brain?.kill();
+      this.graceOver(graceMs);
+    }, graceMs);
     t.unref?.();
+  }
+
+  /** A repro attempt's brain runner: stopped with this job, and forgotten when it ends. */
+  private adopt(r: JobRunner): () => void {
+    this.inner.add(r);
+    return () => this.inner.delete(r);
   }
 
   async run(): Promise<JobResult> {
@@ -98,7 +161,20 @@ export class JobRunner {
     const releaseSecrets = holdJobSecrets(a.secrets);
     if (a.job.kind === 'repro' || a.repro) {
       try {
-        return await runReproJob(this.d, () => this.stopped);
+        // A hung browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
+        const hard = this.afterGrace.then((graceMs): JobResult => {
+          const detail = `stopped, but the repro did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
+          link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+          return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+        });
+        return await Promise.race([
+          runReproJob(
+            this.d,
+            () => this.stopped,
+            (r) => this.adopt(r),
+          ),
+          hard,
+        ]);
       } finally {
         releaseSecrets();
       }
@@ -106,27 +182,27 @@ export class JobRunner {
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
-    const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
-    const brainCwd = path.join(work, 'brain-cwd');
-    mkdirSync(brainCwd, { recursive: true });
-    const bridge = await startToolBridge(
-      () => this.host,
-      (m) => this.log(m),
-    );
-    const mcpConfigPath = path.join(work, 'mcp.json');
-    writeFileSync(
-      mcpConfigPath,
-      JSON.stringify({
-        mcpServers: {
-          rover: {
-            type: 'stdio',
-            command: this.d.mcpCommand.command,
-            args: this.d.mcpCommand.args,
-            env: { ROVERQA_BRIDGE_URL: bridge.url, ROVERQA_BRIDGE_TOKEN: bridge.token },
-          },
-        },
-      }),
-    );
+    const failures = new ToolFailures({
+      endpointName: () => this.d.vision.endpoint.name,
+      report: this.toControl,
+      onGiveUp: (why) => {
+        this.failure ??= why;
+        this.log(why);
+        this.stop(a.timeouts.stop_grace_ms);
+      },
+    });
+    let setup: JobSetup;
+    try {
+      setup = await this.setUp(failures);
+    } catch (e) {
+      // A full disk, a bad temp dir or a bridge that can't listen: the job never starts, so say why and end it here.
+      releaseSecrets();
+      const detail = `job setup failed: ${errorMessage(e)}`.slice(0, 500);
+      this.log(detail);
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+    }
+    const { work, brainCwd, mcpConfigPath, bridge } = setup;
 
     let hands: Hands | null = null;
     let sessions = 0;
@@ -144,7 +220,7 @@ export class JobRunner {
         let fresh: FreshStart | null = null;
         if (!this.d.skipAppReset) {
           if (hands) {
-            await hands.close().catch(() => {});
+            await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
             hands = null;
           }
           fresh = await freshStart(a.app, this.d.resetApp);
@@ -159,31 +235,81 @@ export class JobRunner {
         handover = r.brain.lastText;
       }
       const end = brainResult?.endReason;
-      if (this.stopped || end === 'stopped') {
+      if (this.failure) {
+        status = 'failed';
+        detail = this.failure;
+      } else if (this.stopped || end === 'stopped') {
         status = 'cancelled';
         detail = 'stopped';
       } else if (end === 'error') {
         status = 'failed';
-        detail = brainResult?.error ?? 'brain failed';
+        detail = brainResult?.error ? brainErrorDetail(brainResult.error) : 'brain failed';
+      } else if (steps === 0 && brainResult?.toolCalls === 0 && brainResult.error) {
+        // claude answered every turn with an error and never called a tool (no token: "Not logged in"). Not a
+        // finished exploration: fail the job and say why, instead of reporting it completed with nothing done.
+        status = 'failed';
+        detail = brainErrorDetail(brainResult.error);
       } else {
         detail = this.host?.doneResult ? `${this.host.doneResult.outcome}: ${this.host.doneResult.summary}` : (end ?? null);
       }
     } catch (e) {
       status = 'failed';
-      detail = (e as Error).message.slice(0, 500);
+      detail = errorMessage(e).slice(0, 500);
       this.log(`job failed: ${detail}`);
     } finally {
       // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.
       this.host?.requestStop();
       await Promise.race([this.host?.idle(), new Promise((r) => setTimeout(r, a.timeouts.stop_grace_ms).unref())]);
       if (hands) this.log(`vision stats: ${JSON.stringify(hands.stats())}`);
-      await hands?.close().catch(() => {});
+      if (hands) await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
       await bridge.close();
       if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
       releaseSecrets();
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
-    return { status, detail, sessions, brain: brainResult, steps };
+    const doneCall = this.host?.doneResult;
+    return {
+      status,
+      detail,
+      sessions,
+      brain: brainResult,
+      steps,
+      done: doneCall ? { outcome: doneCall.outcome, summary: doneCall.summary } : null,
+    };
+  }
+
+  /** The job's work dir, the tool bridge and the MCP config for claude. Cleans up what it made when a step fails. */
+  private async setUp(failures: ToolFailures): Promise<JobSetup> {
+    const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
+    let bridge: ToolBridge | null = null;
+    try {
+      const brainCwd = path.join(work, 'brain-cwd');
+      mkdirSync(brainCwd, { recursive: true });
+      bridge = await startToolBridge(
+        () => this.host,
+        (m) => this.log(m),
+        failures,
+      );
+      const mcpConfigPath = path.join(work, 'mcp.json');
+      writeFileSync(
+        mcpConfigPath,
+        JSON.stringify({
+          mcpServers: {
+            rover: {
+              type: 'stdio',
+              command: this.d.mcpCommand.command,
+              args: this.d.mcpCommand.args,
+              env: { ROVERQA_BRIDGE_URL: bridge.url, ROVERQA_BRIDGE_TOKEN: bridge.token },
+            },
+          },
+        }),
+      );
+      return { work, brainCwd, mcpConfigPath, bridge };
+    } catch (e) {
+      await bridge?.close().catch(() => {});
+      if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
+      throw e;
+    }
   }
 
   private async runSession(
@@ -247,9 +373,10 @@ export class JobRunner {
         timeouts: a.timeouts,
         brain: a.brain,
         persona: { name: a.persona.name, system_prompt: a.persona.system_prompt, hints: a.persona.hints },
+        log: (m) => this.log(m),
       },
       hands,
-      this.d.vision,
+      this.vision,
       link,
     );
     if (this.stopped) this.host.requestStop();
@@ -259,38 +386,55 @@ export class JobRunner {
 
     // claude reports total_cost_usd cumulatively for the whole (resumed) session; usage tokens are per part.
     const costSoFar = new Map<string, number>();
+    // A part killed at the deadline (or stopped) sends no `result`: its per-message usage is recorded instead.
+    const meter = new BrainUsageMeter();
+    const brainRecord = (
+      usage: { input: number; output: number; cacheRead: number; cacheWrite: number },
+      model: string | null,
+      durationMs: number,
+      cost: number | null,
+    ): UsageRecord => ({
+      id: newId('usage'),
+      project_id: a.job.project_id,
+      at: nowIso(),
+      source: 'brain',
+      purpose: 'brain_turn',
+      model: model ?? brainModel,
+      agent_id: this.d.agentId,
+      job_id: a.job.id,
+      session_id: sessionId,
+      persona_id: a.persona.id,
+      step_id: null,
+      vision_endpoint_id: null,
+      input_tokens: usage.input,
+      output_tokens: usage.output,
+      cache_read_tokens: usage.cacheRead,
+      cache_write_tokens: usage.cacheWrite,
+      image_count: 0,
+      duration_ms: Math.max(0, Math.round(durationMs)),
+      cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
+    });
+    const flushUsage = () => {
+      const p = meter.flush();
+      if (p) link.sendDurable('usage', { records: [brainRecord(p.usage, p.model, 0, null)] });
+    };
     const onEvent = (e: StreamEvent) => {
       if (e.kind === 'text') host.setBrainThought(e.text);
-      if (e.kind === 'message_usage') this.contextTokens = e.context;
+      // A new part while the last one sent no result: that one was cut off, record what it spent.
+      if (e.kind === 'init') flushUsage();
+      if (e.kind === 'message_usage') {
+        this.contextTokens = e.context;
+        meter.onMessage(e.usage, e.model);
+      }
       if (e.kind === 'result') {
+        meter.onResult();
         let cost = e.costUsd;
         if (cost !== null && e.sessionId) {
           const prev = costSoFar.get(e.sessionId) ?? 0;
           costSoFar.set(e.sessionId, Math.max(prev, cost));
           cost = Math.max(0, cost - prev);
         }
-        const rec: UsageRecord = {
-          id: newId('usage'),
-          project_id: a.job.project_id,
-          at: nowIso(),
-          source: 'brain',
-          purpose: 'brain_turn',
-          model: e.model ?? brainModel,
-          agent_id: this.d.agentId,
-          job_id: a.job.id,
-          session_id: sessionId,
-          persona_id: a.persona.id,
-          step_id: null,
-          vision_endpoint_id: null,
-          input_tokens: e.usage.input,
-          output_tokens: e.usage.output,
-          cache_read_tokens: e.usage.cacheRead,
-          cache_write_tokens: e.usage.cacheWrite,
-          image_count: 0,
-          duration_ms: Math.max(0, Math.round(e.durationMs)),
-          cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
-        };
-        link.sendDurable('usage', { records: [rec] });
+        link.sendDurable('usage', { records: [brainRecord(e.usage, e.model, e.durationMs, cost)] });
       }
       if (e.kind === 'rate_limit' && (e.sevenDayPct !== null || e.fiveHourPct !== null)) {
         link.sendDurable('account_limits', {
@@ -348,6 +492,7 @@ export class JobRunner {
         : {}),
     });
     const brain = await this.brain.run();
+    flushUsage();
     const endReason: AgentSession['end_reason'] =
       brain.endReason === 'context_cutoff'
         ? 'context_cutoff'

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   AgentConfig,
-  approxImageTokens,
   ControlConfig,
   canTransition,
   FINDING_STATUSES,
@@ -36,7 +35,22 @@ describe('config', () => {
   it('persona viewport defaults to 1280x720 at scale 1 (~900 image tokens)', () => {
     const p = Persona.parse({ id: 'per_test01', name: 'x', system_prompt: 'y' });
     expect(p.viewport).toEqual({ width: 1280, height: 720, device_scale_factor: 1 });
-    expect(approxImageTokens(p.viewport)).toBe(900);
+  });
+
+  it('persona name must have a visible character', () => {
+    const base = { id: 'per_test01', system_prompt: 'y' };
+    expect(Persona.safeParse({ ...base, name: '   ' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, name: '\t\n' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, name: ' Ada ' }).success).toBe(true);
+  });
+
+  it('persona time zone must be one the browser knows', () => {
+    const base = { id: 'per_test01', name: 'x', system_prompt: 'y' };
+    expect(Persona.safeParse({ ...base, timezone: 'Mars/Olympus_Mons' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, timezone: '' }).success).toBe(false);
+    expect(Persona.safeParse({ ...base, timezone: 'Europe/Berlin' }).success).toBe(true);
+    expect(Persona.safeParse({ ...base, timezone: 'UTC' }).success).toBe(true);
+    expect(Persona.parse(base).timezone).toBe('UTC');
   });
 
   it('vision endpoint defaults to a 32k context and no thinking', () => {

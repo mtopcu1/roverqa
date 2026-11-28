@@ -1,14 +1,18 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
+
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
+import { maskOutcome, substituteCredentials } from '../masking/credentials.js';
 import { resolveSecretRef } from '../util/secrets.js';
 import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
 import type { ActOptions, ActOutcome, Hands, ScrollAmount, ScrollDirection, VisionCallStats } from './hands.js';
+import { typeIntoDateLike } from './typed-value.js';
 import { guardOpenAIClient, newVisionStats } from './vision-guard.js';
 
 export interface BrowserHandsOptions {
@@ -60,7 +64,42 @@ export function midsceneModelConfig(
 
 const POINTER_ACTIONS = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'Input']);
 
-type DeviceActionLike = { name: string; call: (param: Record<string, unknown>, ctx: unknown) => Promise<unknown> };
+export type DeviceActionLike = { name: string; call: (param: Record<string, unknown>, ctx: unknown) => Promise<unknown> };
+
+/**
+ * Why a direct navigation to `url` is refused, or null when it is allowed: only http(s) pages on the app's own
+ * origin. Links the app itself shows can still be followed by clicking them, like a user would.
+ */
+export function navigationBlockReason(url: unknown, appUrl: string): string | null {
+  const app = new URL(appUrl);
+  let u: URL;
+  try {
+    u = new URL(String(url ?? ''), app);
+  } catch {
+    return `not a valid URL: ${String(url).slice(0, 100)}`;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return `only http(s) pages of the app can be opened, not ${u.protocol} URLs`;
+  if (u.origin !== app.origin)
+    return `only pages of the app under test (${app.origin}) can be opened directly; click links in the app instead`;
+  return null;
+}
+
+/** Replace Midscene's `Navigate` action (in place) with one that refuses URLs outside the app. */
+export function guardNavigation(space: DeviceActionLike[], appUrl: string): void {
+  for (let i = 0; i < space.length; i++) {
+    const a = space[i]!;
+    if (a.name !== 'Navigate') continue;
+    const call = a.call;
+    space[i] = {
+      ...a,
+      call: async (param, ctx) => {
+        const reason = navigationBlockReason(param?.url, appUrl);
+        if (reason) throw new Error(`Navigate refused: ${reason}`);
+        return call({ ...param, url: new URL(String(param.url), appUrl).href }, ctx);
+      },
+    };
+  }
+}
 
 export class BrowserHands implements Hands {
   private browser: Browser | null = null;
@@ -73,14 +112,30 @@ export class BrowserHands implements Hands {
   private forceDeepLocate = false;
   /** Deep-locate refinements in the current run: Midscene's dump keeps the first-pass point, Rover records the real one. */
   private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
-  readonly viewport: { width: number; height: number };
+  /** Date / time inputs that didn't take the intended value, until the repro runner takes them. */
+  private typedMismatches: string[] = [];
+  /** The window size. Readers keep a reference to this object, so a resize updates it in place. */
+  private readonly size: { width: number; height: number };
 
   constructor(private readonly opts: BrowserHandsOptions) {
-    this.viewport = { width: opts.persona.viewport.width, height: opts.persona.viewport.height };
+    this.size = { width: opts.persona.viewport.width, height: opts.persona.viewport.height };
+  }
+
+  get viewport(): Readonly<{ width: number; height: number }> {
+    return this.size;
   }
 
   private log(msg: string): void {
     this.opts.log?.(msg);
+  }
+
+  noteTypedMismatch(message: string): void {
+    this.typedMismatches.push(message);
+    this.log(`typed value: ${message}`);
+  }
+
+  takeTypedMismatches(): string[] {
+    return this.typedMismatches.splice(0);
   }
 
   async start(): Promise<void> {
@@ -115,7 +170,21 @@ export class BrowserHands implements Hands {
       screenshotShrinkFactor: Math.max(1, 1 / this.opts.vision.cost.screenshot_scale),
     } as never);
     this.installPngScreenshots();
+    this.installNavigationGuard();
     this.installDeepLocate();
+  }
+
+  /**
+   * Midscene's planner has a `Navigate` action that opens any URL, file:// included. The planner reads the target
+   * app's screens, so app content could steer it to local files (agent token, app secrets) or to another site.
+   */
+  private installNavigationGuard(): void {
+    const space = this.agent?.fullActionSpace as DeviceActionLike[] | undefined;
+    if (!Array.isArray(space)) {
+      this.log('navigation guard not installed: Midscene action space not found');
+      return;
+    }
+    guardNavigation(space, this.opts.appUrl);
   }
 
   /**
@@ -171,8 +240,18 @@ export class BrowserHands implements Hands {
                 loc.rect = r.rect;
               }
             } catch (e) {
-              this.log(`deep-locate skipped: ${(e as Error).message}`);
+              this.log(`deep-locate skipped: ${errorMessage(e)}`);
             }
+          }
+          // A date / time input: set the value the text means and read it back, instead of typing into its segments.
+          if (a.name === 'Input' && this.page && typeof param?.value === 'string' && param.value) {
+            // No located target: the focused element.
+            const typed = await typeIntoDateLike(this.page, loc?.center ?? null, param.value);
+            if (typed.kind === 'mismatch') {
+              this.noteTypedMismatch(typed.message);
+              throw new Error(`Input: ${typed.message}`);
+            }
+            if (typed.kind === 'ok') return undefined;
           }
           return call.call(iface, param, ctx);
         },
@@ -213,23 +292,18 @@ export class BrowserHands implements Hands {
       summary = r == null ? null : String(typeof r === 'object' ? JSON.stringify(r) : r).slice(0, 500) || null;
     } catch (e) {
       status = 'failed';
-      error = String((e as Error)?.message ?? e).slice(0, 500);
+      error = errorMessage(e).slice(0, 500);
     } finally {
       if (timer) clearTimeout(timer);
       this.forceDeepLocate = false;
     }
     const mapped = mapExecutions(executions(), from, opts.credentials);
     applyNudges(mapped.substeps, this.nudges);
-    // Mask credential values in the summary/error too.
-    for (const c of opts.credentials) {
-      if (!c.value) continue;
-      if (summary) summary = summary.split(c.value).join(`{{cred:${c.name}}}`);
-      if (error) error = error.split(c.value).join(`{{cred:${c.name}}}`);
-    }
     if (status === 'failed' && mapped.substeps.some((s) => s.kind === 'action' && s.status === 'finished')) status = 'partial';
     const lastPlan = [...mapped.substeps].reverse().find((s) => s.kind === 'plan' && s.output);
     if (!summary && lastPlan?.output) summary = lastPlan.output;
-    return { status, summary, error, mapped, ms: Date.now() - t0 };
+    // What leaves these hands carries references, never values: summary, error and every sub-step string.
+    return maskOutcome({ status, summary, error, mapped, ms: Date.now() - t0 }, opts.credentials);
   }
 
   act(instruction: string, opts: ActOptions): Promise<ActOutcome> {
@@ -297,9 +371,8 @@ export class BrowserHands implements Hands {
     const v = this.opts.persona.viewport;
     const size = action === 'resize_narrow' ? BrowserHands.NARROW : { width: v.width, height: v.height };
     await this.page.setViewportSize(size);
-    // Readers keep a reference to this object: update it in place.
-    (this.viewport as { width: number; height: number }).width = size.width;
-    (this.viewport as { width: number; height: number }).height = size.height;
+    this.size.width = size.width;
+    this.size.height = size.height;
     await settle();
     return { ok: true, detail: `window resized to ${size.width}×${size.height}` };
   }
@@ -351,11 +424,7 @@ export async function replayEntry(
   e: Record<string, unknown>,
   credentials: { name: string; value: string }[] = [],
 ): Promise<void> {
-  const sub = (v: unknown): string =>
-    String(v ?? '').replace(
-      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-      (m, n: string) => credentials.find((c) => c.name === n)?.value ?? m,
-    );
+  const sub = (v: unknown): string => substituteCredentials(String(v ?? ''), credentials);
   const target = (key: string): string | undefined => {
     const v = (typeof e[key] === 'string' && e[key]) || e.locate;
     return typeof v === 'string' && v ? v : undefined;

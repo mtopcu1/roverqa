@@ -1,0 +1,31 @@
+name: CLA
+
+# Checks that every pull request author has signed CLA.md. Signatures are stored on the `cla-signatures` branch.
+# pull_request_target runs the workflow from the default branch and never checks out or runs the pull request's code.
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA and I agree to it.') || github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/mtopcu1/roverqa/blob/main/CLA.md
+          path-to-signatures: signatures/cla.json
+          branch: cla-signatures
+          allowlist: mtopcu1,dependabot[bot],mergify[bot],github-actions[bot]
+          custom-pr-sign-comment: I have read the CLA and I agree to it.

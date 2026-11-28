@@ -1,0 +1,58 @@
+# Services both stacks share (docker-compose.yml and app-inside-agent.yml `extends` them). Not a stack on its own.
+# Change control and bootstrap here, once; each stack adds only what differs (how the app is reached, the host).
+services:
+  control:
+    build:
+      context: ..
+      dockerfile: deploy/control.Dockerfile
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/control:${ROVERQA_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      # No defaults on purpose: compose stops with this message while either is unset or empty.
+      ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD:?set ROVERQA_ADMIN_PASSWORD in deploy/.env (no default password; e.g. openssl rand -base64 24)}
+      ROVERQA_ENCRYPTION_KEY: ${ROVERQA_ENCRYPTION_KEY:?set ROVERQA_ENCRYPTION_KEY in deploy/.env (no default key; e.g. openssl rand -hex 32)}
+      ROVERQA_PUBLIC_URL: ${ROVERQA_PUBLIC_URL:-http://localhost:8640}
+      ROVERQA_EMBEDDER: ${ROVERQA_EMBEDDER:-e5}
+      # Blob storage limits (screenshots): total size, and free disk to keep on the data volume. 0 = no limit.
+      ROVERQA_BLOB_QUOTA_GB: ${ROVERQA_BLOB_QUOTA_GB:-50}
+      ROVERQA_BLOB_MIN_FREE_GB: ${ROVERQA_BLOB_MIN_FREE_GB:-1}
+      # Supervisor image in the dashboard's "Add host" command: the versioned host image of this release. For other
+      # machines, set it to an image they can pull (a release tag, or your registry).
+      ROVERQA_HOST_IMAGE: ${ROVERQA_HOST_IMAGE:-${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/host:${ROVERQA_VERSION:-dev}}
+    ports:
+      # Localhost only by default. To expose it, set ROVERQA_BIND=0.0.0.0 (or one interface's IP) in deploy/.env.
+      # Docker bypasses host firewalls (ufw), so only do this behind TLS or on a private network. Other machines that
+      # join as hosts need to reach it: see docs/agent-hosts.md.
+      - "${ROVERQA_BIND:-127.0.0.1}:${ROVERQA_PORT:-8640}:8640"
+    volumes:
+      - control-data:/data
+    # The image's HEALTHCHECK polls /api/v1/health.
+  # One-shot: vision endpoint, project + personas, and the stack's own token (agent token or host join token).
+  bootstrap:
+    # Same image as control, which pulls or builds it first.
+    image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/control:${ROVERQA_VERSION:-dev}
+    pull_policy: never
+    user: root
+    restart: "no"
+    entrypoint: ["node", "/deploy/bootstrap.mjs"]
+    environment:
+      ROVERQA_CONTROL_URL: http://control:8640
+      ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD}
+      ROVERQA_PROJECT_NAME: ${ROVERQA_PROJECT_NAME:-TaskBoard sample}
+      ROVERQA_CRED_EMAIL: ${ROVERQA_CRED_EMAIL:-alex@taskboard.test}
+      ROVERQA_CRED_PASSWORD: ${ROVERQA_CRED_PASSWORD:-demo1234}
+      ROVER_VISION_BASE_URL: ${ROVER_VISION_BASE_URL:?set ROVER_VISION_BASE_URL in deploy/.env}
+      ROVER_VISION_MODEL: ${ROVER_VISION_MODEL:?set ROVER_VISION_MODEL in deploy/.env}
+      # Empty: bootstrap stores ROVERQA_VISION_API_KEY in Settings → Secrets and points the endpoint at it.
+      ROVER_VISION_API_KEY_REF: ${ROVER_VISION_API_KEY_REF:-}
+      ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
+      ROVER_VISION_FAMILY: ${ROVER_VISION_FAMILY:-qwen3-vl}
+      ROVER_VISION_CONTEXT: ${ROVER_VISION_CONTEXT:-}
+      ROVER_VISION_MAX_PARALLEL: ${ROVER_VISION_MAX_PARALLEL:-}
+      ROVERQA_BRAIN_MODEL: ${ROVERQA_BRAIN_MODEL:-}
+      ROVERQA_START_RUN_MINUTES: ${ROVERQA_START_RUN_MINUTES:-0}
+      # Optional, from your shell only (not deploy/.env): stored once in Settings → Secrets, then not needed again.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+    volumes:
+      - ./bootstrap.mjs:/deploy/bootstrap.mjs:ro
+      - shared:/shared

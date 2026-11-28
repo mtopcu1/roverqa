@@ -69,6 +69,11 @@ export const DoctorCheck = named(
 );
 export type DoctorCheck = z.infer<typeof DoctorCheck>;
 
+/** The report status: fail over warn over ok (ok for no checks). */
+export function worstStatus(checks: readonly DoctorCheck[]): DoctorCheck['status'] {
+  return checks.some((c) => c.status === 'fail') ? 'fail' : checks.some((c) => c.status === 'warn') ? 'warn' : 'ok';
+}
+
 export const HostDoctorReport = named(
   'HostDoctorReport',
   z.object({
@@ -81,16 +86,21 @@ export const HostDoctorReport = named(
 );
 export type HostDoctorReport = z.infer<typeof HostDoctorReport>;
 
+/** The steps of a host software update (docs/agent-hosts.md). */
+export const HostUpdateStep = z.enum(['requested', 'pulling', 'restarting', 'done', 'failed']);
+export type HostUpdateStep = z.infer<typeof HostUpdateStep>;
+
 export const HostUpdateState = named(
   'HostUpdateState',
   z.object({
     requested_at: Timestamp,
     /** Supervisor version asked for; null = only re-pull the agent image. */
     requested_version: z.string().nullable(),
-    state: z.enum(['requested', 'pulling', 'restarting', 'done', 'failed']),
+    state: HostUpdateStep,
     detail: z.string().nullable(),
   }),
 );
+export type HostUpdateState = z.infer<typeof HostUpdateState>;
 
 export const HostSlot = named(
   'HostSlot',
@@ -188,6 +198,7 @@ export const CreateHostRequest = named(
     agent_image: z.string().min(1).nullable().default(null),
   }),
 );
+export type CreateHostRequest = z.infer<typeof CreateHostRequest>;
 
 export const UpdateHostRequest = named(
   'UpdateHostRequest',
@@ -198,3 +209,4 @@ export const UpdateHostRequest = named(
     agent_image: z.string().min(1).nullable().optional(),
   }),
 );
+export type UpdateHostRequest = z.infer<typeof UpdateHostRequest>;

@@ -20,7 +20,7 @@ A fleet of AI testers that use your app by looking at the screen, remember every
 
 - **Explores** your app through the screen only: no selectors, no test scripts, any tech stack.
 - **Remembers** a shared map of screens, routes and flows. You can see and correct it in the dashboard.
-- **Runs fleets** of personas (curious first-timer, keyboard-only user, chaos monkey, ...) on a mission (a goal in plain text) or in open discovery.
+- **Runs fleets** of personas (a tech novice, a toddler, a keyboard-only user, a saboteur, ...) on a mission (a goal in plain text) or in open discovery.
 - **Reports, never fixes:** every suspect is checked, replayed 3 times on a fresh app and deduplicated before it becomes an issue.
 
 | The map the agents build | A bug filed as a GitHub issue |
@@ -54,6 +54,8 @@ flowchart LR
 1. **Clone and configure:** `git clone`, then copy `deploy/.env.example` to `deploy/.env` and set an admin password, a key and your vision endpoint.
 2. **Start:** `docker compose -f deploy/docker-compose.yml up -d --build`, handing it your Claude token once.
 3. **Watch:** open `http://localhost:8640` → **Live feed**. An agent explores the TaskBoard sample app.
+
+Recommended for parallel agents: `deploy/app-inside-agent.yml`, where every job gets its own fresh app ([a fresh app for every job](docs/quickstart.md#recommended-a-fresh-app-for-every-job)). macOS and Windows: [Docker Desktop notes](docs/quickstart.md#macos-and-windows).
 
 Full steps: [docs/quickstart.md](docs/quickstart.md). Then [vision model setup](docs/vision-model-setup.md), [app modes](docs/app-modes.md) (where your app runs) and [add your own app](docs/add-your-app.md).
 
@@ -100,4 +102,4 @@ Internals: [architecture](docs/reference/architecture.md), [decisions](docs/refe
 
 ## Licence
 
-Apache-2.0
+Rover QA is free software under the [GNU AGPL-3.0](LICENSE). Individuals, researchers and open-source projects can use it for free. Companies that cannot comply with the AGPL can buy a commercial licence. See [LICENSING.md](LICENSING.md).

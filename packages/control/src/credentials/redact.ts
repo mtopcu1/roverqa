@@ -1,5 +1,7 @@
 // Log redaction: secret values never reach a log line. Known values (every value the store has decrypted or been
 // given) are replaced in strings; fields whose name looks secret are dropped whole.
+import type { Logger } from '@roverqa/shared';
+
 export const REDACTED = '[redacted]';
 const SECRET_KEY =
   /(^|[_-])(value|secret|secrets|token|password|passphrase|authorization|api[_-]?key|private[_-]?key|pem|credentials?|cookie)$/i;
@@ -38,9 +40,7 @@ export class Redactor {
   }
 }
 
-export type LogFn = (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
-
 /** Wrap a logger so nothing it writes can contain a secret value. */
-export function redactingLog(log: LogFn, r: Redactor): LogFn {
+export function redactingLog(log: Logger, r: Redactor): Logger {
   return (level, msg, extra) => log(level, r.string(msg), extra === undefined ? undefined : (r.value(extra) as Record<string, unknown>));
 }

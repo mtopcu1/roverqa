@@ -37,6 +37,7 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 | Diversity brake: an area above this share of the agent's steps is left out of the shortlist | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
 | Diversity brake in the agent: inside the braked area, an act that isn't a shortlist target (or an override `pick_target`) is refused with a hint; Escape and Back always pass | at most 2 refusals in a row | `MAX_BRAKE_REFUSALS` (agent) |
 | Area names: "Task" and "Tasks" (case, plural "s") count as one area for the brake and the run metrics | always | `areaKey`, `mergeAreas` |
+| Missions: the map areas the mission goal names (whole words, plural or not) are never braked; their steps still count toward the total | mission jobs | `missionAreas`, `FrontierInput.brake_exempt` |
 | Random share: slots drawn score-weighted at random | the run's discovery `randomness` (default 20 %) | `DiscoveryMode.randomness` |
 | Free exploration offered | every 10th shortlist, or when nothing is open | `SteeringOptions.free_every` |
 | Target lease | `timeouts.claim_lease_ms`, renewed by `claim.renew` | settings |
@@ -65,6 +66,10 @@ The pick is recorded like any other shortlist pick. Suspects still come only fro
 > [!NOTE]
 > Quality effect: unknown. Measure `autopilot_steps`, screens visited and findings per hour against runs with it off. A route that fails during autopilot is reported to the brain as suspicious, like any broken known path.
 
+## Run steering metrics
+
+`GET /api/v1/runs/{run_id}` returns the run's live steering metrics in `run.steering`. Control caches them per run for 5 s, so `run.steering.computed_at` can be up to 5 s old.
+
 ## Check it works
 
 ```bash
@@ -80,6 +85,7 @@ curl -s -H "authorization: Bearer <API_TOKEN>" "<CONTROL_URL>/api/v1/runs/<RUN_I
 |---|---|
 | Shortlist is empty and `free_exploration.offered` is true | Memory has no open exits: every element was tried, or the describe calls don't list `elements`. |
 | `brake` is set on every shortlist | One area holds more than 25 % of this agent's steps; the shortlist sends it elsewhere until the share drops. |
+| A mission keeps getting pushed out of its own area | The goal doesn't name the area as the map does. Use the map's area name in the goal, for example "Settings" rather than "config page". |
 | Acts come back "Refused by the diversity brake" | Expected while the agent is in an area above 25 %: it should `pick_target` a listed target elsewhere. After 2 refusals in a row the next act passes, so a dialog can be closed. |
 | Many `override` picks | Claude prefers its own targets. Compare findings per pick type in **Runs → Run metrics** before changing weights. |
 | With autopilot on, the brain seems to skip screens | The autopilot only fires when the checklist is done and there is one target; compare `autopilot_steps` with screens visited, or turn it off. |

@@ -3,10 +3,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CloseCode, type HostResources, HOST_CONTAINER_LABELS as L } from '@roverqa/shared';
+import { CloseCode, type HostResources, imageRepository, HOST_CONTAINER_LABELS as L, splitImage } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Docker, demuxLogs, splitImage } from '../src/docker.js';
-import { parseDoctorTable } from '../src/doctor.js';
+import { Docker, demuxLogs } from '../src/docker.js';
+import { parseDoctorJson, parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
 import { FakeDocker, FakeSocket, muxed } from './fakes.js';
 
@@ -32,7 +32,22 @@ afterEach(() => {
   dirs = [];
 });
 
-function setup(opts: { joinStatus?: number; selfContainerId?: string | null; agentNetwork?: string; joinTokenFile?: string } = {}) {
+function setup(
+  opts: {
+    joinStatus?: number;
+    selfContainerId?: string | null;
+    agentNetwork?: string;
+    joinTokenFile?: string;
+    startDeadlineMs?: number;
+    stopSlackMs?: number;
+    /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
+    onSocket?: (s: FakeSocket) => void;
+  } = {},
+) {
+  const sleeps: number[] = [];
+  /** Replaces the supervisor's timers: records each wait and returns at once. Set `onSleep` to act on a wait. */
+  const timing = { onSleep: (_ms: number, _sup: Supervisor) => {} };
+  const clock = { ms: 1_000_000 };
   const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
   dirs.push(stateDir);
   const docker = new FakeDocker();
@@ -48,8 +63,8 @@ function setup(opts: { joinStatus?: number; selfContainerId?: string | null; age
         : { error: { code: 'unauthorized', message: 'unknown or already used join token' } };
     return new Response(JSON.stringify(body), { status });
   }) as unknown as typeof fetch;
-  const make = (joinToken: string | null = 'rqj_jointoken') =>
-    new Supervisor({
+  const make = (joinToken: string | null = 'rqj_jointoken') => {
+    current = new Supervisor({
       controlUrl: 'http://control.example:8640',
       joinToken,
       joinTokenFile: opts.joinTokenFile ?? null,
@@ -62,13 +77,25 @@ function setup(opts: { joinStatus?: number; selfContainerId?: string | null; age
       openSocket: (url, headers) => {
         const s = new FakeSocket(url, headers);
         sockets.push(s);
+        if (opts.onSocket) queueMicrotask(() => opts.onSocket?.(s));
         return s;
       },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        timing.onSleep(ms, current);
+      },
       resources: () => resources,
+      ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
+      ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
       now: () => NOW,
+      clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
     });
+    return current;
+  };
+  let current: Supervisor;
   const sup = make();
+  current = sup;
 
   /** connect() + open + welcome; returns the socket and the pending connect promise. */
   const connect = async (s: Supervisor = sup, keep: string[] = []) => {
@@ -81,7 +108,7 @@ function setup(opts: { joinStatus?: number; selfContainerId?: string | null; age
     await s.idle();
     return { ws, done };
   };
-  return { stateDir, docker, sockets, logs, joins, sup, make, connect };
+  return { stateDir, docker, sockets, logs, joins, sup, make, connect, clock, sleeps, timing };
 }
 
 /** Wait for a condition that becomes true after pending promises settle (no timers). */
@@ -107,10 +134,61 @@ describe('enrollment', () => {
     expect(joins).toHaveLength(1);
   });
 
+  it('an unreadable stored credential is set aside and the host joins again with its join token', async () => {
+    const { make, joins, stateDir, logs } = setup();
+    writeFileSync(join(stateDir, 'credential.json'), '{"host_id":"hst_01JHOSTAAAA'); // a write cut short
+    const c = await make('rqj_jointoken').credential();
+    expect(c.host_id).toBe(HOST);
+    expect(joins).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(stateDir, 'credential.json'), 'utf8')).credential).toBe('rqh_secretcredential');
+    expect(logs.join('\n')).toContain('unreadable');
+  });
+
+  it('an unreadable stored credential without a join token is a clear fatal error', async () => {
+    const { make, stateDir } = setup();
+    writeFileSync(join(stateDir, 'credential.json'), 'not json');
+    await expect(make(null).credential()).rejects.toThrow(FatalError);
+    await expect(make(null).credential()).rejects.toThrow(/join token/);
+  });
+
   it('a used or expired join token is fatal (no retry loop)', async () => {
     const { sup } = setup({ joinStatus: 401 });
     await expect(sup.credential()).rejects.toThrow(FatalError);
     await expect(sup.credential()).rejects.toThrow(/already used/);
+  });
+
+  it("a join that fails on control's side (5xx) is not fatal: the run loop retries it", async () => {
+    for (const joinStatus of [500, 502, 503]) {
+      const { sup, joins } = setup({ joinStatus });
+      const err = await sup.credential().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(FatalError);
+      // Nothing was stored: the next try joins again with the same token.
+      await sup.credential().catch(() => {});
+      expect(joins).toHaveLength(2);
+    }
+  });
+
+  it('a join that never reaches control (network error) is not fatal either', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
+    dirs.push(stateDir);
+    const sup = new Supervisor({
+      controlUrl: 'http://control.example:8640',
+      joinToken: 'rqj_jointoken',
+      joinTokenFile: null,
+      stateDir,
+      docker: new Docker(new FakeDocker().transport),
+      version: '0.1.0',
+      agentNetwork: 'roverqa',
+      selfContainerId: null,
+      fetch: (async () => {
+        throw new TypeError('fetch failed');
+      }) as unknown as typeof fetch,
+      log: () => {},
+    });
+    const err = await sup.credential().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(FatalError);
   });
 
   it('dials out with the credential and says hello with resources, docker state and containers', async () => {
@@ -132,6 +210,23 @@ describe('enrollment', () => {
     await expect(done).resolves.toBe(1000);
   });
 
+  it('a frame that breaks the protocol is not sent: an error is logged and the socket stays open', async () => {
+    const { sup, sockets, logs } = setup();
+    // A measuring bug: a load share over 100 %. Control would close the socket on this hello.
+    const bad = { ...resources, cpu_load_pct: 150 };
+    (sup as unknown as { o: { resources: () => HostResources } }).o.resources = () => bad;
+    const done = sup.connect();
+    await until(() => sockets.length === 1);
+    const ws = sockets[0]!;
+    ws.open();
+    await sup.idle();
+    expect(ws.of('host.hello')).toEqual([]);
+    expect(ws.closed).toBeNull();
+    expect(logs.some((l) => l.startsWith('error host.hello frame not sent'))).toBe(true);
+    ws.serverClose(1000);
+    await expect(done).resolves.toBe(1000);
+  });
+
   it('revoked (4005) and bad credential (4001) stop the supervisor', async () => {
     const { sup, sockets } = setup();
     const done = sup.connect();
@@ -142,6 +237,80 @@ describe('enrollment', () => {
     await until(() => sockets.length === 2);
     sockets[1]!.serverClose(CloseCode.badToken);
     await expect(again).rejects.toThrow(FatalError);
+  });
+
+  it('a supervisor version control does not support (4002) stops it instead of reconnecting forever', async () => {
+    const { sup, sockets } = setup();
+    const done = sup.connect();
+    await until(() => sockets.length === 1);
+    sockets[0]!.serverClose(CloseCode.versionUnsupported);
+    await expect(done).rejects.toThrow(FatalError);
+    await expect(done).rejects.toThrow(/supervisor version/);
+  });
+
+  it('a normal or going-away close is not fatal: the run loop reconnects', async () => {
+    const { sup, sockets } = setup();
+    for (const [i, code] of [1000, 1001, 1006].entries()) {
+      const done = sup.connect();
+      await until(() => sockets.length === i + 1);
+      sockets[i]!.serverClose(code);
+      await expect(done).resolves.toBe(code);
+    }
+  });
+});
+
+describe('stop', () => {
+  it('stop() closes the control socket normally and ends run()', async () => {
+    const { sup, sockets } = setup();
+    const running = sup.run({ status: false });
+    await until(() => sockets.length === 1);
+    const ws = sockets[0]!;
+    ws.open();
+    await sup.idle();
+    sup.stop();
+    await expect(running).resolves.toBeUndefined();
+    expect(ws.closed).toBe(1000);
+    expect(sockets).toHaveLength(1); // no reconnect
+  });
+});
+
+describe('run loop', () => {
+  it('reconnects with a doubling backoff capped at 30 s', async () => {
+    const { sup, sleeps, timing } = setup({ onSocket: (s) => s.serverClose(1006) });
+    timing.onSleep = () => {
+      if (sleeps.length === 7) sup.stop();
+    };
+    await sup.run({ status: false });
+    expect(sleeps).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]);
+  });
+
+  it('starts the backoff again at 1 s after a connection that lasted over a minute', async () => {
+    let n = 0;
+    const { sup, sleeps, timing, clock } = setup({
+      onSocket: (s) => {
+        if (++n === 3) clock.ms += 61_000;
+        s.serverClose(1006);
+      },
+    });
+    timing.onSleep = () => {
+      if (sleeps.length === 4) sup.stop();
+    };
+    await sup.run({ status: false });
+    expect(sleeps).toEqual([1000, 2000, 1000, 2000]);
+  });
+
+  it('serve() waits 60 s after a fatal error, then returns 1', async () => {
+    const { make, sleeps, logs } = setup();
+    const sup = make(null); // no credential, no join token
+    await expect(sup.serve()).resolves.toBe(1);
+    expect(sleeps).toEqual([60_000]);
+    expect(logs.join('\n')).toContain('no host credential stored');
+  });
+
+  it('serve() returns 0 when stopped during the fatal wait', async () => {
+    const { make, timing } = setup();
+    timing.onSleep = (_ms, s) => s.stop();
+    await expect(make(null).serve()).resolves.toBe(0);
   });
 });
 
@@ -287,6 +456,45 @@ describe('agent containers', () => {
     expect(docker.byJob(JOB_A)).toBeUndefined(); // the failed container was removed
   });
 
+  it('keeps sending heartbeats while a long image pull or container stop is in progress', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect();
+    const statuses = () => ws.of('host.status').length;
+    let release!: () => void;
+    docker.slow = new Promise<void>((r) => {
+      release = r;
+    });
+    const launch = { job_id: JOB_A, agent_name: 'a', agent_token: 'rqa_x', control_url: 'http://control.example:8640', env: {} };
+    ws.deliver('agents.start', { request_id: 'r1', image: IMAGE, agents: [launch] });
+    await until(() => docker.calls.includes('POST /images/create'));
+
+    // The pull takes minutes; control drops a host after 3 missed heartbeats, so they must not wait behind it.
+    const before = statuses();
+    sup.heartbeat();
+    await until(() => statuses() > before);
+    expect(ws.of('agents.started')).toHaveLength(0);
+
+    docker.slow = null;
+    release();
+    await sup.idle();
+    expect(ws.of('agents.started')[0]!.payload.results[0]!.error).toBeNull();
+
+    // A container that ignores SIGTERM holds `docker stop` for the whole grace period.
+    let release2!: () => void;
+    docker.slow = new Promise<void>((r) => {
+      release2 = r;
+    });
+    ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 60_000 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    const mid = statuses();
+    sup.heartbeat();
+    await until(() => statuses() > mid);
+    docker.slow = null;
+    release2();
+    await sup.idle();
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
   it('an exited job container is reported (agent.exited) and removed on the next status', async () => {
     const { docker, connect, sup } = setup();
     docker.images.add(IMAGE);
@@ -301,6 +509,36 @@ describe('agent containers', () => {
     const status = ws.of('host.status').at(-1)!.payload;
     expect(status.containers.map((c) => c.job_id)).toEqual([JOB_B]);
     expect(status.docker.image_present).toBe(true);
+  });
+
+  it("an exited job container's last output goes to control with the exit, before the container is removed", async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const early = Array.from({ length: 100 }, (_, i) => `step ${i}`).join('\n');
+    docker.add({
+      Labels: agentLabels(JOB_A),
+      State: 'exited',
+      ExitCode: 1,
+      Output: `${early}\nwarning: no vision endpoint answered\njob failed: claude: invalid x-api-key\n`,
+    });
+    await sup.sendStatus();
+    const { output } = ws.of('agent.exited')[0]!.payload;
+    expect(output).toContain('job failed: claude: invalid x-api-key');
+    expect(output).toContain('warning: no vision endpoint answered');
+    expect(output).not.toContain('step 0\n'); // only the end of what it printed
+    expect(output!.length).toBeLessThanOrEqual(4000);
+    expect(docker.logQueries).toEqual([expect.stringMatching(/(^|&)tail=\d+/)]); // Docker sends only the end
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
+  it('an exit whose output Docker cannot read is still reported, without output', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const c = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1, Output: 'job failed: x' });
+    docker.logsFail.add(c.Id);
+    await sup.sendStatus();
+    expect(ws.of('agent.exited')[0]!.payload).toMatchObject({ job_id: JOB_A, exit_code: 1, output: null });
+    expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 
   it('a job container that exits is reported and removed right away, without waiting for the heartbeat', async () => {
@@ -346,6 +584,232 @@ describe('agent containers', () => {
     expect(docker.calls.filter((c) => c.endsWith('/stop'))).toHaveLength(1);
     expect(docker.byJob(JOB_A)).toBeUndefined();
     expect(docker.byJob(JOB_B)).toBeDefined();
+  });
+
+  it('agents.stop still stops the other containers when one stop fails, and reports status after', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    docker.stopFails.add(JOB_A);
+    const before = ws.of('host.status').length;
+    ws.deliver('agents.stop', { job_ids: [JOB_A, JOB_B], grace_ms: 10_000 });
+    await sup.idle();
+    expect(docker.byJob(JOB_B)).toBeUndefined();
+    expect(ws.of('host.status').length).toBeGreaterThan(before);
+  });
+});
+
+describe('exit reporting', () => {
+  it('keeps sending host.status when an exited container cannot be removed, and reports its exit once', async () => {
+    const { docker, connect, sup, logs } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    docker.removeFails.add(stuck.Id);
+    const before = ws.of('host.status').length;
+    for (let i = 0; i < 3; i++) {
+      sup.heartbeat();
+      await sup.idle();
+    }
+    expect(ws.of('host.status').length).toBe(before + 3);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => c.job_id),
+    ).toEqual([JOB_B]);
+    expect(ws.of('agent.exited').map((m) => m.payload.container_id)).toEqual([stuck.Id]);
+    expect(logs.filter((l) => l.includes('could not remove')).length).toBe(1);
+
+    // Once Docker lets go of it, the next heartbeat removes it.
+    docker.removeFails.clear();
+    sup.heartbeat();
+    await sup.idle();
+    expect(docker.containers.has(stuck.Id)).toBe(false);
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it("warnings go to control as log frames too, so they show in control's log", async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
+    docker.removeFails.add(stuck.Id);
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.of('log').map((m) => m.payload)).toEqual([{ level: 'warn', message: expect.stringContaining('could not remove') }]);
+  });
+
+  it('a socket that closes mid-status loses no exit: the container stays and the exit is reported after reconnect', async () => {
+    const { docker, connect, sup } = setup();
+    const first = await connect(undefined, [JOB_A]);
+    const oom = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 137, OOMKilled: true });
+    docker.onInspect = (id) => {
+      if (id === oom.Id) first.ws.serverClose(1006);
+    };
+    sup.heartbeat();
+    await sup.idle();
+    await first.done;
+    docker.onInspect = null;
+    expect(first.ws.of('agent.exited')).toHaveLength(0);
+    expect(docker.containers.has(oom.Id)).toBe(true); // not removed: nobody was told
+
+    const second = await connect(undefined, []);
+    await sup.idle();
+    expect(second.ws.of('host.hello')[0]!.payload.containers).toEqual([
+      expect.objectContaining({ container_id: oom.Id, state: 'exited', exit_code: 137 }),
+    ]);
+    expect(second.ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory', output: null },
+    ]);
+    expect(docker.containers.has(oom.Id)).toBe(false);
+  });
+
+  it('overlapping heartbeats and status requests report an exit once', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 0 });
+    sup.heartbeat();
+    sup.heartbeat();
+    const queued = sup.sendStatus();
+    sup.heartbeat();
+    await queued;
+    await sup.idle();
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('one container that cannot be inspected does not drop the status of the others', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    const bad = docker.add({ Labels: agentLabels(JOB_A), State: 'exited' });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    docker.inspectFails.add(bad.Id);
+    const before = ws.of('host.status').length;
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.of('host.status').length).toBe(before + 1);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => c.job_id),
+    ).toEqual([JOB_B]);
+    expect(ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: bad.Id, exit_code: null, detail: expect.stringContaining('inspect failed'), output: null },
+    ]);
+  });
+
+  it('welcome still cleans up the other orphans when one cannot be removed', async () => {
+    const { docker, connect } = setup();
+    const stuck = docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    docker.removeFails.add(stuck.Id);
+    const { ws } = await connect(undefined, []);
+    expect(docker.byJob(JOB_B)).toBeUndefined();
+    expect(ws.of('host.status')).toHaveLength(1);
+  });
+});
+
+describe('frame ordering', () => {
+  const launch = (job_id: string) => ({ job_id, agent_name: job_id, agent_token: 'rqa_x', control_url: 'http://c', env: {} });
+  const OTHER = 'registry.example.com/other-app-rover:2.0.0';
+
+  it('a slow image pull for one job does not hold the start of another job', async () => {
+    const { docker, connect } = setup();
+    docker.images.add(IMAGE);
+    let release!: () => void;
+    docker.slowImages.set(OTHER, new Promise<void>((r) => (release = r)));
+    const { ws } = await connect();
+    ws.deliver('agents.start', { request_id: 'r1', image: OTHER, agents: [launch(JOB_A)] });
+    await until(() => docker.calls.includes('POST /images/create'));
+    ws.deliver('agents.start', { request_id: 'r2', image: IMAGE, agents: [launch(JOB_B)] });
+    await until(() => ws.of('agents.started').length === 1);
+    expect(ws.of('agents.started')[0]!.payload).toMatchObject({ request_id: 'r2', results: [{ job_id: JOB_B, error: null }] });
+    release();
+    await until(() => ws.of('agents.started').length === 2);
+  });
+
+  it('a pull that outlives the start deadline fails the start and never creates the container', async () => {
+    const { docker, connect, sup } = setup({ startDeadlineMs: 20 });
+    let release!: () => void;
+    docker.slowImages.set(OTHER, new Promise<void>((r) => (release = r)));
+    const { ws } = await connect();
+    ws.deliver('agents.start', { request_id: 'r1', image: OTHER, agents: [launch(JOB_A)] });
+    await sup.idle();
+    expect(ws.of('agents.started')[0]!.payload.results[0]).toEqual({
+      job_id: JOB_A,
+      container_id: null,
+      error: expect.stringContaining('still being pulled'),
+    });
+    release();
+    await until(() => docker.images.has(OTHER)); // the pull goes on: the next start finds the image
+    await sup.idle();
+    expect(docker.calls).not.toContain('POST /containers/create');
+  });
+
+  it('repeated agents.stop for a job that is already stopping make one docker stop', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    let release!: () => void;
+    docker.slow = new Promise<void>((r) => (release = r));
+    for (let i = 0; i < 10; i++) ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 10_000 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    docker.slow = null;
+    release();
+    await sup.idle();
+    expect(docker.calls.filter((c) => c.endsWith('/stop'))).toHaveLength(1);
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
+  it('a docker stop that hangs holds no other job, and the container is killed after grace plus slack', async () => {
+    const { docker, connect, sup } = setup({ stopSlackMs: 10 });
+    docker.images.add(IMAGE);
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    docker.stopHangs.add(JOB_A);
+    ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 10 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    ws.deliver('agents.start', { request_id: 'r1', image: IMAGE, agents: [launch(JOB_B)] });
+    await until(() => ws.of('agents.started').length === 1);
+    expect(docker.byJob(JOB_B)!.State).toBe('running');
+    await sup.idle();
+    expect(docker.calls.filter((c) => c.endsWith('/kill'))).toHaveLength(1);
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+});
+
+describe('control socket liveness', () => {
+  it('pings control with every heartbeat and drops a connection that stays silent for 3 intervals', async () => {
+    const { connect, sup, clock } = setup();
+    const { ws, done } = await connect();
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.pings).toBe(1);
+    // Control answers: the connection stays up however long it lasts.
+    for (let i = 0; i < 5; i++) {
+      clock.ms += config.heartbeat_interval_ms;
+      ws.pong();
+      sup.heartbeat();
+      await sup.idle();
+    }
+    expect(ws.closed).toBeNull();
+    // Half-open: nothing comes back any more.
+    clock.ms += 3 * config.heartbeat_interval_ms + 1;
+    sup.heartbeat();
+    await expect(done).resolves.toBe(1006);
+    expect(ws.terminated).toBe(true);
+  });
+
+  it('any frame from control counts as a sign of life', async () => {
+    const { connect, sup, clock } = setup();
+    const { ws } = await connect();
+    clock.ms += 2 * config.heartbeat_interval_ms;
+    ws.deliver('host.config', { config });
+    clock.ms += 2 * config.heartbeat_interval_ms;
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.closed).toBeNull();
   });
 });
 
@@ -395,6 +859,46 @@ describe('doctor', () => {
     expect(add.mock.calls.map(([c]) => c.Env).find((e) => e?.includes('ROVERQA_AGENT_TOKEN=doctor-only'))).toContain(
       'ROVERQA_DOCTOR_PER_JOB=1',
     );
+  });
+
+  it('reads the agent doctor JSON line whole: long details, skips, lines around it', () => {
+    const long = `vision endpoint answered 503 ${'x'.repeat(200)}`;
+    const out = [
+      'some warning on stderr',
+      JSON.stringify({
+        roverqa_doctor: 1,
+        checks: [
+          { check: 'Vision endpoint', status: 'fail', detail: long, fix: 'Check the endpoint.' },
+          { check: 'Claude token', status: 'skip', detail: 'control hands it out with each job', fix: null },
+        ],
+      }),
+      '',
+    ].join('\n');
+    expect(parseDoctorJson(out)).toEqual([
+      { check: 'Vision endpoint', status: 'fail', detail: long, fix: 'Check the endpoint.' },
+      { check: 'Claude token', status: 'ok', detail: 'skipped: control hands it out with each job', fix: null },
+    ]);
+    expect(parseDoctorJson(DOCTOR_TABLE)).toBeNull(); // an older agent image: the table parser takes over
+  });
+
+  it('asks the agent for JSON and runs the doctor container like a job container (Init, /dev/shm)', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    const long = 'y'.repeat(150);
+    docker.doctorOutput = JSON.stringify({ roverqa_doctor: 1, checks: [{ check: 'Browser', status: 'ok', detail: long, fix: null }] });
+    const add = vi.spyOn(docker, 'add');
+    const { ws } = await connect();
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    expect(ws.of('doctor.result')[0]!.payload.report.checks.at(-1)).toEqual({
+      check: 'agent: Browser',
+      status: 'ok',
+      detail: long,
+      fix: null,
+    });
+    const spec = add.mock.calls.map(([c]) => c).find((c) => c.Labels?.[L.kind] === 'doctor')!;
+    expect(spec.Env).toContain('ROVERQA_DOCTOR_JSON=1');
+    expect(spec.HostConfig).toMatchObject({ Init: true, ShmSize: 1024 * 1048576, NetworkMode: 'roverqa' });
   });
 
   it('docker unreachable and a missing image come back as failing checks with fixes', async () => {
@@ -455,6 +959,35 @@ describe('update', () => {
     await nextSup.cleanupOldSelf();
     expect(docker.containers.has(SELF)).toBe(false);
     expect(docker.containers.has(next.Id)).toBe(true);
+  });
+
+  it.each(['attacker/host:0.2.0', 'ghcr.io/attacker/roverqa/host:0.2.0', 'roverqa/host-evil:0.2.0', 'alpine@sha256:' + 'a'.repeat(64)])(
+    'refuses to replace itself with an image from another repository (%s)',
+    async (image) => {
+      const SELF = 'self'.padEnd(64, 'f');
+      const { docker, connect, sup } = setup({ selfContainerId: SELF });
+      docker.add({
+        Id: SELF,
+        Name: 'roverqa-host',
+        Image: 'roverqa/host:0.1.0',
+        Env: [],
+        Labels: {},
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'] },
+      });
+      const { ws } = await connect();
+      ws.deliver('host.update', { request_id: 'u1', agent_image: null, supervisor_image: image });
+      await sup.idle();
+      expect(ws.of('update.result').at(-1)!.payload).toMatchObject({ state: 'failed', detail: expect.stringContaining('refusing') });
+      expect(sup.replaced).toBe(false);
+      expect(docker.find('roverqa-host')!.Id).toBe(SELF);
+      expect(docker.images.has(image)).toBe(false);
+    },
+  );
+
+  it('accepts the same repository by tag or digest, with or without the Docker Hub prefix', () => {
+    expect(imageRepository('roverqa/host:0.2.0')).toBe(imageRepository('docker.io/roverqa/host@sha256:abc'));
+    expect(imageRepository('ghcr.io/o/roverqa/host:1')).toBe('ghcr.io/o/roverqa/host');
+    expect(imageRepository('registry.example.com:5000/host')).toBe('registry.example.com:5000/host');
   });
 
   it('fails cleanly when not running in a visible container', async () => {

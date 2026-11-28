@@ -1,0 +1,42 @@
+{
+  "grandpa": {
+    "file": "grandpa.svg",
+    "alt": "Older man with round glasses and a cardigan"
+  },
+  "toddler": {
+    "file": "toddler.svg",
+    "alt": "Toddler with two hair puffs"
+  },
+  "teen": {
+    "file": "teen.svg",
+    "alt": "Teenager in a hoodie wearing headphones"
+  },
+  "parent": {
+    "file": "parent.svg",
+    "alt": "Woman wearing a headscarf"
+  },
+  "power": {
+    "file": "power.svg",
+    "alt": "Young man with glasses and a dark t-shirt"
+  },
+  "admin": {
+    "file": "admin.svg",
+    "alt": "Woman with long hair in a blazer"
+  },
+  "screenreader": {
+    "file": "screenreader.svg",
+    "alt": "Man with dark glasses and curly hair"
+  },
+  "student": {
+    "file": "student.svg",
+    "alt": "Young woman with a long braid"
+  },
+  "saboteur": {
+    "file": "saboteur.svg",
+    "alt": "Person in a red beanie and a hoodie"
+  },
+  "owner": {
+    "file": "owner.svg",
+    "alt": "Bearded man in a blue shirt"
+  }
+}

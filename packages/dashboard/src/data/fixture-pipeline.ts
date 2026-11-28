@@ -6,7 +6,7 @@ const ACTIVE: Job['status'][] = ['assigned', 'starting', 'running', 'paused', 's
 const IN_PIPELINE: Finding['status'][] = ['repro_queued', 'repro_running', 'reproduced'];
 
 /** The stage a fixture finding is in, from its analysis (layered repro) or its last attempt. */
-export function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: ReproProgress | null = null): PipelineStage {
+function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: ReproProgress | null = null): PipelineStage {
   const a = f.repro_analysis;
   const stage = a?.status === 'running' ? a.stage : 'direct';
   const kind = stage === 'recorded' || stage === 'inferred' ? 'analysis' : 'repro';
@@ -61,7 +61,10 @@ export function fixturePipeline(
       attempts: done
         .filter((x) => x.ended_at)
         .map((x, i) => ({ index: i + 1, outcome: x.outcome, reason: x.reason ?? x.note ?? null, ended_at: x.ended_at })),
-      log: f.history.slice(-20).map((h) => ({ at: h.at, text: `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}` })),
+      log: f.history.slice(-20).map((h) => ({
+        at: h.at,
+        text: h.from === h.to && h.note ? h.note : `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
+      })),
     };
   };
   const otherJobs = data.jobs.filter((j) => !j.finding_id && (j.status === 'queued' || ACTIVE.includes(j.status)));
@@ -110,7 +113,7 @@ export function applyFixturePriority(findings: Finding[], findingId: string, pos
 // ------------------------------------------------------------------------------------------------ queue demo
 
 /** Live progress of the fixture's running repro job (what an agent's `repro.progress` would say). */
-export const FIXTURE_PROGRESS = new Map<string, ReproProgress>();
+const FIXTURE_PROGRESS = new Map<string, ReproProgress>();
 
 export const QUEUE_DEMO = {
   agent: 'agt_repro1',

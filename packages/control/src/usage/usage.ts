@@ -12,7 +12,7 @@ const HOUR = 3600_000;
 
 export class Usage {
   /** Called after new records or limit samples are stored (usage caps re-evaluate). */
-  onChange: (() => void) | null = null;
+  onChange: ((what: 'records' | 'limits') => void) | null = null;
 
   constructor(
     private db: Db,
@@ -26,13 +26,13 @@ export class Usage {
     const byProject = new Map<string, UsageRecord[]>();
     for (const r of fresh) byProject.set(r.project_id, [...(byProject.get(r.project_id) ?? []), r]);
     for (const [p, rs] of byProject) this.bus.publish(p, { type: 'usage.recorded', records: rs });
-    if (fresh.length > 0) this.onChange?.();
+    if (fresh.length > 0) this.onChange?.('records');
     return fresh;
   }
 
   ingestLimitSample(s: AccountLimitSample): void {
     upsert(this.db, 'account_limit_samples', { ...s }, 'IGNORE');
-    this.onChange?.();
+    this.onChange?.('limits');
   }
 
   summary(q: { from: string; to: string; bucket: 'hour' | 'day'; project_id?: string | undefined }): Summary {

@@ -1,18 +1,20 @@
 // End to end without network: mock control (WebSocket) → job.assign → JobRunner → fake claude → tool bridge →
 // session host (fake hands, mock vision) → steps/observations/usage back to control, all schema-validated.
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type JobAssignment, Step } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
-import { JobRunner, jobDeadline } from '../src/job.js';
+import { brainErrorDetail, JobRunner, jobDeadline } from '../src/job.js';
+import { VISION_FAILURE_LIMIT } from '../src/mcp/tool-failures.js';
+import { brainRepro } from '../src/repro/index.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
 import { resolveSecretRef } from '../src/util/secrets.js';
-import { VisionClient } from '../src/vision/client.js';
+import { type VisionCaller, VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, SCREENS } from './helpers/fixtures.js';
 import { MockControl, memoryMatcher } from './helpers/mock-control.js';
 import { MockVision } from './helpers/mock-vision.js';
@@ -149,5 +151,337 @@ describe('job runner against a mock control', () => {
     const seqs = [...control.stored.keys()].sort((x, y) => x - y);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
     await client.close();
+  });
+
+  it('fails the job with what to do next when claude is not logged in (no Claude token)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-nologin-'));
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+    };
+    // What the real CLI does without a token: a result line flagged as an error, no tool call, every turn.
+    const plan = [{ resultError: 'Not logged in · Please run /login', exitCode: 1 }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0002',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', steps: 0 });
+    expect(r.detail).toContain('Claude token missing or invalid');
+    expect(r.detail).toContain('Not logged in');
+    expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
+  });
+  it("sends the brain's stderr and the job's warnings to control's log with the job id", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-stderr-'));
+    const logs: { level: string; message: string; jobId: string | null }[] = [];
+    const link: ControlLink = {
+      sendDurable: () => {},
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+      sendLog: (level, message, jobId) => logs.push({ level, message, jobId }),
+    };
+    const plan = [{ stderr: 'Error: the MCP server exited (code 1)', resultError: 'Not logged in · Please run /login', exitCode: 1 }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const r = await new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0004',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    }).run();
+    expect(r.status).toBe('failed');
+    expect(logs).toContainEqual({ level: 'warn', message: 'claude: Error: the MCP server exited (code 1)', jobId: a.job.id });
+  });
+  it('ends the job after repeated vision failures, naming the endpoint, and tells control each one', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-vision-down-'));
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const logs: { level: string; message: string; jobId: string | null }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+      sendLog: (level, message, jobId) => logs.push({ level, message, jobId }),
+    };
+    const a = assignment(vision.url, { minutes: 5 });
+    const down: VisionCaller = {
+      endpoint: a.vision.insight,
+      call: async () => {
+        throw new Error('vision endpoint 503: model is overloaded');
+      },
+    };
+    const plan = [{ tools: Array.from({ length: 12 }, () => ({ name: 'look' })), text: 'Looked.' }];
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0003',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: down,
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r.status).toBe('failed');
+    expect(r.detail).toContain(`vision endpoint ${a.vision.insight.name} failing`);
+    expect(r.detail).toContain('503');
+    expect(r.detail).toContain('Settings → Health');
+    const toolLogs = logs.filter((l) => l.message.startsWith('tool look failed'));
+    expect(toolLogs).toHaveLength(VISION_FAILURE_LIMIT);
+    expect(toolLogs.every((l) => l.jobId === a.job.id && l.level === 'warn')).toBe(true);
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
+  });
+  it('fails the job when Claude hits its usage limit mid-job, instead of reporting a clean run', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-usage-limit-'));
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    const plan = [{ tools: [{ name: 'look' }] }, { resultError: 'Claude AI usage limit reached|1796097600' }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0005',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', steps: 1 });
+    expect(r.detail).toMatch(/^Claude usage limit reached/);
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed' });
+  });
+
+  it('records the brain usage of a part that is stopped before it sends a result', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-stopped-'));
+    const sent: { type: string; payload: unknown }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    // Two assistant messages (look, act), then the part hangs: no result line, like a part killed at the deadline.
+    const plan = [{ tools: [{ name: 'look' }, { name: 'act', args: { instruction: 'open the first task' } }], hang: true }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0003',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, [{ after: SCREENS.detail }]),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const done = runner.run();
+    // The fake CLI writes its rate-limit line after both assistant messages, right before it hangs. Stream lines are
+    // handled in order, so once its account_limits frame is out, the runner has counted both messages' usage.
+    // Stopping earlier (e.g. on the act's step) raced the second message under load.
+    const t0 = Date.now();
+    while (!sent.some((f) => f.type === 'account_limits')) {
+      if (Date.now() - t0 > 15_000) throw new Error('the fake CLI never reached its hang (no account_limits frame)');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    runner.stop(100);
+    await done;
+    const brain = sent
+      .filter((f) => f.type === 'usage')
+      .flatMap((f) => (f.payload as { records: { source: string }[] }).records)
+      .filter((u) => u.source === 'brain');
+    // Before: nothing (only a result recorded usage). Now: one record per cut-off part, with its two messages' usage
+    // and no cost (the CLI reports cost only in the result).
+    const parts = Number(readFileSync(path.join(dir, 'count'), 'utf8'));
+    expect(parts).toBeGreaterThan(0);
+    expect(brain).toHaveLength(parts);
+    for (const u of brain)
+      expect(u).toMatchObject({
+        purpose: 'brain_turn',
+        model: 'fake-sonnet',
+        input_tokens: 10,
+        output_tokens: 80,
+        cache_read_tokens: 2000,
+        cache_write_tokens: 200,
+        cost_usd: null,
+      });
+  }, 30_000);
+});
+
+describe('job stop with a browser that never closes', () => {
+  let vision2: MockVision;
+  beforeAll(async () => {
+    vision2 = await new MockVision().start();
+  });
+  afterAll(async () => {
+    await vision2.stop();
+  });
+
+  it('still sends a terminal status soon after the stop grace', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-hungclose-'));
+    const sent: { type: string; payload: { status?: string } }[] = [];
+    const logs: string[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string } });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    class StuckHands extends FakeHands {
+      override close(): Promise<void> {
+        return new Promise(() => {});
+      }
+    }
+    const plan = [{ tools: [{ name: 'look' }], hang: true }];
+    const base = assignment(vision2.url, { minutes: 5 });
+    const a = { ...base, timeouts: { ...base.timeouts, stop_grace_ms: 200 } };
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0005',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new StuckHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+      closeTimeoutMs: 300,
+      log: (m) => logs.push(m),
+    });
+    const done = runner.run();
+    const t0 = Date.now();
+    while (!sent.some((f) => f.type === 'step') && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 50));
+    runner.stop(100);
+    const stoppedAt = Date.now();
+    const r = await done;
+    expect(r.status).toBe('cancelled');
+    expect(Date.now() - stoppedAt).toBeLessThan(3000);
+    expect(sent.at(-1)).toMatchObject({ type: 'job.status', payload: { status: 'cancelled' } });
+    expect(logs.join('\n')).toMatch(/browser did not close within 0\.3 s/);
+  }, 20_000);
+});
+
+describe('job setup failures', () => {
+  it('fail the job with a reason and release its secrets when the work dir cannot be made', async () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'job-setup-')), 'not-a-dir');
+    writeFileSync(file, '');
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+    };
+    const a = {
+      ...assignment('http://127.0.0.1:1/', { minutes: 5 }),
+      secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok-setup-5678' }],
+    };
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0004',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      workDir: file,
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', sessions: 0, steps: 0 });
+    expect(r.detail).toMatch(/^job setup failed: ENOTDIR/);
+    expect(sent.at(-1)).toEqual({ type: 'job.status', payload: { job_id: a.job.id, status: 'failed', detail: r.detail } });
+    expect(resolveSecretRef('secret:CLAUDE_CODE_OAUTH_TOKEN')).toBeNull();
+  });
+});
+
+describe('brainErrorDetail', () => {
+  it('points auth errors at the Claude token secret and keeps other errors as they are', () => {
+    expect(brainErrorDetail('Invalid API key · Please run /login')).toMatch(/^Claude token missing or invalid .*claude setup-token/);
+    expect(brainErrorDetail('API Error: 500 internal')).toBe('the brain made no move (claude said: "API Error: 500 internal")');
+  });
+
+  it('names a usage limit and a rate limit, so a cut-short job never reads as a clean run', () => {
+    expect(brainErrorDetail('Claude AI usage limit reached|1796097600')).toMatch(/^Claude usage limit reached \(resets 2026-/);
+    expect(brainErrorDetail('API Error: 429 rate_limit_error')).toMatch(/^Claude rate limit or overload/);
+    expect(brainErrorDetail('API Error: 529 overloaded_error')).toMatch(/^Claude rate limit or overload/);
+  });
+});
+
+describe('brain-guided repro attempt', () => {
+  const plan = { title: 'Bug', reported_steps: 'open the first task', expected: 'x', actual: 'y' } as never;
+
+  async function attempt(outcome: 'completed' | 'gave_up' | 'blocked') {
+    const dir = mkdtempSync(path.join(tmpdir(), `brain-repro-${outcome}-`));
+    const link: ControlLink = {
+      sendDurable: () => {},
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    const steps = [{ tools: [{ name: 'done', args: { outcome, summary: `brain says ${outcome}` } }] }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const hands = new FakeHands(SCREENS.list, []);
+    const brain = brainRepro(
+      {
+        assignment: a,
+        link,
+        agentId: 'agt_mock0004',
+        platform: 'linux-container',
+        appUrl: 'http://127.0.0.1:1/',
+        claudeBin: FAKE_CLAUDE,
+        mcpCommand: { command: 'unused', args: [] },
+        makeHands: async () => hands,
+        vision: new VisionClient(a.vision.insight),
+        env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(steps) },
+      },
+      () => false,
+    );
+    return brain.run(hands, plan);
+  }
+
+  it('counts only a brain that says it reached the trigger', async () => {
+    expect((await attempt('completed')).ok).toBe(true);
+  });
+
+  it('a brain that gave up or was blocked never reached the symptom: its screen is not judged', async () => {
+    expect((await attempt('gave_up')).ok).toBe(false);
+    expect((await attempt('blocked')).ok).toBe(false);
   });
 });

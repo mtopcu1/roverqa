@@ -1,14 +1,26 @@
 // Settings › Agents & hosts: summary cards, the hosts table with a row menu, and the Add host dialog.
+
 import type { Host } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { fmtSpan } from '../../data/format.js';
-import { useAgentSessions, useM, useNow, useQ } from '../../data/hooks.js';
-import { hostAgents, hostBadge, hostDot, hostLoad, hostsSummary, lastSeen, platformLabel, shortImage } from '../../data/settings-view.js';
+import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../../data/hooks.js';
+import {
+  hostAgents,
+  hostBadge,
+  hostDot,
+  hostLoad,
+  hostSlotRows,
+  hostsSummary,
+  hostUpdateLine,
+  lastSeen,
+  platformLabel,
+  shortImage,
+} from '../../data/settings-view.js';
 import { AddHostDialog } from './AddHost.js';
-import { CopyButton, Dot, SettingsPage } from './common.js';
-
-const HOST_INVALIDATE = ['listHosts', 'getHost', 'listAgents', 'getHealthChecks'] as const;
+import { CopyButton, Dot, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
 export function HostsSection() {
   const [adding, setAdding] = useState(false);
@@ -24,9 +36,42 @@ export function HostsSection() {
     >
       <HostsSummary />
       <HostsTable />
+      <ReserveSlots />
       <RunningJobs />
       {adding && <AddHostDialog onClose={() => setAdding(false)} />}
     </SettingsPage>
+  );
+}
+
+/**
+ * Slots kept free for verification (project setting): discovery and missions never take the last N free slots, so
+ * replays and cause analysis start without waiting. Off below 2 slots in total. docs/agent-hosts.md#reserved-slots
+ */
+function ReserveSlots() {
+  const projectId = useProjectId();
+  const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
+  const update = useM('updateProject');
+  const [n, setN, dirty] = useDraft<number>(project.data?.reserve_verification_slots);
+  if (!project.data || n === undefined) return null;
+  return (
+    <Section title="Slots kept for verification" testId="reserve-form">
+      <div className="form-grid">
+        <NumField
+          label="Free slots discovery and missions leave alone"
+          value={n}
+          min={0}
+          onChange={(v) => setN(Math.max(0, Math.min(16, v ?? 0)))}
+          hint="Replays and cause analysis take them first. 0 = off; no reserve below 2 slots in total. Also in Launch › More options."
+        />
+      </div>
+      <SaveRow
+        dirty={dirty}
+        pending={update.isPending}
+        saved={update.isSuccess}
+        error={update.error}
+        onSave={() => update.mutate({ params: { project_id: project.data!.id }, body: { reserve_verification_slots: n } })}
+      />
+    </Section>
   );
 }
 
@@ -66,7 +111,7 @@ function RunningJobs() {
 }
 
 function HostsSummary() {
-  const hosts = useQ('listHosts', {}, { refetchInterval: 5_000 });
+  const hosts = useQ('listHosts', {}, { refetchInterval: 30_000 });
   const now = useNow(10_000);
   const s = hostsSummary(hosts.data ?? [], now);
   return (
@@ -94,8 +139,9 @@ function SummaryCard({ label, value, tone, title }: { label: string; value: stri
   );
 }
 
+// Kept current by host.updated on the live feed (containers start and go); the poll is only a fallback.
 function HostsTable() {
-  const hosts = useQ('listHosts', {}, { refetchInterval: 5_000 });
+  const hosts = useQ('listHosts', {}, { refetchInterval: 30_000 });
   const now = useNow(1000);
   const list = hosts.data ?? [];
   return (
@@ -113,7 +159,9 @@ function HostsTable() {
               <th>Version</th>
               <th>Last seen</th>
               <th>Status</th>
-              <th aria-label="Actions" />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -134,6 +182,7 @@ function HostRows({ h, now }: { h: Host; now: number }) {
   const load = hostLoad(h);
   const badge = hostBadge(h);
   const problem = h.problem && h.status !== 'pending' ? h.problem : null;
+  const upd = hostUpdateLine(h);
   return (
     <>
       <tr className={problem ? 'has-fix' : ''} data-testid="host-row">
@@ -157,7 +206,14 @@ function HostRows({ h, now }: { h: Host; now: number }) {
             <span className="muted">—</span>
           )}
         </td>
-        <td className="secondary">{h.version ?? '—'}</td>
+        <td className="secondary">
+          {h.version ?? '—'}
+          {upd && (
+            <div className={`meta update-line ${upd.tone}`} data-testid="host-update" title={upd.text}>
+              {upd.text}
+            </div>
+          )}
+        </td>
         <td className="secondary">{lastSeen(h.last_seen_at, now)}</td>
         <td>
           <Badge tone={badge.tone}>{badge.label}</Badge>
@@ -166,6 +222,7 @@ function HostRows({ h, now }: { h: Host; now: number }) {
           <HostMenu h={h} />
         </td>
       </tr>
+      {h.status !== 'pending' && h.status !== 'revoked' && h.platform !== 'manual' && <HostSlots h={h} now={now} />}
       {problem && (
         <tr className="fix-row" data-testid="host-fix">
           <td colSpan={8}>
@@ -183,18 +240,54 @@ function HostRows({ h, now }: { h: Host; now: number }) {
   );
 }
 
+/** The host's containers and the job each one runs. They appear and go away live. */
+function HostSlots({ h, now }: { h: Host; now: number }) {
+  const rows = hostSlotRows(h, now);
+  return (
+    <tr className="slots-row" data-testid="host-slots">
+      <td colSpan={8}>
+        {rows.length === 0 ? (
+          <span className="meta">No containers: {h.max_agents === 0 ? 'max agents is 0' : 'waiting for queued jobs'}</span>
+        ) : (
+          <ul className="host-slots" aria-label={`Containers on ${h.name}`}>
+            {rows.map((r) => (
+              <li key={r.key} className="host-slot" data-testid="host-slot">
+                <Dot tone={r.tone} />
+                <span className="slot-state secondary">{r.state}</span>
+                <span className="slot-kind meta">{r.kind}</span>
+                <span className="slot-label ellipsis" title={r.label}>
+                  {r.href ? (
+                    <Link className="slot-link" to={r.href}>
+                      {r.label}
+                    </Link>
+                  ) : (
+                    r.label
+                  )}
+                </span>
+                <span className="mono meta" title="Container">
+                  {r.container}
+                </span>
+                <span className="meta slot-age">{fmtSpan(r.age)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 type MenuMode = 'menu' | 'max' | 'remove' | null;
 
 function HostMenu({ h }: { h: Host }) {
   const [mode, setMode] = useState<MenuMode>(null);
   const [max, setMax] = useState(h.max_agents);
   const ref = useRef<HTMLDivElement>(null);
-  const inv = [...HOST_INVALIDATE];
-  const update = useM('updateHost', inv);
-  const doctor = useM('runHostDoctor', inv);
-  const software = useM('updateHostSoftware', inv);
-  const revoke = useM('revokeHost', inv);
-  const remove = useM('removeHost', inv);
+  const update = useM('updateHost');
+  const doctor = useM('runHostDoctor');
+  const software = useM('updateHostSoftware');
+  const revoke = useM('revokeHost');
+  const remove = useM('removeHost');
   const connected = h.status === 'online' || h.status === 'degraded';
   const params = { host_id: h.id };
   const close = () => setMode(null);
@@ -242,25 +335,30 @@ function HostMenu({ h }: { h: Host }) {
           <button type="button" role="menuitem" onClick={() => setMode('max')}>
             Set max agents
           </button>
-          <button type="button" role="menuitem" disabled={!connected} onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
-            Run doctor
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!connected}
-            onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
-          >
-            Update
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={h.status === 'revoked'}
-            onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
-          >
-            {h.draining ? 'Stop draining' : 'Drain'}
-          </button>
+          {/* Doctor and update run on the host: only offered while it is connected. */}
+          {connected && (
+            <>
+              <button type="button" role="menuitem" onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
+                Run doctor
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
+              >
+                Update
+              </button>
+            </>
+          )}
+          {h.status !== 'revoked' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
+            >
+              {h.draining ? 'Stop draining' : 'Drain'}
+            </button>
+          )}
           <button type="button" role="menuitem" className="danger" onClick={() => setMode('remove')}>
             Revoke & remove
           </button>
@@ -311,7 +409,7 @@ function HostMenu({ h }: { h: Host }) {
           </div>
         </div>
       )}
-      {err && mode && <div className="menu-error notice danger">{err instanceof Error ? err.message : String(err)}</div>}
+      {err && mode && <div className="menu-error notice danger">{errorMessage(err)}</div>}
     </div>
   );
 }

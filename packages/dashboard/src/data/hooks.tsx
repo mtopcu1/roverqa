@@ -1,9 +1,19 @@
 // React glue: the Api in context, typed query/mutation hooks keyed by operationId, and the live-feed subscription
 // that keeps the query cache fresh.
-import type { AgentSession, ApiResponse, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
-import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
+import {
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { Api, CallArgs } from './api.js';
+import { withFinding } from './file-issue.js';
+import { invalidateAfter } from './freshness.js';
 
 interface Ctx {
   api: Api;
@@ -45,15 +55,80 @@ export function useQ<O extends OperationId>(op: O, args: CallArgs<O> | null, opt
   });
 }
 
-/** Typed mutation for one route; invalidates the listed operations on success. */
-export function useM<O extends OperationId>(op: O, invalidate: OperationId[] = []) {
+type PagedOp = 'listFindings' | 'listRuns';
+
+/**
+ * A paged list (newest first) that loads more pages on request. `data` has the shape of one page (`items` of every
+ * page loaded so far, and the first page's `total`), so views read it like a `useQ` list; `loadMore` fetches the next
+ * page and `hasMore` says whether there is one. Live events invalidate it like the single-page query (same key
+ * prefix), which refetches every page loaded.
+ */
+export function usePagedList<O extends PagedOp>(op: O, args: CallArgs<O> | null) {
+  const api = useApi();
+  const q = useInfiniteQuery({
+    queryKey: [...qk(op, args ?? undefined), 'pages'],
+    queryFn: ({ pageParam }) =>
+      api.call(op, { ...args, query: { ...args?.query, cursor: pageParam } } as unknown as CallArgs<O>) as Promise<{
+        items: unknown[];
+        page: { next_cursor: string | null; total?: number };
+      }>,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.page.next_cursor ?? undefined,
+    enabled: args !== null,
+  });
+  const pages = q.data?.pages;
+  const data = pages
+    ? ({
+        items: pages.flatMap((p) => p.items),
+        page: { next_cursor: pages.at(-1)?.page.next_cursor ?? null, total: pages[0]?.page.total },
+      } as unknown as ApiResponse<O>)
+    : undefined;
+  return {
+    data,
+    isLoading: q.isLoading,
+    error: q.error,
+    refetch: q.refetch,
+    hasMore: q.hasNextPage,
+    loadingMore: q.isFetchingNextPage,
+    loadMore: () => q.fetchNextPage(),
+  };
+}
+
+/**
+ * Typed mutation for one route. On success it invalidates what the freshness table (`AFFECTS`) lists for `op`, so every
+ * page that runs the same write refreshes the same views. `extra` adds queries outside the table; prefer the table.
+ */
+export function useM<O extends OperationId>(op: O, extra: readonly OperationId[] = []) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: CallArgs<O>) => api.call(op, args),
-    onSuccess: () => {
-      for (const o of invalidate) qc.invalidateQueries({ queryKey: [o] });
+    onSuccess: () => invalidateAfter(qc, op, extra),
+  });
+}
+
+/**
+ * File a confirmed finding as a GitHub issue. Control answers with the filed finding (issue included), so it goes into
+ * every cached findings list and the finding's own query at once; the page shows "Open issue #N" without waiting for a
+ * refetch. The finding queries are invalidated either way (a 409 means someone else filed it: show that too).
+ */
+export function useFileIssue() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (findingId: string) =>
+      api.call('findingAction', { params: { finding_id: findingId }, body: { action: 'file_issue', note: null } }),
+    onSuccess: (f) => {
+      // Single pages (useQ) and paged lists (usePagedList) of findings.
+      type Page = ApiResponse<'listFindings'>;
+      qc.setQueriesData({ queryKey: ['listFindings'] }, (old: unknown) => {
+        const d = old as Page | InfiniteData<Page> | undefined;
+        if (d && 'pages' in d) return { ...d, pages: d.pages.map((p) => withFinding(p, f) ?? p) };
+        return withFinding(d, f);
+      });
+      qc.setQueryData(qk('getFinding', { params: { finding_id: f.id } }), f);
     },
+    onSettled: () => invalidateAfter(qc, 'findingAction'),
   });
 }
 
@@ -156,18 +231,52 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
     case 'usage.cap':
       inv('getUsageCaps', 'listUsageCapEvents');
       break;
+    case 'host.updated': {
+      // In place, so containers appear and disappear on the Hosts page as they start and go.
+      const key = qk('listHosts', {});
+      const list = qc.getQueryData<Host[]>(key);
+      if (list) {
+        const i = list.findIndex((h) => h.id === e.host.id);
+        qc.setQueryData<Host[]>(key, i < 0 ? [...list, e.host] : list.map((h, j) => (j === i ? e.host : h)));
+      }
+      qc.setQueryData(qk('getHost', { params: { host_id: e.host.id } }), e.host);
+      inv('listAgents');
+      break;
+    }
   }
+}
+
+/**
+ * Keep the query cache in step with the project's live feed. After a reconnect every cached view is fetched again:
+ * what happened while the feed was down never arrives as an event. When the feed closed because the session ended,
+ * who is signed in is checked again, so the sign-in form comes back. Exported for tests.
+ */
+export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLive?: (live: boolean) => void): () => void {
+  return api.subscribe(
+    projectId,
+    (e) => applyLiveEvent(qc, e),
+    () => void qc.invalidateQueries(),
+    onLive,
+    () => void qc.invalidateQueries({ queryKey: ['getMe'] }),
+  );
 }
 
 /** Subscribe to the project's live feed for the lifetime of the app. */
 export function LiveBridge() {
   const { api, projectId } = useApiCtx();
   const qc = useQueryClient();
+  const [live, setLive] = useState(true);
   useEffect(() => {
     if (!projectId) return;
-    return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
+    setLive(true);
+    return subscribeLive(api, projectId, qc, setLive);
   }, [api, projectId, qc]);
-  return null;
+  if (live) return null;
+  return (
+    <div className="notice warn live-paused" role="status" data-testid="live-paused">
+      Live updates paused: reconnecting to control… If this stays, check that control is running.
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------ pipeline
@@ -187,7 +296,13 @@ export interface AgentContext {
 }
 
 /** For each agent with a job: the job and its latest session (via the job's run). */
-export function useAgentSessions(): { rows: AgentContext[]; agents: ApiResponse<'listAgents'>; loading: boolean } {
+export function useAgentSessions(): {
+  rows: AgentContext[];
+  agents: ApiResponse<'listAgents'>;
+  loading: boolean;
+  /** The agent list query, for its loading and error states. */
+  query: ReturnType<typeof useQ<'listAgents'>>;
+} {
   const api = useApi();
   const agents = useQ('listAgents', {});
   const list = agents.data ?? [];
@@ -213,5 +328,10 @@ export function useAgentSessions(): { rows: AgentContext[]; agents: ApiResponse<
     const session = own.sort((x, y) => y.index - x.index)[0] ?? null;
     return { agentId: a.id, job, session };
   });
-  return { rows, agents: list, loading: agents.isLoading || jobs.some((j) => j.isLoading) || sessions.some((r) => r.isLoading) };
+  return {
+    rows,
+    agents: list,
+    loading: agents.isLoading || jobs.some((j) => j.isLoading) || sessions.some((r) => r.isLoading),
+    query: agents,
+  };
 }

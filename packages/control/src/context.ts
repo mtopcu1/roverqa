@@ -2,8 +2,16 @@
 
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { type ControlConfig, ControlConfig as ControlConfigSchema, HELLO_TIMEOUT_MS, type JobAssignment } from '@roverqa/shared';
+import { join, resolve } from 'node:path';
+import {
+  type ControlConfig,
+  ControlConfig as ControlConfigSchema,
+  HELLO_TIMEOUT_MS,
+  type JobAssignment,
+  type Logger,
+  makeLogger,
+} from '@roverqa/shared';
+import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
 import { BlobStore } from './blobs.js';
 import { loadSecretKey, parseKey } from './credentials/crypto.js';
@@ -15,7 +23,7 @@ import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
-import { Findings } from './findings/findings.js';
+import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
 import type { FetchLike } from './github/client.js';
@@ -26,7 +34,7 @@ import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './he
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
-import { VERSION } from './http/handlers.js';
+import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
@@ -37,10 +45,14 @@ import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
+import { logLifecycle } from './util/lifecycle-log.js';
+import { PeriodicTasks } from './util/periodic.js';
 import { AgentHub } from './ws/hub.js';
 
 export interface ControlOptions {
   config?: Partial<ControlConfig>;
+  /** Control's environment for `env:` secret refs and `ROVERQA_SECRET_<NAME>`; default `process.env`. */
+  env?: NodeJS.ProcessEnv;
   /** SQLite file; default <data_dir>/control.db. ':memory:' for tests. */
   dbPath?: string;
   /** Directory with the dashboard's built files (index.html). null = don't serve. */
@@ -59,9 +71,15 @@ export interface ControlOptions {
    * one. Only an in-memory database (tests) gets a random throwaway key.
    */
   encryptionKey?: string;
+  /**
+   * Blob storage limits: total bytes of stored blobs, and free disk space to keep on the data volume. Defaults:
+   * ROVERQA_BLOB_QUOTA_GB (50) and ROVERQA_BLOB_MIN_FREE_GB (1). An upload past either is refused with 507.
+   */
+  blobQuotaBytes?: number;
+  blobMinFreeBytes?: number;
   /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
   supervisorImage?: string;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
   /** HTTP client for health checks (tests inject a fake; no network in CI). */
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
@@ -93,6 +111,7 @@ export class Control {
   readonly githubTokens: GitHubTokenProvider;
   readonly reproPdf: ReproPdfService;
   private sweepTimer: NodeJS.Timeout | null = null;
+  private readonly dirLock: DataDirLock | null;
   readonly usage: Usage;
   readonly caps: UsageCapService;
   readonly runs: Runs;
@@ -106,17 +125,22 @@ export class Control {
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
+  /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
+  readonly periodic: PeriodicTasks;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
     this.config = ControlConfigSchema.parse({ public_url: 'http://localhost:8640', ...opts.config });
     this.clock = opts.clock ?? systemClock;
-    this.log = redactingLog(opts.log ?? defaultLog, this.redactor);
+    this.log = redactingLog(opts.log ?? makeLogger('control'), this.redactor);
+    this.periodic = new PeriodicTasks(this.clock, this.log);
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
     if (dbPath !== ':memory:') mkdirSync(dataDir, { recursive: true });
+    // One control process per data dir (two would both schedule, sweep and file issues), taken before anything is touched.
+    this.dirLock = dbPath !== ':memory:' ? lockDataDir(dataDir) : null;
     this.db = openDb(dbPath);
-    migrate(this.db);
+    migrate(this.db, undefined, this.log);
     this.embedder = opts.embedder ?? new E5Embedder(this.config.embedder.model, join(dataDir, 'models'));
     this.store = new RawStore(this.db);
     this.auth = new Auth(this.db, this.clock);
@@ -133,6 +157,7 @@ export class Control {
       this.redactor,
       () => configRefs(this.settings.get(), this.store.projects()),
       (m) => this.log('warn', m),
+      opts.env ?? process.env,
     );
     const githubFetch = opts.githubFetch ?? (fetch as unknown as FetchLike);
     this.githubTokens = new GitHubTokenProvider({
@@ -142,7 +167,10 @@ export class Control {
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });
-    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock);
+    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, {
+      quotaBytes: opts.blobQuotaBytes ?? gbFromEnv('ROVERQA_BLOB_QUOTA_GB', process.env.ROVERQA_BLOB_QUOTA_GB, 50),
+      minFreeBytes: opts.blobMinFreeBytes ?? gbFromEnv('ROVERQA_BLOB_MIN_FREE_GB', process.env.ROVERQA_BLOB_MIN_FREE_GB, 1),
+    });
     this.map = new MapEngine({
       db: this.db,
       embedder: this.embedder,
@@ -150,11 +178,12 @@ export class Control {
       bus: this.bus,
       embedderConfig: () => this.settings.get().embedder,
       readImage: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+      log: (msg) => this.log('warn', msg),
     });
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
-    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
+    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
     this.appInstances = new AppInstances({
       db: this.db,
@@ -210,6 +239,7 @@ export class Control {
       clock: this.clock,
       bus: this.bus,
       attempts: () => this.settings.get().findings.repro_attempts,
+      waitReason: (jobId) => this.runs.waitReason(jobId),
     });
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
@@ -225,7 +255,13 @@ export class Control {
       }
     };
     // New usage → re-check caps and act now, not on the next tick.
-    this.usage.onChange = () => this.runs.tick();
+    // A limit sample (rare) can trip or clear the account caps: tick now. Usage records (about two per agent step)
+    // can only trip a vision-call cap: caps check that at once, and dispatch runs at most once per 250 ms.
+    this.usage.onChange = (what) => {
+      if (what === 'limits') return this.runs.tick();
+      this.caps.onUsage();
+      this.runs.scheduleTick();
+    };
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -257,7 +293,9 @@ export class Control {
       heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
       stopGraceMs: () => this.settings.get().timeouts.stop_grace_ms,
       supervisorImage: opts.supervisorImage ?? process.env.ROVERQA_HOST_IMAGE,
+      bus: this.bus,
       log: this.log,
+      redact: (text) => this.redactor.string(text),
     });
     this.hosts.agents = this.hub;
     this.runs.placer = this.hosts;
@@ -271,6 +309,8 @@ export class Control {
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
+    // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
+    logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
     this.health = new HealthService(
       {
         db: this.db,
@@ -283,8 +323,11 @@ export class Control {
           const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
           return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
         },
+        hosts: () => this.hosts.list(),
+        visionActive: () => this.runs.visionLoad(),
+        periodicFailures: () => this.periodic.failing(),
         dataDir,
-        version: VERSION,
+        version: controlVersion(),
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
         validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
         githubApi: opts.githubApi ?? 'https://api.github.com',
@@ -292,31 +335,118 @@ export class Control {
       },
       this.store,
       this.bus,
-      (m) => this.log('warn', m),
+      this.log,
     );
+    // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
+    this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
+    this.assertWired();
+    this.dirLock?.ready();
+  }
+
+  /** Throws when a service wired after construction is missing a wire: calls through it would otherwise do nothing. */
+  assertWired(): void {
+    const wires: Record<string, unknown> = {
+      'runs.link': this.runs.link,
+      'runs.instances': this.runs.instances,
+      'runs.reproPlan': this.runs.reproPlan,
+      'runs.reproAnalysis': this.runs.reproAnalysis,
+      'runs.failOnReject': this.runs.failOnReject,
+      'runs.caps': this.runs.caps,
+      'runs.placer': this.runs.placer,
+      'runs.onRunEnded': this.runs.onRunEnded,
+      'runs.visionHealth': this.runs.visionHealth,
+      'caps.actions': this.caps.actions,
+      'usage.onChange': this.usage.onChange,
+      'findings.flow': this.findings.flow === noopFindingsFlow ? null : this.findings.flow,
+      'hosts.agents': this.hosts.agents,
+      'hosts.link': this.hosts.link,
+    };
+    const missing = Object.entries(wires)
+      .filter(([, v]) => v === null || v === undefined)
+      .map(([k]) => k);
+    if (missing.length > 0) throw new Error(`control wiring incomplete: ${missing.join(', ')}`);
   }
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
   startFindingsSweep(everyMs = 10 * 60_000): void {
+    const sweep = this.periodic.wrap('findings.sweep', () => this.findingsFlow.sweep());
+    // rover:intended / closed issues (docs/issue-format.md).
+    const sync = this.periodic.wrap('issues.sync', () => this.findingsFlow.syncAllIssues());
+    // Once now: finish verifications a crash or a throw left half-way (stored verdicts, repro jobs that ended unseen).
+    if (!this.sweepTimer)
+      this.findingsFlow.reconcile().catch((e) => this.log('error', 'findings reconcile at start failed', { error: String(e) }));
     this.sweepTimer ??= setInterval(() => {
-      this.findingsFlow.sweep().catch((e) => this.log('error', 'findings sweep failed', { error: String(e) }));
-      // rover:intended / closed issues (docs/issue-format.md).
-      this.findingsFlow.syncAllIssues().catch((e) => this.log('error', 'issue sync failed', { error: String(e) }));
+      sweep();
+      sync();
     }, everyMs);
     this.sweepTimer.unref?.();
   }
 
   close(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.runs.close();
     this.pipeline.close();
+    this.map.close();
     this.hostHub.closeAll();
     this.hub.closeAll();
     this.db.close();
+    this.dirLock?.release();
   }
 }
 
-function defaultLog(level: string, msg: string, extra?: Record<string, unknown>): void {
-  const line = JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra });
-  if (level === 'error' || level === 'warn') console.error(line);
-  else if (level !== 'debug') console.log(line);
+interface DataDirLock {
+  /** The control that took it started: a later open in this process is refused. */
+  ready(): void;
+  release(): void;
+}
+
+/** Locks held by this process, by data dir; `ready` false = the control that took it failed to start. */
+const heldLocks = new Map<string, { db: Database.Database; ready: boolean }>();
+
+/**
+ * Lock a data dir for this process: an exclusive SQLite lock on `<data_dir>/control.lock`, held while control runs.
+ * The OS drops it when the process ends, so a crash never blocks the next start; it holds across containers that share
+ * the volume. A second control on the dir throws "in use".
+ */
+export function lockDataDir(dir: string): DataDirLock {
+  const key = resolve(dir);
+  const file = join(dir, 'control.lock');
+  const stale = heldLocks.get(key);
+  if (stale && !stale.ready) {
+    stale.db.close();
+    heldLocks.delete(key);
+  }
+  const inUse = () => new Error(`data dir ${dir} is in use by another control process (lock ${file})`);
+  if (heldLocks.has(key)) throw inUse();
+  const db = new Database(file, { timeout: 0 });
+  try {
+    db.pragma('locking_mode = EXCLUSIVE');
+    db.exec('CREATE TABLE IF NOT EXISTS holder (pid INTEGER, at TEXT)');
+    db.exec('BEGIN EXCLUSIVE');
+    db.prepare('DELETE FROM holder').run();
+    db.prepare('INSERT INTO holder (pid, at) VALUES (?, ?)').run(process.pid, new Date().toISOString());
+    db.exec('COMMIT');
+  } catch (e) {
+    db.close();
+    if ((e as { code?: string }).code?.startsWith('SQLITE_BUSY') || (e as { code?: string }).code === 'SQLITE_LOCKED') throw inUse();
+    throw e;
+  }
+  const entry = { db, ready: false };
+  heldLocks.set(key, entry);
+  return {
+    ready: () => {
+      entry.ready = true;
+    },
+    release: () => {
+      if (heldLocks.get(key) === entry) heldLocks.delete(key);
+      db.close();
+    },
+  };
+}
+
+/** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */
+function gbFromEnv(name: string, raw: string | undefined, fallback: number): number {
+  const gb = raw === undefined || raw.trim() === '' ? fallback : Number(raw);
+  if (!Number.isFinite(gb) || gb < 0) throw new Error(`${name} must be a number of GB (0 = no limit), got "${raw}"`);
+  return Math.round(gb * 1024 ** 3);
 }

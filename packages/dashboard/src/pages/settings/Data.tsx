@@ -7,7 +7,7 @@ import { NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js'
 export function DataSection() {
   const health = useQ('getHealthChecks', {}, { refetchInterval: 60_000 });
   const settings = useQ('getSettings', {});
-  const save = useM('updateSettings', ['getSettings', 'getHealthChecks']);
+  const save = useM('updateSettings');
   const [e, setE, dirty] = useDraft<EmbedderConfig>(settings.data?.embedder);
   const control = health.data?.checks.find((c) => c.kind === 'control');
   const embedder = health.data?.checks.find((c) => c.kind === 'embedder');
@@ -29,6 +29,7 @@ export function DataSection() {
         </div>
       </Section>
       {e && (
+        // Limits as in control's EmbedderConfig (thresholds 0-1, at most 10 candidates).
         <Section title="Screen embedder" testId="embedder-form" right={embedder?.metric && <span className="meta">{embedder.metric}</span>}>
           <div className="form-grid">
             <label className="field">
@@ -38,6 +39,7 @@ export function DataSection() {
             <NumField label="Dimensions" min={1} value={e.dims} onChange={(v) => setE({ ...e, dims: v ?? 1 })} />
             <NumField
               label="Same screen above"
+              max={1}
               min={0}
               step={0.001}
               value={e.match_threshold}
@@ -45,6 +47,7 @@ export function DataSection() {
             />
             <NumField
               label="Grey zone from"
+              max={1}
               min={0}
               step={0.001}
               value={e.grey_zone_floor}
@@ -52,12 +55,14 @@ export function DataSection() {
             />
             <NumField
               label="Grey-zone candidates"
+              max={10}
               min={1}
               value={e.grey_zone_candidates}
               onChange={(v) => setE({ ...e, grey_zone_candidates: v ?? 1 })}
             />
             <NumField
               label="Same flow above"
+              max={1}
               min={0}
               step={0.01}
               value={e.flow_intent_threshold}

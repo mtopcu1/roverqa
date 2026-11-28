@@ -21,22 +21,21 @@ import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
-import { all, jobFromRow, json, one, type Row } from '../store/rows.js';
+import { all, jobFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { CandidateCache } from './candidates.js';
 import {
-  type Confidence,
   DEFAULT_FRONTIER,
-  type ElementStatus,
   elementKey,
-  elsewhereOutcomes,
   type FrontierConfig,
   type FrontierElement,
   type FrontierInput,
   type FrontierScreen,
   type FrontierTarget,
   mergeAreas,
+  missionAreas,
   scoreOpenExits,
   seededRng,
   shortlist,
@@ -50,12 +49,13 @@ type PickResult = z.output<typeof SteerPickResult>;
 /** Findings the brief lists so the brain doesn't report duplicates. */
 const OPEN_SUSPECT_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
 const ACTIVE_JOB_STATUSES = ['assigned', 'starting', 'running', 'paused'];
-const CONF_RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 };
 
 export interface SteeringOptions {
   frontier?: Partial<FrontierConfig>;
   /** Every n-th shortlist of a job offers a short free-exploration phase (spec §21.9). */
   free_every?: number;
+  /** How long `runMetrics` serves a cached result per run (default 5 s). */
+  metrics_ttl_ms?: number;
 }
 
 /** Element candidates of one screen with their outcome history (spec §21 point 1). */
@@ -67,6 +67,10 @@ export interface ScreenElements {
 export class Steering {
   private readonly cfg: FrontierConfig;
   private readonly freeEvery: number;
+  private readonly metricsTtlMs: number;
+  private readonly metricsCache = new Map<string, { at: number; value: RunSteeringMetrics }>();
+  /** Element candidates and per-build element sets, read incrementally (candidates.ts). */
+  private readonly candidates: CandidateCache;
 
   constructor(
     private db: Db,
@@ -77,6 +81,8 @@ export class Steering {
   ) {
     this.cfg = { ...DEFAULT_FRONTIER, ...opts.frontier };
     this.freeEvery = opts.free_every ?? 10;
+    this.metricsTtlMs = opts.metrics_ttl_ms ?? 5_000;
+    this.candidates = new CandidateCache(db, map);
   }
 
   private now() {
@@ -84,7 +90,7 @@ export class Steering {
   }
 
   private job(jobId: string): Job & { agent_name: string | null } {
-    const r = one<Row>(
+    const r = one<RowOf<'jobs'> & { agent_name: string | null }>(
       this.db,
       'SELECT j.*, a.name AS agent_name FROM jobs j LEFT JOIN agents a ON a.id = j.agent_id WHERE j.id = ?',
       jobId,
@@ -159,90 +165,7 @@ export class Steering {
 
   /** Element candidates per screen: every element any observation of the screen described, plus what trying it did. */
   elements(projectId: string): Map<string, FrontierElement[]> {
-    const byScreen = new Map<string, Map<string, FrontierElement>>();
-    const slot = (screenId: string, key: string, init: () => FrontierElement): FrontierElement => {
-      const m = byScreen.get(screenId) ?? new Map<string, FrontierElement>();
-      byScreen.set(screenId, m);
-      const e = m.get(key) ?? init();
-      m.set(key, e);
-      return e;
-    };
-    const rows = all<{ screen_id: string; description_json: string }>(
-      this.db,
-      `SELECT m.screen_id, o.description_json FROM observations o JOIN screen_members m ON m.observation_id = o.id
-        WHERE o.project_id = ? ORDER BY o.rowid`,
-      projectId,
-    );
-    for (const r of rows) {
-      const d = JSON.parse(r.description_json) as {
-        elements?: { label: string; type: string; region: string | null; confidence: Confidence }[];
-      };
-      for (const el of d.elements ?? []) {
-        if (!el.label?.trim()) continue;
-        const e = slot(r.screen_id, elementKey(el), () => ({
-          screen_id: r.screen_id,
-          key: elementKey(el),
-          label: el.label,
-          type: el.type,
-          region: el.region,
-          confidence: el.confidence,
-          status: 'untried',
-          hover: null,
-        }));
-        if (CONF_RANK[el.confidence] > CONF_RANK[e.confidence]) e.confidence = el.confidence;
-      }
-    }
-    const outcomes = all<Row>(
-      this.db,
-      `SELECT x.*, m.screen_id FROM element_outcomes x JOIN screen_members m ON m.observation_id = x.observation_id
-        WHERE x.project_id = ? ORDER BY x.at, x.id`,
-      projectId,
-    );
-    for (const o of outcomes) {
-      const e = slot(o.screen_id, o.element_key, () => ({
-        screen_id: o.screen_id,
-        key: o.element_key,
-        label: o.label,
-        type: o.type,
-        region: o.region,
-        confidence: (o.confidence_after as Confidence | null) ?? 'medium',
-        status: 'untried',
-        hover: null,
-      }));
-      if (o.probe === 'hover') {
-        e.hover = o.outcome === 'hover_feedback' ? 'feedback' : 'none';
-        if (o.confidence_after) e.confidence = o.confidence_after as Confidence;
-      } else {
-        e.status = (o.outcome === 'dead_control_candidate' ? 'dead_candidate' : o.outcome) as ElementStatus;
-      }
-    }
-    // Where each exit led (by screen name), for "same control leads to X elsewhere".
-    const exitTo = new Map<string, string>();
-    for (const o of outcomes) {
-      if (o.probe !== 'act' || o.outcome !== 'exit' || !o.to_observation_id) continue;
-      const to = one<{ name: string }>(
-        this.db,
-        'SELECT s.name FROM screen_members m JOIN screens s ON s.id = m.screen_id WHERE m.observation_id = ?',
-        o.to_observation_id,
-      );
-      if (to) exitTo.set(`${o.screen_id}#${o.element_key}`, to.name);
-    }
-    const flat = [...byScreen.values()].flatMap((m) => [...m.values()]);
-    const elsewhere = elsewhereOutcomes(flat);
-    const out = new Map<string, FrontierElement[]>();
-    for (const [sid, m] of byScreen) {
-      const list = [...m.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
-      for (const e of list) {
-        const x = elsewhere(e);
-        if (x?.outcome === 'exit') {
-          const src = flat.find((f) => f.key === e.key && f.screen_id !== e.screen_id && f.status === 'exit');
-          x.to = src ? (exitTo.get(`${src.screen_id}#${src.key}`) ?? null) : null;
-        }
-        e.elsewhere = x;
-      }
-      out.set(sid, list);
-    }
-    return out;
+    return this.candidates.elements(projectId);
   }
 
   /**
@@ -250,36 +173,7 @@ export class Steering {
    * only in this build while earlier builds were explored too. The map's own `changed_in_build` wins when set.
    */
   changedScreens(projectId: string, buildId: string | null): Set<string> {
-    const out = new Set<string>();
-    if (!buildId) return out;
-    const rows = all<{ screen_id: string; build_id: string | null; description_json: string }>(
-      this.db,
-      `SELECT m.screen_id, o.build_id, o.description_json FROM observations o JOIN screen_members m ON m.observation_id = o.id
-        WHERE o.project_id = ?`,
-      projectId,
-    );
-    if (!rows.some((r) => r.build_id !== buildId)) return out;
-    const sets = new Map<string, { now: Set<string>; before: Set<string>; seenBefore: boolean; seenNow: boolean }>();
-    for (const r of rows) {
-      const x = sets.get(r.screen_id) ?? { now: new Set<string>(), before: new Set<string>(), seenBefore: false, seenNow: false };
-      sets.set(r.screen_id, x);
-      const keys = ((JSON.parse(r.description_json).elements ?? []) as { label: string; type: string; region: string | null }[]).map(
-        elementKey,
-      );
-      if (r.build_id === buildId) {
-        x.seenNow = true;
-        for (const k of keys) x.now.add(k);
-      } else {
-        x.seenBefore = true;
-        for (const k of keys) x.before.add(k);
-      }
-    }
-    for (const [sid, x] of sets) {
-      if (!x.seenNow) continue;
-      const differs = x.now.size !== x.before.size || [...x.now].some((k) => !x.before.has(k));
-      if (!x.seenBefore || (x.before.size > 0 && differs)) out.add(sid);
-    }
-    return out;
+    return this.candidates.changedScreens(projectId, buildId);
   }
 
   private frontierScreens(projectId: string, buildId: string | null = null): FrontierScreen[] {
@@ -362,8 +256,9 @@ export class Steering {
     for (const c of claims) if (c.screen_id && c.element_key) claimedTargets.add(`${c.screen_id}#${c.element_key}`);
     const mode = job.mode;
     const random_share = mode?.kind === 'discovery' ? mode.randomness : this.cfg.random_share;
+    const screens = this.frontierScreens(projectId, run?.build_id ?? null);
     return {
-      screens: this.frontierScreens(projectId, run?.build_id ?? null),
+      screens,
       elements: [...this.elements(projectId).values()].flat(),
       current_screen_id: currentScreenId,
       distance: this.distances(projectId, currentScreenId),
@@ -373,6 +268,8 @@ export class Steering {
       persona_text: persona ? `${persona.name} ${persona.system_prompt}` : '',
       build_id: run?.build_id ?? null,
       area_steps: this.areaSteps([job.id]),
+      // A mission is never braked out of the areas it was sent to test.
+      brake_exempt: mode?.kind === 'mission' ? missionAreas(mode.goal, new Set(screens.map((x) => x.area))) : new Set(),
       cfg: { ...this.cfg, limit, random_share },
       rng,
     };
@@ -592,56 +489,100 @@ export class Steering {
 
   // ------------------------------------------------------------------------------------------- metrics
 
-  /** Live steering metrics of a run (spec §21.13). */
+  /**
+   * Live steering metrics of a run (spec §21.13). A constant number of statements whatever the run's size (grouped by
+   * job, not one query per job), and cached per run for `metrics_ttl_ms`: the dashboard refetches the run on every
+   * job change, so without the cache each open tab recomputed this per event.
+   */
   runMetrics(runId: string): RunSteeringMetrics {
+    const hit = this.metricsCache.get(runId);
+    const nowMs = this.clock.now().getTime();
+    if (hit && nowMs - hit.at < this.metricsTtlMs && nowMs >= hit.at) return hit.value;
+    const value = this.computeRunMetrics(runId);
+    this.metricsCache.set(runId, { at: nowMs, value });
+    // Bounded: drop entries that are already stale.
+    if (this.metricsCache.size > 256) {
+      for (const [k, v] of this.metricsCache) if (nowMs - v.at >= this.metricsTtlMs) this.metricsCache.delete(k);
+    }
+    return value;
+  }
+
+  private computeRunMetrics(runId: string): RunSteeringMetrics {
     const run = one<{ project_id: string }>(this.db, 'SELECT project_id FROM runs WHERE id = ?', runId);
     if (!run) throw notFound('run', runId);
     const jobIds = all<{ id: string }>(this.db, 'SELECT id FROM jobs WHERE run_id = ? ORDER BY id', runId).map((r) => r.id);
-    const inJobs = jobIds.map(() => '?').join(',') || "''";
-    const steps = one<{ n: number }>(this.db, `SELECT COUNT(*) AS n FROM steps WHERE job_id IN (${inJobs})`, ...jobIds)!.n;
-    const visitedIn = (ids: string[]) =>
-      ids.length === 0
-        ? 0
-        : one<{ n: number }>(
-            this.db,
-            `SELECT COUNT(DISTINCT m.screen_id) AS n FROM observations o JOIN sessions s ON s.id = o.session_id
-               JOIN screen_members m ON m.observation_id = o.id WHERE s.job_id IN (${ids.map(() => '?').join(',')})`,
-            ...ids,
-          )!.n;
+    const stepsOf = new Map(
+      all<{ job_id: string; n: number }>(
+        this.db,
+        'SELECT s.job_id, COUNT(*) AS n FROM jobs j JOIN steps s ON s.job_id = j.id WHERE j.run_id = ? GROUP BY s.job_id',
+        runId,
+      ).map((r) => [r.job_id, r.n]),
+    );
+    const steps = [...stepsOf.values()].reduce((a, b) => a + b, 0);
+    // Screens visited: observations of the run's sessions that the map assigned to a screen (observations_session).
+    const VISITED = `FROM jobs j JOIN sessions s ON s.job_id = j.id JOIN observations o ON o.session_id = s.id
+      JOIN screen_members m ON m.observation_id = o.id WHERE j.run_id = ?`;
+    const visited = one<{ n: number }>(this.db, `SELECT COUNT(DISTINCT m.screen_id) AS n ${VISITED}`, runId)!.n;
+    const visitedOf = new Map(
+      all<{ job_id: string; n: number }>(
+        this.db,
+        `SELECT s.job_id, COUNT(DISTINCT m.screen_id) AS n ${VISITED} GROUP BY s.job_id`,
+        runId,
+      ).map((r) => [r.job_id, r.n]),
+    );
     const known = one<{ n: number }>(
       this.db,
       'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0',
       run.project_id,
     )!.n;
-    const visited = visitedIn(jobIds);
+    // Steps per area per job (the screen each step ended on); the run total is their sum, merged like `areaSteps`.
+    const rawAreas = new Map<string, Map<string, number>>();
+    const rawTotal = new Map<string, number>();
+    for (const r of all<{ job_id: string; area: string; n: number }>(
+      this.db,
+      `SELECT s.job_id, sc.key_area AS area, COUNT(*) AS n FROM jobs j JOIN steps s ON s.job_id = j.id
+         JOIN screen_members m ON m.observation_id = json_extract(s.observation_ids_json, '$[#-1]')
+         JOIN screens sc ON sc.id = m.screen_id
+        WHERE j.run_id = ? GROUP BY s.job_id, sc.key_area ORDER BY sc.key_area`,
+      runId,
+    )) {
+      const m = rawAreas.get(r.job_id) ?? new Map<string, number>();
+      rawAreas.set(r.job_id, m);
+      m.set(r.area, r.n);
+      rawTotal.set(r.area, (rawTotal.get(r.area) ?? 0) + r.n);
+    }
     const shares = (m: Map<string, number>) => {
       const total = [...m.values()].reduce((a, b) => a + b, 0);
       return [...m.entries()]
         .map(([area, n]) => ({ area, steps: n, share: total > 0 ? n / total : 0 }))
         .sort((a, b) => b.steps - a.steps || a.area.localeCompare(b.area));
     };
-    const area_shares = shares(this.areaSteps(jobIds));
+    const area_shares = shares(mergeAreas(rawTotal));
 
     // Findings are attributed to the job's latest pick made before the finding was reported.
     const picks = all<Row>(this.db, 'SELECT id, job_id, kind, created_at FROM picks WHERE run_id = ? ORDER BY created_at, id', runId);
     const findings = all<Row>(
       this.db,
-      `SELECT f.reported_at, s.job_id FROM findings f JOIN sessions s ON s.id = f.reported_session_id
-        WHERE s.job_id IN (${inJobs}) AND f.duplicate_of IS NULL`,
-      ...jobIds,
+      `SELECT f.reported_at, s.job_id FROM jobs j JOIN sessions s ON s.job_id = j.id JOIN findings f ON f.reported_session_id = s.id
+        WHERE j.run_id = ? AND f.duplicate_of IS NULL`,
+      runId,
     );
     const perKind = new Map<string, { picks: number; findings: number }>(
       (['shortlist', 'random', 'override', 'free'] as const).map((k) => [k, { picks: 0, findings: 0 }]),
     );
-    for (const p of picks) perKind.get(p.kind)!.picks++;
+    const picksOf = new Map<string, Row[]>();
+    for (const p of picks) {
+      perKind.get(p.kind)!.picks++;
+      picksOf.set(p.job_id, [...(picksOf.get(p.job_id) ?? []), p]);
+    }
     for (const f of findings) {
-      const p = [...picks].reverse().find((x) => x.job_id === f.job_id && x.created_at <= f.reported_at);
+      const p = [...(picksOf.get(f.job_id) ?? [])].reverse().find((x) => x.created_at <= f.reported_at);
       if (p) perKind.get(p.kind)!.findings++;
     }
     const brake = one<{ n: number }>(
       this.db,
-      `SELECT COUNT(*) AS n FROM shortlists WHERE job_id IN (${inJobs}) AND brake_area IS NOT NULL`,
-      ...jobIds,
+      `SELECT COUNT(*) AS n FROM jobs j JOIN shortlists l ON l.job_id = j.id WHERE j.run_id = ? AND l.brake_area IS NOT NULL`,
+      runId,
     )!.n;
     return {
       computed_at: this.now(),
@@ -657,11 +598,11 @@ export class Steering {
       })),
       brake_activations: brake,
       per_agent: jobIds.map((id) => {
-        const s = shares(this.areaSteps([id]));
+        const s = shares(mergeAreas(rawAreas.get(id) ?? new Map()));
         return {
           job_id: id,
-          steps: one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM steps WHERE job_id = ?', id)!.n,
-          screens_visited: visitedIn([id]),
+          steps: stepsOf.get(id) ?? 0,
+          screens_visited: visitedOf.get(id) ?? 0,
           largest_area: s[0] ? { area: s[0].area, share: s[0].share } : null,
         };
       }),

@@ -7,7 +7,9 @@ import {
   type ApiResponse,
   appInstanceKey,
   appInstances,
+  canTransition,
   computeRunMetrics,
+  FINDING_USER_ACTION_FROM,
   type Finding,
   type FixtureBundle,
   type HealthCheck,
@@ -17,6 +19,7 @@ import {
   JOIN_TOKEN_TTL_MS,
   type LiveEvent,
   type MapCorrection,
+  mergePatch,
   type OperationId,
   type ReproAnalysis,
   reproLayerState,
@@ -26,15 +29,19 @@ import {
   type Step,
   type UsageCapState,
   type UsageCapTrip,
+  userActionAllowed,
 } from '@roverqa/shared';
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
+import { deepMerge } from './merge.js';
 
 export interface FixtureOptions {
   /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
   queueDemo?: boolean;
+  /** Add offline agents left behind by earlier runs (ephemeral containers), one of them seen a minute ago. Default true. */
+  staleAgents?: boolean;
   /** Real-time clock (injected in tests). */
   clock?: () => number;
   /** Replay speed (virtual ms per real ms). Default 3. */
@@ -108,6 +115,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
   const now = () => replayStart + (realNow() - t0) * speed;
   // A repro running and three findings queued, so the Queue view and Watch live have something to show.
   if (opts.queueDemo !== false) addQueueDemo(data, now());
+  if (opts.staleAgents !== false) addStaleAgents(data, now());
   // Host timestamps in the sample are newer than the replay start: shift them so the newest sits at "now".
   {
     const stamps = hosts.flatMap((h) => [h.created_at, h.last_seen_at].filter((x): x is string => !!x)).map(Date.parse);
@@ -469,6 +477,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getHealth: () => ({ ok: true, version: 'fixtures', protocol_version: 1 }),
     login: () => ({ ok: true, expires_at: new Date(now() + 86_400_000).toISOString() }),
     logout: () => ({ ok: true }),
+    changePassword: () => ({ ok: true }),
+    logoutAll: () => ({ ok: true, signed_out: 1 }),
     getMe: () => ({ user: 'admin', via: 'session', first_start: false }),
     listTokens: () => tokens,
     createToken: (a) => {
@@ -492,7 +502,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     createProject: (a) => ({ ...(a.body as never as typeof data.project), id: data.project.id, created_at: data.project.created_at }),
     getProject: (a) => (a.params?.project_id === data.project.id ? data.project : notFound('project')),
     updateProject: (a) => {
-      Object.assign(data.project, a.body);
+      // Merge like control (decision W1), keeping the object's identity: other fixtures hold references to it.
+      Object.assign(data.project, deepMerge(data.project, a.body));
       return data.project;
     },
     putPersona: (a) => {
@@ -505,6 +516,33 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     deletePersona: (a) => {
       data.project.personas = data.project.personas.filter((p) => p.id !== a.params?.persona_id);
       return { ok: true };
+    },
+    // Same rules as control (persona-stats.ts): finding → session → job → persona; repro jobs don't count.
+    listPersonaStats: () => {
+      const live = ['assigned', 'starting', 'running', 'paused', 'stopping'];
+      const jobs = data.jobs.filter((j) => j.kind !== 'repro');
+      const jobOfSession = new Map(data.sessions.map((s) => [s.id, s.job_id]));
+      const personaOfJob = new Map(jobs.map((j) => [j.id, j.persona_id]));
+      const found = data.findings
+        .filter((f) => f.status === 'confirmed' || f.status === 'filed')
+        .sort((a, b) => b.reported_at.localeCompare(a.reported_at));
+      return data.project.personas.map((p) => {
+        const mine = jobs.filter((j) => j.persona_id === p.id);
+        const bugs = found.filter((f) => personaOfJob.get(jobOfSession.get(f.reported_session_id) ?? '') === p.id);
+        const last =
+          mine
+            .map((j) => j.started_at ?? j.created_at)
+            .sort()
+            .at(-1) ?? null;
+        return {
+          persona_id: p.id,
+          runs: new Set(mine.map((j) => j.run_id).filter(Boolean)).size,
+          bugs_found: bugs.length,
+          last_run_at: last,
+          running: mine.some((j) => live.includes(j.status)),
+          recent_findings: bugs.slice(0, 3).map((f) => ({ id: f.id, title: f.title, severity: f.severity, reported_at: f.reported_at })),
+        };
+      });
     },
     listAppInstances: () => {
       const active = ['assigned', 'starting', 'running', 'paused', 'stopping'];
@@ -554,8 +592,20 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return { ok: true };
     },
     getSettings: () => settings,
+    // The Settings → GitHub page has its own sample client (`?gh=`); this answers API callers in fixture mode.
+    getGitHubAppStatus: () => ({
+      mode: 'pat',
+      app: null,
+      project: {
+        id: data.project.id,
+        name: data.project.name,
+        repo: data.project.github?.repo ?? null,
+        token_ref: data.project.github?.token_ref ?? null,
+      },
+      token: { ok: true, kind: 'pat', expires_at: null, detail: 'token valid', note: null },
+    }),
     updateSettings: (a) => {
-      settings = Settings.parse({ ...settings, ...a.body });
+      settings = Settings.parse(mergePatch(settings, a.body));
       return settings;
     },
     checkBrain: () => ({
@@ -672,6 +722,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         fleet: (a.body!.fleet as never[]).map((f) => f),
         build_id: a.body!.build_id ?? null,
         changelog: a.body!.changelog ?? null,
+        file_issues: a.body!.file_issues ?? null,
         created_at: t,
         started_at: null,
         ended_at: null,
@@ -905,15 +956,17 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
-      if (a.body!.action === 'analyze_repro') {
-        if (f.status !== 'confirmed' && f.status !== 'filed')
-          throw new ApiRequestError(409, 'conflict', 'only confirmed or filed findings can be analysed');
-        return f;
-      }
       const action = a.body!.action;
+      // The same user-action table control enforces.
+      if (!userActionAllowed(action, f.status))
+        throw new ApiRequestError(
+          409,
+          'conflict',
+          `finding ${f.id} is ${f.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
+        );
+      if (action === 'analyze_repro') return f;
       if (action === 'unmerge') {
-        if (f.status !== 'duplicate' || !f.duplicate_of)
-          throw new ApiRequestError(409, 'conflict', 'only a merged finding can be unmerged');
+        if (!f.duplicate_of) throw new ApiRequestError(409, 'conflict', `finding ${f.id} is not merged into a cluster; nothing to unmerge`);
         const head = data.findings.find((x) => x.id === f.duplicate_of);
         if (head) {
           head.occurrences = Math.max(1, (head.occurrences ?? 1) - 1);
@@ -932,9 +985,11 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
           unmerge: 'repro_queued',
         } as const
       )[action];
+      // The same check control makes (FINDING_TRANSITIONS); unmerge already checked its own precondition above.
+      if (action !== 'unmerge' && !canTransition(f.status, to))
+        throw new ApiRequestError(409, 'conflict', `finding ${f.id} is ${f.status}; it can't go to ${to}`);
       const at = new Date(now()).toISOString();
       if (to === 'filed') {
-        if (f.status !== 'confirmed') throw new ApiRequestError(409, 'conflict', 'only confirmed findings can be filed');
         if (opts.fileIssueError) throw new ApiRequestError(503, 'unavailable', opts.fileIssueError);
         const repo = data.project.github?.repo ?? 'example-org/app';
         const number = Math.max(0, ...data.findings.map((x) => x.issue?.number ?? 0)) + 1;
@@ -1023,4 +1078,24 @@ function fixtureAnalysing(f: Finding, at: string): ReproAnalysis {
     started_at: at,
     ended_at: null,
   };
+}
+
+/**
+ * Ephemeral agents keep an offline record after their run: five gone for hours, one that stopped a
+ * minute ago. The dashboard lists only the recent one and hides the rest behind "+N offline".
+ */
+function addStaleAgents(data: FixtureBundle, now: number): void {
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  const old = ['compose-agent-3', 'compose-agent-4', 'compose-agent-5', 'host-b-1', 'host-b-2'];
+  const make = (name: string, seen: string): FixtureBundle['agents'][number] => ({
+    id: `agt_old${name.replace(/[^a-z0-9]/g, '')}`,
+    name,
+    platform: 'linux-container',
+    version: '0.1.0',
+    status: 'offline',
+    current_job_id: null,
+    last_heartbeat_at: seen,
+    created_at: ago(30 * 3_600_000),
+  });
+  data.agents.push(...old.map((n, i) => make(n, ago((i + 2) * 3_600_000))), make('host-b-3', ago(60_000)));
 }

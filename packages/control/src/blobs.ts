@@ -1,21 +1,81 @@
 // Content-addressed blob store (decision D9/P5): files under <data_dir>/blobs/<aa>/<sha256>, indexed in `blobs`.
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ImageRef } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
 import { one, type Row } from './store/rows.js';
 import type { Clock } from './util/clock.js';
-import { badRequest } from './util/errors.js';
+import { badRequest, ControlError } from './util/errors.js';
 import { sha256Hex } from './util/ids.js';
 
-const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+/**
+ * Largest image control stores or decodes. A screenshot is a viewport (1920 × 1080 at scale 2 is 8.3 MP); a decoded
+ * image costs width × height × 4 bytes, so a tiny compressed file with a huge header would otherwise take gigabytes.
+ */
+export const MAX_IMAGE_SIDE = 8192;
+export const MAX_IMAGE_PIXELS = 40_000_000;
+
+export function imageWithinLimits(d: { width: number; height: number }): boolean {
+  return d.width <= MAX_IMAGE_SIDE && d.height <= MAX_IMAGE_SIDE && d.width * d.height <= MAX_IMAGE_PIXELS;
+}
+
+/** Header dimensions of a PNG or JPEG that is safe to decode; false when the header is missing or over the limits. */
+export function safeToDecode(b: Uint8Array): boolean {
+  const d = imageSize(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+  return !!d && d.mime !== 'image/webp' && imageWithinLimits(d);
+}
+
+export interface BlobLimits {
+  /** Total bytes of all stored blobs; 0 = no limit. */
+  quotaBytes: number;
+  /** Free space to keep on the blob directory's disk; 0 = don't check. */
+  minFreeBytes: number;
+}
+
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
 
 export class BlobStore {
+  private storedBytes: number;
+
   constructor(
     private db: Db,
     private dir: string,
     private clock: Clock,
-  ) {}
+    private limits: BlobLimits = { quotaBytes: 0, minFreeBytes: 0 },
+  ) {
+    this.storedBytes = one<{ n: number | null }>(db, 'SELECT SUM(bytes) AS n FROM blobs')?.n ?? 0;
+  }
+
+  /** Bytes of all stored blobs. */
+  get totalBytes(): number {
+    return this.storedBytes;
+  }
+
+  /** Refuse a new blob that would pass the quota or leave the disk with less than the free-space floor (507). */
+  private checkRoom(bytes: number): void {
+    const { quotaBytes, minFreeBytes } = this.limits;
+    if (quotaBytes > 0 && this.storedBytes + bytes > quotaBytes)
+      throw new ControlError(
+        'unavailable',
+        `blob storage is full: ${gb(this.storedBytes)} of ${gb(quotaBytes)} used. Raise ROVERQA_BLOB_QUOTA_GB or delete old data`,
+        undefined,
+        507,
+      );
+    if (minFreeBytes > 0) {
+      mkdirSync(this.dir, { recursive: true });
+      const fs = statfsSync(this.dir);
+      const free = fs.bavail * fs.bsize;
+      if (free - bytes < minFreeBytes)
+        throw new ControlError(
+          'unavailable',
+          `disk almost full: ${gb(free)} free on the data volume, control keeps at least ${gb(minFreeBytes)} (ROVERQA_BLOB_MIN_FREE_GB)`,
+          undefined,
+          507,
+        );
+    }
+  }
 
   path(sha: string): string {
     return join(this.dir, sha.slice(0, 2), sha);
@@ -35,15 +95,24 @@ export class BlobStore {
   }
 
   /** Store bytes under their hash. Idempotent; rejects a body whose hash doesn't match. */
-  put(sha: string, data: Buffer, mime: string): { stored: boolean; image: ImageRef | null } {
+  put(sha: string, data: Buffer, _mime?: string): { stored: boolean; image: ImageRef | null } {
     if (sha256Hex(data) !== sha) throw badRequest('body does not match the sha256 in the path');
     const dims = imageSize(data);
-    const kind = dims?.mime ?? (IMAGE_MIMES.has(mime) ? mime : mime || 'application/octet-stream');
+    if (dims && !imageWithinLimits(dims))
+      throw badRequest(
+        `image too large: ${dims.width} × ${dims.height} (at most ${MAX_IMAGE_SIDE} px a side and ${MAX_IMAGE_PIXELS / 1e6} MP)`,
+      );
+    // The type comes from the bytes, never from the uploader: a blob is served on the dashboard's origin, so an
+    // agent-chosen text/html or image/svg+xml would be stored XSS against the admin.
+    const kind = dims?.mime ?? 'application/octet-stream';
     const image: ImageRef | null =
       dims && IMAGE_MIMES.has(dims.mime)
         ? { sha256: sha, mime: dims.mime as ImageRef['mime'], width: dims.width, height: dims.height, masked: false }
         : null;
     if (this.has(sha)) return { stored: false, image };
+    this.checkRoom(data.length);
+    // A row whose file went missing is replaced: count only the difference.
+    const prev = one<{ bytes: number }>(this.db, 'SELECT bytes FROM blobs WHERE sha256 = ?', sha)?.bytes ?? 0;
     const p = this.path(sha);
     mkdirSync(join(this.dir, sha.slice(0, 2)), { recursive: true });
     const tmp = `${p}.${process.pid}.tmp`;
@@ -52,13 +121,14 @@ export class BlobStore {
     this.db
       .prepare('INSERT OR REPLACE INTO blobs (sha256, mime, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(sha, kind, data.length, dims?.width ?? null, dims?.height ?? null, this.clock.now().toISOString());
+    this.storedBytes += data.length - prev;
     return { stored: true, image };
   }
 }
 
 /** Width/height from PNG, JPEG or WebP headers; null for anything else. */
 export function imageSize(b: Buffer): { mime: string; width: number; height: number } | null {
-  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47)
+  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47 && b.toString('ascii', 12, 16) === 'IHDR')
     return { mime: 'image/png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
     let i = 2;

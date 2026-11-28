@@ -21,6 +21,7 @@ export const Agent = named(
 export type Agent = z.infer<typeof Agent>;
 
 export const RunStatus = named('RunStatus', z.enum(['queued', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled']));
+export type RunStatus = z.infer<typeof RunStatus>;
 
 /** Summary written at run end (spec §8). */
 export const RunReport = named(
@@ -36,6 +37,7 @@ export const RunReport = named(
     mission_outcome: z.string().nullable(),
   }),
 );
+export type RunReport = z.infer<typeof RunReport>;
 
 /** Pick types of the steering shortlist (spec §21.2): a shortlist target, a random draw, Claude's own override, free exploration. */
 export const PickKind = named('PickKind', z.enum(['shortlist', 'random', 'override', 'free']));
@@ -203,6 +205,11 @@ export const Run = named(
     build_id: z.string().nullable(),
     /** Free-text changelog the missions were split from, if any. */
     changelog: z.string().nullable(),
+    /**
+     * File this run's confirmed findings to GitHub: true / false for this run, null = the project's default
+     * (`github.auto_file`). Missing on runs from older controls (= null).
+     */
+    file_issues: z.boolean().nullable().optional(),
     created_at: Timestamp,
     started_at: Timestamp.nullable(),
     ended_at: Timestamp.nullable(),
@@ -215,10 +222,12 @@ export const Run = named(
 export type Run = z.infer<typeof Run>;
 
 export const JobKind = named('JobKind', z.enum(['mission', 'discovery', 'repro']));
+export type JobKind = z.infer<typeof JobKind>;
 export const JobStatus = named(
   'JobStatus',
   z.enum(['queued', 'assigned', 'starting', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled']),
 );
+export type JobStatus = z.infer<typeof JobStatus>;
 
 /** The app instance a job uses: the instance id from the project's target and its URL at assignment time. */
 export const JobAppInstance = named('JobAppInstance', z.object({ id: z.string().min(1), url: z.url() }));
@@ -371,6 +380,7 @@ export const SubStep = named(
 export type SubStep = z.infer<typeof SubStep>;
 
 export const StepTool = named('StepTool', z.enum(['look', 'act', 'route_to', 'scroll', 'verify']));
+export type StepTool = z.infer<typeof StepTool>;
 
 export const StepTimings = named(
   'StepTimings',
@@ -387,6 +397,7 @@ export const StepTimings = named(
     total_ms: z.number().int().nonnegative(),
   }),
 );
+export type StepTimings = z.infer<typeof StepTimings>;
 
 /**
  * What the brain was told about its location at capture time. Historical (raw); the current assignment of an
@@ -398,10 +409,15 @@ export const ScreenAtCapture = named(
     screen_id: id('screen').nullable(),
     name: z.string().nullable(),
     is_new: z.boolean(),
-    method: z.enum(['identical_skip', 'route_prediction', 'exact_key', 'embedding', 'grey_zone', 'new', 'offline']),
+    /**
+     * `offline`: control was unreachable, identification deferred (control matches on upload). `control_error`:
+     * control answered the identify call with an error; deferred the same way, but a bug to look at, not a blip.
+     */
+    method: z.enum(['identical_skip', 'route_prediction', 'exact_key', 'embedding', 'grey_zone', 'new', 'offline', 'control_error']),
     similarity: z.number().nullable(),
   }),
 );
+export type ScreenAtCapture = z.infer<typeof ScreenAtCapture>;
 
 /** One brain tool call that touched the screen, with everything needed to replay and audit it. */
 export const Step = named(

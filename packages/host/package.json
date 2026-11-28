@@ -2,16 +2,9 @@
   "name": "@roverqa/host",
   "version": "0.1.0",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "description": "Rover QA host supervisor (roverqa-host): dials out to control and starts one agent container per job via the local Docker Engine API.",
   "type": "module",
-  "exports": {
-    ".": {
-      "@roverqa/source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -20,7 +13,8 @@
   },
   "dependencies": {
     "@roverqa/shared": "workspace:*",
-    "ws": "^8.23.0"
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2"

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrainConfig } from '@roverqa/shared';
+import { BrainConfig, presetPersonas } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from '../src/brain/reset.js';
@@ -89,6 +89,14 @@ describe('claude invocation', () => {
     expect(p).toContain('Your habits:\n- Double-clicks buttons\n- Presses Escape');
     expect(buildSystemPrompt({ ...a.persona, hints: [] }, a.briefing, null)).not.toContain('Your habits');
   });
+  it('passes the habits of every preset persona unchanged, and never its tagline', () => {
+    const a = assignment('http://127.0.0.1:1/v1');
+    for (const persona of presetPersonas()) {
+      const p = buildSystemPrompt(persona, a.briefing, null);
+      expect(p).toContain(`Your habits:\n${persona.hints.map((h) => `- ${h}`).join('\n')}`);
+      expect(p).not.toContain(persona.tagline);
+    }
+  });
 });
 
 describe('continuation loop (fake claude binary)', () => {
@@ -106,7 +114,13 @@ describe('continuation loop (fake claude binary)', () => {
 
   function setup(
     plan: unknown[],
-    over: { cutoff?: number; deadline?: Date | null; maxIdle?: number; reset?: BrainRunnerOptions['contextReset'] } = {},
+    over: {
+      cutoff?: number;
+      deadline?: Date | null;
+      maxIdle?: number;
+      reset?: BrainRunnerOptions['contextReset'];
+      extra?: Partial<BrainRunnerOptions>;
+    } = {},
   ) {
     host = new SessionHost(
       sessionContext(),
@@ -137,9 +151,11 @@ describe('continuation loop (fake claude binary)', () => {
       cwd: dir,
       env: claudeEnv(process.env, { FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) }),
       deadline: over.deadline ?? null,
+      retryDelayMs: 0,
       isDone: () => h.doneResult !== null,
       isStopped: () => h.stopping,
       ...(over.reset ? { contextReset: over.reset } : {}),
+      ...over.extra,
       onEvent: (e) => {
         events.push(e);
         if (e.kind === 'text') h.setBrainThought(e.text);
@@ -218,11 +234,32 @@ describe('continuation loop (fake claude binary)', () => {
   });
 
   it('keeps the error of turns that end in an error result (no tool calls, no usage)', async () => {
-    const { runner } = setup([{ resultError: 'API Error: 429 rate limited' }, { resultError: 'API Error: 429 rate limited' }], {
-      maxIdle: 2,
-    });
+    const { runner } = setup([{ resultError: 'API Error: 500 internal' }, { resultError: 'API Error: 500 internal' }], { maxIdle: 2 });
     const r = await runner.run();
-    expect(r).toMatchObject({ endReason: 'idle', toolCalls: 0, error: 'API Error: 429 rate limited' });
+    expect(r).toMatchObject({ endReason: 'idle', toolCalls: 0, error: 'API Error: 500 internal' });
+  });
+
+  it('a usage limit mid-job ends the brain with an error at once, not as an idle finish', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }] }, { resultError: 'Claude AI usage limit reached|1796097600' }]);
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'error', parts: 2, toolCalls: 1 });
+    expect(r.error).toMatch(/usage limit/);
+  });
+
+  it('a rate limit or overload is retried after a pause, then ends with an error, never as idle', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }] }, { resultError: 'API Error: 429 rate_limit_error' }], { maxIdle: 1 });
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'error', parts: 4, error: 'API Error: 429 rate_limit_error' });
+  });
+
+  it('a rate limit that clears lets the brain carry on', async () => {
+    const { runner } = setup([
+      { tools: [{ name: 'look' }] },
+      { resultError: 'API Error: 529 overloaded_error' },
+      { tools: [{ name: 'done', args: { outcome: 'completed', summary: 'ok' } }] },
+    ]);
+    const r = await runner.run();
+    expect(r).toMatchObject({ endReason: 'done', parts: 3 });
   });
 
   it('hands over at the context cutoff', async () => {
@@ -237,6 +274,35 @@ describe('continuation loop (fake claude binary)', () => {
     const r = await runner.run();
     expect(r.endReason).toBe('timeout');
   });
+
+  it('kills a part that ignores SIGTERM at the deadline', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }], hang: true, ignoreTerm: true }], {
+      deadline: new Date(Date.now() + 1000),
+      extra: { killGraceMs: 300 },
+    });
+    const t0 = Date.now();
+    const r = await runner.run();
+    expect(r.endReason).toBe('timeout');
+    expect(Date.now() - t0).toBeLessThan(5000);
+  }, 10_000);
+
+  it('kills a part that ignores SIGTERM after a stop', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }], hang: true, ignoreTerm: true }], { extra: { killGraceMs: 300 } });
+    const done = runner.run();
+    await new Promise((r) => setTimeout(r, 1000));
+    runner.kill();
+    const t0 = Date.now();
+    expect((await done).endReason).toBe('stopped');
+    expect(Date.now() - t0).toBeLessThan(3000);
+  }, 10_000);
+
+  it('stops a part that sends nothing for too long, and counts it as a failure', async () => {
+    const { runner } = setup([{ hang: true }], { extra: { idleTimeoutMs: 300 } });
+    const r = await runner.run();
+    expect(r.endReason).toBe('error');
+    expect(r.parts).toBe(3);
+    expect(r.error).toMatch(/claude sent nothing for 0\.3 s/);
+  }, 15_000);
 
   it('gives up after repeated failures to start', async () => {
     const { runner } = setup([{ exitCode: 1 }]);

@@ -10,3 +10,8 @@ coverage/
 *.db
 e2e/test-results/
 e2e/playwright-report/
+
+# Stryker mutation testing (stryker/)
+reports/
+.stryker-tmp/
+packages/*/stryker-setup-*.js

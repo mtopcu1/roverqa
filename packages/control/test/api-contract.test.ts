@@ -1,6 +1,8 @@
 // Contract tests: every route in API_ROUTES is exercised, and every response body is parsed with the route's
 // `response` schema (errors with ApiError). A route without a case fails the coverage test.
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { API_ROUTES, ApiError, type ApiRoute, LiveEvent, type OperationId } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -60,6 +62,13 @@ describe('API contract', () => {
     await op('logout', '/api/v1/auth/logout', { headers: { authorization: '', cookie } });
     expect((await t.app.request('/api/v1/auth/me', { headers: { cookie } })).status).toBe(401);
     expect((await op('getMe', '/api/v1/auth/me')).via).toBe('token');
+    await op('changePassword', '/api/v1/auth/password', {
+      body: { current_password: 'wrong', new_password: 'pw-2-long-enough' },
+      expect: 403,
+    });
+    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'short' }, expect: 400 });
+    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'pw-2-long-enough' } });
+    expect(await op('logoutAll', '/api/v1/auth/logout-all')).toEqual({ ok: true, signed_out: 0 });
   });
 
   it('tokens', async () => {
@@ -81,14 +90,20 @@ describe('API contract', () => {
       },
     });
     expect(created.id).toMatch(/^prj_/);
-    // No personas given: the five defaults are seeded, each with behaviour hints.
+    // No personas given: the preset cast of ten is seeded, each with habits, a picture and a tagline.
     expect(created.personas.map((p: { name: string }) => p.name)).toEqual([
-      'Curious first-time user',
-      'Impatient power user',
-      'Keyboard-only user',
-      'Chaos monkey',
-      'Careful admin',
+      'Walter',
+      'Mia',
+      'Jayden',
+      'Aisha',
+      'Kenji',
+      'Sofia',
+      'Daniel',
+      'Priya',
+      'Max',
+      'Tom',
     ]);
+    expect(created.personas.every((p: { avatar: string | null; tagline: string }) => p.avatar && p.tagline)).toBe(true);
     expect(created.personas.every((p: { hints: string[] }) => p.hints.length > 0)).toBe(true);
     // Given personas are kept as they are.
     const own = await op('createProject', '/api/v1/projects', {
@@ -136,6 +151,20 @@ describe('API contract', () => {
     await op('putPersona', `/api/v1/projects/${created.id}/personas/per_other`, { method: 'PUT', body: persona, expect: 400 });
     await op('deletePersona', `/api/v1/projects/${created.id}/personas/per_tester`);
     await op('deletePersona', `/api/v1/projects/${created.id}/personas/per_tester`, { expect: 404 });
+    // An old persona without picture or tagline still loads: both default.
+    expect(created.personas[0]).toBeDefined();
+    const old = await op('putPersona', `/api/v1/projects/${created.id}/personas/per_tester`, { method: 'PUT', body: persona });
+    expect(old).toMatchObject({ avatar: null, tagline: '' });
+    // Stats: findings → session → job → persona; repro jobs and unconfirmed findings don't count.
+    // Run 3's jobs are live in the fixtures, but their agents are offline, so the lost-agent sweep may have failed them.
+    t.ctl.db.prepare("UPDATE jobs SET status = 'running' WHERE run_id = 'run_tb0003'").run();
+    const stats = await op('listPersonaStats', `/api/v1/projects/${P}/persona-stats`);
+    const by = Object.fromEntries(stats.map((s: { persona_id: string }) => [s.persona_id, s]));
+    expect(by.per_explorer).toMatchObject({ runs: 2, bugs_found: 4, running: true });
+    expect(by.per_explorer.recent_findings).toHaveLength(3);
+    expect(by.per_breaker).toMatchObject({ runs: 1, bugs_found: 1, running: false });
+    expect(by.per_bigscreen).toMatchObject({ runs: 1, bugs_found: 0, running: true, recent_findings: [] });
+    await op('listPersonaStats', '/api/v1/projects/prj_missing1/persona-stats', { expect: 404 });
     const cred = await op('putCredential', `/api/v1/projects/${P}/credentials/demo-user.password`, { body: { value: 's3cret' } });
     expect(cred).toMatchObject({ name: 'demo-user.password', has_value: true });
     expect(JSON.stringify(await op('listCredentials', `/api/v1/projects/${P}/credentials`))).not.toContain('s3cret');
@@ -149,6 +178,21 @@ describe('API contract', () => {
     expect(s.embedder.match_threshold).toBe(0.985);
     const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
     expect(u.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80, run_max_agent_hours: null });
+    // PATCH is a deep partial: a second nested field keeps the first one, in every section.
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { no_new_job_five_hour_pct: 60 } } });
+    const timeouts = s.timeouts;
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { timeouts: { settle_ms: 700 } } });
+    const both = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { brain: { model: 'opus' } } });
+    expect(both.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 60 });
+    expect(both.timeouts).toEqual({ ...timeouts, settle_ms: 700 });
+    expect(both.brain).toEqual({ ...s.brain, model: 'opus' });
+    // `null` clears a nullable field.
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { run_max_agent_hours: 4 } } });
+    const cleared = await op('updateSettings', '/api/v1/settings', {
+      method: 'PATCH',
+      body: { usage_caps: { run_max_agent_hours: null } },
+    });
+    expect(cleared.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 60, run_max_agent_hours: null });
     // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
     const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
     expect(h.reachable).toBe(false);
@@ -165,6 +209,41 @@ describe('API contract', () => {
     expect(withToken).toMatchObject({ ok: true, cli_found: false, token_present: true });
     expect(JSON.stringify(withToken)).not.toContain('contracttest');
     await op('deleteSecret', '/api/v1/settings/secrets/CLAUDE_CODE_OAUTH_TOKEN?force=true');
+  });
+
+  it('vision endpoint health sends a secret: API key', async () => {
+    const seen: (string | undefined)[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      if (req.headers.authorization !== 'Bearer s3cret-key') return res.writeHead(401).end();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'test-vl', max_model_len: 32768 }] }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const s = await op('getSettings', '/api/v1/settings');
+      const ep = {
+        ...s.vision_endpoints[0],
+        id: 'vep_keyed',
+        base_url: `http://127.0.0.1:${port}/v1`,
+        api_key_ref: 'secret:VISION_API_KEY',
+      };
+      await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: [...s.vision_endpoints, ep] } });
+      await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 's3cret-key', kind: 'api_key' } });
+      const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
+      expect(h).toMatchObject({ reachable: true, context_tokens: 32768, problems: [] });
+      expect(seen).toEqual(['Bearer s3cret-key']);
+      // A wrong key is reported as a refused key, not as an unreachable server.
+      await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 'wrong', kind: 'api_key' } });
+      const refused = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
+      expect(refused.reachable).toBe(false);
+      expect(refused.problems.join(' ')).toContain('refused the API key (401)');
+      await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: s.vision_endpoints } });
+      await op('deleteSecret', '/api/v1/settings/secrets/VISION_API_KEY?force=true');
+    } finally {
+      server.close();
+    }
   });
 
   it('code discovery status', async () => {
@@ -439,6 +518,26 @@ describe('API contract', () => {
     await op('hostWebSocket', '/api/v1/host/ws', { expect: 400 });
   });
 
+  it('request bodies and queries with unknown keys are 400s, not silent no-ops', async () => {
+    const before = await op('getProject', `/api/v1/projects/${P}`);
+    const typo = await op('updateProject', `/api/v1/projects/${P}`, {
+      method: 'PATCH',
+      body: { nmae: 'typo', github: { lables: ['x'] } },
+      expect: 400,
+    });
+    expect(typo.error.details).toEqual([
+      expect.objectContaining({ path: '', message: expect.stringContaining('nmae') }),
+      expect.objectContaining({ path: 'github', message: expect.stringContaining('lables') }),
+    ]);
+    expect(await op('getProject', `/api/v1/projects/${P}`)).toEqual(before);
+    // Inside arrays and unions too, and in queries that have a schema.
+    const settings = await op('getSettings', '/api/v1/settings');
+    const ep = { ...settings.vision_endpoints[0], api_key: 'x' };
+    const arr = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: [ep] }, expect: 400 });
+    expect(arr.error.details[0]).toMatchObject({ path: 'vision_endpoints.0', message: expect.stringContaining('api_key') });
+    await op('listRuns', `/api/v1/projects/${P}/runs?statsu=running`, { expect: 400 });
+  });
+
   it('unknown API paths are ApiError 404s', async () => {
     const r = await t.call('GET', '/api/v1/nope');
     expect(r.status).toBe(404);
@@ -497,6 +596,17 @@ describe('API contract', () => {
     const check = await op('checkAppInstance', `/api/v1/projects/${created.id}/app-instances/app-1/check`);
     expect(check).toMatchObject({ instance_id: 'app-1', status: 'warn', reset_status: null });
     await op('checkAppInstance', `/api/v1/projects/${created.id}/app-instances/nope/check`, { expect: 404 });
+  });
+
+  it('Connect GitHub JSON routes are in the contract (the two redirects from github.com stay outside)', async () => {
+    const status = await op('getGitHubAppStatus', `/api/github/app/status?project_id=${P}`);
+    expect(status).toMatchObject({ mode: expect.any(String), project: { id: P } });
+    await op('getGitHubAppStatus', '/api/github/app/status?project_id=prj_nope', { expect: 404 });
+    const start = await op('startGitHubApp', '/api/github/app/manifest', { body: { origin: 'http://localhost:8080' } });
+    expect(start.action_url).toMatch(/^https:\/\/github\.com\/settings\/apps\/new\?state=/);
+    await op('startGitHubApp', '/api/github/app/manifest', { body: { origin: 'ftp://x' }, expect: 400 });
+    await op('fileGitHubTestIssue', '/api/github/test-issue', { body: { project_id: 'prj_nope' }, expect: 404 });
+    expect(await op('disconnectGitHubApp', '/api/github/app', { method: 'DELETE' })).toMatchObject({ ok: true });
   });
 
   it('covers every route in API_ROUTES', () => {

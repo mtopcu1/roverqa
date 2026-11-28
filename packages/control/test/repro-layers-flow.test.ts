@@ -286,7 +286,14 @@ describe('verification: the layers are the repro', () => {
 
     const done = await waitVerdict(f.id);
     expect(done.status).toBe('confirmed');
-    expect(done.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
+    // Status changes only: a confirmed finding that isn't auto-filed also gets a note row saying why.
+    expect(done.history.filter((h) => h.from !== h.to).map((h) => h.to)).toEqual([
+      'suspect',
+      'repro_queued',
+      'repro_running',
+      'reproduced',
+      'confirmed',
+    ]);
     expect(done.history.find((h) => h.to === 'reproduced')!.note).toBe('layer 1 (direct): 3/3 attempts reproduced');
     // The layer's attempts are the finding's repro attempts.
     expect(done.repro_attempts).toHaveLength(3);
@@ -362,6 +369,34 @@ describe('verification: the layers are the repro', () => {
     expect(a.note).toMatch(/1 more candidates ignored \(cap 2\)/);
     expect(a.metrics).toMatchObject({ replays: 6, analyses: 1 });
     expect(a.full_path.find((s) => s.source_step_id === cause.id)).toMatchObject({ relevance: 'verified', reason: 'deletes a task' });
+  });
+
+  it('an analysis answer naming another finding is ignored even if it gets past the socket scope check', async () => {
+    const { f } = await verifying();
+    await playReplay(['not_reproduced', 'not_reproduced', 'path_failed']);
+    const p = await nextRepro();
+    expect(p.repro_analysis).toMatchObject({ finding_id: f.id, layer: 'recorded' });
+    // Straight to the flow (the socket's scope check refuses this earlier): the right job, another finding's id.
+    const flow = srv.control.findings.flow;
+    // The other finding doesn't exist (applying its verdict throws); what matters is that this one is untouched.
+    await Promise.resolve(
+      flow.onReproAnalysis?.({
+        finding_id: 'fnd_another0001',
+        job_id: p.job.id,
+        layer: 'recorded',
+        candidates: [],
+        error: 'forged answer',
+      }),
+    ).catch(() => {});
+    const after = srv.control.findings.get(f.id).repro_analysis!;
+    expect(after.metrics.analyses).toBe(0);
+    expect(after.note ?? '').not.toContain('forged answer');
+    expect(flow.isLayerJob?.(p.job.id)).toBe(true);
+    // The job's own answer still counts.
+    agent.durable('repro.analysis', { finding_id: f.id, job_id: p.job.id, layer: 'recorded', candidates: [], error: 'no idea' });
+    await agent.acked(agent.durable('job.status', { job_id: p.job.id, status: 'completed', detail: 'done' }));
+    const answered = await waitFor(f.id, (x) => (x.repro_analysis?.metrics.analyses ?? 0) > 0);
+    expect(answered.repro_analysis!.note).toContain('no idea');
   });
 
   it('regression: a scroll that only reveals an older bug is the trigger; layer 2 adds the filter back → confirmed', async () => {

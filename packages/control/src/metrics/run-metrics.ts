@@ -8,6 +8,13 @@ import type { Clock } from '../util/clock.js';
 
 const ACTIVE = ['queued', 'running', 'paused', 'stopping'];
 
+// The run's findings: reported in a session of one of the run's jobs.
+const RUN_FINDINGS = `SELECT f.id FROM findings f JOIN sessions s ON s.id = f.reported_session_id JOIN jobs j ON j.id = s.job_id
+  WHERE j.run_id = ?`;
+// The run's own jobs plus the verification jobs of its findings (those carry finding_id and no run_id,
+// and often finish after the run has ended).
+const RUN_JOBS = `SELECT id FROM jobs WHERE run_id = ? OR finding_id IN (${RUN_FINDINGS})`;
+
 export class RunMetricsStore {
   constructor(
     private readonly db: Db,
@@ -59,7 +66,8 @@ export class RunMetricsStore {
     const usage = all<UsageFact>(
       this.db,
       `SELECT u.source, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd
-         FROM usage_records u JOIN jobs j ON j.id = u.job_id WHERE j.run_id = ?`,
+         FROM usage_records u WHERE u.job_id IN (${RUN_JOBS})`,
+      runId,
       runId,
     );
     return computeRunMetrics({
@@ -83,21 +91,43 @@ export class RunMetricsStore {
 
   /** Compute and store the latest snapshot. */
   snapshot(runId: string, final = false): RunMetrics {
+    const mark = this.inputsMark(runId);
     const m = this.compute(runId, final);
     const run = this.store.run(runId);
     this.db
       .prepare(
-        `INSERT INTO run_metrics (run_id, project_id, run_created_at, computed_at, final, metrics_json) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (run_id) DO UPDATE SET computed_at = excluded.computed_at, final = excluded.final, metrics_json = excluded.metrics_json`,
+        `INSERT INTO run_metrics (run_id, project_id, run_created_at, computed_at, final, metrics_json, inputs_mark)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (run_id) DO UPDATE SET computed_at = excluded.computed_at, final = excluded.final,
+           metrics_json = excluded.metrics_json, inputs_mark = excluded.inputs_mark`,
       )
-      .run(runId, run.project_id, run.created_at, m.computed_at, final ? 1 : 0, json(m));
+      .run(runId, run.project_id, run.created_at, m.computed_at, final ? 1 : 0, json(m), mark);
     return m;
   }
 
-  /** The stored snapshot; computed and stored now when there is none (or the run is active and it is stale). */
+  /** A mark of the inputs that change after the run's own steps: usage records of the run's jobs and of its
+   *  findings' verification jobs, finding status changes, and verification jobs ending. Equal marks, same inputs. */
+  inputsMark(runId: string): string {
+    const r = one<Row>(
+      this.db,
+      `SELECT (SELECT COUNT(*) || '/' || IFNULL(MAX(u.at), '') FROM usage_records u WHERE u.job_id IN (${RUN_JOBS})) AS usage,
+              (SELECT COUNT(*) || '/' || IFNULL(MAX(e.at), '') FROM finding_events e WHERE e.finding_id IN (${RUN_FINDINGS})) AS events,
+              (SELECT COUNT(*) || '/' || IFNULL(MAX(j.ended_at), '') FROM jobs j
+                WHERE j.ended_at IS NOT NULL AND j.finding_id IN (${RUN_FINDINGS})) AS verification`,
+      runId,
+      runId,
+      runId,
+      runId,
+    );
+    return `${r?.usage}|${r?.events}|${r?.verification}`;
+  }
+
+  /** The stored snapshot; computed and stored now when there is none, when the run is active and it is stale, or
+   *  when it is final but its inputs changed since (verification work that finished after the run ended). */
   get(runId: string, maxAgeMs = 60_000): RunMetrics {
-    const r = one<Row>(this.db, 'SELECT computed_at, final, metrics_json FROM run_metrics WHERE run_id = ?', runId);
-    if (r && (r.final === 1 || this.clock.now().getTime() - Date.parse(r.computed_at) < maxAgeMs)) return JSON.parse(r.metrics_json);
+    const r = one<Row>(this.db, 'SELECT computed_at, final, metrics_json, inputs_mark FROM run_metrics WHERE run_id = ?', runId);
+    if (r?.final === 1) return r.inputs_mark === this.inputsMark(runId) ? JSON.parse(r.metrics_json) : this.snapshot(runId, true);
+    if (r && this.clock.now().getTime() - Date.parse(r.computed_at) < maxAgeMs) return JSON.parse(r.metrics_json);
     const run = this.store.run(runId);
     return this.snapshot(runId, !ACTIVE.includes(run.status));
   }

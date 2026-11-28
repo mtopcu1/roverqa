@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-27
 ---
 
 # App modes
@@ -108,6 +108,68 @@ flowchart LR
 - The Hosts page lists each host's slots in use and its running containers with their job, live.
 
 Add a machine: [agent hosts](agent-hosts.md#add-another-machine-in-one-command).
+
+## How the app and the agent are kept apart
+
+In **App inside the agent**, your app runs next to the agent in one container. The app is code under test, so the agent image keeps it away from the agent's secrets: the agent token, the Claude token and the vision key.
+
+| | Agent | Your app |
+|---|---|---|
+| User | `node` (uid 1000) | `app` (uid 1001), or `ROVERQA_APP_USER` |
+| Secrets in its environment | Yes | No: the entrypoint removes them before it starts the app |
+| Can read the other's `/proc/<pid>/environ`, signal or trace it | No | No |
+| Capabilities, `no_new_privs` | None, set | None, set |
+| Agent buffer (`/var/lib/roverqa/buffer`) and `/home/node` | Its own, mode `0700` | No access |
+
+The image starts as root only to split the two users. Both entrypoints then drop root for good.
+
+> [!WARNING]
+> A `USER` line in your app's Dockerfile makes the entrypoint start as that user. It can't switch users then, so the app runs as the agent's user and can read the agent's tokens. The container log says `roverqa-app: WARNING: started as uid …`. Remove the `USER` line.
+
+What the app can still do:
+
+| Still possible | Why |
+|---|---|
+| See the process list and command lines | One container, one process namespace. No secret is ever on a command line. |
+| Reach control and other ports on the container's network | One network namespace. The agent's tool bridge needs its own token. |
+| Read and write `/tmp` | Shared. Keep secrets out of `/tmp`. |
+| See everything the agent types into it, test credentials included | By design: the agent is testing the app. |
+| Exploit a kernel bug | Same kernel and container. For a hostile app, use **App at a URL** on another machine. |
+
+### Check the app can't read the agent
+
+1. **Start your agent image with fake secrets** (bash, on a machine with Docker):
+
+   ```bash
+   docker run -d --rm --init --name rq-app-check \
+     -e ROVERQA_CONTROL_URL=http://127.0.0.1:9 \
+     -e ROVERQA_AGENT_TOKEN=FAKE-agent -e CLAUDE_CODE_OAUTH_TOKEN=FAKE-claude -e ROVERQA_VISION_API_KEY=FAKE-vision \
+     <AGENT_IMAGE> run
+   ```
+
+   - `<AGENT_IMAGE>`: your app's agent image, e.g. `my-app-agent:dev`. The agent keeps retrying the unreachable control URL, so the container stays up.
+
+2. **List who runs what** (bash):
+
+   ```bash
+   docker top rq-app-check -eo uid,pid,args
+   ```
+
+   The app's processes show uid `1001`, the agent's `1000`.
+
+3. **Look for the secrets as the app's user** (bash):
+
+   ```bash
+   docker exec -u app rq-app-check env -i /bin/sh -c 'grep -l -a FAKE /proc/[0-9]*/environ 2>&1'
+   ```
+
+   Every line is `Permission denied`; no line is a bare `/proc/<pid>/environ` path. A bare path means that process's secrets are readable.
+
+4. **Clean up** (bash):
+
+   ```bash
+   docker rm -f rq-app-check
+   ```
 
 ## What each mode can't do
 

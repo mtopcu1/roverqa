@@ -5,11 +5,21 @@
 # - the test starts the run itself (after subscribing to the live feed),
 # - two agents (deploy/two-agents.yml), each with its own TaskBoard; the mock vision keeps one script state per agent.
 #   Its port is published so the test can send both agents back to the start screen (POST /__reset).
+# - every image is named after the slot's compose project (ROVERQA_IMAGE_PREFIX, set by e2e/slot.sh), so two e2e
+#   stacks on one Docker daemon never run each other's builds (deploy/ hard-codes roverqa/taskboard-sample and
+#   roverqa/agent-sample; control and agent-base already use ROVERQA_IMAGE_PREFIX).
 # Paths are relative to deploy/ (the first compose file). Used by e2e/run.sh: docker compose -f deploy/docker-compose.yml -f e2e/docker-compose.e2e.yml ...
 services:
   control:
     environment:
       ROVERQA_EMBEDDER: hash
+
+  taskboard:
+    image: ${ROVERQA_IMAGE_PREFIX:?run e2e/run.sh}/taskboard-sample:dev
+  taskboard-verify:
+    image: ${ROVERQA_IMAGE_PREFIX:?run e2e/run.sh}/taskboard-sample:dev
+  taskboard-2:
+    image: ${ROVERQA_IMAGE_PREFIX:?run e2e/run.sh}/taskboard-sample:dev
 
   mock-vision:
     image: node:22-bookworm-slim
@@ -30,11 +40,13 @@ services:
     environment:
       ROVER_VISION_BASE_URL: http://mock-vision:8000/v1
       ROVER_VISION_MODEL: mock-vl-instruct
+      ROVER_VISION_MAX_PARALLEL: "8"
       ROVERQA_START_RUN_MINUTES: "0"
       # Exercises the quickstart path: bootstrap stores the token as a control secret (the fake brain ignores it).
       CLAUDE_CODE_OAUTH_TOKEN: e2e-fake-claude-token
 
   agent:
+    image: ${ROVERQA_IMAGE_PREFIX:?run e2e/run.sh}/agent-sample:dev
     depends_on:
       mock-vision:
         condition: service_healthy
@@ -46,6 +58,7 @@ services:
       - ../e2e:/e2e:ro
 
   agent-2:
+    image: ${ROVERQA_IMAGE_PREFIX:?run e2e/run.sh}/agent-sample:dev
     depends_on:
       mock-vision:
         condition: service_healthy

@@ -2,26 +2,27 @@
 // The repro → dedupe → issue flow lives in `flow.ts` and plugs in through `FindingsFlow`.
 import {
   canTransition,
+  FINDING_USER_ACTION_FROM,
   type Finding,
+  type FindingActor,
   type FindingStatus,
+  type FindingUserAction,
   type ReproAnalysisResult,
-  type ReproAttempt as ReproAttemptSchema,
+  type ReproAttempt,
   type SuspectReport,
+  userActionAllowed,
 } from '@roverqa/shared';
-import type { z } from 'zod';
-
-type ReproAttempt = z.infer<typeof ReproAttemptSchema>;
 
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
-import { findingFromRow, json, one, type Row } from '../store/rows.js';
+import { findingFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId, sha256Hex } from '../util/ids.js';
 import { evaluateGate } from './gate.js';
 import { timingDedupeText } from './timing.js';
 
-export type Actor = 'agent' | 'control' | 'user';
+export type Actor = FindingActor;
 
 /** Seam for the W2 findings flow (repro jobs, vision check, dedupe, issues). The default does nothing. */
 export interface FindingsFlow {
@@ -41,6 +42,8 @@ export interface FindingsFlow {
   onReproAnalysis?(result: ReproAnalysisResult): void | Promise<void>;
   /** The user took a wrongly clustered finding out of its cluster: verify it on its own, never cluster the pair again. */
   unmerge?(finding: Finding, note: string | null): Finding | Promise<Finding>;
+  /** The user rejected a finding or marked it a known limit while it was being verified: stop that verification. */
+  onDismissed?(finding: Finding): void | Promise<void>;
 }
 
 export const noopFindingsFlow: FindingsFlow = {
@@ -79,7 +82,7 @@ export class Findings {
   }
 
   get(id: string): Finding {
-    const r = one<Row>(this.db, 'SELECT rowid, * FROM findings WHERE id = ?', id);
+    const r = one<RowOf<'findings'>>(this.db, 'SELECT rowid, * FROM findings WHERE id = ?', id);
     if (!r) throw notFound('finding', id);
     return findingFromRow(this.db, r);
   }
@@ -204,38 +207,45 @@ export class Findings {
     return f;
   }
 
+  /** A history entry without a status change (a step that failed and is retried). The same note twice is kept once. */
+  note(id: string, actor: Actor, note: string): Finding {
+    const cur = this.get(id);
+    if (cur.history.at(-1)?.note === note) return cur;
+    this.db
+      .prepare('INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, this.now(), cur.status, cur.status, actor, note);
+    const f = this.get(id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    return f;
+  }
+
   /**
    * Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit, unmerge
    * (duplicate → repro_queued, out of its cluster).
    */
-  async action(
-    id: string,
-    action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro' | 'unmerge',
-    note: string | null,
-  ): Promise<Finding> {
+  async action(id: string, action: FindingUserAction, note: string | null): Promise<Finding> {
+    const cur = this.get(id);
+    // The contract's user-action table decides; FINDING_TRANSITIONS also holds control's own moves.
+    if (!userActionAllowed(action, cur.status))
+      throw new ControlError(
+        'conflict',
+        `finding ${id} is ${cur.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
+      );
     if (action === 'unmerge') {
-      const cur = this.get(id);
-      if (cur.status !== 'duplicate' || !cur.duplicate_of)
-        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only a finding merged into a cluster can be unmerged`);
+      if (!cur.duplicate_of) throw new ControlError('conflict', `finding ${id} is not merged into a cluster; nothing to unmerge`);
       if (!this.flow.unmerge) throw new ControlError('conflict', 'unmerge is not available on this control');
       return this.flow.unmerge(cur, note);
     }
     if (action === 'analyze_repro') {
-      const cur = this.get(id);
-      if (cur.status !== 'confirmed' && cur.status !== 'filed')
-        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only confirmed or filed findings are analysed`);
       if (!this.flow.analyzeRepro) throw new ControlError('conflict', 'the repro cause analysis is not available on this control');
       return this.flow.analyzeRepro(cur);
     }
-    if (action === 'file_issue') {
-      const cur = this.get(id);
-      if (!canTransition(cur.status, 'filed'))
-        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only confirmed findings can be filed`);
-      return this.flow.fileIssue(cur, note);
-    }
+    if (action === 'file_issue') return this.flow.fileIssue(cur, note);
     const to: FindingStatus = action === 'retry_repro' ? 'repro_queued' : action === 'reject' ? 'rejected' : 'known_limit';
+    const wasVerifying = VERIFYING.has(this.get(id).status);
     const f = this.transition(id, to, 'user', note);
     if (to === 'repro_queued') await this.flow.onReproRequested(f);
+    else if (wasVerifying) await this.flow.onDismissed?.(f);
     return this.get(id);
   }
 

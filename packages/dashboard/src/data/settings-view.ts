@@ -3,9 +3,11 @@
 import {
   type HealthStatus,
   type Host,
+  type HostSlot,
   JOIN_TOKEN_TTL_MS,
   MIN_VISION_CONTEXT_TOKENS,
   type SecretMeta,
+  SecretName,
   type VisionHealth,
 } from '@roverqa/shared';
 import type { z } from 'zod';
@@ -60,8 +62,8 @@ export function secretUsage(s: Pick<SecretMeta, 'kind' | 'used_by'>): string {
   return `${KIND_LABEL[s.kind]} · ${uses.length ? `used by ${uses.join(', ')}` : 'not used yet'}`;
 }
 
-/** Secret names as config refers to them. Mirrors the contract's SecretName pattern. */
-export const SECRET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+/** Is `name` a valid secret name (the contract's SecretName)? */
+export const isSecretName = (name: string): boolean => SecretName.safeParse(name).success;
 
 /** `secret:NAME` → NAME; null for env: refs and anything else. */
 export function secretNameOf(ref: string | null | undefined): string | null {
@@ -102,6 +104,15 @@ const PLATFORM_LABEL: Record<Host['platform'], string> = {
 };
 export const platformLabel = (p: Host['platform']) => PLATFORM_LABEL[p];
 
+/** The last software update of a host, under its version: in progress, done, or failed with the supervisor's reason. */
+export function hostUpdateLine(h: Pick<Host, 'update'>): { text: string; tone: Tone } | null {
+  const u = h.update;
+  if (!u) return null;
+  if (u.state === 'failed') return { text: `Update failed: ${u.detail ?? 'no reason given'}`, tone: 'danger' };
+  if (u.state === 'done') return { text: u.detail ? `Updated: ${u.detail}` : 'Updated', tone: 'neutral' };
+  return { text: `Update: ${u.state}…`, tone: 'info' };
+}
+
 /** Status badge of a host row. */
 export function hostBadge(h: Pick<Host, 'status' | 'draining' | 'agents_running'>): { label: string; tone: Tone } {
   if (h.status === 'revoked') return { label: 'Revoked', tone: 'danger' };
@@ -118,9 +129,17 @@ export function hostDot(h: Pick<Host, 'status'>): Tone {
 }
 
 /** "4 / 6 running", "0 / 1 · doctor failed", "waiting to enroll". */
-export function hostAgents(h: Pick<Host, 'status' | 'agents_running' | 'max_agents' | 'doctor' | 'draining'>): string {
+/**
+ * Slots in use: every container the host holds for a job (starting, running, or stopping until it is gone), which is
+ * what counts against max_agents. Older controls send no slots: their running agents.
+ */
+function slotsInUse(h: Pick<Host, 'agents_running' | 'slots'>): number {
+  return h.slots ? h.slots.length : h.agents_running;
+}
+
+export function hostAgents(h: Pick<Host, 'status' | 'agents_running' | 'max_agents' | 'doctor' | 'draining' | 'slots'>): string {
   if (h.status === 'pending') return `0 / ${h.max_agents} · waiting to join`;
-  const base = `${h.agents_running} / ${h.max_agents}`;
+  const base = `${slotsInUse(h)} / ${h.max_agents}`;
   if (h.doctor?.status === 'fail') return `${base} · doctor failed`;
   if (h.draining) return `${base} · draining`;
   return `${base} running`;
@@ -177,7 +196,7 @@ export function hostsSummary(hosts: readonly Host[], now: number): HostsSummary 
   const slots = hosts.filter((h) => h.status === 'online' || h.status === 'degraded');
   return {
     hosts: live.length,
-    slotsUsed: slots.reduce((n, h) => n + h.agents_running, 0),
+    slotsUsed: slots.reduce((n, h) => n + slotsInUse(h), 0),
     slotsMax: slots.reduce((n, h) => n + h.max_agents, 0),
     image,
     pending: pending.length,
@@ -245,4 +264,41 @@ export function connectionChecklist(h: Host): ChecklistItem[] {
         : `Doctor ${doc.status === 'fail' ? 'failed' : 'warns'}: ${doc.checks.find((c) => c.status !== 'ok')?.detail ?? ''}`,
   });
   return items;
+}
+
+// ------------------------------------------------------------------ host containers (slots)
+
+export interface SlotRow {
+  key: string;
+  /** Container state for people, and its dot tone. */
+  state: string;
+  tone: Tone;
+  kind: string;
+  /** What the job does: mission goal, "Discovery", "Verify: <finding title>". */
+  label: string;
+  /** Where the job's work shows up: the finding for a verification, else its run. */
+  href: string | null;
+  container: string;
+  /** How long the slot has been in use. */
+  age: number;
+}
+
+const SLOT_STATE: Record<HostSlot['state'], { state: string; tone: Tone }> = {
+  starting: { state: 'Starting', tone: 'info' },
+  running: { state: 'Running', tone: 'accent' },
+  stopping: { state: 'Finishing', tone: 'neutral' },
+};
+const SLOT_KIND: Record<HostSlot['kind'], string> = { discovery: 'Discovery', mission: 'Mission', repro: 'Verification' };
+
+/** One row per container on the host, oldest first (as control sends them). */
+export function hostSlotRows(h: Pick<Host, 'slots'>, now: number): SlotRow[] {
+  return (h.slots ?? []).map((s) => ({
+    key: s.job_id,
+    ...SLOT_STATE[s.state],
+    kind: SLOT_KIND[s.kind],
+    label: s.label,
+    href: s.finding_id ? `/findings/${s.finding_id}` : s.run_id ? `/runs/${s.run_id}` : null,
+    container: s.container_id ? s.container_id.slice(0, 12) : 'not started yet',
+    age: Math.max(0, now - Date.parse(s.started_at)),
+  }));
 }

@@ -41,10 +41,8 @@ export const SettingsFixtureFiles = {
   usage_caps: UsageCapState,
   usage_cap_events: z.array(UsageCapTrip),
 } as const;
-export type SettingsFixtureKey = keyof typeof SettingsFixtureFiles;
 
 /** Hosts-section fixtures (agent hosts), same folder, kept out of FixtureBundle so it stays stable. */
 export const HostFixtureFiles = {
   hosts: z.array(Host),
 } as const;
-export type HostFixtureKey = keyof typeof HostFixtureFiles;

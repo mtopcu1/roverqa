@@ -7,6 +7,7 @@ import {
   HOST_JOIN_PATH,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
+  type Host,
   type HostControlMessage,
   type HostDocker,
   type HostMessage,
@@ -17,10 +18,10 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { HostLink } from '../src/hosts/hosts.js';
-import { START_TIMEOUT_MS } from '../src/hosts/hosts.js';
+import { DOCKER_DOWN_GRACE_MS, START_TIMEOUT_MS } from '../src/hosts/hosts.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeAgent } from './fake-agent.js';
-import { appPerAgent, serverControl, testControl } from './helpers/control.js';
+import { appPerAgent, serverControl, testControl, VISION } from './helpers/control.js';
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read recorded payloads loosely; the hub validates real frames.
 type Sent = { hostId: string; type: HostControlMessage['type']; payload: any };
@@ -65,11 +66,20 @@ afterEach(async () => {
   cleanup = null;
 });
 
-function setup() {
+/** `reserve`: the project's reserve_verification_slots. Placement tests use 0 (every slot); the reserve has its own. */
+function setup({ reserve = 0, supervisorImage }: { reserve?: number; supervisorImage?: string } = {}) {
   const clock = new ManualClock();
-  const t = testControl({ clock });
+  const logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+  const t = testControl({
+    clock,
+    log: (level, msg, extra) => logs.push({ level, msg, ...(extra ? { extra } : {}) }),
+    ...(supervisorImage ? { supervisorImage } : {}),
+  });
   cleanup = t.close;
   appPerAgent(t.ctl);
+  t.ctl.store.putProject({ ...t.ctl.store.project('prj_taskboard'), reserve_verification_slots: reserve });
+  // Placement tests aren't about the vision endpoint's Max parallel (its own block below).
+  t.ctl.settings.update({ vision_endpoints: [{ ...VISION, max_concurrent_agents: 50 }] });
   const link = new RecordingLink();
   t.ctl.hosts.link = link;
   const now = () => clock.now().toISOString();
@@ -115,7 +125,7 @@ function setup() {
   const tokenOf = (agentId: string) =>
     (t.ctl.db.prepare('SELECT token_id FROM agents WHERE id = ?').get(agentId) as { token_id: string }).token_id;
   const revoked = (agentId: string) => t.ctl.auth.token(tokenOf(agentId))!.revoked_at !== null;
-  return { t, clock, link, enroll, startRun, starts, job, now, tokenOf, revoked };
+  return { t, clock, link, logs, enroll, startRun, starts, job, now, tokenOf, revoked };
 }
 
 describe('join tokens', () => {
@@ -235,6 +245,65 @@ describe('scheduling onto hosts', () => {
     expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([placed[1]]);
   });
 
+  it('lists the slots in use with their jobs and announces every change live (host.updated)', async () => {
+    const { t, enroll, startRun, starts, job, clock, now } = setup();
+    const events: Host[] = [];
+    t.ctl.bus.tap((projectId, e) => {
+      if (e.type === 'host.updated') {
+        expect(projectId).toBeNull(); // global: every project's feed
+        events.push(e.host);
+      }
+    });
+    const hostId = await enroll('buildbox', 2);
+    expect(events.at(-1)).toMatchObject({ id: hostId, status: 'online', slots: [] });
+
+    const seen = events.length;
+    await startRun(3);
+    const placed = starts().map((s) => s.payload.agents[0].job_id as string);
+    const view = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body as Host;
+    expect(view.slots).toEqual(
+      placed.map((j) => ({
+        job_id: j,
+        agent_id: job(j).agent_id,
+        state: 'starting',
+        container_id: null,
+        started_at: expect.any(String),
+        project_id: 'prj_taskboard',
+        run_id: job(j).run_id,
+        kind: 'discovery',
+        persona_id: 'per_explorer',
+        finding_id: null,
+        label: 'Discovery',
+      })),
+    );
+    expect(events.length).toBeGreaterThan(seen);
+    expect(events.at(-1)!.slots).toHaveLength(2);
+
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: placed[0]!, container_id: 'c1', error: null }]);
+    expect(events.at(-1)!.slots![0]).toMatchObject({ state: 'running', container_id: 'c1' });
+
+    // A heartbeat that changes nothing but resources stays quiet.
+    const quiet = events.length;
+    clock.advance(15_000);
+    t.ctl.hosts.onStatus(hostId, {
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [{ container_id: 'c1', job_id: placed[0]!, image: IMAGE, state: 'running', exit_code: null }],
+    });
+    expect(events.length).toBe(quiet);
+
+    // Job ends → stopping; container gone → the slot disappears and the waiting job takes it.
+    t.ctl.runs.onJobStatus(job(placed[0]!).agent_id!, placed[0]!, 'completed', 'done');
+    expect(events.at(-1)!.slots!.find((s) => s.job_id === placed[0])!.state).toBe('stopping');
+    t.ctl.hosts.onAgentExited(hostId, placed[0]!, 0, null);
+    t.ctl.runs.tick();
+    expect(events.at(-1)!.slots!.map((s) => s.job_id)).toEqual([placed[1], starts().at(-1)!.payload.agents[0].job_id]);
+
+    // Settings changes are announced too.
+    await t.call('PATCH', `/api/v1/hosts/${hostId}`, { max_agents: 4 });
+    expect(events.at(-1)!.max_agents).toBe(4);
+  });
+
   it('max_agents changes apply live: raising starts waiting jobs, lowering never stops running ones', async () => {
     const { t, link, enroll, startRun, starts, job } = setup();
     const hostId = await enroll('buildbox', 1);
@@ -332,6 +401,122 @@ describe('scheduling onto hosts', () => {
     expect(starts()).toHaveLength(1);
   });
 
+  it('a job whose container failed to start is placed on another host, and that host keeps its slot', async () => {
+    const { t, link, enroll, startRun, starts, job, now } = setup();
+    const a = await enroll('first', 2);
+    const b = await enroll('second', 1);
+    await startRun(1);
+    expect(starts(a)).toHaveLength(1);
+    const jobId = starts(a)[0]!.payload.agents[0].job_id as string;
+
+    // The start on A fails: the job goes back to the queue and is placed on B in the same tick.
+    expect(() => t.ctl.hosts.onAgentsStarted(a, [{ job_id: jobId, container_id: null, error: 'pull access denied' }])).not.toThrow();
+    expect(starts(b)).toHaveLength(1);
+    expect(job(jobId).status).toBe('assigned');
+    const agentOnB = job(jobId).agent_id!;
+    expect(starts(b)[0]!.payload.agents[0].job_id).toBe(jobId);
+    const hostB = (await t.call('GET', `/api/v1/hosts/${b}`)).body;
+    expect(hostB.agents_running).toBe(1);
+    expect(hostB.agent_ids).toEqual([agentOnB]);
+
+    // B's container comes up and is reported: it belongs to a known slot, so it is not stopped as a stray.
+    t.ctl.hosts.onAgentsStarted(b, [{ job_id: jobId, container_id: 'cb', error: null }]);
+    t.ctl.hosts.onStatus(b, {
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [{ container_id: 'cb', job_id: jobId, image: IMAGE, state: 'running', exit_code: null }],
+    });
+    expect(link.of('agents.stop')).toHaveLength(0);
+    expect(job(jobId).status).toBe('assigned');
+  });
+
+  it('a job a host agent rejects starts again once its old container is gone, never two containers for one job', async () => {
+    const { t, link, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c1', error: null }]);
+    const first = job(jobId).agent_id!;
+
+    // The host has a free slot, but the job's first container still winds down: the job waits in the queue.
+    expect(() => t.ctl.runs.onJobRejected(first, jobId, 'app reset failed')).not.toThrow();
+    expect(job(jobId).status).toBe('queued');
+    expect(starts()).toHaveLength(1);
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(1);
+
+    // The first container exits: the job starts again at once, in a fresh container with a fresh agent.
+    t.ctl.hosts.onAgentExited(hostId, jobId, 0, null);
+    expect(starts()).toHaveLength(2);
+    const second = job(jobId).agent_id!;
+    expect(second).not.toBe(first);
+    expect(job(jobId).status).toBe('assigned');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.agent_ids).toEqual([second]);
+    expect(link.of('agents.stop')).toHaveLength(0);
+  });
+
+  it('an exit reported for an older container of the job does not touch the slot of its current container', async () => {
+    const { t, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c2', error: null }]);
+    const agent = job(jobId).agent_id!;
+
+    t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', 'c1');
+    expect(job(jobId).status).toBe('assigned');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.agent_ids).toEqual([agent]);
+
+    t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', 'c2');
+    expect(job(jobId).status).toBe('failed');
+  });
+
+  it("an agent container's last output names the cause in the job's outcome, and goes to control's log", async () => {
+    const { t, logs, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c1', error: null }]);
+
+    const output = 'starting job\nwarning: slow vision endpoint\njob failed: claude: invalid x-api-key\n';
+    t.ctl.hosts.onAgentExited(hostId, jobId, 1, null, 'c1', output);
+    const failed = job(jobId);
+    expect(failed.status).toBe('failed');
+    expect(failed.outcome_summary).toContain('code 1');
+    expect(failed.outcome_summary).toContain('last output: job failed: claude: invalid x-api-key');
+    expect(failed.outcome_summary).toContain("control's log");
+    expect(logs.filter((l) => l.msg === 'agent container output')).toEqual([
+      {
+        level: 'warn',
+        msg: 'agent container output',
+        extra: expect.objectContaining({ host_id: hostId, job_id: jobId, exit_code: 1, output: output.trimEnd() }),
+      },
+    ]);
+  });
+
+  it("a stored secret in an agent's last output is redacted in the job outcome and in the log", async () => {
+    const { t, logs, enroll, startRun, starts, job } = setup();
+    t.ctl.secrets.put('prj_taskboard', 'demo-user', 'p4ssw0rd-demo', '', true);
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentExited(hostId, jobId, 1, null, undefined, 'job failed: login refused for p4ssw0rd-demo');
+    expect(job(jobId).outcome_summary).toContain('last output: job failed: login refused for');
+    expect(job(jobId).outcome_summary).not.toContain('p4ssw0rd-demo');
+    expect(JSON.stringify(logs)).not.toContain('p4ssw0rd-demo');
+  });
+
+  it('an exit with no output (or from an older supervisor) reads as before', async () => {
+    const { t, logs, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', undefined, null);
+    expect(job(jobId).outcome_summary).toContain('agent container exited with code 137 (out of memory)');
+    expect(job(jobId).outcome_summary).not.toContain('last output');
+    expect(logs.filter((l) => l.msg === 'agent container output')).toEqual([]);
+  });
+
   it('reconciles: an exited or vanished container fails its job; unknown containers are stopped; a start that never shows up times out', async () => {
     const { t, link, clock, enroll, startRun, starts, job, now } = setup();
     const hostId = await enroll('buildbox', 3);
@@ -358,6 +543,49 @@ describe('scheduling onto hosts', () => {
     expect(job(j3!).status).toBe('queued');
   });
 
+  it('while Docker on a host is unreachable, its jobs and containers are left alone; past the grace they fail with that reason', async () => {
+    const { t, link, clock, enroll, startRun, starts, job, now } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(2);
+    const [j1, j2] = starts().map((s) => s.payload.agents[0].job_id as string);
+    t.ctl.hosts.onAgentsStarted(hostId, [
+      { job_id: j1!, container_id: 'c1', error: null },
+      { job_id: j2!, container_id: 'c2', error: null },
+    ]);
+    const running = (j: string, c: string): AgentContainer => ({
+      container_id: c,
+      job_id: j,
+      image: IMAGE,
+      state: 'running',
+      exit_code: null,
+    });
+    const down: HostDocker = { reachable: false, version: null, image_present: false, error: 'connect ENOENT /var/run/docker.sock' };
+    const status = (docker: HostDocker, containers: AgentContainer[]) =>
+      t.ctl.hosts.onStatus(hostId, { resources: resources(now()), docker, containers });
+    status(dockerOk, [running(j1!, 'c1'), running(j2!, 'c2')]);
+
+    // Docker restarts (live-restore keeps the containers): the empty list means "unknown", not "all gone".
+    status(down, []);
+    clock.advance(60_000);
+    status(down, []);
+    expect(job(j1!).status).toBe('assigned');
+    expect(job(j2!).status).toBe('assigned');
+    expect(link.of('agents.stop')).toHaveLength(0);
+
+    // Back: the containers are there, nothing was lost, nothing is stopped as a stray.
+    status(dockerOk, [running(j1!, 'c1'), running(j2!, 'c2')]);
+    expect(job(j1!).status).toBe('assigned');
+    expect(link.of('agents.stop')).toHaveLength(0);
+
+    // Down for longer than the grace: the jobs fail and say why.
+    status(down, []);
+    clock.advance(DOCKER_DOWN_GRACE_MS + 1);
+    status(down, []);
+    expect(job(j1!).status).toBe('failed');
+    expect(job(j1!).outcome_summary).toContain('Docker on this host has been unreachable');
+    expect(job(j2!).status).toBe('failed');
+  });
+
   it('a running container whose agent never connects fails its job after the start timeout, then gets stopped', async () => {
     const { t, link, clock, enroll, startRun, starts, job, now } = setup();
     const hostId = await enroll('buildbox', 1);
@@ -380,6 +608,58 @@ describe('scheduling onto hosts', () => {
     clock.advance(t.ctl.settings.get().timeouts.stop_grace_ms + 30_000);
     t.ctl.hosts.tick();
     expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([j1]);
+  });
+});
+
+describe('vision endpoint limits', () => {
+  const FALLBACK = { ...VISION, id: 'vep_fallback1', name: 'fallback', base_url: 'http://127.0.0.1:10/v1' };
+  const visionOf = (t: ReturnType<typeof setup>['t'], jobId: string) => t.ctl.runs.assignment(t.ctl.store.job(jobId)).vision.insight.id;
+
+  it('never runs more jobs on an endpoint than its Max parallel; the rest wait in the queue', async () => {
+    const { t, enroll, startRun, starts, job } = setup();
+    t.ctl.settings.update({ vision_endpoints: [{ ...VISION, max_concurrent_agents: 1 }] });
+    await enroll('buildbox', 4);
+    expect((await startRun(2)).status).toBe(201);
+    expect(starts()).toHaveLength(1);
+    const placed = starts()[0]!.payload.agents[0].job_id as string;
+    const all = t.ctl.db.prepare("SELECT id FROM jobs WHERE project_id = 'prj_taskboard'").all() as { id: string }[];
+    const waiting = all.filter((r) => job(r.id).status === 'queued');
+    expect(waiting).toHaveLength(1);
+    // The Queue page says why it waits (O8).
+    expect(t.ctl.runs.waitReason(waiting[0]!.id)?.code).toBe('vision_busy');
+
+    // The first job ends: the endpoint has room again.
+    t.ctl.runs.onJobStatus(job(placed).agent_id!, placed, 'completed', 'done');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(2);
+  });
+
+  it('sends new jobs to the fallback while the endpoint is full or failing its health check', async () => {
+    const { t, enroll, startRun, starts } = setup();
+    t.ctl.settings.update({
+      vision_endpoints: [
+        { ...VISION, max_concurrent_agents: 1, fallback_endpoint_id: FALLBACK.id },
+        { ...FALLBACK, max_concurrent_agents: 1 },
+      ],
+    });
+    await enroll('buildbox', 4);
+    expect((await startRun(3)).status).toBe(201);
+    // One on the primary, one on the fallback, the third waits for either.
+    expect(starts()).toHaveLength(2);
+    const ids = starts().map((s) => s.payload.agents[0].job_id as string);
+    expect(ids.map((id) => visionOf(t, id)).sort()).toEqual([FALLBACK.id, VISION.id].sort());
+
+    // The primary fails its health check: the next job goes to the fallback even though the primary has room.
+    const onPrimary = ids.find((id) => visionOf(t, id) === VISION.id)!;
+    t.ctl.runs.visionHealth = (id) => (id === VISION.id ? 'fail' : 'ok');
+    t.ctl.runs.onJobStatus(t.ctl.store.job(onPrimary).agent_id!, onPrimary, 'completed', 'done');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(2);
+    const onFallback = ids.find((id) => visionOf(t, id) === FALLBACK.id)!;
+    t.ctl.runs.onJobStatus(t.ctl.store.job(onFallback).agent_id!, onFallback, 'completed', 'done');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(3);
+    expect(visionOf(t, starts()[2]!.payload.agents[0].job_id)).toBe(FALLBACK.id);
   });
 });
 
@@ -437,6 +717,63 @@ describe('revoke and remove', () => {
     link.connected.delete(hostId);
     expect((await t.call('POST', `/api/v1/hosts/${hostId}/doctor`)).status).toBe(409);
   });
+
+  it('a self-update to the same version string is done once the new supervisor says hello', async () => {
+    const { t, link, enroll } = setup();
+    const hostId = await enroll('buildbox', 1);
+    const before = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body.version;
+    await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: null });
+    const req = link.of('host.update').at(-1)!.payload.request_id;
+    t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'restarting', detail: null });
+    t.ctl.hosts.onHello(hostId, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: hostId,
+      supervisor_version: before,
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(new Date().toISOString()),
+      docker: dockerOk,
+      containers: [],
+    });
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.update).toMatchObject({
+      state: 'done',
+      detail: `restarted, still ${before}`,
+    });
+  });
+});
+
+describe('supervisor update target', () => {
+  it.each([
+    ['ghcr.io/o/roverqa/host:0.1.0', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['ghcr.io/o/roverqa/host@sha256:abc', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['ghcr.io/o/roverqa/host:0.1.0@sha256:abc', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['registry.example.com:5000/host', 'registry.example.com:5000/host:0.2.0'],
+  ])('%s → %s', async (supervisorImage, target) => {
+    const { t, link, enroll } = setup({ supervisorImage });
+    const hostId = await enroll('buildbox', 1);
+    await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: '0.2.0' });
+    expect(link.of('host.update').at(-1)!.payload.supervisor_image).toBe(target);
+  });
+});
+
+describe('slots reserved for verification', () => {
+  it('discovery leaves the last free slot of the hosts free; capacity counts only hosts that take jobs', async () => {
+    const { t, enroll, startRun, starts } = setup({ reserve: 1 });
+    await enroll('buildbox', 2);
+    const broken = await enroll('brokenbox', 4, { docker: { ...dockerOk, image_present: false } });
+    expect(t.ctl.hosts.capacity()).toEqual({ total: 2, free: 2 });
+    await startRun(3);
+    expect(starts()).toHaveLength(1);
+    expect(starts(broken)).toHaveLength(0);
+    expect(t.ctl.hosts.capacity()).toEqual({ total: 2, free: 1 });
+  });
+
+  it('a single slot still runs discovery', async () => {
+    const { enroll, startRun, starts } = setup({ reserve: 1 });
+    await enroll('buildbox', 1);
+    await startRun(2);
+    expect(starts()).toHaveLength(1);
+  });
 });
 
 describe('manual pseudo-host', () => {
@@ -453,6 +790,30 @@ describe('manual pseudo-host', () => {
     expect(list[0]).toMatchObject({ id: MANUAL_HOST_ID, platform: 'manual', status: 'online', max_agents: 1 });
     expect((await t.call('GET', `/api/v1/hosts/${MANUAL_HOST_ID}`)).status).toBe(200);
     expect((await t.call('POST', `/api/v1/hosts/${MANUAL_HOST_ID}/revoke`)).status).toBe(400);
+  });
+
+  it('one slot per connected agent; a busy agent shows its job as a slot', async () => {
+    const { t } = setup();
+    const add = (id: string, status: string) =>
+      t.ctl.db
+        .prepare(
+          "INSERT INTO agents (id, name, platform, version, status, token_id, created_at) VALUES (?, ?, 'linux-container', '0.1.0', ?, NULL, ?)",
+        )
+        .run(id, id, status, '2026-11-24T09:00:00.000Z');
+    add('agt_manual1', 'online');
+    add('agt_manual2', 'online');
+    add('agt_manual3', 'offline');
+    const run = t.ctl.runs.startRun('prj_taskboard', {
+      fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const [job] = t.ctl.store.jobsOfRun(run.id);
+    t.ctl.store.putJob({ ...job!, agent_id: 'agt_manual1', status: 'running' });
+    t.ctl.db.prepare("UPDATE agents SET current_job_id = ?, status = 'busy' WHERE id = 'agt_manual1'").run(job!.id);
+    const manual = (await t.call('GET', `/api/v1/hosts/${MANUAL_HOST_ID}`)).body;
+    expect(manual).toMatchObject({ max_agents: 2, agents_running: 1 });
+    expect(manual.slots).toEqual([
+      expect.objectContaining({ job_id: job!.id, agent_id: 'agt_manual1', kind: 'discovery', container_id: null }),
+    ]);
   });
 });
 
@@ -516,6 +877,62 @@ class FakeSupervisor {
 }
 
 describe('host WebSocket (real server)', () => {
+  it('an agent control rejects (old protocol) fails its job with that reason, not as a network problem', async () => {
+    const clock = new ManualClock();
+    const logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    const srv = await serverControl({ helloTimeoutMs: 500, clock, log: (level, msg, extra) => logs.push({ level, msg, extra }) });
+    cleanup = srv.cleanup;
+    const ctl = srv.control;
+    appPerAgent(ctl);
+    const link = new RecordingLink();
+    ctl.hosts.link = link;
+    const created = ctl.hosts.create({ name: 'buildbox', platform: 'docker', max_agents: 1, agent_image: IMAGE });
+    const hostId = created.host.id;
+    ctl.hosts.join({ join_token: created.join_token.secret, hostname: 'buildbox.local', platform: 'docker', supervisor_version: '0.1.0' });
+    link.connected.add(hostId);
+    const now = () => clock.now().toISOString();
+    ctl.hosts.onHello(hostId, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: hostId,
+      supervisor_version: '0.1.0',
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [],
+    });
+    ctl.hosts.onDoctorResult(hostId, link.of('doctor.run').at(-1)?.payload.request_id ?? 'x', {
+      ran_at: now(),
+      status: 'ok',
+      checks: [{ check: 'docker', status: 'ok', detail: 'reachable', fix: null }],
+    });
+    ctl.runs.startRun('prj_taskboard', {
+      fleet: [{ persona_id: 'per_explorer', count: 1, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const launch = link.of('agents.start').at(-1)!.payload.agents[0];
+    ctl.hosts.onAgentsStarted(hostId, [{ job_id: launch.job_id, container_id: 'c1', error: null }]);
+
+    // The container's agent is from an older image: control refuses its protocol.
+    const agent = new FakeAgent({ url: srv.url, token: launch.agent_token, name: launch.agent_name, protocolVersion: 999 });
+    await agent.connect().catch(() => {});
+    expect(await agent.waitClose()).toBe(CloseCode.versionUnsupported);
+    expect(logs.filter((l) => l.msg === 'agent rejected')).toEqual([
+      expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ code: 'version_unsupported' }) }),
+    ]);
+
+    clock.advance(START_TIMEOUT_MS + 1);
+    ctl.hosts.onStatus(hostId, {
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [{ container_id: 'c1', job_id: launch.job_id, image: IMAGE, state: 'running', exit_code: null }],
+    });
+    const job = ctl.store.job(launch.job_id);
+    expect(job.status).toBe('failed');
+    expect(job.outcome_summary).toContain('control rejected the agent: protocol 999 is not supported');
+    expect(job.outcome_summary).toContain('agent image');
+    expect(job.outcome_summary).not.toContain('ROVERQA_AGENT_CONTROL_URL');
+  });
+
   it('join → hello/welcome → doctor → agents.start → agent gets its job → revoke closes both sockets', async () => {
     const srv = await serverControl({ helloTimeoutMs: 500 });
     cleanup = srv.cleanup;

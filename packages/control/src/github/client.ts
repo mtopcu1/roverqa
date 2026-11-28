@@ -3,13 +3,55 @@
 
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<{
   status: number;
   ok: boolean;
   json(): Promise<unknown>;
   text(): Promise<string>;
 }>;
+
+/**
+ * Every GitHub request gives up after this long. Without a bound, a GitHub that accepts the connection and never
+ * answers stalls the caller (issue filing runs one finding at a time) until undici's 5-minute header timeout.
+ */
+export const GITHUB_TIMEOUT_MS = 30_000;
+
+/** The headers every GitHub REST request sends; `token` null for the unauthenticated app-manifest exchange. */
+export function githubHeaders(token: string | null, hasBody = false): Record<string, string> {
+  return {
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+    'user-agent': 'roverqa',
+    ...(hasBody ? { 'content-type': 'application/json' } : {}),
+  };
+}
+
+/**
+ * One GitHub REST request: the standard headers, a JSON body, and a timeout. Every call to GitHub goes through this
+ * (the REST client, the app JWT requests, the app setup routes). A timeout throws an Error that says so.
+ */
+export async function githubFetch(
+  fetchImpl: FetchLike,
+  url: string,
+  init: { method: string; token: string | null; body?: unknown },
+  timeoutMs = GITHUB_TIMEOUT_MS,
+): ReturnType<FetchLike> {
+  const hasBody = init.body !== undefined;
+  try {
+    return await fetchImpl(url, {
+      method: init.method,
+      headers: githubHeaders(init.token, hasBody),
+      ...(hasBody ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if ((e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError')
+      throw new Error(`GitHub did not answer within ${timeoutMs / 1000} s (${init.method} ${new URL(url).pathname})`);
+    throw e;
+  }
+}
 
 export class GitHubError extends Error {
   constructor(
@@ -49,32 +91,36 @@ export interface EvidenceFile {
   content: Buffer;
 }
 
+/** Evidence commits in flight per repo and branch: they go one after the other (see commitFiles). */
+const branchChains = new Map<string, Promise<unknown>>();
+
+/** Lost ref races retried per commit: another writer (a second control, a person) moved the branch meanwhile. */
+const REF_RACE_RETRIES = 3;
+
+/** GitHub refused a ref update or creation because the branch moved (or appeared) since we read it. */
+const isRefRace = (e: unknown): boolean =>
+  e instanceof GitHubError && e.status === 422 && /fast.?forward|reference already exists/i.test(e.message);
+
 export class GitHubClient {
   constructor(
     private readonly token: string,
     readonly repo: string,
     private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
     private readonly apiBase = 'https://api.github.com',
+    private readonly timeoutMs = GITHUB_TIMEOUT_MS,
   ) {}
 
   private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<{ status: number; data: T }> {
-    const res = await this.fetchImpl(`${this.apiBase}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${this.token}`,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'roverqa',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
+    const res = await githubFetch(this.fetchImpl, `${this.apiBase}${path}`, { method, token: this.token, body }, this.timeoutMs);
     if (!res.ok && !okStatuses.includes(res.status)) {
       const text = (await res.text().catch(() => '')).split(this.token).join('‹token›');
       throw new GitHubError(res.status, path, text.slice(0, 300));
     }
-    const data = res.status === 204 ? (null as T) : ((await res.json().catch(() => null)) as T);
-    return { status: res.status, data };
+    if (res.status === 204) return { status: res.status, data: null as T };
+    const data = (await res.json().catch(() => undefined)) as T | undefined;
+    // A 2xx that isn't JSON (a proxy's login page, a cut-off body) would only fail later as a TypeError on `data.x`.
+    if (data === undefined && res.ok) throw new GitHubError(res.status, path, 'unexpected response: the body is not JSON');
+    return { status: res.status, data: (data ?? null) as T };
   }
 
   private r(path: string): string {
@@ -98,13 +144,38 @@ export class GitHubClient {
    *
    * An empty repo (no commits) rejects the git data API with 409, so Rover first gives it a root commit on `branch`
    * through the contents API (the documented way to create the first commit), then commits on top of it as usual.
+   *
+   * Commits to one branch go one after the other: two findings filed at once would both build on the same head, and
+   * GitHub refuses the second ref update (422, not a fast-forward). A race lost to another writer anyway is retried
+   * from the new head.
    */
-  async commitFiles(branch: string, files: EvidenceFile[], message: string): Promise<string> {
-    try {
-      return await this.commitOnto(branch, await this.branchHead(branch), files, message);
-    } catch (e) {
-      if (!isEmptyRepoError(e)) throw e;
-      return this.commitOnto(branch, await this.seedEmptyRepo(branch), files, message);
+  commitFiles(branch: string, files: EvidenceFile[], message: string): Promise<string> {
+    const key = `${this.apiBase} ${this.repo} ${branch}`;
+    const prev = branchChains.get(key) ?? Promise.resolve();
+    const next = prev.then(
+      () => this.commitWithRetry(branch, files, message),
+      () => this.commitWithRetry(branch, files, message),
+    );
+    const settled = next.catch(() => {});
+    branchChains.set(key, settled);
+    void settled.then(() => {
+      if (branchChains.get(key) === settled) branchChains.delete(key);
+    });
+    return next;
+  }
+
+  private async commitWithRetry(branch: string, files: EvidenceFile[], message: string): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        try {
+          return await this.commitOnto(branch, await this.branchHead(branch), files, message);
+        } catch (e) {
+          if (!isEmptyRepoError(e)) throw e;
+          return await this.commitOnto(branch, await this.seedEmptyRepo(branch), files, message);
+        }
+      } catch (e) {
+        if (!isRefRace(e) || attempt >= REF_RACE_RETRIES) throw e;
+      }
     }
   }
 
@@ -152,6 +223,19 @@ export class GitHubClient {
     return (await this.req<{ number: number; html_url: string }>('POST', this.r('/issues'), p)).data;
   }
 
+  /**
+   * The newest open issue among the last `recent` created whose body contains `marker`, or null. Listing is
+   * read-after-write consistent, unlike the search API, so an issue created a moment ago is found.
+   */
+  async findRecentIssue(marker: string, recent = 50): Promise<{ number: number; html_url: string } | null> {
+    const { data } = await this.req<{ number: number; html_url: string; state?: string; body?: string | null; pull_request?: unknown }[]>(
+      'GET',
+      this.r(`/issues?state=open&sort=created&direction=desc&per_page=${recent}`),
+    );
+    const hit = (data ?? []).find((i) => !i.pull_request && i.state !== 'closed' && (i.body ?? '').includes(marker));
+    return hit ? { number: hit.number, html_url: hit.html_url } : null;
+  }
+
   async comment(issue: number, body: string): Promise<void> {
     await this.req('POST', this.r(`/issues/${issue}/comments`), { body });
   }
@@ -180,9 +264,5 @@ export class GitHubClient {
   /** Raw link that renders images in private repos for members (spike S0: raw/<commit-sha>/<path>). */
   rawUrl(sha: string, path: string): string {
     return `https://github.com/${this.repo}/raw/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`;
-  }
-
-  blobUrl(sha: string, path: string): string {
-    return `https://github.com/${this.repo}/blob/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`;
   }
 }
