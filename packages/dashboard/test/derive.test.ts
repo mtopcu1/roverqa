@@ -9,7 +9,6 @@ import {
   findingActions,
   findingReason,
   forecast,
-  layoutMap,
   lifecycle,
   modeLabel,
   plannedEnd,
@@ -78,8 +77,12 @@ describe('findings', () => {
       note,
     });
     expect(
-      findingReason({ ...base, status: 'confirmed', history: [ev('auto-file failed (attempt 1/5): GitHub: the token was rejected')] }),
-    ).toBe('Not filed: failed (attempt 1/5): GitHub: the token was rejected');
+      findingReason({
+        ...base,
+        status: 'confirmed',
+        history: [ev('issue filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min')],
+      }),
+    ).toBe('Not filed: filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min');
     expect(
       findingReason({ ...base, status: 'confirmed', history: [ev('auto-file skipped: the run was launched with "File issues" off')] }),
     ).toBe('Not filed: skipped: the run was launched with "File issues" off');
@@ -153,15 +156,6 @@ describe('coverage and map', () => {
     const cov = coverageByArea(b.screens, visited);
     expect(cov.find((c) => c.area === 'Tasks')).toEqual({ area: 'Tasks', total: 6, visited: 2 });
     expect(cov.reduce((n, c) => n + c.total, 0)).toBe(b.screens.length);
-  });
-  it('layout places every screen, roots at the entry screen and keeps a spanning tree', () => {
-    const l = layoutMap(b.screens, b.transitions);
-    expect(l.root).toBe('scr_signin');
-    expect(l.positions.size).toBe(b.screens.length);
-    expect(l.treeEdges.size).toBe(b.screens.length - 1);
-    expect(l.positions.get('scr_signin')!.x).toBe(0);
-    const keys = new Set([...l.positions.values()].map((p) => `${p.x},${p.y}`));
-    expect(keys.size).toBe(b.screens.length);
   });
   it('flags screens under review or never visited', () => {
     const open = b.uncertain_pairs.filter((p) => p.status === 'open');

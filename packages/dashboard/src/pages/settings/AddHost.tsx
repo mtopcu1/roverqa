@@ -23,9 +23,9 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
   const [max, setMax] = useState(4);
   const [enrollment, setEnrollment] = useState<ApiResponse<'createHost'> | null>(null);
   const [agentToken, setAgentToken] = useState<ApiResponse<'createToken'> | null>(null);
-  const create = useM('createHost', ['listHosts']);
-  const token = useM('createToken', ['listTokens']);
-  const remove = useM('removeHost', ['listHosts']);
+  const create = useM('createHost');
+  const token = useM('createToken');
+  const remove = useM('removeHost');
   const hosts = useQ('listHosts', {});
   const created = enrollment != null || agentToken != null;
   const host = useQ('getHost', enrollment ? { params: { host_id: enrollment.host.id } } : null, { refetchInterval: 2_000 });

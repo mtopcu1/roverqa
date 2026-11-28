@@ -90,7 +90,8 @@ export class PipelineView {
     ))
       ids.add(r.id);
 
-    const findings = [...ids].map((id) => this.entry(id, current.get(id) ?? null, position));
+    // A job can outlive its finding (jobs.finding_id has no foreign key): such a job is left out, not a crash.
+    const findings = [...ids].flatMap((id) => this.entry(id, current.get(id) ?? null, position) ?? []);
     const rank: Record<PipelineState, number> = { running: 0, control: 1, waiting: 2, queued: 3 };
     findings.sort(
       (a, b) =>
@@ -128,8 +129,9 @@ export class PipelineView {
     return j.agent_id && j.status !== 'assigned' ? 'running' : 'waiting';
   }
 
-  private entry(findingId: string, job: Job | null, position: Map<string, number>): PipelineFinding {
-    const r = one<Row>(this.d.db, 'SELECT * FROM findings WHERE id = ?', findingId)!;
+  private entry(findingId: string, job: Job | null, position: Map<string, number>): PipelineFinding | null {
+    const r = one<Row>(this.d.db, 'SELECT * FROM findings WHERE id = ?', findingId);
+    if (!r) return null;
     const f = findingFromRow(this.d.db, r);
     const layer = job ? (one<LayerRow>(this.d.db, 'SELECT * FROM repro_layer_jobs WHERE job_id = ?', job.id) ?? null) : null;
     const attempts = job ? this.attemptsOf(job.id) : [];

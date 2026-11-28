@@ -330,7 +330,6 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | A slow dialog was reported as "ignores the first click" | It opened after `grace_ms`. Raise `timeouts.grace_ms` above the slowest expected response. |
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
 | Confirmed finding says `Not filed: skipped: …` | Auto-filing was off for that run or project, or no repository is connected. The reason names which. Use **Create GitHub issue**, or turn on `auto_file` (above). |
-| Confirmed finding says `Not filed: failed (attempt <N>/5): GitHub: …` | Fix the GitHub cause it names (rows below). Control retries after 10, 20, 40 and 80 minutes. After the 5th failure, use **Create GitHub issue**. |
 | `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
 | "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
 | `GitHub: the token for <OWNER>/<REPO> was rejected (401 …)` | The token expired or the app was removed. **Connect GitHub** again, or save a new token. |
@@ -338,6 +337,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: no access to <OWNER>/<REPO> (404 …)` | Wrong repo name, or the app isn't installed on it. Fix the repo in **Settings**, or add it to the installation. |
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
+| Confirmed finding says `Not filed: filing failed (attempt N of 5): …` (history: `issue filing failed …`) | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **File issue**. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
 | Attempts are `inconclusive`: "a typed value did not stick" | A date or time field didn't take the value Rover typed. The message shows what it reads and what was expected. Often the app rewrites the field, or the recorded text isn't a date. |
 | Every attempt is `inconclusive` ("replay broke at step N") | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |

@@ -333,7 +333,7 @@ describe('findings flow', () => {
     gh.failOn.set('/issues', 502);
     await playRepro(['reproduced', 'reproduced', 'reproduced']);
     const failedNote = () =>
-      srv.control.findings.get(s.finding_id).history.find((h) => h.note?.startsWith('auto-file failed (attempt 1/5): '));
+      srv.control.findings.get(s.finding_id).history.find((h) => h.note?.startsWith('issue filing failed (attempt 1 of 5): '));
     await vi.waitFor(() => expect(failedNote()).toBeTruthy());
     expect(failedNote()).toMatchObject({ from: 'confirmed', to: 'confirmed', actor: 'control' });
     expect(failedNote()!.note).toContain('GitHub');
