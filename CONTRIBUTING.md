@@ -177,4 +177,4 @@ Rover QA is released under the [GNU AGPL-3.0](LICENSE) and is also offered under
 2. A bot comments with a link to the agreement.
 3. Reply to that comment with the exact sentence the bot shows. It records your signature in this repository.
 
-You keep the copyright on your work. The agreement lets the project distribute your contribution under the AGPL and under commercial licences. The check is quick and applies to all your later pull requests.
+The agreement states that you keep the copyright in your contribution; [section 1](CLA.md#1-licence-to-the-maintainer) lists the rights you grant, including offering it under the AGPL and under commercial licences. The check is quick and applies to all your later pull requests.

@@ -2,7 +2,11 @@
 
 Rover QA is dual licensed: free under the GNU AGPL-3.0, or under a commercial licence if the AGPL doesn't fit you.
 
-## Which one do I need?
+This page is a plain-language guide, not legal advice.
+
+## Which one fits?
+
+Common cases. The licence text, not this table, decides what applies to you.
 
 | You are | Use | Cost |
 |---|---|---|
@@ -16,26 +20,30 @@ Rover QA is dual licensed: free under the GNU AGPL-3.0, or under a commercial li
 
 If you are unsure, ask. Contact the maintainer through the GitHub profile [mtopcu1](https://github.com/mtopcu1).
 
-## What the AGPL asks of you
+## What the AGPL says
 
-- If you modify Rover QA and let other people use it over a network (for example as a hosted service), you must offer those people the source of your modified version under the AGPL.
-- If you distribute Rover QA or a modified version, you must give the recipient the source under the AGPL.
-- Running Rover QA unmodified for your own team has no further duties.
+The sections of [LICENSE](LICENSE) that matter most for Rover QA:
 
-The full text is in [LICENSE](LICENSE). It is the only legally binding statement. This page is a plain-language guide.
+| Situation | Section of the AGPL |
+|---|---|
+| Running Rover QA | §2 "Basic Permissions": "This License explicitly affirms your unlimited permission to run the unmodified Program." |
+| Modifying Rover QA and letting others use it over a network | §13 "Remote Network Interaction": "if you modify the Program, your modified version must prominently offer all users interacting with it remotely through a computer network (if your version supports such interaction) an opportunity to receive the Corresponding Source of your version" |
+| Distributing Rover QA or a modified version | §4 "Conveying Verbatim Copies", §5 "Conveying Modified Source Versions" and §6 "Conveying Non-Source Forms" |
 
-## What stays yours
+The full text is in [LICENSE](LICENSE). It is the only legally binding statement.
 
-- **The apps you test.** Rover QA drives your app from the outside, through a browser. Your app, its code and its data stay yours and under your licence.
-- **The findings.** Reports, screenshots, replay scripts and GitHub issues that Rover QA produces about your app are yours. We claim no rights to them.
+## Your apps and findings
+
+- **The apps you test.** Rover QA drives your app from the outside, through a browser. Your app's code is not part of Rover QA.
+- **The findings.** Rover QA stores the reports, screenshots and replay scripts it produces in your own control server, and files issues in the GitHub repository you configure. The maintainer claims no rights to them.
 
 ## Commercial licences
 
-A commercial licence replaces the AGPL for your company. It removes the duty to publish changes, allows embedding and resale, and can include support and an agreed service level. Terms are agreed per customer.
+A commercial licence is a separate agreement with the copyright holder, with terms agreed per customer. It can replace the AGPL for your company, cover keeping changes private, embedding and resale, and include support and an agreed service level. The signed agreement sets what is allowed.
 
 ## Contributing
 
-Contributors sign a [Contributor Licence Agreement](CLA.md) once. You keep your copyright. The agreement lets the project offer the code under both the AGPL and commercial licences. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributors sign a [Contributor Licence Agreement](CLA.md) once. The agreement states: "You keep the copyright in Your Contribution." Its [section 1](CLA.md#1-licence-to-the-maintainer) lists the rights it grants, including the right to offer Your Contribution "under the GNU AGPL-3.0, under commercial licences". See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Third-party software
 
