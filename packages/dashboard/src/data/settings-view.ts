@@ -7,6 +7,7 @@ import {
   JOIN_TOKEN_TTL_MS,
   MIN_VISION_CONTEXT_TOKENS,
   type SecretMeta,
+  SecretName,
   type VisionHealth,
 } from '@roverqa/shared';
 import type { z } from 'zod';
@@ -61,8 +62,8 @@ export function secretUsage(s: Pick<SecretMeta, 'kind' | 'used_by'>): string {
   return `${KIND_LABEL[s.kind]} · ${uses.length ? `used by ${uses.join(', ')}` : 'not used yet'}`;
 }
 
-/** Secret names as config refers to them. Mirrors the contract's SecretName pattern. */
-export const SECRET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+/** Is `name` a valid secret name (the contract's SecretName)? */
+export const isSecretName = (name: string): boolean => SecretName.safeParse(name).success;
 
 /** `secret:NAME` → NAME; null for env: refs and anything else. */
 export function secretNameOf(ref: string | null | undefined): string | null {

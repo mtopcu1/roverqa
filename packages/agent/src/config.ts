@@ -1,7 +1,7 @@
 // Agent process config: an AgentConfig JSON file (--config) and/or ROVERQA_* environment variables.
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { AgentConfig, VisionEndpoint } from '@roverqa/shared';
+import { AgentConfig, parseSecretRef, resolveSecretRef, VisionEndpoint } from '@roverqa/shared';
 
 export interface AgentRuntimeConfig {
   agent: AgentConfig;
@@ -22,7 +22,8 @@ export function loadAgentConfig(file: string | null, env: NodeJS.ProcessEnv = pr
     ...fromFile,
   });
   const ref = agent.agent_token_ref;
-  const token = ref.startsWith('env:') ? (env[ref.slice(4)] ?? null) : null;
+  // Only `env:` here: `secret:` refs come with a job, and the agent needs its token before it has one.
+  const token = parseSecretRef(ref)?.source === 'env' ? resolveSecretRef(ref, { env, secret: () => null }) : null;
   const ready = env.APP_READY && /^https?:\/\//.test(env.APP_READY) ? env.APP_READY : null;
   return { agent, token, appUrl: env.ROVERQA_APP_URL ?? ready, headless: env.ROVERQA_HEADFUL !== '1' };
 }

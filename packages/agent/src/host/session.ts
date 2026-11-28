@@ -25,6 +25,7 @@ import {
   Step,
   type SubStep,
   type SuspectReport,
+  substituteCredRefs,
   type Timeouts,
   type UsageRecord,
   type VisionCostPolicy,
@@ -868,10 +869,7 @@ export class SessionHost {
 
   /** Substitute {{cred:name}} with values at typing time (SPEC §10). Unknown names stay as they are. */
   private substituteCredentials(text: string): string {
-    return text.replace(
-      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-      (m, name: string) => this.ctx.credentials.find((c) => c.name === name)?.value ?? m,
-    );
+    return substituteCredRefs(text, (name) => this.ctx.credentials.find((c) => c.name === name)?.value);
   }
 
   /** A view of the current screen without a new step (or a look() when there is none yet). */

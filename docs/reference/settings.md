@@ -4,7 +4,7 @@ Reference for contributors, coding agents and anyone scripting control's API. Th
 
 ## Secrets
 
-Secrets are API keys and tokens (Claude token, GitHub token, vision API key) that config refers to by name: `secret:NAME`. Config never holds a value. `env:NAME` refs read the process's own environment instead.
+Secrets are API keys and tokens (Claude token, GitHub token, vision API key) that config refers to by name: `secret:NAME`. Config never holds a value. `env:NAME` refs read the process's own environment instead. A variable that is set but empty counts as unset, on control and on agents alike.
 
 | Rule | How |
 |---|---|

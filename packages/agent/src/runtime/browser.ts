@@ -1,7 +1,15 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
+import {
+  type Persona,
+  type Rect,
+  type SubStep,
+  substituteCredRefs,
+  type Timeouts,
+  type VisionCostPolicy,
+  type VisionEndpoint,
+} from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
 import { resolveSecretRef } from '../util/secrets.js';
@@ -422,11 +430,7 @@ export async function replayEntry(
   e: Record<string, unknown>,
   credentials: { name: string; value: string }[] = [],
 ): Promise<void> {
-  const sub = (v: unknown): string =>
-    String(v ?? '').replace(
-      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-      (m, n: string) => credentials.find((c) => c.name === n)?.value ?? m,
-    );
+  const sub = (v: unknown): string => substituteCredRefs(String(v ?? ''), (n) => credentials.find((c) => c.name === n)?.value);
   const target = (key: string): string | undefined => {
     const v = (typeof e[key] === 'string' && e[key]) || e.locate;
     return typeof v === 'string' && v ? v : undefined;
