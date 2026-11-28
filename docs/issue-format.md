@@ -245,6 +245,7 @@ The snapshot tests pass. After a change to the format, update the snapshots with
 | No **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason |
 | Screen shows `unknown` | The finding has no screen id; name the screen in the dashboard map |
 | `Found` has no run number | The finding came from a repro-only job; that's expected |
+| The issue's run number differs from the dashboard's | It shouldn't: both count the project's runs by creation time. Reload the dashboard. |
 | A label is missing | Rover creates labels on first use; the token needs **Issues** write access |
 | No `rover:repro-*` label yet | The shortest-path analysis is still running, or the finding was filed before it existed: **Analyse N older findings** on **Findings** |
 | The steps changed after filing | Rover found a shorter verified path; the comment on the issue says so, and the full path is under **Full path** |
