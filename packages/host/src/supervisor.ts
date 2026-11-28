@@ -706,7 +706,7 @@ export class Supervisor {
     } catch (e) {
       this.log('warn', 'could not read the output of an exited agent container', {
         container_id: containerId.slice(0, 12),
-        error: (e as Error).message,
+        error: errorMessage(e),
       });
       return null;
     }
