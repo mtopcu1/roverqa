@@ -94,6 +94,8 @@ function visionEndpoint(keyRef) {
     model,
     family: env.ROVER_VISION_FAMILY ?? 'qwen3-vl',
     ...(env.ROVER_VISION_CONTEXT ? { max_context_tokens: Number(env.ROVER_VISION_CONTEXT) } : {}),
+    // Jobs on this endpoint at once; more wait in the queue (vLLM: its --max-num-seqs).
+    ...(env.ROVER_VISION_MAX_PARALLEL ? { max_concurrent_agents: Number(env.ROVER_VISION_MAX_PARALLEL) } : {}),
   };
 }
 
