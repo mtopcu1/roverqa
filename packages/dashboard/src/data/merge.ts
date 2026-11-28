@@ -1,6 +1,6 @@
 // Deep merge for PATCH bodies, as control does it (decision W1): plain objects merge key by key, arrays and scalars
 // replace, `null` clears, `undefined` (an omitted key) keeps the stored value. The fixture adapter uses it so the demo
-// merges like control; test/fixture-rules.test.ts checks it against control's own deepMerge.
+// merges like control; test/fixture-rules.test.ts checks it against `mergePatch`, the merge control uses.
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;

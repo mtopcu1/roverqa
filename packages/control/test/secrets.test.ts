@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type ControlMessage, type JobAssignment, SecretMeta } from '@roverqa/shared';
+import { type ControlMessage, type JobAssignment, PutSecretRequest, SecretMeta } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Control } from '../src/context.js';
 import { decrypt, encrypt, loadSecretKey, maskedHint, parseKey, SecretKeyError } from '../src/credentials/crypto.js';
@@ -17,6 +17,25 @@ import { fixtures } from './helpers/env.js';
 import { GitHubAppMock } from './helpers/github-app-mock.js';
 
 const VALUE = 'ghp_SuperSecretValue_9f2c';
+
+describe('secret refs', () => {
+  it("one resolver: env: from control's env, secret: from the store, else ROVERQA_SECRET_<NAME>", () => {
+    const env = { GITHUB_TOKEN: 'a', ROVERQA_SECRET_GH_TOKEN: 'b', EMPTY: '' };
+    const t = testControl({ env });
+    try {
+      const s = t.ctl.secrets;
+      expect(s.resolve('env:GITHUB_TOKEN')).toBe('a');
+      expect(s.resolve('env:EMPTY')).toBeNull();
+      expect(s.resolve('env:MISSING')).toBeNull();
+      expect(s.resolve('secret:gh-token')).toBe('b');
+      s.putSecret('gh-token', PutSecretRequest.parse({ value: 'c', kind: 'token' }));
+      expect(s.resolve('secret:gh-token')).toBe('c');
+      expect(s.resolve('ghp_literal')).toBeNull();
+    } finally {
+      t.close();
+    }
+  });
+});
 
 describe('crypto', () => {
   const key = randomBytes(32);
