@@ -134,6 +134,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | A1 | **The app inside the agent runs as its own user.** The image starts as root; `roverqa-app-entrypoint` starts the app as `app` (uid 1001) without the agent's secrets, and `roverqa-agent-entrypoint` drops to `node`. Both use `setpriv` with no capabilities and `no_new_privs`. The buffer and `/home/node` are `0700`. Started as non-root, it warns and runs as before. [`deploy/app-entrypoint.sh`, `deploy/agent-entrypoint.sh`, `deploy/agent.Dockerfile`] | With one user, the app under test could read the agent's tokens from `/proc/<pid>/environ` and its buffer. |
 
+## M1 hardening: agent frames
+
+| # | Decision | Reason |
+|---|---|---|
+| AF1 | **A durable agent frame that keeps failing is parked** (amends C9). Each failure of one (agent, seq) is counted in `dead_frames`. After 5 failures, at least 60 s after the first, control parks the frame. It acks the frame, so the frames behind it arrive, logs an error, and fails the frame's job with "frame `<type>` rejected: `<error>`" (the agent is told to stop it). Fewer failures still close with 4006, so the agent resends. A frame that then works loses its row. [`control/src/ws/hub.ts` `park`, `runs.ts` `failJob`] | One frame that always threw (an embedder outage, a handler bug) made the agent reconnect and resend it about once a second, forever, and every frame behind it (findings too) never arrived. The 60 s floor waits out short outages. |
+
 ## W2 polish
 
 | # | Decision | Reason |
