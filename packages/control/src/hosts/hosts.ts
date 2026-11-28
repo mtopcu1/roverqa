@@ -515,10 +515,12 @@ export class Hosts {
   onHello(hostId: string, p: HelloPayload): { config: HostRuntimeConfig; keep_job_ids: string[] } {
     const before = this.row(hostId);
     this.d.db.prepare('UPDATE hosts SET version = ?, hostname = ? WHERE id = ?').run(p.supervisor_version, p.hostname, hostId);
-    // A self-update ends with a new supervisor process connecting; the old one can't report `done`.
+    // A self-update ends with a new supervisor process connecting; the old one can't report `done`, and after
+    // `restarting` it never reconnects, so this hello is the new one even when the version string didn't change.
     const upd = parse<NonNullable<Host['update']>>(before.update_json);
-    if (upd && upd.state === 'restarting' && before.version !== p.supervisor_version) {
-      const done = { ...upd, state: 'done' as const, detail: `now ${p.supervisor_version}` };
+    if (upd && upd.state === 'restarting') {
+      const detail = before.version !== p.supervisor_version ? `now ${p.supervisor_version}` : `restarted, still ${p.supervisor_version}`;
+      const done = { ...upd, state: 'done' as const, detail };
       this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(done), hostId);
     }
     this.saveStatus(hostId, p);

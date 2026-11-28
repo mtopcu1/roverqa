@@ -26,7 +26,7 @@ import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './he
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
-import { VERSION } from './http/handlers.js';
+import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
@@ -298,7 +298,7 @@ export class Control {
           return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
         },
         dataDir,
-        version: VERSION,
+        version: controlVersion(),
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
         validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
         githubApi: opts.githubApi ?? 'https://api.github.com',

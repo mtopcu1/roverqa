@@ -162,7 +162,7 @@ Each host row in **Settings → Agents & hosts** has a menu:
 |---|---|
 | Set max agents | The new limit applies at once. Running jobs are never stopped. `0` takes no jobs. |
 | Run doctor | Host checks plus `roverqa-agent doctor` in a throwaway agent container. The first failing check shows up as the fix hint. |
-| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). A remote update only accepts a new tag of the image the supervisor already runs from. |
+| Update | Re-pulls the agent image. To update the supervisor itself: `docker pull` (or rebuild) `roverqa/host`, `docker rm -f roverqa-host`, run step 3 again (the volume keeps the credential). A remote update only accepts a new tag of the image the supervisor already runs from. The row's **Version** column shows how the last update went: in progress, `Updated: now <VERSION>`, or `Update failed: <REASON>`. |
 | Drain | Running jobs finish; no new ones start here. |
 | Revoke & remove | The credential stops working at once; the host's jobs fail. On the host: `docker rm -f roverqa-host && docker volume rm roverqa-host`. |
 
@@ -229,6 +229,8 @@ flowchart LR
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
 | `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |
+| Version column says `Update failed: …` | The supervisor couldn't pull or restart. The reason follows the colon; fix it (often `docker login <REGISTRY>` on the host), then run **Update** again. |
+| Version shows `dev` | The image was built locally, without a version. Release images show `<VERSION> (<COMMIT>)`. |
 | Agent steps fail with vision `401` | The vision key isn't a secret yet. Store it in **Settings → Secrets** and pick it in **Settings → Vision models** ([settings.md](settings.md)). |
 
 New join token for an existing host (bash), or remove the host and add it again:

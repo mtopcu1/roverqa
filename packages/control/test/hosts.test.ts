@@ -553,6 +553,29 @@ describe('revoke and remove', () => {
     link.connected.delete(hostId);
     expect((await t.call('POST', `/api/v1/hosts/${hostId}/doctor`)).status).toBe(409);
   });
+
+  it('a self-update to the same version string is done once the new supervisor says hello', async () => {
+    const { t, link, enroll } = setup();
+    const hostId = await enroll('buildbox', 1);
+    const before = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body.version;
+    await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: null });
+    const req = link.of('host.update').at(-1)!.payload.request_id;
+    t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'restarting', detail: null });
+    t.ctl.hosts.onHello(hostId, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: hostId,
+      supervisor_version: before,
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(new Date().toISOString()),
+      docker: dockerOk,
+      containers: [],
+    });
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.update).toMatchObject({
+      state: 'done',
+      detail: `restarted, still ${before}`,
+    });
+  });
 });
 
 describe('slots reserved for verification', () => {
