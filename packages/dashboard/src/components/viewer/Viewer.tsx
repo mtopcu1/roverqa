@@ -2,7 +2,8 @@
 // slides: one image, or a compare pair side by side with synced zoom/pan and an overlay you flip with Space. The caller
 // can add an action bar (buttons with shortcuts, tones and swipe directions), gets onAction(slide, action) and an
 // optional undo (Z). Used by the finding's steps to reproduce and by the map's "same screen?" review.
-import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, type WheelEvent } from 'react';
+import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState, type WheelEvent } from 'react';
+import { useModal } from '../useModal.js';
 import { keyLabel, keyMatches, type Pan, panBy, type SwipeDirection, swipeDirection, swipeProgress, WHEEL_COMMIT_PX } from './gestures.js';
 import { CloseIcon, ColumnsIcon, DownloadIcon, LayersIcon, NextIcon, PrevIcon, UndoIcon } from './icons.js';
 import './viewer.css';
@@ -60,7 +61,6 @@ export interface ViewerProps {
   label?: string;
 }
 
-const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 const CLICK_SLOP_PX = 5;
 
 export function Viewer(props: ViewerProps) {
@@ -143,15 +143,6 @@ export function Viewer(props: ViewerProps) {
     // In compare mode Space flips even on the image itself (Enter still zooms it).
     const flipKey = e.key === ' ' && !!slide?.compare && !!target?.closest?.('.viewer-img-btn');
     const onControl = !flipKey && !!target?.closest?.('button, a');
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-      return;
-    }
-    if (e.key === 'Tab') {
-      trapTab(e, dialog.current);
-      return;
-    }
     if (onControl && (e.key === ' ' || e.key === 'Enter')) return; // the control's own activation
     if (props.onUndo && (e.key === 'z' || e.key === 'Z')) {
       e.preventDefault();
@@ -181,17 +172,8 @@ export function Viewer(props: ViewerProps) {
     return () => window.removeEventListener('keydown', h);
   }, []);
 
-  // Modal: focus the dialog on open, lock the page scroll, give focus back on close.
-  useLayoutEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    dialog.current?.focus();
-    const { overflow } = document.body.style;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = overflow;
-      if (before?.isConnected && typeof before.focus === 'function') before.focus();
-    };
-  }, []);
+  // Modal: focus the dialog on open, Tab stays inside, Esc closes, the page doesn't scroll, focus goes back on close.
+  useModal(dialog, onClose, { initialFocus: dialog, lockScroll: true });
 
   if (!slide) return null;
 
@@ -485,22 +467,4 @@ function DownloadLink({ d }: { d: { href: string; name: string } }) {
       <span className="sr-only">Download {d.name}</span>
     </a>
   );
-}
-
-/** Keep Tab inside the dialog. */
-function trapTab(e: KeyboardEvent, root: HTMLElement | null) {
-  if (!root) return;
-  const els = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[aria-hidden="true"]'));
-  if (!els.length) return;
-  const first = els[0]!;
-  const last = els.at(-1)!;
-  const active = document.activeElement;
-  const inside = !!active && root.contains(active) && active !== root;
-  if (e.shiftKey && (!inside || active === first)) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && (!inside || active === last)) {
-    e.preventDefault();
-    first.focus();
-  }
 }
