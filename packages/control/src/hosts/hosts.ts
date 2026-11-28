@@ -80,6 +80,11 @@ export interface HostsDeps {
  * given up after this long.
  */
 export const START_TIMEOUT_MS = 3 * 60_000;
+/**
+ * While a host reports Docker unreachable (a daemon restart, an upgrade), its empty container list means "unknown":
+ * its slots are left alone for this long, then its jobs fail with that reason.
+ */
+export const DOCKER_DOWN_GRACE_MS = 2 * START_TIMEOUT_MS;
 /** A failed container start keeps the host out of scheduling this long (so jobs don't loop on a broken host). */
 export const START_ERROR_HOLD_MS = 5 * 60_000;
 /** Extra time a finished job's container gets to exit on its own before the supervisor is told to stop it. */
@@ -511,7 +516,7 @@ export class Hosts {
       this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(done), hostId);
     }
     this.saveStatus(hostId, p);
-    this.reconcile(hostId, p.containers, false);
+    this.reconcileUnlessDockerDown(hostId, p, false);
     const keep = this.slots(hostId).map((s) => s.job_id);
     return { config: this.runtimeConfig(hostId), keep_job_ids: keep };
   }
@@ -526,7 +531,7 @@ export class Hosts {
   onStatus(hostId: string, p: StatusPayload): void {
     const before = this.view(this.row(hostId)).status;
     this.saveStatus(hostId, p);
-    this.reconcile(hostId, p.containers, true);
+    this.reconcileUnlessDockerDown(hostId, p, true);
     if (before !== 'online' && this.view(this.row(hostId)).status === 'online') this.d.runs.tick();
   }
 
@@ -585,6 +590,25 @@ export class Hosts {
   }
 
   // ------------------------------------------------------------------------------------------- reconcile
+
+  /** Since when each host has reported Docker unreachable (in memory: a control restart starts the grace again). */
+  private dockerDown = new Map<string, number>();
+
+  private reconcileUnlessDockerDown(hostId: string, p: StatusPayload, strict: boolean): void {
+    if (p.docker.reachable) {
+      this.dockerDown.delete(hostId);
+      this.reconcile(hostId, p.containers, strict);
+      return;
+    }
+    const since = this.dockerDown.get(hostId) ?? this.ms();
+    this.dockerDown.set(hostId, since);
+    const minutes = Math.round((this.ms() - since) / 60_000);
+    if (this.ms() - since <= DOCKER_DOWN_GRACE_MS) return;
+    for (const s of this.slots(hostId)) {
+      if (s.state !== 'stopping') this.failJob(s, `Docker on this host has been unreachable for ${minutes} min`);
+      this.finalize(s);
+    }
+  }
 
   /**
    * Compare the supervisor's container list with the slots. A job whose container exited or vanished fails;

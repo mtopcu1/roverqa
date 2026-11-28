@@ -226,6 +226,7 @@ flowchart LR
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | The supervisor exits at start with `bad environment: <VARIABLE>: …` | A variable has a value the supervisor can't use, such as `ROVERQA_AGENT_SHM_MB=2g`. Fix that variable (see the [supervisor environment](reference/hosts.md#supervisor-environment)) and start the container again. |
+| Jobs fail with "Docker on this host has been unreachable for N min" | Docker on the host stopped answering for more than 6 min. Check `systemctl status docker` on the host. Restart with `"live-restore": true` in `/etc/docker/daemon.json` to keep agent containers through a daemon restart. |
 | Jobs fail with "image … still being pulled after 150 s" | The first pull of a large agent image takes longer than a start may wait. The pull goes on and the next start uses it. To avoid the wait, `docker pull <AGENT_IMAGE>` on the host first. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
