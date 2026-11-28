@@ -12,6 +12,7 @@ import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
 import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
+import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
 import { closeWithin, type Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -100,14 +101,22 @@ export class JobRunner {
 
   constructor(private readonly d: JobRunnerDeps) {
     this.vision = new VisionOutageGuard(d.vision, (reason) => {
+      this.failure ??= reason;
       this.log(`job ends: ${reason}`);
       this.stop(d.assignment.timeouts.stop_grace_ms);
     });
     this.jobId = d.assignment.job.id;
   }
 
+  /** Set when the job is ended from inside (repeated vision failures): the job fails with this detail. */
+  private failure: string | null = null;
+  /** Warnings for control's log, with this job's id; rate-limited so a failing loop can't flood control. */
+  private readonly toControl = rateLimited((line) => this.d.link.sendLog?.('warn', line, this.jobId));
+
   private log(m: string): void {
     this.d.log?.(m);
+    // Lines that explain a failure also go to control: the container, and its stderr, are gone after the job.
+    if (/^(warning|job failed|claude:)/i.test(m)) this.toControl(m);
   }
 
   get currentHost(): SessionHost | null {
@@ -162,9 +171,18 @@ export class JobRunner {
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
+    const failures = new ToolFailures({
+      endpointName: () => this.d.vision.endpoint.name,
+      report: this.toControl,
+      onGiveUp: (why) => {
+        this.failure ??= why;
+        this.log(why);
+        this.stop(a.timeouts.stop_grace_ms);
+      },
+    });
     let setup: JobSetup;
     try {
-      setup = await this.setUp();
+      setup = await this.setUp(failures);
     } catch (e) {
       // A full disk, a bad temp dir or a bridge that can't listen: the job never starts, so say why and end it here.
       releaseSecrets();
@@ -206,9 +224,9 @@ export class JobRunner {
         handover = r.brain.lastText;
       }
       const end = brainResult?.endReason;
-      if (this.vision.down) {
+      if (this.failure) {
         status = 'failed';
-        detail = this.vision.down;
+        detail = this.failure;
       } else if (this.stopped || end === 'stopped') {
         status = 'cancelled';
         detail = 'stopped';
@@ -242,7 +260,7 @@ export class JobRunner {
   }
 
   /** The job's work dir, the tool bridge and the MCP config for claude. Cleans up what it made when a step fails. */
-  private async setUp(): Promise<JobSetup> {
+  private async setUp(failures: ToolFailures): Promise<JobSetup> {
     const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
     let bridge: ToolBridge | null = null;
     try {
@@ -251,6 +269,7 @@ export class JobRunner {
       bridge = await startToolBridge(
         () => this.host,
         (m) => this.log(m),
+        failures,
       );
       const mcpConfigPath = path.join(work, 'mcp.json');
       writeFileSync(

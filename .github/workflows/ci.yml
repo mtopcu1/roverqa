@@ -40,6 +40,9 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
+      # Unused files and dependencies, and undeclared imports (knip.jsonc).
+      - name: Unused files and dependencies
+        run: pnpm knip
       # The agent's real-browser tests (deterministic replay, route_to, drag, date inputs) need Playwright's Chromium.
       # Without it they skip, and packages/agent/test/chromium.test.ts fails the run (CI is set). --with-deps uses
       # sudo apt: self-hosted runners are expected to have the system libraries already, as for the e2e job.

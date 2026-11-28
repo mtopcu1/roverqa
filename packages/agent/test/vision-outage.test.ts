@@ -69,7 +69,7 @@ describe('vision outage', () => {
     );
     const r = await runner.run();
     expect(r.status).toBe('failed');
-    expect(r.detail).toMatch(/^vision endpoint unavailable: .*500/);
+    expect(r.detail).toMatch(/^vision endpoint \S+ failing: .*500/);
     expect(sent.filter((s) => s.type === 'job.status').at(-1)?.payload).toMatchObject({ status: 'failed' });
   }, 30_000);
 

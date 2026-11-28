@@ -82,11 +82,14 @@ describe('themes', () => {
 
   it.each(THEMES.map((t) => t.id))('%s: text on bg and surface is readable', (id) => {
     const t = themeTokens(id);
-    for (const bg of ['bg-app', 'bg-surface']) {
+    // Muted text is body-size text (meta lines, timestamps), so it needs the WCAG AA 4.5:1 too, on every background.
+    for (const bg of ['bg-app', 'bg-surface', 'bg-raised']) {
       expect(contrast(t['text-primary']!, t[bg]!), `text-primary on ${bg}`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(t['text-secondary']!, t[bg]!), `text-secondary on ${bg}`).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(t['text-muted']!, t[bg]!), `text-muted on ${bg}`).toBeGreaterThanOrEqual(3);
+      expect(contrast(t['text-muted']!, t[bg]!), `text-muted on ${bg}`).toBeGreaterThanOrEqual(4.5);
     }
+    // A selected row uses the accent tint; its meta text switches to text-secondary.
+    expect(contrast(t['text-secondary']!, t['accent-subtle']!), 'text-secondary on accent-subtle').toBeGreaterThanOrEqual(4.5);
     expect(contrast(t['text-on-accent']!, t['accent-default']!), 'button text on accent').toBeGreaterThanOrEqual(4.5);
   });
 
