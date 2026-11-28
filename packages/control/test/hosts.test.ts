@@ -21,7 +21,7 @@ import type { HostLink } from '../src/hosts/hosts.js';
 import { DOCKER_DOWN_GRACE_MS, START_TIMEOUT_MS } from '../src/hosts/hosts.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeAgent } from './fake-agent.js';
-import { appPerAgent, serverControl, testControl } from './helpers/control.js';
+import { appPerAgent, serverControl, testControl, VISION } from './helpers/control.js';
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read recorded payloads loosely; the hub validates real frames.
 type Sent = { hostId: string; type: HostControlMessage['type']; payload: any };
@@ -73,6 +73,8 @@ function setup({ reserve = 0, supervisorImage }: { reserve?: number; supervisorI
   cleanup = t.close;
   appPerAgent(t.ctl);
   t.ctl.store.putProject({ ...t.ctl.store.project('prj_taskboard'), reserve_verification_slots: reserve });
+  // Placement tests aren't about the vision endpoint's Max parallel (its own block below).
+  t.ctl.settings.update({ vision_endpoints: [{ ...VISION, max_concurrent_agents: 50 }] });
   const link = new RecordingLink();
   t.ctl.hosts.link = link;
   const now = () => clock.now().toISOString();
@@ -555,6 +557,55 @@ describe('scheduling onto hosts', () => {
     clock.advance(t.ctl.settings.get().timeouts.stop_grace_ms + 30_000);
     t.ctl.hosts.tick();
     expect(link.of('agents.stop').at(-1)!.payload.job_ids).toEqual([j1]);
+  });
+});
+
+describe('vision endpoint limits', () => {
+  const FALLBACK = { ...VISION, id: 'vep_fallback1', name: 'fallback', base_url: 'http://127.0.0.1:10/v1' };
+  const visionOf = (t: ReturnType<typeof setup>['t'], jobId: string) => t.ctl.runs.assignment(t.ctl.store.job(jobId)).vision.insight.id;
+
+  it('never runs more jobs on an endpoint than its Max parallel; the rest wait in the queue', async () => {
+    const { t, enroll, startRun, starts, job } = setup();
+    t.ctl.settings.update({ vision_endpoints: [{ ...VISION, max_concurrent_agents: 1 }] });
+    await enroll('buildbox', 4);
+    expect((await startRun(2)).status).toBe(201);
+    expect(starts()).toHaveLength(1);
+    const placed = starts()[0]!.payload.agents[0].job_id as string;
+    const all = t.ctl.db.prepare("SELECT id FROM jobs WHERE project_id = 'prj_taskboard'").all() as { id: string }[];
+    expect(all.filter((r) => job(r.id).status === 'queued')).toHaveLength(1);
+
+    // The first job ends: the endpoint has room again.
+    t.ctl.runs.onJobStatus(job(placed).agent_id!, placed, 'completed', 'done');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(2);
+  });
+
+  it('sends new jobs to the fallback while the endpoint is full or failing its health check', async () => {
+    const { t, enroll, startRun, starts } = setup();
+    t.ctl.settings.update({
+      vision_endpoints: [
+        { ...VISION, max_concurrent_agents: 1, fallback_endpoint_id: FALLBACK.id },
+        { ...FALLBACK, max_concurrent_agents: 1 },
+      ],
+    });
+    await enroll('buildbox', 4);
+    expect((await startRun(3)).status).toBe(201);
+    // One on the primary, one on the fallback, the third waits for either.
+    expect(starts()).toHaveLength(2);
+    const ids = starts().map((s) => s.payload.agents[0].job_id as string);
+    expect(ids.map((id) => visionOf(t, id)).sort()).toEqual([FALLBACK.id, VISION.id].sort());
+
+    // The primary fails its health check: the next job goes to the fallback even though the primary has room.
+    const onPrimary = ids.find((id) => visionOf(t, id) === VISION.id)!;
+    t.ctl.runs.visionHealth = (id) => (id === VISION.id ? 'fail' : 'ok');
+    t.ctl.runs.onJobStatus(t.ctl.store.job(onPrimary).agent_id!, onPrimary, 'completed', 'done');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(2);
+    const onFallback = ids.find((id) => visionOf(t, id) === FALLBACK.id)!;
+    t.ctl.runs.onJobStatus(t.ctl.store.job(onFallback).agent_id!, onFallback, 'completed', 'done');
+    t.ctl.runs.tick();
+    expect(starts()).toHaveLength(3);
+    expect(visionOf(t, starts()[2]!.payload.agents[0].job_id)).toBe(FALLBACK.id);
   });
 });
 
