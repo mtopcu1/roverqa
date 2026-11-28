@@ -16,7 +16,7 @@ const pct = (v: number | null) => (v == null ? '—' : `${Math.round(v)} %`);
 
 export function LimitsSection() {
   const settings = useQ('getSettings', {});
-  const save = useM('updateSettings', ['getSettings', 'getUsageCaps']);
+  const save = useM('updateSettings');
   const [c, setC, dirty] = useDraft<UsageCaps>(settings.data?.usage_caps);
   const [t, setT, tDirty] = useDraft<Timeouts>(settings.data?.timeouts);
   const set =
