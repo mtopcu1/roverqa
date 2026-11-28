@@ -18,18 +18,7 @@ import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
 import { deriveCanonicalText, deriveIdentityKey, deriveLayoutKey, IDENTITY_VERSION } from '../memory/identity.js';
-import {
-  all,
-  derivationFromRow,
-  json,
-  observationFromRow,
-  observationToRow,
-  one,
-  type Row,
-  type RowOf,
-  screenFromRow,
-  upsert,
-} from '../store/rows.js';
+import { all, derivationFromRow, json, observationToRow, one, type Row, type RowOf, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
@@ -586,11 +575,6 @@ export class MapEngine {
 
   exists(observationId: string): boolean {
     return !!one(this.db, 'SELECT 1 FROM observations WHERE id = ?', observationId);
-  }
-
-  getObservation(observationId: string): ScreenObservation | null {
-    const r = one<RowOf<'observations'>>(this.db, 'SELECT rowid, * FROM observations WHERE id = ?', observationId);
-    return r ? observationFromRow(r) : null;
   }
 
   /** The identify answer for a stored observation, computed from the current derived state. */

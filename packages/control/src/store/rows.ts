@@ -289,27 +289,6 @@ export const screenFromRow = (r: RowOf<'screens'>): Screen => ({
   changed_in_build: r.changed_in_build,
   derivation_id: r.derivation_id,
 });
-export const screenToRow = (x: Screen): Row => ({
-  id: x.id,
-  project_id: x.project_id,
-  name: x.name,
-  name_source: x.name_source,
-  key_area: x.identity_key.area,
-  key_kind: x.identity_key.kind,
-  key_overlay: x.identity_key.overlay,
-  canonical_observation_id: x.canonical_observation_id,
-  canonical_text: x.canonical_text,
-  thumbnail_json: x.thumbnail ? json(x.thumbnail) : null,
-  visit_count: x.visit_count,
-  observation_count: x.observation_count,
-  first_seen_at: x.first_seen_at,
-  last_seen_at: x.last_seen_at,
-  regions_seen_json: json(x.regions_seen),
-  has_unseen_scroll: bool(x.has_unseen_scroll),
-  seed_only: bool(x.seed_only),
-  changed_in_build: x.changed_in_build,
-  derivation_id: x.derivation_id,
-});
 
 export const memberFromRow = (r: RowOf<'screen_members'>): ScreenMember => ({
   observation_id: r.observation_id,
@@ -334,22 +313,6 @@ export const transitionFromRow = (r: RowOf<'transitions'>): Transition => ({
   last_step_id: r.last_step_id,
   last_seen_at: r.last_seen_at,
   derivation_id: r.derivation_id,
-});
-export const transitionToRow = (x: Transition): Row => ({
-  id: x.id,
-  project_id: x.project_id,
-  from_screen_id: x.from_screen_id,
-  to_screen_id: x.to_screen_id,
-  action: x.action,
-  action_kind: x.action_kind,
-  replay_json: json(x.replay),
-  traversals: x.traversals,
-  outcome_count: x.outcome_count,
-  nondeterministic: bool(x.nondeterministic),
-  first_step_id: x.first_step_id,
-  last_step_id: x.last_step_id,
-  last_seen_at: x.last_seen_at,
-  derivation_id: x.derivation_id,
 });
 
 /** `r` must include `rowid` (the vec_flow_intents rowid); `model` is the embedder that wrote the intent vector. */

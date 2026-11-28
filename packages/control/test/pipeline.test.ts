@@ -231,6 +231,17 @@ describe('pipeline view', () => {
     expect(() => t.ctl.pipeline.flush(P)).not.toThrow();
   });
 
+  it('the full-path replay (the safety net) is a repro, not an analysis', async () => {
+    const a = await finding('Full path');
+    const job = reproJob(a);
+    t.ctl.db
+      .prepare(
+        "INSERT INTO repro_layer_jobs (job_id, finding_id, kind, layer, hypothesis_id, request_json, done, created_at) VALUES (?, ?, 'replay', 'full', NULL, NULL, 0, '2026-11-24T10:00:00.000Z')",
+      )
+      .run(job.id, a);
+    expect(t.ctl.pipeline.build(P).findings[0]!.stage).toMatchObject({ kind: 'repro', stage: 'full', action: null, hypothesis: null });
+  });
+
   it('a just-reported finding is triage on control', async () => {
     const a = await finding('Fresh');
     t.ctl.db.prepare("UPDATE findings SET status = 'suspect' WHERE id = ?").run(a);
