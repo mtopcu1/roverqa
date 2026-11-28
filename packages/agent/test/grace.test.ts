@@ -168,14 +168,15 @@ describe('act loop: grace period', () => {
     expect(suspects(link)).toHaveLength(1);
   });
 
-  it('a response the act itself waited out counts from the click: a Slow response suspect', async () => {
+  it('a response the act itself waited out is timed from the click, but raises no suspect on its own', async () => {
     // The click lands at once; the act returns 1200 ms later (Midscene waited for the network), when the dialog shows.
     const { host, link } = make([{ takes: 1200, frames: [{ at: 0, shot: SCREENS.dialog }], rect: EDIT }]);
     await host.call('look', {});
     const r = await host.call('act', { instruction: 'click Edit' });
-    // Measured from the click, not from the end of the act: 1200 ms in the act + the 600 ms settle.
+    // From the click to the first look: 1200 ms in the act + the 600 ms settle.
     expect(r.verification?.response).toMatchObject({ reaction: 'immediate', response_ms: 1800 });
-    expect(suspects(link)).toEqual([expect.objectContaining({ kind: 'slow_response' })]);
+    // An upper bound (the change came somewhere inside the act, e.g. while typing): recorded, never a suspect alone.
+    expect(suspects(link)).toEqual([]);
   });
 
   it('a change at 800 ms: grace period used, below the threshold, no suspect', async () => {

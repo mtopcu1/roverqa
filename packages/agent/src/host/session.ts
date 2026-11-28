@@ -962,7 +962,8 @@ export class SessionHost {
     }
     // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
     // idle after an action before it returns, and planShots below may call the vision model.
-    const zero = inputMoment(outcome, actStart, this.now());
+    const actReturned = this.now();
+    const zero = inputMoment(outcome, actStart, actReturned);
     const substeps = [...outcome.mapped.substeps];
     this.masker.beginAct(outcome.mapped.substeps, before.png);
     let actMs = outcome.ms;
@@ -973,6 +974,7 @@ export class SessionHost {
     const actEnd = this.now();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
     let after: { png: Buffer; ref: ImageRef; ms: number } = await this.capture();
+    const firstLook = this.now();
     let diff: PixelDiff = pixelDiff(before.png, after.png);
     let change = classifyChange(diff);
     let retried = false;
@@ -994,7 +996,9 @@ export class SessionHost {
     // Last frame of the grace period that still showed no change (in memory; evidence for timing findings).
     let quiet: { png: Buffer; ref: ImageRef } | null = null;
     if (timed && change !== 'none') {
-      response = timing('immediate', Math.max(0, Math.round(this.now() - zero)), false);
+      // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
+      // own vision calls, not the app's time).
+      response = timing('immediate', Math.max(0, Math.round(actReturned - zero + (firstLook - actEnd))), false);
     } else if (timed && graceMs > 0) {
       // Grace period: a dialog or page that takes longer than settle_ms to render is not an ignored click.
       this.count('grace_used');
@@ -1157,10 +1161,9 @@ export class SessionHost {
       screenId: o?.location.screen_id ?? run.cheapCheck?.screenId ?? null,
     });
     this.renewClaim();
-    // Immediate too: counted from the input, a response the act itself waited out (navigation, network idle) is
-    // slow as well. Its time is an upper bound (the change came at some point before the first look); the repro
-    // measures it again from a located click before anything is filed.
-    if ((response?.reaction === 'within_grace' || response?.reaction === 'immediate') && (response.response_ms ?? 0) > slowMs) {
+    // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
+    // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
+    if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
       this.raiseSlowResponse(draft.id, instruction, prevObs, response, before, quiet, after);
     }
 
@@ -1816,10 +1819,7 @@ export class SessionHost {
         severity: 'S4',
         timing,
         expected: `The screen reacts within ${secs(response.slow_response_ms)} of "${what}".`,
-        actual:
-          response.reaction === 'immediate'
-            ? `The screen had changed by the first look, ${ms} ms after the action.`
-            : `The first visible change came ${ms} ms after the action (checked every ${response.check_ms} ms).`,
+        actual: `The first visible change came ${ms} ms after the action (checked every ${response.check_ms} ms).`,
         reported_steps: what,
         symptom_check: question,
         evidence: [
