@@ -200,6 +200,22 @@ export class Runs {
     }
   }
 
+  /**
+   * Control can't take one of the job's frames (a parked poison frame, ws/hub.ts): the agent is told to stop it, and the
+   * job fails now with the reason. The agent's own end status after that is ignored (the job is terminal).
+   */
+  failJob(jobId: string, reason: string): void {
+    const job = this.store.job(jobId);
+    if (TERMINAL.includes(job.status)) return;
+    if (!job.agent_id) {
+      this.saveJob({ ...job, status: 'failed', ended_at: this.now(), outcome_summary: reason });
+      if (job.run_id) this.finishRunIfDone(job.run_id);
+      return;
+    }
+    this.link?.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
+    this.onJobStatus(job.agent_id, job.id, 'failed', reason);
+  }
+
   private stopJob(job: Job, reason: string): void {
     if (job.status === 'queued') {
       this.saveJob({ ...job, status: 'cancelled', ended_at: this.now() });
