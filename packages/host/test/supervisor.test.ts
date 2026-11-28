@@ -401,6 +401,106 @@ describe('agent containers', () => {
   });
 });
 
+describe('exit reporting', () => {
+  it('keeps sending host.status when an exited container cannot be removed, and reports its exit once', async () => {
+    const { docker, connect, sup, logs } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    docker.removeFails.add(stuck.Id);
+    const before = ws.of('host.status').length;
+    for (let i = 0; i < 3; i++) {
+      sup.heartbeat();
+      await sup.idle();
+    }
+    expect(ws.of('host.status').length).toBe(before + 3);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => c.job_id),
+    ).toEqual([JOB_B]);
+    expect(ws.of('agent.exited').map((m) => m.payload.container_id)).toEqual([stuck.Id]);
+    expect(logs.filter((l) => l.includes('could not remove')).length).toBe(1);
+
+    // Once Docker lets go of it, the next heartbeat removes it.
+    docker.removeFails.clear();
+    sup.heartbeat();
+    await sup.idle();
+    expect(docker.containers.has(stuck.Id)).toBe(false);
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('a socket that closes mid-status loses no exit: the container stays and the exit is reported after reconnect', async () => {
+    const { docker, connect, sup } = setup();
+    const first = await connect(undefined, [JOB_A]);
+    const oom = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 137, OOMKilled: true });
+    docker.onInspect = (id) => {
+      if (id === oom.Id) first.ws.serverClose(1006);
+    };
+    sup.heartbeat();
+    await sup.idle();
+    await first.done;
+    docker.onInspect = null;
+    expect(first.ws.of('agent.exited')).toHaveLength(0);
+    expect(docker.containers.has(oom.Id)).toBe(true); // not removed: nobody was told
+
+    const second = await connect(undefined, []);
+    await sup.idle();
+    expect(second.ws.of('host.hello')[0]!.payload.containers).toEqual([
+      expect.objectContaining({ container_id: oom.Id, state: 'exited', exit_code: 137 }),
+    ]);
+    expect(second.ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory' },
+    ]);
+    expect(docker.containers.has(oom.Id)).toBe(false);
+  });
+
+  it('overlapping heartbeats and status requests report an exit once', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 0 });
+    sup.heartbeat();
+    sup.heartbeat();
+    const queued = sup.sendStatus();
+    sup.heartbeat();
+    await queued;
+    await sup.idle();
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('one container that cannot be inspected does not drop the status of the others', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    const bad = docker.add({ Labels: agentLabels(JOB_A), State: 'exited' });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    docker.inspectFails.add(bad.Id);
+    const before = ws.of('host.status').length;
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.of('host.status').length).toBe(before + 1);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => c.job_id),
+    ).toEqual([JOB_B]);
+    expect(ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: bad.Id, exit_code: null, detail: expect.stringContaining('inspect failed') },
+    ]);
+  });
+
+  it('welcome still cleans up the other orphans when one cannot be removed', async () => {
+    const { docker, connect } = setup();
+    const stuck = docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    docker.removeFails.add(stuck.Id);
+    const { ws } = await connect(undefined, []);
+    expect(docker.byJob(JOB_B)).toBeUndefined();
+    expect(ws.of('host.status')).toHaveLength(1);
+  });
+});
+
 const DOCTOR_TABLE = [
   '       Check       Detail                      Fix',
   '       ----------  --------------------------  ---',

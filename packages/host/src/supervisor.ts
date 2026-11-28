@@ -3,8 +3,8 @@
 //   first start: POST /host/join {join_token} → host credential, kept in <state dir>/credential.json (0600)
 //   then: WebSocket OUT to control (never listens) → host.hello → host.welcome {config, keep_job_ids}
 //   agents.start → one fresh container per job (agent token + control URL as env) → agents.started
-//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}; exited job
-//   containers → agent.exited + removed
+//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}
+//   a job container that exited → agent.exited, once per container id, then removed (only after the frame went out)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
@@ -107,10 +107,30 @@ export function measureResources(dir: string, now: Date): HostResources {
   };
 }
 
+/** A job container's exit: recorded once per container id, sent once, removed after it was sent. */
+interface Exit {
+  job_id: string;
+  container_id: string;
+  exit_code: number | null;
+  detail: string | null;
+  sent: boolean;
+  /** `docker rm` failed at least once (logged once; retried every status). */
+  removeFailed: boolean;
+}
+
+interface Snapshot {
+  resources: HostResources;
+  docker: HostDocker;
+  containers: AgentContainer[];
+  /** Exited job containers with what inspect said about them. */
+  exited: Omit<Exit, 'sent' | 'removeFailed'>[];
+}
+
 const STATES = new Set<AgentContainer['state']>(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
 
 export class Supervisor {
-  private ws: HostSocket | null = null;
+  /** The socket once it is open, until it closes: frames go only here. */
+  private live: HostSocket | null = null;
   private cred: Credential | null = null;
   config: HostRuntimeConfig | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -217,9 +237,9 @@ export class Supervisor {
     const url = `${this.o.controlUrl.replace(/\/$/, '').replace(/^http/, 'ws')}${HOST_WS_PATH}`;
     const open = this.o.openSocket ?? defaultOpenSocket;
     const ws = open(url, { authorization: `Bearer ${cred.credential}` });
-    this.ws = ws;
     const code = await new Promise<number>((resolve) => {
       ws.on('open', () => {
+        this.live = ws;
         this.enqueue(() => this.hello());
       });
       ws.on('message', (d) => {
@@ -227,12 +247,13 @@ export class Supervisor {
       });
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
+        if (this.live === ws) this.live = null;
         this.log('info', 'disconnected from control', { code: c, reason: reason.toString() });
         resolve(c);
       });
     });
-    this.ws = null;
-    await this.queue;
+    this.live = null;
+    await this.idle();
     if (code === CloseCode.revoked)
       throw new FatalError('this host was revoked in the dashboard. Remove the container; add the host again to re-enroll.');
     if (code === CloseCode.badToken && this.forgetCredentialForRejoin()) return code;
@@ -277,43 +298,33 @@ export class Supervisor {
   }
 
   private enqueue(fn: () => Promise<void> | void): void {
-    this.pending++;
-    this.queue = this.queue
-      .then(fn)
-      .catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }))
-      .finally(() => {
-        this.pending--;
-      });
+    this.queue = this.queue.then(fn).catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }));
   }
 
   /**
-   * The periodic host.status (it doubles as the heartbeat). Normally queued behind the frame handlers; while one of
-   * them takes long (an image pull, `docker stop` waiting out its grace, a doctor run) it goes out on its own, at
-   * most one at a time: control drops a host after a few missed heartbeats.
+   * The periodic host.status (it doubles as the heartbeat). It does not wait behind the frame handlers (an image pull,
+   * `docker stop` waiting out its grace, a doctor run): control drops a host after a few missed heartbeats.
    */
   heartbeat(): void {
-    if (this.pending === 0) {
-      this.enqueue(() => this.sendStatus());
-      return;
+    void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }));
+  }
+
+  /** Wait until every queued frame handler and status send finished (tests, and before a reconnect). */
+  async idle(): Promise<void> {
+    for (;;) {
+      const q = this.queue;
+      await q;
+      await this.statusRun?.catch(() => {});
+      await this.statusNext?.catch(() => {});
+      if (q === this.queue && !this.statusRun && !this.statusNext) return;
     }
-    if (this.outOfBand) return;
-    this.outOfBand = true;
-    void this.sendStatus()
-      .catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }))
-      .finally(() => {
-        this.outOfBand = false;
-      });
-  }
-  private pending = 0;
-  private outOfBand = false;
-
-  /** Wait until every queued frame handler ran (tests). */
-  idle(): Promise<void> {
-    return this.queue;
   }
 
-  private send(type: HostMessage['type'], payload: unknown): void {
-    this.ws?.send(
+  /** Hands a frame to the open socket. False when there is none (closed, or not open yet): the frame was not sent. */
+  private send(type: HostMessage['type'], payload: unknown): boolean {
+    const ws = this.live;
+    if (!ws) return false;
+    ws.send(
       JSON.stringify({
         v: HOST_PROTOCOL_VERSION,
         id: `${this.now().getTime()}-${++this.seq}`,
@@ -322,18 +333,23 @@ export class Supervisor {
         payload,
       }),
     );
+    return true;
   }
 
   private async hello(): Promise<void> {
-    const state = await this.state(false);
-    const info = state.docker.reachable ? await this.o.docker.info().catch(() => null) : null;
+    const { resources, docker, containers } = await this.snapshot();
+    const info = docker.reachable ? await this.o.docker.info().catch(() => null) : null;
+    // An exit not reported yet is listed as exited (with its code): control reconciles it. The frame follows the
+    // welcome.
     this.send('host.hello', {
       protocol_version: HOST_PROTOCOL_VERSION,
       host_id: this.cred!.host_id,
       supervisor_version: this.o.version,
       platform: 'docker',
       hostname: info?.Name ?? 'unknown',
-      ...state,
+      resources,
+      docker,
+      containers: this.unreported(containers),
     });
   }
 
@@ -392,38 +408,102 @@ export class Supervisor {
   }
 
   /**
-   * Resources, docker state and the agent containers. With `reportExits`, job containers that stopped are reported
-   * (agent.exited) and removed instead of listed.
+   * Resources, docker state and the agent containers, read only: no frames, no removes. A container Docker can't
+   * inspect is still listed (without an exit code): one bad container never costs the whole status.
    */
-  private async state(reportExits: boolean): Promise<{ resources: HostResources; docker: HostDocker; containers: AgentContainer[] }> {
-    const docker = await this.dockerState(this.config?.agent_image ?? null);
+  private async snapshot(): Promise<Snapshot> {
+    let docker = await this.dockerState(this.config?.agent_image ?? null);
     const containers: AgentContainer[] = [];
+    const exited: Snapshot['exited'] = [];
     if (docker.reachable) {
-      for (const c of await this.agentContainers()) {
+      let list: ContainerSummary[] = [];
+      try {
+        list = await this.agentContainers();
+      } catch (e) {
+        docker = { ...docker, reachable: false, error: (e as Error).message };
+      }
+      for (const c of list) {
         const jobId = c.Labels[HOST_CONTAINER_LABELS.job] ?? null;
         const state = (STATES.has(c.State as AgentContainer['state']) ? c.State : 'dead') as AgentContainer['state'];
         let exitCode: number | null = null;
-        let detail: string | null = null;
         if (state === 'exited' || state === 'dead') {
-          const i = await this.o.docker.inspect(c.Id);
-          exitCode = i?.State.ExitCode ?? null;
-          detail = i?.State.OOMKilled ? 'out of memory' : i?.State.Error || null;
-          if (reportExits && jobId) {
-            this.send('agent.exited', { job_id: jobId, container_id: c.Id, exit_code: exitCode, detail });
-            await this.o.docker.remove(c.Id);
-            this.log('info', 'agent container exited', { job_id: jobId, exit_code: exitCode });
-            continue;
+          let detail: string | null;
+          try {
+            const i = await this.o.docker.inspect(c.Id);
+            exitCode = i?.State.ExitCode ?? null;
+            detail = i ? (i.State.OOMKilled ? 'out of memory' : i.State.Error || null) : 'the container disappeared';
+          } catch (e) {
+            detail = `exit code unknown: ${(e as Error).message}`;
           }
+          if (jobId) exited.push({ job_id: jobId, container_id: c.Id, exit_code: exitCode, detail });
         }
         containers.push({ container_id: c.Id, job_id: jobId, image: c.Image, state, exit_code: exitCode });
       }
     }
-    return { resources: this.resources(), docker, containers };
+    return { resources: this.resources(), docker, containers, exited };
   }
 
-  async sendStatus(): Promise<void> {
-    if (!this.ws || !this.config) return;
-    this.send('host.status', await this.state(true));
+  /** Exits of job containers, by container id, until the container is removed. */
+  private exits = new Map<string, Exit>();
+
+  /** Containers whose exit control already has (they only wait for `docker rm`) are no longer listed. */
+  private unreported(containers: AgentContainer[]): AgentContainer[] {
+    return containers.filter((c) => !this.exits.get(c.container_id)?.sent);
+  }
+
+  private statusRun: Promise<void> | null = null;
+  private statusNext: Promise<void> | null = null;
+
+  /**
+   * Send host.status (and agent.exited for each exit not sent yet). One at a time: a request while one runs is
+   * served by one more run after it, shared by every request in the meantime.
+   */
+  sendStatus(): Promise<void> {
+    if (!this.statusRun) {
+      this.statusRun = this.statusOnce().finally(() => {
+        this.statusRun = null;
+      });
+      return this.statusRun;
+    }
+    this.statusNext ??= this.statusRun
+      .catch(() => {})
+      .then(() => {
+        this.statusNext = null;
+        return this.sendStatus();
+      });
+    return this.statusNext;
+  }
+
+  private async statusOnce(): Promise<void> {
+    if (!this.live || !this.config) return;
+    const snap = await this.snapshot();
+    for (const e of snap.exited) {
+      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, sent: false, removeFailed: false });
+    }
+    for (const e of this.exits.values()) {
+      if (e.sent) continue;
+      const { job_id, container_id, exit_code, detail } = e;
+      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail })) return; // reported after reconnect
+      e.sent = true;
+      this.log('info', 'agent container exited', { job_id, exit_code });
+    }
+    if (!this.send('host.status', { resources: snap.resources, docker: snap.docker, containers: this.unreported(snap.containers) })) return;
+    // Remove only what control was told about. A container Docker can't remove now is retried with the next status.
+    for (const e of [...this.exits.values()]) {
+      if (!e.sent) continue;
+      try {
+        await this.o.docker.remove(e.container_id);
+        this.exits.delete(e.container_id);
+      } catch (err) {
+        if (!e.removeFailed)
+          this.log('warn', 'could not remove an exited agent container; retrying with every status', {
+            job_id: e.job_id,
+            container_id: e.container_id.slice(0, 12),
+            error: (err as Error).message,
+          });
+        e.removeFailed = true;
+      }
+    }
   }
 
   /** After welcome: remove agent containers of jobs control no longer expects (orphans of a crash or restart). */
@@ -437,13 +517,22 @@ export class Supervisor {
         this.watchExit(c.Id, job); // started before this connection (or before a supervisor restart)
         continue;
       }
-      await this.o.docker.remove(c.Id);
-      this.log('info', 'removed orphan agent container', { container_id: c.Id.slice(0, 12), job_id: job ?? null });
+      await this.removeOrphan(c.Id, job ?? null);
     }
     for (const c of await this.o.docker.list({
       label: [`${HOST_CONTAINER_LABELS.kind}=doctor`, `${HOST_CONTAINER_LABELS.host}=${this.cred!.host_id}`],
     })) {
-      await this.o.docker.remove(c.Id);
+      await this.removeOrphan(c.Id, null);
+    }
+  }
+
+  /** One container that can't be removed doesn't keep the others (or the status after welcome) from happening. */
+  private async removeOrphan(id: string, job: string | null): Promise<void> {
+    try {
+      await this.o.docker.remove(id);
+      this.log('info', 'removed orphan agent container', { container_id: id.slice(0, 12), job_id: job });
+    } catch (e) {
+      this.log('warn', 'could not remove orphan container', { container_id: id.slice(0, 12), error: (e as Error).message });
     }
   }
 
@@ -568,7 +657,7 @@ export class Supervisor {
       }
       this.watching.delete(id);
       this.log('debug', 'agent container ended', { job_id: jobId, container_id: id.slice(0, 12) });
-      this.enqueue(() => this.sendStatus());
+      this.heartbeat();
     })();
   }
 

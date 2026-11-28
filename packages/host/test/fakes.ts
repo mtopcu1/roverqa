@@ -40,6 +40,12 @@ export class FakeDocker {
   /** Jobs whose container's `docker stop` fails (daemon error). */
   stopFails = new Set<string>();
   startError: string | null = null;
+  /** Container ids whose `docker rm` fails (e.g. "device or resource busy"). */
+  removeFails = new Set<string>();
+  /** Container ids whose `docker inspect` fails (daemon error). */
+  inspectFails = new Set<string>();
+  /** Called before each container inspect (to interleave events, e.g. a socket close). */
+  onInspect: ((id: string) => void) | null = null;
   /** What `roverqa-agent doctor` prints in a doctor container, and its exit code. */
   doctorOutput = '';
   doctorExit = 0;
@@ -158,6 +164,8 @@ export class FakeDocker {
       const action = container[2] ?? '';
       if (!c) return json(404, { message: 'No such container' });
       if (method === 'GET' && action === '/json') {
+        this.onInspect?.(c.Id);
+        if (this.inspectFails.has(c.Id)) return json(500, { message: 'inspect failed: daemon error' });
         return json(200, {
           Id: c.Id,
           Name: c.Name,
@@ -197,6 +205,8 @@ export class FakeDocker {
         return { status: 204, body: Buffer.alloc(0) };
       }
       if (method === 'DELETE' && action === '') {
+        if (this.removeFails.has(c.Id))
+          return json(500, { message: `could not remove container: unlinkat /var/lib/docker/overlay2: device or resource busy` });
         this.containers.delete(c.Id);
         this.release(c.Id, 137);
         return { status: 204, body: Buffer.alloc(0) };
@@ -225,6 +235,7 @@ export class FakeSocket implements HostSocket {
     for (const h of this.handlers.get(event) ?? []) (h as (...a: unknown[]) => void)(...args);
   }
   send(data: string): void {
+    if (this.closed !== null) return; // like ws: a frame sent after close is dropped
     this.sent.push(JSON.parse(data) as HostMessage);
   }
   close(code = 1000): void {
