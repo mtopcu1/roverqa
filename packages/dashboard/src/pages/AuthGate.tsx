@@ -1,6 +1,8 @@
 // Shows the admin login when control answers 401; renders the app otherwise. Fixture mode is always signed in.
+// While the first answer is pending it says so ("Connecting to control…"), and after CONNECT_TIMEOUT_MS that control
+// is not answering, with Retry: never a blank window.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { BrandLockup } from '../components/Brand.js';
 import { type Api, ApiRequestError } from '../data/api.js';
 
@@ -10,7 +12,9 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  if (me.isLoading) return null;
+  // A refetch joins a request that is still pending, so Retry cancels the hung one first.
+  const retry = () => qc.cancelQueries({ queryKey: ['getMe', {}] }).then(() => me.refetch());
+  if (me.isLoading) return <Connecting onRetry={retry} />;
   const unauthorized = me.error instanceof ApiRequestError && me.error.status === 401;
   if (!unauthorized) return <>{children}</>;
 
@@ -25,8 +29,8 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
     }
   };
   return (
-    <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
-      <form className="card stack" style={{ width: 320 }} onSubmit={submit}>
+    <div className="gate">
+      <form className="card stack gate-card" onSubmit={submit}>
         <div className="brand login-brand">
           <BrandLockup size={22} />
         </div>
@@ -39,6 +43,37 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
           Sign in
         </button>
       </form>
+    </div>
+  );
+}
+
+/** How long the first request may take before the gate says control is not answering. */
+export const CONNECT_TIMEOUT_MS = 10_000;
+
+function Connecting({ onRetry }: { onRetry: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), CONNECT_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="gate">
+      <div className="card stack gate-card">
+        <div className="brand login-brand">
+          <BrandLockup size={22} />
+        </div>
+        <div role="status" aria-busy="true" className="secondary">
+          Connecting to control…
+        </div>
+        {slow && (
+          <div className="notice warn row load-error" role="alert">
+            <span>Control is not answering. Check that it is running and reachable.</span>
+            <button type="button" className="btn sm" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

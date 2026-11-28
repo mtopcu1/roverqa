@@ -115,6 +115,7 @@ Same for all three modes:
 
 | Symptom | Fix |
 |---|---|
+| The window says **Connecting to control…**, then **Control is not answering** | The browser reaches the dashboard but not control's API, or control hangs. Check `docker compose -f deploy/docker-compose.yml ps` and control's log, then press **Retry**. Behind a reverse proxy, check that it forwards `/api`. |
 | A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
 
 ## Start over

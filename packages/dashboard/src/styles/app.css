@@ -89,6 +89,19 @@ textarea {
   text-decoration: none;
 }
 
+/* AuthGate: the sign-in form and "Connecting to control…", centred in the window. */
+.gate {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 16px;
+}
+
+.gate-card {
+  width: 360px;
+  max-width: 100%;
+}
+
 .login-brand {
   justify-content: center;
   padding: 4px 0 8px;

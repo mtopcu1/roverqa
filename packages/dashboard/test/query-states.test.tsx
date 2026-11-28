@@ -120,3 +120,25 @@ describe('failed requests are shown as errors, not as empty data', () => {
     expect(calls).toBeGreaterThan(before);
   });
 });
+
+describe('pending requests show a loading status, not an empty page', () => {
+  it.each(PAGES)('%s', async (_name, page, emptyState) => {
+    await render(failingApi({ listProjects: [PROJECT] }, true), page);
+    expect(host.querySelector('[role="status"][aria-busy="true"]')).not.toBeNull();
+    expect(text()).not.toMatch(emptyState);
+  });
+
+  it('the shell waits for the project list before rendering a page', async () => {
+    await render(
+      failingApi({}, true),
+      <Routes>
+        <Route path="/" element={<Layout />}>
+          <Route path="findings" element={<FindingsPage />} />
+        </Route>
+      </Routes>,
+      '/findings',
+    );
+    expect(host.querySelector('main [role="status"][aria-busy="true"]')).not.toBeNull();
+    expect(text()).not.toMatch(/All 0|No findings here/);
+  });
+});
