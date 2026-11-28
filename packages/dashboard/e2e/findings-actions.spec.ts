@@ -56,7 +56,7 @@ test('a filing error shows the readable message', async ({ page }) => {
   await page.goto('/findings/fnd_tb0002?file_error=1');
   const detail = page.getByTestId('finding-detail');
   await detail.getByRole('button', { name: 'Create GitHub issue' }).click();
-  await expect(detail.locator('.notice.danger')).toHaveText(
+  await expect(page.getByTestId('file-issue-error')).toHaveText(
     /^GitHub: no access to example-org\/taskboard \(404 while writing the evidence branch\): check the repo name/,
   );
   await expect(detail).not.toContainText('internal error');
