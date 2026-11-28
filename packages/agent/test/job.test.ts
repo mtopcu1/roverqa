@@ -184,6 +184,32 @@ describe('job runner against a mock control', () => {
     expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
   });
+  it("sends the brain's stderr and the job's warnings to control's log with the job id", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-stderr-'));
+    const logs: { level: string; message: string; jobId: string | null }[] = [];
+    const link: ControlLink = {
+      sendDurable: () => {},
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+      sendLog: (level, message, jobId) => logs.push({ level, message, jobId }),
+    };
+    const plan = [{ stderr: 'Error: the MCP server exited (code 1)', resultError: 'Not logged in · Please run /login', exitCode: 1 }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const r = await new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0004',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    }).run();
+    expect(r.status).toBe('failed');
+    expect(logs).toContainEqual({ level: 'warn', message: 'claude: Error: the MCP server exited (code 1)', jobId: a.job.id });
+  });
   it('ends the job after repeated vision failures, naming the endpoint, and tells control each one', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-vision-down-'));
     const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];

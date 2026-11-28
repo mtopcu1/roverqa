@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fake `claude -p --output-format stream-json` for tests. Behaviour comes from FAKE_CLAUDE_PLAN (JSON array, one
-// entry per invocation): { tools: [{ name, args }], text, context, hang, exitCode }. Tool calls go to the real
+// entry per invocation): { tools: [{ name, args }], text, context, hang, exitCode, stderr }. Tool calls go to the real
 // Rover tool bridge named in the --mcp-config file, like the real CLI would through `roverqa-agent mcp`.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,6 +17,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.sta
 appendFileSync(path.join(dir, 'invocations.jsonl'), `${JSON.stringify({ args, stdin, env, cwd: process.cwd() })}\n`);
 
 const part = plan[Math.min(n, plan.length - 1)] ?? {};
+if (part.stderr) process.stderr.write(`${part.stderr}\n`);
 const resumeIdx = args.indexOf('--resume');
 const sessionId = resumeIdx >= 0 ? args[resumeIdx + 1] : `sess-${n + 1}`;
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);

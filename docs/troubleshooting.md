@@ -21,6 +21,14 @@ flowchart TD
 
 Every health row has a copyable fix. Most problems show up there first.
 
+### What an agent sends to control's log
+
+An agent's own output is gone once its container is removed, so the lines that explain a failure also go to control, tagged with the job id: `agent: tool … failed`, `agent: claude: …` (the brain's error output) and `agent: warning: …`. At most 20 a minute per job.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
+```
+
 ## Starting the stack
 
 | Symptom | Fix |

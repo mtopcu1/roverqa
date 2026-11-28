@@ -90,6 +90,8 @@ export class JobRunner {
 
   private log(m: string): void {
     this.d.log?.(m);
+    // Lines that explain a failure also go to control: the container, and its stderr, are gone after the job.
+    if (/^(warning|job failed|claude:)/i.test(m)) this.toControl(m);
   }
 
   get currentHost(): SessionHost | null {
