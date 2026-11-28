@@ -1,10 +1,10 @@
 # Mergify merge queue for Rover QA.
-# Boss adds the `queue` label once a PR passes its gates; Mergify then tests it on top of
+# Boss adds the `queue` label once a PR passes its gates (all checks green); Mergify then tests it on top of
 # the latest main plus the PRs ahead of it, and merges it. Contract PRs (label `contract`)
 # change packages/shared and go first, so parallel sessions can pick them up quickly.
 
 merge_queue:
-  # CI runs on GitHub-hosted runners (free for public repos), so several speculative checks can run at once.
+  # Several speculative checks can run at once (self-hosted runners for same-repo PRs, GitHub-hosted for forks).
   max_parallel_checks: 4
 
 queue_rules:
@@ -17,8 +17,10 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
+      - check-success=e2e
     merge_conditions:
       - check-success=check
+      - check-success=e2e
     merge_method: squash
 
   - name: default
@@ -29,11 +31,14 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
+      - check-success=e2e
     merge_conditions:
       - check-success=check
+      - check-success=e2e
     merge_method: squash
-    batch_size: 2
-    batch_max_wait_time: 2 min
+    # Fix waves open many small PRs: test up to 5 together on top of main; a red batch is split to find the culprit.
+    batch_size: 5
+    batch_max_wait_time: 5 min
 
 pull_request_rules:
   - name: never queue held PRs
