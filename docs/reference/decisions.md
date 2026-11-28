@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Dashboard dialogs (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| DL1 | **Every modal dialog and sheet uses `useModal`**: it moves focus in on open, keeps Tab and Shift+Tab inside, closes on Escape and returns focus to the opener, or to the control that replaced it (`returnFocus`). Only the topmost modal reacts to keys. Sheets are `<div role="dialog">`, not `<aside>`. `e2e/dialogs.spec.ts` checks each dialog. [`dashboard/src/components/useModal.ts`] | Four of the dialogs declared `aria-modal` but let Tab reach the page behind, and focus landed on the page body or an unrelated link after closing. |
