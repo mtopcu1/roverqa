@@ -20,47 +20,22 @@ export interface Api {
   call<O extends OperationId>(op: O, args?: CallArgs<O>): Promise<ApiResponse<O>>;
   /** URL of a blob (screenshot, crop) by its sha256. */
   blobUrl(sha256: string): string;
-  /** Live feed: one subscription per project. */
-  subscribe(projectId: string, onEvent: (e: LiveEvent) => void): Unsubscribe;
+  /**
+   * Live feed: one subscription per project. Events sent while the feed was down are not replayed, so `onResync` is
+   * called each time it comes back after a drop: cached views must be fetched again.
+   */
+  subscribe(
+    projectId: string,
+    onEvent: (e: LiveEvent) => void,
+    onResync?: () => void,
+    /** `false` while the feed is down (the dashboard says so), `true` once control answers again. */
+    onLive?: (live: boolean) => void,
+    /** The feed closed because the session ended (`401` from `/auth/me`): it is not reopened. */
+    onSignedOut?: () => void,
+  ): Unsubscribe;
   /** Current time in ms. Real time against control; the replay clock in fixture mode. */
   now(): number;
-  /** State of the live feed (HTTP mode only): open, reconnecting, down until the next retry, or signed out. */
-  liveStatus?: LiveStatusStore;
 }
-
-/**
- * `connecting`: the first connect, or the browser's own retry after a drop. `down`: the feed closed for good (a proxy
- * error, control restarting) and is retried in `retry_in_ms`. `signed_out`: closed because the session ended.
- */
-export interface LiveStatus {
-  state: 'connecting' | 'open' | 'down' | 'signed_out';
-  retry_in_ms: number | null;
-}
-
-export interface LiveStatusStore {
-  get(): LiveStatus;
-  subscribe(listener: (s: LiveStatus) => void): () => void;
-}
-
-function liveStatusStore(): LiveStatusStore & { set(s: LiveStatus): void } {
-  let cur: LiveStatus = { state: 'connecting', retry_in_ms: null };
-  const listeners = new Set<(s: LiveStatus) => void>();
-  return {
-    get: () => cur,
-    set(s) {
-      if (s.state === cur.state && s.retry_in_ms === cur.retry_in_ms) return;
-      cur = s;
-      for (const l of listeners) l(s);
-    },
-    subscribe(l) {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-  };
-}
-
-/** Reconnect delays after the feed closed for good: 1 s, doubling, at most 30 s. */
-const LIVE_RETRY_MS = { first: 1000, max: 30_000 };
 
 /** A field control rejected: its dotted path in the request body and why (`details` of a 400 "validation failed"). */
 export interface FieldError {
@@ -137,7 +112,6 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
   const base = opts.baseUrl ?? '';
   const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const validate = opts.validate ?? true;
-  const live = liveStatusStore();
 
   return {
     mode: 'api',
@@ -174,55 +148,67 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       return parsed.data as ApiResponse<typeof op>;
     },
     blobUrl: (sha256) => `${base}/api/v1/blobs/${sha256}`,
-    subscribe(projectId, onEvent) {
+    subscribe(projectId, onEvent, onResync, onLive, onSignedOut) {
       const url = base + buildPath(getRoute('streamEvents').path, { project_id: projectId });
+      const make = () => (opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true }));
+      // Control sends `ready` on every connect. EventSource reconnects on its own after a drop; the first `ready` is
+      // the initial connect, every later one a reconnect.
+      let connected = false;
+      let stopped = false;
+      let failures = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const handler = (m: MessageEvent) => {
         const parsed = LiveEvent.safeParse(safeJson(m.data));
         if (parsed.success) onEvent(parsed.data);
       };
-      let es: EventSource;
-      let stopped = false;
-      let retry: ReturnType<typeof setTimeout> | null = null;
-      let delay = LIVE_RETRY_MS.first;
-      // An EventSource that gets a non-200 (401 after the session ended, 502 from a proxy) closes for good and never
-      // retries by itself. Find out why: signed out → say so (the sign-in comes back); otherwise retry with backoff.
-      const closedForGood = async () => {
-        let signedOut = false;
+      // A 401 on reconnect closes the stream like a proxy's 502 does; only `/auth/me` tells them apart.
+      const signedOut = async () => {
         try {
-          signedOut = (await doFetch(`${base}${getRoute('getMe').path}`, { credentials: 'same-origin' })).status === 401;
+          return (await doFetch(`${base}${getRoute('getMe').path}`, { credentials: 'same-origin' })).status === 401;
         } catch {
-          // control unreachable: retry like any other drop
+          return false; // control unreachable: retry like any other drop
         }
-        if (stopped) return;
-        if (signedOut) return live.set({ state: 'signed_out', retry_in_ms: null });
-        live.set({ state: 'down', retry_in_ms: delay });
-        retry = setTimeout(connect, delay);
-        delay = Math.min(delay * 2, LIVE_RETRY_MS.max);
       };
-      const connect = () => {
-        retry = null;
-        live.set({ state: 'connecting', retry_in_ms: null });
-        es = opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true });
-        for (const t of LIVE_EVENT_TYPES) es.addEventListener(t, handler as EventListener);
-        es.onmessage = handler;
-        es.onopen = () => {
-          delay = LIVE_RETRY_MS.first;
-          live.set({ state: 'open', retry_in_ms: null });
+      const open = (): EventSource => {
+        const s = make();
+        s.addEventListener('ready', (() => {
+          failures = 0;
+          onLive?.(true);
+          if (connected) onResync?.();
+          connected = true;
+        }) as EventListener);
+        for (const t of LIVE_EVENT_TYPES) s.addEventListener(t, handler as EventListener);
+        s.onmessage = handler;
+        s.onerror = () => {
+          onLive?.(false);
+          // CONNECTING: the browser retries by itself. CLOSED: it gave up for good (a non-200 answer on reconnect,
+          // e.g. a proxy's 502 while control restarts), so open a new stream after 1, 2, 4 … 30 s.
+          if (stopped || s.readyState !== 2) return;
+          s.close();
+          clearTimeout(timer);
+          void signedOut().then((out) => {
+            if (stopped) return;
+            if (out) {
+              stopped = true;
+              return onSignedOut?.();
+            }
+            timer = setTimeout(
+              () => {
+                if (!stopped) es = open();
+              },
+              Math.min(30_000, 1000 * 2 ** failures++),
+            );
+          });
         };
-        es.onerror = () => {
-          if (es.readyState !== 2) return live.set({ state: 'connecting', retry_in_ms: null }); // the browser retries
-          es.close();
-          void closedForGood();
-        };
+        return s;
       };
-      connect();
+      let es = open();
       return () => {
         stopped = true;
-        if (retry) clearTimeout(retry);
+        clearTimeout(timer);
         es.close();
       };
     },
-    liveStatus: live,
     now: () => Date.now(),
   };
 }

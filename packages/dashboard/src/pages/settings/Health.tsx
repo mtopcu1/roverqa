@@ -78,7 +78,7 @@ function SystemHealth({ checks }: { checks: ReturnType<typeof useRunChecks> }) {
   );
 }
 
-function HealthRow({ c, testing, onTest }: { c: HealthCheck; testing: boolean; onTest: () => void }) {
+export function HealthRow({ c, testing, onTest }: { c: HealthCheck; testing: boolean; onTest: () => void }) {
   const tone = healthTone(c.status);
   const bad = c.status === 'warn' || c.status === 'fail';
   return (
@@ -87,7 +87,7 @@ function HealthRow({ c, testing, onTest }: { c: HealthCheck; testing: boolean; o
       <div className="health-main">
         <div className="health-name">{c.name}</div>
         <div className={`health-detail ${bad ? `c-${tone}` : 'secondary'}`}>{c.detail}</div>
-        {bad && c.fix && (
+        {c.fix && c.status !== 'ok' && (
           <div className={`fix ${tone}`}>
             <code>Fix: {c.fix}</code>
             <CopyButton text={c.fix} className="btn xs" />

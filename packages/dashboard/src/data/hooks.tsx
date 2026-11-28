@@ -2,8 +2,8 @@
 // that keeps the query cache fresh.
 import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { Api, CallArgs, LiveStatus } from './api.js';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import type { Api, CallArgs } from './api.js';
 import { withFinding } from './file-issue.js';
 import { invalidateAfter } from './freshness.js';
 
@@ -193,36 +193,35 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
   }
 }
 
-const OPEN: LiveStatus = { state: 'open', retry_in_ms: null };
-const noStore = () => () => {};
-
-/** The live feed's state; always `open` for an Api without one (fixture mode). */
-function useLiveStatus(): LiveStatus {
-  const { api } = useApiCtx();
-  const store = api.liveStatus;
-  return useSyncExternalStore(store?.subscribe ?? noStore, store ? store.get : () => OPEN);
+/**
+ * Keep the query cache in step with the project's live feed. After a reconnect every cached view is fetched again:
+ * what happened while the feed was down never arrives as an event. When the feed closed because the session ended,
+ * who is signed in is checked again, so the sign-in form comes back. Exported for tests.
+ */
+export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLive?: (live: boolean) => void): () => void {
+  return api.subscribe(
+    projectId,
+    (e) => applyLiveEvent(qc, e),
+    () => void qc.invalidateQueries(),
+    onLive,
+    () => void qc.invalidateQueries({ queryKey: ['getMe'] }),
+  );
 }
 
-/**
- * Subscribe to the project's live feed for the lifetime of the app. While the feed is down a banner says so; when it
- * closed because the session ended, the session is checked again so the sign-in form comes back.
- */
+/** Subscribe to the project's live feed for the lifetime of the app. */
 export function LiveBridge() {
   const { api, projectId } = useApiCtx();
   const qc = useQueryClient();
-  const live = useLiveStatus();
+  const [live, setLive] = useState(true);
   useEffect(() => {
     if (!projectId) return;
-    return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
+    setLive(true);
+    return subscribeLive(api, projectId, qc, setLive);
   }, [api, projectId, qc]);
-  useEffect(() => {
-    if (live.state === 'signed_out') void qc.invalidateQueries({ queryKey: ['getMe'] });
-  }, [live.state, qc]);
-  if (live.state !== 'down') return null;
-  const secs = Math.max(1, Math.round((live.retry_in_ms ?? 0) / 1000));
+  if (live) return null;
   return (
-    <div className="notice warn live-banner" role="status" data-testid="live-banner">
-      Live updates paused: the connection to control closed. Retrying in {secs} s. Pages still load; check that control is running.
+    <div className="notice warn live-paused" role="status" data-testid="live-paused">
+      Live updates paused: reconnecting to control… If this stays, check that control is running.
     </div>
   );
 }
