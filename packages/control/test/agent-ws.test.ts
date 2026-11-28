@@ -9,9 +9,17 @@ import { fixtures } from './helpers/env.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
 let srv: Srv;
+let logs: { level: string; msg: string; extra: Record<string, unknown> }[] = [];
 
 beforeEach(async () => {
-  srv = await serverControl({ helloTimeoutMs: 200, log: process.env.DEBUG_CTL ? (l, m, e) => console.log(l, m, e) : () => {} });
+  logs = [];
+  srv = await serverControl({
+    helloTimeoutMs: 200,
+    log: (l, m, e) => {
+      logs.push({ level: l, msg: m, extra: e ?? {} });
+      if (process.env.DEBUG_CTL) console.log(l, m, e);
+    },
+  });
 });
 afterEach(async () => {
   await srv.cleanup();
@@ -226,6 +234,7 @@ describe('agent WebSocket: pause', () => {
     const jobId = assign.payload.job.id;
     await agent.acked(agent.durable('job.rejected', { job_id: jobId, reason: 'agent paused' }));
     expect(srv.control.store.job(jobId)).toMatchObject({ status: 'queued', agent_id: null });
+    expect(logs.find((l) => l.msg === 'agent rejected job')?.extra).toMatchObject({ job_id: jobId, reason: 'agent paused' });
     expect(srv.control.store.agent(agent.agentId!)?.status).toBe('paused');
     await agent.heartbeat('paused');
     expect(srv.control.store.job(jobId).status).toBe('queued');
@@ -299,6 +308,7 @@ describe('agent WebSocket: handshake', () => {
     await a.connect();
     const b = new FakeAgent({ url: srv.url, token: srv.agentToken });
     b.agentId = a.agentId;
+    b.resumeToken = a.resumeToken;
     const closed = a.waitClose();
     expect((await b.connect()).type).toBe('welcome');
     expect(await closed).toBe(CloseCode.replacedByNewConnection);
@@ -315,6 +325,10 @@ describe('agent WebSocket: handshake', () => {
     srv.control.hub.checkHeartbeats();
     await closed;
     expect(srv.control.store.agent(agent.agentId!)?.status).toBe('offline');
+    expect(logs.filter((l) => l.msg.startsWith('agent ')).map((l) => [l.level, l.msg, l.extra.agent_id])).toEqual([
+      ['info', 'agent connected', agent.agentId],
+      ['warn', 'agent offline (missed heartbeats)', agent.agentId],
+    ]);
   });
 });
 
@@ -324,6 +338,9 @@ describe('agent WebSocket: RPC methods', () => {
     const { RPC_METHODS } = await import('@roverqa/shared');
     await seedFixtures(srv.control, fixtures());
     appPerAgent(srv.control);
+    // Both discovery jobs run at once: no slot kept for verification here.
+    const project = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...project, reserve_verification_slots: 0 });
     const called = new Set<string>();
     const a = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'a' });
     const b = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'b' });
@@ -365,7 +382,7 @@ describe('agent WebSocket: RPC methods', () => {
       held_by_other: true,
       claim_id: null,
     });
-    expect((await rpc('memory.recall', { job_id: jb.job.id })).claimed_areas).toEqual([{ area: 'settings', mine: false }]);
+    expect((await rpc('memory.recall', { job_id: jb.job.id }, b)).claimed_areas).toEqual([{ area: 'settings', mine: false }]);
     expect(await rpc('claim.release', { claim_id: claim.claim_id! })).toEqual({ released: true });
     expect(await rpc('claim.acquire', { job_id: jb.job.id, area: 'settings' }, b)).toMatchObject({ granted: true });
 

@@ -2,6 +2,7 @@
 // Rule: secret values never appear here. Config holds SecretRefs (`env:NAME` / `secret:name`) and credential names.
 import { z } from 'zod';
 import { CredentialName, DEFAULT_VIEWPORT, id, named, SecretRef, Timestamp, Viewport } from './common.js';
+import { Severity } from './model/findings.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Vision (eyes and hands): one OpenAI-compatible endpoint per entry. Agents call it directly; control hands the
@@ -65,6 +66,7 @@ export const VisionRoles = named(
     locate_endpoint_id: id('visionEndpoint').nullable().default(null),
   }),
 );
+export type VisionRoles = z.infer<typeof VisionRoles>;
 
 /** Vision cost rules (spec §20): send pixels only when needed and never keep them around. */
 export const VisionCostPolicy = named(
@@ -174,11 +176,26 @@ export type BrainConfig = z.infer<typeof BrainConfig>;
 // Personas, modes, fleets, timeouts
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Preset persona pictures: packages/dashboard/public/avatars/<key>.svg. */
+export const PERSONA_AVATARS = [
+  'grandpa',
+  'toddler',
+  'teen',
+  'parent',
+  'power',
+  'admin',
+  'screenreader',
+  'student',
+  'saboteur',
+  'owner',
+] as const;
+export type PersonaAvatar = (typeof PERSONA_AVATARS)[number];
+
 export const Persona = named(
   'Persona',
   z.object({
     id: id('persona'),
-    name: z.string().min(1),
+    name: z.string().regex(/\S/, 'must not be blank'),
     /** Editable system prompt: a short description of who this user is. */
     system_prompt: z.string().min(1),
     /** Behaviour hints the brain gets with the prompt, one habit each (e.g. "double-clicks buttons"). */
@@ -188,14 +205,49 @@ export const Persona = named(
     /** Hint for act() granularity: adversarial personas go fine-grained. */
     act_granularity: z.enum(['coarse', 'fine']).default('coarse'),
     locale: z.string().default('en-US'),
-    timezone: z.string().default('UTC'),
+    /** IANA zone the browser runs in; one Intl doesn't know would make the browser refuse to start. */
+    timezone: z
+      .string()
+      .refine((tz) => {
+        try {
+          return !!tz && !!new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        } catch {
+          return false;
+        }
+      }, 'must be an IANA time zone, e.g. Europe/Berlin')
+      .default('UTC'),
     /** Brain model override for this persona. */
     brain_model: z.string().nullable().default(null),
+    /** One of the preset pictures (PERSONA_AVATARS); null = initials on a neutral circle. */
+    avatar: z.enum(PERSONA_AVATARS).nullable().default(null),
+    /** Short line under the name, e.g. "78 · Tech novice". Display only: the brain never sees it. */
+    tagline: z.string().max(80).default(''),
   }),
 );
 export type Persona = z.infer<typeof Persona>;
 
+/** Per-persona track record for the Personas page, computed from jobs and findings (findings → session → job). */
+export const PersonaStats = named(
+  'PersonaStats',
+  z.object({
+    persona_id: id('persona'),
+    /** Runs with at least one job by this persona (verification jobs don't count). */
+    runs: z.number().int().nonnegative(),
+    /** Confirmed or filed findings this persona reported. */
+    bugs_found: z.number().int().nonnegative(),
+    last_run_at: Timestamp.nullable(),
+    /** A job by this persona is running now. */
+    running: z.boolean(),
+    /** The last 3 confirmed or filed findings, newest first. */
+    recent_findings: z.array(z.object({ id: z.string(), title: z.string(), severity: Severity, reported_at: Timestamp })),
+  }),
+);
+export type PersonaStats = z.infer<typeof PersonaStats>;
+
 export const DEFAULT_MISSION_TIMEOUT_MINUTES = 30;
+
+/** Default of `ProjectConfig.reserve_verification_slots` (capacity.ts). */
+export const DEFAULT_RESERVE_VERIFICATION_SLOTS = 1;
 
 export const MissionMode = named(
   'MissionMode',
@@ -208,6 +260,7 @@ export const MissionMode = named(
     no_timeout_acknowledged: z.boolean().default(false),
   }),
 );
+export type MissionMode = z.infer<typeof MissionMode>;
 
 export const DiscoveryEnd = named(
   'DiscoveryEnd',
@@ -218,6 +271,7 @@ export const DiscoveryEnd = named(
     z.object({ kind: z.literal('manual') }),
   ]),
 );
+export type DiscoveryEnd = z.infer<typeof DiscoveryEnd>;
 
 export const DiscoveryMode = named(
   'DiscoveryMode',
@@ -228,6 +282,7 @@ export const DiscoveryMode = named(
     randomness: z.number().min(0).max(1).default(0.2),
   }),
 );
+export type DiscoveryMode = z.infer<typeof DiscoveryMode>;
 
 /** Mission vs discovery. Repro jobs are created by control only (findings flow), never configured by users. */
 export const Mode = named('Mode', z.discriminatedUnion('kind', [MissionMode, DiscoveryMode]));
@@ -412,6 +467,7 @@ export const Pinning = named(
     expected_to_vary: z.array(z.string()).default([]),
   }),
 );
+export type Pinning = z.infer<typeof Pinning>;
 
 export const GitHubTarget = named(
   'GitHubTarget',
@@ -426,6 +482,7 @@ export const GitHubTarget = named(
     auto_file: z.boolean().optional(),
   }),
 );
+export type GitHubTarget = z.infer<typeof GitHubTarget>;
 
 export const ProjectConfig = named(
   'ProjectConfig',
@@ -439,6 +496,11 @@ export const ProjectConfig = named(
     known_limits: z.array(z.string()).default([]),
     personas: z.array(Persona).default([]),
     vision_roles: VisionRoles,
+    /**
+     * Free agent slots discovery and mission jobs leave for verification (replays, layers), so findings keep getting
+     * verified during long runs (docs/agent-hosts.md#reserved-slots). Applies from 2 slots in total; never all of them.
+     */
+    reserve_verification_slots: z.number().int().min(0).max(16).default(DEFAULT_RESERVE_VERIFICATION_SLOTS),
     created_at: Timestamp,
   }),
 );
@@ -462,6 +524,24 @@ export function patchSchema(s: z.ZodType): z.ZodType {
   if (s instanceof z.ZodObject)
     return z.object(Object.fromEntries(Object.entries(s.shape).map(([k, v]) => [k, patchSchema(v as z.ZodType).optional()])));
   return s;
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+
+/**
+ * Applies a parsed `patchSchema` body to a stored value: plain objects merge key by key, arrays and scalars replace,
+ * `null` clears, an omitted (`undefined`) key keeps the stored value. Parse the result with the full schema.
+ */
+export function mergePatch<T>(base: T, patch: unknown): T {
+  if (patch === undefined) return base;
+  if (!isPlainObject(patch) || !isPlainObject(base)) return patch as T;
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    out[k] = mergePatch(out[k], v);
+  }
+  return out as T;
 }
 
 type ProjectFields = Omit<z.input<typeof ProjectConfig>, 'id' | 'created_at'>;

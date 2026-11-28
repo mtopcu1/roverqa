@@ -3,11 +3,12 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MCP_TOOL_NAMES, type McpToolName } from '@roverqa/shared';
+import { errorMessage, MCP_TOOL_NAMES, type McpToolName } from '@roverqa/shared';
 import { ZodError } from 'zod';
 import type { SessionHost } from '../host/session.js';
 import { renderToolOutput } from './render.js';
 import type { ToolHandler, ToolReply } from './server.js';
+import type { ToolFailures } from './tool-failures.js';
 
 export interface ToolBridge {
   url: string;
@@ -16,7 +17,11 @@ export interface ToolBridge {
 }
 
 /** Serve tool calls for one session host. Each reply is rendered text. */
-export async function startToolBridge(getHost: () => SessionHost | null, log?: (msg: string) => void): Promise<ToolBridge> {
+export async function startToolBridge(
+  getHost: () => SessionHost | null,
+  log?: (msg: string) => void,
+  failures?: ToolFailures,
+): Promise<ToolBridge> {
   const token = randomBytes(24).toString('hex');
   const server: Server = createServer(async (req, res) => {
     const send = (status: number, body: ToolReply) => {
@@ -34,18 +39,20 @@ export async function startToolBridge(getHost: () => SessionHost | null, log?: (
     }
     const name = body.tool as McpToolName;
     if (!MCP_TOOL_NAMES.includes(name)) return send(404, { text: `unknown tool ${body.tool}`, isError: true });
+    if (failures?.ending) return send(200, { text: `The job is ending: ${failures.ending} End your turn.`, isError: true });
     const host = getHost();
     if (!host) return send(200, { text: 'No session is running. End your turn.', isError: true });
     try {
       const out = await host.call(name, body.args ?? {});
-      return send(200, { text: renderToolOutput(name, out), isError: false });
+      failures?.succeeded();
+      // Masked last, over the whole reply: screen texts, route names, recalled memory, errors.
+      return send(200, { text: host.maskText(renderToolOutput(name, out)), isError: false });
     } catch (e) {
-      log?.(`tool ${name} failed: ${(e as Error).message.slice(0, 300)}`);
+      log?.(`tool ${name} failed: ${errorMessage(e).slice(0, 300)}`);
+      failures?.failed(name, e);
       const msg =
-        e instanceof ZodError
-          ? `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`
-          : (e as Error).message;
-      return send(200, { text: msg, isError: true });
+        e instanceof ZodError ? `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}` : errorMessage(e);
+      return send(200, { text: host.maskText(msg), isError: true });
     }
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

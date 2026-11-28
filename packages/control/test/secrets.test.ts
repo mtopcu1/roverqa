@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type ControlMessage, type JobAssignment, SecretMeta } from '@roverqa/shared';
+import { type ControlMessage, type JobAssignment, PutSecretRequest, SecretMeta } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Control } from '../src/context.js';
 import { decrypt, encrypt, loadSecretKey, maskedHint, parseKey, SecretKeyError } from '../src/credentials/crypto.js';
@@ -17,6 +17,25 @@ import { fixtures } from './helpers/env.js';
 import { GitHubAppMock } from './helpers/github-app-mock.js';
 
 const VALUE = 'ghp_SuperSecretValue_9f2c';
+
+describe('secret refs', () => {
+  it("one resolver: env: from control's env, secret: from the store, else ROVERQA_SECRET_<NAME>", () => {
+    const env = { GITHUB_TOKEN: 'a', ROVERQA_SECRET_GH_TOKEN: 'b', EMPTY: '' };
+    const t = testControl({ env });
+    try {
+      const s = t.ctl.secrets;
+      expect(s.resolve('env:GITHUB_TOKEN')).toBe('a');
+      expect(s.resolve('env:EMPTY')).toBeNull();
+      expect(s.resolve('env:MISSING')).toBeNull();
+      expect(s.resolve('secret:gh-token')).toBe('b');
+      s.putSecret('gh-token', PutSecretRequest.parse({ value: 'c', kind: 'token' }));
+      expect(s.resolve('secret:gh-token')).toBe('c');
+      expect(s.resolve('ghp_literal')).toBeNull();
+    } finally {
+      t.close();
+    }
+  });
+});
 
 describe('crypto', () => {
   const key = randomBytes(32);
@@ -104,6 +123,37 @@ describe('control with a database file', () => {
     expect(again.secrets.resolve('secret:GITHUB_TOKEN')).toBe(VALUE);
     again.close();
   });
+
+  it('keeps redacting stored values after a restart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-ctl-'));
+    const key = randomBytes(32).toString('hex');
+    const first = open(key);
+    first.secrets.putSecret('GITHUB_TOKEN', {
+      value: VALUE,
+      kind: 'token',
+      description: '',
+      label: null,
+      expires_at: null,
+      mask_in_screenshots: true,
+    });
+    first.store.putProject(fixtures().project);
+    first.secrets.put('prj_taskboard', 'demo-user', 'p4ssw0rd-demo', '', true);
+    first.close();
+    const lines: string[] = [];
+    const again = new Control({
+      dbPath: join(dir, 'control.db'),
+      embedder: new HashEmbedder(),
+      log: (l, m, e) => lines.push(JSON.stringify({ l, m, e })),
+      config: { data_dir: dir },
+      encryptionKey: key,
+    });
+    again.log('error', `agent said: ${VALUE} and p4ssw0rd-demo`, { detail: [VALUE] });
+    again.close();
+    const out = lines.join('\n');
+    expect(out).toContain(REDACTED);
+    expect(out).not.toContain(VALUE);
+    expect(out).not.toContain('p4ssw0rd-demo');
+  });
 });
 
 describe('secrets API', () => {
@@ -137,6 +187,15 @@ describe('secrets API', () => {
     expect(everything).not.toContain('cred-value');
     expect((await t.call('DELETE', '/api/v1/settings/secrets/GITHUB_TOKEN?force=true')).status).toBe(200);
     expect(t.ctl.secrets.resolve('secret:GITHUB_TOKEN')).toBeNull();
+  });
+
+  it('scrubs a value resolved from an env: ref from log lines', () => {
+    const lines: string[] = [];
+    t = testControl({ log: (level, msg, extra) => lines.push(JSON.stringify({ level, msg, ...extra })) });
+    expect(t.ctl.secrets.resolve('env:ROVERQA_TEST_FOO', { ROVERQA_TEST_FOO: 'supersecret-from-env' })).toBe('supersecret-from-env');
+    t.ctl.log('warn', 'vision answered 401 for key supersecret-from-env', { detail: 'Bearer supersecret-from-env' });
+    expect(lines.join('\n')).not.toContain('supersecret-from-env');
+    expect(lines.at(-1)).toContain('[redacted]');
   });
 
   it('resolves refs only at the point of use', () => {

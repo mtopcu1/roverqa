@@ -8,7 +8,7 @@ import { imageRefFor, perceptualHash, pngSize } from '../src/image/png.js';
 import { type RecordedStep, runSuspectGate, symptomCrop, walkBackTrigger } from '../src/repro/gate.js';
 import { quietLink } from '../src/repro/index.js';
 import { parseScrollInstruction, type ReplayDriver, substituteCredentials } from '../src/repro/replay.js';
-import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, WRONG_SCREEN } from '../src/repro/runner.js';
+import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, TYPED_VALUE, WRONG_SCREEN } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS } from './helpers/fixtures.js';
 
@@ -38,7 +38,7 @@ function plan(): ReproStep[] {
       transition_id: null,
       expected_screen_id: null,
       trigger: false,
-      actions: [{ action_type: 'Input', center: [5, 5], text: '{{cred:demo-user}}', key: null, scroll: null, locate_prompt: 'title' }],
+      actions: [{ action_type: 'Input', center: [5, 5], text: 'Buy milk', key: null, scroll: null, locate_prompt: 'title' }],
       expected_phash: perceptualHash(detail),
     },
     { instruction: 'click Save', transition_id: null, expected_screen_id: null, trigger: true, actions: [tap(3)], expected_phash: null },
@@ -117,6 +117,8 @@ function setup(opts: {
   drivers: () => FakeDriver;
   brain?: BrainRepro;
   repro?: Partial<NonNullable<JobAssignment['repro']>>;
+  /** Replaces the scripted vision (raw replies). */
+  vision?: VisionCaller & { prompts: string[] };
   /** vision_cost.symptom_decision_on_full (default true). */
   decisionOnFull?: boolean;
   clock?: { t: number };
@@ -124,7 +126,7 @@ function setup(opts: {
   const link = new FakeLink();
   const made: FakeDriver[] = [];
   let resets = 0;
-  const v = vision(opts.answers);
+  const v = opts.vision ?? vision(opts.answers);
   const assignment = reproAssignment(opts.repro);
   if (opts.decisionOnFull === false) assignment.vision.cost.symptom_decision_on_full = false;
   const clock = opts.clock ?? { t: 0 };
@@ -152,16 +154,41 @@ function setup(opts: {
 }
 
 describe('repro runner', () => {
+  it('never types a credential outside the sign-in preamble unless the screen is the sign-in form', async () => {
+    // A recorded step that typed the password into a settings field (a sign-in hop replayed while signed in).
+    const path = plan();
+    path[1] = { ...path[1]!, role: 'step', instruction: 'Type {{cred:demo-user}} and press Enter' };
+    path[1]!.actions = [{ ...path[1]!.actions![0]!, text: '{{cred:demo-user}}' }];
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    for (const d of t.made) {
+      expect(d.performed.join(' ')).not.toContain('s3cret-pass');
+      expect(d.acts.join(' ')).not.toContain('s3cret-pass');
+    }
+    expect(t.vision.prompts.some((p) => p.includes('sign-in'))).toBe(true);
+    expect(attemptsOf(t.link)[0]!.reason).toMatch(/not the sign-in form/);
+  });
+
+  it('types a credential outside the preamble on the sign-in form', async () => {
+    const path = plan();
+    path[1] = { ...path[1]!, role: 'step' };
+    path[1]!.actions = [{ ...path[1]!.actions![0]!, text: '{{cred:demo-user}}' }];
+    // Login check yes, then the symptom yes on the trigger and no on the screen before it.
+    const t = setup({ answers: ['yes', 'yes', 'no'], drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
+    await t.runner.run();
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+  });
+
   it('replays the recorded actions on a fresh app per attempt and checks the symptom each time', async () => {
-    // Each "yes" is compared with the screen before the trigger ("no" there = caused by the trigger).
-    const t = setup({ answers: ['yes', 'no', 'yes', 'no', 'no'], drivers: () => new FakeDriver() });
+    // One question per attempt on the final screen (a static symptom is never asked about the screen before).
+    const t = setup({ answers: ['yes', 'yes', 'no'], drivers: () => new FakeDriver() });
     const r = await t.runner.run();
     expect(r).toMatchObject({ status: 'completed', detail: '2/3 attempts reproduced' });
     expect(t.resets()).toBe(3);
     expect(t.made).toHaveLength(3);
     expect(t.made.every((d) => d.closed)).toBe(true);
-    // Exact inputs, credentials substituted at typing time; no model-driven acts.
-    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+    // Exact inputs; no model-driven acts.
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type Buy milk', 'tap 3']);
     expect(t.made[0]!.acts).toEqual([]);
     const results = t.link.of('repro.result') as { attempt: unknown }[];
     expect(results.map((x) => ReproAttempt.parse(x.attempt))).toMatchObject([
@@ -263,7 +290,7 @@ describe('repro runner', () => {
 
   it('decides on the full screenshot by default, even with a crop hint', async () => {
     const t = setup({
-      answers: ['yes', 'no'],
+      answers: ['yes'],
       drivers: () => new FakeDriver(),
       repro: { attempts: 1, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },
     });
@@ -272,13 +299,13 @@ describe('repro runner', () => {
     expect(a0!.vision_check!.image.crop_of).toBeUndefined();
     expect(a0!.vision_check!.before_image!.crop_of).toBeUndefined();
     expect(a0!.vision_check!.answer).toBe('yes');
-    expect(t.vision.prompts).toHaveLength(2);
+    expect(t.vision.prompts).toHaveLength(1);
   });
 
   it('legacy: crops the symptom check to the hint and falls back to the full screen when the crop says no', async () => {
     const t = setup({
       decisionOnFull: false,
-      answers: ['no', 'yes', 'no', 'yes', 'no'],
+      answers: ['no', 'yes', 'yes'],
       drivers: () => new FakeDriver(),
       repro: { attempts: 2, crop_hint: { sha256: 'a'.repeat(64), rect: { left: 0, top: 0, width: 100, height: 60 } } },
     });
@@ -290,16 +317,62 @@ describe('repro runner', () => {
     // The before image is the same crop of the screen before the trigger.
     expect(a1!.vision_check!.before_image!.crop_of?.rect).toEqual({ left: 0, top: 0, width: 100, height: 60 });
     expect(a1!.vision_check!.answer).toBe('yes');
-    expect(t.vision.prompts).toHaveLength(5);
+    expect(t.vision.prompts).toHaveLength(3);
   });
 
-  it('a symptom already visible before the trigger does not reproduce', async () => {
-    const t = setup({ answers: ['yes', 'yes'], drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+  it('static: a symptom already visible before the trigger still reproduces (regression: replays were thrown away)', async () => {
+    // Every screen shows the symptom, also the one before the trigger. Before the fix the replay asked about the
+    // before screen too and turned each "yes" into "unclear", so only the brain-guided fallback could confirm it.
+    const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 3 } });
+    const r = await t.runner.run();
+    const as = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(as.map((a) => [a.mode, a.outcome])).toEqual([
+      ['replay', 'reproduced'],
+      ['replay', 'reproduced'],
+      ['replay', 'reproduced'],
+    ]);
+    expect(r.detail).toBe('3/3 attempts reproduced');
+    // One question per attempt, none about the before screen; the before screen is still attached as evidence.
+    expect(t.vision.prompts).toHaveLength(3);
+    expect(as[0]!.vision_check!.before_image).toBeDefined();
+    expect(as[0]!.vision_check!.explanation).not.toMatch(/Already visible/);
+  });
+});
+
+/** A driver whose date field doesn't take the typed value (it reads back something else). */
+class WrongDateDriver extends FakeDriver {
+  private noted: string[] = [];
+  noteTypedMismatch(m: string) {
+    this.noted.push(m);
+  }
+  takeTypedMismatches() {
+    return this.noted.splice(0);
+  }
+  override async perform(a: Parameters<ReplayDriver['perform']>[0], creds: Parameters<ReplayDriver['perform']>[1]) {
+    await super.perform(a, creds);
+    if (a.action_type === 'Input') this.noteTypedMismatch('a date input reads "122026-02-05" after typing, expected "2026-12-25"');
+  }
+}
+
+describe('typed values', () => {
+  it('a typed value that did not stick makes a "not seen" attempt inconclusive, never not reproduced', async () => {
+    const t = setup({ answers: ['no', 'yes'], drivers: () => new WrongDateDriver(), repro: { attempts: 2 } });
+    const r = await t.runner.run();
+    const as = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
+    expect(as[0]).toMatchObject({
+      outcome: 'inconclusive',
+      reason: `${TYPED_VALUE}: a date input reads "122026-02-05" after typing, expected "2026-12-25"`,
+    });
+    // A symptom that showed anyway still counts.
+    expect(as[1]).toMatchObject({ outcome: 'reproduced' });
+    expect(r.detail).toBe('1/2 attempts reproduced');
+  });
+
+  it('without a mismatch, "not seen" stays not reproduced', async () => {
+    const t = setup({ answers: ['no'], drivers: () => new FakeDriver(), repro: { attempts: 1 } });
     await t.runner.run();
     const [a] = (t.link.of('repro.result') as { attempt: z.infer<typeof ReproAttempt> }[]).map((x) => x.attempt);
-    expect(a!.vision_check).toMatchObject({ answer: 'unclear' });
-    expect(a!.vision_check!.explanation).toMatch(/^Already visible before the trigger/);
-    expect(a!.outcome).not.toBe('reproduced');
+    expect(a).toMatchObject({ outcome: 'not_reproduced' });
   });
 });
 
@@ -324,7 +397,7 @@ describe('repro runner: path execution rules', () => {
     path[2]!.actions![0]!.center = [95, 10];
     const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
     await t.runner.run();
-    expect(t.made[0]!.performed).toEqual(['tap 1', 'type s3cret-pass', 'tap 3']);
+    expect(t.made[0]!.performed).toEqual(['tap 1', 'type Buy milk', 'tap 3']);
     const [a] = attemptsOf(t.link);
     expect(a).toMatchObject({ mode: 'replay', outcome: 'reproduced' });
     expect(ReproAttempt.parse(a).located).toEqual([
@@ -340,7 +413,7 @@ describe('repro runner: path execution rules', () => {
     const t = setup({ answers: 'auto', drivers: () => new FakeDriver(), repro: { attempts: 1, path } });
     await t.runner.run();
     expect(t.made[0]!.acts).toEqual(['open the first task']);
-    expect(t.made[0]!.performed).toEqual(['type s3cret-pass', 'tap 3']);
+    expect(t.made[0]!.performed).toEqual(['type Buy milk', 'tap 3']);
   });
 
   it('regression: a map step with no recorded actions runs as an AI step', async () => {
@@ -546,6 +619,29 @@ describe('repro runner: symptom kinds', () => {
     const [a] = attemptsOf(t.link);
     expect(a!.vision_check!.before_image!.sha256).toBe(imageRefFor(detail).sha256);
     expect(a!.vision_check!.image.sha256).toBe(imageRefFor(dialog).sha256);
+  });
+
+  it('change: a replay with no screen before the trigger is inconclusive, not judged on the after screen alone', async () => {
+    class NoShotBeforeTrigger extends FakeDriver {
+      private shotsAfterTyping = 0;
+      override async screenshot(): Promise<Buffer> {
+        // After the second action: the first screenshot ends that step's grace wait, the second is the trigger's before.
+        if (this.performed.length === 2 && ++this.shotsAfterTyping === 2) throw new Error('screenshot failed');
+        return super.screenshot();
+      }
+    }
+    const t = setup({
+      answers: ['yes'],
+      drivers: () => new NoShotBeforeTrigger(),
+      repro: { attempts: 1, path: plan(), symptom_kind: 'change' },
+    });
+    await t.runner.run();
+    expect(attemptsOf(t.link)[0]).toMatchObject({
+      outcome: 'inconclusive',
+      reason: 'no before image for the change symptom',
+      vision_check: null,
+    });
+    expect(t.vision.prompts).toHaveLength(0);
   });
 
   it('change: a brain-guided attempt has no before image and is inconclusive', async () => {
@@ -768,5 +864,86 @@ describe('brain repro link', () => {
     }
     expect(link.durable.map((d) => d.type)).toEqual(['session.started', 'session.started']);
     expect((link.of('session.started') as { session: { index: number } }[]).map((p) => p.session.index)).toEqual([1, 2]);
+  });
+});
+
+/** Vision that answers every call with this raw reply text. */
+function rawVision(text: string): VisionCaller & { prompts: string[] } {
+  const prompts: string[] = [];
+  return {
+    prompts,
+    endpoint: assignment('http://127.0.0.1:9/v1').vision.insight,
+    async call(_img, prompt) {
+      prompts.push(prompt);
+      return { text, reasoning: null, usage: { input: 900, output: 10 }, ms: 3, model: 'm' };
+    },
+  };
+}
+
+describe('repro verdicts: only a clear "no" is not reproduced', () => {
+  const replies: [string, string][] = [
+    ['empty reply', ''],
+    ['garbled text', 'garbled !!'],
+    ['answer "unclear"', '{"answer":"unclear","explanation":"the dialog is half hidden"}'],
+    ['an answer that is neither yes nor no', '{"answer":"maybe","explanation":"hard to tell"}'],
+    ['truncated JSON', '{"explanation": "The dialog shows'],
+  ];
+  for (const [name, text] of replies) {
+    it(`${name} → inconclusive with the reason, never not reproduced`, async () => {
+      const t = setup({ answers: [], vision: rawVision(text), drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+      const r = await t.runner.run();
+      expect(r.detail).toBe('0/1 attempts reproduced');
+      const [a] = attemptsOf(t.link);
+      expect(a!.outcome).toBe('inconclusive');
+      expect(a!.reason).toMatch(/^vision answer unclear/);
+    });
+  }
+
+  it('"Yes." with punctuation and case is yes; two objects in one reply read the first', async () => {
+    const yes = setup({ answers: [], vision: rawVision('{"answer": "Yes."}'), drivers: () => new FakeDriver(), repro: { attempts: 1 } });
+    await yes.runner.run();
+    expect(attemptsOf(yes.link)[0]!.outcome).toBe('reproduced');
+    const two = setup({
+      answers: [],
+      vision: rawVision('{"explanation":"an error is shown","answer":"yes"} and {"answer":"no"}'),
+      drivers: () => new FakeDriver(),
+      repro: { attempts: 1 },
+    });
+    await two.runner.run();
+    expect(attemptsOf(two.link)[0]!.outcome).toBe('reproduced');
+  });
+
+  it('a clear "no" stays not reproduced', async () => {
+    const t = setup({
+      answers: [],
+      vision: rawVision('{"answer":" NO ","explanation":"no error"}'),
+      drivers: () => new FakeDriver(),
+      repro: { attempts: 1 },
+    });
+    await t.runner.run();
+    expect(attemptsOf(t.link)[0]!.outcome).toBe('not_reproduced');
+  });
+
+  it('a brain-guided attempt with an unclear answer is inconclusive', async () => {
+    const brain: BrainRepro = {
+      async run(h) {
+        (h as FakeDriver).current = dialog;
+        return { ok: true, note: 'completed: there' };
+      },
+    };
+    const broken = () => {
+      const d = new FakeDriver(1);
+      d.act = async () => ({
+        status: 'failed',
+        summary: null,
+        error: 'nope',
+        ms: 1,
+        mapped: { substeps: [], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+      });
+      return d;
+    };
+    const t = setup({ answers: [], vision: rawVision('{"answer":"unclear"}'), drivers: broken, brain, repro: { attempts: 1 } });
+    await t.runner.run();
+    expect(attemptsOf(t.link)[0]).toMatchObject({ mode: 'brain', outcome: 'inconclusive' });
   });
 });

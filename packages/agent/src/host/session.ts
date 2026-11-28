@@ -7,6 +7,7 @@ import {
   BrainConfig,
   DEFAULT_TIMEOUTS,
   type ElementOutcome,
+  errorMessage,
   type FindingKind,
   type FindingTiming,
   GRACE_CHECK_MS,
@@ -18,6 +19,7 @@ import {
   type McpToolOutput,
   type Rect,
   type ResponseTiming,
+  type RpcResult,
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
@@ -37,7 +39,6 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { RecentShots } from '../explore/reuse.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
-import { type ShortlistResult, Steering } from '../explore/steering.js';
 import {
   type Expectation,
   mayBeInvisible,
@@ -48,15 +49,19 @@ import {
   verifyAct,
 } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
+import { maskCredentials, maskDescription, maskNullable, maskOutcome, substituteCredentials } from '../masking/credentials.js';
 import { CredentialFieldMasker } from '../masking/index.js';
 import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { ActOutcome, Hands } from '../runtime/hands.js';
+import { inputMoment, watchForChange } from '../runtime/response-probe.js';
+import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import { checkSymptom, pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
+import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import type { ControlLink } from './link.js';
 
 type Location = McpToolOutput<'look'>['location'];
@@ -151,6 +156,8 @@ export interface SessionContext {
   brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
   /** The persona's prompt and habits, for persona-aware steering hints. */
   persona?: { name: string; system_prompt: string; hints: readonly string[] };
+  /** The agent log: control calls that failed (an error answer each time; unreachable once until it answers again). */
+  log?: (msg: string) => void;
 }
 
 const BRAIN_DEFAULTS = BrainConfig.parse({});
@@ -229,7 +236,6 @@ export class SessionHost {
   readonly actionCoverage = new ActionCoverage();
   /** Acts per screen key since its last action-coverage hint. */
   private readonly actsSinceHint = new Map<string, number>();
-  private readonly steering: Steering;
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
   /** The diversity brake from the latest shortlist: while the agent works in that area, every act says "move on". */
   private brake: { area: string; share: number } | null = null;
@@ -266,7 +272,6 @@ export class SessionHost {
     /** Clock for response times (tests pass a fake one that `sleep` advances). */
     private readonly now: () => number = Date.now,
   ) {
-    this.steering = new Steering(link);
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
   }
 
@@ -339,12 +344,13 @@ export class SessionHost {
         return this.recall((args as McpToolInput<'recall'>).area);
       case 'find_screen': {
         const a = args as McpToolInput<'find_screen'>;
-        return this.offlineSafe(() => this.link.rpc('memory.find_screen', a), { matches: [] });
+        return this.offlineSafe('memory.find_screen', () => this.link.rpc('memory.find_screen', a), { matches: [] });
       }
       case 'report_suspect':
         return this.reportSuspect(args as McpToolInput<'report_suspect'>);
       case 'claim':
         return this.offlineSafe(
+          'claim.acquire',
           () => this.link.rpc('claim.acquire', { job_id: this.ctx.jobId, area: (args as McpToolInput<'claim'>).area }),
           {
             claim_id: null,
@@ -354,7 +360,9 @@ export class SessionHost {
           },
         );
       case 'release_claim':
-        return this.offlineSafe(() => this.link.rpc('claim.release', args as McpToolInput<'release_claim'>), { released: false });
+        return this.offlineSafe('claim.release', () => this.link.rpc('claim.release', args as McpToolInput<'release_claim'>), {
+          released: false,
+        });
       case 'done':
         // Mission mode only: discovery ends on its timespan or a stop, never because the brain feels done.
         if (this.ctx.mode !== 'mission') return { acknowledged: false };
@@ -363,12 +371,36 @@ export class SessionHost {
     }
   }
 
-  private async offlineSafe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  /**
+   * A control call with a degrade: `fallback` when control is unreachable (decision P6), `onError` (default the same)
+   * when it answered with an error or an answer that doesn't fit the contract. Both are logged (`controlFailed`).
+   */
+  private async offlineSafe<T>(method: string, fn: () => Promise<T>, fallback: T, onError: T = fallback): Promise<T> {
     try {
-      return await fn();
-    } catch {
-      return fallback;
+      const r = await fn();
+      this.offlineLogged = false;
+      return r;
+    } catch (e) {
+      return this.controlFailed(method, e) === 'offline' ? fallback : onError;
     }
+  }
+
+  /** Control was unreachable: logged once until a call succeeds again. */
+  private offlineLogged = false;
+
+  /**
+   * Which way a control call failed: `offline` (an OfflineError: the designed degrade) or `error` (control answered
+   * with an error, or with something the contract doesn't allow: a bug to look at, so it is logged every time).
+   */
+  private controlFailed(method: string, e: unknown): 'offline' | 'error' {
+    if (e instanceof OfflineError) {
+      if (!this.offlineLogged) this.ctx.log?.(`control unreachable (${method}): degrading until it answers again`);
+      this.offlineLogged = true;
+      return 'offline';
+    }
+    const msg = maskCredentials(errorMessage(e), this.ctx.credentials);
+    this.ctx.log?.(`control error on ${method}: ${msg}`.slice(0, 500));
+    return 'error';
   }
 
   // ------------------------------------------------ steps ------------------------------------------------------
@@ -413,7 +445,17 @@ export class SessionHost {
     draft.visionTokens.input += tokens.input;
     draft.visionTokens.output += tokens.output;
     draft.visionTokens.calls += calls;
-    draft.usage.push({
+    draft.usage.push(this.usageRecord(draft.id, purpose, tokens, ms, calls));
+  }
+
+  private usageRecord(
+    stepId: string | null,
+    purpose: UsageRecord['purpose'],
+    tokens: { input: number; output: number },
+    ms: number,
+    calls = 1,
+  ): UsageRecord {
+    return {
       id: newId('usage'),
       project_id: this.ctx.projectId,
       at: nowIso(),
@@ -424,7 +466,7 @@ export class SessionHost {
       job_id: this.ctx.jobId,
       session_id: this.ctx.sessionId,
       persona_id: this.ctx.personaId,
-      step_id: draft.id,
+      step_id: stepId,
       vision_endpoint_id: this.ctx.visionEndpointId,
       input_tokens: tokens.input,
       output_tokens: tokens.output,
@@ -433,7 +475,7 @@ export class SessionHost {
       image_count: calls,
       duration_ms: Math.max(0, Math.round(ms)),
       cost_usd: null,
-    });
+    };
   }
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
@@ -456,25 +498,24 @@ export class SessionHost {
 
   /**
    * The grace period: check the screen every GRACE_CHECK_MS (local pixel diffs against `before`, no vision calls)
-   * until it changes or `grace_ms` after the act have passed. Returns the first changed frame with the time it was
-   * seen, and the last frame that still showed no change.
+   * until it changes or `grace_ms` after the act have passed. Returns the first changed frame with its time from the
+   * input (`zero`), and the last frame that still showed no change.
    */
   private async graceWait(
     before: Buffer,
+    zero: number,
     actEnd: number,
   ): Promise<{ changed: { png: Buffer; ref: ImageRef } | null; quiet: { png: Buffer; ref: ImageRef } | null; responseMs: number | null }> {
-    const grace = this.ctx.timeouts.grace_ms ?? 0;
-    let quiet: { png: Buffer; ref: ImageRef } | null = null;
-    for (;;) {
-      const elapsed = this.now() - actEnd;
-      if (elapsed >= grace) return { changed: null, quiet, responseMs: null };
-      await this.sleep(Math.min(GRACE_CHECK_MS, grace - elapsed));
-      const frame = await this.peek();
-      if (classifyChange(pixelDiff(before, frame.png)) !== 'none') {
-        return { changed: frame, quiet, responseMs: Math.max(0, Math.round(this.now() - actEnd)) };
-      }
-      quiet = frame;
-    }
+    return watchForChange({
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      frame: () => this.peek(),
+      changed: (f) => classifyChange(pixelDiff(before, f.png)) !== 'none',
+      zero,
+      windowStart: actEnd,
+      graceMs: this.ctx.timeouts.grace_ms ?? 0,
+      lookFirst: false,
+    });
   }
 
   /**
@@ -567,12 +608,15 @@ export class SessionHost {
     this.usage(draft, 'describe', d.usage, d.ms);
     if (d.visual.clipping) this.count('describe_clipping');
     if (d.visual.low_contrast) this.count('describe_low_contrast');
+    // The app can show a credential back (a search that repeats the query, a profile with a key): mask it before
+    // the description goes anywhere (observation, canonical text, the map, the brain).
+    const description = maskDescription(d.description, this.ctx.credentials);
     const observation: ScreenObservation = {
       ...base,
       description_from: null,
-      description: d.description,
-      identity_key: identityKey(d.description),
-      canonical_text: canonicalText(d.description),
+      description,
+      identity_key: identityKey(description),
+      canonical_text: canonicalText(description),
     };
     // Observations are sent before the step (and before identify) so control can always resolve references.
     this.link.sendDurable('observation', { observation });
@@ -581,7 +625,7 @@ export class SessionHost {
     const t0 = Date.now();
     const { location, atCapture } = await this.identify(draft, observation, shot.png, predictedScreenId);
     const identifyMs = Date.now() - t0;
-    this.lastObs = { id: obsId, phash, description: d.description, location, atCapture };
+    this.lastObs = { id: obsId, phash, description, location, atCapture };
     if (cost.skip_identical && cost.identical_match === 'pixels') this.recentShots.add(shot.png, this.lastObs);
     this.currentScreen = location.screen_id ? { id: location.screen_id, name: location.name ?? location.screen_id } : null;
     return { observation, location, atCapture, unchanged: false, describeMs: d.ms, identifyMs };
@@ -590,12 +634,17 @@ export class SessionHost {
   /** Map vocabulary for the describe prompt: the job's areas plus control's live areas/overlays (fetched once). */
   private async vocabulary(): Promise<DescribeVocabulary> {
     if (this.vocab) return this.vocab;
-    const v = await this.steering.vocabulary(this.ctx.jobId).catch(() => null);
-    this.vocab = {
+    const v = await this.link.rpc('memory.vocabulary', { job_id: this.ctx.jobId }).catch((e: unknown) => {
+      this.controlFailed('memory.vocabulary', e);
+      return null;
+    });
+    const vocab = {
       areas: [...new Set([...this.ctx.vocabulary, ...(v?.areas ?? [])])],
       overlays: v?.overlays ?? [],
     };
-    return this.vocab;
+    // A failed fetch is asked again at the next describe, not replaced by the job's list for the rest of the session.
+    if (v) this.vocab = vocab;
+    return vocab;
   }
 
   private localName(d: ScreenDescription): string {
@@ -611,11 +660,13 @@ export class SessionHost {
     let r: Awaited<ReturnType<ControlLink['rpc']>> & { outcome?: string };
     try {
       r = await this.link.rpc('screen.identify', { observation, predicted_screen_id: predictedScreenId });
-    } catch {
-      // Offline: identification is deferred, control matches on upload (decision P6).
+    } catch (e) {
+      // Identification is deferred, control matches on upload (decision P6). Unreachable is `offline`; an error answer
+      // is `control_error` (logged).
+      const method = this.controlFailed('screen.identify', e) === 'offline' ? 'offline' : 'control_error';
       return {
         location: { screen_id: null, name: this.localName(observation.description), status: 'unknown', visits: 0, expected_screen: null },
-        atCapture: { screen_id: null, name: null, is_new: false, method: 'offline', similarity: null },
+        atCapture: { screen_id: null, name: null, is_new: false, method, similarity: null },
       };
     }
     const res = r as Awaited<ReturnType<typeof this.link.rpc<'screen.identify'>>>;
@@ -642,7 +693,8 @@ export class SessionHost {
             similarity: res.similarity,
           },
         };
-      } catch {
+      } catch (e) {
+        this.controlFailed('screen.resolve_grey_zone', e);
         // fall through to the unresolved grey zone
       }
     }
@@ -687,6 +739,22 @@ export class SessionHost {
     return this.names.get(id) ?? id;
   }
 
+  /** Mask credential values in what the app or the vision model said about a step's result. */
+  private maskResult(r: Step['result']): Step['result'] {
+    const creds = this.ctx.credentials;
+    return {
+      ...r,
+      summary: maskNullable(r.summary, creds),
+      error: maskNullable(r.error, creds),
+      ...(r.verification ? { verification: { ...r.verification, note: maskNullable(r.verification.note, creds) } } : {}),
+    };
+  }
+
+  /** Mask credential values in text for the brain (every tool reply goes through this). */
+  maskText(text: string): string {
+    return maskCredentials(text, this.ctx.credentials);
+  }
+
   private finishStep(
     draft: StepDraft,
     tool: Step['tool'],
@@ -708,8 +776,8 @@ export class SessionHost {
       session_id: this.ctx.sessionId,
       seq: draft.seq,
       tool,
-      instruction,
-      brain_thought: this.brainThought,
+      instruction: maskNullable(instruction, this.ctx.credentials),
+      brain_thought: maskNullable(this.brainThought, this.ctx.credentials),
       started_at: draft.startedAt.toISOString(),
       ended_at: ended.toISOString(),
       timings: {
@@ -726,7 +794,7 @@ export class SessionHost {
       screenshot_after: after,
       observation_ids: draft.observationIds,
       screen_at_capture: atCapture,
-      result: counters ? { ...result, counters } : result,
+      result: { ...this.maskResult(result), ...(counters ? { counters } : {}) },
       vision_tokens: { ...draft.visionTokens, cache_read: 0, cache_write: 0 },
     });
     this.link.sendDurable('step', { step });
@@ -799,10 +867,7 @@ export class SessionHost {
 
   /** Substitute {{cred:name}} with values at typing time (SPEC §10). Unknown names stay as they are. */
   private substituteCredentials(text: string): string {
-    return text.replace(
-      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-      (m, name: string) => this.ctx.credentials.find((c) => c.name === name)?.value ?? m,
-    );
+    return substituteCredentials(text, this.ctx.credentials);
   }
 
   /** A view of the current screen without a new step (or a look() when there is none yet). */
@@ -850,6 +915,25 @@ export class SessionHost {
     return { passed, refHash };
   }
 
+  /**
+   * May a credential be typed here? Yes on a screen described as the sign-in form; otherwise one yes/no question on
+   * the screen as it is now (the description can miss a sign-in form, or be of an earlier screen). Anything but
+   * "yes" refuses. The check's cost goes to the act's step, or on its own when the act is refused.
+   */
+  private async credentialGate(): Promise<{
+    refusal: string | null;
+    check: { tokens: { input: number; output: number }; ms: number } | null;
+  }> {
+    const d = this.lastObs?.description;
+    if (d && describesLogin(d)) return { refusal: null, check: null };
+    const shot = await this.peek();
+    const a = await checkLoginScreen(this.vision, shot.png);
+    if (a.ok) return { refusal: null, check: { tokens: a.usage, ms: a.ms } };
+    this.count('credential_refused');
+    this.link.sendDurable('usage', { records: [this.usageRecord(null, 'symptom_check', a.usage, a.ms)] });
+    return { refusal: credentialRefusal(a.explanation), check: null };
+  }
+
   private async rejectAct(hint: string): Promise<McpToolOutput<'act'>> {
     return {
       status: 'failed',
@@ -878,23 +962,44 @@ export class SessionHost {
       if (refusal) return this.rejectAct(refusal);
       await this.implicitPick(instruction);
     }
+    // A credential is typed only into the sign-in form: checked before anything is typed (SPEC §10).
+    let loginCheck: { tokens: { input: number; output: number }; ms: number } | null = null;
+    if (carriesCredential(instruction) || replayTypesCredential(run.replay)) {
+      const gate = await this.credentialGate();
+      if (gate.refusal) {
+        this.nextExpect = null;
+        return this.rejectAct(gate.refusal);
+      }
+      loginCheck = gate.check;
+    }
     const expect = run.expect !== undefined ? run.expect : this.nextExpect;
     this.nextExpect = null;
     const prevObs = this.lastObs;
     const draft = this.beginStep();
+    if (loginCheck) this.usage(draft, 'symptom_check', loginCheck.tokens, loginCheck.ms);
     const before = await this.capture();
     const beforeHash = perceptualHash(before.png);
     const actOpts = { timeoutMs: this.ctx.timeouts.act_ms, credentials: this.ctx.credentials };
     const text = this.substituteCredentials(instruction);
 
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
+    let actStart = this.now();
     let outcome = browser
       ? await this.browserAct(browser)
       : run.replay?.length
         ? await this.hands.replay(run.replay, actOpts)
         : await this.hands.act(text, actOpts);
     // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
-    if (run.replay?.length && outcome.status === 'failed') outcome = await this.hands.act(text, actOpts);
+    if (run.replay?.length && outcome.status === 'failed') {
+      actStart = this.now();
+      outcome = await this.hands.act(text, actOpts);
+    }
+    // Whatever the hands adapter reports carries references, never values (errors and locate prompts included).
+    outcome = maskOutcome(outcome, this.ctx.credentials);
+    // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
+    // idle after an action before it returns, and planShots below may call the vision model.
+    const actReturned = this.now();
+    const zero = inputMoment(outcome, actStart, actReturned);
     const substeps = [...outcome.mapped.substeps];
     this.masker.beginAct(outcome.mapped.substeps, before.png);
     let actMs = outcome.ms;
@@ -905,6 +1010,7 @@ export class SessionHost {
     const actEnd = this.now();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
     let after: { png: Buffer; ref: ImageRef; ms: number } = await this.capture();
+    const firstLook = this.now();
     let diff: PixelDiff = pixelDiff(before.png, after.png);
     let change = classifyChange(diff);
     let retried = false;
@@ -926,11 +1032,13 @@ export class SessionHost {
     // Last frame of the grace period that still showed no change (in memory; evidence for timing findings).
     let quiet: { png: Buffer; ref: ImageRef } | null = null;
     if (timed && change !== 'none') {
-      response = timing('immediate', Math.max(0, Math.round(this.now() - actEnd)), false);
+      // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
+      // own vision calls, not the app's time).
+      response = timing('immediate', Math.max(0, Math.round(actReturned - zero + (firstLook - actEnd))), false);
     } else if (timed && graceMs > 0) {
       // Grace period: a dialog or page that takes longer than settle_ms to render is not an ignored click.
       this.count('grace_used');
-      const g = await this.graceWait(before.png, actEnd);
+      const g = await this.graceWait(before.png, zero, actEnd);
       quiet = g.quiet ?? { png: after.png, ref: after.ref };
       if (g.changed) {
         // The first changed frame is the act's after-screenshot.
@@ -951,7 +1059,7 @@ export class SessionHost {
     if (change === 'none' && timed) {
       retried = true;
       const firstAfter = quiet ?? { png: after.png, ref: after.ref };
-      const second = await this.hands.act(text, { ...actOpts, deepLocate: true });
+      const second = maskOutcome(await this.hands.act(text, { ...actOpts, deepLocate: true }), this.ctx.credentials);
       const offset = substeps.length;
       for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
       actMs += second.ms;
@@ -977,17 +1085,24 @@ export class SessionHost {
 
     // Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1).
     let o: ObserveResult | null = null;
-    let cheap: { ok: boolean; note: string } | null = null;
-    if (run.cheapCheck && change !== 'none') {
-      const a = await checkSymptom(this.vision, after.png, `Is this the "${run.cheapCheck.name}" screen of the app?`);
+    let cheap: { ok: boolean; note: string; target: { screenId: string; name: string } } | null = null;
+    const target = run.cheapCheck;
+    if (target && change !== 'none') {
+      const a = await checkSymptom(this.vision, after.png, `Is this the "${target.name}" screen of the app?`);
       this.usage(draft, 'symptom_check', a.usage, a.ms);
-      cheap = { ok: a.answer === 'yes', note: a.explanation };
+      cheap = { ok: a.answer === 'yes', note: a.explanation, target };
     }
+    // The route stop the yes/no check confirmed; without it, `o` (a full observe) says where the act landed.
+    const reached = cheap?.ok ? cheap.target : null;
+    const landedOn = (): { screenId: string; name: string } => {
+      if (!reached) throw new Error('internal: an act with neither an observation nor a confirmed route stop');
+      return reached;
+    };
     let atCapture: AtCapture;
-    if (cheap?.ok) {
+    if (reached) {
       atCapture = {
-        screen_id: run.cheapCheck!.screenId,
-        name: run.cheapCheck!.name,
+        screen_id: reached.screenId,
+        name: reached.name,
         is_new: false,
         method: 'route_prediction',
         similarity: null,
@@ -996,13 +1111,13 @@ export class SessionHost {
       o = await this.observe(draft, after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
       atCapture = o.atCapture;
     }
-    if (cheap?.ok) {
+    if (reached) {
       // The screen is known; the next observe must describe it again (no reuse of the old screen's description).
       this.lastObs = null;
-      this.currentScreen = { id: run.cheapCheck!.screenId, name: run.cheapCheck!.name };
+      this.currentScreen = { id: reached.screenId, name: reached.name };
     }
 
-    const afterScreenId = o ? o.location.screen_id : run.cheapCheck!.screenId;
+    const afterScreenId = o ? o.location.screen_id : landedOn().screenId;
     const outcomeClass = actionOutcome(
       change,
       prevObs && o
@@ -1021,7 +1136,7 @@ export class SessionHost {
             verified: cheap.ok,
             method: 'vision' as const,
             retried,
-            note: cheap.ok ? `reached ${run.cheapCheck!.name}` : `expected ${run.cheapCheck!.name}: ${cheap.note}`,
+            note: cheap.ok ? `reached ${cheap.target.name}` : `expected ${cheap.target.name}: ${cheap.note}`,
           },
           vision: null,
         }
@@ -1089,6 +1204,8 @@ export class SessionHost {
       screenId: o?.location.screen_id ?? run.cheapCheck?.screenId ?? null,
     });
     this.renewClaim();
+    // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
+    // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
     if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
       this.raiseSlowResponse(draft.id, instruction, prevObs, response, before, quiet, after);
     }
@@ -1096,7 +1213,7 @@ export class SessionHost {
     const screen: ScreenView = o
       ? this.view(o, draft.seq)
       : {
-          location: { screen_id: run.cheapCheck!.screenId, name: run.cheapCheck!.name, status: 'known', visits: 0, expected_screen: null },
+          location: { screen_id: landedOn().screenId, name: landedOn().name, status: 'known', visits: 0, expected_screen: null },
           description: prevObs?.description ?? emptyDescription(),
           unchanged: false,
           step_seq: draft.seq,
@@ -1279,8 +1396,8 @@ export class SessionHost {
     this.unansweredShortlist = null;
     this.brakeRefusals = 0;
     const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
-    const pick = await this.steering
-      .pick({
+    const pick = await this.link
+      .rpc('steer.pick', {
         job_id: this.ctx.jobId,
         shortlist_id: this.shortlistState?.id ?? null,
         target_id: hit?.target_id ?? null,
@@ -1288,7 +1405,10 @@ export class SessionHost {
         free: false,
         why,
       })
-      .catch(() => null);
+      .catch((e: unknown) => {
+        this.controlFailed('steer.pick', e);
+        return null;
+      });
     this.actsSincePick = 0;
     this.picked = {
       targetId: hit?.target_id ?? null,
@@ -1386,7 +1506,9 @@ export class SessionHost {
     if (!p?.claimId) return;
     if (++p.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
     p.stepsSinceRenew = 0;
-    void this.steering.renew(p.claimId).catch(() => undefined);
+    void this.link.rpc('claim.renew', { claim_id: p.claimId }).catch((e: unknown) => {
+      this.controlFailed('claim.renew', e);
+    });
   }
 
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
@@ -1480,10 +1602,15 @@ export class SessionHost {
     let route: Awaited<ReturnType<typeof this.link.rpc<'memory.route'>>>;
     try {
       route = await this.link.rpc('memory.route', { from_screen_id: from, to_screen_id: screenId });
-    } catch {
+    } catch (e) {
+      this.controlFailed('memory.route', e);
       return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     }
     if (route.path.length === 0) return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
+    // A path from the app's start (the sign-in screen) or from another screen can't be replayed from here: its first
+    // hop would act on the wrong screen (a sign-in hop replayed while signed in typed the password into a settings field).
+    if (from !== null && (route.from_start || route.path[0]!.from_screen_id !== from))
+      return { outcome: 'no_path', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     let last: McpToolOutput<'act'> | null = null;
     for (let i = 0; i < route.path.length; i++) {
       if (this.stopRequested) throw new StopRequested();
@@ -1495,6 +1622,8 @@ export class SessionHost {
         replay: hop.replay.length ? hop.replay : null,
         cheapCheck: final ? null : { screenId: hop.to_screen_id, name },
       });
+      // Refused before acting (a credential off the sign-in form): nothing happened, so no edge is broken.
+      if (last.rejected) return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: last.screen };
       const v = last.verification;
       const arrived = last.screen.location.screen_id === hop.to_screen_id || v?.verified === true;
       if (last.status === 'failed' || !arrived) {
@@ -1537,10 +1666,11 @@ export class SessionHost {
 
   /** Shortlist of scored targets from control (spec §21.2). Offline: an empty list and free exploration. */
   async shortlist(): Promise<McpToolOutput<'shortlist'>> {
-    let r: ShortlistResult;
+    let r: RpcResult<'steer.shortlist'>;
     try {
-      r = await this.steering.shortlist(this.ctx.jobId, this.currentScreenId());
-    } catch {
+      r = await this.link.rpc('steer.shortlist', { job_id: this.ctx.jobId, screen_id: this.currentScreenId(), limit: 5 });
+    } catch (e) {
+      this.controlFailed('steer.shortlist', e);
       this.shortlistState = null;
       return {
         targets: [],
@@ -1567,8 +1697,8 @@ export class SessionHost {
       if (refusal) throw new Error(refusal);
     }
     const free = !!a.free && !target && !a.override;
-    const pick = await this.steering
-      .pick({
+    const pick = await this.link
+      .rpc('steer.pick', {
         job_id: this.ctx.jobId,
         shortlist_id: this.shortlistState?.id ?? null,
         target_id: target?.target_id ?? null,
@@ -1578,7 +1708,10 @@ export class SessionHost {
         free,
         why: a.why,
       })
-      .catch(() => null);
+      .catch((e: unknown) => {
+        this.controlFailed('steer.pick', e);
+        return null;
+      });
     const kind = pick?.kind ?? (target ? (target.random ? 'random' : 'shortlist') : a.override ? 'override' : 'free');
     const screenId = target?.screen_id ?? a.override?.screen_id ?? null;
     const element = target?.element?.label ?? a.override?.element ?? null;
@@ -1600,7 +1733,8 @@ export class SessionHost {
     const checklist = await this.checklist();
     return {
       kind,
-      granted: pick?.granted ?? true,
+      // No answer from control, no claim: not granted (another agent may be on the same target).
+      granted: pick?.granted ?? false,
       held_by_other: pick?.held_by_other ?? false,
       element,
       route,
@@ -1671,14 +1805,13 @@ export class SessionHost {
   }
 
   async recall(area: string | undefined): Promise<McpToolOutput<'recall'>> {
-    return this.offlineSafe(() => this.link.rpc('memory.recall', { job_id: this.ctx.jobId, ...(area ? { area } : {}) }), {
-      screens: [],
-      flows_tested: [],
-      open_findings: [],
-      claimed_areas: [],
-      vocabulary: this.ctx.vocabulary,
-      suggestions: ['Control is unreachable right now; memory is unavailable. Keep exploring and try again later.'],
-    });
+    const empty = { screens: [], flows_tested: [], open_findings: [], claimed_areas: [], vocabulary: this.ctx.vocabulary };
+    return this.offlineSafe(
+      'memory.recall',
+      () => this.link.rpc('memory.recall', { job_id: this.ctx.jobId, ...(area ? { area } : {}) }),
+      { ...empty, suggestions: ['Control is unreachable right now; memory is unavailable. Keep exploring and try again later.'] },
+      { ...empty, suggestions: ['Control answered with an error; memory is unavailable for this call. Keep exploring.'] },
+    );
   }
 
   /**
@@ -1716,7 +1849,7 @@ export class SessionHost {
     if (this.slowRaised.has(key)) return;
     this.slowRaised.add(key);
     this.count('slow_response_suspects');
-    const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     const what = mask(instruction);
     const ms = response.response_ms ?? 0;
     const screen = prevObs?.location.name ?? null;
@@ -1763,25 +1896,85 @@ export class SessionHost {
     });
   }
 
+  /** The gate's vision answers can quote the screen: mask credential values in them. */
+  private maskGate(gate: NonNullable<SuspectReport['gate']>): NonNullable<SuspectReport['gate']> {
+    const creds = this.ctx.credentials;
+    return {
+      ...gate,
+      symptom: gate.symptom ? { ...gate.symptom, explanation: maskCredentials(gate.symptom.explanation, creds) } : gate.symptom,
+      act: gate.act
+        ? { ...gate.act, verification: { ...gate.act.verification, note: maskNullable(gate.act.verification.note, creds) } }
+        : gate.act,
+    };
+  }
+
+  /**
+   * The gate's vision check failed (endpoint down): the report still goes to control, with no symptom check, so it is
+   * kept (as rejected at the gate, with Retry repro) instead of lost with a tool error.
+   */
+  private reportUngated(
+    a: McpToolInput<'report_suspect'>,
+    findingId: string,
+    shot: ImageRef,
+    error: string,
+  ): McpToolOutput<'report_suspect'> {
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
+    const act = this.lastActVerification;
+    this.link.sendDurable('finding.suspect', {
+      suspect: {
+        finding_id: findingId,
+        project_id: this.ctx.projectId,
+        job_id: this.ctx.jobId,
+        session_id: this.ctx.sessionId,
+        step_id: this.lastStepId!,
+        screen_id: this.lastObs?.location.screen_id ?? null,
+        title: mask(a.title),
+        severity: a.severity,
+        expected: mask(a.expected),
+        actual: mask(a.actual),
+        reported_steps: mask(a.steps),
+        symptom_check: mask(a.symptom_check),
+        symptom_kind: a.symptom_kind ?? 'static',
+        evidence: [
+          { kind: 'screenshot', image: shot, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+          { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
+        ],
+        reported_at: nowIso(),
+        gate: this.maskGate({ act: act ? { step_id: act.stepId, verification: act.verification } : null, symptom: null }),
+      },
+    });
+    return {
+      finding_id: findingId,
+      status: 'rejected_at_gate',
+      possible_duplicate: null,
+      message: `Kept for review, but not checked: the symptom check could not run (${this.maskText(error.slice(0, 200))}). Keep exploring.`,
+    };
+  }
+
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
-    const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
-    const g = await runSuspectGate({
-      vision: this.vision,
-      png: shot.png,
-      shot: shot.ref,
-      question: mask(a.symptom_check),
-      lastAct: this.lastActForGate(),
-      decisionOnFull: this.ctx.cost.symptom_decision_on_full,
-      visualChecks: this.ctx.cost.ask_clipping_contrast,
-      kind: a.symptom_kind ?? 'static',
-      history: this.stepHistory,
-      screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
-    });
+    let g: Awaited<ReturnType<typeof runSuspectGate>>;
+    try {
+      g = await runSuspectGate({
+        vision: this.vision,
+        png: shot.png,
+        shot: shot.ref,
+        question: mask(a.symptom_check),
+        lastAct: this.lastActForGate(),
+        decisionOnFull: this.ctx.cost.symptom_decision_on_full,
+        visualChecks: this.ctx.cost.ask_clipping_contrast,
+        kind: a.symptom_kind ?? 'static',
+        history: this.stepHistory,
+        screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
+      });
+    } catch (e) {
+      return this.reportUngated(a, findingId, shot.ref, errorMessage(e));
+    }
     // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
     const moved = g.triggerStepId && g.triggerStepId !== this.lastStepId ? g.triggerStepId : null;
     const stepId = moved ?? this.lastStepId!;
@@ -1854,10 +2047,10 @@ export class SessionHost {
         symptom_kind: a.symptom_kind ?? 'static',
         evidence,
         reported_at: nowIso(),
-        gate: g.gate,
+        gate: this.maskGate(g.gate),
       },
     });
-    const hint = await this.offlineSafe(() => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
+    const hint = await this.offlineSafe('finding.dedupe_hint', () => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
       possible_duplicate: null,
     });
     if (g.gate.symptom?.answer !== 'yes')
@@ -1865,7 +2058,10 @@ export class SessionHost {
         finding_id: findingId,
         status: 'rejected_at_gate',
         possible_duplicate: null,
-        message: `Not recorded as a suspect: the screen doesn't show the symptom (${g.gate.symptom?.explanation ?? 'no answer'}). Check your last action really happened, then keep exploring.`,
+        message:
+          g.gate.symptom?.answer === 'unclear'
+            ? `Not recorded as a suspect yet: the symptom check couldn't tell (${this.maskText(g.gate.symptom.explanation)}). It is kept for review. If you can make the symptom clearer on screen, report it again.`
+            : `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
       };
     return {
       finding_id: findingId,

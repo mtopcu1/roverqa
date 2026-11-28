@@ -1,0 +1,107 @@
+name: Mutation
+
+# Stryker on the decision modules listed in stryker/targets.mjs.
+# - gate: on a PR that changes one of them, mutates only the changed lines (incremental) and fails under the
+#   target's threshold (90 for the finding gate and timing rules, 70 for the rest).
+# - nightly: every mutant of every target, report only (HTML artifact), never fails on the score.
+# See CONTRIBUTING.md#mutation-tests.
+on:
+  pull_request:
+    paths:
+      - packages/control/src/findings/gate.ts
+      - packages/control/src/findings/timing.ts
+      - packages/control/src/findings/dedupe.ts
+      - packages/control/src/findings/known-limits.ts
+      - packages/control/src/findings/repro-layers.ts
+      - packages/control/src/runs/runs.ts
+      - packages/control/src/ws/scope.ts
+      - packages/control/src/auth.ts
+      - packages/control/src/http/csrf.ts
+      - packages/control/src/credentials/store.ts
+      - packages/agent/src/explore/verify.ts
+      - packages/agent/src/repro/gate.ts
+      - packages/shared/src/capacity.ts
+      - stryker/**
+      - .github/workflows/mutation.yml
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    if: github.event_name == 'pull_request'
+    # Same runner rule as ci.yml: RQ_RUNS_ON for PRs from this repository, GitHub-hosted for forks.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge base with the target branch, for the changed lines.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      # The incremental files of this branch's last run: mutants whose code and tests didn't change keep their result.
+      - name: Restore incremental results
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental-*.json
+          key: stryker-${{ github.head_ref }}-${{ github.run_id }}
+          restore-keys: stryker-${{ github.head_ref }}-
+      - name: Mutation test the changed lines
+        run: node stryker/run.mjs --base origin/${{ github.base_ref }}
+      - name: Save incremental results
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental-*.json
+          key: stryker-${{ github.head_ref }}-${{ github.run_id }}
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: reports/stryker/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  nightly:
+    if: github.event_name != 'pull_request'
+    # Not a PR, so the guard below resolves to GitHub-hosted ubuntu-latest (4 cores; the control target takes about
+    # two hours there).
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [control-core, control, agent, shared]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Mutation test every mutant (report only)
+        run: node stryker/run.mjs --all --only ${{ matrix.target }}
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report-${{ matrix.target }}
+          path: reports/stryker/
+          if-no-files-found: ignore
+          retention-days: 14

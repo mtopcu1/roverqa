@@ -2,7 +2,7 @@
   "name": "@roverqa/control",
   "version": "0.0.0",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "description": "Rover QA control: HTTP API, agent WebSocket hub, memory (SQLite + sqlite-vec), screen map, job queue, blob store.",
   "type": "module",
   "exports": {
@@ -14,11 +14,13 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ../../e2e/scale/bench/tsconfig.json",
     "test": "vitest run",
     "start": "tsx --conditions=@roverqa/source src/cli/start.ts",
     "seed": "tsx --conditions=@roverqa/source src/cli/seed.ts",
-    "rebuild-map": "tsx --conditions=@roverqa/source src/cli/rebuild-map.ts"
+    "rebuild-map": "tsx --conditions=@roverqa/source src/cli/rebuild-map.ts",
+    "gen:rows": "tsx --conditions=@roverqa/source src/cli/gen-row-types.ts",
+    "bench": "tsx --conditions=@roverqa/source ../../e2e/scale/bench/bench.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

@@ -22,6 +22,14 @@ You need Node.js 22 (see `.nvmrc`), Corepack (ships with Node) and, for the end-
 
    All three should finish without errors.
 
+3. Optional: install Playwright's Chromium so the agent's real-browser tests (replay, `route_to`, drag, date inputs) run too. Without it they are skipped locally; in CI they must run (bash, repo root):
+
+   ```bash
+   pnpm --filter @roverqa/agent exec playwright install chromium
+   ```
+
+   Check it works: `pnpm --filter @roverqa/agent test` reports no skipped tests.
+
 To run the whole stack from your checkout, follow [docs/quickstart.md](docs/quickstart.md) and add `--build` to `docker compose up`.
 
 ## Checks
@@ -30,13 +38,104 @@ CI runs these on every pull request. Run them locally before you push.
 
 | Check | Command (bash, repo root) | What it does |
 |---|---|---|
-| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests |
+| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests. Installs Playwright's Chromium first: the agent's real-browser tests fail the job when it is missing |
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
+| Unused code | `pnpm knip` | Part of `check`: no unused files or dependencies, and no imports of a package the workspace does not declare. Settings and exceptions are in `knip.jsonc` |
+| Runner guard | `node scripts/ci/check-runs-on.mjs` | Part of `check`: every `runs-on` that can pick a self-hosted runner sends fork PRs to GitHub-hosted runners |
+| `mutation` | `node stryker/run.mjs --base origin/main` | Only when a decision module changes: Stryker mutates the changed lines; see [Mutation tests](#mutation-tests) |
 | `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
 | `gitleaks` | `gitleaks git .` (optional locally) | Secret scan over the PR's commits, rules in `.gitleaks.toml` |
 | `vale`, `markdownlint`, `docs-gen-drift`, `review-dates` | `pnpm docs:lint && pnpm docs:gen:check && pnpm docs:review-dates` | Docs prose style, Markdown structure, reference tables generated from the code (`pnpm docs:gen` rewrites them), and each user doc's `reviewed:` date. See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
 
 `pnpm lint:fix` fixes most lint and format issues.
+
+### Where CI runs
+
+By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back. They apply only to pull requests from branches of this repository: a pull request from a fork always runs on GitHub-hosted runners.
+
+> [!CAUTION]
+> **Never let a fork's code reach a self-hosted runner.** Every self-hosted `runs-on` sends fork PRs to `ubuntu-latest`, and the `check` job fails when one doesn't (`node scripts/ci/check-runs-on.mjs`). But a fork PR runs its own copy of the workflow files, so that guard alone can't stop a fork that edits them. While self-hosted runners are registered on a public repo:
+>
+> - set **Settings → Actions → General → Fork pull request workflows** to require approval for all outside contributors;
+> - read every change under `.github/` in a fork PR before you approve its run;
+> - run the runners as ephemeral (`--ephemeral`, a fresh VM or container per job), on machines that hold no secrets and run no live stacks.
+
+| Variable | Jobs | Example value |
+|---|---|---|
+| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `links`, `private-terms`, `gitleaks`, the docs jobs and the mutation `gate` | `["self-hosted","<LABEL>"]` |
+| `RQ_RUNS_ON_E2E` | `e2e` only | `["self-hosted","<E2E_LABEL>"]` |
+
+- `<LABEL>`: a label every runner in the pool has.
+- `<E2E_LABEL>`: a label only **one** runner per Docker host has. `e2e/run.sh` uses a fixed Compose project, fixed ports and shared image tags, so two `e2e` jobs on one Docker daemon collide.
+
+The value is a JSON `runs-on` value: a string or a list of labels. The release workflow always runs on GitHub-hosted runners.
+
+1. Prepare each self-hosted runner machine once (bash, as root on the runner machine): Docker with Compose v2, and the Playwright system libraries. Both pools need the libraries: `e2e` and `check` (the agent's browser tests) run Chromium.
+
+   ```bash
+   npx -y playwright@<PLAYWRIGHT_VERSION> install-deps chromium
+   ```
+
+   - `<PLAYWRIGHT_VERSION>`: the `@playwright/test` version in `pnpm-lock.yaml`.
+
+   On self-hosted runners the `e2e` and `check` jobs skip the steps that need `sudo` (freeing disk space, `--with-deps`), and `e2e` uses the Docker daemon's own layer cache.
+
+2. Point the jobs at the runners (bash, any machine with an authenticated `gh`):
+
+   ```bash
+   gh variable set RQ_RUNS_ON --body '["self-hosted","<LABEL>"]'
+   gh variable set RQ_RUNS_ON_E2E --body '["self-hosted","<E2E_LABEL>"]'
+   ```
+
+3. Go back to GitHub-hosted runners, for example before the self-hosted runners go offline (bash):
+
+   ```bash
+   gh variable delete RQ_RUNS_ON
+   gh variable delete RQ_RUNS_ON_E2E
+   ```
+
+> [!WARNING]
+> Jobs wait in the queue while no online runner has their label. Delete the variables before the runners go offline.
+
+### Mutation tests
+
+Stryker changes the code of the decision modules one small edit (a *mutant*) at a time and runs the package's tests. A mutant that no test catches *survives*: some behaviour has no test. The modules and their thresholds are in `stryker/targets.mjs`.
+
+| Run | When | What | Fails |
+|---|---|---|---|
+| `gate` | A pull request changes one of the modules | Only the changed lines, incremental per branch | When a target's score is under its threshold: 90 for the finding gate and timing rules, 70 for the rest |
+| `nightly` | Every night, or by hand from the Actions tab | Every mutant, one job per target | Never; the HTML report is an artifact |
+
+1. Run the gate on your branch before you push (bash, repo root):
+
+   ```bash
+   node stryker/run.mjs --base origin/main
+   ```
+
+2. Or run every mutant of one target (bash, repo root):
+
+   ```bash
+   node stryker/run.mjs --all --only <TARGET>
+   ```
+
+   - `<TARGET>`: `control-core`, `control`, `agent` or `shared`.
+
+3. Open the report: `reports/stryker/<TARGET>/index.html`.
+
+Add a test for each surviving mutant that changes an outcome. When a mutant can't change behaviour (an *equivalent* mutant), mark it on the line above:
+
+```ts
+// Stryker disable next-line <MUTATOR>: equivalent, <WHY>
+```
+
+> [!NOTE]
+> Stryker runs in place: it edits the files in your checkout and puts them back at the end. Don't edit code while it runs, and run `git status` after a run you stopped with Ctrl-C.
+
+| Problem | Fix |
+|---|---|
+| `There were failed tests in the initial test run` | The package's tests fail without any mutant. Run `pnpm --filter <PACKAGE> test` and fix them first. |
+| Files changed after a stopped run | Check `git diff`, then `git restore <FILE>` for each file Stryker left changed. The originals are also in `.stryker-tmp/<TARGET>/`. |
+| `no changed line, skipped` for every target | Your branch doesn't change a module, or `origin/main` is stale: `git fetch origin main`. |
 
 ## Pull requests
 
@@ -70,6 +169,12 @@ This repository is public and must stay generic.
 
 Don't open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
 
-## License
+## Licence and contributor agreement
 
-By contributing you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).
+Rover QA is released under the [GNU AGPL-3.0](LICENSE) and is also offered under commercial licences (see [LICENSING.md](LICENSING.md)). To make that possible, every contributor signs the [Contributor Licence Agreement](CLA.md) once.
+
+1. Open your pull request as usual.
+2. A bot comments with a link to the agreement.
+3. Reply to that comment with the exact sentence the bot shows. It records your signature in this repository.
+
+You keep the copyright on your work. The agreement lets the project distribute your contribution under the AGPL and under commercial licences. The check is quick and applies to all your later pull requests.

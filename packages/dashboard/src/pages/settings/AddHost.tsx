@@ -1,8 +1,9 @@
 // "Add host" dialog: (1) type, (2) name and capacity, (3) the copy-paste command with the join token filled in,
 // (4) a live connection checklist while the host enrolls.
 import type { ApiResponse, HostPlatform } from '@roverqa/shared';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ErrorNote } from '../../components/ui.js';
+import { useModal } from '../../components/useModal.js';
 import { useM, useQ } from '../../data/hooks.js';
 import { connectionChecklist, hostsSummary } from '../../data/settings-view.js';
 import { CopyButton } from './common.js';
@@ -23,9 +24,9 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
   const [max, setMax] = useState(4);
   const [enrollment, setEnrollment] = useState<ApiResponse<'createHost'> | null>(null);
   const [agentToken, setAgentToken] = useState<ApiResponse<'createToken'> | null>(null);
-  const create = useM('createHost', ['listHosts']);
-  const token = useM('createToken', ['listTokens']);
-  const remove = useM('removeHost', ['listHosts']);
+  const create = useM('createHost');
+  const token = useM('createToken');
+  const remove = useM('removeHost');
   const hosts = useQ('listHosts', {});
   const created = enrollment != null || agentToken != null;
   const host = useQ('getHost', enrollment ? { params: { host_id: enrollment.host.id } } : null, { refetchInterval: 2_000 });
@@ -35,14 +36,11 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
 
   const cancel = () => {
     // A host that never joined is just clutter: remove it again. Joined hosts stay.
-    if (live && live.status === 'pending') remove.mutate({ params: { host_id: live.id } });
-    onClose();
+    if (live && live.status === 'pending') remove.mutate({ params: { host_id: live.id } }, { onSuccess: onClose });
+    else onClose();
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && cancel();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, cancel);
 
   const generate = () => {
     if (kind === 'manual') token.mutate({ body: { name, scope: 'agent' } }, { onSuccess: setAgentToken });
@@ -63,7 +61,7 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-host-title" data-testid="add-host">
+      <div ref={box} className="modal" role="dialog" aria-modal="true" aria-labelledby="add-host-title" data-testid="add-host">
         <header className="modal-head">
           <h2 id="add-host-title">Add host</h2>
           <button type="button" className="btn icon ghost" aria-label="Close" onClick={cancel}>
@@ -146,7 +144,7 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
             <span className="meta">The command appears here with the token filled in.</span>
           </div>
         )}
-        <ErrorNote error={create.error ?? token.error} />
+        <ErrorNote error={create.error ?? token.error ?? remove.error} />
 
         <div className="step-label">4 Connection</div>
         <div className="checklist" data-testid="host-checklist" aria-live="polite">
@@ -168,9 +166,11 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn" onClick={cancel}>
             Cancel
           </button>
-          <button type="button" className="btn primary" disabled={!created} onClick={onClose}>
-            Done
-          </button>
+          {created && (
+            <button type="button" className="btn primary" onClick={onClose}>
+              Done
+            </button>
+          )}
         </footer>
       </div>
     </div>

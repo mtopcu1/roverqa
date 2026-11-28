@@ -4,6 +4,7 @@ import {
   canTransition,
   FINDING_STATUSES,
   FINDING_TRANSITIONS,
+  FINDING_USER_ACTIONS,
   type Finding,
   type FindingStatus,
   type ReproAnalysis,
@@ -11,9 +12,10 @@ import {
   type Step,
   SubStep,
   type SuspectReport,
+  userActionAllowed,
 } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HashEmbedder } from '../src/embedder/index.js';
+import { HashEmbedder, TableEmbedder } from '../src/embedder/index.js';
 import { noopFindingsFlow } from '../src/findings/findings.js';
 import { evaluateGate } from '../src/findings/gate.js';
 import { matchKnownLimit } from '../src/findings/known-limits.js';
@@ -37,7 +39,6 @@ import {
   showsShortPath,
 } from '../src/github/evidence.js';
 import { filingNote, IssueFiler, withNote } from '../src/github/filer.js';
-import { resolveSecretRef } from '../src/github/token.js';
 import { ManualClock } from '../src/util/clock.js';
 import { ControlError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
@@ -101,10 +102,38 @@ describe('FINDING_TRANSITIONS enforcement', () => {
     expect(Object.keys(FINDING_TRANSITIONS).sort()).toEqual([...all].sort());
   });
 
+  it("user actions are accepted exactly where the contract's user-action table allows them", async () => {
+    const seen: string[] = [];
+    t.ctl.findings.flow = {
+      ...noopFindingsFlow,
+      fileIssue: (f) => f,
+      analyzeRepro: (f) => f,
+      unmerge: (f) => f,
+      onReproRequested: (f) => void seen.push(f.id),
+    };
+    for (const status of FINDING_STATUSES)
+      for (const action of FINDING_USER_ACTIONS) {
+        const f = await t.ctl.findings.storeSuspect(report());
+        const other = await t.ctl.findings.storeSuspect(report({ title: `other ${status} ${action}` }));
+        t.ctl.db
+          .prepare('UPDATE findings SET status = ?, duplicate_of = ? WHERE id = ?')
+          .run(status, status === 'duplicate' ? other.id : null, f.id);
+        const ok = await t.ctl.findings.action(f.id, action, null).then(
+          () => true,
+          (e) => {
+            expect(e, `${action} from ${status}`).toBeInstanceOf(ControlError);
+            expect((e as ControlError).code).toBe('conflict');
+            return false;
+          },
+        );
+        expect(ok, `${action} from ${status}`).toBe(userActionAllowed(action, status));
+      }
+  });
+
   it('files only confirmed findings', async () => {
     t.ctl.findings.flow = noopFindingsFlow;
     const f = await t.ctl.findings.storeSuspect(report());
-    await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/only confirmed/);
+    await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/file_issue needs one of: confirmed/);
   });
 });
 
@@ -169,6 +198,32 @@ describe('retry sweep', () => {
     const dropped = t.ctl.findings.get(f.id);
     expect(dropped.status).toBe('dropped');
     expect(dropped.history.at(-1)!.note).toBe('not confirmed after 4 repro rounds');
+  });
+});
+
+describe('per-finding serialisation', () => {
+  it("runs a finding's flow work in order and forgets the finding once it is done", async () => {
+    const flow = t.ctl.findingsFlow as unknown as {
+      serial<T>(id: string, fn: () => Promise<T>): Promise<T>;
+      chains: Map<string, unknown>;
+    };
+    const order: string[] = [];
+    const first = flow.serial('fnd_chain0001', async () => {
+      await new Promise((r) => setImmediate(r));
+      order.push('first');
+      throw new Error('boom');
+    });
+    const second = flow.serial('fnd_chain0001', async () => order.push('second'));
+    expect(flow.chains.size).toBe(1);
+    await first.catch(() => {});
+    // A third call while the second is still queued keeps the entry.
+    const third = flow.serial('fnd_chain0001', async () => order.push('third'));
+    await second;
+    expect(flow.chains.size).toBe(1);
+    await third;
+    await new Promise((r) => setImmediate(r));
+    expect(order).toEqual(['first', 'second', 'third']);
+    expect(flow.chains.size).toBe(0);
   });
 });
 
@@ -332,6 +387,48 @@ describe('known limits', () => {
     expect(miss).toBeNull();
     expect(await matchKnownLimit(e, [], { title: 'x', actual: 'y', expected: 'z' }, 0.9)).toBeNull();
   });
+
+  // Fixed vectors, so only the rule under test decides.
+  const unit = (i: number) => {
+    const v = new Float32Array(384);
+    v[i] = 1;
+    return v;
+  };
+  const exportBug = {
+    title: 'Export button does nothing',
+    actual: 'Clicking Export on the report shows no file',
+    expected: 'a CSV download',
+  };
+  const exportText = `${exportBug.title}. ${exportBug.actual}`;
+
+  it('a one-word limit never matches by words alone (it would close every bug that mentions the word)', async () => {
+    const table = new TableEmbedder(
+      new Map([
+        [exportText, unit(0)],
+        ['Export', unit(1)],
+      ]),
+    );
+    expect(await matchKnownLimit(table, ['Export'], exportBug, 0.9)).toBeNull();
+  });
+
+  it('a reworded limit matches by embedding, an unrelated one stays below the threshold', async () => {
+    const reworded = 'Downloads are switched off in the hosted demo.';
+    const unrelated = 'Password reset emails are not sent in demo mode.';
+    const near = new Float32Array(384);
+    near[0] = 0.95;
+    near[2] = Math.sqrt(1 - 0.95 ** 2); // cosine 0.95 with the suspect
+    const table = new TableEmbedder(
+      new Map([
+        [exportText, unit(0)],
+        [reworded, near],
+        [unrelated, unit(3)],
+      ]),
+    );
+    const hit = await matchKnownLimit(table, [unrelated, reworded], exportBug, 0.9);
+    expect(hit).toMatchObject({ limit: reworded, method: 'embedding' });
+    expect(hit!.score).toBeCloseTo(0.95, 5);
+    expect(await matchKnownLimit(table, [unrelated, reworded], exportBug, 0.96)).toBeNull();
+  });
 });
 
 describe('dedupe', () => {
@@ -466,7 +563,6 @@ describe('evidence and issue formatting', () => {
       roverqa_version: '0.1.0',
     },
     screen_names: new Map(),
-    closest: { number: 7, similarity: 0.41 },
   };
   // The sample finding with recorded actions, as a real filing has them, before any repro cause analysis.
   const sample: Finding = {
@@ -841,16 +937,5 @@ describe('issue format after the repro cause analysis', () => {
       expect(await filer.updateRepro(project, { ...base, issue })).toBeNull();
       expect(gh.calls).toEqual([]);
     });
-  });
-});
-
-describe('token refs', () => {
-  it('resolves env: and secret: (store first, env fallback), never anything else', () => {
-    const env = { GITHUB_TOKEN: 'a', ROVERQA_SECRET_GH_TOKEN: 'b' };
-    expect(resolveSecretRef('env:GITHUB_TOKEN', null, env)).toBe('a');
-    expect(resolveSecretRef('secret:gh-token', null, env)).toBe('b');
-    expect(resolveSecretRef('secret:gh-token', { resolveRef: () => 'c' }, env)).toBe('c');
-    expect(resolveSecretRef('env:MISSING', null, env)).toBeNull();
-    expect(resolveSecretRef('ghp_literal', null, env)).toBeNull();
   });
 });

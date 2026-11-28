@@ -11,7 +11,9 @@ import {
   hostAgents,
   hostBadge,
   hostLoad,
+  hostSlotRows,
   hostsSummary,
+  hostUpdateLine,
   joinTokenExpiry,
   lastSeen,
   secretAge,
@@ -27,7 +29,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const DAY = 86_400_000;
 
 const schemaOf = (op: OperationId) => API_ROUTES.find((r) => r.operationId === op)!.response as z.ZodType;
-const host = (over: Partial<Host> = {}): Host => ({ ...loadHosts()[0]!, ...over });
+// The sample host's own slots dropped, so agents_running counts unless a test passes slots.
+const host = (over: Partial<Host> = {}): Host => ({ ...loadHosts()[0]!, slots: undefined, ...over });
 
 describe('settings view: health', () => {
   it('summarises checks for the sidebar', () => {
@@ -83,6 +86,20 @@ describe('settings view: vision test', () => {
   });
 });
 
+describe('settings view: host update', () => {
+  const upd = (state: NonNullable<Host['update']>['state'], detail: string | null) =>
+    hostUpdateLine(host({ update: { requested_at: '2026-01-01T00:00:00Z', requested_version: null, state, detail } }));
+  it('shows a failed update with its reason, a running one as in progress, and nothing when none was asked for', () => {
+    expect(upd('failed', 'pull access denied for roverqa/host')).toEqual({
+      text: 'Update failed: pull access denied for roverqa/host',
+      tone: 'danger',
+    });
+    expect(upd('pulling', null)).toEqual({ text: 'Update: pulling…', tone: 'info' });
+    expect(upd('done', 'now 0.2.0')).toEqual({ text: 'Updated: now 0.2.0', tone: 'neutral' });
+    expect(hostUpdateLine(host({ update: null }))).toBeNull();
+  });
+});
+
 describe('settings view: hosts', () => {
   it('labels status, agents and load', () => {
     expect(hostBadge({ status: 'online', draining: false, agents_running: 2 })).toEqual({ label: 'Running', tone: 'accent' });
@@ -128,6 +145,68 @@ describe('settings view: hosts', () => {
     expect(joinTokenExpiry({ created_at: iso(T), join_expires_at: null })).toBe(T + JOIN_TOKEN_TTL_MS);
     expect(joinTokenExpiry({ created_at: iso(T), join_expires_at: iso(T + 3 * JOIN_TOKEN_TTL_MS) })).toBe(T + 3 * JOIN_TOKEN_TTL_MS);
     expect(hostsSummary([host({ status: 'pending', created_at: iso(T - 2 * JOIN_TOKEN_TTL_MS) })], T).pendingExpiresIn).toBeNull();
+  });
+
+  it('lists the containers on a host with their job, and counts them as slots in use', () => {
+    const slot = (over: Partial<NonNullable<Host['slots']>[number]>) => ({
+      job_id: 'job_01JJOBAAAAAAAAAAAAAAAAAAAA',
+      agent_id: 'agt_01JAGTAAAAAAAAAAAAAAAAAAAA',
+      state: 'running' as const,
+      container_id: '3f2a9c1d7e5b8a6f4c2d1e0f9a8b7c6d',
+      started_at: iso(T - 90_000),
+      project_id: 'prj_taskboard',
+      run_id: 'run_01JRUNAAAAAAAAAAAAAAAAAAAA',
+      kind: 'discovery' as const,
+      persona_id: 'per_explorer',
+      finding_id: null,
+      label: 'Discovery',
+      ...over,
+    });
+    const h = host({
+      status: 'online',
+      max_agents: 2,
+      agents_running: 1,
+      doctor: null,
+      draining: false,
+      slots: [
+        slot({}),
+        slot({
+          job_id: 'job_01JJOBBBBBBBBBBBBBBBBBBBBB',
+          state: 'stopping',
+          kind: 'repro',
+          finding_id: 'fnd_01JFNDAAAAAAAAAAAAAAAAAAAA',
+          label: 'Verify: Saving a task twice duplicates it',
+          container_id: null,
+        }),
+      ],
+    });
+    expect(hostSlotRows(h, T)).toEqual([
+      {
+        key: 'job_01JJOBAAAAAAAAAAAAAAAAAAAA',
+        state: 'Running',
+        tone: 'accent',
+        kind: 'Discovery',
+        label: 'Discovery',
+        href: '/runs/run_01JRUNAAAAAAAAAAAAAAAAAAAA',
+        container: '3f2a9c1d7e5b',
+        age: 90_000,
+      },
+      {
+        key: 'job_01JJOBBBBBBBBBBBBBBBBBBBBB',
+        state: 'Finishing',
+        tone: 'neutral',
+        kind: 'Verification',
+        label: 'Verify: Saving a task twice duplicates it',
+        href: '/findings/fnd_01JFNDAAAAAAAAAAAAAAAAAAAA',
+        container: 'not started yet',
+        age: 90_000,
+      },
+    ]);
+    // A finishing container still holds its slot.
+    expect(hostAgents(h)).toBe('2 / 2 running');
+    expect(hostsSummary([h], T).slotsUsed).toBe(2);
+    // Older controls send no slots.
+    expect(hostSlotRows(host({ slots: undefined }), T)).toEqual([]);
   });
 
   it('builds the connection checklist from the host', () => {

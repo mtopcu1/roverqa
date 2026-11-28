@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-27
 ---
 
 # Add your own app
@@ -38,7 +38,7 @@ Same for all three modes:
 > Never give Rover real accounts or real customer data. Evidence goes into GitHub issues.
 
 > [!NOTE]
-> **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the five default personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
+> **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the preset cast of ten personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
 
 ## Steps
 
@@ -72,10 +72,10 @@ Your app already runs somewhere: your machine, a LAN or tailnet machine, a stagi
        extra_hosts:
          - "host.docker.internal:host-gateway"
    ```
-   - `<PROJECT_NAME>`: the project name in the dashboard, e.g. `My app`. A new name creates a new project with the five default personas.
+   - `<PROJECT_NAME>`: the project name in the dashboard, e.g. `My app`. A new name creates a new project with the preset cast of ten personas.
    - `<APP_URL>`: from step 1. The `extra_hosts` line makes `host.docker.internal` work on Linux; Docker Desktop has it built in.
    - `<RESET_URL>`: the URL that puts the app back to its seed, e.g. `<APP_URL>/__reset` ([reset URL](#set-up-the-project)). Leave the line out if the app has none.
-   - `<TEST_EMAIL>`, `<TEST_PASSWORD>`: a **test** account. Each `ROVERQA_CRED_<NAME>` becomes the credential `{{cred:<name>}}`.
+   - `<TEST_EMAIL>`, `<TEST_PASSWORD>`: a **test** account. Each `ROVERQA_CRED_<NAME>` becomes the credential `{{cred:<name>}}`. If the app shows a value back (a search that repeats it, a profile page), Rover records `{{cred:<name>}}` instead; values under 4 characters are not replaced there, so use longer ones.
 
 3. **Start it** (bash, in the repo):
 
@@ -148,7 +148,7 @@ Worked example: `deploy/agent-taskboard.Dockerfile` (TaskBoard). Template: `depl
 
    ```dockerfile
    FROM roverqa/agent
-   COPY --chown=node:node . /opt/app
+   COPY --chown=app:app . /opt/app
    RUN cd /opt/app && npm ci && npm run build
    ENV ROVERQA_APP_URL=http://localhost:<APP_PORT> \
        ROVERQA_APP_START="cd /opt/app && exec npm start" \
@@ -159,6 +159,7 @@ Worked example: `deploy/agent-taskboard.Dockerfile` (TaskBoard). Template: `depl
    - `<APP_PORT>`: the port your app listens on. Listening on `127.0.0.1` is enough: only the agent in the same container opens it.
    - `<READY_PATH>`: a path that answers once the app is up, e.g. `/health`. Any status below 500 counts.
    - The `RUN` and `ROVERQA_APP_START` lines are for a Node app: use your app's own build and start commands.
+   - Don't add a `USER` line. The app runs as its own user, `app`, away from the agent's tokens ([how](app-modes.md#how-the-app-and-the-agent-are-kept-apart)).
 
    | Variable | Default | Meaning |
    |---|---|---|
@@ -219,7 +220,7 @@ Same for all three modes, except the reset URL in step 2.
 
    Bootstrap sets it from `ROVERQA_APP_RESET_URL` on every `up`.
 
-3. **Describe the app in the dashboard**, under **Settings → Target app**:
+3. **Describe the app in the dashboard**, under **Settings → Target app** (or the setup wizard's **Target app** step, which opens with the current project's values):
 
    | Field | Set it to |
    |---|---|
@@ -229,9 +230,9 @@ Same for all three modes, except the reset URL in step 2.
 
 4. **Give Rover several app instances** to run more than one agent at a time: [next section](#give-rover-several-app-instances). With one app, jobs run one at a time.
 
-5. **Pick personas.** Five defaults are seeded: curious first-time user, impatient power user, keyboard-only user, chaos monkey, careful admin. Edit or add them under **Personas** ([personas.md](personas.md)).
+5. **Pick personas.** New projects get a preset cast of ten, from a tech novice to a saboteur. Edit or add them under **Personas** ([personas.md](personas.md)).
 
-6. **Start a run:** **Runs → New run** opens the fleet on the **Personas** page. Add a row per persona (mode, count, length), then **Start run**.
+6. **Start a run:** press **Launch** in the sidebar (or `L`). Leave the text empty to explore, tick the personas and their counts, then **Launch**.
 
 ## Give Rover several app instances
 
@@ -316,6 +317,9 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 | App next to Rover | `ENOTFOUND myapp` | The service isn't in the stack. Pass both `-f` files, and check `docker compose … ps myapp`. |
 | App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
 | App inside the agent | Every job tests TaskBoard, not your app | The override isn't applied. Pass both `-f` files on every compose command, then check **Settings → Agents & hosts**: the host's agent image is `my-app-agent:dev`. |
+| App inside the agent | Log: `roverqa-app: WARNING: started as uid …, not root` | Your Dockerfile has a `USER` line, so the app can read the agent's tokens. Remove it and rebuild. |
+| App inside the agent | Exits with `ROVERQA_APP_USER=… must be an existing user other than root and node` | Unset `ROVERQA_APP_USER` to use `app`, or create that user in your Dockerfile. |
+| App inside the agent | The app can't write to its folder: `EACCES` | Files belong to `node` from an older Dockerfile. Use `COPY --chown=app:app`, and rebuild on the current `roverqa/agent`. |
 | App inside the agent | Host **degraded**: "no agent image is set" | Set the host's agent image ([agent-hosts.md](agent-hosts.md#set-the-agent-image)). |
 
 More: [troubleshooting.md](troubleshooting.md).

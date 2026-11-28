@@ -9,14 +9,15 @@ import {
   findingActions,
   findingReason,
   forecast,
-  layoutMap,
   lifecycle,
   modeLabel,
+  openFindingsSummary,
   plannedEnd,
   runNumber,
   screenFlags,
   seesChips,
   shotFor,
+  splitAgents,
   stepsPerHour,
   summarizeUsage,
 } from '../src/data/derive.js';
@@ -60,6 +61,16 @@ describe('findings', () => {
   it('counts filter groups', () => {
     expect(countByGroup(b.findings)).toEqual({ all: 6, suspect: 1, repro: 0, confirmed: 3, filed: 2, merged: 0, dismissed: 0 });
   });
+  it('the Overview counts open findings the way the Findings filter chips do', () => {
+    const statuses = ['suspect', 'flaky', 'not_reproduced', 'inconclusive', 'repro_running', 'confirmed', 'filed', 'rejected'] as const;
+    const findings = statuses.map((status) => ({ status }));
+    const chips = countByGroup(findings);
+    expect(openFindingsSummary(findings)).toEqual({
+      open: chips.suspect + chips.repro + chips.confirmed,
+      confirmed: chips.confirmed,
+      suspect: chips.suspect,
+    });
+  });
   it('offers only actions the contract allows', () => {
     expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false, unmerge: false });
     expect(findingActions('duplicate')).toMatchObject({ retry: false, reject: false, unmerge: true });
@@ -69,6 +80,23 @@ describe('findings', () => {
     const base = { repro_attempts: [], history: [], gate: null };
     expect(findingReason({ ...base, status: 'confirmed' })).toBeNull();
     expect(findingReason({ ...base, status: 'filed' })).toBeNull();
+    const ev = (note: string) => ({
+      at: '2026-11-28T10:00:00.000Z',
+      from: 'confirmed' as const,
+      to: 'confirmed' as const,
+      actor: 'control' as const,
+      note,
+    });
+    expect(
+      findingReason({
+        ...base,
+        status: 'confirmed',
+        history: [ev('issue filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min')],
+      }),
+    ).toBe('Not filed: filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min');
+    expect(
+      findingReason({ ...base, status: 'confirmed', history: [ev('auto-file skipped: the run was launched with "File issues" off')] }),
+    ).toBe('Not filed: skipped: the run was launched with "File issues" off');
     const confirmed = b.findings.find((x) => x.status === 'confirmed')!;
     expect(findingReason({ ...confirmed, status: 'repro_queued' })).toBe(
       `Waiting for repro · attempt ${confirmed.repro_attempts.length + 1}/3`,
@@ -93,9 +121,34 @@ describe('runs and agents', () => {
     expect(agentBadge({ status: 'online' }, null).label).toBe('Idle');
     expect(agentBadge({ status: 'offline' }, null).label).toBe('Offline');
   });
+  it('lists online and recently active agents and collapses old offline ones', () => {
+    const now = Date.parse('2026-11-26T12:00:00Z');
+    const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+    const a = (id: string, status: 'online' | 'busy' | 'paused' | 'offline', seen: string | null, job: string | null = null) => ({
+      id,
+      status,
+      current_job_id: job,
+      last_heartbeat_at: seen,
+    });
+    const agents = [
+      a('agt_busy', 'busy', ago(0), 'job_1'),
+      a('agt_idle', 'online', ago(1)),
+      a('agt_paused', 'paused', ago(30)),
+      a('agt_just_left', 'offline', ago(9)),
+      a('agt_old', 'offline', ago(11)),
+      a('agt_never', 'offline', null),
+      a('agt_stale_job', 'offline', ago(120), 'job_2'),
+    ];
+    const { shown, offline } = splitAgents(agents, now);
+    expect(shown.map((x) => x.id)).toEqual(['agt_busy', 'agt_idle', 'agt_paused', 'agt_just_left', 'agt_stale_job']);
+    expect(offline.map((x) => x.id)).toEqual(['agt_old', 'agt_never']);
+    // The agent a page is looking at always keeps its row.
+    expect(splitAgents(agents, now, 'agt_old').shown.map((x) => x.id)).toContain('agt_old');
+    expect(splitAgents([], now)).toEqual({ shown: [], offline: [] });
+  });
   it('numbers runs by creation order and computes the planned end', () => {
     const running = b.runs.find((r) => r.status === 'running')!;
-    expect(runNumber(running, b.runs)).toBe(3);
+    expect(runNumber(running, b.runs, b.runs.length)).toBe(3);
     const end = plannedEnd(running);
     expect(end).not.toBeNull();
     expect(end! - Date.parse(running.started_at!)).toBeGreaterThan(0);
@@ -114,15 +167,6 @@ describe('coverage and map', () => {
     const cov = coverageByArea(b.screens, visited);
     expect(cov.find((c) => c.area === 'Tasks')).toEqual({ area: 'Tasks', total: 6, visited: 2 });
     expect(cov.reduce((n, c) => n + c.total, 0)).toBe(b.screens.length);
-  });
-  it('layout places every screen, roots at the entry screen and keeps a spanning tree', () => {
-    const l = layoutMap(b.screens, b.transitions);
-    expect(l.root).toBe('scr_signin');
-    expect(l.positions.size).toBe(b.screens.length);
-    expect(l.treeEdges.size).toBe(b.screens.length - 1);
-    expect(l.positions.get('scr_signin')!.x).toBe(0);
-    const keys = new Set([...l.positions.values()].map((p) => `${p.x},${p.y}`));
-    expect(keys.size).toBe(b.screens.length);
   });
   it('flags screens under review or never visited', () => {
     const open = b.uncertain_pairs.filter((p) => p.status === 'open');

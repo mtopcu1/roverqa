@@ -17,8 +17,16 @@ const TASKBOARDS: Record<string, string> = {
 /** The task the script creates (e2e/scenario.json, act `create`). */
 const SCRIPTED_TASK = 'E2E agent task';
 const scenario = JSON.parse(readFileSync(new URL('../scenario.json', import.meta.url), 'utf8')) as {
+  viewport: { width: number; height: number };
   steps: { tool: string }[];
   screens: Record<string, unknown>;
+};
+type ProjectRow = { id: string; personas: { id: string; viewport: { width: number; height: number } }[] };
+/** The script's click boxes are measured at scenario.viewport: run a persona with exactly that window size. */
+const scriptPersona = (p: ProjectRow) => {
+  const match = p.personas.find((x) => x.viewport.width === scenario.viewport.width && x.viewport.height === scenario.viewport.height);
+  if (!match) throw new Error(`no persona with the script's viewport ${scenario.viewport.width}x${scenario.viewport.height}`);
+  return match.id;
 };
 /** Steps the script produces: every tool call except recall/report_suspect (which record no step of their own). */
 const SCRIPTED_STEPS = scenario.steps.filter((s) => !['recall', 'report_suspect', 'find_screen'].includes(s.tool)).length;
@@ -146,11 +154,13 @@ test("two jobs at once: each holds its own TaskBoard, and one agent's edit is no
   test.setTimeout(600_000);
   // Runs first, while no suspect (and so no repro job) holds an agent. Both agents start the script from sign-in.
   expect((await fetch(`${MOCK_VISION}/__reset`, { method: 'POST' })).status).toBe(200);
-  const projects = (await (await api.get('/api/v1/projects')).json()) as { id: string; personas: { id: string }[] }[];
+  const projects = (await (await api.get('/api/v1/projects')).json()) as ProjectRow[];
   projectId = projects[0]!.id;
+  // Two agents, two discovery jobs at once: no slot kept for verification in this test.
+  expect((await api.patch(`/api/v1/projects/${projectId}`, { data: { reserve_verification_slots: 0 } })).status()).toBe(200);
   const res = await api.post(`/api/v1/projects/${projectId}/runs`, {
     data: {
-      fleet: [{ persona_id: projects[0]!.personas[0]!.id, mode: { kind: 'discovery', end: { kind: 'duration', minutes: 10 } }, count: 2 }],
+      fleet: [{ persona_id: scriptPersona(projects[0]!), mode: { kind: 'discovery', end: { kind: 'duration', minutes: 10 } }, count: 2 }],
     },
   });
   expect(res.status()).toBe(201);
@@ -202,7 +212,7 @@ test("two jobs at once: each holds its own TaskBoard, and one agent's edit is no
 });
 
 test('a run assigns a job and the agent works through the script', async () => {
-  const projects = (await (await api.get('/api/v1/projects')).json()) as { id: string; personas: { id: string }[] }[];
+  const projects = (await (await api.get('/api/v1/projects')).json()) as ProjectRow[];
   expect(projects).toHaveLength(1);
   projectId = projects[0]!.id;
   await subscribe(projectId);
@@ -210,7 +220,7 @@ test('a run assigns a job and the agent works through the script', async () => {
 
   const res = await api.post(`/api/v1/projects/${projectId}/runs`, {
     data: {
-      fleet: [{ persona_id: projects[0]!.personas[0]!.id, mode: { kind: 'discovery', end: { kind: 'duration', minutes: 10 } }, count: 1 }],
+      fleet: [{ persona_id: scriptPersona(projects[0]!), mode: { kind: 'discovery', end: { kind: 'duration', minutes: 10 } }, count: 1 }],
     },
   });
   expect(res.status()).toBe(201);

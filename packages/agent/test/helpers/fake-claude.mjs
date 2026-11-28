@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fake `claude -p --output-format stream-json` for tests. Behaviour comes from FAKE_CLAUDE_PLAN (JSON array, one
-// entry per invocation): { tools: [{ name, args }], text, context, hang, exitCode }. Tool calls go to the real
+// entry per invocation): { tools: [{ name, args }], text, context, hang, exitCode, stderr }. Tool calls go to the real
 // Rover tool bridge named in the --mcp-config file, like the real CLI would through `roverqa-agent mcp`.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,12 +17,16 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.sta
 appendFileSync(path.join(dir, 'invocations.jsonl'), `${JSON.stringify({ args, stdin, env, cwd: process.cwd() })}\n`);
 
 const part = plan[Math.min(n, plan.length - 1)] ?? {};
+if (part.stderr) process.stderr.write(`${part.stderr}\n`);
+// ignoreTerm: a CLI that doesn't stop on SIGTERM, so only SIGKILL ends it.
+if (part.ignoreTerm) process.on('SIGTERM', () => {});
 const resumeIdx = args.indexOf('--resume');
 const sessionId = resumeIdx >= 0 ? args[resumeIdx + 1] : `sess-${n + 1}`;
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 out({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-sonnet', tools: [] });
 
-const cfg = JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.rover.env;
+// A one-shot question runs with no MCP servers at all (and must ask for no tools).
+const cfg = JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.rover?.env;
 let msg = 0;
 const context = part.context ?? 1000;
 for (const t of part.tools ?? []) {
@@ -69,7 +73,9 @@ out({
   rate_limit_info: { status: 'allowed', unifiedWindows: { seven_day: { utilization: 0.08, resetsAt: 1796097600 } } },
   session_id: sessionId,
 });
-if (part.hang) await new Promise(() => {});
+// A real hang until killed: an unresolved await alone lets Node exit (code 13) once nothing else is pending, which
+// ended the part early and started the next one.
+if (part.hang) await new Promise(() => setInterval(() => {}, 60_000));
 out({
   type: 'result',
   subtype: part.resultError ? 'error_during_execution' : 'success',

@@ -2,9 +2,10 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { errorMessage, makeLogger } from '@roverqa/shared';
 import { runAgent } from './agent.js';
-import { loadAgentConfig, visionFromEnv } from './config.js';
-import { formatDoctorTable, runDoctor } from './doctor.js';
+import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
+import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
 import { bridgeHandler } from './mcp/bridge.js';
 import { createMcpServer } from './mcp/server.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -14,11 +15,12 @@ const USAGE = `roverqa-agent ${AGENT_VERSION}
 Usage:
   roverqa-agent run [--config <file>] [--once] [--max-minutes <n>]
   roverqa-agent mcp
-  roverqa-agent doctor [--config <file>]
+  roverqa-agent doctor [--config <file>] [--json]
 
 Environment: ROVERQA_CONTROL_URL, ROVERQA_AGENT_TOKEN, ROVERQA_APP_URL (or APP_READY), ROVERQA_BUFFER_DIR,
 ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (doctor), ROVERQA_DOCTOR_PER_JOB=1
-(doctor on an agent host: skip what control hands out per job), ROVERQA_HEADFUL=1.`;
+(doctor on an agent host: skip what control hands out per job), ROVERQA_DOCTOR_JSON=1 (same as --json),
+ROVERQA_HEADFUL=1.`;
 
 const log = (msg: string) => process.stderr.write(`[roverqa-agent ${new Date().toISOString()}] ${msg}\n`);
 
@@ -31,6 +33,7 @@ async function main(argv: string[]): Promise<number> {
       once: { type: 'boolean', default: false },
       'max-minutes': { type: 'string' },
       help: { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
     },
     allowPositionals: false,
   });
@@ -54,19 +57,25 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const cfg = loadAgentConfigSafe(values.config ?? null);
+  const { cfg, error } = loadConfig(values.config ?? null);
   if (cmd === 'doctor') {
+    if (error) log(`doctor: ${error}; checking without it`);
     const rows = await runDoctor({
       vision: visionFromEnv(),
       claudeBin: cfg?.agent.claude_bin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude',
       controlUrl: cfg?.agent.control_url ?? null,
       perJob: process.env.ROVERQA_DOCTOR_PER_JOB === '1',
     });
-    process.stdout.write(`${formatDoctorTable(rows)}\n`);
+    const json = values.json || process.env.ROVERQA_DOCTOR_JSON === '1';
+    process.stdout.write(`${json ? formatDoctorJson(rows) : formatDoctorTable(rows)}\n`);
     return rows.some((r) => r.status === 'fail') ? 1 : 0;
   }
 
   if (cmd === 'run') {
+    if (error) {
+      log(`run: ${error}`);
+      return 1;
+    }
     if (!cfg) {
       log('run: set ROVERQA_CONTROL_URL (or pass --config with control_url).');
       return 2;
@@ -94,7 +103,8 @@ async function main(argv: string[]): Promise<number> {
       mcpCommand: { command: process.execPath, args: [...process.execArgv, process.argv[1]!, 'mcp'] },
       once: values.once ?? false,
       maxMinutes: values['max-minutes'] ? Number(values['max-minutes']) : null,
-      log,
+      // One JSON line per entry with its level, like control and the host supervisor.
+      log: makeLogger('agent'),
       claudeVersion,
     });
     return result && result.status === 'failed' ? 1 : 0;
@@ -104,11 +114,16 @@ async function main(argv: string[]): Promise<number> {
   return 2;
 }
 
-function loadAgentConfigSafe(file: string | null) {
+/**
+ * The config, or why it can't be used. Without a file, a missing control URL is the usual first-start case and gets
+ * the short hint in `run`; every other problem (a file that is missing, not JSON, or has a wrong value) is explained.
+ */
+function loadConfig(file: string | null): { cfg: ReturnType<typeof loadAgentConfig> | null; error: string | null } {
   try {
-    return loadAgentConfig(file);
-  } catch {
-    return null;
+    return { cfg: loadAgentConfig(file), error: null };
+  } catch (e) {
+    if (e instanceof AgentConfigError && !file && e.onlyMissing('control_url')) return { cfg: null, error: null };
+    return { cfg: null, error: errorMessage(e) };
   }
 }
 

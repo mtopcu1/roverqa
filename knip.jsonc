@@ -1,0 +1,33 @@
+// knip: unused files and dependencies, and imports of packages a workspace does not declare. `pnpm knip` (CI runs it).
+// Unused exports are not checked: most are constants and types exported for tests and the docs generator.
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "include": ["files", "dependencies", "unlisted"],
+  // The sample app is a separate npm project, not a workspace.
+  "ignore": ["examples/**"],
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/**/*.{ts,mjs}", "stryker/**/*.mjs"],
+      // Repo scripts load these from the package that owns them (createRequire), not from the root.
+      // stryker/run.mjs starts the Stryker CLI with `pnpm exec` and loads the runner plugin by path; the config only type-imports the api package.
+      "ignoreDependencies": ["zod", "@playwright/test", "@stryker-mutator/api", "@stryker-mutator/core", "@stryker-mutator/vitest-runner"]
+    },
+    "e2e": {
+      "entry": [
+        "tests/**/*.ts",
+        "scripts/**/*.{ts,mjs}",
+        "fake-brain/**/*.{ts,mjs,js}",
+        "mock-vision/**/*.{ts,mjs,js}",
+        "scale/**/*.{ts,mjs,js}"
+      ]
+    },
+    "packages/control": {
+      // The visual worker is started by file URL (new Worker), not imported.
+      "entry": ["src/map/visual-worker.ts"]
+    },
+    "packages/dashboard": {
+      // Its fonts are reached through the `@geist-fonts` alias in vite.config.ts, not an import.
+      "ignoreDependencies": ["geist"]
+    }
+  }
+}

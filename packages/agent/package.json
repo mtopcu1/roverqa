@@ -2,16 +2,9 @@
   "name": "@roverqa/agent",
   "version": "0.0.0",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "description": "Rover QA agent: brain runner (claude -p), MCP server, Midscene runtime, control client.",
   "type": "module",
-  "exports": {
-    ".": {
-      "@roverqa/source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -20,7 +13,6 @@
     "smoke": "tsx --conditions=@roverqa/source scripts/smoke.ts"
   },
   "dependencies": {
-    "@midscene/core": "1.18.2",
     "@midscene/web": "1.18.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@roverqa/shared": "workspace:*",

@@ -2,6 +2,7 @@
 // journey on demand), merged loop arrows, the filter chips above the lanes, and the searchable finding picker.
 import { type Finding, type ReproStep, reproLayerState } from '@roverqa/shared';
 import { type FlowLane, type FlowLoop, findingGroup, laneSteps, reproPaths } from '../../data/derive.js';
+import { FINDING_STATUS_VIEW, type FindingGroup, type MapStatusChip, statusesInChip } from '../../data/finding-status.js';
 
 // ------------------------------------------------------------------ loops
 
@@ -48,7 +49,7 @@ export interface Track {
 }
 
 /** A path of repro steps as a lane track (screens only; consecutive repeats collapse). */
-export function pathTrack(path: readonly ReproStep[], known: ReadonlySet<string>, nameOf: (id: string) => string): Track {
+function pathTrack(path: readonly ReproStep[], known: ReadonlySet<string>, nameOf: (id: string) => string): Track {
   const seq = path
     .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
     .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null }));
@@ -97,13 +98,14 @@ export function findingLane(f: Finding, known: ReadonlySet<string>, nameOf: (id:
 
 // ------------------------------------------------------------------ filter chips
 
+/** Map status chips, in display order. The statuses come from FINDING_STATUS_VIEW. */
 export const STATUS_CHIPS = [
-  { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
-  { key: 'repro', label: 'In repro', statuses: ['suspect', 'repro_queued', 'repro_running', 'reproduced'] },
-  { key: 'not_reproduced', label: 'Not reproduced', statuses: ['not_reproduced', 'unconfirmed', 'flaky', 'dropped'] },
-  { key: 'rejected', label: 'Rejected', statuses: ['rejected', 'rejected_at_gate', 'duplicate', 'known_limit'] },
-] as const satisfies readonly { key: string; label: string; statuses: readonly Finding['status'][] }[];
+  { key: 'confirmed', label: 'Confirmed', statuses: statusesInChip('confirmed') },
+  { key: 'filed', label: 'Filed', statuses: statusesInChip('filed') },
+  { key: 'repro', label: 'In repro', statuses: statusesInChip('repro') },
+  { key: 'not_reproduced', label: 'Not reproduced', statuses: statusesInChip('not_reproduced') },
+  { key: 'rejected', label: 'Rejected', statuses: statusesInChip('rejected') },
+] as const satisfies readonly { key: MapStatusChip; label: string; statuses: readonly Finding['status'][] }[];
 export type StatusChip = (typeof STATUS_CHIPS)[number]['key'];
 
 export const LAYER_CHIPS = [
@@ -117,8 +119,7 @@ export type LayerChip = (typeof LAYER_CHIPS)[number]['key'];
 
 export const DEFAULT_STATUS: readonly StatusChip[] = ['confirmed', 'filed'];
 
-export const statusChipOf = (status: Finding['status']): StatusChip =>
-  STATUS_CHIPS.find((c) => (c.statuses as readonly string[]).includes(status))?.key ?? 'rejected';
+export const statusChipOf = (status: Finding['status']): StatusChip => FINDING_STATUS_VIEW[status].chip;
 
 /** The layer chip of a finding: its winning layer, else "not analysed" (also while running or after an error). */
 export function layerChipOf(f: Pick<Finding, 'status' | 'repro_analysis'>): LayerChip {
@@ -179,11 +180,11 @@ export const reposOf = (fs: readonly Finding[]): string[] => [...new Set(fs.map(
 
 // ------------------------------------------------------------------ finding picker
 
-const PICKER_RANK: Record<string, number> = { confirmed: 0, filed: 0, repro: 1, suspect: 2, merged: 2, dismissed: 3 };
+const PICKER_RANK: Record<FindingGroup, number> = { confirmed: 0, filed: 0, repro: 1, suspect: 2, merged: 2, dismissed: 3 };
 
 /** Confirmed and filed first, then in repro, suspect, dismissed; alphabetical by title inside each. */
 export function sortForPicker<F extends Pick<Finding, 'status' | 'title'>>(fs: readonly F[]): F[] {
-  const rank = (f: F) => PICKER_RANK[findingGroup(f.status)] ?? 4;
+  const rank = (f: F) => PICKER_RANK[findingGroup(f.status)];
   return [...fs].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
 }
 

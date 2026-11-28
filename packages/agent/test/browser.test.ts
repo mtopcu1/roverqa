@@ -1,25 +1,16 @@
 // Real Chromium against the in-process test page. Skipped where Playwright's Chromium isn't installed (CI installs
-// no browsers); everything else in the agent is covered without a browser.
-import { existsSync } from 'node:fs';
+// one: chromium.test.ts fails there without it); everything else in the agent is covered without a browser.
 import { Persona, Timeouts, VisionCostPolicy } from '@roverqa/shared';
-import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { hammingDistance, perceptualHash, pngSize } from '../src/image/png.js';
 import { BrowserHands } from '../src/runtime/browser.js';
 import { VisionClient } from '../src/vision/client.js';
+import { hasChromium } from './helpers/chromium.js';
 import { FakeLink, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
 import { MockVision } from './helpers/mock-vision.js';
 import { serveStatic, TEST_PAGE_DIR } from './helpers/static-server.js';
-
-const hasChromium = (() => {
-  try {
-    return existsSync(chromium.executablePath());
-  } catch {
-    return false;
-  }
-})();
 
 describe.skipIf(!hasChromium)('browser hands (Playwright Chromium + Midscene)', () => {
   let site: Awaited<ReturnType<typeof serveStatic>>;
@@ -54,6 +45,16 @@ describe.skipIf(!hasChromium)('browser hands (Playwright Chromium + Midscene)', 
     expect(b64.startsWith('data:image/png;base64,')).toBe(true);
     const png = Buffer.from(b64.split(',')[1]!, 'base64');
     expect(hammingDistance(perceptualHash(png), perceptualHash(await hands.screenshot()))).toBeLessThanOrEqual(2);
+  });
+
+  it('refuses Midscene Navigate outside the app (file://, other origins)', async () => {
+    const space = (
+      hands as unknown as { agent: { fullActionSpace: { name: string; call: (p: unknown, c: unknown) => Promise<unknown> }[] } }
+    ).agent.fullActionSpace;
+    const nav = space.find((a) => a.name === 'Navigate');
+    expect(nav).toBeDefined();
+    await expect(nav!.call({ url: 'file:///etc/hostname' }, {})).rejects.toThrow(/Navigate refused/);
+    await expect(nav!.call({ url: 'https://attacker.example/' }, {})).rejects.toThrow(/Navigate refused/);
   });
 
   it('scrolls like a user and the screenshot changes', async () => {

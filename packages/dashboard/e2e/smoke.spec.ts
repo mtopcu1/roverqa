@@ -7,7 +7,7 @@ const PAGES = [
   ['/findings', 'Findings', 'finding-detail'],
   ['/runs', 'Runs', 'runs-table'],
   ['/runs/run_tb0002', 'Run #2', 'step-list'],
-  ['/personas', 'Personas & fleet', 'fleet'],
+  ['/personas', 'Personas', 'persona-list'],
   ['/usage', 'Usage', 'chart-persona'],
   ['/setup', 'Setup', 'setup-steps'],
   ['/settings/health', 'Settings', 'health-checks'],
@@ -216,7 +216,7 @@ test('appearance switches the theme, keeps it across reloads and recolours the m
   expect(errors).toEqual([]);
 });
 
-test('target app lists app instances, checks one, and the fleet card says jobs run one at a time', async ({ page }) => {
+test('target app lists app instances, checks one, and the Launch sheet says jobs run one at a time', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/settings/target');
   const live = page.getByTestId('app-instances');
@@ -227,7 +227,7 @@ test('target app lists app instances, checks one, and the fleet card says jobs r
     await check.click();
     await expect(live.getByText(/demo data/)).toBeVisible();
   }
-  await page.goto('/personas');
-  await expect(page.getByTestId('fleet-app-instances')).toContainText('one at a time');
+  await page.goto('/personas?launch=1');
+  await expect(page.getByTestId('launch-app-instances')).toContainText('one at a time');
   expect(errors).toEqual([]);
 });

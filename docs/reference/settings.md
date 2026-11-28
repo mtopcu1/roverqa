@@ -4,14 +4,14 @@ Reference for contributors, coding agents and anyone scripting control's API. Th
 
 ## Secrets
 
-Secrets are API keys and tokens (Claude token, GitHub token, vision API key) that config refers to by name: `secret:NAME`. Config never holds a value. `env:NAME` refs read the process's own environment instead.
+Secrets are API keys and tokens (Claude token, GitHub token, vision API key) that config refers to by name: `secret:NAME`. Config never holds a value. `env:NAME` refs read the process's own environment instead. A variable that is set but empty counts as unset, on control and on agents alike.
 
 | Rule | How |
 |---|---|
 | Write-only | The API sets, replaces and deletes; it never returns a value, only a masked hint (`••••9f2c`, or `local` for values under 12 characters). |
 | Encrypted at rest | AES-256-GCM per value, bound to its row (AAD). The key is never in the database. |
 | Never logged | Every control log line goes through a redactor that knows every stored value. |
-| Never sent to the brain | Claude only sees `{{cred:name}}` references; values are substituted when the agent types. |
+| Never sent to the brain | Claude only sees `{{cred:name}}` references; values are substituted when the agent types. A value the app shows back is replaced too ([below](#credential-values-the-app-shows-back)). |
 | Resolved at the point of use | Control resolves `secret:` refs when it builds a job or runs a check, not before. |
 | Job-scoped on the agent | Values arrive in `job.assign`, stay in memory and are dropped when the job ends. The Claude token goes into the env of the `claude` child only. |
 
@@ -48,21 +48,47 @@ The brain's token is `brain.oauth_token_ref`, default `secret:CLAUDE_CODE_OAUTH_
 
 A vision endpoint's `api_key_ref` is `secret:ROVERQA_VISION_API_KEY` in the compose stack (bootstrap stores `ROVERQA_VISION_API_KEY` there). Control hands it to every agent per job, including agents started on hosts. `env:NAME` works only for agents that have the variable in their own env.
 
+## Credentials are typed only into the sign-in form
+
+An act, route hop or repro step that would type a `{{cred:name}}` first checks that the screen is the sign-in form. Anywhere else it is refused before anything is typed.
+
+| Where | Check |
+|---|---|
+| Agent `act` and `route_to` hops | The screen is described as `auth` (or titled sign-in / log-in). Otherwise one yes/no vision question; anything but "yes" refuses. |
+| Repro sign-in preamble | None: it runs right after the app reset, on the fresh app. |
+| Other repro steps | One yes/no vision question; anything but "yes" breaks the attempt there. |
+
 ## Credential masking in screenshots
 
-Test credentials (`{{cred:name}}`) are blurred in every screenshot the agent stores, before upload and before any describe call.
+Test credentials (`{{cred:name}}`) are blurred in every screenshot the agent stores, before upload and before any vision call. This covers discovery and mission sessions and every repro attempt (replayed steps, AI steps and the brain-guided fallback).
 
 | Step | What happens |
 |---|---|
-| 1 | Midscene reports each atomic sub-step with coordinates. An `Input` whose text was a `{{cred:…}}` value marks a credential field (rect of the located element). |
+| 1 | Midscene reports each atomic sub-step with coordinates. An `Input` whose text was a `{{cred:…}}` value marks a credential field (rect of the located element). A replayed recorded `Input` marks the field where it types. |
 | 2 | Plan screenshots taken after that sub-step get the field blurred. |
-| 3 | Later screenshots keep it blurred until the screen changes a lot (navigation, dHash distance > 10). |
+| 3 | Later screenshots keep it blurred while they show the screen it was typed on (dHash distance ≤ 10). Another screen isn't blurred; the field is blurred again when its screen comes back (a dialog closed). |
 | 4 | Masked images carry `ImageRef.masked: true`. |
 
 Turn masking off per credential with `mask_in_screenshots: false` (not recommended).
 
 > [!NOTE]
 > The vision model still sees the value while Midscene types it: the act instruction carries it, because Midscene types what it is told. Use a self-hosted vision server for apps with real-looking credentials.
+
+## Credential values the app shows back
+
+An app can show a credential value again: a search page that repeats the query, a profile with an API key, an error that echoes the input. The agent replaces each value with its `{{cred:name}}` reference before the text leaves it.
+
+| Text | Where it would go |
+|---|---|
+| Every free-text field of the vision description (title, areas, controls, anomalies, element labels, counters) | Observations and their canonical text, the map, screen matching, the brain |
+| Step `instruction`, `brain_thought`, result `summary` / `error` and the act check's note | The live feed and the run history |
+| The suspect gate's explanations | Findings and the issue text |
+| Every tool reply to Claude, errors included | The brain |
+
+Values shorter than 4 characters are not replaced in this text: they would match unrelated words and counters. Everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary) is masked at any length. Code: `agent/src/masking/credentials.ts`.
+
+> [!NOTE]
+> The screenshots themselves still show a value the app displays outside the field it was typed into. Use test accounts only.
 
 ## System health
 
@@ -73,7 +99,7 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 | Control | `control` | Database query, DB and blob sizes, free disk in the data dir | Free disk space |
 | Vision | `vision:<endpoint id>` | `/models` reachable, model served, no thinking output, context ≥ 24 000 tokens, a locate probe with the real output cap (2048 tokens), latency | `vllm serve <MODEL> --max-model-len 32768`; top up a hosted account |
 | Agents | `agents` | Connected agents, heartbeat age; free host slots count as capacity | Start an agent or add a host |
-| Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every 6 h, or 10 min on demand) | `claude setup-token`, then replace the secret |
+| Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every hour, or 10 min on demand, when control has the `claude` CLI). A job that fails with `Claude token missing or invalid` turns the row `fail` until a job makes a step or the secret changes | `claude setup-token`, then replace the secret |
 | Target app | `target:<project id>` | Ready URL answers; reset hook configured | `curl -i <URL>` on an agent host |
 | GitHub | `github:<project id>` | Which auth is used (app or personal token); token accepted; the app's permissions (issues and contents: write, metadata: read) or the token's write access and scope; issues on; expiry (a token's is stored on the secret; an app token renews hourly) | Install the app on the repo / fix its permissions / Reconnect; or a new fine-grained token |
 | Embedder | `embedder` | One embedding, time per screen | Give control network access once for the model download |
@@ -90,9 +116,10 @@ Every check in control's registry (`HealthService.defs()`) and the fix hints its
 
 | Check | id | Kind | Function | Fix hints (when warn or fail) |
 |---|---|---|---|---|
-| `Control` | `control` | `control` | `checkControl` | `docker compose restart control`<br>`du -sh <DATA_DIR>/*   # then free space or move the data dir to a bigger disk` |
-| `Vision · <ENDPOINT_NAME>` | `vision:<ENDPOINT_ID>` | `vision` | `checkVision` | `Replace the secret <API_KEY_REF> in Settings → Secrets with a valid key`<br>`vllm serve <MODEL> --max-model-len 32768   # or fix the model name in Settings → Vision models`<br>`curl -s <BASE>/models   # start the vision server, or fix the base URL`<br>`Serve the instruct (non-thinking) variant of the model, e.g. <MODEL>`<br>`vllm serve <MODEL> --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`<br>`The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint`<br>`Top up the vision provider account: real calls reserve up to 2048 output tokens each` |
-| `Agents` | `agents` | `agents` | `checkAgents` | `docker compose up -d agent   # or: roverqa-agent run --control <CONTROL_URL> with an agent token`<br>`docker logs --tail 50 <AGENT_CONTAINER>   # agent <NAME> misses heartbeats` |
+| `Control` | `control` | `control` | `checkControl` | `docker compose restart control`<br>`du -sh <DATA_DIR>/*   # the data volume is full: free space or move the data dir to a bigger disk`<br>`docker compose logs control \| grep "periodic task failed"   # the error and its cause`<br>`du -sh <DATA_DIR>/*   # then free space or move the data dir to a bigger disk` |
+| `Vision · <ENDPOINT_NAME>` | `vision:<ENDPOINT_ID>` | `vision` | `checkVision` | `Serve the instruct (non-thinking) variant of the model, e.g. <MODEL>`<br>`vllm serve <MODEL> --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`<br>`The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint`<br>`Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.`<br>`Replace the secret <API_KEY_REF> in Settings → Secrets with a valid key`<br>`vllm serve <MODEL> --max-model-len 32768   # or fix the model name in Settings → Vision models`<br>`curl -s <BASE>/models   # start the vision server, or fix the base URL` |
+| `Agents` | `agents` | `agents` | `checkAgents` | `Open Hosts and check the host menu.`<br>`Every online host is full or its agents have not connected yet: open Hosts, raise Max agents or wait for a job to end.` |
+| `Hosts` | `hosts` | `hosts` | `checkHosts` | — |
 | `Claude token` | `brain` | `brain` | `checkBrainToken` | `claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN`<br>`Store the token as a control secret: claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN` |
 | `Target app · <PROJECT_NAME>` | `target:<PROJECT_ID>` | `target` | `checkTarget` | `Set target.reset_command to a script that wipes the app data (Settings → Target app)`<br>`curl -i <URL>   # check the app's logs`<br>`curl -i <URL>   # run on an agent host` |
 | `GitHub · <PROJECT_NAME>` | `github:<PROJECT_ID>` | `github` | `checkGitHub` | `Install the app on <REPO> (https://github.com/apps/<SLUG>/installations/new) and allow Issues: write, Contents: write; or Reconnect in Settings → GitHub & issues`<br>`Connect GitHub in Settings → GitHub & issues, or create a fine-grained token for <REPO> with Issues: read/write and Contents: read/write and replace the secret in Settings → Secrets`<br>`curl -sI <GITHUB_API>` |
@@ -124,6 +151,10 @@ stateDiagram-v2
 ## Run metrics
 
 Each run has one metrics row in SQLite (`run_metrics`). It is written every 3 minutes while the run is active, and once more (`final: true`) when it ends. The dashboard shows it under **Runs → Run metrics** and **Usage → Usage per run**.
+
+Verification goes on after a run ends. A final row is computed again on the next read when its inputs changed since: usage of the run's jobs or of its findings' verification jobs, finding status changes, or verification jobs ending (`inputs_mark`).
+
+Usage counts the run's own jobs and the verification jobs of the run's findings. Brain usage is one record per Claude part. A part cut off at the job's deadline, or by a stop, sends no totals: its record adds up the usage of its messages and has no cost.
 
 | Field | Meaning |
 |---|---|

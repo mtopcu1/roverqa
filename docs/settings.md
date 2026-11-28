@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-28
 ---
 
 # Settings and secrets
@@ -23,6 +23,7 @@ Everything is in the dashboard under **Settings**:
 | **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, repo, labels, **Send test issue**. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | How long raw data is kept |
+| **Account** | The admin password and **Sign out all sessions**. See [change the admin password](#change-the-admin-password) |
 | **Appearance** | The dashboard's colour theme, in this browser only |
 
 <img src="images/settings-health.png" width="800" alt="Settings › Health: every check green, from control and the vision model to the target app and GitHub">
@@ -89,9 +90,44 @@ curl -s -c rover.cookie -X POST "<CONTROL_URL>/api/v1/auth/login" -H 'content-ty
 
 The printed value is `<API_TOKEN>`. It is shown only once.
 
+## Change the admin password
+
+Change it after it leaks, or when someone who knew it leaves. Every other browser is signed out at once.
+
+> [!IMPORTANT]
+> When `ROVERQA_ADMIN_PASSWORD` is set (Docker Compose sets it from `deploy/.env`), control applies it at **every start**. Change it there: a password changed only in the dashboard goes back to the `deploy/.env` value at the next restart.
+
+**With Docker Compose:**
+
+1. Put the new password in `deploy/.env` (any editor), in place of the old value:
+
+   ```bash
+   ROVERQA_ADMIN_PASSWORD=<NEW_PASSWORD>
+   ```
+
+   - `<NEW_PASSWORD>`: at least 12 characters, e.g. from `openssl rand -base64 24`.
+
+2. Restart control with the new value (bash, in the repo):
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d
+   ```
+
+   Control replaces the stored password and signs every session out. Its log says `ROVERQA_ADMIN_PASSWORD changed`.
+
+**Without `ROVERQA_ADMIN_PASSWORD`:** open **Settings → Account → Admin password**, type the current and the new password, and select **Change password**. You stay signed in; every other browser is signed out.
+
+**Check it works:** sign in with the new password. The old one fails with `wrong password`.
+
+### Sign out every session
+
+**Settings → Account → Sign out all sessions** signs out every browser, yours included. Open live feeds close within 15 seconds. API and agent tokens keep working: revoke them with `DELETE /api/v1/tokens/<TOKEN_ID>`.
+
+Do this after a cookie may have leaked, e.g. a shared or lost computer. Changing the password does it too.
+
 ## Set usage caps
 
-In **Settings → Limits & usage caps**, or with the API (bash):
+In **Settings → Limits & usage caps**, or with the API (bash). **Caps** and **Timeouts** save separately, and each shows only its own error.
 
 ```bash
 curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
@@ -107,6 +143,8 @@ curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_
 | Per run (agent-hours, Claude %, vision calls) | off | The run stops (`end_reason: usage_cap`) |
 | Per day (same three) | off | Fleet pauses until the next UTC day |
 
+A vision-call cap acts on the usage report that reaches it. The agent-hours caps are checked every 5 s. Jobs waiting for an agent can start up to 250 ms after a usage report, and caps are checked before every job starts.
+
 ## Set the grace period and slow-response limit
 
 After a click, Rover waits `settle_ms` and compares the screen with the one before. If nothing changed, it keeps checking for up to `grace_ms` before it clicks again. See [findings.md](findings.md#slow-response-and-no-reaction).
@@ -120,17 +158,28 @@ After a click, Rover waits `settle_ms` and compares the screen with the one befo
 In **Settings → Limits & usage caps → Timeouts**, or with the API (bash):
 
 ```bash
-curl -s "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" \
-  | jq '{timeouts: (.timeouts + {grace_ms: <GRACE_MS>, slow_response_ms: <SLOW_MS>})}' \
-  | curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d @- | jq .timeouts
+curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
+  -d '{"timeouts":{"grace_ms":<GRACE_MS>,"slow_response_ms":<SLOW_MS>}}' | jq .timeouts
 ```
 - `<GRACE_MS>`: the longest wait for a reaction, e.g. `3000`. Raise it for an app that is slow on purpose.
 - `<SLOW_MS>`: the slow-response limit, e.g. `1000`. Keep it below `<GRACE_MS>`: a change after the grace period is never measured.
 
 > [!NOTE]
-> The command sends the whole `timeouts` object back. A `PATCH` with only some of its fields resets the others to their defaults.
+> `PATCH /api/v1/settings` changes only the fields you send. The other fields of `timeouts`, `usage_caps` and every other section keep their values. A list such as `vision_endpoints` is replaced as a whole.
 
 Running jobs keep their values; the next job uses the new ones.
+
+## Accessibility
+
+The dashboard follows these rules in every theme:
+
+| What | How the dashboard does it |
+|---|---|
+| Text contrast | All text, hints included, keeps 4.5:1 or more on its background (WCAG AA) |
+| Keyboard focus | Every field, button and link shows an accent outline when you reach it with Tab |
+| Skip link | The first Tab on any page shows **Skip to main content**; press Enter to jump past the sidebar |
+| Screen readers | Card titles are headings one level under the page title, every table column has a name, and no button sits inside another |
+| Long text | Long titles, URLs and IDs wrap inside their card. Narrow cells (Runs › Build, the project picker) cut the value short; hover to see all of it |
 
 ## Check it works
 
@@ -149,10 +198,14 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` in `deploy/.env`, or `ROVER_SECRET_KEY` / `ROVER_SECRET_KEY_FILE` for a standalone control. |
 | `The secret-store key does not match the key this database was created with.` | Start with the original key. |
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |
+| Signed out right after changing the password in the dashboard, and the new password fails after a restart | `ROVERQA_ADMIN_PASSWORD` is set and control applied it at start. Sign in with that value, and put the new password in `deploy/.env` ([change the admin password](#change-the-admin-password)). |
+| `403 current password is wrong` | Type the password you signed in with. If it was changed in `deploy/.env`, that value is the current one after control restarted. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
-| Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. |
-| Agent logs `claude` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
+| Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. If a job then fails on the token, the row turns `fail`. |
+| Health: Claude token `fail`: `job … failed … Claude token missing or invalid` | The token expired or was revoked. Run `claude setup-token` again and replace the secret. The row clears when the secret changes or the next job makes a step. |
+| Job fails with `Claude token missing or invalid`, control's log has `agent: claude: …` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
+| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run checks**. |
 
 More: [troubleshooting.md](troubleshooting.md).

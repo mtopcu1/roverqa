@@ -1,5 +1,6 @@
+import { LIVE_EVENT_TYPES, LiveEvent } from '@roverqa/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiRequestError, buildPath, buildQuery, createHttpApi, LIVE_EVENT_TYPES } from '../src/data/api.js';
+import { ApiRequestError, buildPath, buildQuery, createHttpApi } from '../src/data/api.js';
 import { loadBundle } from './load.js';
 
 const bundle = loadBundle();
@@ -42,6 +43,45 @@ describe('HTTP client', () => {
       message: 'no such run',
     });
   });
+  it('shows the request id of a server error so it can be found in the control logs', async () => {
+    const body = { error: { code: 'internal', message: 'internal error', request_id: '01J0000000000000000000000Z' } };
+    const api = createHttpApi({ fetch: (async () => json(500, body)) as never });
+    await expect(api.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({
+      status: 500,
+      requestId: '01J0000000000000000000000Z',
+      message: 'internal error (ref 01J0000000000000000000000Z)',
+    });
+    const notFound = createHttpApi({
+      fetch: (async () => json(404, { error: { code: 'not_found', message: 'no such run', request_id: 'r1' } })) as never,
+    });
+    await expect(notFound.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({ message: 'no such run' });
+  });
+  it('keeps the field errors of a validation failure and shows them in the message', async () => {
+    const body = {
+      error: {
+        code: 'bad_request',
+        message: 'validation failed',
+        details: [
+          { path: 'embedder.match_threshold', message: 'Number must be less than or equal to 1' },
+          { path: 'embedder.grey_zone_candidates', message: 'Number must be less than or equal to 10' },
+        ],
+      },
+    };
+    const api = createHttpApi({ fetch: (async () => json(400, body)) as never });
+    const err = await api.call('updateSettings', { body: {} as never }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).fields).toEqual(body.error.details);
+    expect((err as Error).message).toBe(
+      'validation failed: embedder.match_threshold: Number must be less than or equal to 1; ' +
+        'embedder.grey_zone_candidates: Number must be less than or equal to 10',
+    );
+  });
+  it('keeps the message as it is when the error has no field details', async () => {
+    const api = createHttpApi({
+      fetch: (async () => json(400, { error: { code: 'bad_request', message: 'bad', details: { other: 1 } } })) as never,
+    });
+    await expect(api.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({ message: 'bad', fields: [] });
+  });
   it('rejects responses that break the contract', async () => {
     const api = createHttpApi({ fetch: (async () => json(200, { id: 'nope' })) as never });
     await expect(api.call('getFinding', { params: { finding_id: 'fnd_tb0001' } })).rejects.toBeInstanceOf(ApiRequestError);
@@ -63,10 +103,19 @@ describe('HTTP client', () => {
     const api = createHttpApi({ eventSource: () => es as never });
     const got: unknown[] = [];
     const stop = api.subscribe('prj_taskboard', (e) => got.push(e));
-    expect([...listeners.keys()].sort()).toEqual([...LIVE_EVENT_TYPES].sort());
+    // Every option of the contract's LiveEvent union, with no list to keep by hand.
+    const contractTypes = LiveEvent.options.map((o) => o.shape.type.value);
+    expect([...LIVE_EVENT_TYPES].sort()).toEqual([...contractTypes].sort());
+    // Plus `ready`, the stream's own hello, which is not a LiveEvent.
+    expect([...listeners.keys()].sort()).toEqual([...contractTypes, 'ready'].sort());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     listeners.get('step.created')!({ data: JSON.stringify({ type: 'step.created', step: bundle.steps[0] }) } as MessageEvent);
     listeners.get('map.updated')!({ data: JSON.stringify({ type: 'map.updated', map_version: 'bad' }) } as MessageEvent);
     expect(got).toHaveLength(1);
+    // A bad event is dropped, but not silently.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/map\.updated.*does not match the contract/);
+    warn.mockRestore();
     stop();
     expect(es.close).toHaveBeenCalled();
   });

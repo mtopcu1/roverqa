@@ -3,57 +3,114 @@
 // ApiError body. The agent WebSocket upgrade is handled by the Node server (see server.ts), not here.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId } from '@roverqa/shared';
+import { API_PREFIX, API_ROUTES, type ApiHandlerTable, type ApiRoute, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
+import { matchedRoutes } from 'hono/route';
 import { ZodError, type z } from 'zod';
 import { bearer, type Caller } from '../auth.js';
 import type { Control } from '../context.js';
 import { GitHubError } from '../github/client.js';
 import { githubControlError } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
+import { ulid } from '../util/ids.js';
+import { BODY_LIMITS, readBody } from './body.js';
+import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
 
-export interface Req {
+/** What the server adds to every parsed request. */
+export interface ReqContext {
   c: Context;
-  params: Record<string, string>;
-  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
-  query: any;
-  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
-  body: any;
   caller: Caller | { via: 'agent'; token_id: string };
 }
 
-export type Handler = (ctl: Control, req: Req) => unknown | Promise<unknown>;
+/** Every HTTP handler, typed by its route: parsed params, query and body in, the response schema's input out. */
+export type Handlers = ApiHandlerTable<Control, ReqContext, Response>;
+export type HandledOperation = keyof Handlers;
+export type Handler<O extends HandledOperation> = Handlers[O];
+/** A request as a handler of `O` gets it. */
+export type Req<O extends HandledOperation> = Parameters<Handler<O>>[1];
+
+const BLOB_PATH = /^\/api\/v1\/agent\/blobs\/[^/]+$/;
+const PUBLIC_PATHS = new Set(
+  (API_ROUTES as readonly ApiRoute[]).filter((r) => 'public' in r && r.public).map((r) => `${r.method.toUpperCase()} ${r.path}`),
+);
 
 const honoPath = (p: string) => p.replace(/\{(\w+)\}/g, ':$1');
 
+/** A caller's own request id (from a proxy, say) is kept when it is short and plain; anything else gets a new ULID. */
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** The error body with this request's id, so a dashboard message can be matched to control's log lines. */
+function withId(c: Context, body: { error: Record<string, unknown> }): { error: Record<string, unknown> } {
+  c.set('errorMessage', String(body.error.message ?? ''));
+  const id = c.get('requestId') as string | undefined;
+  return id ? { error: { ...body.error, request_id: id } } : body;
+}
+
+/** The matched route as its template (`/api/v1/findings/{finding_id}`), never the raw path with ids in it. */
+function routeTemplate(c: Context): string {
+  const r = [...matchedRoutes(c)].reverse().find((m) => !m.path.endsWith('*'));
+  return (r?.path ?? c.req.path).replace(/:(\w+)/g, '{$1}');
+}
+
+/**
+ * Gives each request an id (response header `x-request-id`, and `request_id` in error bodies) and logs every request
+ * that failed (5xx) or was refused (401/403) with that id, its route template, status, time and caller kind. Never
+ * the body, the query or a credential. Other requests are logged at debug.
+ */
+function requestLog(ctl: Control) {
+  return async (c: Context, next: () => Promise<void>) => {
+    const given = c.req.header('x-request-id');
+    const id = given && REQUEST_ID.test(given) ? given : ulid();
+    c.set('requestId', id);
+    const t0 = performance.now();
+    await next();
+    c.header('x-request-id', id);
+    const status = c.res.status;
+    const level = status >= 500 ? 'error' : status === 401 || status === 403 ? 'warn' : 'debug';
+    const caller =
+      (c.get('caller') as string | undefined) ??
+      (c.req.header('authorization') ? 'bearer' : getCookie(c, 'roverqa_session') ? 'session' : 'anonymous');
+    const extra = { request_id: id, method: c.req.method, route: routeTemplate(c), status, ms: Math.round(performance.now() - t0), caller };
+    if (level === 'debug') ctl.log('debug', 'request', extra);
+    else ctl.log(level, 'request failed', { ...extra, error: (c.get('errorMessage') as string | undefined) ?? null });
+  };
+}
+
 function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
-  if (e instanceof ControlError) return c.json(e.toBody(), e.status as 400);
+  if (e instanceof ControlError) return c.json(withId(c, e.toBody()), e.status as 400);
   // A GitHub call that no handler mapped: still a readable message, never "internal error".
   if (e instanceof GitHubError) {
     const mapped = githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo')!;
     log('warn', 'GitHub call failed', { error: e.message });
-    return c.json(mapped.toBody(), mapped.status as 400);
+    return c.json(withId(c, mapped.toBody()), mapped.status as 400);
   }
   if (e instanceof ZodError) {
     return c.json(
-      {
+      withId(c, {
         error: {
           code: 'bad_request',
           message: 'validation failed',
           details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         },
-      },
+      }),
       400,
     );
   }
-  log('error', 'unhandled error', { error: String((e as Error)?.stack ?? e) });
-  return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
+  log('error', 'unhandled error', { request_id: c.get('requestId') ?? null, error: String((e as Error)?.stack ?? e) });
+  return c.json(withId(c, { error: { code: 'internal', message: 'internal error' } }), 500);
 }
 
-function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
+/** Who made the request, for the request log: `session`, `token:<id>` or `agent:<token id>`. */
+function authenticate(ctl: Control, c: Context, route: ApiRoute): ReqContext['caller'] {
+  const caller = checkCaller(ctl, c, route);
+  c.set('caller', caller.via === 'session' ? 'session' : `${caller.via}:${caller.token_id}`);
+  return caller;
+}
+
+function checkCaller(ctl: Control, c: Context, route: ApiRoute): ReqContext['caller'] {
   const secret = bearer(c.req.header('authorization'));
   if (route.tag === 'agent-transport') {
     const v = secret ? ctl.auth.verifyToken(secret, 'agent') : null;
@@ -72,15 +129,44 @@ function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] 
 
 export function createApp(ctl: Control): Hono {
   const app = new Hono();
+  app.use('*', requestLog(ctl));
+  // Baseline headers on every response: no framing (clickjacking), no MIME sniffing, no referrer to other sites.
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('x-content-type-options', 'nosniff');
+    c.header('x-frame-options', 'DENY');
+    if (!c.res.headers.has('content-security-policy')) c.header('content-security-policy', "frame-ancestors 'none'");
+    c.header('referrer-policy', 'same-origin');
+  });
+  app.use('/api/*', csrfGuard(ctl));
+  // Every request body is bounded before anyone parses it. The blob upload has its own, larger limit, checked after
+  // the agent token so an anonymous client can't make control buffer 64 MB.
+  app.use('*', async (c, next) => {
+    if (!c.req.raw.body || (c.req.method === 'PUT' && BLOB_PATH.test(c.req.path))) return next();
+    const max = PUBLIC_PATHS.has(`${c.req.method} ${c.req.path}`) ? BODY_LIMITS.public : BODY_LIMITS.default;
+    try {
+      const data = await readBody(c, max);
+      c.req.raw = new Request(c.req.raw, { body: new Uint8Array(data) });
+    } catch (e) {
+      return errorResponse(c, e, ctl.log);
+    }
+    return next();
+  });
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;
-    const handler = handlers[route.operationId as Exclude<OperationId, 'agentWebSocket'>] as Handler;
+    // The loop is over all routes, so TypeScript can't pair this handler with its route: its own types were checked
+    // where the table was written (Handlers), and the route's schemas parse the request and the result here.
+    const handler = handlers[route.operationId as HandledOperation] as (ctl: Control, req: unknown) => unknown;
+    // Bodies and queries of the dashboard/API routes are strict: an unknown (e.g. misspelt) key is a 400, never a
+    // silent no-op. Agent and host transport stay lenient, so a newer agent or supervisor can talk to an older control.
+    const transport = route.tag === 'agent-transport' || route.tag === 'host-transport';
+    const parse = (schema: z.ZodType, input: unknown) => (transport ? schema.parse(input) : parseStrict(schema, input));
     app.on(route.method.toUpperCase(), honoPath(route.path), async (c) => {
       try {
         const caller = 'public' in route && route.public ? ({ via: 'session' } as const) : authenticate(ctl, c, route);
         const params = 'params' in route && route.params ? (route.params.parse(c.req.param()) as Record<string, string>) : {};
-        const query = 'query' in route && route.query ? route.query.parse(c.req.query()) : {};
+        const query = 'query' in route && route.query ? parse(route.query, c.req.query()) : {};
         let body: unknown;
         if ('body' in route && route.body) {
           let raw: unknown;
@@ -89,7 +175,7 @@ export function createApp(ctl: Control): Hono {
           } catch {
             throw new ControlError('bad_request', 'body must be JSON');
           }
-          body = route.body.parse(raw);
+          body = parse(route.body, raw);
         }
         const out = await handler(ctl, { c, params, query, body, caller });
         if (out instanceof Response) return out;
@@ -108,7 +194,7 @@ export function createApp(ctl: Control): Hono {
     });
   }
 
-  // Connect GitHub (manifest flow): outside the /api/v1 contract, see github-app.ts.
+  // Connect GitHub: the two browser redirects from github.com (the JSON routes are in the table above).
   mountGitHubApp(app, ctl);
 
   app.all(`${API_PREFIX}/*`, (c) => c.json({ error: { code: 'not_found', message: `no route ${c.req.method} ${c.req.path}` } }, 404));

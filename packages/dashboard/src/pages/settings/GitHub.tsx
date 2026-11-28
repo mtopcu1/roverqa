@@ -1,6 +1,6 @@
 // Settings › GitHub & issues: how Rover talks to GitHub (your own GitHub App, or a personal token as the fallback),
 // the repo issues go to, and the findings policy. docs/github.md walks through the same screens.
-import type { FindingsPolicy, ProjectConfig } from '@roverqa/shared';
+import { type FindingsPolicy, type ProjectConfig, parseSecretRef } from '@roverqa/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -18,7 +18,7 @@ function useProject() {
 const statusKey = (pid: string) => ['githubAppStatus', pid] as const;
 
 /** One line: who Rover acts as on GitHub, on which repo, and whether the token works. */
-export function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'danger' | 'neutral'; label: string; text: string } {
+function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'danger' | 'neutral'; label: string; text: string } {
   const repo = s.project?.repo ? ` · repo ${s.project.repo}` : ' · no repo set';
   const token = s.token ? ` · ${s.token.detail}` : '';
   if (s.mode === 'app' && s.app) {
@@ -176,9 +176,10 @@ function ConnectCard({ project }: { project: ProjectConfig }) {
 
 function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: string }) {
   const qc = useQueryClient();
-  const secretName = tokenRef.startsWith('secret:') ? tokenRef.slice(7) : null;
-  const put = useM('putSecret', ['listSecrets', 'getHealthSummary']);
-  const run = useM('runHealthChecks', ['getHealthSummary']);
+  const ref = parseSecretRef(tokenRef);
+  const secretName = ref?.source === 'secret' ? ref.name : null;
+  const put = useM('putSecret');
+  const run = useM('runHealthChecks');
   const [value, setValue] = useState('');
   const check = run.data?.checks.find((c) => c.id === `github:${project.id}`);
   return (
@@ -270,8 +271,8 @@ export function GitHubSection() {
   const project = useProject();
   const p = project.data;
   const settings = useQ('getSettings', {});
-  const update = useM('updateProject', ['getProject', 'listProjects', 'listSecrets', 'getHealthChecks']);
-  const save = useM('updateSettings', ['getSettings']);
+  const update = useM('updateProject');
+  const save = useM('updateSettings');
   const [gh, setGh, ghDirty] = useDraft<ProjectConfig['github']>(p ? p.github : undefined);
   const [f, setF, fDirty] = useDraft<FindingsPolicy>(settings.data?.findings);
   const enable = () => setGh({ repo: '', evidence_branch: 'rover-evidence', labels: ['rover-qa'], token_ref: 'secret:GITHUB_TOKEN' });

@@ -6,13 +6,14 @@
 // Actions: stop_run (that run: queued jobs cancelled, running jobs finish their step), pause_fleet (no new jobs,
 // running jobs finish their step and stop; queued jobs wait), no_new_jobs (queued jobs wait). The fleet state is
 // the strongest active action.
-import type { Job, UsageCapState, UsageCapTrip } from '@roverqa/shared';
+import type { Job, Logger, UsageCapState, UsageCapTrip } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { SettingsStore } from '../settings.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ulid } from '../util/ids.js';
+import { wired } from '../util/wired.js';
 
 type Trip = UsageCapTrip;
 type Want = Omit<Trip, 'id' | 'at' | 'cleared_at'>;
@@ -65,7 +66,7 @@ export class UsageCapService {
     private clock: Clock,
     private settings: SettingsStore,
     private bus: EventBus,
-    private log: (msg: string) => void = () => {},
+    private log: Logger = () => {},
   ) {}
 
   // ------------------------------------------------------------------------------------------- measures
@@ -101,12 +102,58 @@ export class UsageCapService {
     return round(sum, 2);
   }
 
-  private visionCalls(where: string, ...args: unknown[]): number {
-    return one<{ n: number }>(
-      this.db,
-      `SELECT COALESCE(SUM(MAX(u.image_count, 1)), 0) AS n FROM usage_records u LEFT JOIN jobs j ON j.id = u.job_id WHERE u.source = 'vision' AND ${where}`,
-      ...args,
-    )!.n;
+  /**
+   * Vision calls today and per active run, kept as running counters. Usage rows are append-only, so each pass reads
+   * only the rows added since the last one (by rowid). A run's counter is counted once from SQL when the run is first
+   * measured; the day counter is counted again from the (source, at) index when the UTC day changes.
+   */
+  private vision: { rowid: number; day: string; dayCalls: number; runs: Map<string, number> } | null = null;
+
+  private visionCounts(dayIso: string, runIds: readonly string[]): { day: number; runs: Map<string, number> } {
+    let v = this.vision;
+    if (!v) {
+      const top = one<{ r: number | null }>(this.db, 'SELECT MAX(rowid) AS r FROM usage_records')!.r ?? 0;
+      v = this.vision = { rowid: top, day: '', dayCalls: 0, runs: new Map() };
+    } else {
+      for (const r of all<Row>(
+        this.db,
+        `SELECT u.rowid AS rowid, u.at, MAX(u.image_count, 1) AS n, j.run_id FROM usage_records u LEFT JOIN jobs j ON j.id = u.job_id
+         WHERE u.rowid > ? AND +u.source = 'vision' ORDER BY u.rowid`,
+        v.rowid,
+      )) {
+        if (r.at >= v.day) v.dayCalls += r.n;
+        if (r.run_id && v.runs.has(r.run_id)) v.runs.set(r.run_id, v.runs.get(r.run_id)! + r.n);
+      }
+      // Brain and embedder rows advance the mark too.
+      v.rowid = one<{ r: number | null }>(this.db, 'SELECT MAX(rowid) AS r FROM usage_records')!.r ?? v.rowid;
+    }
+    if (v.day !== dayIso) {
+      v.day = dayIso;
+      v.dayCalls = one<{ n: number }>(
+        this.db,
+        "SELECT COALESCE(SUM(MAX(image_count, 1)), 0) AS n FROM usage_records WHERE source = 'vision' AND at >= ? AND rowid <= ?",
+        dayIso,
+        v.rowid,
+      )!.n;
+    }
+    const runs = new Map<string, number>();
+    for (const id of runIds) {
+      if (!v.runs.has(id))
+        v.runs.set(
+          id,
+          one<{ n: number }>(
+            this.db,
+            `SELECT COALESCE(SUM(MAX(u.image_count, 1)), 0) AS n FROM jobs j JOIN usage_records u ON u.job_id = j.id
+             WHERE j.run_id = ? AND u.source = 'vision' AND u.rowid <= ?`,
+            id,
+            v.rowid,
+          )!.n,
+        );
+      runs.set(id, v.runs.get(id)!);
+    }
+    // Ended runs are not measured again.
+    for (const id of v.runs.keys()) if (!runs.has(id)) v.runs.delete(id);
+    return { day: v.dayCalls, runs };
   }
 
   private measure(): Omit<UsageCapState, 'state' | 'active'> {
@@ -118,24 +165,27 @@ export class UsageCapService {
       'SELECT started_at, ended_at FROM jobs WHERE started_at IS NOT NULL AND (ended_at IS NULL OR ended_at > ?)',
       dayIso,
     );
-    const runs = all<Row>(this.db, `SELECT id, started_at, created_at FROM runs WHERE status IN ${ACTIVE_RUN} ORDER BY created_at, id`).map(
-      (r) => {
-        const jobs = all<Row>(this.db, 'SELECT started_at, ended_at FROM jobs WHERE run_id = ?', r.id);
-        const since = Date.parse(r.started_at ?? r.created_at);
-        return {
-          run_id: r.id as string,
-          agent_hours: round(this.agentHours(jobs, 0, now), 3),
-          vision_calls: this.visionCalls('j.run_id = ?', r.id),
-          claude_pct: this.claudePct(since),
-        };
-      },
+    const active = all<Row>(this.db, `SELECT id, started_at, created_at FROM runs WHERE status IN ${ACTIVE_RUN} ORDER BY created_at, id`);
+    const vision = this.visionCounts(
+      dayIso,
+      active.map((r) => r.id as string),
     );
+    const runs = active.map((r) => {
+      const jobs = all<Row>(this.db, 'SELECT started_at, ended_at FROM jobs WHERE run_id = ?', r.id);
+      const since = Date.parse(r.started_at ?? r.created_at);
+      return {
+        run_id: r.id as string,
+        agent_hours: round(this.agentHours(jobs, 0, now), 3),
+        vision_calls: vision.runs.get(r.id)!,
+        claude_pct: this.claudePct(since),
+      };
+    });
     const last = one<Row>(this.db, 'SELECT * FROM account_limit_samples ORDER BY at DESC LIMIT 1');
     return {
       day: {
         start: dayIso,
         agent_hours: round(this.agentHours(dayJobs, dayStart, now), 3),
-        vision_calls: this.visionCalls('u.at >= ?', dayIso),
+        vision_calls: vision.day,
         claude_pct: this.claudePct(dayStart),
       },
       account: {
@@ -178,8 +228,12 @@ export class UsageCapService {
     return out;
   }
 
+  /** Active caps, read once and kept until evaluate() changes them (only this service writes usage_cap_events). */
+  private active: Trip[] | null = null;
+
   private activeRows(): Trip[] {
-    return all<Row>(this.db, 'SELECT * FROM usage_cap_events WHERE cleared_at IS NULL ORDER BY at, id').map(fromRow);
+    this.active ??= all<Row>(this.db, 'SELECT * FROM usage_cap_events WHERE cleared_at IS NULL ORDER BY at, id').map(fromRow);
+    return this.active;
   }
 
   private static stateOf(active: Trip[]): UsageCapState['state'] {
@@ -205,6 +259,7 @@ export class UsageCapService {
       if (wantKeys.has(key(t))) continue;
       this.db.prepare('UPDATE usage_cap_events SET cleared_at = ? WHERE id = ?').run(now, t.id);
       changes.push({ ...t, cleared_at: now });
+      this.active = null;
     }
     const tripped: Trip[] = [];
     for (const w of want) {
@@ -217,19 +272,40 @@ export class UsageCapService {
         .run(t.id, t.cap, t.scope, t.run_id, t.value, t.limit, t.action, t.reason, t.at);
       tripped.push(t);
       changes.push(t);
+      this.active = null;
     }
 
     const state = UsageCapService.stateOf(this.activeRows());
     for (const t of changes) {
       this.bus.publish(null, { type: 'usage.cap', trip: t, state });
-      this.log(t.cleared_at ? `usage cap cleared: ${t.cap}` : `usage cap reached: ${t.reason} → ${t.action}`);
+      if (t.cleared_at) this.log('info', `usage cap cleared: ${t.cap}`);
+      else this.log('warn', `usage cap reached: ${t.reason} → ${t.action}`, { cap: t.cap, action: t.action });
     }
     // Act after recording, so a re-entrant tick sees the cap as active and doesn't act twice.
     for (const t of tripped) {
-      if (t.action === 'stop_run' && t.run_id) this.actions?.stopRunForCap(t.run_id, `usage cap: ${t.reason}`);
-      if (t.action === 'pause_fleet') this.actions?.stopActiveForCap(`usage cap: ${t.reason}`);
+      if (t.action === 'stop_run' && t.run_id) wired(this.actions, 'caps.actions').stopRunForCap(t.run_id, `usage cap: ${t.reason}`);
+      if (t.action === 'pause_fleet') wired(this.actions, 'caps.actions').stopActiveForCap(`usage cap: ${t.reason}`);
     }
     return { ...m, state, active: this.activeRows() };
+  }
+
+  /**
+   * New usage records were stored. They move only the vision-call caps, so evaluate only when one of those is now
+   * reached and not yet active; everything else waits for the next tick. Reading the counters costs the new rows only.
+   */
+  onUsage(): void {
+    const c = this.settings.get().usage_caps;
+    if (c.run_max_vision_calls === null && c.day_max_vision_calls === null) return;
+    const now = this.clock.now().getTime();
+    const dayIso = new Date(Math.floor(now / DAY) * DAY).toISOString();
+    const runIds = all<Row>(this.db, `SELECT id FROM runs WHERE status IN ${ACTIVE_RUN}`).map((r) => r.id as string);
+    const v = this.visionCounts(dayIso, runIds);
+    const active = new Set(this.activeRows().map((t) => `${t.cap}|${t.run_id ?? ''}`));
+    const reached =
+      (c.day_max_vision_calls !== null && v.day >= c.day_max_vision_calls && !active.has('day_max_vision_calls|')) ||
+      (c.run_max_vision_calls !== null &&
+        [...v.runs].some(([id, n]) => n >= c.run_max_vision_calls! && !active.has(`run_max_vision_calls|${id}`)));
+    if (reached) this.evaluate();
   }
 
   /** Current state without acting (GET /usage/caps). */

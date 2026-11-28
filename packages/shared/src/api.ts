@@ -11,12 +11,15 @@ import {
   AppMode,
   BrainConfig,
   CredentialMeta,
+  type DeepPatch,
   EmbedderConfig,
   FindingsPolicy,
   FleetEntry,
   Persona,
+  PersonaStats,
   ProjectConfig,
   ProjectPatch,
+  patchSchema,
   Timeouts,
   UsageCaps,
   VisionCostPolicy,
@@ -42,6 +45,8 @@ export const ApiError = named(
       code: z.enum(['bad_request', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'unavailable', 'internal']),
       message: z.string(),
       details: z.unknown().optional(),
+      /** This request's id (also the `x-request-id` header): control's log lines for the request carry it. */
+      request_id: z.string().optional(),
     }),
   }),
 );
@@ -71,6 +76,7 @@ export const ApiToken = named(
     revoked_at: Timestamp.nullable(),
   }),
 );
+export type ApiToken = z.infer<typeof ApiToken>;
 
 export const Settings = named(
   'Settings',
@@ -84,6 +90,19 @@ export const Settings = named(
     embedder: EmbedderConfig,
   }),
 );
+export type Settings = z.infer<typeof Settings>;
+
+/**
+ * `PATCH /settings` body: a true partial update, like `ProjectPatch`. Objects are deep-merged into the stored
+ * settings (`mergePatch`), arrays (`vision_endpoints`) replace the stored ones only when given, `null` clears a
+ * nullable field.
+ */
+export type SettingsPatch = DeepPatch<z.input<typeof Settings>>;
+export const UpdateSettingsRequest = named(
+  'UpdateSettingsRequest',
+  patchSchema(Settings) as unknown as z.ZodType<SettingsPatch, SettingsPatch>,
+);
+export type UpdateSettingsRequest = SettingsPatch;
 
 export const VisionHealth = named(
   'VisionHealth',
@@ -99,6 +118,7 @@ export const VisionHealth = named(
     problems: z.array(z.string()),
   }),
 );
+export type VisionHealth = z.infer<typeof VisionHealth>;
 
 /** Result of checking the brain on control: the claude CLI and the user's setup token (spec §5.1, §13 setup). */
 export const BrainCheck = named(
@@ -117,6 +137,7 @@ export const BrainCheck = named(
     problems: z.array(z.string()),
   }),
 );
+export type BrainCheck = z.infer<typeof BrainCheck>;
 
 /** Code discovery (spec §7.7): Claude reads the target repo once and writes a seed map (screens with seed_only). */
 export const CodeDiscovery = named(
@@ -134,8 +155,10 @@ export const CodeDiscovery = named(
     error: z.string().nullable(),
   }),
 );
+export type CodeDiscovery = z.infer<typeof CodeDiscovery>;
 
 export const RunDetail = named('RunDetail', z.object({ run: Run, jobs: z.array(Job), sessions: z.array(AgentSession) }));
+export type RunDetail = z.infer<typeof RunDetail>;
 
 export const MapSnapshot = named(
   'MapSnapshot',
@@ -150,8 +173,10 @@ export const MapSnapshot = named(
     active_claims: z.array(Claim),
   }),
 );
+export type MapSnapshot = z.infer<typeof MapSnapshot>;
 
 export const ObservationView = named('ObservationView', z.object({ observation: ScreenObservation, member: ScreenMember.nullable() }));
+export type ObservationView = z.infer<typeof ObservationView>;
 
 export const ScreenDetail = named(
   'ScreenDetail',
@@ -164,8 +189,10 @@ export const ScreenDetail = named(
     finding_ids: z.array(id('finding')),
   }),
 );
+export type ScreenDetail = z.infer<typeof ScreenDetail>;
 
 export const CorrectionRequest = named('CorrectionRequest', MapCorrection.shape.change);
+export type CorrectionRequest = z.infer<typeof CorrectionRequest>;
 
 export const UsageSummary = named(
   'UsageSummary',
@@ -206,6 +233,7 @@ export const UsageSummary = named(
     tokens_per_confirmed_finding: z.number().nullable(),
   }),
 );
+export type UsageSummary = z.infer<typeof UsageSummary>;
 
 export const LiveEvent = named(
   'LiveEvent',
@@ -232,6 +260,18 @@ export const LiveEvent = named(
   'Server-sent event payload on the live feed (event name = type).',
 );
 export type LiveEvent = z.infer<typeof LiveEvent>;
+export type LiveEventType = LiveEvent['type'];
+
+/** Every live-feed event name, from the union itself: a new event is listened to with no list to edit. */
+export const LIVE_EVENT_TYPES: readonly LiveEventType[] = LiveEvent.options.map((o) => o.shape.type.value);
+
+/**
+ * The first frame on the live feed, before any LiveEvent: tells the client the stream is open and which map version
+ * it starts from. It is not a LiveEvent (the client doesn't apply it); its SSE event name is `ready`.
+ */
+export const LIVE_STREAM_READY = 'ready';
+export const LiveStreamReady = named('LiveStreamReady', z.object({ map_version: z.number().int() }));
+export type LiveStreamReady = z.infer<typeof LiveStreamReady>;
 
 /** A project's app instances and which job holds each (docs/app-modes.md#one-app-per-agent). */
 export const AppInstanceList = named(
@@ -328,6 +368,88 @@ const P = {
 
 const v1 = (p: string) => `${API_PREFIX}${p}`;
 
+/** A new admin password set through the API (POST /auth/password) has at least this many characters. */
+export const MIN_ADMIN_PASSWORD_LENGTH = 12;
+
+// --- Connect GitHub (docs/github.md). These routes keep their /api/github paths (GitHub's app settings point at
+// them); the two browser redirects from github.com (callback, setup) are served outside this table.
+const GITHUB_PREFIX = '/api/github';
+
+export const GitHubAppManifestRequest = named(
+  'GitHubAppManifestRequest',
+  z.object({
+    /** The dashboard's origin (window.location.origin), so callbacks reach this control the way the browser does. */
+    origin: z.url().refine((u) => /^https?:$/.test(new URL(u).protocol), 'origin must be http(s)'),
+    name: z.string().trim().min(1).max(34).optional(),
+    /** Organization login to create the app under; omitted or empty = the user's own account. */
+    org: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    project_id: z.string().optional(),
+  }),
+);
+export type GitHubAppManifestRequest = z.input<typeof GitHubAppManifestRequest>;
+
+export const GitHubAppManifest = named(
+  'GitHubAppManifest',
+  z.object({
+    /** github.com URL the dashboard POSTs the manifest to, as a form (GitHub's manifest flow requires it). */
+    action_url: z.string(),
+    manifest: z.record(z.string(), z.unknown()),
+    state: z.string(),
+  }),
+);
+export type GitHubAppManifest = z.infer<typeof GitHubAppManifest>;
+
+export const GitHubAppStatus = named(
+  'GitHubAppStatus',
+  z.object({
+    mode: z.enum(['app', 'pat', 'none']),
+    app: z
+      .object({
+        slug: z.string(),
+        bot: z.string(),
+        installation_id: z.string().nullable(),
+        settings_url: z.string(),
+        install_url: z.string(),
+      })
+      .nullable(),
+    project: z.object({ id: z.string(), name: z.string(), repo: z.string().nullable(), token_ref: z.string().nullable() }).nullable(),
+    token: z
+      .object({
+        ok: z.boolean(),
+        kind: z.enum(['app', 'pat']).nullable(),
+        expires_at: z.string().nullable(),
+        detail: z.string(),
+        note: z.string().nullable(),
+      })
+      .nullable(),
+  }),
+);
+export type GitHubAppStatus = z.infer<typeof GitHubAppStatus>;
+
+export const GitHubAppDisconnect = named(
+  'GitHubAppDisconnect',
+  z.object({
+    ok: z.literal(true),
+    /** Names of the secrets control deleted. */
+    deleted: z.array(z.string()),
+    /** Where to uninstall (and delete) the app on GitHub; control only forgets it. */
+    uninstall_url: z.string().nullable(),
+    apps_settings_url: z.string(),
+  }),
+);
+export type GitHubAppDisconnect = z.infer<typeof GitHubAppDisconnect>;
+
+export const GitHubTestIssue = named(
+  'GitHubTestIssue',
+  z.object({ url: z.string(), number: z.number().int(), via: z.enum(['app', 'pat']) }),
+);
+export type GitHubTestIssue = z.infer<typeof GitHubTestIssue>;
+
 export const API_ROUTES = [
   // --- health & auth
   {
@@ -350,6 +472,26 @@ export const API_ROUTES = [
     response: named('LoginResponse', z.object({ ok: z.literal(true), expires_at: Timestamp })),
   },
   { method: 'post', path: v1('/auth/logout'), operationId: 'logout', summary: 'End the session', tag: 'auth', response: Ok },
+  {
+    method: 'post',
+    path: v1('/auth/password'),
+    operationId: 'changePassword',
+    summary: 'Change the admin password; signs out every other session',
+    tag: 'auth',
+    body: named(
+      'ChangePasswordRequest',
+      z.object({ current_password: z.string().min(1).max(1024), new_password: z.string().min(MIN_ADMIN_PASSWORD_LENGTH).max(1024) }),
+    ),
+    response: Ok,
+  },
+  {
+    method: 'post',
+    path: v1('/auth/logout-all'),
+    operationId: 'logoutAll',
+    summary: 'Sign out every session, this one included',
+    tag: 'auth',
+    response: named('LogoutAllResponse', z.object({ ok: z.literal(true), signed_out: z.number().int() })),
+  },
   {
     method: 'get',
     path: v1('/auth/me'),
@@ -445,6 +587,15 @@ export const API_ROUTES = [
   },
   {
     method: 'get',
+    path: v1('/projects/{project_id}/persona-stats'),
+    operationId: 'listPersonaStats',
+    summary: 'Runs, confirmed bugs, last run and running-now per persona, plus its last 3 confirmed findings',
+    tag: 'projects',
+    params: P.project,
+    response: named('PersonaStatsList', z.array(PersonaStats)),
+  },
+  {
+    method: 'get',
     path: v1('/projects/{project_id}/credentials'),
     operationId: 'listCredentials',
     summary: 'List credential names and metadata (never values)',
@@ -498,10 +649,45 @@ export const API_ROUTES = [
     method: 'patch',
     path: v1('/settings'),
     operationId: 'updateSettings',
-    summary: 'Update global settings (partial)',
+    summary: 'Update global settings: a true partial update (objects deep-merged, arrays replaced only when given)',
     tag: 'settings',
-    body: named('UpdateSettingsRequest', Settings.partial()),
+    body: UpdateSettingsRequest,
     response: Settings,
+  },
+  {
+    method: 'post',
+    path: `${GITHUB_PREFIX}/app/manifest`,
+    operationId: 'startGitHubApp',
+    summary: 'Start Connect GitHub: the app manifest and the github.com URL to post it to',
+    tag: 'settings',
+    body: GitHubAppManifestRequest,
+    response: GitHubAppManifest,
+  },
+  {
+    method: 'get',
+    path: `${GITHUB_PREFIX}/app/status`,
+    operationId: 'getGitHubAppStatus',
+    summary: 'Which GitHub auth a project uses (app, token, none) and whether its token works; default: the first project',
+    tag: 'settings',
+    query: z.object({ project_id: z.string().optional() }),
+    response: GitHubAppStatus,
+  },
+  {
+    method: 'delete',
+    path: `${GITHUB_PREFIX}/app`,
+    operationId: 'disconnectGitHubApp',
+    summary: 'Forget the connected GitHub App (its secrets are deleted; uninstall it on GitHub)',
+    tag: 'settings',
+    response: GitHubAppDisconnect,
+  },
+  {
+    method: 'post',
+    path: `${GITHUB_PREFIX}/test-issue`,
+    operationId: 'fileGitHubTestIssue',
+    summary: 'File a "Rover QA connection test" issue in the project\'s repo, close it, and return its link',
+    tag: 'settings',
+    body: named('GitHubTestIssueRequest', z.object({ project_id: z.string() })),
+    response: GitHubTestIssue,
   },
   {
     method: 'get',
@@ -619,6 +805,8 @@ export const API_ROUTES = [
         fleet: z.array(FleetEntry).min(1),
         build_id: z.string().nullable().default(null),
         changelog: z.string().nullable().default(null),
+        /** File this run's confirmed findings to GitHub. null = the project's default (`github.auto_file`). */
+        file_issues: z.boolean().nullable().default(null),
       }),
     ),
     response: Run,
@@ -1145,6 +1333,33 @@ export type OperationId = ApiRoute['operationId'];
 type RouteById<O extends OperationId> = Extract<ApiRoute, { operationId: O }>;
 export type ApiResponse<O extends OperationId> = RouteById<O>['response'] extends z.ZodType ? z.infer<RouteById<O>['response']> : never;
 export type ApiBody<O extends OperationId> = RouteById<O> extends { body: z.ZodType } ? z.input<RouteById<O>['body']> : never;
+
+// Client side: what a caller sends. Path params and query as the client writes them.
+export type ApiParams<O extends OperationId> = RouteById<O> extends { params: infer P extends z.ZodType } ? z.input<P> : never;
+export type ApiQuery<O extends OperationId> = RouteById<O> extends { query: infer Q extends z.ZodType } ? Partial<z.output<Q>> : never;
+
+/** Server side: the request a handler gets, after the route's schemas parsed it (zod output types). */
+export interface ApiRequest<O extends OperationId> {
+  params: RouteById<O> extends { params: infer P extends z.ZodType } ? z.output<P> : Record<string, never>;
+  query: RouteById<O> extends { query: infer Q extends z.ZodType } ? z.output<Q> : Record<string, never>;
+  body: RouteById<O> extends { body: infer B extends z.ZodType } ? z.output<B> : undefined;
+}
+
+/** What a handler returns: anything the route's response schema accepts (it parses the result before sending). */
+export type ApiHandlerResult<O extends OperationId> = RouteById<O>['response'] extends z.ZodType
+  ? z.input<RouteById<O>['response']>
+  : unknown;
+
+/**
+ * One handler per HTTP operation, keyed by operationId and typed by its route. `Ctx` is the server's context,
+ * `Extra` what it adds to each request, `Raw` a response type the server sends as is (e.g. a file).
+ */
+export type ApiHandlerTable<Ctx, Extra = object, Raw = never> = {
+  [O in Exclude<OperationId, 'agentWebSocket'>]: (
+    ctx: Ctx,
+    req: ApiRequest<O> & Extra,
+  ) => ApiHandlerResult<O> | Raw | Promise<ApiHandlerResult<O> | Raw>;
+};
 
 export function getRoute<O extends OperationId>(operationId: O): RouteById<O> {
   const r = API_ROUTES.find((x) => x.operationId === operationId);

@@ -31,6 +31,8 @@ export interface FakeAgentOptions {
 
 export class FakeAgent {
   agentId: string | null = null;
+  /** Resume token from the last welcome; sent back in hello.resume like the real agent. */
+  resumeToken: string | null = null;
   ws: WebSocket | null = null;
   /** Every control frame received, in order (across connections). */
   received: Ctl[] = [];
@@ -76,11 +78,12 @@ export class FakeAgent {
       agent_version: '0.0.0-test',
       platform: 'linux-container',
       capabilities: { max_viewport: { width: 1920, height: 1080 }, midscene_version: 'test', claude_cli_version: null },
-      resume: { resume_token: null, last_control_seq: this.lastControlSeq, pending_upstream: this.outbox.length },
+      resume: { resume_token: this.resumeToken, last_control_seq: this.lastControlSeq, pending_upstream: this.outbox.length },
     });
     const m = await reply;
     if (m.type === 'welcome') {
       this.agentId = m.payload.agent_id;
+      this.resumeToken = m.payload.resume_token;
       this.onAck(m.payload.last_agent_seq);
       for (const f of [...this.outbox]) this.sendRaw(f.type, f.payload, f.seq);
     }

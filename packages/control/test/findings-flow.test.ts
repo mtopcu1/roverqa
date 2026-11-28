@@ -75,9 +75,10 @@ function waitFinding(id: string, ...statuses: FindingStatus[]): Promise<Finding>
 }
 
 /** Discovery job with 10 recorded steps (observations + screenshots uploaded). Returns the steps sent. */
-async function exploreSteps(): Promise<{ jobId: string; steps: Step[] }> {
+async function exploreSteps(file_issues: boolean | null = null): Promise<{ jobId: string; steps: Step[] }> {
   const run = await api('POST', '/api/v1/projects/prj_taskboard/runs', {
     fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    file_issues,
   });
   agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
   await agent.connect();
@@ -203,7 +204,17 @@ describe('findings flow', () => {
 
     const confirmed = await waitFinding(s.finding_id, 'confirmed', 'flaky', 'not_reproduced', 'duplicate');
     expect(confirmed.status).toBe('confirmed');
-    expect(confirmed.history.map((h) => h.to)).toEqual(['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed']);
+    expect(confirmed.history.map((h) => h.to)).toEqual([
+      'suspect',
+      'repro_queued',
+      'repro_running',
+      'reproduced',
+      'confirmed',
+      'confirmed',
+    ]);
+    expect(confirmed.history.at(-1)!.note).toBe(
+      'auto-file skipped: auto-file is off for this project (Settings → GitHub & issues); use Create GitHub issue',
+    );
     expect(confirmed.history.find((h) => h.to === 'reproduced')!.note).toBe('the full recorded path: 2/3 attempts reproduced');
     expect(gh.calls).toHaveLength(0); // auto_file is off
 
@@ -297,6 +308,9 @@ describe('findings flow', () => {
     gh.failOn.set('/issues', 502);
     await playRepro(['reproduced', 'reproduced', 'reproduced']);
     const f = await waitFinding(s.finding_id, 'confirmed', 'filed');
+    // `confirmed` is set before auto-filing starts: wait until that attempt has hit the injected failure, or the
+    // retry below races it (on a fast machine the auto-file then succeeds after failOn.clear()).
+    await vi.waitFor(() => expect(gh.calls.some((c) => c.path.includes('/issues'))).toBe(true));
     expect(f.status).toBe('confirmed');
     expect(f.issue).toBeNull();
     gh.failOn.clear();
@@ -307,6 +321,71 @@ describe('findings flow', () => {
     expect(gh.commits.get(gh.refs.get('rover-evidence')!)!.parents).toEqual([firstHead]);
     expect(gh.issues[0]!.body).toContain('> filed by hand');
   });
+
+  it('records why auto-filing failed on the finding, and the sweep retries it with backoff', async () => {
+    const p = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: true } });
+    const { jobId, steps } = await exploreSteps();
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    gh.failOn.set('/issues', 502);
+    await playRepro(['reproduced', 'reproduced', 'reproduced']);
+    const failedNote = () =>
+      srv.control.findings.get(s.finding_id).history.find((h) => h.note?.startsWith('issue filing failed (attempt 1 of 5): '));
+    await vi.waitFor(() => expect(failedNote()).toBeTruthy());
+    expect(failedNote()).toMatchObject({ from: 'confirmed', to: 'confirmed', actor: 'control' });
+    expect(failedNote()!.note).toContain('GitHub');
+
+    // Too soon for a retry: the sweep leaves it alone.
+    gh.failOn.clear();
+    await srv.control.findingsFlow.sweep();
+    expect(srv.control.findings.get(s.finding_id).status).toBe('confirmed');
+    // 15 minutes later the sweep files it.
+    srv.control.db.prepare("UPDATE finding_events SET at = '2000-01-01T00:00:00.000Z' WHERE finding_id = ?").run(s.finding_id);
+    await srv.control.findingsFlow.sweep();
+    const f = srv.control.findings.get(s.finding_id);
+    expect(f.status).toBe('filed');
+    expect(f.history.at(-1)!.note).toBe(`issue #${f.issue!.number}`);
+  });
+
+  it('records why a confirmed finding was not auto-filed', async () => {
+    const p = srv.control.store.project('prj_taskboard');
+    srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: true } });
+    const { jobId, steps } = await exploreSteps(false);
+    const s = suspect(steps);
+    agent.durable('finding.suspect', { suspect: s });
+    await waitFinding(s.finding_id, 'repro_queued');
+    await finishJob(jobId);
+    await playRepro(['reproduced', 'reproduced', 'reproduced']);
+    await waitFinding(s.finding_id, 'confirmed');
+    await vi.waitFor(() =>
+      expect(srv.control.findings.get(s.finding_id).history.at(-1)!.note).toBe(
+        'auto-file skipped: the run was launched with "File issues" off; use Create GitHub issue',
+      ),
+    );
+  });
+
+  it.each([
+    [true, false, 'confirmed'],
+    [false, true, 'filed'],
+  ] as const)(
+    "the run's own choice wins over the project default (auto_file %s, run file_issues %s → %s)",
+    async (autoFile, fileIssues, status) => {
+      const p = srv.control.store.project('prj_taskboard');
+      srv.control.store.putProject({ ...p, github: { ...p.github!, auto_file: autoFile } });
+      const { jobId, steps } = await exploreSteps(fileIssues);
+      const s = suspect(steps);
+      agent.durable('finding.suspect', { suspect: s });
+      await waitFinding(s.finding_id, 'repro_queued');
+      await finishJob(jobId);
+      await playRepro(['reproduced', 'reproduced', 'reproduced']);
+      const f = await waitFinding(s.finding_id, status);
+      expect(f.status).toBe(status);
+      expect(gh.issues).toHaveLength(status === 'filed' ? 1 : 0);
+    },
+  );
 
   async function confirmedManual(): Promise<string> {
     const { jobId, steps } = await exploreSteps();

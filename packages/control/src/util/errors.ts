@@ -18,11 +18,13 @@ export class ControlError extends Error {
     readonly code: ApiErrorCode,
     message: string,
     readonly details?: unknown,
+    /** HTTP status when it isn't the code's usual one (413 body too large, 507 storage full). */
+    private readonly httpStatus?: number,
   ) {
     super(message);
   }
   get status(): number {
-    return STATUS[this.code];
+    return this.httpStatus ?? STATUS[this.code];
   }
   toBody(): ApiError {
     return { error: { code: this.code, message: this.message, ...(this.details === undefined ? {} : { details: this.details }) } };
@@ -32,3 +34,4 @@ export class ControlError extends Error {
 export const notFound = (what: string, id: string) => new ControlError('not_found', `${what} ${id} not found`);
 export const badRequest = (message: string, details?: unknown) => new ControlError('bad_request', message, details);
 export const conflict = (message: string, details?: unknown) => new ControlError('conflict', message, details);
+export const payloadTooLarge = (message: string) => new ControlError('bad_request', message, undefined, 413);

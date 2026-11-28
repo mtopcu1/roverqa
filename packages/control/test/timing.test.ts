@@ -137,6 +137,18 @@ describe('repro measurement and confirmation', () => {
     expect(roundSignals([busy, busy])).toEqual({ conflicts: 0, busy: 2 });
   });
 
+  it('roundSignals reads the busy flag of a replay, whatever its reason text says', () => {
+    const flagged = {
+      outcome: 'inconclusive' as const,
+      reason: 'Host was busy',
+      response: { response_ms: 1500, grace_ms: 3000, check_ms: 250, host_load: 2.5, host_busy: true },
+    };
+    expect(roundSignals([flagged])).toEqual({ conflicts: 0, busy: 1 });
+    // Flag says not busy: a reason that happens to start with "host busy" doesn't count.
+    const notBusy = { ...flagged, reason: 'host busy? no', response: { ...flagged.response, host_busy: false } };
+    expect(roundSignals([notBusy])).toEqual({ conflicts: 0, busy: 0 });
+  });
+
   it('dedupes timing findings by kind and element, not by the measured time', () => {
     expect(timingDedupeText({ kind: 'slow_response', timing: timing() })).toBe('slow_response Open details');
     expect(timingDedupeText({ kind: 'no_reaction', timing: timing() })).toBe('no_reaction Open details');
@@ -186,6 +198,16 @@ describe('filing', () => {
     const none = responseSection(finding('no_reaction', timing({ reaction: 'none', response_ms: null })))!.join('\n');
     expect(none).toContain('no change within 3.0 s, also not after a second click');
     expect(none).not.toContain('slow from');
+  });
+
+  it('words each measurement as the finding page does', () => {
+    const f = finding('no_reaction', timing({ reaction: 'second_click', response_ms: null }), {
+      repro_attempts: [attempt(0, null, 'reproduced')],
+    });
+    expect(responseSection(f)!.slice(3, 5)).toEqual([
+      '| Discovery | no change within 3.0 s; a second click worked |',
+      '| Replay 1 | no change within 3.0 s (reproduced) |',
+    ]);
   });
 
   it('groups the replays of a layered repro per round, so "Replay 1" is never ambiguous', () => {

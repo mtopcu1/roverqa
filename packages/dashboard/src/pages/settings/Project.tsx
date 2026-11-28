@@ -17,7 +17,7 @@ function useProject() {
 export function TargetSection() {
   const project = useProject();
   const p = project.data;
-  const update = useM('updateProject', ['getProject', 'listProjects', 'getHealthChecks']);
+  const update = useM('updateProject');
   const [d, setD, dirty] = useDraft<Target>(
     p ? { name: p.name, target: p.target, pinning: p.pinning, known_limits: p.known_limits } : undefined,
   );
@@ -132,6 +132,9 @@ export function TargetSection() {
 /** Textarea lines, keeping one trailing empty line so typing Enter works. */
 const lines = (v: string) => v.split('\n').filter((l, i, a) => l.trim() || i === a.length - 1);
 
+/** "No project yet", only once the project list has loaded empty (the shell shows a failed list). */
 export function NoProject() {
+  const projects = useQ('listProjects', {});
+  if (!projects.data) return projects.isLoading && !projects.errorUpdatedAt ? <Loading /> : null;
   return <Empty>No project yet. Create one in the setup wizard.</Empty>;
 }

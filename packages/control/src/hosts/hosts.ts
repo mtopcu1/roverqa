@@ -21,20 +21,27 @@ import {
   type HostJoinResponse,
   type HostMessage,
   type HostRuntimeConfig,
+  type HostSlot,
+  imageRepository,
   JOIN_TOKEN_TTL_MS,
   type Job,
+  type Logger,
+  type LogLevel,
   MANUAL_HOST_ID,
   type UpdateHostRequest,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { Db } from '../db/migrate.js';
+import type { EventBus } from '../events.js';
 import type { Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
+import { wired } from '../util/wired.js';
+import type { AgentRejection } from '../ws/hub.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
 
 type HostControlType = HostControlMessage['type'];
@@ -54,7 +61,18 @@ export interface HostLink {
 /** What the hosts service needs from the agent hub. */
 export interface AgentTokenLink {
   disconnectToken(tokenId: string): void;
+  /** Why control last refused this agent token, if it did (AgentHub.lastReject). */
+  lastReject?(tokenId: string): AgentRejection | null;
 }
+
+/** What to do about a refused agent connection, by its reject code. */
+const REJECT_FIX: Record<AgentRejection['code'], string> = {
+  version_unsupported:
+    "the agent image is older or newer than control: rebuild your agent image FROM the roverqa/agent tag that matches control's version and set it in the host menu",
+  bad_token: "control refused the per-job agent token: check that the host's clock and control's agree, then start the job again",
+  revoked: 'the per-job agent token was revoked (the job was stopped or the host revoked)',
+  protocol_error: 'the agent connected but did not complete its hello: check the agent image (run doctor from the host menu)',
+};
 
 export interface HostsDeps {
   db: Db;
@@ -67,7 +85,11 @@ export interface HostsDeps {
   heartbeatMs: () => number;
   stopGraceMs: () => number;
   supervisorImage?: string;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  /** Live feed: `host.updated` whenever a host's view changes (containers, status, settings). */
+  bus?: EventBus;
+  log?: Logger;
+  /** Replaces stored secret values in text an agent printed before it goes into a job's outcome. */
+  redact?: (text: string) => string;
 }
 
 /**
@@ -75,8 +97,19 @@ export interface HostsDeps {
  * given up after this long.
  */
 export const START_TIMEOUT_MS = 3 * 60_000;
+/**
+ * While a host reports Docker unreachable (a daemon restart, an upgrade), its empty container list means "unknown":
+ * its slots are left alone for this long, then its jobs fail with that reason.
+ */
+export const DOCKER_DOWN_GRACE_MS = 2 * START_TIMEOUT_MS;
 /** A failed container start keeps the host out of scheduling this long (so jobs don't loop on a broken host). */
 export const START_ERROR_HOLD_MS = 5 * 60_000;
+/**
+ * A host with no frame for this long (counted from control's start at the earliest) has lost its agents: their
+ * running jobs go back to the queue. It covers the offline threshold (3 missed 15 s heartbeats) plus a grace period
+ * for a reboot or a network blip.
+ */
+export const HOST_LOST_MS = 3 * 60_000;
 /** Extra time a finished job's container gets to exit on its own before the supervisor is told to stop it. */
 const EXIT_SLACK_MS = 30_000;
 
@@ -94,14 +127,54 @@ interface SlotRow {
   ended_at: string | null;
 }
 
+/** Hosts methods after which a host's view may have changed (see announce()). */
+const MUTATIONS = [
+  'create',
+  'newJoinToken',
+  'join',
+  'update',
+  'requestUpdate',
+  'revoke',
+  'remove',
+  'onHello',
+  'onStatus',
+  'onDisconnected',
+  'onAgentsStarted',
+  'onAgentExited',
+  'onDoctorResult',
+  'onUpdateResult',
+  'place',
+  'release',
+  'tick',
+] as const satisfies readonly (keyof Hosts)[];
+
 export class Hosts {
   link: HostLink | null = null;
   agents: AgentTokenLink | null = null;
   private startErrors = new Map<string, { message: string; at: number }>();
   private doctorRequests = new Map<string, string>();
   private updateRequests = new Map<string, string>();
+  /** Last view sent as host.updated per host, without the fields every heartbeat changes. */
+  private announced = new Map<string, string>();
 
-  constructor(private d: HostsDeps) {}
+  /** When this control started: hosts get HOST_LOST_MS from here to reconnect after a restart. */
+  private readonly startedAt: number;
+
+  constructor(private d: HostsDeps) {
+    this.startedAt = d.clock.now().getTime();
+    // Everything that can change a host's view ends with announce() (host.updated for what changed), on every path.
+    const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
+    for (const name of MUTATIONS) {
+      const fn = self[name]!.bind(this);
+      self[name] = (...args: unknown[]) => {
+        try {
+          return fn(...args);
+        } finally {
+          this.announce();
+        }
+      };
+    }
+  }
 
   private now() {
     return this.d.clock.now().toISOString();
@@ -109,7 +182,7 @@ export class Hosts {
   private ms() {
     return this.d.clock.now().getTime();
   }
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
   private row(hostId: string): Row {
@@ -192,6 +265,7 @@ export class Hosts {
       max_agents: r.max_agents,
       agents_running: active.length,
       agent_ids: active.map((s) => s.agent_id),
+      slots: this.slots(r.id).flatMap((s) => this.slotView(s) ?? []),
       draining: r.draining === 1,
       agent_image: r.agent_image,
       version: r.version,
@@ -206,6 +280,42 @@ export class Hosts {
       enrolled_at: r.enrolled_at,
       revoked_at: r.revoked_at,
     };
+  }
+
+  private slotView(s: SlotRow): HostSlot | null {
+    if (!one(this.d.db, 'SELECT 1 FROM jobs WHERE id = ?', s.job_id)) return null;
+    const j = this.d.store.job(s.job_id);
+    const title = j.finding_id ? one<{ title: string }>(this.d.db, 'SELECT title FROM findings WHERE id = ?', j.finding_id)?.title : null;
+    const label = j.kind === 'repro' ? `Verify: ${title ?? 'a finding'}` : j.mode?.kind === 'mission' ? j.mode.goal : 'Discovery';
+    return {
+      job_id: s.job_id,
+      agent_id: s.agent_id,
+      state: s.state,
+      container_id: s.container_id,
+      started_at: s.created_at,
+      project_id: j.project_id,
+      run_id: j.run_id,
+      kind: j.kind,
+      persona_id: j.persona_id,
+      finding_id: j.finding_id,
+      label,
+    };
+  }
+
+  /**
+   * Send host.updated for every host whose view changed since the last one sent. Heartbeat-only fields (last seen,
+   * resources) don't count, so an idle host stays quiet. Called after everything that can change a host.
+   */
+  private announce(): void {
+    if (!this.d.bus) return;
+    for (const r of all<Row>(this.d.db, 'SELECT * FROM hosts ORDER BY created_at, id')) {
+      const host = this.view(r);
+      const { last_seen_at: _seen, resources: _res, ...rest } = host;
+      const key = JSON.stringify(rest);
+      if (this.announced.get(host.id) === key) continue;
+      this.announced.set(host.id, key);
+      this.d.bus.publish(null, { type: 'host.updated', host });
+    }
   }
 
   /** Agents started by hand (no supervisor), grouped as one pseudo-host. null when there are none. */
@@ -223,9 +333,11 @@ export class Hosts {
       name: 'manual',
       platform: 'manual',
       status: online.length > 0 ? 'online' : 'offline',
-      max_agents: agents.length,
+      // One slot per agent started by hand: the connected ones while any is (offline agents take no jobs).
+      max_agents: online.length > 0 ? online.length : agents.length,
       agents_running: running.length,
       agent_ids: running.map((a) => a.id),
+      slots: running.flatMap((a) => this.manualSlot(a) ?? []),
       draining: false,
       agent_image: null,
       version: null,
@@ -240,6 +352,23 @@ export class Hosts {
       enrolled_at: agents[0]!.created_at,
       revoked_at: null,
     };
+  }
+
+  /** The slot view of a busy agent started by hand (no container; the job's assignment time). */
+  private manualSlot(a: Row): HostSlot | null {
+    const j = one<Row>(this.d.db, 'SELECT id, started_at, created_at FROM jobs WHERE id = ?', a.current_job_id);
+    if (!j) return null;
+    const view = this.slotView({
+      job_id: j.id,
+      host_id: MANUAL_HOST_ID,
+      agent_id: a.id,
+      token_id: '',
+      container_id: null,
+      state: 'running',
+      created_at: j.started_at ?? j.created_at,
+      ended_at: null,
+    });
+    return view;
   }
 
   list(): Host[] {
@@ -345,7 +474,7 @@ export class Hosts {
       .prepare('UPDATE hosts SET name = ?, max_agents = ?, draining = ?, agent_image = ? WHERE id = ?')
       .run(next.name, next.max_agents, next.draining, next.agent_image, hostId);
     if (next.agent_image !== r.agent_image) this.startErrors.delete(hostId);
-    this.link?.send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
+    wired(this.link, 'hosts.link').send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
     this.d.runs.tick();
     return this.get(hostId);
   }
@@ -355,7 +484,7 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.doctorRequests.set(hostId, request_id);
-    return { queued: this.link!.send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
+    return { queued: wired(this.link, 'hosts.link').send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
   }
 
   requestUpdate(hostId: string, version: string | null): { queued: boolean } {
@@ -363,10 +492,10 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.updateRequests.set(hostId, request_id);
-    const repo = (this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE).replace(/:[^:/]+$/, '');
+    const repo = imageRepository(this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE);
     const update = { requested_at: this.now(), requested_version: version, state: 'requested' as const, detail: null };
     this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(update), hostId);
-    const queued = this.link!.send(hostId, 'host.update', {
+    const queued = wired(this.link, 'hosts.link').send(hostId, 'host.update', {
       request_id,
       agent_image: r.agent_image,
       supervisor_image: version ? `${repo}:${version}` : null,
@@ -407,14 +536,16 @@ export class Hosts {
   onHello(hostId: string, p: HelloPayload): { config: HostRuntimeConfig; keep_job_ids: string[] } {
     const before = this.row(hostId);
     this.d.db.prepare('UPDATE hosts SET version = ?, hostname = ? WHERE id = ?').run(p.supervisor_version, p.hostname, hostId);
-    // A self-update ends with a new supervisor process connecting; the old one can't report `done`.
+    // A self-update ends with a new supervisor process connecting; the old one can't report `done`, and after
+    // `restarting` it never reconnects, so this hello is the new one even when the version string didn't change.
     const upd = parse<NonNullable<Host['update']>>(before.update_json);
-    if (upd && upd.state === 'restarting' && before.version !== p.supervisor_version) {
-      const done = { ...upd, state: 'done' as const, detail: `now ${p.supervisor_version}` };
+    if (upd && upd.state === 'restarting') {
+      const detail = before.version !== p.supervisor_version ? `now ${p.supervisor_version}` : `restarted, still ${p.supervisor_version}`;
+      const done = { ...upd, state: 'done' as const, detail };
       this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(done), hostId);
     }
     this.saveStatus(hostId, p);
-    this.reconcile(hostId, p.containers, false);
+    this.reconcileUnlessDockerDown(hostId, p, false);
     const keep = this.slots(hostId).map((s) => s.job_id);
     return { config: this.runtimeConfig(hostId), keep_job_ids: keep };
   }
@@ -429,7 +560,7 @@ export class Hosts {
   onStatus(hostId: string, p: StatusPayload): void {
     const before = this.view(this.row(hostId)).status;
     this.saveStatus(hostId, p);
-    this.reconcile(hostId, p.containers, true);
+    this.reconcileUnlessDockerDown(hostId, p, true);
     if (before !== 'online' && this.view(this.row(hostId)).status === 'online') this.d.runs.tick();
   }
 
@@ -445,9 +576,10 @@ export class Hosts {
         const message = res.error ?? 'no container id';
         this.startErrors.set(hostId, { message, at: this.ms() });
         this.log('warn', 'agent container did not start', { host_id: hostId, job_id: res.job_id, error: message });
-        // Back to the queue (another host, or this one once the problem is fixed).
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, `agent container did not start: ${message}`);
+        // Back to the queue (another host, or this one once the problem is fixed). The slot goes first: the requeue
+        // ticks, and the job may be placed again right away.
         this.finalize(s);
+        this.d.runs.onJobRejected(s.agent_id, s.job_id, `agent container did not start: ${message}`);
         continue;
       }
       this.startErrors.delete(hostId);
@@ -459,10 +591,25 @@ export class Hosts {
     }
   }
 
-  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null): void {
+  onAgentExited(
+    hostId: string,
+    jobId: string,
+    exitCode: number | null,
+    detail: string | null,
+    containerId?: string,
+    output?: string | null,
+  ): void {
     const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ? AND host_id = ?', jobId, hostId);
     if (!s) return;
-    this.containerGone(s, exitCode, detail);
+    // A late exit of the job's previous container (the job was requeued and placed again) is not this slot's.
+    if (containerId && s.container_id && s.container_id !== containerId) return;
+    const out = output?.trimEnd() || null;
+    // The container is removed after this: its last lines are the only record of why the agent ended (OBS-01).
+    if (out && s.state !== 'stopping')
+      this.log('warn', 'agent container output', { host_id: hostId, job_id: jobId, exit_code: exitCode, output: out });
+    this.containerGone(s, exitCode, detail, out);
+    // A slot is free now: start the next queued job at once, not on the next periodic tick.
+    this.d.runs.tick();
   }
 
   onDoctorResult(hostId: string, requestId: string, report: HostDoctorReport): void {
@@ -484,6 +631,25 @@ export class Hosts {
 
   // ------------------------------------------------------------------------------------------- reconcile
 
+  /** Since when each host has reported Docker unreachable (in memory: a control restart starts the grace again). */
+  private dockerDown = new Map<string, number>();
+
+  private reconcileUnlessDockerDown(hostId: string, p: StatusPayload, strict: boolean): void {
+    if (p.docker.reachable) {
+      this.dockerDown.delete(hostId);
+      this.reconcile(hostId, p.containers, strict);
+      return;
+    }
+    const since = this.dockerDown.get(hostId) ?? this.ms();
+    this.dockerDown.set(hostId, since);
+    const minutes = Math.round((this.ms() - since) / 60_000);
+    if (this.ms() - since <= DOCKER_DOWN_GRACE_MS) return;
+    for (const s of this.slots(hostId)) {
+      if (s.state !== 'stopping') this.failJob(s, `Docker on this host has been unreachable for ${minutes} min`);
+      this.finalize(s);
+    }
+  }
+
   /**
    * Compare the supervisor's container list with the slots. A job whose container exited or vanished fails;
    * containers of jobs control doesn't expect are stopped. `strict` = also time out slots that never got a container.
@@ -496,9 +662,12 @@ export class Hosts {
       if (c) {
         if (c.state === 'exited' || c.state === 'dead') this.containerGone(s, c.exit_code, `container ${c.state}`);
         else if (strict && s.state !== 'stopping' && this.neverConnected(s)) {
-          // Running, but its agent can't reach control (wrong URL / network): fail the job, the tick stops the container.
-          const why =
-            'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
+          // Running, but its agent can't reach control (wrong URL / network), or control refused it: fail the job, the
+          // tick stops the container.
+          const rejected = this.agents?.lastReject?.(s.token_id) ?? null;
+          const why = rejected
+            ? `control rejected the agent: ${rejected.message}; ${REJECT_FIX[rejected.code]}`
+            : 'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
           this.startErrors.set(hostId, { message: why, at: this.ms() });
           this.failJob(s, why);
         } else if (s.container_id !== c.container_id || s.state === 'starting')
@@ -512,8 +681,8 @@ export class Hosts {
       if (s.container_id || s.state === 'stopping') this.containerGone(s, null, 'container is gone');
       else if (strict && this.ms() - Date.parse(s.created_at) > START_TIMEOUT_MS) {
         this.startErrors.set(hostId, { message: 'the container never appeared', at: this.ms() });
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, 'agent container never appeared');
         this.finalize(s);
+        this.d.runs.onJobRejected(s.agent_id, s.job_id, 'agent container never appeared');
       }
     }
     const known = new Set(slots.map((s) => s.job_id));
@@ -528,9 +697,11 @@ export class Hosts {
     return !!a && a.last_heartbeat_at === null;
   }
 
-  private containerGone(s: SlotRow, exitCode: number | null, detail: string | null): void {
+  private containerGone(s: SlotRow, exitCode: number | null, detail: string | null, output: string | null = null): void {
     if (s.state !== 'stopping') {
-      const why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
+      let why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
+      const last = output ? lastLine(this.d.redact ? this.d.redact(output) : output) : null;
+      if (last) why += `; last output: ${last} (the agent's last lines are in control's log: agent container output)`;
       this.failJob(s, why);
     }
     this.finalize(s);
@@ -551,24 +722,36 @@ export class Hosts {
     }
     this.agents?.disconnectToken(s.token_id);
     this.d.db.transaction(() => {
-      this.d.db.prepare('DELETE FROM host_slots WHERE job_id = ?').run(s.job_id);
+      // Only this slot: by then the job may hold a new one (requeued and placed again).
+      this.d.db.prepare('DELETE FROM host_slots WHERE job_id = ? AND agent_id = ?').run(s.job_id, s.agent_id);
       this.d.db.prepare("UPDATE agents SET status = 'offline', current_job_id = NULL WHERE id = ?").run(s.agent_id);
     })();
   }
 
   // ------------------------------------------------------------------------------------------- scheduling
 
-  /** Hosts that can take a job now, most free slots first. */
-  private candidates(): { id: string; free: number }[] {
+  /** Hosts that take jobs (online, not draining), with their slots and how many are free. */
+  private schedulable(): { id: string; max: number; free: number }[] {
     return (
       all<Row>(this.d.db, "SELECT * FROM hosts WHERE platform = 'docker' AND revoked_at IS NULL AND draining = 0 ORDER BY created_at, id")
         .map((r) => ({ r, h: this.view(r) }))
         .filter(({ h }) => h.status === 'online')
         // Containers of finished jobs still count until they are gone: never more than max_agents containers.
-        .map(({ r, h }) => ({ id: r.id as string, free: h.max_agents - this.slots(r.id).length }))
-        .filter((c) => c.free > 0)
-        .sort((a, b) => b.free - a.free)
+        .map(({ r, h }) => ({ id: r.id as string, max: h.max_agents, free: Math.max(0, h.max_agents - this.slots(r.id).length) }))
     );
+  }
+
+  /** Hosts that can take a job now, most free slots first. */
+  private candidates(): { id: string; free: number }[] {
+    return this.schedulable()
+      .filter((c) => c.free > 0)
+      .sort((a, b) => b.free - a.free);
+  }
+
+  /** JobPlacer: slots of the hosts that take jobs now, and the free ones (the dispatcher's verification reserve). */
+  capacity(): { total: number; free: number } {
+    const hosts = this.schedulable();
+    return { total: hosts.reduce((n, h) => n + h.max, 0), free: hosts.reduce((n, h) => n + h.free, 0) };
   }
 
   /**
@@ -576,6 +759,9 @@ export class Hosts {
    * agent token) and asks the supervisor for a container. Returns the agent id for the job.assign, or null.
    */
   place(job: Job): string | null {
+    // The job's previous container (rejected or requeued) still winds down: one container per job at a time, and its
+    // slot is keyed by the job. It is placed again once that container is gone (see onAgentExited).
+    if (one(this.d.db, 'SELECT 1 FROM host_slots WHERE job_id = ?', job.id)) return null;
     const target = this.candidates()[0];
     if (!target || !this.link) return null;
     const r = this.row(target.id);
@@ -635,13 +821,48 @@ export class Hosts {
     for (const s of all<SlotRow>(this.d.db, "SELECT * FROM host_slots WHERE state = 'stopping' ORDER BY ended_at")) {
       const age = now - Date.parse(s.ended_at ?? s.created_at);
       if (age < grace) continue;
-      if (this.connected(s.host_id)) this.link!.send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
+      if (this.connected(s.host_id))
+        wired(this.link, 'hosts.link').send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
       else if (age > 2 * grace) this.finalize(s);
     }
+    this.requeueLost(now);
   }
 
-  /** For doctor checks shown in tests and the dev seed. */
-  static worst(checks: DoctorCheck[]): HostDoctorReport['status'] {
-    return checks.some((c) => c.status === 'fail') ? 'fail' : checks.some((c) => c.status === 'warn') ? 'warn' : 'ok';
+  /**
+   * A host that stays offline past HOST_LOST_MS (crashed, rebooted, cut off) never reports its agents' exits: give
+   * up its slots and send their jobs back to the queue, unless the agent itself is still connected (only the
+   * supervisor is gone). Jobs being stopped are left to end as they are.
+   */
+  private requeueLost(now: number): void {
+    const hosts = all<Row>(
+      this.d.db,
+      "SELECT DISTINCT h.id, h.name, h.last_seen_at, h.created_at FROM hosts h JOIN host_slots s ON s.host_id = h.id WHERE s.state IN ('starting', 'running')",
+    );
+    for (const h of hosts) {
+      const since = Math.max(Date.parse(h.last_seen_at ?? h.created_at), this.startedAt);
+      if (this.connected(h.id) || now - since < HOST_LOST_MS) continue;
+      for (const s of this.slots(h.id, ['starting', 'running'])) {
+        if (this.d.runs.link?.isConnected(s.agent_id)) continue;
+        const job = one<Row>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
+        const active = !!job && job.agent_id === s.agent_id && ['assigned', 'starting', 'running', 'paused'].includes(job.status);
+        if (job && job.agent_id === s.agent_id && !active) continue;
+        this.finalize(s);
+        if (!active) continue;
+        this.log('warn', 'host offline: job requeued', { host_id: h.id, job_id: s.job_id });
+        this.d.runs.onJobRejected(s.agent_id, s.job_id, `host ${h.name} offline for more than ${HOST_LOST_MS / 60_000} min`);
+      }
+    }
   }
 }
+
+/** The last non-empty line of an agent's output, cut to LAST_LINE_MAX characters (the job outcome is one line). */
+function lastLine(output: string): string | null {
+  const line = output
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (!line) return null;
+  return line.length > LAST_LINE_MAX ? `${line.slice(0, LAST_LINE_MAX - 1)}…` : line;
+}
+const LAST_LINE_MAX = 300;

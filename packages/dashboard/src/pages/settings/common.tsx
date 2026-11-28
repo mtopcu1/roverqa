@@ -1,5 +1,6 @@
 // Shared pieces of the Settings section: the page frame with its sub-nav, section cards, copy buttons and the
 // secret reference picker.
+import { errorMessage } from '@roverqa/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { NavLink } from 'react-router';
 import { PageHead } from '../../components/ui.js';
@@ -7,7 +8,7 @@ import type { Tone } from '../../data/derive.js';
 import { useQ } from '../../data/hooks.js';
 import { secretNameOf } from '../../data/settings-view.js';
 
-export const SECTIONS = [
+const SECTIONS = [
   ['health', 'Health'],
   ['secrets', 'Secrets'],
   ['vision', 'Vision models'],
@@ -17,6 +18,7 @@ export const SECTIONS = [
   ['github', 'GitHub & issues'],
   ['limits', 'Limits & usage caps'],
   ['data', 'Data & retention'],
+  ['account', 'Account'],
   ['appearance', 'Appearance'],
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number][0];
@@ -174,7 +176,7 @@ export function SaveRow({
         </button>
         {saved && !dirty && <span className="c-accent meta">Saved</span>}
       </div>
-      {error ? <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div> : null}
+      {error ? <div className="notice danger">{errorMessage(error)}</div> : null}
     </>
   );
 }
@@ -195,6 +197,7 @@ export function NumField({
   value,
   onChange,
   min,
+  max,
   step,
   placeholder,
   nullable,
@@ -204,6 +207,8 @@ export function NumField({
   value: number | null;
   onChange: (v: number | null) => void;
   min?: number;
+  /** Control's upper limit: a larger value is lowered to it while typing. */
+  max?: number;
   step?: number;
   placeholder?: string;
   nullable?: boolean;
@@ -216,10 +221,15 @@ export function NumField({
         className="input"
         type="number"
         min={min}
+        max={max}
         step={step}
         placeholder={placeholder ?? (nullable ? 'off' : undefined)}
         value={value ?? ''}
-        onChange={(e) => onChange(e.target.value === '' ? (nullable ? null : (min ?? 0)) : Number(e.target.value))}
+        onChange={(e) => {
+          if (e.target.value === '') return onChange(nullable ? null : (min ?? 0));
+          const n = Number(e.target.value);
+          onChange(max !== undefined && n > max ? max : n);
+        }}
       />
       {hint && <span className="field-hint">{hint}</span>}
     </label>
