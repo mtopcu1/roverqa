@@ -25,12 +25,10 @@ import { all, jobFromRow, json, one, type Row, type RowOf } from '../store/rows.
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { CandidateCache } from './candidates.js';
 import {
-  type Confidence,
   DEFAULT_FRONTIER,
-  type ElementStatus,
   elementKey,
-  elsewhereOutcomes,
   type FrontierConfig,
   type FrontierElement,
   type FrontierInput,
@@ -51,7 +49,6 @@ type PickResult = z.output<typeof SteerPickResult>;
 /** Findings the brief lists so the brain doesn't report duplicates. */
 const OPEN_SUSPECT_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
 const ACTIVE_JOB_STATUSES = ['assigned', 'starting', 'running', 'paused'];
-const CONF_RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 };
 
 export interface SteeringOptions {
   frontier?: Partial<FrontierConfig>;
@@ -72,6 +69,8 @@ export class Steering {
   private readonly freeEvery: number;
   private readonly metricsTtlMs: number;
   private readonly metricsCache = new Map<string, { at: number; value: RunSteeringMetrics }>();
+  /** Element candidates and per-build element sets, read incrementally (candidates.ts). */
+  private readonly candidates: CandidateCache;
 
   constructor(
     private db: Db,
@@ -83,6 +82,7 @@ export class Steering {
     this.cfg = { ...DEFAULT_FRONTIER, ...opts.frontier };
     this.freeEvery = opts.free_every ?? 10;
     this.metricsTtlMs = opts.metrics_ttl_ms ?? 5_000;
+    this.candidates = new CandidateCache(db, map);
   }
 
   private now() {
@@ -165,90 +165,7 @@ export class Steering {
 
   /** Element candidates per screen: every element any observation of the screen described, plus what trying it did. */
   elements(projectId: string): Map<string, FrontierElement[]> {
-    const byScreen = new Map<string, Map<string, FrontierElement>>();
-    const slot = (screenId: string, key: string, init: () => FrontierElement): FrontierElement => {
-      const m = byScreen.get(screenId) ?? new Map<string, FrontierElement>();
-      byScreen.set(screenId, m);
-      const e = m.get(key) ?? init();
-      m.set(key, e);
-      return e;
-    };
-    const rows = all<{ screen_id: string; description_json: string }>(
-      this.db,
-      `SELECT m.screen_id, o.description_json FROM observations o JOIN screen_members m ON m.observation_id = o.id
-        WHERE o.project_id = ? ORDER BY o.rowid`,
-      projectId,
-    );
-    for (const r of rows) {
-      const d = JSON.parse(r.description_json) as {
-        elements?: { label: string; type: string; region: string | null; confidence: Confidence }[];
-      };
-      for (const el of d.elements ?? []) {
-        if (!el.label?.trim()) continue;
-        const e = slot(r.screen_id, elementKey(el), () => ({
-          screen_id: r.screen_id,
-          key: elementKey(el),
-          label: el.label,
-          type: el.type,
-          region: el.region,
-          confidence: el.confidence,
-          status: 'untried',
-          hover: null,
-        }));
-        if (CONF_RANK[el.confidence] > CONF_RANK[e.confidence]) e.confidence = el.confidence;
-      }
-    }
-    const outcomes = all<Row>(
-      this.db,
-      `SELECT x.*, m.screen_id FROM element_outcomes x JOIN screen_members m ON m.observation_id = x.observation_id
-        WHERE x.project_id = ? ORDER BY x.at, x.id`,
-      projectId,
-    );
-    for (const o of outcomes) {
-      const e = slot(o.screen_id, o.element_key, () => ({
-        screen_id: o.screen_id,
-        key: o.element_key,
-        label: o.label,
-        type: o.type,
-        region: o.region,
-        confidence: (o.confidence_after as Confidence | null) ?? 'medium',
-        status: 'untried',
-        hover: null,
-      }));
-      if (o.probe === 'hover') {
-        e.hover = o.outcome === 'hover_feedback' ? 'feedback' : 'none';
-        if (o.confidence_after) e.confidence = o.confidence_after as Confidence;
-      } else {
-        e.status = (o.outcome === 'dead_control_candidate' ? 'dead_candidate' : o.outcome) as ElementStatus;
-      }
-    }
-    // Where each exit led (by screen name), for "same control leads to X elsewhere".
-    const exitTo = new Map<string, string>();
-    for (const o of outcomes) {
-      if (o.probe !== 'act' || o.outcome !== 'exit' || !o.to_observation_id) continue;
-      const to = one<{ name: string }>(
-        this.db,
-        'SELECT s.name FROM screen_members m JOIN screens s ON s.id = m.screen_id WHERE m.observation_id = ?',
-        o.to_observation_id,
-      );
-      if (to) exitTo.set(`${o.screen_id}#${o.element_key}`, to.name);
-    }
-    const flat = [...byScreen.values()].flatMap((m) => [...m.values()]);
-    const elsewhere = elsewhereOutcomes(flat);
-    const out = new Map<string, FrontierElement[]>();
-    for (const [sid, m] of byScreen) {
-      const list = [...m.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
-      for (const e of list) {
-        const x = elsewhere(e);
-        if (x?.outcome === 'exit') {
-          const src = flat.find((f) => f.key === e.key && f.screen_id !== e.screen_id && f.status === 'exit');
-          x.to = src ? (exitTo.get(`${src.screen_id}#${src.key}`) ?? null) : null;
-        }
-        e.elsewhere = x;
-      }
-      out.set(sid, list);
-    }
-    return out;
+    return this.candidates.elements(projectId);
   }
 
   /**
@@ -256,36 +173,7 @@ export class Steering {
    * only in this build while earlier builds were explored too. The map's own `changed_in_build` wins when set.
    */
   changedScreens(projectId: string, buildId: string | null): Set<string> {
-    const out = new Set<string>();
-    if (!buildId) return out;
-    const rows = all<{ screen_id: string; build_id: string | null; description_json: string }>(
-      this.db,
-      `SELECT m.screen_id, o.build_id, o.description_json FROM observations o JOIN screen_members m ON m.observation_id = o.id
-        WHERE o.project_id = ?`,
-      projectId,
-    );
-    if (!rows.some((r) => r.build_id !== buildId)) return out;
-    const sets = new Map<string, { now: Set<string>; before: Set<string>; seenBefore: boolean; seenNow: boolean }>();
-    for (const r of rows) {
-      const x = sets.get(r.screen_id) ?? { now: new Set<string>(), before: new Set<string>(), seenBefore: false, seenNow: false };
-      sets.set(r.screen_id, x);
-      const keys = ((JSON.parse(r.description_json).elements ?? []) as { label: string; type: string; region: string | null }[]).map(
-        elementKey,
-      );
-      if (r.build_id === buildId) {
-        x.seenNow = true;
-        for (const k of keys) x.now.add(k);
-      } else {
-        x.seenBefore = true;
-        for (const k of keys) x.before.add(k);
-      }
-    }
-    for (const [sid, x] of sets) {
-      if (!x.seenNow) continue;
-      const differs = x.now.size !== x.before.size || [...x.now].some((k) => !x.before.has(k));
-      if (!x.seenBefore || (x.before.size > 0 && differs)) out.add(sid);
-    }
-    return out;
+    return this.candidates.changedScreens(projectId, buildId);
   }
 
   private frontierScreens(projectId: string, buildId: string | null = null): FrontierScreen[] {

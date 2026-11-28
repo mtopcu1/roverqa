@@ -363,6 +363,13 @@ describe('why a queued job waits', () => {
     expect(waits()).toEqual([{ code: 'usage_cap', detail: 'a usage cap is stopping new jobs (Settings → Limits)' }]);
   });
 
+  it('a job behind the last free agent still says it waits for one', () => {
+    agent('agt_wait1');
+    discovery(2);
+    t.ctl.runs.tick();
+    expect(waits()).toEqual([{ code: 'no_agent', detail: expect.any(String) }]);
+  });
+
   it('a job that leaves the queue has no wait reason', () => {
     agent('agt_wait1');
     discovery(1);

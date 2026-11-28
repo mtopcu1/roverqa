@@ -5,8 +5,9 @@
 //
 // Options: --run-copies N (jobs of every run cloned N times into the same run, default 50), --history-copies N
 // (every run cloned N times as new runs, default 4), --only a,b (sections), --iterations N (default 10), --json.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -31,6 +32,10 @@ const { values: args } = parseArgs({
   },
 });
 const N = Number(args.iterations);
+// pngjs is control's dependency, not the repo root's.
+const { PNG } = createRequire(new URL('../../../packages/control/package.json', import.meta.url))('pngjs') as {
+  PNG: { new (o: { width: number; height: number }): { data: Buffer }; sync: { write(png: unknown): Buffer } };
+};
 const RUN = 'run_tb0003';
 
 // ------------------------------------------------------------------------------------------------ setup
@@ -181,6 +186,54 @@ const sections: Record<string, Section> = {
     run_metrics_compute: await time(() => b.ctl.runMetrics.compute(RUN, false)),
     run_report: await time(() => b.ctl.runs.report(RUN)),
   }),
+  /** What an agent waits for between steps: its shortlist (first call, then warm), and the brief a new session gets. */
+  steering: async (b) => {
+    const job = 'job_run3a';
+    const s = b.ctl.memory.steering;
+    const t0 = performance.now();
+    s.shortlist({ job_id: job, screen_id: null, limit: 5 });
+    const first = +(performance.now() - t0).toFixed(2);
+    return {
+      shortlist_first_ms: first,
+      shortlist: await time(() => s.shortlist({ job_id: job, screen_id: null, limit: 5 })),
+      brief: await time(() => s.brief(job)),
+    };
+  },
+  /** 8 observations with full-HD screenshots ingested one after another: time per ingest and the longest event-loop stall. */
+  ingest: async (b) => {
+    const base = loadFixtureBundle().observations[0]!;
+    const shot = (seed: number) => {
+      const png = new PNG({ width: 1920, height: 1080 });
+      let s = seed * 2654435761;
+      for (let i = 0; i < png.data.length; i += 4) {
+        const p = i / 4;
+        const panel = (((p % 1920) >> 7) + (Math.floor(p / 1920) >> 6) + seed) % 3;
+        s = (s * 1103515245 + 12345) >>> 0;
+        const v = panel === 0 ? 245 : panel === 1 ? 225 : ((s >>> 24) & 0x7f) + 64;
+        png.data[i] = png.data[i + 1] = png.data[i + 2] = v;
+        png.data[i + 3] = 255;
+      }
+      return PNG.sync.write(png);
+    };
+    const obs = Array.from({ length: 8 }, (_, i) => {
+      const png = shot(i + 1);
+      const sha = createHash('sha256').update(png).digest('hex');
+      b.ctl.blobs.put(sha, png, 'image/png');
+      return { ...base, id: `obs_bench_hd${i}`, step_id: `stp_bench_hd${i}`, image: { ...base.image, sha256: sha } };
+    });
+    let last = performance.now();
+    let stall = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      stall = Math.max(stall, now - last);
+      last = now;
+    }, 1);
+    const per = await time((i) => b.ctl.map.ingestObservation(obs[i]!), obs.length);
+    // Work that never yields to the timers counts as one stall up to here.
+    stall = Math.max(stall, performance.now() - last);
+    clearInterval(timer);
+    return { ingest_hd: per, max_event_loop_stall_ms: +stall.toFixed(1) };
+  },
   /** 3 live-event clients that never read while 30k job events are published: heap growth and subscribers left. */
   sseStalled: async (b) => {
     const project = loadFixtureBundle().project.id;
@@ -207,6 +260,55 @@ const sections: Record<string, Section> = {
     const subscribers = (b.ctl.bus as unknown as { listeners: Map<string, Set<unknown>> }).listeners.get(project)?.size ?? 0;
     for (const r of readers) await r.cancel().catch(() => {});
     return { heap_growth_mb: +(grown / 2 ** 20).toFixed(1), subscribers_left: subscribers };
+  },
+  /**
+   * The dispatcher with 1,000 queued jobs and no free slot: one dispatch pass, one usage-cap pass, and a burst of
+   * 1,000 usage reports (time to ingest them all, and how many dispatch passes they caused).
+   */
+  tick: async (b) => {
+    const bundle = loadFixtureBundle();
+    b.ctl.runs.link = { isConnected: () => true, sendDurable: () => {} };
+    const run = b.ctl.runs.startRun(bundle.project.id, {
+      fleet: [{ persona_id: 'per_explorer', count: 1000, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const job = b.ctl.store.jobsOfRun(run.id)[0]!;
+    const tickPass = await time(() => b.ctl.runs.tick());
+    const capsPass = await time(() => b.ctl.caps.evaluate());
+    const realTick = b.ctl.runs.tick.bind(b.ctl.runs);
+    let ticks = 0;
+    b.ctl.runs.tick = () => {
+      ticks++;
+      realTick();
+    };
+    const t0 = performance.now();
+    for (let i = 0; i < 1000; i++)
+      b.ctl.usage.ingest([
+        {
+          id: `usg_bench${String(i).padStart(6, '0')}`,
+          project_id: bundle.project.id,
+          at: b.clock.now().toISOString(),
+          source: i % 2 ? 'brain' : 'vision',
+          purpose: 'describe',
+          model: 'bench',
+          agent_id: null,
+          job_id: job.id,
+          session_id: null,
+          persona_id: null,
+          step_id: null,
+          vision_endpoint_id: null,
+          input_tokens: 1000,
+          output_tokens: 100,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          image_count: 1,
+          duration_ms: 1000,
+          cost_usd: null,
+        },
+      ]);
+    const burst = +(performance.now() - t0).toFixed(1);
+    await new Promise((r) => setTimeout(r, 400));
+    b.ctl.runs.tick = realTick;
+    return { dispatch_pass_1000_queued: tickPass, caps_pass: capsPass, usage_burst_1000_ms: burst, usage_burst_ticks: ticks };
   },
   /** Cost per call of a primary-key lookup and of a small join through `one`/`all` (prepare included). */
   statements: async (b) => {
