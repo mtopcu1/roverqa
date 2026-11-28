@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { relTime } from '../../data/format.js';
 import { invalidateAfter } from '../../data/freshness.js';
 import { qk, useApi, useNow, useQ } from '../../data/hooks.js';
+import { useModal } from '../useModal.js';
 import { Viewer, type ViewerAction, type ViewerSlide } from '../viewer/Viewer.js';
 import { type Decision, decide, type PairCall, type ReviewEntry, reviewCounts, undo } from './review.js';
 
@@ -210,27 +211,11 @@ function ReviewSummary({
 }) {
   const doneBtn = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    doneBtn.current?.focus();
-    return () => {
-      if (before?.isConnected) before.focus();
-    };
-  }, []);
+  useModal(box, onClose, { initialFocus: doneBtn });
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === 'Tab') {
-      // Modal: Tab cycles through the dialog's buttons.
-      const els = [...(box.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])];
-      if (!els.length) return;
-      const i = els.indexOf(document.activeElement as HTMLElement);
-      e.preventDefault();
-      els[(i + (e.shiftKey ? -1 : 1) + els.length) % els.length]!.focus();
-    } else if ((e.key === 'z' || e.key === 'Z') && onUndo) {
+    if ((e.key === 'z' || e.key === 'Z') && onUndo) {
       e.preventDefault();
       onUndo();
     }
