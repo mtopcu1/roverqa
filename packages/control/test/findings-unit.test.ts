@@ -522,7 +522,6 @@ describe('evidence and issue formatting', () => {
       roverqa_version: '0.1.0',
     },
     screen_names: new Map(),
-    closest: { number: 7, similarity: 0.41 },
   };
   // The sample finding with recorded actions, as a real filing has them, before any repro cause analysis.
   const sample: Finding = {
