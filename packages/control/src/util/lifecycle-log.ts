@@ -1,14 +1,13 @@
 // Log the lifecycle of runs and jobs from the live events control already publishes, so every path that starts,
 // requeues, fails or ends one is covered without a log call at each site. Field names stay stable across components
 // (run_id, job_id, agent_id, project_id) so one grep finds a job in control, host and agent logs.
-import type { Job, Run } from '@roverqa/shared';
-import type { LogFn } from '../credentials/redact.js';
+import type { Job, Logger, Run } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 
 const RUN_DONE = new Set<Run['status']>(['completed', 'failed', 'cancelled']);
 const JOB_DONE = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 
-export function logLifecycle(bus: EventBus, log: LogFn, jobsOfRun: (runId: string) => number): () => void {
+export function logLifecycle(bus: EventBus, log: Logger, jobsOfRun: (runId: string) => number): () => void {
   const runs = new Map<string, Run['status']>();
   const jobs = new Map<string, Job['status']>();
   return bus.tap((_, e) => {

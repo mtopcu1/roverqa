@@ -1,7 +1,7 @@
 // `roverqa-agent doctor`: checks the machine can run a job and prints a table with a fix for each failed row.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { MIN_VISION_CONTEXT_TOKENS, RECOMMENDED_VISION_CONTEXT_TOKENS, type VisionEndpoint } from '@roverqa/shared';
+import { errorMessage, MIN_VISION_CONTEXT_TOKENS, RECOMMENDED_VISION_CONTEXT_TOKENS, type VisionEndpoint } from '@roverqa/shared';
 import { solidPng } from './image/png.js';
 import { VisionClient } from './vision/client.js';
 
@@ -100,7 +100,7 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
       rows.push({
         check: 'Vision endpoint reachable',
         status: 'fail',
-        detail: (e as Error).message,
+        detail: errorMessage(e),
         fix: 'Start the model server and check the URL, port and firewall from this machine (curl <BASE_URL>/models).',
       });
     }
@@ -157,7 +157,7 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
           rows.push({
             check: 'Vision model is instruct (no thinking)',
             status: 'fail',
-            detail: (e as Error).message.slice(0, 160),
+            detail: errorMessage(e).slice(0, 160),
             fix: 'Check the server log; the model must accept one image per request.',
           });
         }
@@ -233,7 +233,7 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
       rows.push({
         check: 'Control reachable',
         status: 'fail',
-        detail: (e as Error).message,
+        detail: errorMessage(e),
         fix: 'Check the URL, DNS and firewall; agents dial out to control (Tailscale, LAN, reverse proxy or SSH tunnel).',
       });
     }

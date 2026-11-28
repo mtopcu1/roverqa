@@ -8,10 +8,13 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
   CloseCode,
+  errorMessage,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
   HostMessage,
+  type Logger,
+  type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
   type RejectCode,
   SUPPORTED_HOST_PROTOCOL_VERSIONS,
@@ -27,7 +30,7 @@ export interface HostHubDeps {
   hosts: Hosts;
   heartbeatMs: () => number;
   helloTimeoutMs?: number;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
 }
 
 interface Conn {
@@ -49,7 +52,7 @@ export class HostHub implements HostLink {
     d.hosts.link = this;
   }
 
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
 
@@ -121,10 +124,7 @@ export class HostHub implements HostLink {
       try {
         this.onFrame(c, data.toString());
       } catch (e) {
-        const message =
-          e instanceof ZodError
-            ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`
-            : String((e as Error)?.message ?? e);
+        const message = e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
         this.log('warn', 'host protocol error', { host_id: c.hostId, message });
         this.close(c, CloseCode.protocolError, message);
       }

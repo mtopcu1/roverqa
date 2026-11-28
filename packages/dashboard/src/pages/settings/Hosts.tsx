@@ -1,5 +1,7 @@
 // Settings › Agents & hosts: summary cards, the hosts table with a row menu, and the Add host dialog.
+
 import type { Host } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
@@ -407,7 +409,7 @@ function HostMenu({ h }: { h: Host }) {
           </div>
         </div>
       )}
-      {err && mode && <div className="menu-error notice danger">{err instanceof Error ? err.message : String(err)}</div>}
+      {err && mode && <div className="menu-error notice danger">{errorMessage(err)}</div>}
     </div>
   );
 }

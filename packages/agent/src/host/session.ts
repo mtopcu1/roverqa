@@ -7,6 +7,7 @@ import {
   BrainConfig,
   DEFAULT_TIMEOUTS,
   type ElementOutcome,
+  errorMessage,
   type FindingKind,
   type FindingTiming,
   GRACE_CHECK_MS,
@@ -397,7 +398,7 @@ export class SessionHost {
       this.offlineLogged = true;
       return 'offline';
     }
-    const msg = maskCredentials(e instanceof Error ? e.message : String(e), this.ctx.credentials);
+    const msg = maskCredentials(errorMessage(e), this.ctx.credentials);
     this.ctx.log?.(`control error on ${method}: ${msg}`.slice(0, 500));
     return 'error';
   }
@@ -1972,7 +1973,7 @@ export class SessionHost {
         screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
       });
     } catch (e) {
-      return this.reportUngated(a, findingId, shot.ref, (e as Error).message);
+      return this.reportUngated(a, findingId, shot.ref, errorMessage(e));
     }
     // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
     const moved = g.triggerStepId && g.triggerStepId !== this.lastStepId ? g.triggerStepId : null;

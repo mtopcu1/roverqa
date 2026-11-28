@@ -3,6 +3,7 @@
 // sample data answers instead; `?gh=app|pat|none` picks which connection state the page shows.
 import {
   ApiError,
+  errorMessage,
   type GitHubAppDisconnect,
   GitHubAppDisconnect as GitHubAppDisconnectSchema,
   type GitHubAppManifest,
@@ -47,7 +48,7 @@ async function call<S extends z.ZodType>(
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
   } catch (e) {
-    throw new Error(`Cannot reach control: ${(e as Error).message}`);
+    throw new Error(`Cannot reach control: ${errorMessage(e)}`);
   }
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) throw new Error(ApiError.safeParse(data).data?.error.message ?? `HTTP ${res.status}`);
