@@ -204,9 +204,10 @@ export class Findings {
     return f;
   }
 
-  /** Record something that happened to a finding without changing its status (shown in its history). */
+  /** A history entry without a status change (a step that failed and is retried). The same note twice is kept once. */
   note(id: string, actor: Actor, note: string): Finding {
     const cur = this.get(id);
+    if (cur.history.at(-1)?.note === note) return cur;
     this.db
       .prepare('INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, this.now(), cur.status, cur.status, actor, note);

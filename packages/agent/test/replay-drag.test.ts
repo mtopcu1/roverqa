@@ -1,17 +1,9 @@
 // Drag-and-drop replay on a real page: mouse down at the recorded start, move, up at the recorded end.
-// Skipped where Playwright's Chromium isn't installed (CI installs no browsers).
-import { existsSync } from 'node:fs';
+// Skipped where Playwright's Chromium isn't installed (CI installs one: chromium.test.ts fails there without it).
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { performOnPage } from '../src/repro/replay.js';
-
-const hasChromium = (() => {
-  try {
-    return existsSync(chromium.executablePath());
-  } catch {
-    return false;
-  }
-})();
+import { hasChromium } from './helpers/chromium.js';
 
 describe.skipIf(!hasChromium)('drag-and-drop replay', () => {
   it('drags from the recorded start to the recorded end', async () => {

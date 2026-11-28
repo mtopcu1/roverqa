@@ -69,6 +69,8 @@ const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as 
 const AUTO_FILE_FAILED = 'auto-file failed';
 const AUTO_FILE_ATTEMPTS = 5;
 const AUTO_FILE_BACKOFF_MS = 10 * 60_000;
+/** reconcile leaves a finding alone this long after its last change (a verification may still be starting). */
+export const RECONCILE_GRACE_MS = 10 * 60_000;
 /**
  * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
  * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
@@ -336,21 +338,25 @@ export class FindingsPipeline implements FindingsFlow {
     await this.conclude(f.id, job);
   }
 
-  /** Move the finding with the verification's verdict, if the layers reached one. */
+  /**
+   * Move the finding with the verification's verdict, if the layers reached one. The move and clearing the stored
+   * verdict are one transaction: a throw or a crash before it leaves the verdict stored, and reconcile applies it.
+   */
   private async applyVerdict(findingId: string): Promise<void> {
-    const v = this.layers.takeVerdict(findingId);
+    const v = this.layers.pendingVerdict(findingId);
     if (!v) return;
     let f = this.f.get(findingId);
-    if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
-    if (f.status !== 'repro_running') return;
-    if (v.status === 'reproduced') {
-      this.f.transition(f.id, 'reproduced', 'control', v.summary);
-      await this.afterReproduced(f.id);
-    } else if (v.status === 'inconclusive') {
-      this.f.transition(f.id, 'inconclusive', 'control', v.summary, v.reason);
-    } else {
-      this.f.transition(f.id, v.status, 'control', v.summary);
+    if (f.status !== 'repro_queued' && f.status !== 'repro_running') {
+      this.layers.clearVerdict(f.id);
+      return;
     }
+    this.d.db.transaction(() => {
+      if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
+      if (v.status === 'inconclusive') this.f.transition(f.id, 'inconclusive', 'control', v.summary, v.reason);
+      else this.f.transition(f.id, v.status, 'control', v.summary);
+      this.layers.clearVerdict(f.id);
+    })();
+    if (v.status === 'reproduced') await this.confirmReproduced(f.id);
   }
 
   /**
@@ -375,7 +381,7 @@ export class FindingsPipeline implements FindingsFlow {
       this.f.transition(f.id, 'inconclusive', 'control', v.reason, v.reason);
     } else if (v.status === 'reproduced') {
       this.f.transition(f.id, 'reproduced', 'control', summary);
-      await this.afterReproduced(f.id);
+      await this.confirmReproduced(f.id);
     } else {
       this.f.transition(f.id, v.status === 'partial' ? 'flaky' : 'not_reproduced', 'control', summary);
     }
@@ -432,6 +438,20 @@ export class FindingsPipeline implements FindingsFlow {
       await this.serial(f.id, async () => {
         if (this.f.get(f.id).status === 'confirmed') await this.autoFileNow(f.id, failures.length + 1);
       });
+    }
+  }
+
+  /**
+   * The steps after "reproduced" (dedupe, confirm, auto-file). A throw there (an embedder outage) is recorded on the
+   * finding's history; it stays reproduced and the sweep runs the steps again (reconcile).
+   */
+  private async confirmReproduced(id: string): Promise<void> {
+    try {
+      await this.afterReproduced(id);
+    } catch (e) {
+      const note = `confirmation step failed: ${e instanceof Error ? e.message : String(e)}; the sweep retries it`;
+      this.log('warn', 'confirmation of a reproduced finding failed; the sweep retries it', { finding_id: id, error: String(e) });
+      this.f.note(id, 'control', note);
     }
   }
 
@@ -571,8 +591,68 @@ export class FindingsPipeline implements FindingsFlow {
     }
   }
 
+  /**
+   * Finish verifications left half-way by a throw or a restart (the sweep and startup run this):
+   * 1. a layer repro job that ended while nobody handled its end is handled now;
+   * 2. a stored verdict is applied;
+   * 3. a finding left in `reproduced` (its confirmation step threw) runs that step again;
+   * 4. a verifying finding with no repro job left and no verdict ends inconclusive, so the retry policy takes it.
+   * Steps 3 and 4 wait RECONCILE_GRACE_MS after the finding's last change. One finding's failure does not stop the rest.
+   */
+  async reconcile(): Promise<void> {
+    const cutoff = this.d.clock.now().getTime() - RECONCILE_GRACE_MS;
+    const each = async (findingId: string, what: string, fn: () => Promise<void>) => {
+      try {
+        await this.serial(findingId, fn);
+      } catch (e) {
+        this.log('error', `reconcile: ${what} failed`, { finding_id: findingId, error: String(e) });
+      }
+    };
+    const ended = all<{ job_id: string; finding_id: string }>(
+      this.d.db,
+      `SELECT l.job_id, l.finding_id FROM repro_layer_jobs l JOIN jobs j ON j.id = l.job_id
+       WHERE l.done = 0 AND j.status IN ('completed', 'failed', 'cancelled') ORDER BY l.created_at`,
+    );
+    for (const r of ended) await each(r.finding_id, 'an ended repro job', () => this.onReproJob(this.d.store.job(r.job_id)));
+    for (const r of all<{ id: string }>(this.d.db, 'SELECT id FROM findings WHERE pending_verdict_json IS NOT NULL'))
+      await each(r.id, 'a stored verdict', () => this.applyVerdict(r.id));
+    for (const r of all<Row>(this.d.db, "SELECT id, updated_at FROM findings WHERE status = 'reproduced'")) {
+      if (Date.parse(r.updated_at) > cutoff) continue;
+      await each(r.id, 'confirming a reproduced finding', async () => {
+        if (this.f.get(r.id).status === 'reproduced') await this.confirmReproduced(r.id);
+      });
+    }
+    const orphans = all<Row>(
+      this.d.db,
+      `SELECT f.id, f.updated_at FROM findings f
+       WHERE f.status IN ('repro_queued', 'repro_running') AND f.pending_verdict_json IS NULL
+         AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.finding_id = f.id AND j.kind = 'repro'
+                         AND j.status NOT IN ('completed', 'failed', 'cancelled'))`,
+    );
+    for (const r of orphans) {
+      if (Date.parse(r.updated_at) > cutoff) continue;
+      await each(r.id, 'a verification without a job', async () => {
+        let f = this.f.get(r.id);
+        if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
+        if (this.layers.pendingVerdict(f.id) || this.liveReproJob(f.id)) return;
+        const reason = 'verification lost: no repro job is running and no verdict was stored; the retry policy tries again';
+        if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
+        this.f.transition(f.id, 'inconclusive', 'control', reason, reason);
+      });
+    }
+  }
+
+  private liveReproJob(findingId: string): boolean {
+    return !!one(
+      this.d.db,
+      "SELECT 1 FROM jobs WHERE finding_id = ? AND kind = 'repro' AND status NOT IN ('completed', 'failed', 'cancelled')",
+      findingId,
+    );
+  }
+
   /** Retry policy (decision F3): retry flaky/not_reproduced after the wait, drop after the policy's rounds. */
   async sweep(): Promise<void> {
+    await this.reconcile();
     await this.retryAutoFile();
     const policy = this.d.policy();
     const cutoff = this.d.clock.now().getTime() - policy.retry_unconfirmed_after_hours * 3_600_000;
