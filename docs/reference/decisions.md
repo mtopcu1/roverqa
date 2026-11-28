@@ -157,6 +157,16 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
 | DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
 
+## Dashboard accessibility (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| A1 | **`--text-muted` keeps 4.5:1 on app, surface and raised backgrounds in every theme**; text on the accent tint uses `--text-secondary`. `test/tokens.test.ts` enforces both. [`dashboard/src/styles/tokens.css`] | Muted text is body-size text (meta lines, timestamps, hints), so WCAG AA asks 4.5:1, not the 3:1 for large text. |
+| A2 | **Keyboard focus is always visible**: inputs, selects and textareas get a 2 px accent outline on `:focus-visible`, and a zero-specificity `:where(…):focus-visible` rule covers every other control. `test/focus.test.ts` fails any rule that switches the outline off without a `:focus-visible` outline. | The fields set `outline: none` and only changed the border shade, so keyboard users could not see where they were. |
+| A3 | **Long words wrap, single-line cells truncate with a tooltip**: headings, paragraphs, list items, `dd` and cards use `overflow-wrap: anywhere`; the Runs Build column is capped at 18ch with an ellipsis and `title`; the project picker has a `title`. `e2e/long-text.spec.ts` checks it. | Titles and texts come from the agent and the vision model, URLs and build IDs from users: one long value used to widen the whole page. |
+| A4 | **A skip link is the first tab stop**: `Skip to main content` links to `<main id="main" tabIndex={-1}>`, hidden until focused. `e2e/skip-link.spec.ts` checks it. | The sidebar put 13 tab stops before the page content on every page. |
+| A5 | **Card titles are `h2` by default** (`Card as="h3"` for a card inside a titled section); action columns have screen-reader-only header text; a step row's header is its one button, with the sub-step buttons beside it, not inside it. `test/structure.test.tsx` checks all three. | Card titles were `h3` straight under the page `h1`, four tables had empty header cells, and the selected step row was a button containing buttons. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
