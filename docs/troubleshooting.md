@@ -44,6 +44,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
 | Live feed says "No steps yet" | No run is going. Press **Launch** in the sidebar (or `L`). |
 | Banner: "Live updates paused: the connection to control closed" | Control restarted, or a proxy in between returned an error. The dashboard retries by itself (1 s, then up to every 30 s). If it stays, check control is running: `docker compose -f deploy/docker-compose.yml ps control`. When the session has expired, the sign-in form comes back instead. |
+| Health → Agents: "job `<JOB_ID>` on `<AGENT>`: no step for N min" | The agent is connected, but the job made no step for over 10 minutes (a hung brain or browser). Open Live to see the last step. Then stop the job on the Queue page, and read the agent log: `docker logs --tail 100 <AGENT_CONTAINER>`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
 
