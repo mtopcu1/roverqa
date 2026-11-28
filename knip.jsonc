@@ -7,9 +7,10 @@
   "ignore": ["examples/**"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/**/*.{ts,mjs}"],
+      "entry": ["scripts/**/*.{ts,mjs}", "stryker/**/*.mjs"],
       // Repo scripts load these from the package that owns them (createRequire), not from the root.
-      "ignoreDependencies": ["zod", "@playwright/test"]
+      // stryker/run.mjs starts the Stryker CLI with `pnpm exec` and loads the runner plugin by path; the config only type-imports the api package.
+      "ignoreDependencies": ["zod", "@playwright/test", "@stryker-mutator/api", "@stryker-mutator/core", "@stryker-mutator/vitest-runner"]
     },
     "e2e": {
       "entry": [
