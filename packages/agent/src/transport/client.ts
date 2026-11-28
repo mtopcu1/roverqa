@@ -106,6 +106,8 @@ export class ControlClient extends EventEmitter {
   private hbTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private backoff: number;
+  /** The highest seq control has acked. The backoff resets only when this moves (or nothing is pending). */
+  private ackedSeq = 0;
   private readonly rpcs = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
 
   constructor(private readonly opts: ControlClientOptions) {
@@ -182,6 +184,17 @@ export class ControlClient extends EventEmitter {
     });
   }
 
+  private resetBackoff(): void {
+    this.backoff = this.opts.reconnect?.initialMs ?? 1000;
+  }
+
+  /** Control acked up to `seq`: when that is further than before, the connection works again. */
+  private progress(seq: number): void {
+    if (seq <= this.ackedSeq) return;
+    this.ackedSeq = seq;
+    this.resetBackoff();
+  }
+
   private scheduleReconnect(): void {
     const r = this.opts.reconnect;
     if (r === null || this.reconnectTimer) return;
@@ -197,11 +210,15 @@ export class ControlClient extends EventEmitter {
     switch (frame.type) {
       case 'welcome': {
         this.welcomed = true;
-        this.backoff = this.opts.reconnect?.initialMs ?? 1000;
         this.opts.outbox.setIdentity(frame.payload.agent_id, frame.payload.resume_token);
-        // Everything control already stored is acked (and a wiped buffer renumbered after it); resend the rest.
+        // Everything control already stored is acked (and a wiped buffer renumbered after it); resend the rest in seq order.
         this.opts.outbox.resumeFrom(frame.payload.last_agent_seq);
-        for (const f of this.opts.outbox.pending(frame.payload.last_agent_seq)) this.sendRaw(f);
+        const pending = this.opts.outbox.pending(frame.payload.last_agent_seq);
+        // A welcome alone is no progress: control may close again on the same frame (4006). Reset the backoff only
+        // when control stored something new, or there is nothing to resend.
+        if (pending.length === 0) this.resetBackoff();
+        this.progress(frame.payload.last_agent_seq);
+        for (const f of pending) this.sendRaw(f);
         this.startHeartbeat(frame.payload.heartbeat_interval_ms);
         this.emit('welcome', frame.payload);
         this.emit('connected');
@@ -212,6 +229,7 @@ export class ControlClient extends EventEmitter {
         return;
       case 'ack':
         this.opts.outbox.ack(frame.payload.up_to_seq);
+        this.progress(frame.payload.up_to_seq);
         return;
       case 'heartbeat.ack':
         return;
