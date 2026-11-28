@@ -11,7 +11,7 @@ Deeper: [reference/architecture.md](reference/architecture.md) (what each part d
 This quickstart uses **App next to Rover**: TaskBoard runs as a container in the compose stack. The other modes, **App at a URL** and **App inside the agent**, are in [app modes](app-modes.md).
 
 > [!TIP]
-> **Recommended for parallel agents:** the App inside the agent stack. Same `deploy/.env`, one other compose file, and every job gets its own fresh TaskBoard. To start there, do steps 1–4, then go to [a fresh app for every job](#recommended-a-fresh-app-for-every-job) instead of step 5.
+> **Recommended for parallel agents:** the App inside the agent stack. Same `deploy/.env`, one other compose file, and every job gets its own fresh TaskBoard. To start there, do steps 1–5, then go to [a fresh app for every job](#recommended-a-fresh-app-for-every-job) instead of step 6.
 >
 > On macOS or Windows (Docker Desktop)? Read [macOS and Windows](#macos-and-windows) first.
 
@@ -20,7 +20,7 @@ flowchart LR
   subgraph compose["docker compose (one machine)"]
     Control["control + dashboard<br/>:8640"]
     Boot["bootstrap<br/>(runs once)"]
-    Agent["agent<br/>Chromium + claude CLI"]
+    Agent["agent<br/>Chromium + the claude CLI you add"]
     App["TaskBoard sample app<br/>:8080"]
   end
   Vision["Vision model<br/>(self-hosted or OpenRouter)"]
@@ -90,7 +90,9 @@ flowchart LR
 
    You should see all four names, once each.
 
-5. Build and start everything, handing the Claude token to bootstrap once (bash, in the repo). `read -s` keeps the token out of your shell history and off the screen; paste it when asked:
+5. Add the Claude CLI to the agent image: follow [Add the Claude CLI to the agent image](#add-the-claude-cli-to-the-agent-image), then come back here. The Rover agent image does not include it, and without it every job fails at once.
+
+6. Build and start everything, handing the Claude token to bootstrap once (bash, in the repo). `read -s` keeps the token out of your shell history and off the screen; paste it when asked:
 
    ```bash
    read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/docker-compose.yml up -d --build
@@ -104,7 +106,7 @@ flowchart LR
    > [!TIP]
    > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start a run with **Launch** ([start a run](#start-a-run)).
 
-6. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
+7. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
 
    Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and **Settings → Health → Brain** warns.
 
@@ -129,6 +131,47 @@ agent-1      | {"t":"…","level":"info","component":"agent","msg":"job job_… 
 ```
 
 The first step shows up in **Live feed** about 40 seconds after `up` once the images are built.
+
+## Add the Claude CLI to the agent image
+
+The Rover agent image does not include the Claude CLI (`claude`) that runs the brain. You add it in your own image, built `FROM` the Rover agent image, and point the stack at that image. You install and use the CLI under Anthropic's own terms, with your own account.
+
+Without it, every job fails at once with `Claude CLI not found on this agent`, and **Settings → Health → Agents** shows the same reason.
+
+1. **Build the Rover agent image** (bash, in the repo):
+
+   ```bash
+   docker build -f deploy/agent.Dockerfile -t roverqa/agent .
+   ```
+
+2. **Write the Dockerfile for your image**: create `../roverqa-agent-claude/Dockerfile`, next to the repo and not in it (any editor):
+
+   ```dockerfile
+   FROM roverqa/agent
+   RUN npm install -g @anthropic-ai/claude-code
+   ```
+
+3. **Build your image** (bash, in the repo):
+
+   ```bash
+   docker build -t roverqa-agent-claude ../roverqa-agent-claude
+   ```
+
+4. **Point the stack at your image.** Add this line to `deploy/.env` (any editor). Both compose stacks then build their agent image on top of yours:
+
+   ```bash
+   ROVERQA_AGENT_BASE=docker-image://roverqa-agent-claude
+   ```
+
+   Agent hosts on other machines need the same image there ([agent hosts](agent-hosts.md#set-the-agent-image)).
+
+Check it works (bash):
+
+```bash
+docker run --rm --entrypoint claude roverqa-agent-claude --version
+```
+
+You should see a version line that ends in `(Claude Code)`. Once the stack runs, the same command works inside the agent container: `docker compose -f deploy/docker-compose.yml exec agent claude --version`.
 
 ## Start a run
 
@@ -162,7 +205,7 @@ Measured on a 4-core VPS with 15 GB RAM:
 | `taskboard` | `roverqa/taskboard-sample` | 8080 | The sample app the agent explores, reset before every session |
 | `taskboard-verify` | `roverqa/taskboard-sample` | none | A second TaskBoard for verification (repro) jobs, so a repro never resets the app the agent is exploring |
 | `bootstrap` | `roverqa/control` | none | Runs once per `up`: vision key and Claude token into **Settings → Secrets**, vision endpoint, project (control seeds the ten preset personas), test credentials, agent token |
-| `agent` | `roverqa/agent-sample` = `roverqa/agent` + your stage 2 | none | Chromium + Midscene + `claude` CLI |
+| `agent` | `roverqa/agent-sample` = `roverqa/agent` (or your image from `ROVERQA_AGENT_BASE`) + your stage 2 | none | Chromium + Midscene, and the `claude` CLI from your image ([add it](#add-the-claude-cli-to-the-agent-image)) |
 
 Each TaskBoard is an app instance with its own reset URL (`POST /__reset`): one job per instance at a time ([one app per agent](app-modes.md#one-app-per-agent)). For two agents, each with its own TaskBoard (bash, in the repo):
 
@@ -186,7 +229,7 @@ flowchart LR
   Sup -- "start / remove" --> J3["job 3: agent + TaskBoard"]
 ```
 
-1. **Stop the quickstart stack** if you started it in step 5 (bash, in the repo). Both stacks use port 8640. Skip this if you came here after step 4:
+1. **Stop the quickstart stack** if you started it in step 6 (bash, in the repo). Both stacks use port 8640. Skip this if you came here after step 5:
 
    ```bash
    docker compose -f deploy/docker-compose.yml down
@@ -199,7 +242,7 @@ flowchart LR
    ```
    - `<MAX_AGENTS>`: agent containers at once on this machine. Default `3`. Each runs its own Chromium and app: fit it to the machine's CPU and RAM.
 
-3. **Start it** (bash, in the repo), with the Claude token as in step 5 above:
+3. **Start it** (bash, in the repo), with the Claude token as in step 6 above:
 
    ```bash
    read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/app-inside-agent.yml up -d --build
@@ -224,15 +267,15 @@ Rover is developed and tested on Linux. Docker Desktop runs the same stacks; the
 | 3: copy settings | same as bash | `Copy-Item deploy/.env.example deploy/.env` |
 | 4: encryption key | `openssl rand -hex 32` | `[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))` |
 | 4: vision server on this machine | `host.docker.internal` | `host.docker.internal` |
-| 5: start with the token | see below | see below |
+| 6: start with the token | see below | see below |
 
-Step 5 on macOS (zsh, the default shell: its `read` takes the prompt differently from bash):
+Step 6 on macOS (zsh, the default shell: its `read` takes the prompt differently from bash):
 
 ```bash
 read -rs 'CLAUDE_CODE_OAUTH_TOKEN?Claude token: ' && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-Step 5 on Windows (PowerShell, in the repo):
+Step 6 on Windows (PowerShell, in the repo):
 
 ```powershell
 $env:CLAUDE_CODE_OAUTH_TOKEN = Read-Host 'Claude token' -MaskInput; docker compose -f deploy/docker-compose.yml up -d --build; Remove-Item Env:CLAUDE_CODE_OAUTH_TOKEN
@@ -266,13 +309,15 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 |---|---|
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | You skipped step 3/4: create `deploy/.env` from `deploy/.env.example`. |
 | `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` (or `401 … wrong password`) | The password was changed in the dashboard after control started. Run `docker compose -f deploy/docker-compose.yml up -d --force-recreate control`: control applies the `deploy/.env` value at start, then run `up -d` again. |
-| Build fails with `self-signed certificate in certificate chain` or apt can't reach its mirrors | Your network re-signs or filters HTTPS (corporate proxy). Build on a network without it, or set `ROVERQA_AGENT_BASE` to the published agent image ([.env.example](../deploy/.env.example)) to skip the heaviest build. |
+| Build fails with `self-signed certificate in certificate chain` or apt can't reach its mirrors | Your network re-signs or filters HTTPS (corporate proxy). Build on a network without it, or skip the heaviest build: in [Add the Claude CLI](#add-the-claude-cli-to-the-agent-image), skip step 1 and write `FROM ghcr.io/mtopcu1/roverqa/agent:<VERSION>` in step 2. |
 | **Settings → Health**, embedder row: `ENOTFOUND huggingface.co` or `fetch failed` | Control downloads the embedder from `huggingface.co` on first start. Allow that host, then restart control. |
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
-| Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 5 again. |
+| Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 6 again. |
+| Job fails with `Claude CLI not found on this agent`, no steps; **Settings → Health → Agents** fails with the same reason | The agent image has no `claude`. [Add the Claude CLI to the agent image](#add-the-claude-cli-to-the-agent-image), then run `up -d --build` again. |
+| `pull access denied` for `roverqa-agent-claude` during `up --build` | Your Docker builder can't see local images (a `docker-container` builder). Run `docker buildx use default`, then build again. |
 | Job fails with `Claude token missing or invalid` (or Live feed: `claude exited with code 1`), no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
-| `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then press **Launch** in the sidebar (or repeat step 5). |
+| `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then press **Launch** in the sidebar (or repeat step 6). |
 | **Settings → Health**, vision row: `context <N> < 24000` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
@@ -299,6 +344,7 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_CRED_EMAIL`, `ROVERQA_CRED_PASSWORD` | TaskBoard demo account | Test credentials, typed by the agent as `{{cred:email}}` / `{{cred:password}}` |
 | `ROVERQA_PUBLIC_URL` | `http://localhost:8640` | Control's URL as users and hosts reach it (used in **Add host** commands) |
 | `ROVERQA_AGENT_NAME` | `compose-agent-1` | The compose agent's name in the dashboard |
+| `ROVERQA_AGENT_BASE` | the stack's own `agent-base` build | The image the stack's agent image builds on. Set it to your image with the Claude CLI ([add it](#add-the-claude-cli-to-the-agent-image)) or to a published release, `docker-image://ghcr.io/mtopcu1/roverqa/agent:<VERSION>` |
 | `ROVERQA_PORT`, `TASKBOARD_PORT` | `8640`, `8080` | Host ports |
 | `TASKBOARD_2_PORT` | `8081` | Host port of the second TaskBoard, with `-f deploy/two-agents.yml` |
 | `ROVERQA_APP_INSTANCES` | the sample TaskBoards | App instances, one job each at a time ([several instances](add-your-app.md#give-rover-several-app-instances)) |

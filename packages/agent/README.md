@@ -25,7 +25,7 @@ flowchart LR
 ## Before you start
 
 - Node 22 and pnpm (see the repo root `README.md`).
-- The Claude Code CLI (`claude`) installed. The token comes from control with each job: store it once in **Settings → Secrets** as `CLAUDE_CODE_OAUTH_TOKEN` ([docs/settings.md](../../docs/settings.md#steps)). Rover never logs in for you.
+- The Claude Code CLI (`claude`) installed. Rover QA does not include it, not in the agent image either: [add it](../../docs/quickstart.md#add-the-claude-cli-to-the-agent-image). Without it, a job fails at once with `Claude CLI not found on this agent`. The token comes from control with each job: store it once in **Settings → Secrets** as `CLAUDE_CODE_OAUTH_TOKEN` ([docs/settings.md](../../docs/settings.md#steps)). Rover never logs in for you.
 - An agent token from control (`scope: "agent"`, see below).
 - An OpenAI-compatible vision endpoint serving an **instruct** VL model with ≥ 24k context (see [docs/vision-model-setup.md](../../docs/vision-model-setup.md)).
 

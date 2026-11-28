@@ -76,7 +76,10 @@ describe('doctor', () => {
       chromiumPath: () => '/x',
     });
     expect(rows.find((r) => r.check === 'Vision endpoint reachable')?.status).toBe('fail');
-    expect(rows.find((r) => r.check === 'Claude CLI installed')?.status).toBe('fail');
+    const cli = rows.find((r) => r.check === 'Claude CLI installed');
+    expect(cli).toMatchObject({ status: 'fail', detail: 'nope not found' });
+    // The agent image does not include the CLI: the fix points at the doc section that adds it.
+    expect(cli?.fix).toContain('docs/quickstart.md#add-the-claude-cli-to-the-agent-image');
     expect(rows.find((r) => r.check === 'Control reachable')?.status).toBe('skip');
   });
 

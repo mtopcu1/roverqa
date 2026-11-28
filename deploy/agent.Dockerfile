@@ -1,4 +1,6 @@
-# Rover QA agent base image (`roverqa/agent`): the agent CLI, Chromium for Playwright + Midscene, and the claude CLI.
+# Rover QA agent base image (`roverqa/agent`): the agent CLI and Chromium for Playwright + Midscene.
+# It does not include the Claude CLI that runs the brain: you add it in your own image on top of this one
+# (docs/quickstart.md#add-the-claude-cli-to-the-agent-image). Without it, a job fails at once and says so.
 # Build (repo root):  docker build -f deploy/agent.Dockerfile -t roverqa/agent .
 # Your app image adds a second stage on top (FROM roverqa/agent); see deploy/agent-app.Dockerfile.
 # Secrets never go into the image: CLAUDE_CODE_OAUTH_TOKEN and ROVERQA_AGENT_TOKEN arrive as env at run time.
@@ -28,7 +30,6 @@ RUN pnpm install --frozen-lockfile --prod --filter @roverqa/agent...
 
 # ---- runtime
 FROM node:22-bookworm-slim AS agent
-ARG CLAUDE_CODE_VERSION=latest
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     ROVERQA_BUFFER_DIR=/var/lib/roverqa/buffer \
@@ -43,10 +44,8 @@ COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 COPY --from=build /app/packages/agent/package.json ./packages/agent/
 COPY --from=build /app/packages/agent/dist ./packages/agent/dist
 COPY --from=build /app/packages/agent/bin ./packages/agent/bin
-# Chromium + its system libraries, at the Playwright version the agent pins; then the claude CLI.
+# Chromium + its system libraries, at the Playwright version the agent pins.
 RUN node packages/agent/node_modules/playwright/cli.js install --with-deps chromium \
- && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
- && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /app/packages/agent/bin/roverqa-agent.mjs /usr/local/bin/roverqa-agent \
  && mkdir -p /var/lib/roverqa/buffer /shared && chown -R node:node /var/lib/roverqa /shared \
@@ -69,7 +68,7 @@ CMD ["run"]
 
 # OCI metadata, last so it never invalidates the cached layers above. The release workflow adds version etc.
 LABEL org.opencontainers.image.title="roverqa-agent" \
-      org.opencontainers.image.description="Rover QA agent base image: agent CLI, Chromium and the claude CLI" \
+      org.opencontainers.image.description="Rover QA agent base image: agent CLI and Chromium" \
       org.opencontainers.image.source="https://github.com/mtopcu1/roverqa" \
       org.opencontainers.image.url="https://github.com/mtopcu1/roverqa" \
       org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \

@@ -185,6 +185,49 @@ describe('job runner against a mock control', () => {
     expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
   });
+  it('fails fast, before the browser or the app reset, when the agent has no Claude CLI', async () => {
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+    };
+    let browsers = 0;
+    let resets = 0;
+    const a = assignment(vision.url, { minutes: 5 });
+    for (const claudeBin of ['/nonexistent/claude', 'roverqa-no-such-claude']) {
+      sent.length = 0;
+      const r = await new JobRunner({
+        assignment: a,
+        link,
+        agentId: 'agt_mock0003',
+        platform: 'linux-container',
+        appUrl: 'http://127.0.0.1:1/',
+        claudeBin,
+        mcpCommand: { command: 'unused', args: [] },
+        makeHands: async () => {
+          browsers++;
+          return new FakeHands(SCREENS.list, []);
+        },
+        resetApp: async () => {
+          resets++;
+        },
+        vision: new VisionClient(a.vision.insight),
+        env: { ...process.env, PATH: '/nonexistent-bin' },
+      }).run();
+      expect(r).toMatchObject({ status: 'failed', sessions: 0, steps: 0, brain: null });
+      expect(r.detail).toMatch(/^Claude CLI not found/);
+      expect(r.detail).toContain(claudeBin);
+      expect(r.detail).toContain('docs/quickstart.md#add-the-claude-cli-to-the-agent-image');
+      expect(r.detail).toContain('ROVERQA_CLAUDE_BIN');
+      expect(sent.map((f) => f.type)).toEqual(['job.status']);
+      expect(sent[0]!.payload).toMatchObject({ status: 'failed', detail: r.detail });
+    }
+    expect(browsers).toBe(0);
+    expect(resets).toBe(0);
+  });
   it("sends the brain's stderr and the job's warnings to control's log with the job id", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-stderr-'));
     const logs: { level: string; message: string; jobId: string | null }[] = [];

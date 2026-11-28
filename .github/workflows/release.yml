@@ -38,7 +38,7 @@ jobs:
           - image: agent
             dockerfile: deploy/agent.Dockerfile
             title: roverqa-agent
-            description: "Rover QA agent base image: agent CLI, Chromium and the claude CLI"
+            description: "Rover QA agent base image: agent CLI and Chromium"
           - image: host
             dockerfile: deploy/host/Dockerfile
             title: roverqa-host
