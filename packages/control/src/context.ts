@@ -235,7 +235,13 @@ export class Control {
       }
     };
     // New usage → re-check caps and act now, not on the next tick.
-    this.usage.onChange = () => this.runs.tick();
+    // A limit sample (rare) can trip or clear the account caps: tick now. Usage records (about two per agent step)
+    // can only trip a vision-call cap: caps check that at once, and dispatch runs at most once per 250 ms.
+    this.usage.onChange = (what) => {
+      if (what === 'limits') return this.runs.tick();
+      this.caps.onUsage();
+      this.runs.scheduleTick();
+    };
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -319,6 +325,7 @@ export class Control {
 
   close(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.runs.close();
     this.pipeline.close();
     this.map.close();
     this.hostHub.closeAll();

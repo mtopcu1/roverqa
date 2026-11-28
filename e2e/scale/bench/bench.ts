@@ -261,6 +261,55 @@ const sections: Record<string, Section> = {
     for (const r of readers) await r.cancel().catch(() => {});
     return { heap_growth_mb: +(grown / 2 ** 20).toFixed(1), subscribers_left: subscribers };
   },
+  /**
+   * The dispatcher with 1,000 queued jobs and no free slot: one dispatch pass, one usage-cap pass, and a burst of
+   * 1,000 usage reports (time to ingest them all, and how many dispatch passes they caused).
+   */
+  tick: async (b) => {
+    const bundle = loadFixtureBundle();
+    b.ctl.runs.link = { isConnected: () => true, sendDurable: () => {} };
+    const run = b.ctl.runs.startRun(bundle.project.id, {
+      fleet: [{ persona_id: 'per_explorer', count: 1000, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const job = b.ctl.store.jobsOfRun(run.id)[0]!;
+    const tickPass = await time(() => b.ctl.runs.tick());
+    const capsPass = await time(() => b.ctl.caps.evaluate());
+    const realTick = b.ctl.runs.tick.bind(b.ctl.runs);
+    let ticks = 0;
+    b.ctl.runs.tick = () => {
+      ticks++;
+      realTick();
+    };
+    const t0 = performance.now();
+    for (let i = 0; i < 1000; i++)
+      b.ctl.usage.ingest([
+        {
+          id: `usg_bench${String(i).padStart(6, '0')}`,
+          project_id: bundle.project.id,
+          at: b.clock.now().toISOString(),
+          source: i % 2 ? 'brain' : 'vision',
+          purpose: 'describe',
+          model: 'bench',
+          agent_id: null,
+          job_id: job.id,
+          session_id: null,
+          persona_id: null,
+          step_id: null,
+          vision_endpoint_id: null,
+          input_tokens: 1000,
+          output_tokens: 100,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          image_count: 1,
+          duration_ms: 1000,
+          cost_usd: null,
+        },
+      ]);
+    const burst = +(performance.now() - t0).toFixed(1);
+    await new Promise((r) => setTimeout(r, 400));
+    b.ctl.runs.tick = realTick;
+    return { dispatch_pass_1000_queued: tickPass, caps_pass: capsPass, usage_burst_1000_ms: burst, usage_burst_ticks: ticks };
+  },
   /** Cost per call of a primary-key lookup and of a small join through `one`/`all` (prepare included). */
   statements: async (b) => {
     const calls = 20_000;
