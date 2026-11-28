@@ -3,10 +3,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CloseCode, type HostResources, HOST_CONTAINER_LABELS as L } from '@roverqa/shared';
+import { CloseCode, type HostResources, imageRepository, HOST_CONTAINER_LABELS as L, splitImage } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Docker, demuxLogs, imageRepository, splitImage } from '../src/docker.js';
-import { parseDoctorTable } from '../src/doctor.js';
+import { Docker, demuxLogs } from '../src/docker.js';
+import { parseDoctorJson, parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
 import { FakeDocker, FakeSocket, muxed } from './fakes.js';
 
@@ -157,6 +157,40 @@ describe('enrollment', () => {
     await expect(sup.credential()).rejects.toThrow(/already used/);
   });
 
+  it("a join that fails on control's side (5xx) is not fatal: the run loop retries it", async () => {
+    for (const joinStatus of [500, 502, 503]) {
+      const { sup, joins } = setup({ joinStatus });
+      const err = await sup.credential().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(FatalError);
+      // Nothing was stored: the next try joins again with the same token.
+      await sup.credential().catch(() => {});
+      expect(joins).toHaveLength(2);
+    }
+  });
+
+  it('a join that never reaches control (network error) is not fatal either', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
+    dirs.push(stateDir);
+    const sup = new Supervisor({
+      controlUrl: 'http://control.example:8640',
+      joinToken: 'rqj_jointoken',
+      joinTokenFile: null,
+      stateDir,
+      docker: new Docker(new FakeDocker().transport),
+      version: '0.1.0',
+      agentNetwork: 'roverqa',
+      selfContainerId: null,
+      fetch: (async () => {
+        throw new TypeError('fetch failed');
+      }) as unknown as typeof fetch,
+      log: () => {},
+    });
+    const err = await sup.credential().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(FatalError);
+  });
+
   it('dials out with the credential and says hello with resources, docker state and containers', async () => {
     const { sup, sockets, docker } = setup();
     docker.images.add(IMAGE);
@@ -186,6 +220,25 @@ describe('enrollment', () => {
     await until(() => sockets.length === 2);
     sockets[1]!.serverClose(CloseCode.badToken);
     await expect(again).rejects.toThrow(FatalError);
+  });
+
+  it('a supervisor version control does not support (4002) stops it instead of reconnecting forever', async () => {
+    const { sup, sockets } = setup();
+    const done = sup.connect();
+    await until(() => sockets.length === 1);
+    sockets[0]!.serverClose(CloseCode.versionUnsupported);
+    await expect(done).rejects.toThrow(FatalError);
+    await expect(done).rejects.toThrow(/supervisor version/);
+  });
+
+  it('a normal or going-away close is not fatal: the run loop reconnects', async () => {
+    const { sup, sockets } = setup();
+    for (const [i, code] of [1000, 1001, 1006].entries()) {
+      const done = sup.connect();
+      await until(() => sockets.length === i + 1);
+      sockets[i]!.serverClose(code);
+      await expect(done).resolves.toBe(code);
+    }
   });
 });
 
@@ -759,6 +812,46 @@ describe('doctor', () => {
     expect(add.mock.calls.map(([c]) => c.Env).find((e) => e?.includes('ROVERQA_AGENT_TOKEN=doctor-only'))).toContain(
       'ROVERQA_DOCTOR_PER_JOB=1',
     );
+  });
+
+  it('reads the agent doctor JSON line whole: long details, skips, lines around it', () => {
+    const long = `vision endpoint answered 503 ${'x'.repeat(200)}`;
+    const out = [
+      'some warning on stderr',
+      JSON.stringify({
+        roverqa_doctor: 1,
+        checks: [
+          { check: 'Vision endpoint', status: 'fail', detail: long, fix: 'Check the endpoint.' },
+          { check: 'Claude token', status: 'skip', detail: 'control hands it out with each job', fix: null },
+        ],
+      }),
+      '',
+    ].join('\n');
+    expect(parseDoctorJson(out)).toEqual([
+      { check: 'Vision endpoint', status: 'fail', detail: long, fix: 'Check the endpoint.' },
+      { check: 'Claude token', status: 'ok', detail: 'skipped: control hands it out with each job', fix: null },
+    ]);
+    expect(parseDoctorJson(DOCTOR_TABLE)).toBeNull(); // an older agent image: the table parser takes over
+  });
+
+  it('asks the agent for JSON and runs the doctor container like a job container (Init, /dev/shm)', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    const long = 'y'.repeat(150);
+    docker.doctorOutput = JSON.stringify({ roverqa_doctor: 1, checks: [{ check: 'Browser', status: 'ok', detail: long, fix: null }] });
+    const add = vi.spyOn(docker, 'add');
+    const { ws } = await connect();
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    expect(ws.of('doctor.result')[0]!.payload.report.checks.at(-1)).toEqual({
+      check: 'agent: Browser',
+      status: 'ok',
+      detail: long,
+      fix: null,
+    });
+    const spec = add.mock.calls.map(([c]) => c).find((c) => c.Labels?.[L.kind] === 'doctor')!;
+    expect(spec.Env).toContain('ROVERQA_DOCTOR_JSON=1');
+    expect(spec.HostConfig).toMatchObject({ Init: true, ShmSize: 1024 * 1048576, NetworkMode: 'roverqa' });
   });
 
   it('docker unreachable and a missing image come back as failing checks with fixes', async () => {

@@ -24,6 +24,7 @@ sequenceDiagram
 
 - The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600), written atomically. A credential file it can't read is renamed to `credential.json.unreadable-<ms>` and treated as missing: the supervisor joins again if it has a join token. The compose bootstrap re-adds the host only when that file is missing and the host is not online.
 - The host socket is not durable: every `host.status` carries the full container list, and control reconciles (missing containers → job failed, unknown containers → stopped).
+- While a host reports Docker unreachable (a daemon restart or upgrade), control doesn't reconcile: the host shows the error and its jobs keep running. If Docker is still unreachable after 6 min (`DOCKER_DOWN_GRACE_MS`), the host's jobs fail with "Docker on this host has been unreachable for N min".
 - Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute.
 - On SIGTERM or SIGINT (`docker stop`, Ctrl-C) the supervisor closes its socket with a normal close and exits 0 at once. Agent containers keep running; the next supervisor takes them over after its welcome.
 - Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
@@ -99,13 +100,19 @@ On every connect, the supervisor removes agent and doctor containers with its ho
 > [!NOTE]
 > A bad value (a URL that isn't http(s), a non-number `ROVERQA_AGENT_SHM_MB`) stops the supervisor at start with exit code 2 and `bad environment: <VARIABLE>: <reason>` in its log.
 
-Control side: `ROVERQA_HOST_IMAGE` (default `roverqa/host:latest`) is the image the **Add host** command uses.
+Control side: `ROVERQA_HOST_IMAGE` is the image the **Add host** command uses. Both compose stacks set it to `${ROVERQA_IMAGE_PREFIX}/host:${ROVERQA_VERSION}` (from `deploy/compose.base.yml`); without it control uses `roverqa/host:latest`.
 
 The supervisor talks to the Docker Engine API directly and negotiates the API version, so Docker 29 (minimum API 1.44) works.
 
 ## Doctor on a host
 
 **Doctor** runs host checks plus `roverqa-agent doctor` in a throwaway container of the agent image with `ROVERQA_DOCTOR_PER_JOB=1`. That skips what control hands out per job (vision endpoint, Claude token) and checks control on the same URL the agents use.
+
+| Detail | Behaviour |
+|---|---|
+| Output | The supervisor sets `ROVERQA_DOCTOR_JSON=1` and reads the agent's JSON line (`roverqa-agent doctor --json` prints the same), so every detail arrives whole. An agent image older than that prints only the table; the supervisor reads the table then, with details cut at 60 characters |
+| Skipped checks | Shown as ok with a detail that starts with `skipped:` |
+| Container | Same `HostConfig` as a job container (`Init`, `/dev/shm` size, network), so the browser check sees what a job sees |
 
 ## Platforms
 

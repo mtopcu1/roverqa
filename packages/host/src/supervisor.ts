@@ -23,11 +23,12 @@ import {
   type HostMessage,
   type HostResources,
   type HostRuntimeConfig,
+  imageRepository,
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
 import { CredentialStore, type StoredCredential } from './credential-store.js';
-import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
+import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
@@ -763,12 +764,17 @@ export class Supervisor {
         [HOST_CONTAINER_LABELS.host]: this.cred!.host_id,
         [HOST_CONTAINER_LABELS.job]: a.job_id,
       },
-      HostConfig: {
-        // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
-        Init: true,
-        ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
-        ...(network ? { NetworkMode: network } : {}),
-      },
+      HostConfig: this.agentHostConfig(network),
+    };
+  }
+
+  /** HostConfig of agent containers; the doctor's throwaway container uses it too. */
+  private agentHostConfig(network: string | null): Record<string, unknown> {
+    return {
+      // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
+      Init: true,
+      ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
+      ...(network ? { NetworkMode: network } : {}),
     };
   }
 
@@ -883,7 +889,7 @@ export class Supervisor {
         docker: this.o.docker,
         hostId: this.cred!.host_id,
         agentControlUrl: this.o.agentControlUrl ?? this.o.controlUrl,
-        agentNetwork: network,
+        hostConfig: this.agentHostConfig(network),
         diskFreeMb: () => this.resources().disk_free_mb,
         now: () => this.now(),
         ensureImage: (image) => this.ensureImage(image),

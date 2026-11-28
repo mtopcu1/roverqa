@@ -104,6 +104,37 @@ describe('control with a database file', () => {
     expect(again.secrets.resolve('secret:GITHUB_TOKEN')).toBe(VALUE);
     again.close();
   });
+
+  it('keeps redacting stored values after a restart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-ctl-'));
+    const key = randomBytes(32).toString('hex');
+    const first = open(key);
+    first.secrets.putSecret('GITHUB_TOKEN', {
+      value: VALUE,
+      kind: 'token',
+      description: '',
+      label: null,
+      expires_at: null,
+      mask_in_screenshots: true,
+    });
+    first.store.putProject(fixtures().project);
+    first.secrets.put('prj_taskboard', 'demo-user', 'p4ssw0rd-demo', '', true);
+    first.close();
+    const lines: string[] = [];
+    const again = new Control({
+      dbPath: join(dir, 'control.db'),
+      embedder: new HashEmbedder(),
+      log: (l, m, e) => lines.push(JSON.stringify({ l, m, e })),
+      config: { data_dir: dir },
+      encryptionKey: key,
+    });
+    again.log('error', `agent said: ${VALUE} and p4ssw0rd-demo`, { detail: [VALUE] });
+    again.close();
+    const out = lines.join('\n');
+    expect(out).toContain(REDACTED);
+    expect(out).not.toContain(VALUE);
+    expect(out).not.toContain('p4ssw0rd-demo');
+  });
 });
 
 describe('secrets API', () => {
@@ -137,6 +168,15 @@ describe('secrets API', () => {
     expect(everything).not.toContain('cred-value');
     expect((await t.call('DELETE', '/api/v1/settings/secrets/GITHUB_TOKEN?force=true')).status).toBe(200);
     expect(t.ctl.secrets.resolve('secret:GITHUB_TOKEN')).toBeNull();
+  });
+
+  it('scrubs a value resolved from an env: ref from log lines', () => {
+    const lines: string[] = [];
+    t = testControl({ log: (level, msg, extra) => lines.push(JSON.stringify({ level, msg, ...extra })) });
+    expect(t.ctl.secrets.resolve('env:ROVERQA_TEST_FOO', { ROVERQA_TEST_FOO: 'supersecret-from-env' })).toBe('supersecret-from-env');
+    t.ctl.log('warn', 'vision answered 401 for key supersecret-from-env', { detail: 'Bearer supersecret-from-env' });
+    expect(lines.join('\n')).not.toContain('supersecret-from-env');
+    expect(lines.at(-1)).toContain('[redacted]');
   });
 
   it('resolves refs only at the point of use', () => {
