@@ -174,6 +174,16 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | A4 | **A skip link is the first tab stop**: `Skip to main content` links to `<main id="main" tabIndex={-1}>`, hidden until focused. `e2e/skip-link.spec.ts` checks it. | The sidebar put 13 tab stops before the page content on every page. |
 | A5 | **Card titles are `h2` by default** (`Card as="h3"` for a card inside a titled section); action columns have screen-reader-only header text; a step row's header is its one button, with the sub-step buttons beside it, not inside it. `test/structure.test.tsx` checks all three. | Card titles were `h3` straight under the page `h1`, four tables had empty header cells, and the selected step row was a button containing buttons. |
 
+## M1 hardening: job lifecycle
+
+| # | Decision | Reason |
+|---|---|---|
+| LC1 | **At startup every agent is `offline` until it reconnects**; one without a heartbeat gets "now". The lost-agent sweep also counts an agent with no heartbeat from its job's start. [`control/src/ws/hub.ts markAllOffline`, `control/src/runs/app-instances.ts sweep`] | After a crash the rows still said `busy`: jobs and runs of an agent that never came back stayed `running` forever. |
+| LC2 | **One end-of-job step in `Runs`.** Every way a job ends (agent status, cannot assign, failed on rejection, cancelled while queued) frees the agent, releases the host slot and claims, and ends the run when its last job ends. The run's stop reason (`timeout`, `manual_stop`, `usage_cap`) is stored on the run row (migration 0022). The `job.assign` outbox row is written inside the assignment transaction. [`control/src/runs/runs.ts endJob`] | Paths that skipped a step left runs `queued`/`running` forever, or an agent `busy` with a job it never got; the stop reason was lost on a restart. |
+| LC3 | **`stopping` ends after `stop_grace_ms` + 2 min**: the job fails with `agent did not stop within N s` and its agent and slot are freed. The time `job.stop` was sent is stored (`jobs.stop_requested_at`, migration 0023). An `assigned` job whose agent never connects is caught by the lost-agent sweep (LC1). [`control/src/runs/runs.ts enforceTimeouts`] | An agent that heartbeats `busy` but never confirms a stop held its job, slot and run forever. |
+| LC4 | **Rejections are stored** (`job_rejections`, migration 0024). A rejected job is not offered to that agent again, also after a restart, and the queued job shows `rejected by N agents: <reason>`. Rejected by 3 different agents → `failed` (`rejected by every agent (3): <reason>`). `agent paused` doesn't count. [`control/src/runs/runs.ts onJobRejected`] | A job that every agent rejects was requeued forever with no reason shown; after a restart the cycle started again. |
+| LC5 | **Repro jobs have a deadline of 60 min** from their start. At the deadline control sends `job.stop`; the job ends with `repro timed out after 60 min (<agent detail>)`, and its layer counts it like a lost job (`inconclusive`, retried). An agent that doesn't stop is caught by LC3. [`control/src/runs/runs.ts deadline`] | A hung browser, brain or vision call held the finding in `repro_running` and the agent forever. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
