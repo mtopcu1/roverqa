@@ -61,7 +61,9 @@ function RunList() {
               <th>Screens</th>
               <th>Findings</th>
               <th>Tokens (brain / vision)</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>

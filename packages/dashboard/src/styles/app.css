@@ -809,14 +809,28 @@ main:focus-visible {
 
 .step-row {
   padding: 10px 0 12px;
+}
+
+.step-head {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
   cursor: pointer;
+}
+
+.step-head .step-screen {
+  display: block;
+  margin-top: 2px;
 }
 
 .step-row + .step-row {
   border-top: 1px solid var(--border-default);
 }
 
-.step-row:hover .step-instr {
+.step-head:hover .step-instr {
   color: var(--text-strong);
 }
 

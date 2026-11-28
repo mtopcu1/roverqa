@@ -145,34 +145,34 @@ export function StepList({
           const open = selected && !collapsed.has(s.id);
           const inProgress = s.id === ordered[0]?.id && Date.parse(s.ended_at) > now;
           const subs = visibleSubsteps(s);
+          // The header is the row's one control (select, then fold); the sub-steps are their own buttons beside it.
           return (
-            // biome-ignore lint/a11y/useSemanticElements: the row contains its own sub-step buttons, so it can't be a <button>
-            <div
-              key={s.id}
-              className={`step-row ${selected ? 'selected' : ''}`}
-              onClick={() => {
-                if (selected) {
-                  setCollapsed((c) => {
-                    const n = new Set(c);
-                    n.has(s.id) ? n.delete(s.id) : n.add(s.id);
-                    return n;
-                  });
-                } else onSelect(s.id, null);
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && onSelect(s.id, null)}
-              role="button"
-              tabIndex={0}
-            >
-              <div className="step-line">
-                <span className="step-seq">#{s.seq}</span>
-                <span className={`step-tool ${s.tool} ${s.result.status === 'failed' ? 'failed' : ''}`}>{s.tool}</span>
-                <span className="step-instr ellipsis">{showCredRefs(stepLabel(s))}</span>
-                <span className="step-time">{inProgress ? 'in progress' : stepTiming(s)}</span>
-              </div>
-              <div className="meta" style={{ marginTop: 2 }}>
-                {s.screen_at_capture.name ?? 'Unknown screen'}
-                {s.screen_at_capture.is_new && <span className="c-accent"> · new</span>}
-              </div>
+            <div key={s.id} className={`step-row ${selected ? 'selected' : ''}`}>
+              <button
+                type="button"
+                className="step-head"
+                aria-expanded={selected && subs.length > 0 ? open : undefined}
+                onClick={() => {
+                  if (selected) {
+                    setCollapsed((c) => {
+                      const n = new Set(c);
+                      n.has(s.id) ? n.delete(s.id) : n.add(s.id);
+                      return n;
+                    });
+                  } else onSelect(s.id, null);
+                }}
+              >
+                <span className="step-line">
+                  <span className="step-seq">#{s.seq}</span>
+                  <span className={`step-tool ${s.tool} ${s.result.status === 'failed' ? 'failed' : ''}`}>{s.tool}</span>
+                  <span className="step-instr ellipsis">{showCredRefs(stepLabel(s))}</span>
+                  <span className="step-time">{inProgress ? 'in progress' : stepTiming(s)}</span>
+                </span>
+                <span className="meta step-screen">
+                  {s.screen_at_capture.name ?? 'Unknown screen'}
+                  {s.screen_at_capture.is_new && <span className="c-accent"> · new</span>}
+                </span>
+              </button>
               {open && subs.length > 0 && (
                 <div className="substeps">
                   {subs.map((x) => (
@@ -180,8 +180,7 @@ export function StepList({
                       type="button"
                       key={x.index}
                       className={`sub ${x.kind === 'action' && x.index === subIndex ? 'selected' : ''} ${x.status === 'failed' || x.kind === 'error' ? 'err' : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         if (x.kind === 'action') onSelect(s.id, x.index);
                       }}
                     >
