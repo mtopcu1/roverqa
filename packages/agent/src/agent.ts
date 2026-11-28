@@ -38,7 +38,7 @@ export function assignRefusal(busy: boolean, paused: boolean): string | null {
 }
 
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
-  const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'));
+  const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log(`[warn] ${m}`));
   const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token, fetch, (m) => o.log(`[warn] ${m}`));
   let job: JobRunner | null = null;
   let hb: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null } = {

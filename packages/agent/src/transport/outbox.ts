@@ -27,7 +27,10 @@ export class DurableOutbox {
   private readonly stateFile: string;
   private ackedSinceCompact = 0;
 
-  constructor(readonly dir: string) {
+  constructor(
+    readonly dir: string,
+    private readonly log: (message: string) => void = () => {},
+  ) {
     mkdirSync(dir, { recursive: true });
     this.logFile = path.join(dir, 'outbox.jsonl');
     this.stateFile = path.join(dir, 'state.json');
@@ -35,16 +38,23 @@ export class DurableOutbox {
       ? { ...INITIAL, ...(JSON.parse(readFileSync(this.stateFile, 'utf8')) as Partial<OutboxState>) }
       : { ...INITIAL };
     if (existsSync(this.logFile)) {
-      for (const line of readFileSync(this.logFile, 'utf8').split('\n')) {
+      const text = readFileSync(this.logFile, 'utf8');
+      // A file that doesn't end in a newline would glue the next append onto its last line.
+      let rewrite = text.length > 0 && !text.endsWith('\n');
+      for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         try {
           const frame = JSON.parse(line) as DurableFrame;
           if (frame.seq > this.state.acked_seq) this.frames.push({ frame, bytes: Buffer.byteLength(line) });
           if (frame.seq >= this.state.next_seq) this.state.next_seq = frame.seq + 1;
         } catch {
-          // A torn last line after a crash: the frame was never acknowledged as written, drop it.
+          // A torn line after a crash: the frame was never acknowledged as written, so it is dropped.
+          this.log(`outbox: dropped an unreadable line (${Buffer.byteLength(line)} bytes) from ${this.logFile}`);
+          rewrite = true;
         }
       }
+      // Rewrite the log from the frames that parsed, so the torn bytes are gone before the next append.
+      if (rewrite) this.compact();
     }
   }
 
