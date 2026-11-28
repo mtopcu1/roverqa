@@ -344,6 +344,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Retry repro** now. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
+| Analysis error `the brain did not answer within <N> s` | The agent's Claude CLI hung or was too slow. The agent stops it, and kills it 5 s later if it is still running. Check the CLI's login on that agent, then click **Find shortest path** again. |
 | A finding stays **Finding the shortest path** | Its replay jobs wait for a free agent. **Runs** shows them as repro jobs. |
 | `409 the repro cause analysis is turned off` | `findings.repro_layers.enabled` is `false`. Turn it on in the settings. |
 | Many **Cause not found** findings | Usually a non-deterministic app: pin the clock and data seed. The hypothesis log shows what was tried. |
