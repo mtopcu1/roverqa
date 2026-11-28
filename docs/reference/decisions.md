@@ -146,3 +146,10 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | UI10 | **The live feed reopens itself and says while it is down.** When the browser closes the event stream for good (a non-200 answer on reconnect), the dashboard opens a new one after 1, 2, 4 … 30 s. A **Live updates paused** note shows from the first error to the next `ready`, and a `ready` after a drop refetches every cached view (#280). [`dashboard/src/data/api.ts subscribe`, `hooks.tsx LiveBridge`] | Behind a proxy, a 502 while control restarts ended the live layer silently: the Live feed kept showing an old step list as if it were current. |
+
+## Host supervisor (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| H1 | **The host status is read only.** Building `host.status` lists and inspects containers and nothing else. Exits are kept by container id, sent once as `agent.exited` on an open socket, and the container is removed after that. One status runs at a time; requests while one runs share the next run. A container that can't be inspected or removed is listed or retried, never fatal to the status. [`host/src/supervisor.ts`] | One container Docker couldn't remove stopped every heartbeat, so the host went offline in a loop; a socket that closed mid-status lost the exit code, and overlapping heartbeats reported one exit twice. |
+| H2 | **Starts and stops are ordered per job, not on one queue.** A start gives up at 2.5 min (`START_DEADLINE_MS`, under control's 3-minute start timeout) without creating the container; the pull goes on. A stop is bounded by grace + 30 s, then `docker kill`. [`host/src/supervisor.ts`] | One slow pull held every other job's start; a start that finished after control's timeout ran a container with a revoked token; a hung `docker stop` stalled the whole host. |
