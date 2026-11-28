@@ -17,6 +17,7 @@ import { HashEmbedder } from '../../../packages/control/src/embedder/index.js';
 import { loadFixtureBundle } from '../../../packages/control/src/fixtures.js';
 import { createApp } from '../../../packages/control/src/http/app.js';
 import { seedFixtures } from '../../../packages/control/src/seed.js';
+import { all, one } from '../../../packages/control/src/store/rows.js';
 import { ManualClock } from '../../../packages/control/src/util/clock.js';
 
 const { values: args } = parseArgs({
@@ -174,6 +175,22 @@ const sections: Record<string, Section> = {
     });
     const repeat = await time(() => b.get(path));
     return { uncached: fresh, back_to_back: repeat };
+  },
+  /** Cost per call of a primary-key lookup and of a small join through `one`/`all` (prepare included). */
+  statements: async (b) => {
+    const calls = 20_000;
+    const ids = (b.db.prepare('SELECT id FROM jobs LIMIT 100').all() as { id: string }[]).map((r) => r.id);
+    const per = async (fn: (i: number) => unknown) => {
+      const t = performance.now();
+      for (let i = 0; i < calls; i++) fn(i);
+      return +(((performance.now() - t) * 1000) / calls).toFixed(2);
+    };
+    return {
+      pk_lookup_us: await per((i) => one(b.db, 'SELECT * FROM jobs WHERE id = ?', ids[i % ids.length])),
+      join_us: await per((i) =>
+        all(b.db, 'SELECT s.id FROM sessions s JOIN jobs j ON j.id = s.job_id WHERE j.id = ?', ids[i % ids.length]),
+      ),
+    };
   },
 };
 
