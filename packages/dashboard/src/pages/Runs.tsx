@@ -81,7 +81,14 @@ function RunList() {
                   <td className="ellipsis" style={{ maxWidth: 220 }}>
                     {r.fleet.map((f) => `${f.count}× ${personaName(project.data?.personas ?? [], f.persona_id)}`).join(', ')}
                   </td>
-                  <td className="mono secondary">{r.build_id ?? '—'}</td>
+                  <td
+                    className="mono secondary ellipsis"
+                    style={{ maxWidth: '18ch' }}
+                    title={r.build_id ?? undefined}
+                    data-testid="run-build"
+                  >
+                    {r.build_id ?? '—'}
+                  </td>
                   <td>{r.report?.steps ?? '—'}</td>
                   <td>{r.report ? `${r.report.screens_visited}/${r.report.screens_discovered}` : '—'}</td>
                   <td>{r.report?.findings_reported ?? '—'}</td>

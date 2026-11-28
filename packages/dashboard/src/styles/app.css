@@ -33,6 +33,18 @@ textarea {
   color: inherit;
 }
 
+/* Agent-written titles, URLs and IDs can be one long word: break it inside its box instead of widening the page. */
+h1,
+h2,
+h3,
+p,
+dd,
+li,
+.card {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 .mono {
   font-family: var(--font-mono);
 }
@@ -655,6 +667,8 @@ textarea {
 
 .finding-item .title {
   font-size: var(--size-body);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------------------------------------------ live feed */
@@ -3525,6 +3539,7 @@ fieldset.seg {
 
 .persona-tagline {
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .persona-habits {
