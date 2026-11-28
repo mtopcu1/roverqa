@@ -25,7 +25,7 @@ interface Shot {
 }
 
 /** Counter text, e.g. "Step 3 of 9 · attempt 2" (or "· before the trigger"). */
-export function stepCounter(s: EvidenceStep, total: number, before = false): string {
+function stepCounter(s: EvidenceStep, total: number, before = false): string {
   const parts = [`Step ${s.n} of ${total}`];
   if (before) parts.push('before the trigger');
   else if (s.attempt) parts.push(`attempt ${s.attempt}`);
@@ -33,7 +33,7 @@ export function stepCounter(s: EvidenceStep, total: number, before = false): str
 }
 
 /** The viewer's slides in viewing order: per step, before then after. */
-export function evidenceSlides(
+function evidenceSlides(
   findingId: string,
   steps: readonly EvidenceStep[],
   url: (sha256: string) => string,

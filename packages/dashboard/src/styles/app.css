@@ -1343,33 +1343,6 @@ textarea {
   font-weight: 500;
 }
 
-.popover {
-  position: absolute;
-  z-index: 20;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  padding: 8px;
-  max-height: 260px;
-  overflow: auto;
-  min-width: 220px;
-}
-
-.popover button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  padding: 6px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.popover button:hover {
-  background: var(--bg-hover);
-}
-
 /* ------------------------------------------------------------------ findings */
 
 .findings-grid {
@@ -1505,37 +1478,6 @@ textarea {
 
 .stage.current.danger::before {
   background: var(--status-danger);
-}
-
-.repro-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 10px 0 24px;
-}
-
-.repro-step img,
-.repro-step .ph {
-  width: 100%;
-  height: auto;
-  object-fit: cover;
-  object-position: top left;
-  aspect-ratio: 16 / 9;
-  border: 2px solid transparent;
-}
-
-.repro-step.trigger img {
-  border-color: var(--status-danger);
-}
-
-.repro-step .cap {
-  margin-top: 6px;
-  font-size: var(--size-meta-lg);
-  line-height: 1.35;
-}
-
-.repro-step.trigger .cap {
-  color: var(--status-danger);
 }
 
 .checks {
@@ -2758,12 +2700,6 @@ button.finding-row.selected {
 .flow-behind:hover .flow-track,
 .flow-behind:focus-within .flow-track {
   opacity: 0.8;
-}
-
-.flow-behind-label {
-  margin: 0 0 4px;
-  font-size: var(--size-meta);
-  color: var(--text-muted);
 }
 
 .flow-lane-head .repro-badge {
