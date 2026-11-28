@@ -47,7 +47,8 @@ export interface PipelineDeps {
 interface LayerRow {
   job_id: string;
   kind: 'replay' | 'analysis';
-  layer: 'direct' | 'recorded' | 'inferred';
+  /** `full` is the full recorded path, the safety net after the layers: a repro, not an analysis. */
+  layer: 'direct' | 'recorded' | 'inferred' | 'full';
   hypothesis_id: string | null;
 }
 
@@ -176,10 +177,10 @@ export class PipelineView {
         ? { index: Math.min(p.step + 1, p.steps), of: p.steps, expected_screen: p.expected_screen, phase: p.phase }
         : null;
     if (layer?.kind === 'analysis') return { ...blank('analysis', layer.layer), action: 'ask_brain' };
-    if (layer && layer.layer !== 'direct') {
+    if (layer && layer.layer !== 'direct' && layer.layer !== 'full') {
       return { kind: 'analysis', stage: layer.layer, action: 'replay', attempt, hypothesis: hypothesisOf(f, layer), step };
     }
-    return { kind: 'repro', stage: layer ? 'direct' : 'full', action: null, attempt, hypothesis: null, step };
+    return { kind: 'repro', stage: layer?.layer === 'direct' ? 'direct' : 'full', action: null, attempt, hypothesis: null, step };
   }
 
   /** Control-side steps of the current repro: status changes and the analysis's candidates, newest last. */
