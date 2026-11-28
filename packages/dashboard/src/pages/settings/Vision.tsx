@@ -172,9 +172,13 @@ export function VisionEndpointCard({
         )}
         <ErrorNote error={save.error ?? health.error} />
         <div className="row section-actions">
-          <button type="button" className="btn" disabled={testing || !saved} onClick={test} title={saved ? undefined : 'Save first'}>
-            {testing ? 'Testing…' : dirty ? 'Save & test' : 'Test connection'}
-          </button>
+          {saved ? (
+            <button type="button" className="btn" disabled={testing} onClick={test}>
+              {testing ? 'Testing…' : dirty ? 'Save & test' : 'Test connection'}
+            </button>
+          ) : (
+            <span className="meta">Save to test the connection.</span>
+          )}
           <button type="button" className="btn primary" disabled={!dirty || save.isPending} onClick={() => persist()}>
             Save
           </button>

@@ -322,25 +322,30 @@ function HostMenu({ h }: { h: Host }) {
           <button type="button" role="menuitem" onClick={() => setMode('max')}>
             Set max agents
           </button>
-          <button type="button" role="menuitem" disabled={!connected} onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
-            Run doctor
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!connected}
-            onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
-          >
-            Update
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={h.status === 'revoked'}
-            onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
-          >
-            {h.draining ? 'Stop draining' : 'Drain'}
-          </button>
+          {/* Doctor and update run on the host: only offered while it is connected. */}
+          {connected && (
+            <>
+              <button type="button" role="menuitem" onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
+                Run doctor
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
+              >
+                Update
+              </button>
+            </>
+          )}
+          {h.status !== 'revoked' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
+            >
+              {h.draining ? 'Stop draining' : 'Drain'}
+            </button>
+          )}
           <button type="button" role="menuitem" className="danger" onClick={() => setMode('remove')}>
             Revoke & remove
           </button>
