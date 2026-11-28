@@ -1,10 +1,11 @@
 // Personas: the people Rover plays. A stats strip, one card per persona (picture, style, tagline, status, Edit and
 // Launch), a dashed "New persona" card, and a 600px side sheet to edit one or add a new one (blank or a preset).
 import { PERSONA_AVATARS, Persona, type PersonaAvatar, type PersonaStats, presetPersonas } from '@roverqa/shared';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { ErrorNote, PageHead, QueryState } from '../components/ui.js';
+import { useModal } from '../components/useModal.js';
 import { useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 import {
   AVATARS,
@@ -220,13 +221,8 @@ function PersonaSheet({
   const presets = isNew ? missingPresets(personas) : [];
   const st = statusLine(stats, now);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const sheet = useRef<HTMLDivElement>(null);
+  useModal(sheet, onClose);
 
   const addHabit = () => {
     const h = habit.trim();
@@ -249,7 +245,7 @@ function PersonaSheet({
   return (
     <>
       <div className="sheet-scrim" onClick={onClose} aria-hidden data-testid="persona-scrim" />
-      <aside className="sheet" role="dialog" aria-modal="true" aria-labelledby="persona-sheet-title" data-testid="persona-sheet">
+      <div ref={sheet} className="sheet" role="dialog" aria-modal="true" aria-labelledby="persona-sheet-title" data-testid="persona-sheet">
         <header className="sheet-head">
           <h2 id="persona-sheet-title">{isNew ? 'New persona' : 'Edit persona'}</h2>
           <span className="spacer" />
@@ -534,7 +530,7 @@ function PersonaSheet({
             {isNew ? 'Add persona' : 'Save'}
           </button>
         </footer>
-      </aside>
+      </div>
     </>
   );
 }

@@ -14,6 +14,7 @@ export function useCurrentRun() {
   const steps = stepQueries.flatMap((q) => q.data ?? []);
   return {
     runs: items,
+    runsTotal: runs.data?.page.total,
     current,
     detail: detail.data ?? null,
     sessions,
