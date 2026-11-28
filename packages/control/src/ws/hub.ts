@@ -152,8 +152,7 @@ export class AgentHub implements AgentLink {
   }
 
   private fail(c: Conn, e: unknown): void {
-    const message =
-      e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : String((e as Error)?.message ?? e);
+    const message = errorText(e);
     this.log('warn', 'agent protocol error', { agent_id: c.agentId, message });
     this.close(c, CloseCode.protocolError, message);
   }
@@ -351,7 +350,8 @@ export class AgentHub implements AgentLink {
 
   private markAcked(agentId: string, upTo: number): void {
     const db = this.d.db;
-    db.prepare('UPDATE agent_outbox SET acked_at = ? WHERE agent_id = ? AND seq <= ? AND acked_at IS NULL').run(this.now(), agentId, upTo);
+    // An acked frame is never resent: delete it, so the outbox holds only what the agent still has to take.
+    db.prepare('DELETE FROM agent_outbox WHERE agent_id = ? AND seq <= ?').run(agentId, upTo);
     db.prepare('UPDATE agents SET acked_control_seq = MAX(acked_control_seq, ?) WHERE id = ?').run(upTo, agentId);
   }
 
@@ -401,9 +401,60 @@ export class AgentHub implements AgentLink {
       outside = e.message;
     }
     if (outside) this.log('warn', 'dropped an agent message outside its own jobs', { agent_id: agentId, type: msg.type, reason: outside });
-    else await this.process(agentId, msg);
+    else {
+      try {
+        await this.process(agentId, msg);
+        this.d.db.prepare('DELETE FROM dead_frames WHERE agent_id = ? AND seq = ? AND parked_at IS NULL').run(agentId, msg.seq);
+      } catch (e) {
+        // Closing with 4006 makes the agent resend (decision C9): right for a passing error, a livelock for one that
+        // fails every time. Past the limit the frame is parked and acked, and its job fails with the error.
+        if (!this.park(agentId, msg, e)) throw e;
+      }
+    }
     this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(msg.seq, agentId);
     this.send(c, 'ack', { up_to_seq: msg.seq });
+  }
+
+  /**
+   * Count a failure of a durable frame; true when it is parked now: it failed DEAD_FRAME_MAX_FAILURES times, over at
+   * least DEAD_FRAME_MIN_MS (a short outage of the embedder or the disk is waited out, not parked).
+   */
+  private park(agentId: string, msg: AgentMsg & { seq: number }, e: unknown): boolean {
+    const db = this.d.db;
+    const now = this.now();
+    const error = errorText(e);
+    const jobId = frameJobId(db, msg);
+    db.prepare(
+      `INSERT INTO dead_frames (agent_id, seq, type, job_id, frame_json, error, failures, first_failed_at, last_failed_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT (agent_id, seq) DO UPDATE SET failures = failures + 1, type = excluded.type, job_id = excluded.job_id,
+         frame_json = excluded.frame_json, error = excluded.error, last_failed_at = excluded.last_failed_at, parked_at = NULL`,
+    ).run(agentId, msg.seq, msg.type, jobId, JSON.stringify(msg), error, now, now);
+    const r = one<{ failures: number; first_failed_at: string }>(
+      db,
+      'SELECT failures, first_failed_at FROM dead_frames WHERE agent_id = ? AND seq = ?',
+      agentId,
+      msg.seq,
+    )!;
+    if (r.failures < DEAD_FRAME_MAX_FAILURES || Date.parse(now) - Date.parse(r.first_failed_at) < DEAD_FRAME_MIN_MS) return false;
+    db.prepare('UPDATE dead_frames SET parked_at = ? WHERE agent_id = ? AND seq = ?').run(now, agentId, msg.seq);
+    const reason = `frame ${msg.type} rejected: ${error}`;
+    this.log('error', 'parked a durable agent frame that keeps failing', {
+      agent_id: agentId,
+      seq: msg.seq,
+      type: msg.type,
+      job_id: jobId,
+      failures: r.failures,
+      error,
+    });
+    if (jobId) {
+      try {
+        this.d.runs.failJob(jobId, reason);
+      } catch (err) {
+        this.log('error', 'could not fail the job of a parked frame', { job_id: jobId, error: String(err) });
+      }
+    }
+    return true;
   }
 
   /** Apply one durable agent message. Every branch is idempotent (re-delivery after a crash is harmless). */
@@ -535,7 +586,7 @@ export class AgentHub implements AgentLink {
     }
   }
 
-  /** For the dev seed / tests: JSON of an outbox frame. */
+  /** For the dev seed / tests: the frames the agent has not acked yet (acked ones are deleted). */
   outbox(agentId: string): { seq: number; type: string; acked: boolean }[] {
     return all<Row>(this.d.db, 'SELECT seq, type, acked_at FROM agent_outbox WHERE agent_id = ? ORDER BY seq', agentId).map((r) => ({
       seq: r.seq,
@@ -572,4 +623,25 @@ export function resumeTokenMatches(stored: string, presented: string | null): bo
   const want = Buffer.from(stored.startsWith(RESUME_HASH_PREFIX) ? stored : hashResumeToken(stored));
   const got = Buffer.from(hashResumeToken(presented));
   return want.length === got.length && timingSafeEqual(want, got);
+}
+
+/** A durable frame that failed this many times (over at least DEAD_FRAME_MIN_MS) is parked in dead_frames. */
+export const DEAD_FRAME_MAX_FAILURES = 5;
+export const DEAD_FRAME_MIN_MS = 60_000;
+
+function errorText(e: unknown): string {
+  return e instanceof ZodError
+    ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`
+    : String((e as Error)?.message ?? e);
+}
+
+/** The job a durable frame belongs to: a `job_id` in its payload (or one level down), else its session's job. */
+function frameJobId(db: Db, msg: AgentMsg): string | null {
+  const p = (msg.payload ?? {}) as Record<string, unknown>;
+  const nested = Object.values(p).filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v));
+  const pick = (key: string) => [p, ...nested].map((o) => o[key]).find((v): v is string => typeof v === 'string') ?? null;
+  const job = pick('job_id');
+  if (job) return job;
+  const session = pick('session_id');
+  return session ? (one<{ job_id: string }>(db, 'SELECT job_id FROM sessions WHERE id = ?', session)?.job_id ?? null) : null;
 }
