@@ -172,7 +172,12 @@ export class SecretStore {
    * null when unset. Never log or return the result through the API.
    */
   resolve(ref: string, env: NodeJS.ProcessEnv = process.env): string | null {
-    if (ref.startsWith('env:')) return env[ref.slice(4)] || null;
+    if (ref.startsWith('env:')) {
+      const v = env[ref.slice(4)] || null;
+      // A key control reads from its own env is as secret as a stored one: keep it out of log lines too.
+      if (v !== null) this.redactor.add(v);
+      return v;
+    }
     const name = secretName(ref);
     if (name === null) return null;
     const r = this.row({ project: null, kind: 'secret' }, name);
