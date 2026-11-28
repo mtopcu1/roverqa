@@ -8,6 +8,7 @@ import { type JobAssignment, Step } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
 import { brainErrorDetail, JobRunner, jobDeadline } from '../src/job.js';
+import { brainRepro } from '../src/repro/index.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
@@ -183,6 +184,36 @@ describe('job runner against a mock control', () => {
     expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
   });
+  it('fails the job when Claude hits its usage limit mid-job, instead of reporting a clean run', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-usage-limit-'));
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    const plan = [{ tools: [{ name: 'look' }] }, { resultError: 'Claude AI usage limit reached|1796097600' }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0005',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', steps: 1 });
+    expect(r.detail).toMatch(/^Claude usage limit reached/);
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed' });
+  });
+
   it('records the brain usage of a part that is stopped before it sends a result', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-stopped-'));
     const sent: { type: string; payload: unknown }[] = [];
@@ -244,6 +275,53 @@ describe('job runner against a mock control', () => {
 describe('brainErrorDetail', () => {
   it('points auth errors at the Claude token secret and keeps other errors as they are', () => {
     expect(brainErrorDetail('Invalid API key · Please run /login')).toMatch(/^Claude token missing or invalid .*claude setup-token/);
-    expect(brainErrorDetail('API Error: 529 overloaded')).toBe('the brain made no move (claude said: "API Error: 529 overloaded")');
+    expect(brainErrorDetail('API Error: 500 internal')).toBe('the brain made no move (claude said: "API Error: 500 internal")');
+  });
+
+  it('names a usage limit and a rate limit, so a cut-short job never reads as a clean run', () => {
+    expect(brainErrorDetail('Claude AI usage limit reached|1796097600')).toMatch(/^Claude usage limit reached \(resets 2026-/);
+    expect(brainErrorDetail('API Error: 429 rate_limit_error')).toMatch(/^Claude rate limit or overload/);
+    expect(brainErrorDetail('API Error: 529 overloaded_error')).toMatch(/^Claude rate limit or overload/);
+  });
+});
+
+describe('brain-guided repro attempt', () => {
+  const plan = { title: 'Bug', reported_steps: 'open the first task', expected: 'x', actual: 'y' } as never;
+
+  async function attempt(outcome: 'completed' | 'gave_up' | 'blocked') {
+    const dir = mkdtempSync(path.join(tmpdir(), `brain-repro-${outcome}-`));
+    const link: ControlLink = {
+      sendDurable: () => {},
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    const steps = [{ tools: [{ name: 'done', args: { outcome, summary: `brain says ${outcome}` } }] }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const hands = new FakeHands(SCREENS.list, []);
+    const brain = brainRepro(
+      {
+        assignment: a,
+        link,
+        agentId: 'agt_mock0004',
+        platform: 'linux-container',
+        appUrl: 'http://127.0.0.1:1/',
+        claudeBin: FAKE_CLAUDE,
+        mcpCommand: { command: 'unused', args: [] },
+        makeHands: async () => hands,
+        vision: new VisionClient(a.vision.insight),
+        env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(steps) },
+      },
+      () => false,
+    );
+    return brain.run(hands, plan);
+  }
+
+  it('counts only a brain that says it reached the trigger', async () => {
+    expect((await attempt('completed')).ok).toBe(true);
+  });
+
+  it('a brain that gave up or was blocked never reached the symptom: its screen is not judged', async () => {
+    expect((await attempt('gave_up')).ok).toBe(false);
+    expect((await attempt('blocked')).ok).toBe(false);
   });
 });

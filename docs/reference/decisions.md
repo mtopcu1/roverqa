@@ -167,6 +167,14 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
 | DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
 
+## M1 hardening: verdicts and job lifecycle
+
+| # | Decision | Reason |
+|---|---|---|
+| VL1 | **Only a clear "no" is not reproduced.** The symptom answer is normalised (case, quotes, trailing punctuation); anything else is `unclear` and the attempt is `inconclusive` ("vision answer unclear: …"). A reply cut off at the token limit, or one without a choice, is a vision error. [`agent/src/vision/checks.ts normalizeAnswer`, `agent/src/repro/runner.ts symptomOutcome`] | An empty, garbled or truncated reply used to count as "no", a wrong verdict. |
+| VL2 | **A brain-guided repro attempt counts only after `done(completed)`.** `gave_up`, `blocked`, a timeout or going idle end the attempt `inconclusive`. [`agent/src/repro/index.ts brainRepro`] | The screen a brain stopped on was judged even when it never reached the trigger. |
+| VL3 | **A Claude usage limit or bad token fails the job at once; a rate limit or overload is retried after a pause (15 s × failures in a row), then fails it.** Neither counts as an idle turn. [`agent/src/brain/runner.ts brainErrorKind`] | A job cut short by a quota ended `completed`, which reads as a clean run with no bugs. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
