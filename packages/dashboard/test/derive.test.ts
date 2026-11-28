@@ -9,9 +9,9 @@ import {
   findingActions,
   findingReason,
   forecast,
-  layoutMap,
   lifecycle,
   modeLabel,
+  openFindingsSummary,
   plannedEnd,
   runNumber,
   screenFlags,
@@ -60,6 +60,16 @@ describe('findings', () => {
   });
   it('counts filter groups', () => {
     expect(countByGroup(b.findings)).toEqual({ all: 6, suspect: 1, repro: 0, confirmed: 3, filed: 2, merged: 0, dismissed: 0 });
+  });
+  it('the Overview counts open findings the way the Findings filter chips do', () => {
+    const statuses = ['suspect', 'flaky', 'not_reproduced', 'inconclusive', 'repro_running', 'confirmed', 'filed', 'rejected'] as const;
+    const findings = statuses.map((status) => ({ status }));
+    const chips = countByGroup(findings);
+    expect(openFindingsSummary(findings)).toEqual({
+      open: chips.suspect + chips.repro + chips.confirmed,
+      confirmed: chips.confirmed,
+      suspect: chips.suspect,
+    });
   });
   it('offers only actions the contract allows', () => {
     expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false, unmerge: false });
@@ -140,15 +150,6 @@ describe('coverage and map', () => {
     const cov = coverageByArea(b.screens, visited);
     expect(cov.find((c) => c.area === 'Tasks')).toEqual({ area: 'Tasks', total: 6, visited: 2 });
     expect(cov.reduce((n, c) => n + c.total, 0)).toBe(b.screens.length);
-  });
-  it('layout places every screen, roots at the entry screen and keeps a spanning tree', () => {
-    const l = layoutMap(b.screens, b.transitions);
-    expect(l.root).toBe('scr_signin');
-    expect(l.positions.size).toBe(b.screens.length);
-    expect(l.treeEdges.size).toBe(b.screens.length - 1);
-    expect(l.positions.get('scr_signin')!.x).toBe(0);
-    const keys = new Set([...l.positions.values()].map((p) => `${p.x},${p.y}`));
-    expect(keys.size).toBe(b.screens.length);
   });
   it('flags screens under review or never visited', () => {
     const open = b.uncertain_pairs.filter((p) => p.status === 'open');

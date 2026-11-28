@@ -26,6 +26,10 @@ export interface BrainRunnerOptions {
   onStderr?: (line: string) => void;
   /** Give up after this many parts in a row that fail without starting a session. */
   maxConsecutiveFailures?: number;
+  /** After SIGTERM, wait this long for claude to exit, then SIGKILL it (default 5 s). */
+  killGraceMs?: number;
+  /** A part that writes nothing for this long is killed and counts as a failed part (default 10 min; null = never). */
+  idleTimeoutMs?: number | null;
   now?: () => number;
   /**
    * Opt-in context reset (brain.context_reset): checked between parts. When `shouldReset()` says so, the brain is
@@ -100,7 +104,17 @@ export class BrainRunner {
   /** Hard-kill the current part (used after the stop grace period or at the deadline). */
   kill(): void {
     this.killed = true;
-    this.child?.kill('SIGTERM');
+    if (this.child) this.terminate(this.child);
+  }
+
+  /** SIGTERM, then SIGKILL if claude is still running after the kill grace. */
+  private terminate(child: ReturnType<typeof spawn>): void {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM');
+    const t = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }, this.o.killGraceMs ?? 5000);
+    child.once('close', () => clearTimeout(t));
   }
 
   async run(): Promise<BrainRunResult> {
@@ -208,8 +222,23 @@ export class BrainRunner {
       let deadlineTimer: NodeJS.Timeout | undefined;
       if (this.o.deadline) {
         const ms = this.o.deadline.getTime() - (this.o.now ?? Date.now)();
-        deadlineTimer = setTimeout(() => child.kill('SIGTERM'), Math.max(0, ms));
+        deadlineTimer = setTimeout(() => this.terminate(child), Math.max(0, ms));
       }
+      // Watchdog: a part that writes nothing (a hung CLI, a stuck connection) is killed, so a job without a deadline
+      // can't hang forever.
+      const idleMs = this.o.idleTimeoutMs === undefined ? 10 * 60_000 : this.o.idleTimeoutMs;
+      let stalled: string | null = null;
+      let idleTimer: NodeJS.Timeout | undefined;
+      const armIdle = () => {
+        if (idleMs == null) return;
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          stalled = `claude sent nothing for ${+(idleMs / 1000).toFixed(1)} s; the part was stopped`;
+          this.o.onStderr?.(stalled);
+          this.terminate(child);
+        }, idleMs);
+      };
+      armIdle();
       const handle = (events: StreamEvent[]) => {
         for (const e of events) {
           if (e.kind === 'init' && e.sessionId) sessionId = e.sessionId;
@@ -229,7 +258,10 @@ export class BrainRunner {
         }
       };
       child.stdout?.setEncoding('utf8');
-      child.stdout?.on('data', (d: string) => handle(parser.push(d)));
+      child.stdout?.on('data', (d: string) => {
+        armIdle();
+        handle(parser.push(d));
+      });
       child.stderr?.setEncoding('utf8');
       child.stderr?.on('data', (d: string) => {
         stderr += d;
@@ -240,6 +272,7 @@ export class BrainRunner {
       });
       child.on('close', (code) => {
         if (deadlineTimer) clearTimeout(deadlineTimer);
+        clearTimeout(idleTimer);
         handle(parser.flush());
         this.child = null;
         resolve({
@@ -250,7 +283,7 @@ export class BrainRunner {
           lastText,
           texts,
           sawResult,
-          error: resultError ?? (stderr.trim().slice(-500) || null),
+          error: stalled ?? resultError ?? (stderr.trim().slice(-500) || null),
         });
       });
       child.stdin?.end(prompt);
