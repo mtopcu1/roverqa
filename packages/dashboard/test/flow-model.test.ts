@@ -70,6 +70,11 @@ describe('finding lanes', () => {
     expect(lane.full!.steps.length).toBeGreaterThanOrEqual(lane.main.steps.length);
   });
 
+  it('the direct path keeps the step that caused the symptom', () => {
+    const lane = findingLane(byId('fnd_tb0002'), known, nameOf);
+    expect(lane.main.steps.map((s) => s.screen_id)).toEqual(['scr_board', 'scr_tasks', 'scr_taskdelete', 'scr_tasks', 'scr_tasksempty']);
+  });
+
   it('an unexplained finding has no direct path: cause not found, the full path behind it', () => {
     const lane = findingLane(byId('fnd_tb0005'), known, nameOf);
     expect(lane.mainKind).toBe('unexplained');
