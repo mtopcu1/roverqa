@@ -450,6 +450,22 @@ describe('scheduling onto hosts', () => {
     expect(link.of('agents.stop')).toHaveLength(0);
   });
 
+  it('an exit reported for an older container of the job does not touch the slot of its current container', async () => {
+    const { t, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c2', error: null }]);
+    const agent = job(jobId).agent_id!;
+
+    t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', 'c1');
+    expect(job(jobId).status).toBe('assigned');
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.agent_ids).toEqual([agent]);
+
+    t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', 'c2');
+    expect(job(jobId).status).toBe('failed');
+  });
+
   it('reconciles: an exited or vanished container fails its job; unknown containers are stopped; a start that never shows up times out', async () => {
     const { t, link, clock, enroll, startRun, starts, job, now } = setup();
     const hostId = await enroll('buildbox', 3);
