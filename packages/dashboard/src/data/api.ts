@@ -82,7 +82,7 @@ export class ApiRequestError extends Error {
 }
 
 /** The `{path, message}` entries of an error's `details`; anything else is ignored. */
-export function fieldErrors(details: unknown): FieldError[] {
+function fieldErrors(details: unknown): FieldError[] {
   if (!Array.isArray(details)) return [];
   return details.flatMap((d) =>
     d && typeof d === 'object' && typeof (d as FieldError).message === 'string'

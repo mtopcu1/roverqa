@@ -5,6 +5,7 @@ import type { Screen, ScreenObservation, UncertainPair } from '@roverqa/shared';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { relTime } from '../../data/format.js';
+import { invalidateAfter } from '../../data/freshness.js';
 import { qk, useApi, useNow, useQ } from '../../data/hooks.js';
 import { Viewer, type ViewerAction, type ViewerSlide } from '../viewer/Viewer.js';
 import { type Decision, decide, type PairCall, type ReviewEntry, reviewCounts, undo } from './review.js';
@@ -70,10 +71,7 @@ export function PairReview({ pairs: initial, screens, start = 0, onClose, transi
         setError(null);
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => {
-        for (const op of ['listUncertainPairs', 'getMap', 'getScreen', 'listCorrections'] as const)
-          qc.invalidateQueries({ queryKey: [op] });
-      });
+      .finally(() => invalidateAfter(qc, 'resolveUncertainPair'));
   };
 
   const last = pairs.length - 1;
