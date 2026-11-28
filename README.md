@@ -6,22 +6,24 @@
 </h1>
 
 <p align="center"><strong>An AI that explores your app and files the bugs it finds.</strong></p>
-<p align="center">open source · vision-only · runs on your own GPU</p>
+<p align="center">open source · vision-only · self-hosted</p>
 
-A fleet of AI testers that use your app by looking at the screen, remember every screen they've seen, and report confirmed bugs as GitHub issues with screenshots and replay steps.
+## What it is
+
+Rover QA runs AI agents that use your web app the way a person does: they look at screenshots and click and type. Claude Code plans what to try; a vision model you choose reads the screen. The agents share a map of the screens they have found. When one hits something that looks like a bug, Rover replays it on a fresh copy of the app. The ones that reproduce become GitHub issues with screenshots and replay steps.
 
 <p align="center">
   <a href="docs/images/demo-live-feed.mp4"><img src="docs/images/live-feed.png" width="800" alt="Rover QA dashboard, Live feed: an agent exploring the TaskBoard sample app, with the screenshot it acted on, the click it made and what it saw"></a>
 </p>
 
-> **Status:** M1 in progress. Web apps in a browser, Docker Compose or agent hosts on Linux. Expect rough edges.
+> **Status:** early, v0.1, used by one maintainer. Web apps in a browser; Docker Compose or agent hosts on Linux. Expect rough edges.
 
 ## What it does
 
-- **Explores** your app through the screen only: no selectors, no test scripts, any tech stack.
-- **Remembers** a shared map of screens, routes and flows. You can see and correct it in the dashboard.
+- **Explores** your app through the screen only: no selectors, no test scripts, whatever stack the web app uses.
+- **Builds** a shared map of screens, routes and flows. You can see and correct it in the dashboard.
 - **Runs fleets** of personas (a tech novice, a toddler, a keyboard-only user, a saboteur, ...) on a mission (a goal in plain text) or in open discovery.
-- **Reports, never fixes:** every suspect is checked, replayed 3 times on a fresh app and deduplicated before it becomes an issue.
+- **Reports, doesn't fix:** each suspect is checked, replayed on a fresh app (3 attempts by default) and deduplicated before it becomes an issue.
 
 | The map the agents build | A bug filed as a GitHub issue |
 |---|---|
@@ -51,9 +53,11 @@ flowchart LR
 
 ## Quickstart
 
-1. **Clone and configure:** `git clone`, then copy `deploy/.env.example` to `deploy/.env` and set an admin password, a key and your vision endpoint.
-2. **Start:** `docker compose -f deploy/docker-compose.yml up -d --build`, handing it your Claude token once.
-3. **Watch:** open `http://localhost:8640` → **Live feed**. An agent explores the TaskBoard sample app.
+1. **Clone** the repo and create a Claude token with `claude setup-token`.
+2. **Configure:** copy `deploy/.env.example` to `deploy/.env` and set an admin password, an encryption key and your vision endpoint.
+3. **Add the Claude CLI** to your agent image. Rover QA does not include it ([quickstart](docs/quickstart.md), step 5).
+4. **Start:** `docker compose -f deploy/docker-compose.yml up -d --build`, handing it your Claude token once.
+5. **Watch:** open `http://localhost:8640` → **Live feed**. An agent explores the TaskBoard sample app.
 
 Recommended for parallel agents: `deploy/app-inside-agent.yml`, where every job gets its own fresh app ([a fresh app for every job](docs/quickstart.md#recommended-a-fresh-app-for-every-job)). macOS and Windows: [Docker Desktop notes](docs/quickstart.md#macos-and-windows).
 
@@ -99,6 +103,12 @@ pnpm gen        # regenerate packages/shared/openapi.json and the sample fixture
 | [`e2e`](e2e) | End-to-end test of the whole stack (fake brain, mock vision) |
 
 Internals: [architecture](docs/reference/architecture.md), [decisions](docs/reference/decisions.md), [spec](SPEC.md). Writing docs: [docs/STYLE.md](docs/STYLE.md).
+
+## Contributing and security
+
+- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) has the dev setup and the checks a PR must pass. Contributors sign the [CLA](CLA.md) once.
+- **Report a security issue** privately, not in a public issue: see [SECURITY.md](SECURITY.md).
+- **Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Licence
 
