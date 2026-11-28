@@ -3,12 +3,12 @@
 // A configured reset that fails stops the job: never run a session on a dirty app.
 import type { AppAssignment } from '@roverqa/shared';
 import { defaultResetApp } from './repro/runner.js';
+import { APP_RESET_TIMEOUT_MS } from './timeouts.js';
 import { nowIso } from './util/ids.js';
 
 export type ResetFn = (reset: AppAssignment['reset']) => Promise<void>;
 
-/** A reset that hangs (an app that never answers) fails like any other. */
-export const APP_RESET_TIMEOUT_MS = 120_000;
+export { APP_RESET_TIMEOUT_MS };
 
 export interface FreshStart {
   /** The reset ran and answered OK. False: no reset configured (the session starts on the app as it is). */

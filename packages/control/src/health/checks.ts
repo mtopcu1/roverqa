@@ -189,38 +189,9 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
   const base = ep.base_url.replace(/\/$/, '');
   const key = d.secrets.resolve(ep.api_key_ref);
   const slots = `${activeAgents}/${ep.max_concurrent_agents} slots`;
-  let context: number | null = null;
-  try {
-    const res = await d.fetch(`${base}/models`, {
-      headers: key ? { authorization: `Bearer ${key}` } : {},
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.status === 401 || res.status === 403)
-      return {
-        status: 'fail',
-        detail: `the server refused the API key (${res.status})`,
-        fix: `Replace the secret ${ep.api_key_ref.replace(/^secret:/, '')} in Settings → Secrets with a valid key`,
-      };
-    if (!res.ok) {
-      const e = await providerError(res, 'GET /models', key);
-      return { status: 'fail', detail: `GET /models failed: ${e.message}`, fix: visionFix(e, ep, base) };
-    }
-    const body = (await res.json()) as { data?: { id: string; max_model_len?: number; context_length?: number }[] };
-    const model = body.data?.find((m) => m.id === ep.model);
-    if (!model)
-      return {
-        status: 'fail',
-        detail: `${ep.model} is not served here (served: ${(body.data ?? []).map((m) => m.id).join(', ') || 'none'})`,
-        fix: `vllm serve ${ep.model} --max-model-len 32768   # or fix the model name in Settings → Vision models`,
-      };
-    context = model.max_model_len ?? model.context_length ?? null;
-  } catch (e) {
-    return {
-      status: 'fail',
-      detail: `unreachable: ${errText(e)}`,
-      fix: `curl -s ${base}/models   # start the vision server, or fix the base URL`,
-    };
-  }
+  const probe = await probeVisionModels(d.fetch, ep, key);
+  if (!probe.ok) return { status: 'fail', detail: probe.detail, fix: probe.fix };
+  const context = probe.context;
 
   const problems: string[] = [];
   let fix: string | null = null;
@@ -301,6 +272,61 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
 }
 
 // ------------------------------------------------------------------------------------------- agents
+
+// The probe lives below checkVision so the docs generator lists its fix hints under that check.
+export type ModelsProbe =
+  | { ok: true; context: number | null; latency_ms: number }
+  | { ok: false; reachable: boolean; latency_ms: number | null; detail: string; fix: string };
+
+/**
+ * `GET <base>/models` with the endpoint's API key (resolved by the caller through the secret store): reachable,
+ * key accepted, model served, its context length. Shared by the vision health check and Settings → Vision **Test**.
+ */
+export async function probeVisionModels(fetchFn: FetchFn, ep: VisionEndpoint, key: string | null): Promise<ModelsProbe> {
+  const base = ep.base_url.replace(/\/$/, '');
+  const started = Date.now();
+  try {
+    const res = await fetchFn(`${base}/models`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(VISION_MODELS_TIMEOUT_MS),
+    });
+    const latency_ms = Date.now() - started;
+    if (res.status === 401 || res.status === 403)
+      return {
+        ok: false,
+        reachable: false,
+        latency_ms,
+        detail: `the server refused the API key (${res.status})`,
+        fix: `Replace the secret ${ep.api_key_ref.replace(/^secret:/, '')} in Settings → Secrets with a valid key`,
+      };
+    if (!res.ok) {
+      const e = await providerError(res, 'GET /models', key);
+      return { ok: false, reachable: true, latency_ms, detail: `GET /models failed: ${e.message}`, fix: visionFix(e, ep, base) };
+    }
+    const body = (await res.json()) as { data?: { id: string; max_model_len?: number; context_length?: number }[] };
+    const model = body.data?.find((m) => m.id === ep.model);
+    if (!model)
+      return {
+        ok: false,
+        reachable: true,
+        latency_ms,
+        detail: `${ep.model} is not served here (served: ${(body.data ?? []).map((m) => m.id).join(', ') || 'none'})`,
+        fix: `vllm serve ${ep.model} --max-model-len 32768   # or fix the model name in Settings → Vision models`,
+      };
+    return { ok: true, context: model.max_model_len ?? model.context_length ?? null, latency_ms };
+  } catch (e) {
+    return {
+      ok: false,
+      reachable: false,
+      latency_ms: null,
+      detail: `unreachable: ${errText(e)}`,
+      fix: `curl -s ${base}/models   # start the vision server, or fix the base URL`,
+    };
+  }
+}
+
+/** `GET /models` probe timeout (health check and the Settings → Vision **Test** button). */
+export const VISION_MODELS_TIMEOUT_MS = 5000;
 
 export function checkAgents(d: CheckDeps): CheckResult {
   const hbMs = d.settings.get().timeouts.heartbeat_ms;

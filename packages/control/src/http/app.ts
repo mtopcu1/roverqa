@@ -3,7 +3,7 @@
 // ApiError body. The agent WebSocket upgrade is handled by the Node server (see server.ts), not here.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId } from '@roverqa/shared';
+import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { ZodError, type z } from 'zod';
@@ -105,11 +105,15 @@ export function createApp(ctl: Control): Hono {
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;
     const handler = handlers[route.operationId as Exclude<OperationId, 'agentWebSocket'>] as Handler;
+    // Bodies and queries of the dashboard/API routes are strict: an unknown (e.g. misspelt) key is a 400, never a
+    // silent no-op. Agent and host transport stay lenient, so a newer agent or supervisor can talk to an older control.
+    const transport = route.tag === 'agent-transport' || route.tag === 'host-transport';
+    const parse = (schema: z.ZodType, input: unknown) => (transport ? schema.parse(input) : parseStrict(schema, input));
     app.on(route.method.toUpperCase(), honoPath(route.path), async (c) => {
       try {
         const caller = 'public' in route && route.public ? ({ via: 'session' } as const) : authenticate(ctl, c, route);
         const params = 'params' in route && route.params ? (route.params.parse(c.req.param()) as Record<string, string>) : {};
-        const query = 'query' in route && route.query ? route.query.parse(c.req.query()) : {};
+        const query = 'query' in route && route.query ? parse(route.query, c.req.query()) : {};
         let body: unknown;
         if ('body' in route && route.body) {
           let raw: unknown;
@@ -118,7 +122,7 @@ export function createApp(ctl: Control): Hono {
           } catch {
             throw new ControlError('bad_request', 'body must be JSON');
           }
-          body = route.body.parse(raw);
+          body = parse(route.body, raw);
         }
         const out = await handler(ctl, { c, params, query, body, caller });
         if (out instanceof Response) return out;

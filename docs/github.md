@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-28
 ---
 
 # Connect GitHub
@@ -122,5 +122,6 @@ To rotate the key without changing anything else: **Reconnect** creates a new ap
 | Health: "GitHub rejected the app" | The app was deleted on GitHub or its key revoked. **Reconnect**. |
 | Health warns "… using the personal token" | The app can't reach the repo, so the token is used. Install the app on the repo. |
 | `503 no GitHub credentials for …` | Neither an app nor a token. Connect GitHub, or save a token. |
+| "GitHub did not answer within 30 s" | Control gives up on a GitHub request after 30 seconds. Check that the control machine reaches `api.github.com` (proxy, firewall), then retry. |
 
 More: [findings.md](findings.md#troubleshooting), [troubleshooting.md](troubleshooting.md).

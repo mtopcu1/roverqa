@@ -17,11 +17,12 @@ import {
   PROTOCOL_VERSION,
   type ReproProgress,
   RPC_METHODS,
+  type RpcError,
   type RpcMethod,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
-import { ZodError } from 'zod';
+import { ZodError, type z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { BlobStore } from '../blobs.js';
 import type { Db } from '../db/migrate.js';
@@ -509,20 +510,32 @@ export class AgentHub implements AgentLink {
   // ------------------------------------------------------------------------------------------- RPC
 
   private async onRpc(c: Conn, requestId: string, method: RpcMethod, rawParams: unknown): Promise<void> {
-    try {
-      const params = RPC_METHODS[method].params.parse(rawParams);
-      const result = RPC_METHODS[method].result.parse(await this.call(c.agentId!, method, params));
-      this.send(c, 'rpc.response', { request_id: requestId, ok: true, result });
-    } catch (e) {
-      const error =
-        e instanceof ZodError
-          ? { code: 'invalid_params' as const, message: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
-          : e instanceof ControlError
-            ? { code: rpcCode(e.code), message: e.message }
-            : { code: 'internal' as const, message: String((e as Error)?.message ?? e) };
-      if (error.code === 'internal') this.log('error', 'rpc failed', { method, error: error.message });
+    const spec = RPC_METHODS[method];
+    const reply = (error: { code: RpcErrorCode; message: string }) =>
       this.send(c, 'rpc.response', { request_id: requestId, ok: false, error });
+    // The agent's params: a contract failure here is the agent's mistake.
+    const params = spec.params.safeParse(rawParams);
+    if (!params.success) return reply({ code: 'invalid_params', message: zodMessage(params.error) });
+    let raw: unknown;
+    try {
+      raw = await this.call(c.agentId!, method, params.data);
+    } catch (e) {
+      if (e instanceof ControlError) {
+        const code = rpcCode(e.code);
+        if (code === 'internal') this.log('error', 'rpc failed', { method, error: e.message });
+        return reply({ code, message: e.message });
+      }
+      const message = String((e as Error)?.message ?? e);
+      this.log('error', 'rpc failed', { method, error: message });
+      return reply({ code: 'internal', message });
     }
+    // Control's result: a contract failure here is control's bug, not the agent's.
+    const result = spec.result.safeParse(raw);
+    if (!result.success) {
+      this.log('error', 'rpc result failed its contract schema', { method, error: zodMessage(result.error) });
+      return reply({ code: 'internal', message: `control returned an invalid ${method} result` });
+    }
+    this.send(c, 'rpc.response', { request_id: requestId, ok: true, result: result.data });
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params above.
@@ -596,7 +609,12 @@ export class AgentHub implements AgentLink {
   }
 }
 
-function rpcCode(code: ControlError['code']): 'not_found' | 'invalid_params' | 'unavailable' | 'internal' | 'conflict' {
+type RpcErrorCode = z.infer<typeof RpcError>['code'];
+
+const zodMessage = (e: ZodError): string => e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+
+/** ControlError code → RpcError code; exhaustive, so a new API error code has to be mapped here. */
+function rpcCode(code: ControlError['code']): RpcErrorCode {
   switch (code) {
     case 'not_found':
       return 'not_found';
@@ -606,7 +624,11 @@ function rpcCode(code: ControlError['code']): 'not_found' | 'invalid_params' | '
       return 'conflict';
     case 'unavailable':
       return 'unavailable';
-    default:
+    // An agent asking for what its job may not touch: answered like a missing id (the scope checks do the same).
+    case 'forbidden':
+      return 'not_found';
+    case 'unauthorized':
+    case 'internal':
       return 'internal';
   }
 }
