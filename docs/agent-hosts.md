@@ -220,11 +220,14 @@ flowchart LR
 | `join failed: unknown or already used join token` | Each token works once. Get a new one (below) and run the command again. |
 | `join failed: the join token expired` | Tokens last 60 minutes. Get a new one (below). |
 | `no host credential stored and no ROVERQA_JOIN_TOKEN set` | The `roverqa-host` volume is new or was deleted. Get a new join token (below) and run step 3 again. |
+| `the stored host credential was unreadable (moved to …)` | The credential file was cut short (for example by a power loss). With a join token the host joins again by itself. Without one: **Revoke & remove** the host and add it again. In the app-inside-agent stack, run `docker compose -f deploy/app-inside-agent.yml up bootstrap` instead. |
 | `this host was revoked in the dashboard` | Remove the container and volume, then add the host again. |
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
 | **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
+| The supervisor exits at start with `bad environment: <VARIABLE>: …` | A variable has a value the supervisor can't use, such as `ROVERQA_AGENT_SHM_MB=2g`. Fix that variable (see the [supervisor environment](reference/hosts.md#supervisor-environment)) and start the container again. |
+| Jobs fail with "Docker on this host has been unreachable for N min" | Docker on the host stopped answering for more than 6 min. Check `systemctl status docker` on the host. Restart with `"live-restore": true` in `/etc/docker/daemon.json` to keep agent containers through a daemon restart. |
 | Jobs fail with "image … still being pulled after 150 s" | The first pull of a large agent image takes longer than a start may wait. The pull goes on and the next start uses it. To avoid the wait, `docker pull <AGENT_IMAGE>` on the host first. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
