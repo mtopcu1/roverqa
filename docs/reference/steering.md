@@ -66,6 +66,10 @@ The pick is recorded like any other shortlist pick. Suspects still come only fro
 > [!NOTE]
 > Quality effect: unknown. Measure `autopilot_steps`, screens visited and findings per hour against runs with it off. A route that fails during autopilot is reported to the brain as suspicious, like any broken known path.
 
+## Run steering metrics
+
+`GET /api/v1/runs/{run_id}` returns the run's live steering metrics in `run.steering`. Control caches them per run for 5 s, so `run.steering.computed_at` can be up to 5 s old.
+
 ## Check it works
 
 ```bash
