@@ -3784,6 +3784,12 @@ fieldset.seg {
   }
 }
 
+/* "Showing N of M" under a paged list. */
+.list-more {
+  justify-content: space-between;
+  padding: 10px 12px;
+}
+
 /* "Live updates paused" while the live feed reconnects: over the page, never moving it. */
 .live-paused {
   position: fixed;

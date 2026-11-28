@@ -1,6 +1,8 @@
 // Small shared components: Badge, Card, PageHead, Kpi, BlobImg, states.
 import type { ImageRef } from '@roverqa/shared';
 import type { CSSProperties, ReactNode } from 'react';
+import { Link } from 'react-router';
+import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
 
@@ -98,8 +100,51 @@ export function ErrorNote({ error }: { error: unknown }) {
   return <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div>;
 }
 
+/** True when control answered 404 for the thing asked for. */
+export const isNotFound = (error: unknown) => error instanceof ApiRequestError && error.status === 404;
+
+/** A link to something that doesn't exist: say so and offer the way back. */
+export function NotFound({ what, to, back }: { what: string; to: string; back: string }) {
+  return (
+    <div className="empty not-found" role="status" data-testid="not-found">
+      <strong>{what} not found.</strong> The link may be wrong, or it belongs to another project. <Link to={to}>{back}</Link>
+    </div>
+  );
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
+}
+
+/** "Showing N of M" under a long list, with a button for the next page while there is one. */
+export function ListMore({
+  shown,
+  total,
+  hasMore,
+  loading,
+  onMore,
+  what,
+}: {
+  shown: number;
+  total: number | undefined;
+  hasMore: boolean;
+  loading: boolean;
+  onMore: () => void;
+  what: string;
+}) {
+  if (!hasMore && (total === undefined || total <= shown)) return null;
+  return (
+    <div className="row list-more" data-testid="list-more">
+      <span className="muted">
+        Showing {shown} of {total ?? `${shown}+`} {what}
+      </span>
+      {hasMore && (
+        <button type="button" className="btn sm" disabled={loading} onClick={onMore}>
+          {loading ? 'Loading…' : 'Load more'}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Quiet "+N offline" / "Hide offline" switch for agent lists (collapsed by default where it is used). */

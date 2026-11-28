@@ -155,7 +155,7 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
                     navigateLaunch(navigate, r.id);
                   }}
                 >
-                  #{runNumber(r, runs.data?.items ?? [])}
+                  #{runNumber(r, runs.data?.items ?? [], runs.data?.page.total)}
                 </button>
               ))}
             </span>
