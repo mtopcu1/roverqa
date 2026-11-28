@@ -22,7 +22,14 @@ jobs:
         env:
           TERMS: ${{ secrets.PRIVATE_TERMS_REGEX }}
           BASE: origin/${{ github.base_ref }}
+          ACTOR: ${{ github.actor }}
         run: |
+          # Dependabot runs read the Dependabot secret store, which doesn't hold the term list on purpose.
+          # Its PRs only touch manifests, lockfiles, workflow pins and Docker tags; the maintainer's operator scans them locally.
+          if [ "$ACTOR" = "dependabot[bot]" ] && [ -z "$TERMS" ]; then
+            echo "::notice::Dependabot PR: the term list isn't available to Dependabot runs. Scanned by the maintainer's operator."
+            exit 0
+          fi
           if [ -z "$TERMS" ]; then
             echo "::error::PRIVATE_TERMS_REGEX is not available (fork PR?). A maintainer must check this PR."
             exit 1
