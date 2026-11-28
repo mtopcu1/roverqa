@@ -103,7 +103,7 @@ export function launchProblem(d: LaunchDraft, personas: readonly Persona[]): str
 }
 
 /** Minutes one agent of this fleet runs at most; null when any explores until stopped. */
-export function longestMinutes(fleet: readonly FleetEntry[]): number | null {
+function longestMinutes(fleet: readonly FleetEntry[]): number | null {
   let max = 0;
   for (const f of fleet) {
     const m = f.mode.kind === 'mission' ? f.mode.timeout_minutes : f.mode.end.kind === 'manual' ? null : f.mode.end.minutes;
