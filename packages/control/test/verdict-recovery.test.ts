@@ -102,4 +102,79 @@ describe('a verdict is never lost', () => {
     await t.ctl.findingsFlow.sweep();
     expect(t.ctl.findings.get(f.id).status).toBe('confirmed');
   });
+
+  it('a verdict reached but not applied before a crash is applied at the next start', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-verdict-'));
+    const dbPath = join(dir, 'control.db');
+    const clock = new ManualClock('2026-11-24T10:00:00.000Z');
+    const t = control(clock, dbPath);
+    const { f, jobId } = await suspect(t, clock);
+    // The verdict is reached, then the process dies before the finding moves.
+    const findings = t.ctl.findings;
+    const transition = findings.transition.bind(findings);
+    findings.transition = ((id: string, to: Finding['status'], ...rest: unknown[]) => {
+      if (to === 'reproduced') throw new Error('crash');
+      return (transition as (...a: unknown[]) => Finding)(id, to, ...rest);
+    }) as typeof findings.transition;
+    await reproduceAll(t, clock, f.id, jobId);
+    expect(findings.get(f.id).status).toBe('repro_running');
+    t.ctl.db.close();
+    open.splice(open.indexOf(t), 1);
+
+    const t2 = control(clock, dbPath, false);
+    await t2.ctl.findingsFlow.reconcile();
+    expect(t2.ctl.findings.get(f.id).status).toBe('confirmed');
+  });
+
+  it('a repro job that ended while control was down is handled at the next start', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-verdict-'));
+    const dbPath = join(dir, 'control.db');
+    const clock = new ManualClock('2026-11-24T10:00:00.000Z');
+    const t = control(clock, dbPath);
+    const { f, jobId } = await suspect(t, clock);
+    await reproduceAll(t, clock, f.id, jobId, false);
+    expect(t.ctl.findings.get(f.id).status).toBe('repro_running');
+    t.ctl.db.close();
+    open.splice(open.indexOf(t), 1);
+
+    const t2 = control(clock, dbPath, false);
+    t2.ctl.startFindingsSweep(); // what the server does at start
+    await settle();
+    expect(t2.ctl.findings.get(f.id).status).toBe('confirmed');
+  });
+
+  it('a verifying finding with no repro job left and nothing to apply ends inconclusive, so it is retried', async () => {
+    const clock = new ManualClock('2026-11-24T10:00:00.000Z');
+    const t = control(clock);
+    const { f, jobId } = await suspect(t, clock);
+    t.ctl.findings.transition(f.id, 'repro_running', 'control');
+    // The job is gone without a trace in the layers (e.g. its row was lost).
+    t.ctl.db.prepare('DELETE FROM repro_layer_jobs WHERE job_id = ?').run(jobId);
+    t.ctl.store.putJob({ ...t.ctl.store.job(jobId), status: 'failed', ended_at: clock.now().toISOString() });
+
+    await t.ctl.findingsFlow.sweep();
+    expect(t.ctl.findings.get(f.id).status).toBe('repro_running'); // too recent: it may still be starting
+    clock.advance(11 * 60_000);
+    await t.ctl.findingsFlow.sweep();
+    const g = t.ctl.findings.get(f.id);
+    expect(g.status).toBe('inconclusive');
+    expect(g.inconclusive_reason).toMatch(/^verification lost: no repro job is running/);
+  });
+
+  it('a scheduler throw while a repro job is queued leaves the job and its hypothesis consistent', async () => {
+    const clock = new ManualClock('2026-11-24T10:00:00.000Z');
+    const t = control(clock);
+    const tick = t.ctl.runs.tick.bind(t.ctl.runs);
+    let fail = 1;
+    t.ctl.runs.tick = () => {
+      if (fail-- > 0) throw new Error('scheduler bug');
+      tick();
+    };
+    const { f, jobId } = await suspect(t, clock);
+    const g = t.ctl.findings.get(f.id);
+    expect(g.status).toBe('repro_queued');
+    expect(g.repro_analysis).toMatchObject({ status: 'running', stage: 'full' });
+    expect(t.ctl.findingsFlow.layers.layerJob(jobId)).toMatchObject({ layer: 'full', done: 0 });
+    expect(t.ctl.store.job(jobId).status).toBe('queued'); // the next tick places it
+  });
 });
