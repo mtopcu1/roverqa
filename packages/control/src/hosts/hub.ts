@@ -161,7 +161,14 @@ export class HostHub implements HostLink {
         hosts.onAgentsStarted(c.hostId, msg.payload.results);
         return;
       case 'agent.exited':
-        hosts.onAgentExited(c.hostId, msg.payload.job_id, msg.payload.exit_code, msg.payload.detail, msg.payload.container_id);
+        hosts.onAgentExited(
+          c.hostId,
+          msg.payload.job_id,
+          msg.payload.exit_code,
+          msg.payload.detail,
+          msg.payload.container_id,
+          msg.payload.output,
+        );
         return;
       case 'doctor.result':
         hosts.onDoctorResult(c.hostId, msg.payload.request_id, msg.payload.report);

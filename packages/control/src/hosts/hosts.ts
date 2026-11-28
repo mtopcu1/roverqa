@@ -88,6 +88,8 @@ export interface HostsDeps {
   /** Live feed: `host.updated` whenever a host's view changes (containers, status, settings). */
   bus?: EventBus;
   log?: Logger;
+  /** Replaces stored secret values in text an agent printed before it goes into a job's outcome. */
+  redact?: (text: string) => string;
 }
 
 /**
@@ -579,12 +581,23 @@ export class Hosts {
     }
   }
 
-  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null, containerId?: string): void {
+  onAgentExited(
+    hostId: string,
+    jobId: string,
+    exitCode: number | null,
+    detail: string | null,
+    containerId?: string,
+    output?: string | null,
+  ): void {
     const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ? AND host_id = ?', jobId, hostId);
     if (!s) return;
     // A late exit of the job's previous container (the job was requeued and placed again) is not this slot's.
     if (containerId && s.container_id && s.container_id !== containerId) return;
-    this.containerGone(s, exitCode, detail);
+    const out = output?.trimEnd() || null;
+    // The container is removed after this: its last lines are the only record of why the agent ended (OBS-01).
+    if (out && s.state !== 'stopping')
+      this.log('warn', 'agent container output', { host_id: hostId, job_id: jobId, exit_code: exitCode, output: out });
+    this.containerGone(s, exitCode, detail, out);
     // A slot is free now: start the next queued job at once, not on the next periodic tick.
     this.d.runs.tick();
   }
@@ -674,9 +687,11 @@ export class Hosts {
     return !!a && a.last_heartbeat_at === null;
   }
 
-  private containerGone(s: SlotRow, exitCode: number | null, detail: string | null): void {
+  private containerGone(s: SlotRow, exitCode: number | null, detail: string | null, output: string | null = null): void {
     if (s.state !== 'stopping') {
-      const why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
+      let why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
+      const last = output ? lastLine(this.d.redact ? this.d.redact(output) : output) : null;
+      if (last) why += `; last output: ${last} (the agent's last lines are in control's log: agent container output)`;
       this.failJob(s, why);
     }
     this.finalize(s);
@@ -802,3 +817,15 @@ export class Hosts {
     }
   }
 }
+
+/** The last non-empty line of an agent's output, cut to LAST_LINE_MAX characters (the job outcome is one line). */
+function lastLine(output: string): string | null {
+  const line = output
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (!line) return null;
+  return line.length > LAST_LINE_MAX ? `${line.slice(0, LAST_LINE_MAX - 1)}…` : line;
+}
+const LAST_LINE_MAX = 300;

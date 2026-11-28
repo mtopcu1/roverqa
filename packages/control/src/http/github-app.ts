@@ -32,7 +32,7 @@ import { appSettingsUrl, buildManifest, defaultAppName, installUrl, manifestActi
 import { FlowStates, sessionBinding } from '../github/app/state.js';
 import { GitHubClient, githubFetch } from '../github/client.js';
 import { ControlError } from '../util/errors.js';
-import type { Handler, Req } from './app.js';
+import type { Handlers, Req } from './app.js';
 
 export const TEST_ISSUE_TITLE = 'Rover QA connection test';
 const SETTINGS_PAGE = '/settings/github';
@@ -137,7 +137,7 @@ function callerBinding(ctl: Control, c: Context): string {
 
 /** Handlers of the Connect GitHub routes in API_ROUTES (registered with the others from `handlers`). */
 export const githubAppHandlers = {
-  startGitHubApp: (ctl: Control, { c, body }: Req): GitHubAppManifest => {
+  startGitHubApp: (ctl: Control, { c, body }: Req<'startGitHubApp'>): GitHubAppManifest => {
     const who = callerBinding(ctl, c);
     const b = body as z.output<typeof GitHubAppManifestRequest>;
     const origin = new URL(b.origin).origin;
@@ -147,7 +147,7 @@ export const githubAppHandlers = {
     return { action_url: manifestActionUrl(state, b.org ?? null), manifest: { ...buildManifest(origin, name) }, state };
   },
 
-  getGitHubAppStatus: async (ctl: Control, { query }: Req): Promise<GitHubAppStatus> => {
+  getGitHubAppStatus: async (ctl: Control, { query }: Req<'getGitHubAppStatus'>): Promise<GitHubAppStatus> => {
     const pid = (query as { project_id?: string }).project_id;
     const project = pid ? ctl.store.projects().find((p) => p.id === pid) : ctl.store.projects()[0];
     if (pid && !project) throw new ControlError('not_found', `project ${pid} not found`);
@@ -203,7 +203,7 @@ export const githubAppHandlers = {
     };
   },
 
-  fileGitHubTestIssue: async (ctl: Control, { body }: Req): Promise<GitHubTestIssue> => {
+  fileGitHubTestIssue: async (ctl: Control, { body }: Req<'fileGitHubTestIssue'>): Promise<GitHubTestIssue> => {
     const { project_id } = body as { project_id: string };
     const project = ctl.store.projects().find((p) => p.id === project_id);
     if (!project) throw new ControlError('not_found', `project ${project_id} not found`);
@@ -220,4 +220,4 @@ export const githubAppHandlers = {
     await client.closeIssue(issue.number);
     return { url: issue.html_url, number: issue.number, via: auth.kind };
   },
-} satisfies Record<string, Handler>;
+} satisfies Partial<Handlers>;

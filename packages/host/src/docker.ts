@@ -220,7 +220,9 @@ export class Docker {
     return (await this.json<{ StatusCode: number }>('POST', `/containers/${id}/wait`)).StatusCode;
   }
 
-  async logs(id: string): Promise<string> {
-    return demuxLogs((await this.call('GET', `/containers/${id}/logs${q({ stdout: 1, stderr: 1 })}`)).body);
+  /** What the container printed (stdout and stderr); with `tail`, only its last lines. */
+  async logs(id: string, opts: { tail?: number } = {}): Promise<string> {
+    const params = { stdout: 1, stderr: 1, ...(opts.tail ? { tail: opts.tail } : {}) };
+    return demuxLogs((await this.call('GET', `/containers/${id}/logs${q(params)}`)).body);
   }
 }
