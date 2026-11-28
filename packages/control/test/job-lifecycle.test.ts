@@ -1,0 +1,118 @@
+// Every way a job ends goes through one step: the agent is freed, the host slot and claims are released, and the run
+// ends when its last job does. The run's stop reason survives a restart.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { DurableControlType } from '../src/runs/runs.js';
+import { ManualClock } from '../src/util/clock.js';
+import { appPerAgent, testControl } from './helpers/control.js';
+
+const P = 'prj_taskboard';
+const KEY = 'b'.repeat(64);
+let t: ReturnType<typeof testControl>;
+let dir: string | null = null;
+afterEach(() => {
+  t.close();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = null;
+});
+
+function setup(opts: { dbPath?: string; clock?: ManualClock } = {}) {
+  const clock = opts.clock ?? new ManualClock('2026-11-24T10:00:00.000Z');
+  t = testControl({ clock, ...(opts.dbPath ? { dbPath: opts.dbPath, encryptionKey: KEY } : {}) });
+  const ctl = t.ctl;
+  appPerAgent(ctl);
+  ctl.store.putProject({ ...ctl.store.project(P), reserve_verification_slots: 0 });
+  const sent: { agent: string; type: DurableControlType; payload: Record<string, unknown> }[] = [];
+  const link = {
+    isConnected: () => true,
+    sendDurable: (agent: string, type: DurableControlType, payload: unknown) => {
+      sent.push({ agent, type, payload: payload as Record<string, unknown> });
+    },
+  };
+  ctl.runs.link = link;
+  const agent = (id: string) =>
+    ctl.db
+      .prepare(
+        "INSERT INTO agents (id, name, platform, version, status, last_heartbeat_at, created_at) VALUES (?, ?, 'linux-container', '0.1.0', 'online', ?, ?)",
+      )
+      .run(id, id, clock.now().toISOString(), clock.now().toISOString());
+  const agentRow = (id: string) => ctl.db.prepare('SELECT status, current_job_id FROM agents WHERE id = ?').get(id);
+  const start = (minutes: number | null = null) =>
+    ctl.runs.startRun(P, {
+      fleet: [
+        {
+          persona_id: 'per_explorer',
+          count: 1,
+          mode: { kind: 'discovery', end: minutes == null ? { kind: 'manual' } : { kind: 'duration', minutes } },
+        },
+      ],
+    } as never);
+  return { ctl, clock, sent, link, agent, agentRow, start };
+}
+
+describe('one end-of-job step', () => {
+  it('a run whose only job cannot be assigned ends failed', () => {
+    const { ctl, agent, start } = setup();
+    const run = start();
+    ctl.store.putProject({ ...ctl.store.project(P), personas: [] });
+    agent('agt_a');
+    ctl.runs.tick();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    expect(j).toMatchObject({ status: 'failed', outcome_summary: expect.stringMatching(/^cannot assign: persona/) });
+    expect(ctl.store.run(run.id)).toMatchObject({ status: 'failed', end_reason: 'error' });
+  });
+
+  it('a job that fails on rejection frees its agent and claims and ends its run', () => {
+    const { ctl, agent, agentRow, start } = setup();
+    ctl.runs.failOnReject = () => true;
+    agent('agt_a');
+    const run = start();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    expect(j!.status).toBe('assigned');
+    ctl.db
+      .prepare(
+        "INSERT INTO claims (id, project_id, job_id, agent_id, area, created_at, expires_at) VALUES ('clm_1', ?, ?, 'agt_a', 'x', ?, ?)",
+      )
+      .run(P, j!.id, '2026-11-24T10:00:00.000Z', '2026-11-24T11:00:00.000Z');
+    ctl.runs.onJobRejected('agt_a', j!.id, 'no analysis here');
+    expect(ctl.store.job(j!.id)).toMatchObject({ status: 'failed', outcome_summary: 'rejected: no analysis here' });
+    expect(agentRow('agt_a')).toEqual({ status: 'online', current_job_id: null });
+    expect(ctl.db.prepare("SELECT released_at FROM claims WHERE id = 'clm_1'").get()).toEqual({ released_at: expect.any(String) });
+    expect(ctl.store.run(run.id).status).toBe('failed');
+  });
+
+  it('a job.assign that cannot be sent leaves the agent free and the job failed, not the agent stuck busy', () => {
+    const { ctl, link, agent, agentRow, start } = setup();
+    link.sendDurable = () => {
+      throw new Error('agent row gone');
+    };
+    agent('agt_a');
+    const run = start();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    expect(j).toMatchObject({ status: 'failed', agent_id: null, outcome_summary: 'cannot assign: agent row gone' });
+    expect(agentRow('agt_a')).toEqual({ status: 'online', current_job_id: null });
+    expect(ctl.store.run(run.id).status).toBe('failed');
+  });
+
+  it('a run stopped at its time limit ends with end_reason timeout, also after a restart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-lifecycle-'));
+    const dbPath = join(dir, 'control.db');
+    const clock = new ManualClock('2026-11-24T10:00:00.000Z');
+    let s = setup({ dbPath, clock });
+    s.agent('agt_a');
+    const run = s.start(5);
+    const [j] = s.ctl.store.jobsOfRun(run.id);
+    s.ctl.runs.onJobAccepted('agt_a', j!.id);
+    s.ctl.runs.onJobStatus('agt_a', j!.id, 'running', null);
+    clock.advance(5 * 60_000 + 1);
+    s.ctl.runs.tick();
+    expect(s.ctl.store.job(j!.id).status).toBe('stopping');
+    // Restart before the agent confirms the stop.
+    t.close();
+    s = setup({ dbPath, clock });
+    s.ctl.runs.onJobStatus('agt_a', j!.id, 'cancelled', 'stopped');
+    expect(s.ctl.store.run(run.id)).toMatchObject({ status: 'completed', end_reason: 'timeout' });
+  });
+});
