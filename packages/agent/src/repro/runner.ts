@@ -19,6 +19,8 @@ import type { z } from 'zod';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { maskOutcome } from '../masking/credentials.js';
+import { isMaskedShot, maskedHands } from '../masking/index.js';
 import { closeWithin, type Hands } from '../runtime/hands.js';
 import { APP_RESET_TIMEOUT_MS } from '../timeouts.js';
 import { newId, nowIso } from '../util/ids.js';
@@ -36,6 +38,9 @@ export const REPLAY_BREAK_DISTANCE = 12;
 
 /** How often the grace wait after a step (and a locate that found nothing yet) looks again. */
 export const GRACE_CHECK_MS = 250;
+
+/** A screenshot's ImageRef, marked when credential fields in it were blurred. */
+const refFor = (png: Buffer) => imageRefFor(png, { masked: isMaskedShot(png) });
 
 /** Pointer actions: replayed at the located position of `locate_prompt`, never at the recorded one. */
 const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDrop']);
@@ -296,10 +301,13 @@ export class ReproRunner {
         await h.scroll(a.scroll?.direction ?? 'down', a.scroll?.to_end ? 'to_end' : 'page');
         return null;
       case 'act': {
-        const out = await h.act(substituteCredentials(a.instruction, this.creds), {
-          timeoutMs: this.d.assignment.timeouts.act_ms,
-          credentials: this.creds,
-        });
+        const out = maskOutcome(
+          await h.act(substituteCredentials(a.instruction, this.creds), {
+            timeoutMs: this.d.assignment.timeouts.act_ms,
+            credentials: this.creds,
+          }),
+          this.creds,
+        );
         return out.status === 'failed' ? `setup step failed: ${out.error ?? 'unknown'}` : null;
       }
     }
@@ -397,10 +405,13 @@ export class ReproRunner {
       return { t0, target };
     }
     // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
-    const out = await h.act(substituteCredentials(s.instruction, this.creds), {
-      timeoutMs: this.d.assignment.timeouts.act_ms,
-      credentials: this.creds,
-    });
+    const out = maskOutcome(
+      await h.act(substituteCredentials(s.instruction, this.creds), {
+        timeoutMs: this.d.assignment.timeouts.act_ms,
+        credentials: this.creds,
+      }),
+      this.creds,
+    );
     if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
     return { t0: this.now() };
   }
@@ -570,15 +581,15 @@ export class ReproRunner {
   /** Before (right before the first click) vs now, in one vision question. */
   private async askChange(h: Hands, before: Buffer, question: string): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
-    const shot = imageRefFor(png);
+    const shot = refFor(png);
     this.d.link.putBlob(shot.sha256, png, shot.mime);
-    const r = await checkChangeOn(this.d.vision, { png, ref: shot }, { png: before, ref: imageRefFor(before) }, question);
+    const r = await checkChangeOn(this.d.vision, { png, ref: shot }, { png: before, ref: refFor(before) }, question);
     return this.uploaded(r);
   }
 
   /** On the screen right before the click: is the element there and does it look enabled? */
   private async askEnabled(before: Buffer, t: Target): Promise<Attempt['vision_check']> {
-    const shot = imageRefFor(before);
+    const shot = refFor(before);
     this.d.link.putBlob(shot.sha256, before, shot.mime);
     const q = `Is ${JSON.stringify(t.prompt)} visible on this screen, and does it look enabled (not greyed out, not disabled, not covered)?`;
     const r = await checkSymptomOn(this.d.vision, before, shot, q, t.rect ?? null, null, {
@@ -603,12 +614,12 @@ export class ReproRunner {
    */
   private async check(h: Hands): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
-    const shot = imageRefFor(png);
+    const shot = refFor(png);
     this.d.link.putBlob(shot.sha256, png, shot.mime);
     const bpng = this.plan.symptom_kind === 'change' ? (this.captured ?? this.beforeTrigger) : this.beforeTrigger;
     this.beforeTrigger = null;
     this.captured = null;
-    const before = bpng ? { png: bpng, ref: imageRefFor(bpng) } : null;
+    const before = bpng ? { png: bpng, ref: refFor(bpng) } : null;
     let r: SymptomCheckResult;
     if (this.plan.symptom_kind === 'change' && before) {
       r = await checkChangeOn(this.d.vision, { png, ref: shot }, before, this.plan.symptom_check);
@@ -632,7 +643,9 @@ export class ReproRunner {
 
   private async fresh(): Promise<ReplayDriver> {
     await (this.d.resetApp ?? defaultResetApp)(this.plan.reset);
-    return asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0);
+    // Every screenshot of the attempt (evidence, vision checks, the brain-guided fallback) has typed credential fields
+    // blurred, as in a discovery session.
+    return maskedHands(asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0), this.creds);
   }
 
   /**

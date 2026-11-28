@@ -27,6 +27,7 @@ import {
   type WhatMode,
 } from '../../data/launch.js';
 import { Badge, ErrorNote } from '../ui.js';
+import { useModal } from '../useModal.js';
 import { SlotLegend, Squares, useCapacity } from './Capacity.js';
 import type { LaunchRequest } from './open.js';
 
@@ -68,18 +69,10 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
     }
   }, [project.data, projectId, request, requestKey, fromRun.data, fromRun.error]);
 
-  // Esc closes from anywhere in the sheet; focus starts in the text field.
+  // Modal: Esc closes, Tab stays inside, focus goes back to the opener. Focus starts in the text field once loaded.
   const textRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const sheet = useRef<HTMLDivElement>(null);
+  useModal(sheet, onClose);
   const ready = draft !== null;
   useEffect(() => {
     if (ready) textRef.current?.focus();
@@ -146,7 +139,7 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
   return (
     <>
       <div className="sheet-scrim" onClick={onClose} aria-hidden data-testid="launch-scrim" />
-      <aside className="sheet" role="dialog" aria-modal="true" aria-labelledby="launch-title" data-testid="launch-sheet">
+      <div ref={sheet} className="sheet" role="dialog" aria-modal="true" aria-labelledby="launch-title" data-testid="launch-sheet">
         <header className="sheet-head">
           <h2 id="launch-title">Launch</h2>
           {recent.length > 0 && (
@@ -162,7 +155,7 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
                     navigateLaunch(navigate, r.id);
                   }}
                 >
-                  #{runNumber(r, runs.data?.items ?? [])}
+                  #{runNumber(r, runs.data?.items ?? [], runs.data?.page.total)}
                 </button>
               ))}
             </span>
@@ -255,7 +248,7 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
             Launch {agents} agent{agents === 1 ? '' : 's'} <kbd>{isMac() ? '⌘↵' : 'Ctrl↵'}</kbd>
           </button>
         </footer>
-      </aside>
+      </div>
     </>
   );
 }

@@ -21,6 +21,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
+    "knip": "pnpm dlx knip@5.88.1",
     "test": "pnpm -r test",
     "gen": "pnpm --filter @roverqa/shared gen",
     "docs:vale": "node scripts/docs/vale.mjs",

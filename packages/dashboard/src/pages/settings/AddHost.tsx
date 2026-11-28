@@ -1,8 +1,9 @@
 // "Add host" dialog: (1) type, (2) name and capacity, (3) the copy-paste command with the join token filled in,
 // (4) a live connection checklist while the host enrolls.
 import type { ApiResponse, HostPlatform } from '@roverqa/shared';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ErrorNote } from '../../components/ui.js';
+import { useModal } from '../../components/useModal.js';
 import { useM, useQ } from '../../data/hooks.js';
 import { connectionChecklist, hostsSummary } from '../../data/settings-view.js';
 import { CopyButton } from './common.js';
@@ -38,11 +39,8 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
     if (live && live.status === 'pending') remove.mutate({ params: { host_id: live.id } });
     onClose();
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && cancel();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, cancel);
 
   const generate = () => {
     if (kind === 'manual') token.mutate({ body: { name, scope: 'agent' } }, { onSuccess: setAgentToken });
@@ -63,7 +61,7 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-host-title" data-testid="add-host">
+      <div ref={box} className="modal" role="dialog" aria-modal="true" aria-labelledby="add-host-title" data-testid="add-host">
         <header className="modal-head">
           <h2 id="add-host-title">Add host</h2>
           <button type="button" className="btn icon ghost" aria-label="Close" onClick={cancel}>

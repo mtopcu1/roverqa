@@ -84,6 +84,18 @@ export interface TableRows {
     undone_at: string | null;
     after_observation_rowid: number;
   };
+  dead_frames: {
+    agent_id: string;
+    seq: number;
+    type: string;
+    job_id: string | null;
+    frame_json: string;
+    error: string;
+    failures: number;
+    first_failed_at: string;
+    last_failed_at: string;
+    parked_at: string | null;
+  };
   derivations: {
     id: string;
     project_id: string;

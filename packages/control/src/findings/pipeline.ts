@@ -19,6 +19,7 @@ import {
   type ReproHypothesis,
   type ReproProgress,
   stageName,
+  type WaitReason,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -42,6 +43,8 @@ export interface PipelineDeps {
   bus: EventBus;
   /** Attempts per repro job (FindingsPolicy.repro_attempts). */
   attempts: () => number;
+  /** Why a queued job hasn't started (Runs.waitReason). */
+  waitReason?: (jobId: string) => WaitReason | null;
 }
 
 interface LayerRow {
@@ -109,6 +112,7 @@ export class PipelineView {
         persona_id: j.persona_id,
         state: this.jobState(j),
         position: position.get(j.id) ?? null,
+        wait_reason: this.waitOf(j),
         agent_id: j.agent_id,
         created_at: j.created_at,
         started_at: j.started_at,
@@ -116,6 +120,10 @@ export class PipelineView {
       .sort((a, b) => rank[a.state] - rank[b.state] || (a.position ?? 0) - (b.position ?? 0) || a.created_at.localeCompare(b.created_at));
 
     return { project_id: projectId, generated_at: this.now(), findings, jobs: other };
+  }
+
+  private waitOf(j: Job): WaitReason | null {
+    return j.status === 'queued' ? (this.d.waitReason?.(j.id) ?? null) : null;
   }
 
   private jobState(j: Job): PipelineState {
@@ -139,6 +147,7 @@ export class PipelineView {
       stage: this.stage(f, job, layer, attempts.length),
       state,
       position: job ? (position.get(job.id) ?? null) : null,
+      wait_reason: job ? this.waitOf(job) : null,
       job_id: job?.id ?? null,
       agent_id: state === 'running' || state === 'waiting' ? (job?.agent_id ?? null) : null,
       queued_at: job?.created_at ?? null,
@@ -190,7 +199,7 @@ export class PipelineView {
   private log(f: Finding): PipelineLogEntry[] {
     const out: PipelineLogEntry[] = f.history.map((h) => ({
       at: h.at,
-      text: `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
+      text: h.from === h.to && h.note ? h.note : `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
     }));
     for (const h of f.repro_analysis?.hypotheses ?? []) {
       const where = stageName(h.layer) ?? h.layer;
