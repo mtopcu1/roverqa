@@ -3,7 +3,8 @@
 // getGitHubToken(project) picks, in this order:
 //   1. the GitHub App from Settings → GitHub & issues (manifest flow): a 1-hour installation token for the project's
 //      repo, cached until 5 minutes before it expires;
-//   2. the personal access token behind the project's `token_ref` (`env:NAME` or `secret:NAME`);
+//   2. the personal access token behind the project's `token_ref` (`env:NAME` or `secret:NAME`, resolved by the
+//      secret store);
 //   3. otherwise a ControlError('unavailable') that says what to set up.
 //
 // The issue filer only knows a synchronous `resolveSecret(ref)` and a fetch. `filerDeps()` bridges it: while an app
@@ -15,33 +16,8 @@ import type { Redactor } from '../credentials/redact.js';
 import { ControlError } from '../util/errors.js';
 import { type AppCredentials, type AppSecretStore, readAppCredentials } from './app/credentials.js';
 import { appJwt } from './app/jwt.js';
-import type { FetchLike } from './client.js';
+import { type FetchLike, githubFetch } from './client.js';
 import { noGitHubRepo } from './errors.js';
-
-export interface SecretResolver {
-  resolve?: (ref: string) => string | null;
-  resolveRef?: (ref: string) => string | null;
-}
-
-export function resolveSecretRef(ref: string, store: unknown, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (ref.startsWith('env:')) return env[ref.slice(4)] || null;
-  if (ref.startsWith('secret:')) {
-    const s = store as SecretResolver | null;
-    let fromStore: string | null | undefined = null;
-    try {
-      fromStore = typeof s?.resolve === 'function' ? s.resolve(ref) : s?.resolveRef?.(ref);
-    } catch {
-      fromStore = null;
-    }
-    if (fromStore) return fromStore;
-    const name = ref
-      .slice(7)
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '_');
-    return env[`ROVERQA_SECRET_${name}`] || null;
-  }
-  return null;
-}
 
 export interface GitHubAuth {
   kind: 'app' | 'pat';
@@ -62,7 +38,6 @@ export interface TokenProviderDeps {
   apiBase: string;
   now: () => number;
   redactor?: Redactor;
-  env?: NodeJS.ProcessEnv;
 }
 
 /** Refresh an installation token this long before it expires. */
@@ -111,7 +86,7 @@ export class GitHubTokenProvider {
         appError = e;
       }
     }
-    const pat = resolveSecretRef(gh.token_ref, this.d.secrets, this.d.env);
+    const pat = this.d.secrets.resolve(gh.token_ref);
     if (pat)
       return {
         kind: 'pat',
@@ -140,16 +115,10 @@ export class GitHubTokenProvider {
 
   /** JWT-authenticated request to an /app/* (or /repos/…/installation) endpoint. */
   async appRequest<T>(app: AppCredentials, method: string, path: string, body?: unknown): Promise<{ status: number; data: T | null }> {
-    const res = await this.d.fetch(`${this.d.apiBase}${path}`, {
+    const res = await githubFetch(this.d.fetch, `${this.d.apiBase}${path}`, {
       method,
-      headers: {
-        authorization: `Bearer ${appJwt(app.id, app.pem, this.d.now())}`,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'roverqa',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      token: appJwt(app.id, app.pem, this.d.now()),
+      body,
     });
     const data = res.status === 204 ? null : ((await res.json().catch(() => null)) as T | null);
     return { status: res.status, data };
@@ -231,7 +200,7 @@ export class GitHubTokenProvider {
    */
   filerDeps(inner: FetchLike): { resolveSecret: (ref: string) => string | null; fetch: FetchLike } {
     return {
-      resolveSecret: (ref) => (this.appConnected() ? `${PLACEHOLDER}${ref}` : resolveSecretRef(ref, this.d.secrets, this.d.env)),
+      resolveSecret: (ref) => (this.appConnected() ? `${PLACEHOLDER}${ref}` : this.d.secrets.resolve(ref)),
       fetch: async (url, init) => {
         const auth = init.headers.authorization ?? '';
         if (!auth.startsWith(`Bearer ${PLACEHOLDER}`)) return inner(url, init);
