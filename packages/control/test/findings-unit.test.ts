@@ -4,6 +4,7 @@ import {
   canTransition,
   FINDING_STATUSES,
   FINDING_TRANSITIONS,
+  FINDING_USER_ACTIONS,
   type Finding,
   type FindingStatus,
   type ReproAnalysis,
@@ -11,6 +12,7 @@ import {
   type Step,
   SubStep,
   type SuspectReport,
+  userActionAllowed,
 } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HashEmbedder } from '../src/embedder/index.js';
@@ -100,10 +102,38 @@ describe('FINDING_TRANSITIONS enforcement', () => {
     expect(Object.keys(FINDING_TRANSITIONS).sort()).toEqual([...all].sort());
   });
 
+  it("user actions are accepted exactly where the contract's user-action table allows them", async () => {
+    const seen: string[] = [];
+    t.ctl.findings.flow = {
+      ...noopFindingsFlow,
+      fileIssue: (f) => f,
+      analyzeRepro: (f) => f,
+      unmerge: (f) => f,
+      onReproRequested: (f) => void seen.push(f.id),
+    };
+    for (const status of FINDING_STATUSES)
+      for (const action of FINDING_USER_ACTIONS) {
+        const f = await t.ctl.findings.storeSuspect(report());
+        const other = await t.ctl.findings.storeSuspect(report({ title: `other ${status} ${action}` }));
+        t.ctl.db
+          .prepare('UPDATE findings SET status = ?, duplicate_of = ? WHERE id = ?')
+          .run(status, status === 'duplicate' ? other.id : null, f.id);
+        const ok = await t.ctl.findings.action(f.id, action, null).then(
+          () => true,
+          (e) => {
+            expect(e, `${action} from ${status}`).toBeInstanceOf(ControlError);
+            expect((e as ControlError).code).toBe('conflict');
+            return false;
+          },
+        );
+        expect(ok, `${action} from ${status}`).toBe(userActionAllowed(action, status));
+      }
+  });
+
   it('files only confirmed findings', async () => {
     t.ctl.findings.flow = noopFindingsFlow;
     const f = await t.ctl.findings.storeSuspect(report());
-    await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/only confirmed/);
+    await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/file_issue needs one of: confirmed/);
   });
 });
 

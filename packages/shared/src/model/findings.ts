@@ -61,6 +61,42 @@ export function canTransition(from: FindingStatus, to: FindingStatus): boolean {
   return FINDING_TRANSITIONS[from].includes(to);
 }
 
+/** What a user can do to a finding (`POST /findings/{id}/actions`). */
+export const FINDING_USER_ACTIONS = ['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro', 'unmerge'] as const;
+export type FindingUserAction = (typeof FINDING_USER_ACTIONS)[number];
+
+/**
+ * The statuses each user action is allowed from. One table for control's guards, the dashboard's buttons and the
+ * fixture adapter. It is a subset of FINDING_TRANSITIONS: that table also holds control's own moves (an interrupted
+ * repro back to the queue, issue sync), which a user must not trigger: a "retry" while the repro runs would cancel it,
+ * and a filed finding becomes a known limit through its GitHub label.
+ */
+export const FINDING_USER_ACTION_FROM: Record<FindingUserAction, readonly FindingStatus[]> = {
+  /** Every settled status that can go back to the queue. Not a duplicate: that is `unmerge`. */
+  retry_repro: [
+    'suspect',
+    'inconclusive',
+    'unconfirmed',
+    'flaky',
+    'not_reproduced',
+    'dropped',
+    'rejected',
+    'known_limit',
+    'rejected_at_gate',
+  ],
+  reject: ['suspect', 'repro_queued', 'reproduced', 'inconclusive', 'unconfirmed', 'flaky', 'not_reproduced', 'rejected_at_gate'],
+  mark_known_limit: ['suspect'],
+  file_issue: ['confirmed'],
+  /** No status change: it runs the repro cause analysis again. */
+  analyze_repro: ['confirmed', 'filed'],
+  /** Only a finding merged into a cluster (it also needs `duplicate_of`). */
+  unmerge: ['duplicate'],
+};
+
+export function userActionAllowed(action: FindingUserAction, status: FindingStatus): boolean {
+  return FINDING_USER_ACTION_FROM[action].includes(status);
+}
+
 /**
  * Issue severity (docs/issue-format.md): S1 data loss, crash, security or a core flow impossible; S2 a feature broken
  * (workaround exists or not core); S3 wrong but usable (misleading UI, wrong counter, broken layout); S4 cosmetic or
@@ -518,6 +554,7 @@ export const VisionCheck = named(
     kind: SymptomKind.optional(),
   }),
 );
+export type VisionCheck = z.infer<typeof VisionCheck>;
 
 /**
  * Where a content-located action of a verification attempt landed. Stored as data only (which clicks worked on a
@@ -570,6 +607,9 @@ export const ReproAttempt = named(
     located: z.array(LocatedAction).optional(),
   }),
 );
+export type ReproAttempt = z.infer<typeof ReproAttempt>;
+/** A finished attempt's outcome (`path_failed` is stored for older attempts only). */
+export type ReproAttemptOutcome = NonNullable<ReproAttempt['outcome']>;
 
 /**
  * What the reporting agent verified before calling it a suspect (spec §22): the act that led to the symptom was
@@ -616,16 +656,21 @@ export const GateResult = named(
 );
 export type GateResult = z.infer<typeof GateResult>;
 
+/** Who moved a finding: the agent that reported it, control's own flow, or a user action. */
+export const FindingActor = z.enum(['agent', 'control', 'user']);
+export type FindingActor = z.infer<typeof FindingActor>;
+
 export const FindingEvent = named(
   'FindingEvent',
   z.object({
     at: Timestamp,
     from: FindingStatus.nullable(),
     to: FindingStatus,
-    actor: z.enum(['agent', 'control', 'user']),
+    actor: FindingActor,
     note: z.string().nullable(),
   }),
 );
+export type FindingEvent = z.infer<typeof FindingEvent>;
 
 export const IssueLink = named(
   'IssueLink',
@@ -645,6 +690,7 @@ export const IssueLink = named(
     synced_at: Timestamp.nullable().optional(),
   }),
 );
+export type IssueLink = z.infer<typeof IssueLink>;
 
 /** One report of a bug in a cluster (Finding.sightings). */
 export const FindingSighting = named(
