@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import {
   type ApiResponse,
   appInstanceProblems,
+  buildInfo,
   LIVE_STREAM_READY,
   type LiveEvent,
   type LiveStreamReady,
@@ -55,7 +56,8 @@ import type { Handler, Req } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
 import { githubAppHandlers } from './github-app.js';
 
-export const VERSION = '0.1.0';
+/** The version this control was built with (`1.2.3 (abc1234)`, or `dev`); read per call so tests can set it. */
+export const controlVersion = (): string => buildInfo(process.env).label;
 const execFileP = promisify(execFile);
 
 // ------------------------------------------------------------------------------------------------- pagination
@@ -261,7 +263,7 @@ type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
 
 export const handlers: Handlers = {
   // --- health & auth
-  getHealth: () => ({ ok: true, version: VERSION, protocol_version: PROTOCOL_VERSION }),
+  getHealth: () => ({ ok: true, version: controlVersion(), protocol_version: PROTOCOL_VERSION }),
   login: (ctl, { c, body }) => {
     const s = ctl.auth.login(body.password);
     setCookie(c, SESSION_COOKIE, s.session_id, { httpOnly: true, sameSite: 'Lax', path: '/', expires: new Date(s.expires_at) });

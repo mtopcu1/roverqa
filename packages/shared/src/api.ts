@@ -43,6 +43,8 @@ export const ApiError = named(
       code: z.enum(['bad_request', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'unavailable', 'internal']),
       message: z.string(),
       details: z.unknown().optional(),
+      /** This request's id (also the `x-request-id` header): control's log lines for the request carry it. */
+      request_id: z.string().optional(),
     }),
   }),
 );

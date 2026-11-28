@@ -292,6 +292,9 @@ export function findingReason(
       // No attempt reached the trigger: a warning, not a verdict. The reason says what got in the way.
       return `Inconclusive: ${f.inconclusive_reason?.trim() || note || 'no attempt reached the trigger'}`;
     case 'confirmed':
+      // Why it wasn't filed automatically: skipped ("auto-file skipped: …"), or the last attempt failed ("issue filing failed …").
+      if (note?.startsWith('auto-file skipped')) return `Not filed: ${note.replace(/^auto-file /, '')}`;
+      return note?.startsWith('issue filing failed') ? `Not filed: ${note.replace(/^issue /, '')}` : null;
     case 'filed':
       return null;
     default:
@@ -324,9 +327,15 @@ export function plannedEnd(run: Pick<Run, 'started_at' | 'fleet'>): number | nul
 }
 
 /** Run label "#3": 1-based position in creation order. */
-export function runNumber(run: Pick<Run, 'id'>, runs: readonly Pick<Run, 'id' | 'created_at'>[]): number {
-  const sorted = [...runs].sort((a, b) => a.created_at.localeCompare(b.created_at));
-  return sorted.findIndex((r) => r.id === run.id) + 1;
+/**
+ * A run's number in its project: 1 for the first run. `runs` is the first page of listRuns (newest first) and `total`
+ * its `page.total`, so the number is the same whatever page size a view loaded. Runs are never deleted, so a number
+ * never changes. 0 when the run isn't in `runs`.
+ */
+export function runNumber(run: Pick<Run, 'id'>, runs: readonly Pick<Run, 'id' | 'created_at'>[], total: number | undefined): number {
+  const newestFirst = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  const i = newestFirst.findIndex((r) => r.id === run.id);
+  return i < 0 ? 0 : (total ?? runs.length) - i;
 }
 
 export function runKindLabel(run: Pick<Run, 'fleet'>): string {
