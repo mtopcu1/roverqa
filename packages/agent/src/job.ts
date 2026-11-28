@@ -6,7 +6,7 @@ import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
-import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
+import { BrainRunner, type BrainRunResult, brainErrorKind, claudeEnv } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
@@ -58,7 +58,16 @@ export interface JobResult {
 /** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
 export function brainErrorDetail(error: string): string {
   const said = error.trim().slice(0, 300);
-  if (/not logged in|\/login|invalid api key|oauth|authenticat|unauthorized|\b401\b/i.test(said))
+  const kind = brainErrorKind(said);
+  if (kind === 'usage_limit') {
+    // The CLI writes "Claude AI usage limit reached|<epoch seconds of the reset>".
+    const reset = Number(/\|(\d{9,11})\b/.exec(said)?.[1]);
+    const when = Number.isFinite(reset) ? ` (resets ${new Date(reset * 1000).toISOString()})` : '';
+    return `Claude usage limit reached${when}: the job stopped early, so it is not a full run. Start it again after the reset.`;
+  }
+  if (kind === 'rate_limit')
+    return `Claude rate limit or overload: the job stopped early, so it is not a full run (claude said: "${said}"). Start it again later.`;
+  if (kind === 'auth' || /oauth/i.test(said))
     return `Claude token missing or invalid (claude said: "${said}"). Create one with \`claude setup-token\`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.`;
   return `the brain made no move (claude said: "${said}")`;
 }
