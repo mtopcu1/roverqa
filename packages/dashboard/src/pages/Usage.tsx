@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { RunUsageChart } from '../components/RunMetrics.js';
-import { Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Card, Empty, PageHead, QueryState } from '../components/ui.js';
 import { fmtDateTime, fmtTokens, fmtUsd } from '../data/format.js';
 import { useNow, useProjectId, useQ } from '../data/hooks.js';
 
@@ -94,172 +94,188 @@ export function Usage() {
           </div>
         }
       />
-      <ErrorNote error={summary.error} />
-      <div className="two-col" style={{ marginBottom: 16 }}>
-        <Card title="Account usage · weekly and 5-hour window" testId="chart-account">
-          {account.length ? (
+      <QueryState q={summary} what="usage">
+        <div className="two-col" style={{ marginBottom: 16 }}>
+          <Card title="Account usage · weekly and 5-hour window" testId="chart-account">
+            {account.length ? (
+              <div className="chart-box">
+                <ResponsiveContainer>
+                  <LineChart data={account} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                    {GRID}
+                    <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
+                    <YAxis domain={[0, 100]} unit="%" {...AXIS} />
+                    <Tooltip {...TIP} labelFormatter={(t) => fmtDateTime(new Date(Number(t)).toISOString())} formatter={(v) => `${v}%`} />
+                    <Legend {...LEGEND} />
+                    <Line name="7-day" dataKey="week" stroke={C1} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
+                    {hasFive && (
+                      <Line
+                        name="5-hour"
+                        dataKey="five"
+                        stroke={C2}
+                        strokeWidth={2}
+                        dot={{ r: 3 }}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    )}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <Empty>No account samples in this range.</Empty>
+            )}
+            <div className="meta">
+              Includes your other Claude use.{!hasFive && account.length ? ' This account reports no 5-hour window.' : ''}
+            </div>
+          </Card>
+          <Card
+            title="Rover's share · brain tokens"
+            right={
+              <span className="meta">
+                {fmtTokens(roverTokens)} tokens · {fmtUsd(cost)} list price
+              </span>
+            }
+            testId="chart-share"
+          >
             <div className="chart-box">
               <ResponsiveContainer>
-                <LineChart data={account} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                <BarChart data={buckets} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
                   {GRID}
                   <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
-                  <YAxis domain={[0, 100]} unit="%" {...AXIS} />
-                  <Tooltip {...TIP} labelFormatter={(t) => fmtDateTime(new Date(Number(t)).toISOString())} formatter={(v) => `${v}%`} />
-                  <Legend {...LEGEND} />
-                  <Line name="7-day" dataKey="week" stroke={C1} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-                  {hasFive && (
-                    <Line name="5-hour" dataKey="five" stroke={C2} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
-                  )}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <Empty>No account samples in this range.</Empty>
-          )}
-          <div className="meta">
-            Includes your other Claude use.{!hasFive && account.length ? ' This account reports no 5-hour window.' : ''}
-          </div>
-        </Card>
-        <Card
-          title="Rover's share · brain tokens"
-          right={
-            <span className="meta">
-              {fmtTokens(roverTokens)} tokens · {fmtUsd(cost)} list price
-            </span>
-          }
-          testId="chart-share"
-        >
-          <div className="chart-box">
-            <ResponsiveContainer>
-              <BarChart data={buckets} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
-                {GRID}
-                <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
-                <YAxis tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
-                <Tooltip
-                  {...TIP}
-                  labelFormatter={(t) => fmtDateTime(new Date(Number(t)).toISOString())}
-                  formatter={(v) => fmtTokens(Number(v))}
-                />
-                <Bar name="Brain tokens" dataKey="brain" fill={C1} radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="meta">Rover's own calls, from per-call token records.</div>
-        </Card>
-      </div>
-      <div className="two-col" style={{ marginBottom: 16 }}>
-        <Card
-          title="Burn rate · 7-day window"
-          right={
-            <span className="meta">
-              {s?.forecast.seven_day_pct_per_hour != null ? `${s.forecast.seven_day_pct_per_hour.toFixed(2)} %/h` : 'no trend yet'}
-              {capAt ? ` · reaches ${cap}% ${fmtDateTime(new Date(capAt).toISOString())}` : ''}
-            </span>
-          }
-          testId="chart-burn"
-        >
-          {burn.length ? (
-            <div className="chart-box">
-              <ResponsiveContainer>
-                <LineChart data={burn} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
-                  {GRID}
-                  <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={tickTime('day')} {...AXIS} />
-                  <YAxis domain={[0, 100]} unit="%" {...AXIS} />
+                  <YAxis tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
                   <Tooltip
                     {...TIP}
                     labelFormatter={(t) => fmtDateTime(new Date(Number(t)).toISOString())}
-                    formatter={(v) => `${Math.round(Number(v))}%`}
+                    formatter={(v) => fmtTokens(Number(v))}
                   />
-                  <Legend {...LEGEND} />
-                  <ReferenceLine
-                    y={cap}
-                    stroke="var(--status-warn)"
-                    strokeDasharray="4 4"
-                    label={{ value: `fleet pauses at ${cap}%`, fill: 'var(--text-secondary)', fontSize: 11, position: 'insideTopLeft' }}
-                  />
-                  <Line
-                    name="7-day measured"
-                    dataKey="week"
-                    stroke={C1}
-                    strokeWidth={2}
-                    dot={{ r: 3 }}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    name="Forecast"
-                    dataKey="forecast"
-                    stroke={C1}
-                    strokeOpacity={0.6}
-                    strokeDasharray="5 4"
-                    strokeWidth={2}
-                    dot={false}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <Empty>No account samples yet.</Empty>
-          )}
-        </Card>
-        <Card title="Usage per persona" testId="chart-persona">
-          {persona.length ? (
-            <div className="chart-box">
-              <ResponsiveContainer>
-                <BarChart
-                  data={persona}
-                  layout="vertical"
-                  barCategoryGap="30%"
-                  margin={{ top: 8, right: 16, bottom: 0, left: 8 }}
-                  barGap={2}
-                >
-                  <CartesianGrid stroke="var(--border-default)" strokeDasharray="2 4" horizontal={false} />
-                  <XAxis type="number" tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
-                  <YAxis type="category" dataKey="name" width={150} {...AXIS} stroke="var(--text-secondary)" />
-                  <Tooltip {...TIP} formatter={(v) => fmtTokens(Number(v))} />
-                  <Legend {...LEGEND} iconType="square" />
-                  <Bar
-                    name="Brain"
-                    dataKey="brain"
-                    stackId="t"
-                    fill={C1}
-                    isAnimationActive={false}
-                    stroke="var(--bg-surface)"
-                    strokeWidth={2}
-                  />
-                  <Bar
-                    name="Vision"
-                    dataKey="vision"
-                    stackId="t"
-                    fill={C2}
-                    radius={[0, 4, 4, 0]}
-                    isAnimationActive={false}
-                    stroke="var(--bg-surface)"
-                    strokeWidth={2}
-                  />
+                  <Bar name="Brain tokens" dataKey="brain" fill={C1} radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          ) : (
-            <Empty>No usage in this range.</Empty>
-          )}
-        </Card>
-      </div>
-      <div className="two-col" style={{ marginBottom: 16 }}>
-        <RunUsageChart projectId={projectId} runs={runList.data?.items ?? []} runsTotal={runList.data?.page.total} />
-        <Card title="Tokens per confirmed finding" testId="chart-per-finding">
-          <div style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 6px' }}>
-            {s?.tokens_per_confirmed_finding != null ? fmtTokens(s.tokens_per_confirmed_finding) : '—'}
-          </div>
-          <div className="meta">
-            {s?.tokens_per_confirmed_finding != null
-              ? 'Brain + vision tokens in this range, divided by confirmed or filed findings.'
-              : 'No finding is confirmed yet.'}
-          </div>
-        </Card>
-      </div>
+            <div className="meta">Rover's own calls, from per-call token records.</div>
+          </Card>
+        </div>
+        <div className="two-col" style={{ marginBottom: 16 }}>
+          <Card
+            title="Burn rate · 7-day window"
+            right={
+              <span className="meta">
+                {s?.forecast.seven_day_pct_per_hour != null ? `${s.forecast.seven_day_pct_per_hour.toFixed(2)} %/h` : 'no trend yet'}
+                {capAt ? ` · reaches ${cap}% ${fmtDateTime(new Date(capAt).toISOString())}` : ''}
+              </span>
+            }
+            testId="chart-burn"
+          >
+            {burn.length ? (
+              <div className="chart-box">
+                <ResponsiveContainer>
+                  <LineChart data={burn} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                    {GRID}
+                    <XAxis
+                      dataKey="t"
+                      type="number"
+                      scale="time"
+                      domain={['dataMin', 'dataMax']}
+                      tickFormatter={tickTime('day')}
+                      {...AXIS}
+                    />
+                    <YAxis domain={[0, 100]} unit="%" {...AXIS} />
+                    <Tooltip
+                      {...TIP}
+                      labelFormatter={(t) => fmtDateTime(new Date(Number(t)).toISOString())}
+                      formatter={(v) => `${Math.round(Number(v))}%`}
+                    />
+                    <Legend {...LEGEND} />
+                    <ReferenceLine
+                      y={cap}
+                      stroke="var(--status-warn)"
+                      strokeDasharray="4 4"
+                      label={{ value: `fleet pauses at ${cap}%`, fill: 'var(--text-secondary)', fontSize: 11, position: 'insideTopLeft' }}
+                    />
+                    <Line
+                      name="7-day measured"
+                      dataKey="week"
+                      stroke={C1}
+                      strokeWidth={2}
+                      dot={{ r: 3 }}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      name="Forecast"
+                      dataKey="forecast"
+                      stroke={C1}
+                      strokeOpacity={0.6}
+                      strokeDasharray="5 4"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <Empty>No account samples yet.</Empty>
+            )}
+          </Card>
+          <Card title="Usage per persona" testId="chart-persona">
+            {persona.length ? (
+              <div className="chart-box">
+                <ResponsiveContainer>
+                  <BarChart
+                    data={persona}
+                    layout="vertical"
+                    barCategoryGap="30%"
+                    margin={{ top: 8, right: 16, bottom: 0, left: 8 }}
+                    barGap={2}
+                  >
+                    <CartesianGrid stroke="var(--border-default)" strokeDasharray="2 4" horizontal={false} />
+                    <XAxis type="number" tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
+                    <YAxis type="category" dataKey="name" width={150} {...AXIS} stroke="var(--text-secondary)" />
+                    <Tooltip {...TIP} formatter={(v) => fmtTokens(Number(v))} />
+                    <Legend {...LEGEND} iconType="square" />
+                    <Bar
+                      name="Brain"
+                      dataKey="brain"
+                      stackId="t"
+                      fill={C1}
+                      isAnimationActive={false}
+                      stroke="var(--bg-surface)"
+                      strokeWidth={2}
+                    />
+                    <Bar
+                      name="Vision"
+                      dataKey="vision"
+                      stackId="t"
+                      fill={C2}
+                      radius={[0, 4, 4, 0]}
+                      isAnimationActive={false}
+                      stroke="var(--bg-surface)"
+                      strokeWidth={2}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <Empty>No usage in this range.</Empty>
+            )}
+          </Card>
+        </div>
+        <div className="two-col" style={{ marginBottom: 16 }}>
+          <RunUsageChart projectId={projectId} runs={runList.data?.items ?? []} runsTotal={runList.data?.page.total} />
+          <Card title="Tokens per confirmed finding" testId="chart-per-finding">
+            <div style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 6px' }}>
+              {s?.tokens_per_confirmed_finding != null ? fmtTokens(s.tokens_per_confirmed_finding) : '—'}
+            </div>
+            <div className="meta">
+              {s?.tokens_per_confirmed_finding != null
+                ? 'Brain + vision tokens in this range, divided by confirmed or filed findings.'
+                : 'No finding is confirmed yet.'}
+            </div>
+          </Card>
+        </div>
+      </QueryState>
     </>
   );
 }
