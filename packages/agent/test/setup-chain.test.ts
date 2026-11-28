@@ -61,6 +61,16 @@ describe('SetupChain', () => {
     expect(SETUP_CHAIN_SCREENS).toBe(3);
   });
 
+  it('ends the chain when it is changed back after fewer screens, instead of starting a new one', () => {
+    const c = new SetupChain();
+    c.step('settings', settings, 'theme');
+    expect(c.step('list', plain(), null)).toMatch(/1 of 3/);
+    const back = c.step('settings', settings, 'theme');
+    expect(back).not.toMatch(/Now visit 3 other screens/);
+    expect(back).toMatch(/Setup chain ended after 1 of 3 screens/);
+    expect(c.step('detail', plain(), null)).toBeNull();
+  });
+
   it('flags changing it straight back', () => {
     const c = new SetupChain();
     c.step('settings', settings, 'theme');
