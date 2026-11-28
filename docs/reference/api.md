@@ -117,3 +117,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/usage/summary` | session or API token | `getUsageSummary` | Aggregates for the four usage charts |
 
 <!-- generated:api-routes:end -->
+
+## Live events
+
+`GET /api/v1/projects/{project_id}/events` streams the project's live events. Control queues at most 1,000 events (or 4 MiB) per client. A client that falls further behind, for example a laptop that went to sleep with the dashboard open, is disconnected; the browser reconnects and the dashboard reloads its data.
