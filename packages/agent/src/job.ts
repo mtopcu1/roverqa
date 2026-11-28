@@ -11,7 +11,7 @@ import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
-import { startToolBridge } from './mcp/bridge.js';
+import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { runReproJob } from './repro/index.js';
 import type { Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -71,6 +71,13 @@ export function jobDeadline(a: JobAssignment, start: Date, maxMinutes: number | 
   return minutes == null ? null : new Date(start.getTime() + minutes * 60_000);
 }
 
+interface JobSetup {
+  work: string;
+  brainCwd: string;
+  mcpConfigPath: string;
+  bridge: ToolBridge;
+}
+
 export class JobRunner {
   private host: SessionHost | null = null;
   private brain: BrainRunner | null = null;
@@ -115,27 +122,18 @@ export class JobRunner {
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
-    const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
-    const brainCwd = path.join(work, 'brain-cwd');
-    mkdirSync(brainCwd, { recursive: true });
-    const bridge = await startToolBridge(
-      () => this.host,
-      (m) => this.log(m),
-    );
-    const mcpConfigPath = path.join(work, 'mcp.json');
-    writeFileSync(
-      mcpConfigPath,
-      JSON.stringify({
-        mcpServers: {
-          rover: {
-            type: 'stdio',
-            command: this.d.mcpCommand.command,
-            args: this.d.mcpCommand.args,
-            env: { ROVERQA_BRIDGE_URL: bridge.url, ROVERQA_BRIDGE_TOKEN: bridge.token },
-          },
-        },
-      }),
-    );
+    let setup: JobSetup;
+    try {
+      setup = await this.setUp();
+    } catch (e) {
+      // A full disk, a bad temp dir or a bridge that can't listen: the job never starts, so say why and end it here.
+      releaseSecrets();
+      const detail = `job setup failed: ${(e as Error).message}`.slice(0, 500);
+      this.log(detail);
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+    }
+    const { work, brainCwd, mcpConfigPath, bridge } = setup;
 
     let hands: Hands | null = null;
     let sessions = 0;
@@ -198,6 +196,39 @@ export class JobRunner {
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
     return { status, detail, sessions, brain: brainResult, steps };
+  }
+
+  /** The job's work dir, the tool bridge and the MCP config for claude. Cleans up what it made when a step fails. */
+  private async setUp(): Promise<JobSetup> {
+    const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
+    let bridge: ToolBridge | null = null;
+    try {
+      const brainCwd = path.join(work, 'brain-cwd');
+      mkdirSync(brainCwd, { recursive: true });
+      bridge = await startToolBridge(
+        () => this.host,
+        (m) => this.log(m),
+      );
+      const mcpConfigPath = path.join(work, 'mcp.json');
+      writeFileSync(
+        mcpConfigPath,
+        JSON.stringify({
+          mcpServers: {
+            rover: {
+              type: 'stdio',
+              command: this.d.mcpCommand.command,
+              args: this.d.mcpCommand.args,
+              env: { ROVERQA_BRIDGE_URL: bridge.url, ROVERQA_BRIDGE_TOKEN: bridge.token },
+            },
+          },
+        }),
+      );
+      return { work, brainCwd, mcpConfigPath, bridge };
+    } catch (e) {
+      await bridge?.close().catch(() => {});
+      if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
+      throw e;
+    }
   }
 
   private async runSession(

@@ -37,6 +37,31 @@ export function assignRefusal(busy: boolean, paused: boolean): string | null {
   return null;
 }
 
+/**
+ * A job's result, whatever happened: a run that throws (a write that failed, a bug) still ends as `failed` with the
+ * reason, reported to control when that is possible, so the agent is free again and the job doesn't hang at
+ * "starting" or "running".
+ */
+export async function settleJob(
+  run: Promise<JobResult>,
+  jobId: string,
+  d: { send: (payload: { job_id: string; status: 'failed'; detail: string }) => void; log: (msg: string) => void },
+): Promise<JobResult> {
+  try {
+    return await run;
+  } catch (e) {
+    const message = (e as Error).message ?? String(e);
+    d.log(`job ${jobId} threw: ${message}`);
+    const detail = `agent error: ${message}`.slice(0, 500);
+    try {
+      d.send({ job_id: jobId, status: 'failed', detail });
+    } catch (sendError) {
+      d.log(`could not report job ${jobId} as failed: ${(sendError as Error).message}`);
+    }
+    return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+  }
+}
+
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log(`[warn] ${m}`));
   const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token, fetch, (m) => o.log(`[warn] ${m}`));
@@ -138,7 +163,10 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
         });
         job = runner;
         o.log(`job ${a.job.id} (${a.job.kind}) started`);
-        void runner.run().then(async (r) => {
+        void settleJob(runner.run(), a.job.id, {
+          send: (payload) => client.sendDurable('job.status', payload),
+          log: o.log,
+        }).then(async (r) => {
           lastResult = r;
           o.log(`job ${a.job.id} ${r.status}: ${r.detail ?? ''} (${r.steps} steps, ${r.sessions} session(s))`);
           job = null;

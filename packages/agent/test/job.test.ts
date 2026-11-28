@@ -1,6 +1,6 @@
 // End to end without network: mock control (WebSocket) → job.assign → JobRunner → fake claude → tool bridge →
 // session host (fake hands, mock vision) → steps/observations/usage back to control, all schema-validated.
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -234,6 +234,42 @@ describe('job runner against a mock control', () => {
         cost_usd: null,
       });
   }, 20_000);
+});
+
+describe('job setup failures', () => {
+  it('fail the job with a reason and release its secrets when the work dir cannot be made', async () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'job-setup-')), 'not-a-dir');
+    writeFileSync(file, '');
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async () => ({}) as never,
+      putBlob: async () => {},
+    };
+    const a = {
+      ...assignment('http://127.0.0.1:1/', { minutes: 5 }),
+      secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok-setup-5678' }],
+    };
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0004',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      workDir: file,
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', sessions: 0, steps: 0 });
+    expect(r.detail).toMatch(/^job setup failed: ENOTDIR/);
+    expect(sent.at(-1)).toEqual({ type: 'job.status', payload: { job_id: a.job.id, status: 'failed', detail: r.detail } });
+    expect(resolveSecretRef('secret:CLAUDE_CODE_OAUTH_TOKEN')).toBeNull();
+  });
 });
 
 describe('brainErrorDetail', () => {
