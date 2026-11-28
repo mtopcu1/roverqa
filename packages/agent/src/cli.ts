@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { runAgent } from './agent.js';
 import { loadAgentConfig, visionFromEnv } from './config.js';
-import { formatDoctorTable, runDoctor } from './doctor.js';
+import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
 import { bridgeHandler } from './mcp/bridge.js';
 import { createMcpServer } from './mcp/server.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -14,11 +14,12 @@ const USAGE = `roverqa-agent ${AGENT_VERSION}
 Usage:
   roverqa-agent run [--config <file>] [--once] [--max-minutes <n>]
   roverqa-agent mcp
-  roverqa-agent doctor [--config <file>]
+  roverqa-agent doctor [--config <file>] [--json]
 
 Environment: ROVERQA_CONTROL_URL, ROVERQA_AGENT_TOKEN, ROVERQA_APP_URL (or APP_READY), ROVERQA_BUFFER_DIR,
 ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (doctor), ROVERQA_DOCTOR_PER_JOB=1
-(doctor on an agent host: skip what control hands out per job), ROVERQA_HEADFUL=1.`;
+(doctor on an agent host: skip what control hands out per job), ROVERQA_DOCTOR_JSON=1 (same as --json),
+ROVERQA_HEADFUL=1.`;
 
 const log = (msg: string) => process.stderr.write(`[roverqa-agent ${new Date().toISOString()}] ${msg}\n`);
 
@@ -31,6 +32,7 @@ async function main(argv: string[]): Promise<number> {
       once: { type: 'boolean', default: false },
       'max-minutes': { type: 'string' },
       help: { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
     },
     allowPositionals: false,
   });
@@ -62,7 +64,8 @@ async function main(argv: string[]): Promise<number> {
       controlUrl: cfg?.agent.control_url ?? null,
       perJob: process.env.ROVERQA_DOCTOR_PER_JOB === '1',
     });
-    process.stdout.write(`${formatDoctorTable(rows)}\n`);
+    const json = values.json || process.env.ROVERQA_DOCTOR_JSON === '1';
+    process.stdout.write(`${json ? formatDoctorJson(rows) : formatDoctorTable(rows)}\n`);
     return rows.some((r) => r.status === 'fail') ? 1 : 0;
   }
 
