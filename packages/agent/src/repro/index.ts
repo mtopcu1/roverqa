@@ -75,7 +75,10 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean): Brain
       });
       if (isStopped()) return { ok: false, note: 'stopped' };
       const r: JobResult = await runner.run();
-      return { ok: r.status === 'completed', note: r.detail };
+      // Only a brain that says it reached the trigger (done: completed) counts. One that gave up, was blocked, timed
+      // out or went idle left the app wherever it stopped: judging that screen would turn "never got there" into
+      // "not reproduced".
+      return { ok: r.status === 'completed' && r.done?.outcome === 'completed', note: r.detail };
     },
   };
 }
