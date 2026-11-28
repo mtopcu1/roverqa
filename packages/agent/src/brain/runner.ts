@@ -26,6 +26,8 @@ export interface BrainRunnerOptions {
   onStderr?: (line: string) => void;
   /** Give up after this many parts in a row that fail without starting a session. */
   maxConsecutiveFailures?: number;
+  /** Pause before retrying after a rate limit or overload, times the failures in a row (default 15 s). */
+  retryDelayMs?: number;
   now?: () => number;
   /**
    * Opt-in context reset (brain.context_reset): checked between parts. When `shouldReset()` says so, the brain is
@@ -144,6 +146,21 @@ export class BrainRunner {
       if (part.lastText) lastText = part.lastText;
       if (part.sessionId) sessionId = part.sessionId;
 
+      // A usage limit or a bad token won't clear by asking again: end now, as an error. A rate limit or overload may:
+      // retry after a pause, and end as an error if it doesn't. Neither counts as an idle turn (that would end the
+      // job "completed" with whatever it did so far, which reads as a clean run).
+      const kind = part.error ? brainErrorKind(part.error) : null;
+      if (kind === 'usage_limit' || kind === 'auth') {
+        error = part.error;
+        return finish('error');
+      }
+      if (kind === 'rate_limit') {
+        failures++;
+        error = part.error;
+        if (failures >= maxFail) return finish('error');
+        await this.pause((this.o.retryDelayMs ?? 15_000) * failures, now);
+        continue;
+      }
       if (part.exitCode !== 0 && part.toolUses === 0 && !part.sawResult) {
         failures++;
         error = part.error ?? `claude exited with code ${part.exitCode}`;
@@ -173,6 +190,13 @@ export class BrainRunner {
         reset.onReset?.();
       }
     }
+  }
+
+  /** Sleep up to `ms`, cut short by a stop, a kill or the deadline. */
+  private async pause(ms: number, now: () => number): Promise<void> {
+    const end = Math.min(now() + ms, this.o.deadline?.getTime() ?? Number.POSITIVE_INFINITY);
+    while (now() < end && !this.o.isStopped() && !this.killed && !this.o.isDone())
+      await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, end - now()))));
   }
 
   private runPart(
@@ -256,4 +280,15 @@ export class BrainRunner {
       child.stdin?.end(prompt);
     });
   }
+}
+
+/**
+ * What kind of error a claude result or exit is: `usage_limit` (the plan's quota is used up), `auth` (no or a bad
+ * token), `rate_limit` (429 / overloaded, may clear on its own) or null (anything else).
+ */
+export function brainErrorKind(error: string): 'usage_limit' | 'auth' | 'rate_limit' | null {
+  if (/usage limit|limit reached|out of (extra )?usage|credit balance is too low|quota/i.test(error)) return 'usage_limit';
+  if (/not logged in|\/login|invalid api key|oauth token|authenticat|unauthorized|\b401\b/i.test(error)) return 'auth';
+  if (/\b429\b|rate.?limit|\b529\b|overloaded/i.test(error)) return 'rate_limit';
+  return null;
 }

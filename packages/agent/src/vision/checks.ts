@@ -29,6 +29,27 @@ First describe what the screenshot shows for this question, then answer. The ans
 Return ONLY JSON: {"explanation": "<one short sentence: what is visible>", "answer": "yes" | "no" | "unclear"${extra}}`;
 }
 
+/**
+ * A yes/no answer as the model wrote it, normalised: case, spaces, quotes and trailing punctuation don't matter
+ * ("Yes." is yes). Anything else is `unclear`, which a caller must never read as "no".
+ */
+export function normalizeAnswer(raw: unknown): 'yes' | 'no' | 'unclear' {
+  const a = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^["'`\s]+|["'`.!?,;:\s]+$/g, '');
+  return a === 'yes' || a === 'no' ? a : 'unclear';
+}
+
+/**
+ * A yes/no reply that was cut off (`finish_reason: length`) is no answer: the JSON may stop right before the answer
+ * field, or hold half of it. Thrown, so the attempt counts as a vision error, never as "no".
+ */
+function answered<R extends { finishReason?: string | null }>(r: R): R {
+  if (r.finishReason === 'length') throw new Error('vision reply was cut off (finish_reason length): no answer');
+  return r;
+}
+
 /** Clipping / contrast answers as a suffix for a check's explanation (the yes/no answer is never changed). */
 export function visualNote(v: VisualChecks | undefined): string {
   if (!v) return '';
@@ -55,13 +76,10 @@ Return ONLY JSON: {"explanation": "<one short sentence: image 1 shows …, image
 
 /** A change symptom's question on the before|after composite (`sideBySide(before, after)`). */
 export async function checkChangeSymptom(vision: VisionCaller, composite: Buffer, question: string): Promise<SymptomAnswer> {
-  const r = await vision.call(composite, changePrompt(question), { json: true, maxTokens: 220 });
+  const r = answered(await vision.call(composite, changePrompt(question), { json: true, maxTokens: 220 }));
   const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
-  const a = String(j.answer ?? '')
-    .toLowerCase()
-    .trim();
   return {
-    answer: a === 'yes' || a === 'no' ? a : 'unclear',
+    answer: normalizeAnswer(j.answer),
     explanation: String(j.explanation ?? r.text).slice(0, 500),
     usage: r.usage,
     ms: r.ms,
@@ -77,13 +95,10 @@ export async function checkSymptom(
   opts: { visualChecks?: boolean } = {},
 ): Promise<SymptomAnswer> {
   const image = crop ? cropPng(png, crop, 24).png : png;
-  const r = await vision.call(image, symptomPrompt(question, opts), { json: true, maxTokens: opts.visualChecks ? 260 : 200 });
+  const r = answered(await vision.call(image, symptomPrompt(question, opts), { json: true, maxTokens: opts.visualChecks ? 260 : 200 }));
   const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
-  const a = String(j.answer ?? '')
-    .toLowerCase()
-    .trim();
   return {
-    answer: a === 'yes' || a === 'no' ? a : 'unclear',
+    answer: normalizeAnswer(j.answer),
     explanation: String(j.explanation ?? r.text).slice(0, 500),
     usage: r.usage,
     ms: r.ms,
