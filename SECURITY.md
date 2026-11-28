@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Rover QA is pre-1.0. Only the latest release gets security fixes.
+Rover QA is pre-1.0 and has one maintainer. Security fixes are made for the latest release only.
 
 | Version | Supported |
 |---|---|
@@ -19,7 +19,7 @@ Rover QA is pre-1.0. Only the latest release gets security fixes.
 2. Describe the problem, the affected version or commit, and the steps to reproduce it. A proof of concept helps.
 3. Leave out real secrets, tokens and personal data. Use made-up values.
 
-What happens next:
+What happens next (target times for a one-maintainer project, not commitments):
 
 | When | What |
 |---|---|

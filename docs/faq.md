@@ -18,7 +18,7 @@ A fleet of AI testers that explore a GUI app like people do: they look at the sc
 |---|---|
 | A regression test suite | It doesn't run fixed scripts or assert expected results. Keep your tests; Rover finds what nobody wrote a test for. |
 | A DOM or API tester | It sees only screenshots, through a vision model. No selectors, no console, no network probes. |
-| A fixer | It reports. It never changes your code, data or settings. |
+| A fixer | It reports: it files issues and commits evidence files to a branch of its own. It doesn't edit your app's source code. |
 | A load or security tester | A handful of agents click at human speed. |
 | For macOS or mobile apps (yet) | M1 is web apps in a browser. Linux desktop and Windows hosts are planned ([agent-hosts.md](agent-hosts.md#other-ways-to-run-agents)). |
 
@@ -27,7 +27,7 @@ A fleet of AI testers that explore a GUI app like people do: they look at the sc
 Rover's brain is the official Claude Code CLI (`claude`), run with a token **you** create with `claude setup-token` and store in **Settings → Secrets** ([settings.md](settings.md#steps)).
 
 > [!IMPORTANT]
-> You are responsible for using your Claude account within [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms) and usage policies. Rover doesn't share, pool or resell access: each install uses its owner's own token. If you're unsure whether automated use fits your plan, use an API-billed account instead.
+> You are responsible for using your Claude account within [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms) and usage policies. Rover doesn't share, pool or resell access: each install uses its owner's own token. Rover does not decide whether automated use fits your plan: check Anthropic's terms for the plan you use.
 
 Rover watches the account's usage windows and pauses before they run out ([usage caps](settings.md#set-usage-caps)). Your other Claude use counts against the same windows.
 
