@@ -32,6 +32,7 @@ import { agentFromRow, all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { wired } from '../util/wired.js';
 
 type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -265,7 +266,11 @@ export class Runs {
       return;
     }
     if (!ACTIVE.includes(job.status) || job.status === 'stopping' || !job.agent_id) return;
-    this.link?.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
+    wired(this.link, 'runs.link').sendDurable(job.agent_id, 'job.stop', {
+      job_id: job.id,
+      grace_ms: this.settings.get().timeouts.stop_grace_ms,
+      reason,
+    });
     this.saveJob({ ...job, status: 'stopping' });
     this.db.prepare('UPDATE jobs SET stop_requested_at = ? WHERE id = ?').run(this.now(), job.id);
   }
@@ -279,7 +284,7 @@ export class Runs {
       this.stopJob(this.store.job(agent.current_job_id), 'stopped from the dashboard');
       return true;
     }
-    this.link?.sendDurable(agentId, 'agent.command', { command, version: null });
+    wired(this.link, 'runs.link').sendDurable(agentId, 'agent.command', { command, version: null });
     return true;
   }
 
@@ -521,7 +526,7 @@ export class Runs {
         const run = this.store.run(job.run_id);
         if (run.status === 'queued') this.store.putRun({ ...run, status: 'running', started_at: this.now() });
       }
-      this.link!.sendDurable(agentId, 'job.assign', payload);
+      wired(this.link, 'runs.link').sendDurable(agentId, 'job.assign', payload);
     })();
     this.emitJob(assigned);
     if (job.run_id) this.emitRun(this.store.run(job.run_id));
@@ -561,8 +566,8 @@ export class Runs {
       briefing: this.briefing(job, persona),
       credentials: this.secrets.values(job.project_id),
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
-      repro: job.kind === 'repro' ? (this.reproPlan?.(job) ?? null) : null,
-      repro_analysis: job.kind === 'repro' ? (this.reproAnalysis?.(job) ?? null) : null,
+      repro: job.kind === 'repro' ? wired(this.reproPlan, 'runs.reproPlan')(job) : null,
+      repro_analysis: job.kind === 'repro' ? wired(this.reproAnalysis, 'runs.reproAnalysis')(job) : null,
       ...(this.instances ? { app: this.instances.assignmentApp(job) } : {}),
     };
   }

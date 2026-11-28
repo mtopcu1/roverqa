@@ -13,6 +13,7 @@ import type { SettingsStore } from '../settings.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ulid } from '../util/ids.js';
+import { wired } from '../util/wired.js';
 
 type Trip = UsageCapTrip;
 type Want = Omit<Trip, 'id' | 'at' | 'cleared_at'>;
@@ -227,8 +228,8 @@ export class UsageCapService {
     }
     // Act after recording, so a re-entrant tick sees the cap as active and doesn't act twice.
     for (const t of tripped) {
-      if (t.action === 'stop_run' && t.run_id) this.actions?.stopRunForCap(t.run_id, `usage cap: ${t.reason}`);
-      if (t.action === 'pause_fleet') this.actions?.stopActiveForCap(`usage cap: ${t.reason}`);
+      if (t.action === 'stop_run' && t.run_id) wired(this.actions, 'caps.actions').stopRunForCap(t.run_id, `usage cap: ${t.reason}`);
+      if (t.action === 'pause_fleet') wired(this.actions, 'caps.actions').stopActiveForCap(`usage cap: ${t.reason}`);
     }
     return { ...m, state, active: this.activeRows() };
   }
