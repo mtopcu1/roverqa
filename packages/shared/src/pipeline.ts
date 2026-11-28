@@ -192,14 +192,21 @@ export function stageName(stage: PipelineStage['stage']): string | null {
   return stage === 'full' ? 'full path' : `layer ${LAYER_NUMBER[stage]}`;
 }
 
-/** The stage as one short machine-ish line: "repro: layer 1 attempt 2/3", "analysis: layer 3 hypothesis 2/5". */
-export function stageText(s: PipelineStage): string {
-  if (s.kind === 'triage' || s.kind === 'filing') return s.kind;
-  const parts = [stageName(s.stage)];
+/** Where in a stage the finding is: layer, brain call, hypothesis and attempt, each when known. */
+function stageParts(s: PipelineStage): string[] {
+  const parts: string[] = [];
+  const name = stageName(s.stage);
+  if (name) parts.push(name);
   if (s.kind === 'analysis' && s.action === 'ask_brain') parts.push('asking the brain');
   if (s.hypothesis) parts.push(`hypothesis ${s.hypothesis.index}/${s.hypothesis.of}`);
   if (s.attempt) parts.push(`attempt ${s.attempt.index}/${s.attempt.of}`);
-  return `${s.kind}: ${parts.filter(Boolean).join(' ')}`;
+  return parts;
+}
+
+/** The stage as one short machine-ish line: "repro: layer 1 attempt 2/3", "analysis: layer 3 hypothesis 2/5". */
+export function stageText(s: PipelineStage): string {
+  if (s.kind === 'triage' || s.kind === 'filing') return s.kind;
+  return `${s.kind}: ${stageParts(s).join(' ')}`;
 }
 
 /** Headline word per stage kind, for status lines. */
@@ -225,12 +232,7 @@ export function statusLine(
 ): string {
   if (f.state === 'queued') return queuedLine(f.position, f.wait_reason);
   const s = f.stage;
-  const parts = [STAGE_HEADLINE[s.kind]];
-  const name = stageName(s.stage);
-  if (name) parts.push(name);
-  if (s.kind === 'analysis' && s.action === 'ask_brain') parts.push('asking the brain');
-  if (s.hypothesis) parts.push(`hypothesis ${s.hypothesis.index}/${s.hypothesis.of}`);
-  if (s.attempt) parts.push(`attempt ${s.attempt.index}/${s.attempt.of}`);
+  const parts = [STAGE_HEADLINE[s.kind], ...stageParts(s)];
   if (f.state === 'running' && f.agent_id) parts.push(`running on ${agentName?.(f.agent_id) ?? f.agent_id}`);
   if (f.state === 'waiting') parts.push('waiting for an agent');
   return parts.join(' · ');

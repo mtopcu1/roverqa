@@ -8,6 +8,7 @@ export { type Db, MIGRATIONS_DIR, migrate, openDb } from './db/migrate.js';
 export { E5Embedder, type Embedder, HashEmbedder } from './embedder/index.js';
 export { EventBus } from './events.js';
 export { type FindingsFlow, noopFindingsFlow } from './findings/findings.js';
+export { HealthService } from './health/service.js';
 export { createApp } from './http/app.js';
 export { MapEngine } from './map/engine.js';
 export { MATCHER_VERSION } from './map/state.js';

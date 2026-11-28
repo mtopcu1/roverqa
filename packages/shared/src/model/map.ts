@@ -20,6 +20,7 @@ export const SCREEN_KINDS = [
   'other',
 ] as const;
 export const ScreenKind = named('ScreenKind', z.enum(SCREEN_KINDS));
+export type ScreenKind = z.infer<typeof ScreenKind>;
 
 /** Closed vocabulary for element types in a screen description (spec §21.2 candidates). */
 export const ELEMENT_TYPES = [
@@ -38,6 +39,7 @@ export const ELEMENT_TYPES = [
   'other',
 ] as const;
 export const ElementType = named('ElementType', z.enum(ELEMENT_TYPES));
+export type ElementType = z.infer<typeof ElementType>;
 
 /** How sure the vision model is that an element reacts to a click (spec §21.2). */
 export const InteractivityConfidence = named('InteractivityConfidence', z.enum(['high', 'medium', 'low']));
@@ -121,6 +123,7 @@ export const ScrollState = named(
     horizontal: z.number().min(0).max(1).nullable(),
   }),
 );
+export type ScrollState = z.infer<typeof ScrollState>;
 
 /** Raw, immutable: one screenshot that was described (or skipped as identical) and embedded. */
 export const ScreenObservation = named(

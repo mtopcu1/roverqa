@@ -80,6 +80,7 @@ export type RouteEdgeBroken = z.infer<typeof RouteEdgeBroken>;
 /** Input classes the arrival checklist asks to try on each text field (spec §21.6). */
 export const INPUT_CLASSES = ['empty', 'long', 'special', 'invalid'] as const;
 export const InputClass = named('InputClass', z.enum(INPUT_CLASSES));
+export type InputClass = z.infer<typeof InputClass>;
 
 /** What is left to try on the current screen (spec §21.6). Built by the agent; text only. */
 export const ArrivalChecklist = named(
@@ -126,6 +127,7 @@ export const SteerShortlistResult = named(
     free_exploration: z.object({ offered: z.boolean(), reason: z.string() }),
   }),
 );
+export type SteerShortlistResult = z.infer<typeof SteerShortlistResult>;
 
 /** `steer.pick`: the brain's choice: a shortlist target, an override with its own target, or free exploration. */
 export const SteerPickParams = z.object({
@@ -151,3 +153,4 @@ export const SteerPickResult = named(
     route_needed: z.boolean(),
   }),
 );
+export type SteerPickResult = z.infer<typeof SteerPickResult>;

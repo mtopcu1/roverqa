@@ -5,6 +5,7 @@ import {
   type ApiBody,
   type AppAssignment,
   type ControlMessage,
+  type DurableControlType,
   type Job,
   type JobAppInstance,
   type JobAssignment,
@@ -57,7 +58,7 @@ export interface InstanceAllocator {
   /** Fail jobs of lost agents that hold an instance. */
   sweep(): void;
 }
-export type DurableControlType = 'job.assign' | 'job.stop' | 'agent.command' | 'vision.update';
+export type { DurableControlType };
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
 
 const TERMINAL: JobStatus[] = ['completed', 'failed', 'cancelled'];
