@@ -1,5 +1,5 @@
-// Steering RPCs (spec §21.2, §21.7, §22). Method names are fixed with control; the shapes come from the shared
-// contract. Until control registers them in RPC_METHODS, calls fail like offline and callers degrade.
+// Steering RPCs (spec §21.2, §21.7, §22). The shapes come from the shared contract (RPC_METHODS). When control
+// cannot answer, a call fails like offline and callers degrade.
 import {
   ClaimRenewParams,
   ClaimRenewResult,
