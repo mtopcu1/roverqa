@@ -294,6 +294,7 @@ export class JobRunner {
         timeouts: a.timeouts,
         brain: a.brain,
         persona: { name: a.persona.name, system_prompt: a.persona.system_prompt, hints: a.persona.hints },
+        log: (m) => this.log(m),
       },
       hands,
       this.d.vision,

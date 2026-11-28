@@ -508,7 +508,7 @@ export class ReproRunner {
       this.captured = null;
       // A busy host makes any app slow: a reproduction measured there proves nothing (retried later).
       if (v.outcome === 'reproduced' && c.max_host_load !== undefined && (m.host_load ?? 0) > c.max_host_load)
-        return { ...v, outcome: 'inconclusive', reason: hostBusy(m.host_load!) };
+        return { ...v, outcome: 'inconclusive', reason: hostBusy(m.host_load!), response: { ...m, host_busy: true } };
       return v;
     }
     if (this.plan.symptom_kind === 'change' && !(this.captured ?? this.beforeTrigger))
