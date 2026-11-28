@@ -19,6 +19,8 @@ export interface VisionCallResult {
   usage: { input: number; output: number };
   ms: number;
   model: string;
+  /** The server's finish_reason (`stop`, `length`, …); null when it sent none. */
+  finishReason?: string | null;
 }
 
 export interface VisionCaller {
@@ -104,21 +106,31 @@ export class VisionClient implements VisionCaller {
     if (!res.ok) throw new Error(`vision endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const j = (await res.json()) as {
       model?: string;
-      choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } }[];
+      choices?: {
+        message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null };
+        finish_reason?: string | null;
+      }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    const msg = j.choices?.[0]?.message ?? {};
+    // A 200 without a choice is an error, not an empty answer (an empty answer would read as "unclear" at best).
+    if (!j.choices?.length) throw new Error('vision endpoint answered without a choice (empty choices)');
+    const choice = j.choices[0]!;
+    const msg = choice.message ?? {};
     return {
       text: msg.content ?? '',
       reasoning: msg.reasoning_content ?? msg.reasoning ?? null,
       usage: { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0 },
       ms: Date.now() - t0,
       model: j.model ?? this.endpoint.model,
+      finishReason: choice.finish_reason ?? null,
     };
   }
 }
 
-/** First JSON object in a model reply (models sometimes wrap it in prose or code fences); null when none parses. */
+/**
+ * First JSON object in a model reply (models sometimes wrap it in prose or code fences); null when none parses.
+ * The first balanced `{…}` wins: two objects in one reply are not merged into one unparseable span.
+ */
 export function extractJson(text: string): unknown | null {
   return firstJson(text) ?? null;
 }
