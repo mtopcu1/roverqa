@@ -128,6 +128,13 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
 
+## M1 hardening: verification recovery
+
+| # | Decision | Reason |
+|---|---|---|
+| VR1 | **A throw after "reproduced" never strands the finding.** The steps after it (dedupe, confirm, auto-file) run in a guard: a throw adds a history note ("confirmation step failed: …; the sweep retries it") and the finding stays `reproduced`; the sweep runs the steps again after 10 minutes. [`control/src/findings/flow.ts` `confirmReproduced`] | An embedder outage left a 3/3-reproduced finding in `reproduced` for good, with only a log line. `reproduced` → `inconclusive` is not a transition, and the verdict was right. |
+| VR2 | **The verification verdict is stored, and reconcile finishes half-done verifications.** The layers write the verdict to `findings.pending_verdict_json`; the flow moves the finding and clears it in one transaction. The sweep and control's start: handle layer jobs that ended unseen, apply stored verdicts, and end a verifying finding with no repro job and no verdict `inconclusive` ("verification lost: …") after 10 minutes. The scheduler runs only after the analysis pointing at a new job is saved, and a scheduler throw there is logged. [`flow.ts` `reconcile`, `repro-layers.ts` `pendingVerdict`, `place`] | The verdict was an in-memory handoff: a restart between the job's end and the status move left the finding verifying forever. Inconclusive keeps it retryable; it is never a wrong `not_reproduced`. |
+
 ## Agent image
 
 | # | Decision | Reason |

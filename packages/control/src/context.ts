@@ -326,6 +326,9 @@ export class Control {
     const sweep = this.periodic.wrap('findings.sweep', () => this.findingsFlow.sweep());
     // rover:intended / closed issues (docs/issue-format.md).
     const sync = this.periodic.wrap('issues.sync', () => this.findingsFlow.syncAllIssues());
+    // Once now: finish verifications a crash or a throw left half-way (stored verdicts, repro jobs that ended unseen).
+    if (!this.sweepTimer)
+      this.findingsFlow.reconcile().catch((e) => this.log('error', 'findings reconcile at start failed', { error: String(e) }));
     this.sweepTimer ??= setInterval(() => {
       sweep();
       sync();

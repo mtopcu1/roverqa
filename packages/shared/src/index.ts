@@ -6,6 +6,7 @@ export * from './config.js';
 export * from './evidence-steps.js';
 export * from './fixtures.js';
 export * from './host-protocol.js';
+export * from './images.js';
 export * from './log.js';
 export * from './mcp.js';
 export * from './metrics.js';
