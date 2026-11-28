@@ -16,6 +16,8 @@ export interface FakeContainer {
   HostConfig: Record<string, unknown>;
   /** Networks the container is attached to (inspect's NetworkSettings.Networks). */
   Networks?: string[];
+  /** What the container printed (an agent's stdout and stderr). */
+  Output?: string;
 }
 
 const json = (status: number, body: unknown): DockerResponse => ({ status, body: Buffer.from(JSON.stringify(body)) });
@@ -48,6 +50,10 @@ export class FakeDocker {
   removeFails = new Set<string>();
   /** Container ids whose `docker inspect` fails (daemon error). */
   inspectFails = new Set<string>();
+  /** Container ids whose `docker logs` fails (daemon error). */
+  logsFail = new Set<string>();
+  /** The query of each `docker logs` call. */
+  logQueries: string[] = [];
   /** Called before each container inspect (to interleave events, e.g. a socket close). */
   onInspect: ((id: string) => void) | null = null;
   /** What `roverqa-agent doctor` prints in a doctor container, and its exit code. */
@@ -91,6 +97,7 @@ export class FakeDocker {
       HostConfig: c.HostConfig ?? {},
       Labels: c.Labels,
       ...(c.Networks ? { Networks: c.Networks } : {}),
+      ...(c.Output !== undefined ? { Output: c.Output } : {}),
     };
     this.containers.set(id, full);
     return full;
@@ -213,7 +220,14 @@ export class FakeDocker {
         c.ExitCode = this.doctorExit;
         return json(200, { StatusCode: this.doctorExit });
       }
-      if (method === 'GET' && action === '/logs') return { status: 200, body: muxed(this.doctorOutput) };
+      if (method === 'GET' && action === '/logs') {
+        this.logQueries.push(qs ?? '');
+        if (this.logsFail.has(c.Id)) return json(500, { message: 'logs failed: daemon error' });
+        if (c.Output === undefined) return { status: 200, body: muxed(this.doctorOutput) };
+        const tail = Number(query.get('tail'));
+        const lines = c.Output.split('\n');
+        return { status: 200, body: muxed((tail > 0 ? lines.slice(-tail) : lines).join('\n')) };
+      }
       if (method === 'POST' && action === '/rename') {
         c.Name = `/${query.get('name')}`;
         return { status: 204, body: Buffer.alloc(0) };

@@ -20,6 +20,10 @@ export const HOST_PROTOCOL_VERSION = 1;
 export const SUPPORTED_HOST_PROTOCOL_VERSIONS = [1] as const;
 export const HOST_WS_PATH = '/api/v1/host/ws';
 export const HOST_JOIN_PATH = '/api/v1/host/join';
+/** The most of an exited agent container's output a supervisor sends with `agent.exited` (its last lines). */
+export const AGENT_OUTPUT_MAX_CHARS = 4000;
+/** How many lines from the end of an exited agent container's output a supervisor reads. */
+export const AGENT_OUTPUT_TAIL_LINES = 40;
 
 /** Labels the supervisor puts on every agent container it creates (and filters on when it lists or cleans up). */
 export const HOST_CONTAINER_LABELS = {
@@ -129,7 +133,17 @@ export const HostMessage = named(
     /** A job's container stopped on its own (crash, OOM, agent exit). The supervisor removes it afterwards. */
     message(
       'agent.exited',
-      z.object({ job_id: id('job'), container_id: z.string(), exit_code: z.number().int().nullable(), detail: z.string().nullable() }),
+      z.object({
+        job_id: id('job'),
+        container_id: z.string(),
+        exit_code: z.number().int().nullable(),
+        detail: z.string().nullable(),
+        /**
+         * The end of what the container printed (stdout and stderr), read before it is removed: at most
+         * AGENT_OUTPUT_MAX_CHARS. Null when it printed nothing or Docker could not read it; absent from older supervisors.
+         */
+        output: z.string().max(AGENT_OUTPUT_MAX_CHARS).nullable().optional(),
+      }),
     ),
     message('doctor.result', z.object({ request_id: z.string().min(1), report: HostDoctorReport })),
     message(
