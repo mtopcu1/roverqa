@@ -248,7 +248,7 @@ export function Usage() {
         </Card>
       </div>
       <div className="two-col" style={{ marginBottom: 16 }}>
-        <RunUsageChart projectId={projectId} runs={runList.data?.items ?? []} />
+        <RunUsageChart projectId={projectId} runs={runList.data?.items ?? []} runsTotal={runList.data?.page.total} />
         <Card title="Tokens per confirmed finding" testId="chart-per-finding">
           <div style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 6px' }}>
             {s?.tokens_per_confirmed_finding != null ? fmtTokens(s.tokens_per_confirmed_finding) : '—'}
