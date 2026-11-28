@@ -1,6 +1,7 @@
 // OpenAI-compatible vision client for Rover's own calls (describe, symptom check, grey zone, deep-locate).
 // Vision cost rule 2: every call is stateless and carries exactly ONE image. There is no conversation history.
 import type { VisionEndpoint } from '@roverqa/shared';
+import { firstJson } from '../util/json.js';
 import { resolveSecretRef } from '../util/secrets.js';
 
 export interface VisionCallOptions {
@@ -127,34 +128,9 @@ export class VisionClient implements VisionCaller {
 }
 
 /**
- * First JSON object in a model reply (models sometimes wrap it in prose or code fences). The first balanced
- * `{…}` wins: two objects in one reply are not merged into one unparseable span.
+ * First JSON object in a model reply (models sometimes wrap it in prose or code fences); null when none parses.
+ * The first balanced `{…}` wins: two objects in one reply are not merged into one unparseable span.
  */
 export function extractJson(text: string): unknown | null {
-  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
-    const end = balancedEnd(text, start);
-    if (end < 0) return null;
-    try {
-      return JSON.parse(text.slice(start, end + 1));
-    } catch {
-      // Not JSON (prose with a brace): try the next one.
-    }
-  }
-  return null;
-}
-
-/** Index of the `}` that closes the `{` at `start` (strings and escapes respected), or -1 when it never closes. */
-function balancedEnd(text: string, start: number): number {
-  let depth = 0;
-  let inString = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === '\\') i++;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') inString = true;
-    else if (ch === '{') depth++;
-    else if (ch === '}' && --depth === 0) return i;
-  }
-  return -1;
+  return firstJson(text) ?? null;
 }

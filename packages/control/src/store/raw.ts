@@ -12,6 +12,7 @@ import {
   json,
   one,
   type Row,
+  type RowOf,
   runFromRow,
   runToRow,
   sessionFromRow,
@@ -45,12 +46,12 @@ export class RawStore {
   // -------------------------------------------------------------- agents
 
   agent(id: string): Agent | null {
-    const r = one<Row>(this.db, 'SELECT * FROM agents WHERE id = ?', id);
+    const r = one<RowOf<'agents'>>(this.db, 'SELECT * FROM agents WHERE id = ?', id);
     return r ? agentFromRow(r) : null;
   }
 
   agents(): Agent[] {
-    return all<Row>(this.db, 'SELECT * FROM agents ORDER BY created_at, id').map(agentFromRow);
+    return all<RowOf<'agents'>>(this.db, 'SELECT * FROM agents ORDER BY created_at, id').map(agentFromRow);
   }
 
   // -------------------------------------------------------------- runs, jobs, sessions
@@ -59,7 +60,7 @@ export class RawStore {
     upsert(this.db, 'runs', runToRow(r));
   }
   run(id: string): Run {
-    const r = one<Row>(this.db, 'SELECT * FROM runs WHERE id = ?', id);
+    const r = one<RowOf<'runs'>>(this.db, 'SELECT * FROM runs WHERE id = ?', id);
     if (!r) throw notFound('run', id);
     return runFromRow(r);
   }
@@ -73,26 +74,26 @@ export class RawStore {
     upsert(this.db, 'jobs', jobToRow(inherited ? { ...j, priority: inherited } : j));
   }
   job(id: string): Job {
-    const r = one<Row>(this.db, 'SELECT * FROM jobs WHERE id = ?', id);
+    const r = one<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE id = ?', id);
     if (!r) throw notFound('job', id);
     return jobFromRow(r);
   }
   jobsOfRun(runId: string): Job[] {
-    return all<Row>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);
+    return all<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);
   }
 
   putSession(s: AgentSession): void {
     upsert(this.db, 'sessions', sessionToRow(s));
   }
   sessionsOfRun(runId: string): AgentSession[] {
-    return all<Row>(
+    return all<RowOf<'sessions'>>(
       this.db,
       'SELECT s.* FROM sessions s JOIN jobs j ON j.id = s.job_id WHERE j.run_id = ? ORDER BY s.started_at, s.id',
       runId,
     ).map(sessionFromRow);
   }
   session(id: string): AgentSession {
-    const r = one<Row>(this.db, 'SELECT * FROM sessions WHERE id = ?', id);
+    const r = one<RowOf<'sessions'>>(this.db, 'SELECT * FROM sessions WHERE id = ?', id);
     if (!r) throw notFound('session', id);
     return sessionFromRow(r);
   }
@@ -111,7 +112,7 @@ export class RawStore {
     return res.changes > 0;
   }
   step(id: string): Step {
-    const r = one<Row>(this.db, 'SELECT * FROM steps WHERE id = ?', id);
+    const r = one<RowOf<'steps'>>(this.db, 'SELECT * FROM steps WHERE id = ?', id);
     if (!r) throw notFound('step', id);
     return stepFromRow(r);
   }
@@ -129,7 +130,7 @@ export class RawStore {
     return fresh;
   }
   usage(id: string): UsageRecord | null {
-    const r = one<Row>(this.db, 'SELECT * FROM usage_records WHERE id = ?', id);
+    const r = one<RowOf<'usage_records'>>(this.db, 'SELECT * FROM usage_records WHERE id = ?', id);
     return r ? usageFromRow(r) : null;
   }
 }

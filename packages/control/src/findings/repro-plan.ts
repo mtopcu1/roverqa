@@ -5,7 +5,7 @@
 import type { ReplayAction, ReproStep, Step } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Memory, RouteOptions } from '../memory/memory.js';
-import { all, one, type Row, stepFromRow } from '../store/rows.js';
+import { all, one, type RowOf, stepFromRow } from '../store/rows.js';
 
 /** Steps replayed at most; earlier ones are replaced by the shortest known route to where the window starts. */
 export const MAX_REPRO_STEPS = 25;
@@ -63,7 +63,7 @@ export function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | nul
 
 /** Steps of the reporting session up to and including the reporting step. */
 export function sessionSteps(db: Db, sessionId: string, upToStepId: string): Step[] {
-  const rows = all<Row>(db, 'SELECT * FROM steps WHERE session_id = ? ORDER BY seq', sessionId).map(stepFromRow);
+  const rows = all<RowOf<'steps'>>(db, 'SELECT * FROM steps WHERE session_id = ? ORDER BY seq', sessionId).map(stepFromRow);
   const idx = rows.findIndex((s) => s.id === upToStepId);
   return idx < 0 ? rows : rows.slice(0, idx + 1);
 }

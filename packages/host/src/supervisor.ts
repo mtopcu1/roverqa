@@ -10,6 +10,8 @@
 import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import {
+  AGENT_OUTPUT_MAX_CHARS,
+  AGENT_OUTPUT_TAIL_LINES,
   type AgentContainer,
   type AgentLaunch,
   CloseCode,
@@ -145,6 +147,8 @@ interface Exit {
   container_id: string;
   exit_code: number | null;
   detail: string | null;
+  /** The end of what the container printed, read once when the exit is first seen (null: unreadable). */
+  output: string | null;
   sent: boolean;
   /** `docker rm` failed at least once (logged once; retried every status). */
   removeFailed: boolean;
@@ -155,7 +159,7 @@ interface Snapshot {
   docker: HostDocker;
   containers: AgentContainer[];
   /** Exited job containers with what inspect said about them. */
-  exited: Omit<Exit, 'sent' | 'removeFailed'>[];
+  exited: Omit<Exit, 'sent' | 'removeFailed' | 'output'>[];
 }
 
 const STATES = new Set<AgentContainer['state']>(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
@@ -661,12 +665,15 @@ export class Supervisor {
     if (!this.live || !this.config) return;
     const snap = await this.snapshot();
     for (const e of snap.exited) {
-      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, sent: false, removeFailed: false });
+      if (this.exits.has(e.container_id)) continue;
+      // Read before the container goes: the agent's last lines are the only record of why it ended (OBS-01).
+      const output = await this.lastOutput(e.container_id);
+      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, output, sent: false, removeFailed: false });
     }
     for (const e of this.exits.values()) {
       if (e.sent) continue;
-      const { job_id, container_id, exit_code, detail } = e;
-      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail })) return; // reported after reconnect
+      const { job_id, container_id, exit_code, detail, output } = e;
+      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail, output })) return; // reported after reconnect
       e.sent = true;
       this.log('info', 'agent container exited', { job_id, exit_code });
     }
@@ -686,6 +693,21 @@ export class Supervisor {
           });
         e.removeFailed = true;
       }
+    }
+  }
+
+  /** The last lines an exited container printed, at most AGENT_OUTPUT_MAX_CHARS; null when none or unreadable. */
+  private async lastOutput(containerId: string): Promise<string | null> {
+    try {
+      const out = (await this.o.docker.logs(containerId, { tail: AGENT_OUTPUT_TAIL_LINES })).trimEnd();
+      if (!out) return null;
+      return out.length > AGENT_OUTPUT_MAX_CHARS ? out.slice(-AGENT_OUTPUT_MAX_CHARS) : out;
+    } catch (e) {
+      this.log('warn', 'could not read the output of an exited agent container', {
+        container_id: containerId.slice(0, 12),
+        error: (e as Error).message,
+      });
+      return null;
     }
   }
 

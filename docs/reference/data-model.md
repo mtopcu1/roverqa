@@ -38,7 +38,7 @@ erDiagram
 | Usage record, account-limit sample, claim | `UsageRecord`, `AccountLimitSample`, `Claim` | `model/usage.ts` | raw |
 | Run metrics | `RunMetrics` | `model/runs.ts` | derived (written every 3 min) |
 
-Raw records are append-only; derived ones are rebuilt by a map recompute ([architecture.md](architecture.md#memory-layers)). SQLite schema: `packages/control/migrations/`.
+Raw records are append-only; derived ones are rebuilt by a map recompute ([architecture.md](architecture.md#memory-layers)). SQLite schema: `packages/control/migrations/`. Each table's row type is generated from it into `packages/control/src/store/row-types.gen.ts`. After adding a migration, run `pnpm --filter @roverqa/control gen:rows`; a control test fails until the file matches the schema.
 
 ## Statuses
 

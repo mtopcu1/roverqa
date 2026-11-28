@@ -51,6 +51,12 @@ An agent's own output is gone once its container is removed, so the lines that e
 docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 ```
 
+On a host, the supervisor also reads the last 40 lines an agent container printed before it removes the container. When the job fails, its outcome ends with `last output: <the agent's last line>`, and control logs all 40 lines as `agent container output` with the host and job ids. Stored credential values are replaced in both.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep '"agent container output"'
+```
+
 ## Starting the stack
 
 | Symptom | Fix |
@@ -59,6 +65,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
+| Agent exits with `run: agent config (<FILE>): <FIELD>: <PROBLEM>` | The `--config` file is missing, isn't valid JSON, or has a wrong value. Fix the field it names. Without `--config`, the same message names the `ROVERQA_*` variables instead. |
 | `data dir <DIR> is in use by another control process` | Another control already runs on that data dir (a second `docker compose` project, or a service plus a manual start). Stop the other one: `docker ps --filter name=control`. |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
 | Dashboard actions fail with `cross-site request refused` behind a reverse proxy | The proxy rewrites the `Host` header. Set `ROVERQA_PUBLIC_URL` to the address you open in the browser, or pass `Host` through. |

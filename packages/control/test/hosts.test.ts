@@ -69,7 +69,12 @@ afterEach(async () => {
 /** `reserve`: the project's reserve_verification_slots. Placement tests use 0 (every slot); the reserve has its own. */
 function setup({ reserve = 0, supervisorImage }: { reserve?: number; supervisorImage?: string } = {}) {
   const clock = new ManualClock();
-  const t = testControl({ clock, ...(supervisorImage ? { supervisorImage } : {}) });
+  const logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+  const t = testControl({
+    clock,
+    log: (level, msg, extra) => logs.push({ level, msg, ...(extra ? { extra } : {}) }),
+    ...(supervisorImage ? { supervisorImage } : {}),
+  });
   cleanup = t.close;
   appPerAgent(t.ctl);
   t.ctl.store.putProject({ ...t.ctl.store.project('prj_taskboard'), reserve_verification_slots: reserve });
@@ -120,7 +125,7 @@ function setup({ reserve = 0, supervisorImage }: { reserve?: number; supervisorI
   const tokenOf = (agentId: string) =>
     (t.ctl.db.prepare('SELECT token_id FROM agents WHERE id = ?').get(agentId) as { token_id: string }).token_id;
   const revoked = (agentId: string) => t.ctl.auth.token(tokenOf(agentId))!.revoked_at !== null;
-  return { t, clock, link, enroll, startRun, starts, job, now, tokenOf, revoked };
+  return { t, clock, link, logs, enroll, startRun, starts, job, now, tokenOf, revoked };
 }
 
 describe('join tokens', () => {
@@ -464,6 +469,52 @@ describe('scheduling onto hosts', () => {
 
     t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', 'c2');
     expect(job(jobId).status).toBe('failed');
+  });
+
+  it("an agent container's last output names the cause in the job's outcome, and goes to control's log", async () => {
+    const { t, logs, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c1', error: null }]);
+
+    const output = 'starting job\nwarning: slow vision endpoint\njob failed: claude: invalid x-api-key\n';
+    t.ctl.hosts.onAgentExited(hostId, jobId, 1, null, 'c1', output);
+    const failed = job(jobId);
+    expect(failed.status).toBe('failed');
+    expect(failed.outcome_summary).toContain('code 1');
+    expect(failed.outcome_summary).toContain('last output: job failed: claude: invalid x-api-key');
+    expect(failed.outcome_summary).toContain("control's log");
+    expect(logs.filter((l) => l.msg === 'agent container output')).toEqual([
+      {
+        level: 'warn',
+        msg: 'agent container output',
+        extra: expect.objectContaining({ host_id: hostId, job_id: jobId, exit_code: 1, output: output.trimEnd() }),
+      },
+    ]);
+  });
+
+  it("a stored secret in an agent's last output is redacted in the job outcome and in the log", async () => {
+    const { t, logs, enroll, startRun, starts, job } = setup();
+    t.ctl.secrets.put('prj_taskboard', 'demo-user', 'p4ssw0rd-demo', '', true);
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentExited(hostId, jobId, 1, null, undefined, 'job failed: login refused for p4ssw0rd-demo');
+    expect(job(jobId).outcome_summary).toContain('last output: job failed: login refused for');
+    expect(job(jobId).outcome_summary).not.toContain('p4ssw0rd-demo');
+    expect(JSON.stringify(logs)).not.toContain('p4ssw0rd-demo');
+  });
+
+  it('an exit with no output (or from an older supervisor) reads as before', async () => {
+    const { t, logs, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentExited(hostId, jobId, 137, 'out of memory', undefined, null);
+    expect(job(jobId).outcome_summary).toContain('agent container exited with code 137 (out of memory)');
+    expect(job(jobId).outcome_summary).not.toContain('last output');
+    expect(logs.filter((l) => l.msg === 'agent container output')).toEqual([]);
   });
 
   it('reconciles: an exited or vanished container fails its job; unknown containers are stopped; a start that never shows up times out', async () => {

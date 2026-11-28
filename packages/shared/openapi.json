@@ -10859,6 +10859,17 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 4000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [

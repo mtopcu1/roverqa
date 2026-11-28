@@ -7,13 +7,8 @@ import { resolveSecretRef as resolveRef } from '@roverqa/shared';
 let jobSecrets = new Map<string, string>();
 
 /** Hold the current job's resolved secrets (JobAssignment.secrets). Replaces the previous job's. */
-export function setJobSecrets(secrets: { ref: string; value: string }[] | undefined): void {
+function setJobSecrets(secrets: { ref: string; value: string }[] | undefined): void {
   jobSecrets = new Map((secrets ?? []).map((s) => [s.ref, s.value]));
-}
-
-/** Forget the job's secrets when it ends. */
-export function clearJobSecrets(): void {
-  jobSecrets = new Map();
 }
 
 /**
