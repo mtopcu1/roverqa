@@ -5,7 +5,7 @@ import { type FlowFilters, FlowsView } from '../components/map/FlowsView.js';
 import { PairReview } from '../components/map/PairReview.js';
 import { ScreenShots } from '../components/map/ScreenShots.js';
 import { ScreensView } from '../components/map/ScreensView.js';
-import { BlobImg, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { BlobImg, Card, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
 import { screenLabel } from '../data/derive.js';
 import { capitalize, relTime } from '../data/format.js';
 import { useM, useNow, useProjectId, useQ } from '../data/hooks.js';
@@ -98,24 +98,30 @@ export function MapPage() {
     <>
       <PageHead
         title="Map"
-        sub={`${cardCount} screens · ${screens.length - cardCount} overlays · ${transitions.length} transitions · ${openPairs.length} pair${openPairs.length === 1 ? '' : 's'} need${openPairs.length === 1 ? 's' : ''} your review`}
+        sub={
+          map.data &&
+          `${cardCount} screens · ${screens.length - cardCount} overlays · ${transitions.length} transitions · ${openPairs.length} pair${openPairs.length === 1 ? '' : 's'} need${openPairs.length === 1 ? 's' : ''} your review`
+        }
         actions={
-          <>
-            <button
-              type="button"
-              className="btn"
-              disabled={!projectId || recompute.isPending}
-              onClick={() => projectId && recompute.mutate({ params: { project_id: projectId } })}
-            >
-              {recompute.isPending ? 'Matching…' : 'Re-run matching'}
-            </button>
-            <button type="button" className="btn" disabled={!map.data} onClick={exportMap}>
-              Export
-            </button>
-          </>
+          // Matching and export need screens: none before the first run.
+          projectId &&
+          screens.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={recompute.isPending}
+                onClick={() => recompute.mutate({ params: { project_id: projectId } })}
+              >
+                {recompute.isPending ? 'Matching…' : 'Re-run matching'}
+              </button>
+              <button type="button" className="btn" onClick={exportMap}>
+                Export
+              </button>
+            </>
+          )
         }
       />
-      <ErrorNote error={map.error} />
       {/* Re-run matching answers 202 with the derivation; say what it did, or why control refused it. */}
       {recompute.error ? (
         <div className="notice danger" role="alert" data-testid="rematch-result">
@@ -128,84 +134,86 @@ export function MapPage() {
             : 'Matching started · the map updates when it finishes'}
         </div>
       ) : null}
-      <div className="map-tabs" role="tablist" aria-label="Map views">
-        {VIEWS.map((v) => (
-          <button
-            key={v.id}
-            id={`map-tab-${v.id}`}
-            type="button"
-            role="tab"
-            className={`chip ${view === v.id ? 'active' : ''}`}
-            aria-selected={view === v.id}
-            aria-controls="map-view-panel"
-            tabIndex={view === v.id ? 0 : -1}
-            onKeyDown={onTabKey}
-            onClick={() => patch({ view: v.id === 'screens' ? null : v.id })}
-          >
-            {v.label}
-          </button>
-        ))}
-      </div>
-      <div className="map-grid">
-        <Card className={`map-canvas ${view === 'flows' ? 'flows' : ''}`} testId="map-canvas">
-          <div id="map-view-panel" role="tabpanel" aria-labelledby={`map-tab-${view}`} className="map-view-panel">
-            {view === 'screens' && screens.length > 0 && (
-              <ScreensView
-                screens={screens}
-                transitions={transitions}
-                openPairs={openPairs}
-                selectedId={selectedId}
-                allEdges={allEdges}
-                onSelect={select}
-              />
-            )}
-            {view === 'flows' && screens.length > 0 && (
-              <FlowsView screens={screens} selectedId={selectedId} filters={filters} onFilter={onFlowFilter} onSelect={select} />
-            )}
-            {!screens.length && !map.isLoading && <Empty>No screens yet. Start a run or code discovery.</Empty>}
-          </div>
-          <div className="map-legend" data-testid="map-legend">
-            <span className="legend-item">
-              <span className="dot" /> visited
-            </span>
-            <span className="legend-item">
-              <span className="dot warn" /> needs review / never visited
-            </span>
-            <span className="muted">number = visits</span>
-            {view === 'screens' ? (
-              <>
-                <span className="legend-item">
-                  <span className="legend-edge return" /> other routes (hover a screen)
-                </span>
-                <button
-                  type="button"
-                  className={`chip ${allEdges ? 'active' : ''}`}
-                  style={{ height: 22 }}
-                  aria-pressed={allEdges}
-                  onClick={() => setAllEdges((v) => !v)}
-                >
-                  All transitions
-                </button>
-              </>
-            ) : (
-              <span className="legend-item">
-                <span className="legend-loop" aria-hidden>
-                  ↺
-                </span>{' '}
-                loop: back to a screen already in the flow
-              </span>
-            )}
-          </div>
-        </Card>
-        <div className="map-side">
-          {selected ? (
-            <ScreenPanel screen={selected} screens={screens} />
-          ) : (
-            <Card title="Screen">Select a screen on the map to see its details.</Card>
-          )}
-          <ReviewList pairs={openPairs} screens={screens} onOpen={(start) => setReview({ pairs: openPairs, start })} />
+      <QueryState q={[map, pairs]} what="the map">
+        <div className="map-tabs" role="tablist" aria-label="Map views">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              id={`map-tab-${v.id}`}
+              type="button"
+              role="tab"
+              className={`chip ${view === v.id ? 'active' : ''}`}
+              aria-selected={view === v.id}
+              aria-controls="map-view-panel"
+              tabIndex={view === v.id ? 0 : -1}
+              onKeyDown={onTabKey}
+              onClick={() => patch({ view: v.id === 'screens' ? null : v.id })}
+            >
+              {v.label}
+            </button>
+          ))}
         </div>
-      </div>
+        <div className="map-grid">
+          <Card className={`map-canvas ${view === 'flows' ? 'flows' : ''}`} testId="map-canvas">
+            <div id="map-view-panel" role="tabpanel" aria-labelledby={`map-tab-${view}`} className="map-view-panel">
+              {view === 'screens' && screens.length > 0 && (
+                <ScreensView
+                  screens={screens}
+                  transitions={transitions}
+                  openPairs={openPairs}
+                  selectedId={selectedId}
+                  allEdges={allEdges}
+                  onSelect={select}
+                />
+              )}
+              {view === 'flows' && screens.length > 0 && (
+                <FlowsView screens={screens} selectedId={selectedId} filters={filters} onFilter={onFlowFilter} onSelect={select} />
+              )}
+              {!screens.length && !map.isLoading && <Empty>No screens yet. Start a run or code discovery.</Empty>}
+            </div>
+            <div className="map-legend" data-testid="map-legend">
+              <span className="legend-item">
+                <span className="dot" /> visited
+              </span>
+              <span className="legend-item">
+                <span className="dot warn" /> needs review / never visited
+              </span>
+              <span className="muted">number = visits</span>
+              {view === 'screens' ? (
+                <>
+                  <span className="legend-item">
+                    <span className="legend-edge return" /> other routes (hover a screen)
+                  </span>
+                  <button
+                    type="button"
+                    className={`chip ${allEdges ? 'active' : ''}`}
+                    style={{ height: 22 }}
+                    aria-pressed={allEdges}
+                    onClick={() => setAllEdges((v) => !v)}
+                  >
+                    All transitions
+                  </button>
+                </>
+              ) : (
+                <span className="legend-item">
+                  <span className="legend-loop" aria-hidden>
+                    ↺
+                  </span>{' '}
+                  loop: back to a screen already in the flow
+                </span>
+              )}
+            </div>
+          </Card>
+          <div className="map-side">
+            {selected ? (
+              <ScreenPanel screen={selected} screens={screens} />
+            ) : (
+              <Card title="Screen">Select a screen on the map to see its details.</Card>
+            )}
+            <ReviewList pairs={openPairs} screens={screens} onOpen={(start) => setReview({ pairs: openPairs, start })} />
+          </div>
+        </div>
+      </QueryState>
       {review && <PairReview pairs={review.pairs} screens={screens} start={review.start} onClose={() => setReview(null)} />}
     </>
   );
@@ -525,6 +533,7 @@ function PairRow({ pair, screens, onOpen }: { pair: UncertainPair; screens: Scre
           Different
         </button>
       </div>
+      <ErrorNote error={resolve.error} />
     </div>
   );
 }
