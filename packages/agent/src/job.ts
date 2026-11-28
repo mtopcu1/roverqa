@@ -13,7 +13,7 @@ import type { ControlLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
 import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { runReproJob } from './repro/index.js';
-import type { Hands } from './runtime/hands.js';
+import { closeWithin, type Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
@@ -33,6 +33,8 @@ export interface JobRunnerDeps {
   env?: NodeJS.ProcessEnv;
   workDir?: string;
   log?: (msg: string) => void;
+  /** How long a browser gets to close (default 10 s); a job never waits longer for it. */
+  closeTimeoutMs?: number;
   /** Override the job deadline (minutes from now). */
   maxMinutes?: number | null;
   onHeartbeatState?: (s: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null }) => void;
@@ -151,7 +153,7 @@ export class JobRunner {
         let fresh: FreshStart | null = null;
         if (!this.d.skipAppReset) {
           if (hands) {
-            await hands.close().catch(() => {});
+            await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
             hands = null;
           }
           fresh = await freshStart(a.app, this.d.resetApp);
@@ -189,7 +191,7 @@ export class JobRunner {
       this.host?.requestStop();
       await Promise.race([this.host?.idle(), new Promise((r) => setTimeout(r, a.timeouts.stop_grace_ms).unref())]);
       if (hands) this.log(`vision stats: ${JSON.stringify(hands.stats())}`);
-      await hands?.close().catch(() => {});
+      if (hands) await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
       await bridge.close();
       if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
       releaseSecrets();

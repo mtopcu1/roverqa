@@ -17,6 +17,8 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.sta
 appendFileSync(path.join(dir, 'invocations.jsonl'), `${JSON.stringify({ args, stdin, env, cwd: process.cwd() })}\n`);
 
 const part = plan[Math.min(n, plan.length - 1)] ?? {};
+// ignoreTerm: a CLI that doesn't stop on SIGTERM, so only SIGKILL ends it.
+if (part.ignoreTerm) process.on('SIGTERM', () => {});
 const resumeIdx = args.indexOf('--resume');
 const sessionId = resumeIdx >= 0 ? args[resumeIdx + 1] : `sess-${n + 1}`;
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
@@ -69,7 +71,9 @@ out({
   rate_limit_info: { status: 'allowed', unifiedWindows: { seven_day: { utilization: 0.08, resetsAt: 1796097600 } } },
   session_id: sessionId,
 });
-if (part.hang) await new Promise(() => {});
+// A real hang until killed: an unresolved await alone lets Node exit (code 13) once nothing else is pending, which
+// ended the part early and started the next one.
+if (part.hang) await new Promise(() => setInterval(() => {}, 60_000));
 out({
   type: 'result',
   subtype: part.resultError ? 'error_during_execution' : 'success',

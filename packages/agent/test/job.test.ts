@@ -236,6 +236,61 @@ describe('job runner against a mock control', () => {
   }, 20_000);
 });
 
+describe('job stop with a browser that never closes', () => {
+  let vision2: MockVision;
+  beforeAll(async () => {
+    vision2 = await new MockVision().start();
+  });
+  afterAll(async () => {
+    await vision2.stop();
+  });
+
+  it('still sends a terminal status soon after the stop grace', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-hungclose-'));
+    const sent: { type: string; payload: { status?: string } }[] = [];
+    const logs: string[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string } });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    class StuckHands extends FakeHands {
+      override close(): Promise<void> {
+        return new Promise(() => {});
+      }
+    }
+    const plan = [{ tools: [{ name: 'look' }], hang: true }];
+    const base = assignment(vision2.url, { minutes: 5 });
+    const a = { ...base, timeouts: { ...base.timeouts, stop_grace_ms: 200 } };
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0005',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new StuckHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+      closeTimeoutMs: 300,
+      log: (m) => logs.push(m),
+    });
+    const done = runner.run();
+    const t0 = Date.now();
+    while (!sent.some((f) => f.type === 'step') && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 50));
+    runner.stop(100);
+    const stoppedAt = Date.now();
+    const r = await done;
+    expect(r.status).toBe('cancelled');
+    expect(Date.now() - stoppedAt).toBeLessThan(3000);
+    expect(sent.at(-1)).toMatchObject({ type: 'job.status', payload: { status: 'cancelled' } });
+    expect(logs.join('\n')).toMatch(/browser did not close within 0\.3 s/);
+  }, 20_000);
+});
+
 describe('job setup failures', () => {
   it('fail the job with a reason and release its secrets when the work dir cannot be made', async () => {
     const file = path.join(mkdtempSync(path.join(tmpdir(), 'job-setup-')), 'not-a-dir');
