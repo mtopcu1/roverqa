@@ -1,7 +1,15 @@
 // React glue: the Api in context, typed query/mutation hooks keyed by operationId, and the live-feed subscription
 // that keeps the query cache fresh.
 import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
-import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { Api, CallArgs } from './api.js';
 import { withFinding } from './file-issue.js';
@@ -47,6 +55,45 @@ export function useQ<O extends OperationId>(op: O, args: CallArgs<O> | null, opt
   });
 }
 
+type PagedOp = 'listFindings' | 'listRuns';
+
+/**
+ * A paged list (newest first) that loads more pages on request. `data` has the shape of one page (`items` of every
+ * page loaded so far, and the first page's `total`), so views read it like a `useQ` list; `loadMore` fetches the next
+ * page and `hasMore` says whether there is one. Live events invalidate it like the single-page query (same key
+ * prefix), which refetches every page loaded.
+ */
+export function usePagedList<O extends PagedOp>(op: O, args: CallArgs<O> | null) {
+  const api = useApi();
+  const q = useInfiniteQuery({
+    queryKey: [...qk(op, args ?? undefined), 'pages'],
+    queryFn: ({ pageParam }) =>
+      api.call(op, { ...args, query: { ...args?.query, cursor: pageParam } } as unknown as CallArgs<O>) as Promise<{
+        items: unknown[];
+        page: { next_cursor: string | null; total?: number };
+      }>,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.page.next_cursor ?? undefined,
+    enabled: args !== null,
+  });
+  const pages = q.data?.pages;
+  const data = pages
+    ? ({
+        items: pages.flatMap((p) => p.items),
+        page: { next_cursor: pages.at(-1)?.page.next_cursor ?? null, total: pages[0]?.page.total },
+      } as unknown as ApiResponse<O>)
+    : undefined;
+  return {
+    data,
+    isLoading: q.isLoading,
+    error: q.error,
+    refetch: q.refetch,
+    hasMore: q.hasNextPage,
+    loadingMore: q.isFetchingNextPage,
+    loadMore: () => q.fetchNextPage(),
+  };
+}
+
 /**
  * Typed mutation for one route. On success it invalidates what the freshness table (`AFFECTS`) lists for `op`, so every
  * page that runs the same write refreshes the same views. `extra` adds queries outside the table; prefer the table.
@@ -72,7 +119,13 @@ export function useFileIssue() {
     mutationFn: (findingId: string) =>
       api.call('findingAction', { params: { finding_id: findingId }, body: { action: 'file_issue', note: null } }),
     onSuccess: (f) => {
-      qc.setQueriesData<ApiResponse<'listFindings'>>({ queryKey: ['listFindings'] }, (page) => withFinding(page, f));
+      // Single pages (useQ) and paged lists (usePagedList) of findings.
+      type Page = ApiResponse<'listFindings'>;
+      qc.setQueriesData({ queryKey: ['listFindings'] }, (old: unknown) => {
+        const d = old as Page | InfiniteData<Page> | undefined;
+        if (d && 'pages' in d) return { ...d, pages: d.pages.map((p) => withFinding(p, f) ?? p) };
+        return withFinding(d, f);
+      });
       qc.setQueryData(qk('getFinding', { params: { finding_id: f.id } }), f);
     },
     onSettled: () => invalidateAfter(qc, 'findingAction'),

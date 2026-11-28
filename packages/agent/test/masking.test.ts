@@ -127,7 +127,7 @@ describe('credential inputs from Midscene sub-steps', () => {
     expect(credentialInputs([sub(0, { action_type: 'Input', typed_text: 'hello', rect: FIELD })], [{ name: 'demo-user' }])).toEqual([]);
   });
 
-  it('masks plan shots after the typing, later shots of the same screen, and stops after navigation', () => {
+  it('masks plan shots after the typing, later shots of the same screen, not another screen, and the form again', () => {
     const m = new CredentialFieldMasker([{ name: 'demo-user' }]);
     m.beginAct(typingDump(LOGIN_TYPED).substeps);
     expect(m.planShot(1, LOGIN_EMPTY).masked).toBe(false);
@@ -139,7 +139,8 @@ describe('credential inputs from Midscene sub-steps', () => {
     expect(m.shot(LOGIN_TYPED).masked).toBe(true);
     // Navigated away: the field is gone, nothing else gets blurred.
     expect(m.shot(SCREENS.dialog).masked).toBe(false);
-    expect(m.shot(LOGIN_TYPED).masked).toBe(false);
+    // Back on the form (a dialog closed): the field is remembered for its screen.
+    expect(m.shot(LOGIN_TYPED).masked).toBe(true);
   });
 });
 

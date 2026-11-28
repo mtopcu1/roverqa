@@ -4,10 +4,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, isNotFound, ListMore, NotFound, PageHead } from '../components/ui.js';
 import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
-import { useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 
 const RUN_TONE: Record<Run['status'], Tone> = {
   queued: 'warn',
@@ -32,7 +32,7 @@ function RunList() {
   const navigate = useNavigate();
   const openLaunch = useOpenLaunch();
   const now = useNow(10_000);
-  const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
+  const runs = usePagedList('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const items = runs.data?.items ?? [];
   return (
@@ -61,7 +61,9 @@ function RunList() {
               <th>Screens</th>
               <th>Findings</th>
               <th>Tokens (brain / vision)</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -71,7 +73,7 @@ function RunList() {
               return (
                 <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
                   <td>
-                    #{runNumber(r, items)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                    #{runNumber(r, items, runs.data?.page.total)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
                   </td>
                   <td>
                     <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
@@ -81,7 +83,14 @@ function RunList() {
                   <td className="ellipsis" style={{ maxWidth: 220 }}>
                     {r.fleet.map((f) => `${f.count}× ${personaName(project.data?.personas ?? [], f.persona_id)}`).join(', ')}
                   </td>
-                  <td className="mono secondary">{r.build_id ?? '—'}</td>
+                  <td
+                    className="mono secondary ellipsis"
+                    style={{ maxWidth: '18ch' }}
+                    title={r.build_id ?? undefined}
+                    data-testid="run-build"
+                  >
+                    {r.build_id ?? '—'}
+                  </td>
                   <td>{r.report?.steps ?? '—'}</td>
                   <td>{r.report ? `${r.report.screens_visited}/${r.report.screens_discovered}` : '—'}</td>
                   <td>{r.report?.findings_reported ?? '—'}</td>
@@ -120,8 +129,16 @@ function RunList() {
             )}
           </tbody>
         </table>
+        <ListMore
+          shown={items.length}
+          total={runs.data?.page.total}
+          hasMore={runs.hasMore}
+          loading={runs.loadingMore}
+          onMore={runs.loadMore}
+          what="runs"
+        />
       </Card>
-      <RunMetricsTable projectId={projectId} runs={items} />
+      <RunMetricsTable projectId={projectId} runs={items} runsTotal={runs.data?.page.total} />
     </>
   );
 }
@@ -166,9 +183,19 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
 
   const run = detail.data?.run;
   const step = steps[pos] ?? null;
-  const title = run && runs.data ? `Run #${runNumber(run, runs.data.items)}` : 'Session replay';
+  const title = run && runs.data ? `Run #${runNumber(run, runs.data.items, runs.data.page.total)}` : 'Session replay';
   // Why jobs failed (e.g. no Claude token): their outcome says what to do next, so show it, not only on hover.
   const failedJobs = (detail.data?.jobs ?? []).filter((j) => j.status === 'failed' && j.outcome_summary);
+
+  if (runId && isNotFound(detail.error))
+    return (
+      <>
+        <PageHead title="Run not found" />
+        <Card>
+          <NotFound what="Run" to="/runs" back="All runs" />
+        </Card>
+      </>
+    );
 
   return (
     <>
