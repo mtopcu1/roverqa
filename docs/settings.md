@@ -175,6 +175,7 @@ The dashboard follows these rules in every theme:
 | What | How the dashboard does it |
 |---|---|
 | Text contrast | All text, hints included, keeps 4.5:1 or more on its background (WCAG AA) |
+| Keyboard focus | Every field, button and link shows an accent outline when you reach it with Tab |
 
 ## Check it works
 

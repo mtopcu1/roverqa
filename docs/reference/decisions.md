@@ -146,3 +146,4 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | A1 | **`--text-muted` keeps 4.5:1 on app, surface and raised backgrounds in every theme**; text on the accent tint uses `--text-secondary`. `test/tokens.test.ts` enforces both. [`dashboard/src/styles/tokens.css`] | Muted text is body-size text (meta lines, timestamps, hints), so WCAG AA asks 4.5:1, not the 3:1 for large text. |
+| A2 | **Keyboard focus is always visible**: inputs, selects and textareas get a 2 px accent outline on `:focus-visible`, and a zero-specificity `:where(…):focus-visible` rule covers every other control. `test/focus.test.ts` fails any rule that switches the outline off without a `:focus-visible` outline. | The fields set `outline: none` and only changed the border shade, so keyboard users could not see where they were. |

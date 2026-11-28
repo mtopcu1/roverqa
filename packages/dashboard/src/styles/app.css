@@ -41,6 +41,12 @@ textarea {
   color: var(--text-muted);
 }
 
+/* Keyboard focus is always visible. :where() keeps this at zero specificity, so a component's own focus style wins. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
+}
+
 .secondary {
   color: var(--text-secondary);
 }
@@ -509,6 +515,13 @@ textarea {
 .select:focus,
 .textarea:focus {
   border-color: var(--border-strong);
+}
+
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 1px;
 }
 
 .form-grid {
