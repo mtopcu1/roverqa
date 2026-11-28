@@ -103,6 +103,9 @@ jobs:
       - name: Run the e2e suite
         env:
           E2E_COMPOSE_EXTRA: ${{ runner.environment == 'github-hosted' && 'e2e/docker-compose.ci.yml' || '' }}
+          # One e2e stack per runner on a shared Docker daemon: self-hosted rq-pc-<N> → slot N (own compose project,
+          # images and ports, e2e/slot.sh). GitHub-hosted and any other runner name: slot 0.
+          E2E_SLOT: ${{ runner.environment == 'self-hosted' && fromJSON('{"rq-pc-1":1,"rq-pc-2":2,"rq-pc-3":3,"rq-pc-4":4,"rq-pc-5":5,"rq-pc-6":6,"rq-pc-7":7,"rq-pc-8":8,"rq-pc-9":9}')[runner.name] || 0 }}
         run: bash e2e/run.sh
       - name: Upload logs and traces
         if: failure()

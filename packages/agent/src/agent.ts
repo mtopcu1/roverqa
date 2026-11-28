@@ -33,9 +33,10 @@ export function agentStatus(job: { stopping: boolean } | null, paused: boolean):
 }
 
 /** Why the agent refuses a job.assign, or null to take it. */
-export function assignRefusal(busy: boolean, paused: boolean): string | null {
+export function assignRefusal(busy: boolean, paused: boolean, agentId: string | null): string | null {
   if (busy) return 'agent busy';
   if (paused) return 'agent paused';
+  if (agentId === null) return 'agent has no id from control yet';
   return null;
 }
 
@@ -127,9 +128,9 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   client.on('durable', (f: DurableControlFrame) => {
     switch (f.type) {
       case 'job.assign': {
-        const refusal = assignRefusal(!!job, paused);
-        if (refusal) {
-          client.sendDurable('job.rejected', { job_id: f.payload.job.id, reason: refusal });
+        const refusal = assignRefusal(!!job, paused, agentId);
+        if (refusal || !agentId) {
+          client.sendDurable('job.rejected', { job_id: f.payload.job.id, reason: refusal ?? 'agent has no id' });
           return;
         }
         const a = visionOverride ? { ...f.payload, vision: { ...f.payload.vision, ...visionOverride } } : f.payload;
@@ -137,7 +138,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
         const runner = new JobRunner({
           assignment: a,
           link,
-          agentId: agentId ?? 'agt_unknown0',
+          agentId,
           platform: o.agent.platform,
           appUrl: a.app?.url ?? o.appUrl,
           claudeBin: o.agent.claude_bin,
