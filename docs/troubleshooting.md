@@ -95,7 +95,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
-| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
+| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)), then start a new run. Suspects reported during the outage are under `rejected_at_gate`: **Retry repro** verifies them. |
 | Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
 
 ## Your app
@@ -107,6 +107,9 @@ Same for all three modes:
 | Agents still test TaskBoard | Pass your override file (`-f deploy/my-app.yml`) on every compose command ([add-your-app.md](add-your-app.md#troubleshooting)). |
 | Job fails: `app reset failed (…); the session did not start` | The app's reset URL or command failed or didn't answer in 2 minutes, so Rover didn't test on a dirty app. Press **Check** on the instance under **Settings → Target app → App instances** ([fresh start](app-modes.md#fresh-start)). |
 | Jobs stay queued while agents are idle | Every app instance is in use: one job per instance at a time. Add instances ([how](add-your-app.md#give-rover-several-app-instances)); with one app URL, jobs run one at a time. |
+| Job fails: `cannot assign: …` and the run ends `failed` | The job couldn't be handed to an agent: its persona was removed, or the vision endpoint isn't configured. Fix the setting named in the message, then start the run again. |
+| Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Timeouts**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
+| Job waits with `rejected by N agents: …`, or fails with `rejected by every agent (3): …` | Agents refuse the job, and the message says why. A job that 3 different agents refuse fails. Fix what the reason names (for example the agent version, or a missing plan), then start it again. |
 | Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed`) | The agent went away mid-job. The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
 | Agent log: `control error on <METHOD>: …`, and steps show screen method `control_error` | Control answered a memory call (identify, recall, route, steering) with an error. The agent keeps going without that answer, and an unidentified screen is matched when its step arrives. Check control's log at the same time: it is a bug to report, not a network problem. |
 | Every repro attempt is `inconclusive` ("replay broke at step N") | The reset URL doesn't put the app back to its seed. Call it from inside an agent container and check. |
@@ -145,6 +148,7 @@ Same for all three modes:
 | Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
 | Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
+| Repro job fails: `stopped, but the repro did not stop within N s` | The repro was stopped (deadline or a manual stop) while a browser or brain call hung. The finding is retried later. If it keeps happening, check the app for a dialog that blocks the page, and the vision endpoint's response times. |
 | Job failed with `frame <TYPE> rejected: <REASON>` | Control couldn't store one of the agent's messages five times in a row, over at least a minute. It set the message aside and failed the job, so the agent isn't blocked. The reason names the cause (often the embedder). Fix it, then launch again. The message is kept in control's `dead_frames` table. |
 | By-design behaviour keeps coming back | Label the issue `rover:intended`, or add a known limit. |
 

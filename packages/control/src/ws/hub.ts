@@ -97,6 +97,20 @@ export class AgentHub implements AgentLink {
   constructor(private d: HubDeps) {
     d.runs.link = this;
     this.scope = new AgentScope(d.db);
+    this.markAllOffline();
+  }
+
+  /**
+   * At startup no agent is connected yet. After a crash (no graceful closeAll) the rows still say idle/busy, and
+   * nothing would ever mark them offline: their jobs and runs stayed running forever. An agent that reconnects goes
+   * back to idle/busy on hello; one that doesn't is lost after LOST_AGENT_MS like any offline agent. An agent that
+   * never sent a heartbeat counts from now.
+   */
+  private markAllOffline(): void {
+    const n = this.d.db
+      .prepare("UPDATE agents SET status = 'offline', last_heartbeat_at = COALESCE(last_heartbeat_at, ?) WHERE status != 'offline'")
+      .run(this.now()).changes;
+    if (n) this.log('info', 'agents marked offline until they reconnect', { agents: n });
   }
 
   private now() {
