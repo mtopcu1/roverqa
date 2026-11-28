@@ -7,7 +7,7 @@ import { FileIssueDialog, type FileIssueResult } from '../components/findings/Fi
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
-import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, ListMore, PageHead } from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
@@ -31,7 +31,7 @@ import {
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
-import { useApi, useFileIssue, useM, useNow, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { useApi, useFileIssue, useM, useNow, usePagedList, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { entryOfFinding, findingStatusLine } from '../data/pipeline-view.js';
 import { useFindingAgents } from '../data/useRun.js';
 
@@ -43,7 +43,7 @@ export function FindingsPage() {
   const now = useNow(10_000);
   const group = (params.get('group') ?? 'all') as FindingGroupKey;
   const repro = (params.get('repro') ?? null) as ReproFilterKey | null;
-  const list = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
+  const list = usePagedList('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const all = list.data?.items ?? [];
   const counts = countByGroup(all);
@@ -62,7 +62,10 @@ export function FindingsPage() {
   const pipeline = usePipeline().data;
   const agents = useQ('listAgents', {});
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
-  const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
+  // A linked finding outside the loaded pages is read on its own.
+  const loaded = all.find((f) => f.id === findingId);
+  const linked = useQ('getFinding', findingId && list.data && !loaded ? { params: { finding_id: findingId } } : null);
+  const selected = loaded ?? linked.data ?? shown[0] ?? null;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? id;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
@@ -183,6 +186,14 @@ export function FindingsPage() {
             </div>
           ))}
           {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
+          <ListMore
+            shown={all.length}
+            total={list.data?.page.total}
+            hasMore={list.hasMore}
+            loading={list.loadingMore}
+            onMore={list.loadMore}
+            what="findings"
+          />
         </Card>
         {selected ? (
           <FindingDetail

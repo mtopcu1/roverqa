@@ -4,10 +4,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, ListMore, PageHead } from '../components/ui.js';
 import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
-import { useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 
 const RUN_TONE: Record<Run['status'], Tone> = {
   queued: 'warn',
@@ -32,7 +32,7 @@ function RunList() {
   const navigate = useNavigate();
   const openLaunch = useOpenLaunch();
   const now = useNow(10_000);
-  const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
+  const runs = usePagedList('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const items = runs.data?.items ?? [];
   return (
@@ -120,6 +120,14 @@ function RunList() {
             )}
           </tbody>
         </table>
+        <ListMore
+          shown={items.length}
+          total={runs.data?.page.total}
+          hasMore={runs.hasMore}
+          loading={runs.loadingMore}
+          onMore={runs.loadMore}
+          what="runs"
+        />
       </Card>
       <RunMetricsTable projectId={projectId} runs={items} runsTotal={runs.data?.page.total} />
     </>

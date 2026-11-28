@@ -99,6 +99,37 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
 
+/** "Showing N of M" under a long list, with a button for the next page while there is one. */
+export function ListMore({
+  shown,
+  total,
+  hasMore,
+  loading,
+  onMore,
+  what,
+}: {
+  shown: number;
+  total: number | undefined;
+  hasMore: boolean;
+  loading: boolean;
+  onMore: () => void;
+  what: string;
+}) {
+  if (!hasMore && (total === undefined || total <= shown)) return null;
+  return (
+    <div className="row list-more" data-testid="list-more">
+      <span className="muted">
+        Showing {shown} of {total ?? `${shown}+`} {what}
+      </span>
+      {hasMore && (
+        <button type="button" className="btn sm" disabled={loading} onClick={onMore}>
+          {loading ? 'Loading…' : 'Load more'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Quiet "+N offline" / "Hide offline" switch for agent lists (collapsed by default where it is used). */
 export function OfflineToggle({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
   if (!count) return null;

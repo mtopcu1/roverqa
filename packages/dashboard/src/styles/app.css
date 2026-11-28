@@ -3776,3 +3776,9 @@ fieldset.seg {
     display: none;
   }
 }
+
+/* "Showing N of M" under a paged list. */
+.list-more {
+  justify-content: space-between;
+  padding: 10px 12px;
+}
