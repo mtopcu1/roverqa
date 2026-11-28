@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERSONA_AVATARS, Persona, PRESET_PERSONA_IDS, presetPersonas } from '../src/index.js';
+import { PERSONA_AVATARS, Persona, presetPersonas } from '../src/index.js';
 
 describe('preset cast', () => {
   it('is ten valid personas, one per picture, with habits and a tagline', () => {
@@ -12,7 +12,7 @@ describe('preset cast', () => {
       expect(p.system_prompt.split(/(?<=\.)\s/).length).toBeGreaterThanOrEqual(2);
     }
     expect(new Set(cast.map((p) => p.avatar))).toEqual(new Set(PERSONA_AVATARS));
-    expect(new Set(PRESET_PERSONA_IDS).size).toBe(10);
+    expect(new Set(presetPersonas().map((p) => p.id)).size).toBe(10);
   });
 
   it('has two adversarial personas (fine steps): the toddler and the saboteur', () => {

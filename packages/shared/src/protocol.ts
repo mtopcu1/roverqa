@@ -74,10 +74,7 @@ const IdentifyCandidate = z.object({
   similarity: z.number(),
 });
 
-/**
- * `memory.vocabulary` RPC (spec §22): the map's existing area and overlay names, for the describe prompt.
- * Registered in RPC_METHODS once control serves it (control's tests require every listed method to be served).
- */
+/** `memory.vocabulary` RPC (spec §22): the map's existing area and overlay names, for the describe prompt. */
 export const MemoryVocabularyParams = z.object({ job_id: id('job') });
 export const MemoryVocabularyResult = z.object({ areas: z.array(z.string()), overlays: z.array(z.string()) });
 
@@ -486,8 +483,3 @@ export const DURABLE_CONTROL_MESSAGES = [
   'vision.update',
 ] as const satisfies readonly ControlMessageType[];
 export type DurableControlType = (typeof DURABLE_CONTROL_MESSAGES)[number];
-
-/** Parse and validate an RPC request's params for its method. */
-export function parseRpcParams<M extends RpcMethod>(method: M, params: unknown): RpcParams<M> {
-  return RPC_METHODS[method].params.parse(params) as RpcParams<M>;
-}

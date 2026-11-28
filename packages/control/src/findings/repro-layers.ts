@@ -39,7 +39,7 @@ import type {
   Step,
   SymptomKind,
 } from '@roverqa/shared';
-import { type ReproAttemptOutcome, reproLayerState } from '@roverqa/shared';
+import { type ReproAttemptOutcome, reproLayerState, stageName } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -550,9 +550,9 @@ const NEXT: Record<ReproAnalysis['stage'] & string, 'recorded' | 'inferred' | nu
   full: null,
 };
 const LAYER_NAME: Record<CandidateLayer | 'full', string> = {
-  direct: 'layer 1 (direct)',
-  recorded: 'layer 2 (recorded cause)',
-  inferred: 'layer 3 (inferred cause)',
+  direct: `${stageName('direct')} (direct)`,
+  recorded: `${stageName('recorded')} (recorded cause)`,
+  inferred: `${stageName('inferred')} (inferred cause)`,
   full: 'the full recorded path',
 };
 

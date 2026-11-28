@@ -385,7 +385,6 @@ export const handlers: Handlers = {
   updateSettings: (ctl, { body }) => ctl.settings.update(body),
   getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
   checkBrain: (ctl) => checkBrain(ctl),
-  // Settings backend (W2): implemented in the settings PR; until then these answer 503.
   ...secretHandlers,
   ...healthHandlers,
   getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),

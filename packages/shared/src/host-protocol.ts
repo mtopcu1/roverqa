@@ -187,6 +187,3 @@ export const HostControlMessage = named(
   'Any frame control sends to a supervisor.',
 );
 export type HostControlMessage = z.infer<typeof HostControlMessage>;
-
-export type HostMessageType = HostMessage['type'];
-export type HostControlMessageType = HostControlMessage['type'];

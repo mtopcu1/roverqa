@@ -162,11 +162,6 @@ export const Viewport = named(
 export type Viewport = z.infer<typeof Viewport>;
 export const DEFAULT_VIEWPORT: Viewport = { width: 1280, height: 720, device_scale_factor: 1 };
 
-/** Approximate vision image tokens for a viewport: (w/32)*(h/32). 1280x720 ≈ 900. */
-export function approxImageTokens(v: Pick<Viewport, 'width' | 'height'>): number {
-  return Math.round((v.width / 32) * (v.height / 32));
-}
-
 export const Pagination = named(
   'Pagination',
   z.object({
