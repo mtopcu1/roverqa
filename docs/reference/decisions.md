@@ -142,6 +142,14 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | A1 | **The app inside the agent runs as its own user.** The image starts as root; `roverqa-app-entrypoint` starts the app as `app` (uid 1001) without the agent's secrets, and `roverqa-agent-entrypoint` drops to `node`. Both use `setpriv` with no capabilities and `no_new_privs`. The buffer and `/home/node` are `0700`. Started as non-root, it warns and runs as before. [`deploy/app-entrypoint.sh`, `deploy/agent-entrypoint.sh`, `deploy/agent.Dockerfile`] | With one user, the app under test could read the agent's tokens from `/proc/<pid>/environ` and its buffer. |
 
+## M1 hardening: agent frames and the data dir
+
+| # | Decision | Reason |
+|---|---|---|
+| AF1 | **A durable agent frame that keeps failing is parked** (amends C9). Each failure of one (agent, seq) is counted in `dead_frames`. After 5 failures, at least 60 s after the first, control parks the frame. It acks the frame, so the frames behind it arrive, logs an error, and fails the frame's job with "frame `<type>` rejected: `<error>`" (the agent is told to stop it). Fewer failures still close with 4006, so the agent resends. A frame that then works loses its row. [`control/src/ws/hub.ts` `park`, `runs.ts` `failJob`] | One frame that always threw (an embedder outage, a handler bug) made the agent reconnect and resend it about once a second, forever, and every frame behind it (findings too) never arrived. The 60 s floor waits out short outages. |
+| AF2 | **Control deletes an outbox frame once the agent acks it** (migration 0021 drops the acked frames kept so far). `agents.acked_control_seq` still records the highest ack; nothing reads it yet. [`control/src/ws/hub.ts` `markAcked`] | Acked frames are never resent, and the table grew by every `job.assign` and `job.stop` ever sent, one agent row per host-started job. |
+| AF3 | **One control process per data dir.** At start, control takes an exclusive SQLite lock on `<data_dir>/control.lock`, before it opens the database, and holds it while it runs. A second control on the same dir exits with "data dir `<dir>` is in use by another control process". The OS drops the lock when the process ends, so a crash never blocks the next start. [`control/src/context.ts` `lockDataDir`] | Two processes on one dir both scheduled jobs, ran the sweep and filed issues, so issues were filed twice, and each saw only its own agent sockets. A file lock (not a pid file) also holds across containers that share the volume, where both processes can be pid 1. |
+
 ## W2 polish
 
 | # | Decision | Reason |
