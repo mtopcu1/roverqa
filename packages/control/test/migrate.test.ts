@@ -142,3 +142,51 @@ describe('rows orphaned before an upgrade', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('a pending migration that sorts before an applied one', () => {
+  function dirWith(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'roverqa-mig-'));
+    dirs.push(dir);
+    for (const [name, sql] of Object.entries(files)) writeFileSync(join(dir, name), sql);
+    return dir;
+  }
+
+  it('is refused, naming the file, and nothing is applied', () => {
+    const db = openDb(':memory:');
+    const dir = dirWith({ '0001_a.sql': 'CREATE TABLE a (x);', '0003_c.sql': 'CREATE TABLE c (x);' });
+    migrate(db, dir);
+    writeFileSync(join(dir, '0002_b.sql'), 'CREATE TABLE b (x);');
+    writeFileSync(join(dir, '0004_d.sql'), 'CREATE TABLE d (x);');
+    expect(() => migrate(db, dir)).toThrow(/0002_b\.sql.*0003_c\.sql/);
+    expect(tables(db)).not.toContain('b');
+    expect(tables(db)).not.toContain('d');
+  });
+
+  it('runs when the file says it is order-independent', () => {
+    const db = openDb(':memory:');
+    const dir = dirWith({ '0001_a.sql': 'CREATE TABLE a (x);', '0003_c.sql': 'CREATE TABLE c (x);' });
+    migrate(db, dir);
+    writeFileSync(join(dir, '0002_b.sql'), '-- order-independent: only adds table b.\nCREATE TABLE b (x);');
+    expect(migrate(db, dir)).toEqual(['0002_b.sql']);
+  });
+
+  it('the shipped migrations that share a number upgrade in either order', () => {
+    const shared = readdirSync(MIGRATIONS_DIR).filter(
+      (f, _, all) => f.endsWith('.sql') && all.filter((g) => g.slice(0, 4) === f.slice(0, 4)).length > 1,
+    );
+    expect(shared.length).toBeGreaterThan(0);
+    for (const late of shared) {
+      const dir = mkdtempSync(join(tmpdir(), 'roverqa-mig-'));
+      dirs.push(dir);
+      for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql') && f <= late && f !== late))
+        copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
+      // A database that ran the sibling(s) after `late` but not `late` itself (it was merged later).
+      for (const f of shared.filter((g) => g.slice(0, 4) === late.slice(0, 4) && g > late))
+        copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
+      const db = openDb(':memory:');
+      migrate(db, dir);
+      expect(() => migrate(db), late).not.toThrow();
+      db.close();
+    }
+  });
+});

@@ -38,7 +38,7 @@ erDiagram
 | Usage record, account-limit sample, claim | `UsageRecord`, `AccountLimitSample`, `Claim` | `model/usage.ts` | raw |
 | Run metrics | `RunMetrics` | `model/runs.ts` | derived (written every 3 min) |
 
-Raw records are append-only; derived ones are rebuilt by a map recompute ([architecture.md](architecture.md#memory-layers)). SQLite schema: `packages/control/migrations/`. Each table's row type is generated from it into `packages/control/src/store/row-types.gen.ts`. After adding a migration, run `pnpm --filter @roverqa/control gen:rows`; a control test fails until the file matches the schema.
+Raw records are append-only; derived ones are rebuilt by a map recompute ([architecture.md](architecture.md#memory-layers)). SQLite schema: `packages/control/migrations/`. Each table's row type is generated from it into `packages/control/src/store/row-types.gen.ts`. After adding a migration, run `pnpm --filter @roverqa/control gen:rows`; a control test fails until the file matches the schema. Number a new migration after the highest one on `main`: control refuses to start if a pending migration sorts before one the database already applied, unless its first lines include `-- order-independent: <why>` (only for a migration that touches no table a later one changes).
 
 ## Statuses
 

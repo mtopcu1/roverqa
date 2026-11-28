@@ -1,3 +1,4 @@
+-- order-independent: adds hosts and host_slots and agents.host_id; its 0003 siblings touch findings, secrets and usage caps only.
 -- Agent hosts & enrollment (M1 W2). A host is a machine that runs agents; docker hosts run one `roverqa-host`
 -- supervisor that dials out and starts one fresh agent container per job (host_slots).
 
