@@ -409,7 +409,11 @@ export const ScreenAtCapture = named(
     screen_id: id('screen').nullable(),
     name: z.string().nullable(),
     is_new: z.boolean(),
-    method: z.enum(['identical_skip', 'route_prediction', 'exact_key', 'embedding', 'grey_zone', 'new', 'offline']),
+    /**
+     * `offline`: control was unreachable, identification deferred (control matches on upload). `control_error`:
+     * control answered the identify call with an error; deferred the same way, but a bug to look at, not a blip.
+     */
+    method: z.enum(['identical_skip', 'route_prediction', 'exact_key', 'embedding', 'grey_zone', 'new', 'offline', 'control_error']),
     similarity: z.number().nullable(),
   }),
 );

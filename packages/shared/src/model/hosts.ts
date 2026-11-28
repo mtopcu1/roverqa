@@ -69,6 +69,11 @@ export const DoctorCheck = named(
 );
 export type DoctorCheck = z.infer<typeof DoctorCheck>;
 
+/** The report status: fail over warn over ok (ok for no checks). */
+export function worstStatus(checks: readonly DoctorCheck[]): DoctorCheck['status'] {
+  return checks.some((c) => c.status === 'fail') ? 'fail' : checks.some((c) => c.status === 'warn') ? 'warn' : 'ok';
+}
+
 export const HostDoctorReport = named(
   'HostDoctorReport',
   z.object({

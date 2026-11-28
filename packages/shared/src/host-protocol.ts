@@ -89,7 +89,10 @@ export const AgentLaunch = named(
     agent_name: z.string().min(1),
     /** Per-job agent token. Passed to the container's environment only; never logged by the supervisor. */
     agent_token: z.string().min(1),
-    /** URL the agent dials (control's public URL). */
+    /**
+     * Control's public URL. Informational: the supervisor gives agents the URL it reaches control at itself (or
+     * ROVERQA_AGENT_CONTROL_URL), because the public URL is often not reachable from a host's network.
+     */
     control_url: z.url(),
     /** Extra environment for the container (non-secret). */
     env: z.record(z.string(), z.string()),
