@@ -20,7 +20,7 @@
    another. The same attribute on any element scopes a theme to it (the Appearance previews). Components use only these
    variables, never raw colours: test/tokens.test.ts enforces it and checks contrast.
    Mars, Signal and Terrain derive raised, hover and border-strong from their surface and border with Mission's HSL
-   lightness steps, text-muted as 68 % secondary over bg, and the *-subtle tints as 15–18 % of the colour over bg. */
+   lightness steps, text-muted as the lightest step under secondary that keeps 4.5:1 on raised, and the *-subtle tints as 15–18 % of the colour over bg. */
 
 :root,
 [data-theme="mission"] {
@@ -32,7 +32,7 @@
   --border-strong: #3a4150;
   --text-primary: #e7e9ee;
   --text-secondary: #9aa1b0;
-  --text-muted: #6b7282;
+  --text-muted: #818897;
   --accent-default: #4ade9b;
   --accent-subtle: #173a2b;
   --status-info: #6cb6ff;
@@ -55,7 +55,7 @@
   --border-strong: #4b3e37;
   --text-primary: #f2e9e1;
   --text-secondary: #b3a69b;
-  --text-muted: #80766f;
+  --text-muted: #92877e;
   --text-on-accent: #141110;
   --accent-default: #f0783c;
   --accent-subtle: #3c2418;
@@ -78,7 +78,7 @@
   --border-strong: #373f69;
   --text-primary: #e8eaf6;
   --text-secondary: #a1a7c4;
-  --text-muted: #72768e;
+  --text-muted: #8388a1;
   --text-on-accent: #0d0f1a;
   --accent-default: #8b7cff;
   --accent-subtle: #242343;
@@ -101,7 +101,7 @@
   --border-strong: #3a4e47;
   --text-primary: #e6eeea;
   --text-secondary: #9db0a8;
-  --text-muted: #707e78;
+  --text-muted: #82928b;
   --text-on-accent: #0f1513;
   --accent-default: #f5b14c;
   --accent-subtle: #38311d;
