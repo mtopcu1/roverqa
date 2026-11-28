@@ -48,6 +48,7 @@ import {
   verifyAct,
 } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
+import { maskCredentials, maskDescription, maskNullable } from '../masking/credentials.js';
 import { CredentialFieldMasker } from '../masking/index.js';
 import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
@@ -578,12 +579,15 @@ export class SessionHost {
     this.usage(draft, 'describe', d.usage, d.ms);
     if (d.visual.clipping) this.count('describe_clipping');
     if (d.visual.low_contrast) this.count('describe_low_contrast');
+    // The app can show a credential back (a search that repeats the query, a profile with a key): mask it before
+    // the description goes anywhere (observation, canonical text, the map, the brain).
+    const description = maskDescription(d.description, this.ctx.credentials);
     const observation: ScreenObservation = {
       ...base,
       description_from: null,
-      description: d.description,
-      identity_key: identityKey(d.description),
-      canonical_text: canonicalText(d.description),
+      description,
+      identity_key: identityKey(description),
+      canonical_text: canonicalText(description),
     };
     // Observations are sent before the step (and before identify) so control can always resolve references.
     this.link.sendDurable('observation', { observation });
@@ -592,7 +596,7 @@ export class SessionHost {
     const t0 = Date.now();
     const { location, atCapture } = await this.identify(draft, observation, shot.png, predictedScreenId);
     const identifyMs = Date.now() - t0;
-    this.lastObs = { id: obsId, phash, description: d.description, location, atCapture };
+    this.lastObs = { id: obsId, phash, description, location, atCapture };
     if (cost.skip_identical && cost.identical_match === 'pixels') this.recentShots.add(shot.png, this.lastObs);
     this.currentScreen = location.screen_id ? { id: location.screen_id, name: location.name ?? location.screen_id } : null;
     return { observation, location, atCapture, unchanged: false, describeMs: d.ms, identifyMs };
@@ -698,6 +702,22 @@ export class SessionHost {
     return this.names.get(id) ?? id;
   }
 
+  /** Mask credential values in what the app or the vision model said about a step's result. */
+  private maskResult(r: Step['result']): Step['result'] {
+    const creds = this.ctx.credentials;
+    return {
+      ...r,
+      summary: maskNullable(r.summary, creds),
+      error: maskNullable(r.error, creds),
+      ...(r.verification ? { verification: { ...r.verification, note: maskNullable(r.verification.note, creds) } } : {}),
+    };
+  }
+
+  /** Mask credential values in text for the brain (every tool reply goes through this). */
+  maskText(text: string): string {
+    return maskCredentials(text, this.ctx.credentials);
+  }
+
   private finishStep(
     draft: StepDraft,
     tool: Step['tool'],
@@ -719,8 +739,8 @@ export class SessionHost {
       session_id: this.ctx.sessionId,
       seq: draft.seq,
       tool,
-      instruction,
-      brain_thought: this.brainThought,
+      instruction: maskNullable(instruction, this.ctx.credentials),
+      brain_thought: maskNullable(this.brainThought, this.ctx.credentials),
       started_at: draft.startedAt.toISOString(),
       ended_at: ended.toISOString(),
       timings: {
@@ -737,7 +757,7 @@ export class SessionHost {
       screenshot_after: after,
       observation_ids: draft.observationIds,
       screen_at_capture: atCapture,
-      result: counters ? { ...result, counters } : result,
+      result: { ...this.maskResult(result), ...(counters ? { counters } : {}) },
       vision_tokens: { ...draft.visionTokens, cache_read: 0, cache_write: 0 },
     });
     this.link.sendDurable('step', { step });
@@ -1763,7 +1783,7 @@ export class SessionHost {
     if (this.slowRaised.has(key)) return;
     this.slowRaised.add(key);
     this.count('slow_response_suspects');
-    const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     const what = mask(instruction);
     const ms = response.response_ms ?? 0;
     const screen = prevObs?.location.name ?? null;
@@ -1810,11 +1830,23 @@ export class SessionHost {
     });
   }
 
+  /** The gate's vision answers can quote the screen: mask credential values in them. */
+  private maskGate(gate: NonNullable<SuspectReport['gate']>): NonNullable<SuspectReport['gate']> {
+    const creds = this.ctx.credentials;
+    return {
+      ...gate,
+      symptom: gate.symptom ? { ...gate.symptom, explanation: maskCredentials(gate.symptom.explanation, creds) } : gate.symptom,
+      act: gate.act
+        ? { ...gate.act, verification: { ...gate.act.verification, note: maskNullable(gate.act.verification.note, creds) } }
+        : gate.act,
+    };
+  }
+
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
-    const mask = (s: string) => this.ctx.credentials.reduce((acc, c) => (c.value ? acc.split(c.value).join(`{{cred:${c.name}}}`) : acc), s);
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
     const g = await runSuspectGate({
@@ -1901,7 +1933,7 @@ export class SessionHost {
         symptom_kind: a.symptom_kind ?? 'static',
         evidence,
         reported_at: nowIso(),
-        gate: g.gate,
+        gate: this.maskGate(g.gate),
       },
     });
     const hint = await this.offlineSafe(() => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
@@ -1912,7 +1944,7 @@ export class SessionHost {
         finding_id: findingId,
         status: 'rejected_at_gate',
         possible_duplicate: null,
-        message: `Not recorded as a suspect: the screen doesn't show the symptom (${g.gate.symptom?.explanation ?? 'no answer'}). Check your last action really happened, then keep exploring.`,
+        message: `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
       };
     return {
       finding_id: findingId,
