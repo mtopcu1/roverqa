@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { errorMessage } from '@roverqa/shared';
 import { visualSignature } from './visual.js';
 
 export interface VisualPoolOptions {
@@ -125,7 +126,7 @@ export class VisualPool {
 
   /** Stop using workers: finish this slot's queued work inline and compute inline from now on. */
   private fallBack(e: unknown, slot?: Slot): void {
-    if (!this.inline) this.opts.log?.(`visual signatures computed inline: ${e instanceof Error ? e.message : String(e)}`);
+    if (!this.inline) this.opts.log?.(`visual signatures computed inline: ${errorMessage(e)}`);
     this.inline = true;
     if (slot) this.retire(slot);
   }
