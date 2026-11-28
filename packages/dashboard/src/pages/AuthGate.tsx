@@ -1,21 +1,24 @@
 // Shows the admin login when control answers 401; renders the app otherwise. Fixture mode is always signed in.
 // While the first answer is pending it says so ("Connecting to control…"), and after CONNECT_TIMEOUT_MS that control
-// is not answering, with Retry: never a blank window.
+// is not answering, with Retry: never a blank window. A first answer that fails for another reason says control
+// cannot be reached, with Retry. A 401 later on (session ended) brings the login back: see data/query-client.ts.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { BrandLockup } from '../components/Brand.js';
 import { type Api, ApiRequestError } from '../data/api.js';
+import { ME_KEY } from '../data/query-client.js';
 
 export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
   const qc = useQueryClient();
-  const me = useQuery({ queryKey: ['getMe', {}], queryFn: () => api.call('getMe'), retry: false });
+  const me = useQuery({ queryKey: ME_KEY, queryFn: () => api.call('getMe'), retry: false });
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   // A refetch joins a request that is still pending, so Retry cancels the hung one first.
-  const retry = () => qc.cancelQueries({ queryKey: ['getMe', {}] }).then(() => me.refetch());
+  const retry = () => qc.cancelQueries({ queryKey: ME_KEY }).then(() => me.refetch());
   if (me.isLoading) return <Connecting onRetry={retry} />;
   const unauthorized = me.error instanceof ApiRequestError && me.error.status === 401;
+  if (me.error && !unauthorized && me.data === undefined) return <Unreachable error={me.error} onRetry={retry} />;
   if (!unauthorized) return <>{children}</>;
 
   const submit = async (e: FormEvent) => {
@@ -43,6 +46,26 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
           Sign in
         </button>
       </form>
+    </div>
+  );
+}
+
+function Unreachable({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    <div className="gate">
+      <div className="card stack gate-card">
+        <div className="brand login-brand">
+          <BrandLockup size={22} />
+        </div>
+        <div className="notice danger stack" role="alert">
+          <strong>Cannot reach control.</strong>
+          <span>{message.replace(/^Cannot reach control:\s*/, '')}</span>
+          <button type="button" className="btn sm" onClick={onRetry}>
+            Retry
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
