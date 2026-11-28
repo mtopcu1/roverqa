@@ -25,7 +25,7 @@ export function Overview() {
   const projectId = useProjectId();
   const now = useNow(5000);
   const navigate = useNavigate();
-  const { runs, current, steps, detail } = useCurrentRun();
+  const { runs, runsTotal, current, steps, detail } = useCurrentRun();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const findings = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
@@ -59,7 +59,7 @@ export function Overview() {
 
   const sub = current ? (
     <>
-      {runKindLabel(current)} #{runNumber(current, runs)} · {current.status === 'running' ? 'started' : current.status}{' '}
+      {runKindLabel(current)} #{runNumber(current, runs, runsTotal)} · {current.status === 'running' ? 'started' : current.status}{' '}
       {relTime(current.started_at ?? current.created_at, now)}
       {current.status === 'running' && end && (end > now ? ` · ends in ${fmtSpan(end - now)}` : ' · ending')}
     </>

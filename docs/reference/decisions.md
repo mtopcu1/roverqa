@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI7 | **A run's number is the same on every page and in its issue.** The dashboard numbers a run `page.total` minus its position in the newest-first first page of `listRuns`, which is how control numbers it for issues (count of runs created up to it). Runs are never deleted, so a number never changes. A `Run.number` contract field would remove the derivation; it needs a `packages/shared` change in its own PR. [`dashboard/src/data/derive.ts runNumber`] | Views load 1, 100, 200 or 500 runs; numbering by position in the loaded page gave the same run different numbers past 100 runs. |

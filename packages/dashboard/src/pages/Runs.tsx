@@ -71,7 +71,7 @@ function RunList() {
               return (
                 <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
                   <td>
-                    #{runNumber(r, items)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                    #{runNumber(r, items, runs.data?.page.total)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
                   </td>
                   <td>
                     <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
@@ -121,7 +121,7 @@ function RunList() {
           </tbody>
         </table>
       </Card>
-      <RunMetricsTable projectId={projectId} runs={items} />
+      <RunMetricsTable projectId={projectId} runs={items} runsTotal={runs.data?.page.total} />
     </>
   );
 }
@@ -166,7 +166,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
 
   const run = detail.data?.run;
   const step = steps[pos] ?? null;
-  const title = run && runs.data ? `Run #${runNumber(run, runs.data.items)}` : 'Session replay';
+  const title = run && runs.data ? `Run #${runNumber(run, runs.data.items, runs.data.page.total)}` : 'Session replay';
   // Why jobs failed (e.g. no Claude token): their outcome says what to do next, so show it, not only on hover.
   const failedJobs = (detail.data?.jobs ?? []).filter((j) => j.status === 'failed' && j.outcome_summary);
 

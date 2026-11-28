@@ -231,6 +231,7 @@ function FindingDetail({
       onError: (error) => setFiled({ ok: false, error }),
     });
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
+  const runLabel = run && runs.data ? `run #${runNumber(run, runs.data.items, runs.data.page.total)}` : null;
   const allowed = findingActions(f.status);
   const reason = findingReason(f);
   const attempts = f.repro_attempts.length;
@@ -293,7 +294,7 @@ function FindingDetail({
         <span className="meta">
           Found by {agent ?? 'an agent'}
           {job.data ? ` · ${personaName(project_?.personas ?? [], job.data.persona_id)}` : ''}
-          {run && runs.data ? ` · run #${runNumber(run, runs.data.items)}` : ''} · {f.severity}
+          {runLabel ? ` · ${runLabel}` : ''} · {f.severity}
         </span>
       </div>
       <h2>{f.title}</h2>
@@ -491,7 +492,7 @@ function FindingDetail({
           cover={{
             area: screen?.identity_key.area ?? null,
             screen: screen?.name ?? null,
-            run: run && runs.data ? `run #${runNumber(run, runs.data.items)}` : null,
+            run: runLabel,
           }}
         />
         {allowed.unmerge && (

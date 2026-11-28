@@ -121,7 +121,7 @@ describe('runs and agents', () => {
   });
   it('numbers runs by creation order and computes the planned end', () => {
     const running = b.runs.find((r) => r.status === 'running')!;
-    expect(runNumber(running, b.runs)).toBe(3);
+    expect(runNumber(running, b.runs, b.runs.length)).toBe(3);
     const end = plannedEnd(running);
     expect(end).not.toBeNull();
     expect(end! - Date.parse(running.started_at!)).toBeGreaterThan(0);
