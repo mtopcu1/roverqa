@@ -350,7 +350,8 @@ export class AgentHub implements AgentLink {
 
   private markAcked(agentId: string, upTo: number): void {
     const db = this.d.db;
-    db.prepare('UPDATE agent_outbox SET acked_at = ? WHERE agent_id = ? AND seq <= ? AND acked_at IS NULL').run(this.now(), agentId, upTo);
+    // An acked frame is never resent: delete it, so the outbox holds only what the agent still has to take.
+    db.prepare('DELETE FROM agent_outbox WHERE agent_id = ? AND seq <= ?').run(agentId, upTo);
     db.prepare('UPDATE agents SET acked_control_seq = MAX(acked_control_seq, ?) WHERE id = ?').run(upTo, agentId);
   }
 
@@ -585,7 +586,7 @@ export class AgentHub implements AgentLink {
     }
   }
 
-  /** For the dev seed / tests: JSON of an outbox frame. */
+  /** For the dev seed / tests: the frames the agent has not acked yet (acked ones are deleted). */
   outbox(agentId: string): { seq: number; type: string; acked: boolean }[] {
     return all<Row>(this.d.db, 'SELECT seq, type, acked_at FROM agent_outbox WHERE agent_id = ? ORDER BY seq', agentId).map((r) => ({
       seq: r.seq,
