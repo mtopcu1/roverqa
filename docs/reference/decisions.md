@@ -161,6 +161,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
 | DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
 
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI10 | **The live feed reopens itself and says while it is down.** When the browser closes the event stream for good (a non-200 answer on reconnect), the dashboard opens a new one after 1, 2, 4 … 30 s. A **Live updates paused** note shows from the first error to the next `ready`, and a `ready` after a drop refetches every cached view (#280). [`dashboard/src/data/api.ts subscribe`, `hooks.tsx LiveBridge`] | Behind a proxy, a 502 while control restarts ended the live layer silently: the Live feed kept showing an old step list as if it were current. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
