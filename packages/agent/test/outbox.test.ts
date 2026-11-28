@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AgentMessage } from '@roverqa/shared';
@@ -45,5 +45,50 @@ describe('durable outbox', () => {
     const b = new DurableOutbox(d);
     expect(b.pending().map((f) => f.seq)).toEqual([1]);
     expect(b.enqueue('job.accepted', { job_id: 'job_test0001' }).seq).toBe(2);
+  });
+
+  it('cuts a torn tail off at load, so frames written after it survive the next restart', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    appendFileSync(path.join(d, 'outbox.jsonl'), '{"v":1,"id":"x","se');
+    const b = new DurableOutbox(d);
+    b.enqueue('job.status', { job_id: 'job_test0001', status: 'running', detail: null });
+    b.enqueue('job.status', { job_id: 'job_test0001', status: 'completed', detail: null });
+    const c = new DurableOutbox(d);
+    expect(c.pending().map((f) => f.seq)).toEqual([1, 2, 3]);
+    expect(c.enqueue('job.accepted', { job_id: 'job_test0002' }).seq).toBe(4);
+  });
+
+  it('keeps a last frame that lost only its newline, and appends the next one on its own line', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    const log = path.join(d, 'outbox.jsonl');
+    writeFileSync(log, readFileSync(log, 'utf8').replace(/\n$/, ''));
+    new DurableOutbox(d).enqueue('job.accepted', { job_id: 'job_test0002' });
+    expect(new DurableOutbox(d).pending().map((f) => f.seq)).toEqual([1, 2]);
+  });
+
+  it('numbers new frames after the last seq control has, when the buffer was wiped', () => {
+    const d = dir();
+    const logs: string[] = [];
+    const a = new DurableOutbox(d, (m) => logs.push(m));
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.resumeFrom(50);
+    expect(a.pending().map((f) => f.seq)).toEqual([51]);
+    expect(a.enqueue('job.accepted', { job_id: 'job_test0002' }).seq).toBe(52);
+    expect(logs.join('\n')).toMatch(/control already has seq 50/);
+    const b = new DurableOutbox(d);
+    expect(b.pending().map((f) => f.seq)).toEqual([51, 52]);
+    expect(b.enqueue('job.accepted', { job_id: 'job_test0003' }).seq).toBe(53);
+  });
+
+  it('on a normal resume, drops only what control has and keeps the numbering', () => {
+    const a = new DurableOutbox(dir());
+    for (let i = 0; i < 3; i++) a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.resumeFrom(2);
+    expect(a.pending().map((f) => f.seq)).toEqual([3]);
+    expect(a.enqueue('job.accepted', { job_id: 'job_test0001' }).seq).toBe(4);
   });
 });
