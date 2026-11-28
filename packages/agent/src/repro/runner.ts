@@ -5,21 +5,25 @@
 // from the break on; if that breaks too, an optional brain-guided attempt (signed in first) reproduces from the
 // reported steps. An attempt that never reaches the trigger is `inconclusive` with a reason, never `not_reproduced`.
 import { execFile } from 'node:child_process';
-import type {
-  JobAssignment,
-  LocatedAction,
-  ReplayAction,
-  ReproAttempt,
-  ReproResponse,
-  ReproStep,
-  SetupAction,
-  UsageRecord,
+import {
+  GRACE_CHECK_MS,
+  type JobAssignment,
+  type LocatedAction,
+  type ReplayAction,
+  type ReproAttempt,
+  type ReproResponse,
+  type ReproStep,
+  type SetupAction,
+  type UsageRecord,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { maskOutcome } from '../masking/credentials.js';
+import { isMaskedShot, maskedHands } from '../masking/index.js';
 import { closeWithin, type Hands } from '../runtime/hands.js';
+import { inputMoment, watchForChange } from '../runtime/response-probe.js';
 import { APP_RESET_TIMEOUT_MS } from '../timeouts.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
@@ -34,8 +38,8 @@ type Plan = NonNullable<JobAssignment['repro']>;
 /** A screen further than this (64-bit dHash Hamming) from the recording after a step means the replay broke. */
 export const REPLAY_BREAK_DISTANCE = 12;
 
-/** How often the grace wait after a step (and a locate that found nothing yet) looks again. */
-export const GRACE_CHECK_MS = 250;
+/** A screenshot's ImageRef, marked when credential fields in it were blurred. */
+const refFor = (png: Buffer) => imageRefFor(png, { masked: isMaskedShot(png) });
 
 /** Pointer actions: replayed at the located position of `locate_prompt`, never at the recorded one. */
 const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDrop']);
@@ -265,14 +269,18 @@ export class ReproRunner {
    * every `check_ms`, from `t0` (the trigger's click) until it changes or `grace_ms` have passed.
    */
   private async measure(h: ReplayDriver, before: Buffer, t0: number, c: ResponseCheck): Promise<number | null> {
-    const sleep = this.d.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    for (;;) {
-      const frame = await h.screenshot();
-      const elapsed = Math.max(0, Math.round(this.now() - t0));
-      if (classifyChange(pixelDiff(before, frame)) !== 'none') return elapsed;
-      if (elapsed >= c.grace_ms) return null;
-      await sleep(Math.min(c.check_ms, c.grace_ms - elapsed));
-    }
+    const r = await watchForChange({
+      now: () => this.now(),
+      sleep: this.d.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))),
+      frame: () => h.screenshot(),
+      changed: (frame) => classifyChange(pixelDiff(before, frame)) !== 'none',
+      zero: t0,
+      windowStart: t0,
+      graceMs: c.grace_ms,
+      checkMs: c.check_ms,
+      lookFirst: true,
+    });
+    return r.responseMs;
   }
 
   /** A layer-3 setup action (wait, reload, scroll, act): performed as described, never replayed from a recording. */
@@ -296,10 +304,13 @@ export class ReproRunner {
         await h.scroll(a.scroll?.direction ?? 'down', a.scroll?.to_end ? 'to_end' : 'page');
         return null;
       case 'act': {
-        const out = await h.act(substituteCredentials(a.instruction, this.creds), {
-          timeoutMs: this.d.assignment.timeouts.act_ms,
-          credentials: this.creds,
-        });
+        const out = maskOutcome(
+          await h.act(substituteCredentials(a.instruction, this.creds), {
+            timeoutMs: this.d.assignment.timeouts.act_ms,
+            credentials: this.creds,
+          }),
+          this.creds,
+        );
         return out.status === 'failed' ? `setup step failed: ${out.error ?? 'unknown'}` : null;
       }
     }
@@ -330,7 +341,10 @@ export class ReproRunner {
       return null;
     }
     // The trigger of a timing finding or a second-click suspect: measure its response instead of the grace wait.
-    const check = s.trigger && this.beforeTrigger ? (this.plan.response_check ?? null) : null;
+    const check = s.trigger ? (this.plan.response_check ?? null) : null;
+    // Without the screen before it, the trigger's response can't be measured; judging it by the symptom question
+    // instead would answer a timing question from one still image.
+    if (check && !this.beforeTrigger) return 'no screenshot before the trigger: its response cannot be measured';
     const loadBefore = check ? this.load() : 0;
     const first = await this.perform(h, s, ai, index);
     if (typeof first === 'string') return first;
@@ -376,7 +390,10 @@ export class ReproRunner {
     return (this.d.hostLoad ?? hostLoad)();
   }
 
-  /** A step's actions, located by description, or as an AI step. Returns when the last one ended (`t0`), or an error. */
+  /**
+   * A step's actions, located by description, or as an AI step. Returns the input moment of the last one (`t0`: a
+   * located action's start; an AI step's from its dump, see `inputMoment`), or an error.
+   */
   private async perform(
     h: ReplayDriver,
     s: ReproStep,
@@ -397,12 +414,16 @@ export class ReproRunner {
       return { t0, target };
     }
     // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
-    const out = await h.act(substituteCredentials(s.instruction, this.creds), {
-      timeoutMs: this.d.assignment.timeouts.act_ms,
-      credentials: this.creds,
-    });
+    const actStart = this.now();
+    const out = maskOutcome(
+      await h.act(substituteCredentials(s.instruction, this.creds), {
+        timeoutMs: this.d.assignment.timeouts.act_ms,
+        credentials: this.creds,
+      }),
+      this.creds,
+    );
     if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
-    return { t0: this.now() };
+    return { t0: inputMoment(out, actStart, this.now()) };
   }
 
   /**
@@ -531,7 +552,8 @@ export class ReproRunner {
    * located by its description. first_click: the second click on the re-located element must produce the expected
    * result (vision, before vs after). no_reaction (and a slow response that never changed): the element must look
    * visible and enabled before the click (vision). A vision "no" on the same replay is a conflict: inconclusive.
-   * A normal (or late) reaction is plain not_reproduced.
+   * A normal (or late) reaction is not_reproduced, also only with proof: without it the reaction may be another
+   * element's.
    */
   private async timingVerdict(h: Hands, c: ResponseCheck, m: ReproResponse): Promise<Verdict> {
     const byTime = responseReproduces(c, m);
@@ -541,10 +563,12 @@ export class ReproRunner {
       response: m,
       ...(reason ? { reason } : {}),
     });
-    if (c.kind === 'first_click' && m.response_ms !== null && m.response_ms > c.grace_ms) return out('not_reproduced', LATE_REACTION);
-    if (byTime === false) return out('not_reproduced');
+    // Without proof of the target a measurement says nothing either way: a normal reaction may be another element's
+    // (an AI step, a click that landed elsewhere), so it is no more "not reproduced" than "no change" is reproduced.
     const proven = !!m.proof?.screen && !!m.proof.located;
     if (!proven) return out('inconclusive', MISCLICK);
+    if (c.kind === 'first_click' && m.response_ms !== null && m.response_ms > c.grace_ms) return out('not_reproduced', LATE_REACTION);
+    if (byTime === false) return out('not_reproduced');
     if (byTime === null) return out('inconclusive', this.relocateFailed ? NOT_RELOCATED : NEITHER_CLICK);
     // A slow response the screen did show (it changed, late): the click hit something that reacts.
     if (c.kind === 'slow_response' && m.response_ms !== null) return out('reproduced');
@@ -570,15 +594,15 @@ export class ReproRunner {
   /** Before (right before the first click) vs now, in one vision question. */
   private async askChange(h: Hands, before: Buffer, question: string): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
-    const shot = imageRefFor(png);
+    const shot = refFor(png);
     this.d.link.putBlob(shot.sha256, png, shot.mime);
-    const r = await checkChangeOn(this.d.vision, { png, ref: shot }, { png: before, ref: imageRefFor(before) }, question);
+    const r = await checkChangeOn(this.d.vision, { png, ref: shot }, { png: before, ref: refFor(before) }, question);
     return this.uploaded(r);
   }
 
   /** On the screen right before the click: is the element there and does it look enabled? */
   private async askEnabled(before: Buffer, t: Target): Promise<Attempt['vision_check']> {
-    const shot = imageRefFor(before);
+    const shot = refFor(before);
     this.d.link.putBlob(shot.sha256, before, shot.mime);
     const q = `Is ${JSON.stringify(t.prompt)} visible on this screen, and does it look enabled (not greyed out, not disabled, not covered)?`;
     const r = await checkSymptomOn(this.d.vision, before, shot, q, t.rect ?? null, null, {
@@ -603,12 +627,12 @@ export class ReproRunner {
    */
   private async check(h: Hands): Promise<Attempt['vision_check']> {
     const png = await h.screenshot();
-    const shot = imageRefFor(png);
+    const shot = refFor(png);
     this.d.link.putBlob(shot.sha256, png, shot.mime);
     const bpng = this.plan.symptom_kind === 'change' ? (this.captured ?? this.beforeTrigger) : this.beforeTrigger;
     this.beforeTrigger = null;
     this.captured = null;
-    const before = bpng ? { png: bpng, ref: imageRefFor(bpng) } : null;
+    const before = bpng ? { png: bpng, ref: refFor(bpng) } : null;
     let r: SymptomCheckResult;
     if (this.plan.symptom_kind === 'change' && before) {
       r = await checkChangeOn(this.d.vision, { png, ref: shot }, before, this.plan.symptom_check);
@@ -632,7 +656,9 @@ export class ReproRunner {
 
   private async fresh(): Promise<ReplayDriver> {
     await (this.d.resetApp ?? defaultResetApp)(this.plan.reset);
-    return asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0);
+    // Every screenshot of the attempt (evidence, vision checks, the brain-guided fallback) has typed credential fields
+    // blurred, as in a discovery session.
+    return maskedHands(asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0), this.creds);
   }
 
   /**

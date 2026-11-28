@@ -3,6 +3,7 @@ import type { Finding } from '@roverqa/shared';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { fileIssueHelp } from '../../data/file-issue.js';
+import { useModal } from '../useModal.js';
 
 export type FileIssueResult = { ok: true; issue: NonNullable<Finding['issue']> } | { ok: false; error: unknown };
 
@@ -12,26 +13,27 @@ export function FileIssueDialog({
   retrying,
   onRetry,
   onClose,
+  returnFocus,
 }: {
   result: FileIssueResult;
   hasGithub: boolean;
   retrying: boolean;
   onRetry: () => void;
   onClose: () => void;
+  /** Where focus goes on close when the button that opened the dialog is gone (Open issue replaced it). */
+  returnFocus?: () => HTMLElement | null | undefined;
 }) {
   const first = useRef<HTMLAnchorElement & HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, onClose, { initialFocus: first, returnFocus });
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus the main button again when a retry turns failure into success
   useEffect(() => first.current?.focus(), [result.ok]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
   const help = result.ok ? null : fileIssueHelp(result.error, hasGithub);
 
   return (
     <div className="modal-backdrop">
       <div
+        ref={box}
         className="modal file-issue-dialog"
         role="dialog"
         aria-modal="true"

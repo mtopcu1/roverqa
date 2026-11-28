@@ -42,6 +42,19 @@ describe('HTTP client', () => {
       message: 'no such run',
     });
   });
+  it('shows the request id of a server error so it can be found in the control logs', async () => {
+    const body = { error: { code: 'internal', message: 'internal error', request_id: '01J0000000000000000000000Z' } };
+    const api = createHttpApi({ fetch: (async () => json(500, body)) as never });
+    await expect(api.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({
+      status: 500,
+      requestId: '01J0000000000000000000000Z',
+      message: 'internal error (ref 01J0000000000000000000000Z)',
+    });
+    const notFound = createHttpApi({
+      fetch: (async () => json(404, { error: { code: 'not_found', message: 'no such run', request_id: 'r1' } })) as never,
+    });
+    await expect(notFound.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({ message: 'no such run' });
+  });
   it('keeps the field errors of a validation failure and shows them in the message', async () => {
     const body = {
       error: {

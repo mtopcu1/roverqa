@@ -51,3 +51,8 @@ LABEL org.opencontainers.image.title="roverqa-host" \
       org.opencontainers.image.documentation="https://github.com/mtopcu1/roverqa/tree/main/docs" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.vendor="Rover QA"
+# The version and commit this image reports (health, hello, logs). The release workflow passes both; a local build
+# reports "dev".
+ARG ROVERQA_VERSION=dev
+ARG ROVERQA_GIT_SHA=
+ENV ROVERQA_VERSION=$ROVERQA_VERSION ROVERQA_GIT_SHA=$ROVERQA_GIT_SHA

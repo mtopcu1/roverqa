@@ -1,6 +1,7 @@
 // pnpm --filter @roverqa/control start [--config roverqa-control.json] [--data-dir ./data] [--dashboard-dir <dir>]
 import { join } from 'node:path';
 import { SecretKeyError } from '../credentials/crypto.js';
+import { controlVersion } from '../http/handlers.js';
 import { startControl } from '../server.js';
 import { startupFailure } from '../util/periodic.js';
 import { controlOptions, parse } from './options.js';
@@ -46,6 +47,7 @@ if (pw && ctl.auth.applyEnvPassword(pw) === 'changed') {
   ctl.log('warn', 'ROVERQA_ADMIN_PASSWORD changed: admin password replaced, all sessions signed out', {});
 }
 ctl.log('info', 'control started', {
+  version: controlVersion(),
   url: running.url,
   data_dir: ctl.config.data_dir,
   dashboard: ctl.dashboardDir ?? '(not served)',

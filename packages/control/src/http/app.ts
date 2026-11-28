@@ -6,12 +6,14 @@ import { extname, join, resolve, sep } from 'node:path';
 import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
+import { matchedRoutes } from 'hono/route';
 import { ZodError, type z } from 'zod';
 import { bearer, type Caller } from '../auth.js';
 import type { Control } from '../context.js';
 import { GitHubError } from '../github/client.js';
 import { githubControlError } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
+import { ulid } from '../util/ids.js';
 import { BODY_LIMITS, readBody } from './body.js';
 import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
@@ -36,31 +38,78 @@ const PUBLIC_PATHS = new Set(
 
 const honoPath = (p: string) => p.replace(/\{(\w+)\}/g, ':$1');
 
+/** A caller's own request id (from a proxy, say) is kept when it is short and plain; anything else gets a new ULID. */
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** The error body with this request's id, so a dashboard message can be matched to control's log lines. */
+function withId(c: Context, body: { error: Record<string, unknown> }): { error: Record<string, unknown> } {
+  c.set('errorMessage', String(body.error.message ?? ''));
+  const id = c.get('requestId') as string | undefined;
+  return id ? { error: { ...body.error, request_id: id } } : body;
+}
+
+/** The matched route as its template (`/api/v1/findings/{finding_id}`), never the raw path with ids in it. */
+function routeTemplate(c: Context): string {
+  const r = [...matchedRoutes(c)].reverse().find((m) => !m.path.endsWith('*'));
+  return (r?.path ?? c.req.path).replace(/:(\w+)/g, '{$1}');
+}
+
+/**
+ * Gives each request an id (response header `x-request-id`, and `request_id` in error bodies) and logs every request
+ * that failed (5xx) or was refused (401/403) with that id, its route template, status, time and caller kind. Never
+ * the body, the query or a credential. Other requests are logged at debug.
+ */
+function requestLog(ctl: Control) {
+  return async (c: Context, next: () => Promise<void>) => {
+    const given = c.req.header('x-request-id');
+    const id = given && REQUEST_ID.test(given) ? given : ulid();
+    c.set('requestId', id);
+    const t0 = performance.now();
+    await next();
+    c.header('x-request-id', id);
+    const status = c.res.status;
+    const level = status >= 500 ? 'error' : status === 401 || status === 403 ? 'warn' : 'debug';
+    const caller =
+      (c.get('caller') as string | undefined) ??
+      (c.req.header('authorization') ? 'bearer' : getCookie(c, 'roverqa_session') ? 'session' : 'anonymous');
+    const extra = { request_id: id, method: c.req.method, route: routeTemplate(c), status, ms: Math.round(performance.now() - t0), caller };
+    if (level === 'debug') ctl.log('debug', 'request', extra);
+    else ctl.log(level, 'request failed', { ...extra, error: (c.get('errorMessage') as string | undefined) ?? null });
+  };
+}
+
 function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
-  if (e instanceof ControlError) return c.json(e.toBody(), e.status as 400);
+  if (e instanceof ControlError) return c.json(withId(c, e.toBody()), e.status as 400);
   // A GitHub call that no handler mapped: still a readable message, never "internal error".
   if (e instanceof GitHubError) {
     const mapped = githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo')!;
     log('warn', 'GitHub call failed', { error: e.message });
-    return c.json(mapped.toBody(), mapped.status as 400);
+    return c.json(withId(c, mapped.toBody()), mapped.status as 400);
   }
   if (e instanceof ZodError) {
     return c.json(
-      {
+      withId(c, {
         error: {
           code: 'bad_request',
           message: 'validation failed',
           details: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         },
-      },
+      }),
       400,
     );
   }
-  log('error', 'unhandled error', { error: String((e as Error)?.stack ?? e) });
-  return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
+  log('error', 'unhandled error', { request_id: c.get('requestId') ?? null, error: String((e as Error)?.stack ?? e) });
+  return c.json(withId(c, { error: { code: 'internal', message: 'internal error' } }), 500);
 }
 
+/** Who made the request, for the request log: `session`, `token:<id>` or `agent:<token id>`. */
 function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
+  const caller = checkCaller(ctl, c, route);
+  c.set('caller', caller.via === 'session' ? 'session' : `${caller.via}:${caller.token_id}`);
+  return caller;
+}
+
+function checkCaller(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
   const secret = bearer(c.req.header('authorization'));
   if (route.tag === 'agent-transport') {
     const v = secret ? ctl.auth.verifyToken(secret, 'agent') : null;
@@ -79,6 +128,7 @@ function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] 
 
 export function createApp(ctl: Control): Hono {
   const app = new Hono();
+  app.use('*', requestLog(ctl));
   // Baseline headers on every response: no framing (clickjacking), no MIME sniffing, no referrer to other sites.
   app.use('*', async (c, next) => {
     await next();
