@@ -87,7 +87,7 @@ export class FindingsPipeline implements FindingsFlow {
   readonly dedupe: Dedupe;
   readonly layers: ReproLayers;
   private subscribed = new Set<string>();
-  /** Serialises flow work per finding (events can arrive back to back). */
+  /** Serialises flow work per finding (events can arrive back to back); an entry lives while work is queued. */
   private chains = new Map<string, Promise<unknown>>();
 
   constructor(private readonly d: FlowDeps) {
@@ -119,10 +119,12 @@ export class FindingsPipeline implements FindingsFlow {
   private serial<T>(findingId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.chains.get(findingId) ?? Promise.resolve();
     const next = prev.then(fn, fn);
-    this.chains.set(
-      findingId,
-      next.catch(() => {}),
-    );
+    const tail = next.catch(() => {});
+    this.chains.set(findingId, tail);
+    // Forget the finding once its last queued work is done, so the map does not grow with every finding ever seen.
+    void tail.then(() => {
+      if (this.chains.get(findingId) === tail) this.chains.delete(findingId);
+    });
     return next;
   }
 

@@ -1,4 +1,4 @@
-import { evidenceSteps, type Finding, findingKind as findingKindOf, fullPathAppendix, type ReproStep } from '@roverqa/shared';
+import { evidenceSteps, type Finding, findingKind as findingKindOf, fullPathAppendix, type ReproStep, responseRows } from '@roverqa/shared';
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
@@ -26,7 +26,6 @@ import {
   type ReproFilterKey,
   reproBadge,
   reproPaths,
-  responseRows,
   runNumber,
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
