@@ -19,6 +19,7 @@
     "start": "tsx --conditions=@roverqa/source src/cli/start.ts",
     "seed": "tsx --conditions=@roverqa/source src/cli/seed.ts",
     "rebuild-map": "tsx --conditions=@roverqa/source src/cli/rebuild-map.ts",
+    "gen:rows": "tsx --conditions=@roverqa/source src/cli/gen-row-types.ts",
     "bench": "tsx --conditions=@roverqa/source ../../e2e/scale/bench/bench.ts"
   },
   "dependencies": {

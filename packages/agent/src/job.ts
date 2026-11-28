@@ -2,11 +2,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
-import { BrainRunner, type BrainRunResult, claudeEnv } from './brain/runner.js';
+import { BrainRunner, type BrainRunResult, brainErrorKind, claudeEnv } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
@@ -19,6 +19,7 @@ import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
+import { VisionOutageGuard } from './vision/outage.js';
 
 export interface JobRunnerDeps {
   assignment: JobAssignment;
@@ -54,12 +55,23 @@ export interface JobResult {
   sessions: number;
   brain: BrainRunResult | null;
   steps: number;
+  /** What the brain said in its done() call, if it made one. */
+  done?: { outcome: string; summary: string } | null;
 }
 
 /** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
 export function brainErrorDetail(error: string): string {
   const said = error.trim().slice(0, 300);
-  if (/not logged in|\/login|invalid api key|oauth|authenticat|unauthorized|\b401\b/i.test(said))
+  const kind = brainErrorKind(said);
+  if (kind === 'usage_limit') {
+    // The CLI writes "Claude AI usage limit reached|<epoch seconds of the reset>".
+    const reset = Number(/\|(\d{9,11})\b/.exec(said)?.[1]);
+    const when = Number.isFinite(reset) ? ` (resets ${new Date(reset * 1000).toISOString()})` : '';
+    return `Claude usage limit reached${when}: the job stopped early, so it is not a full run. Start it again after the reset.`;
+  }
+  if (kind === 'rate_limit')
+    return `Claude rate limit or overload: the job stopped early, so it is not a full run (claude said: "${said}"). Start it again later.`;
+  if (kind === 'auth' || /oauth/i.test(said))
     return `Claude token missing or invalid (claude said: "${said}"). Create one with \`claude setup-token\`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.`;
   return `the brain made no move (claude said: "${said}")`;
 }
@@ -85,10 +97,25 @@ export class JobRunner {
   private host: SessionHost | null = null;
   private brain: BrainRunner | null = null;
   private stopped = false;
+  /** The brain runners of a repro job's attempts: a stop reaches them too. */
+  private readonly inner = new Set<JobRunner>();
+  /** Resolves with the grace (ms) once a stop's grace period is over. */
+  private graceOver: (graceMs: number) => void = () => {};
+  private readonly afterGrace = new Promise<number>((r) => {
+    this.graceOver = r;
+  });
   private contextTokens: number | null = null;
   readonly jobId: string;
 
+  /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
+  private readonly vision: VisionOutageGuard;
+
   constructor(private readonly d: JobRunnerDeps) {
+    this.vision = new VisionOutageGuard(d.vision, (reason) => {
+      this.failure ??= reason;
+      this.log(`job ends: ${reason}`);
+      this.stop(d.assignment.timeouts.stop_grace_ms);
+    });
     this.jobId = d.assignment.job.id;
   }
 
@@ -111,8 +138,18 @@ export class JobRunner {
   stop(graceMs: number): void {
     this.stopped = true;
     this.host?.requestStop();
-    const t = setTimeout(() => this.brain?.kill(), graceMs);
+    for (const r of this.inner) r.stop(graceMs);
+    const t = setTimeout(() => {
+      this.brain?.kill();
+      this.graceOver(graceMs);
+    }, graceMs);
     t.unref?.();
+  }
+
+  /** A repro attempt's brain runner: stopped with this job, and forgotten when it ends. */
+  private adopt(r: JobRunner): () => void {
+    this.inner.add(r);
+    return () => this.inner.delete(r);
   }
 
   async run(): Promise<JobResult> {
@@ -124,7 +161,20 @@ export class JobRunner {
     const releaseSecrets = holdJobSecrets(a.secrets);
     if (a.job.kind === 'repro' || a.repro) {
       try {
-        return await runReproJob(this.d, () => this.stopped);
+        // A hung browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
+        const hard = this.afterGrace.then((graceMs): JobResult => {
+          const detail = `stopped, but the repro did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
+          link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+          return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+        });
+        return await Promise.race([
+          runReproJob(
+            this.d,
+            () => this.stopped,
+            (r) => this.adopt(r),
+          ),
+          hard,
+        ]);
       } finally {
         releaseSecrets();
       }
@@ -136,7 +186,7 @@ export class JobRunner {
       endpointName: () => this.d.vision.endpoint.name,
       report: this.toControl,
       onGiveUp: (why) => {
-        this.failure = why;
+        this.failure ??= why;
         this.log(why);
         this.stop(a.timeouts.stop_grace_ms);
       },
@@ -147,7 +197,7 @@ export class JobRunner {
     } catch (e) {
       // A full disk, a bad temp dir or a bridge that can't listen: the job never starts, so say why and end it here.
       releaseSecrets();
-      const detail = `job setup failed: ${(e as Error).message}`.slice(0, 500);
+      const detail = `job setup failed: ${errorMessage(e)}`.slice(0, 500);
       this.log(detail);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
       return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
@@ -204,7 +254,7 @@ export class JobRunner {
       }
     } catch (e) {
       status = 'failed';
-      detail = (e as Error).message.slice(0, 500);
+      detail = errorMessage(e).slice(0, 500);
       this.log(`job failed: ${detail}`);
     } finally {
       // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.
@@ -217,7 +267,15 @@ export class JobRunner {
       releaseSecrets();
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
-    return { status, detail, sessions, brain: brainResult, steps };
+    const doneCall = this.host?.doneResult;
+    return {
+      status,
+      detail,
+      sessions,
+      brain: brainResult,
+      steps,
+      done: doneCall ? { outcome: doneCall.outcome, summary: doneCall.summary } : null,
+    };
   }
 
   /** The job's work dir, the tool bridge and the MCP config for claude. Cleans up what it made when a step fails. */
@@ -318,7 +376,7 @@ export class JobRunner {
         log: (m) => this.log(m),
       },
       hands,
-      this.d.vision,
+      this.vision,
       link,
     );
     if (this.stopped) this.host.requestStop();

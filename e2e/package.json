@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test scripts/slot.test.mjs",
     "e2e": "bash run.sh",
     "test:e2e": "playwright test"
   },

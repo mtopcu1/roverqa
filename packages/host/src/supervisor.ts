@@ -10,9 +10,12 @@
 import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import {
+  AGENT_OUTPUT_MAX_CHARS,
+  AGENT_OUTPUT_TAIL_LINES,
   type AgentContainer,
   type AgentLaunch,
   CloseCode,
+  errorMessage,
   HOST_CONTAINER_LABELS,
   HOST_JOIN_PATH,
   HOST_PROTOCOL_VERSION,
@@ -145,6 +148,8 @@ interface Exit {
   container_id: string;
   exit_code: number | null;
   detail: string | null;
+  /** The end of what the container printed, read once when the exit is first seen (null: unreadable). */
+  output: string | null;
   sent: boolean;
   /** `docker rm` failed at least once (logged once; retried every status). */
   removeFailed: boolean;
@@ -155,7 +160,7 @@ interface Snapshot {
   docker: HostDocker;
   containers: AgentContainer[];
   /** Exited job containers with what inspect said about them. */
-  exited: Omit<Exit, 'sent' | 'removeFailed'>[];
+  exited: Omit<Exit, 'sent' | 'removeFailed' | 'output'>[];
 }
 
 const STATES = new Set<AgentContainer['state']>(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
@@ -362,7 +367,7 @@ export class Supervisor {
       await this.run();
       return 0;
     } catch (e) {
-      this.log('error', (e as Error).message);
+      this.log('error', errorMessage(e));
       if (e instanceof FatalError) await this.pause(FATAL_WAIT_MS);
       return this.stopped ? 0 : 1;
     }
@@ -389,7 +394,7 @@ export class Supervisor {
           await this.connect();
         } catch (e) {
           if (e instanceof FatalError) throw e;
-          this.log('warn', 'connection failed', { error: (e as Error).message });
+          this.log('warn', 'connection failed', { error: errorMessage(e) });
         }
         if (this.replaced || this.stopped) return;
         if (this.clock() - started > 60_000) delay = 1000;
@@ -403,7 +408,7 @@ export class Supervisor {
 
   /** Run after everything enqueued before; never rejects. */
   private enqueue(fn: () => Promise<void> | void): Promise<void> {
-    this.queue = this.queue.then(fn).catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }));
+    this.queue = this.queue.then(fn).catch((e) => this.log('error', 'handler failed', { error: errorMessage(e) }));
     return this.queue;
   }
 
@@ -418,7 +423,7 @@ export class Supervisor {
     const before = [this.welcomed, ...jobIds.map((j) => this.jobChains.get(j))];
     const p: Promise<void> = Promise.all(before)
       .then(fn)
-      .catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }))
+      .catch((e) => this.log('error', 'handler failed', { error: errorMessage(e) }))
       .finally(() => {
         for (const j of jobIds) if (this.jobChains.get(j) === p) this.jobChains.delete(j);
       });
@@ -434,7 +439,7 @@ export class Supervisor {
     try {
       msg = HostControlMessage.parse(JSON.parse(raw));
     } catch (e) {
-      this.log('error', 'invalid frame from control', { error: (e as Error).message });
+      this.log('error', 'invalid frame from control', { error: errorMessage(e) });
       return;
     }
     const received = Date.now();
@@ -488,7 +493,7 @@ export class Supervisor {
       }
       ws.ping();
     }
-    void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }));
+    void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: errorMessage(e) }));
   }
 
   /** Wait until every queued frame handler and status send finished (tests, and before a reconnect). */
@@ -582,7 +587,7 @@ export class Supervisor {
       const version = await this.o.docker.version();
       return { reachable: true, version, image_present: image ? await this.o.docker.imageExists(image) : null, error: null };
     } catch (e) {
-      return { reachable: false, version: null, image_present: null, error: (e as Error).message };
+      return { reachable: false, version: null, image_present: null, error: errorMessage(e) };
     }
   }
 
@@ -603,7 +608,7 @@ export class Supervisor {
       try {
         list = await this.agentContainers();
       } catch (e) {
-        docker = { ...docker, reachable: false, error: (e as Error).message };
+        docker = { ...docker, reachable: false, error: errorMessage(e) };
       }
       for (const c of list) {
         const jobId = c.Labels[HOST_CONTAINER_LABELS.job] ?? null;
@@ -616,7 +621,7 @@ export class Supervisor {
             exitCode = i?.State.ExitCode ?? null;
             detail = i ? (i.State.OOMKilled ? 'out of memory' : i.State.Error || null) : 'the container disappeared';
           } catch (e) {
-            detail = `exit code unknown: ${(e as Error).message}`;
+            detail = `exit code unknown: ${errorMessage(e)}`;
           }
           if (jobId) exited.push({ job_id: jobId, container_id: c.Id, exit_code: exitCode, detail });
         }
@@ -661,12 +666,15 @@ export class Supervisor {
     if (!this.live || !this.config) return;
     const snap = await this.snapshot();
     for (const e of snap.exited) {
-      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, sent: false, removeFailed: false });
+      if (this.exits.has(e.container_id)) continue;
+      // Read before the container goes: the agent's last lines are the only record of why it ended (OBS-01).
+      const output = await this.lastOutput(e.container_id);
+      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, output, sent: false, removeFailed: false });
     }
     for (const e of this.exits.values()) {
       if (e.sent) continue;
-      const { job_id, container_id, exit_code, detail } = e;
-      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail })) return; // reported after reconnect
+      const { job_id, container_id, exit_code, detail, output } = e;
+      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail, output })) return; // reported after reconnect
       e.sent = true;
       this.log('info', 'agent container exited', { job_id, exit_code });
     }
@@ -682,10 +690,25 @@ export class Supervisor {
           this.log('warn', 'could not remove an exited agent container; retrying with every status', {
             job_id: e.job_id,
             container_id: e.container_id.slice(0, 12),
-            error: (err as Error).message,
+            error: errorMessage(err),
           });
         e.removeFailed = true;
       }
+    }
+  }
+
+  /** The last lines an exited container printed, at most AGENT_OUTPUT_MAX_CHARS; null when none or unreadable. */
+  private async lastOutput(containerId: string): Promise<string | null> {
+    try {
+      const out = (await this.o.docker.logs(containerId, { tail: AGENT_OUTPUT_TAIL_LINES })).trimEnd();
+      if (!out) return null;
+      return out.length > AGENT_OUTPUT_MAX_CHARS ? out.slice(-AGENT_OUTPUT_MAX_CHARS) : out;
+    } catch (e) {
+      this.log('warn', 'could not read the output of an exited agent container', {
+        container_id: containerId.slice(0, 12),
+        error: errorMessage(e),
+      });
+      return null;
     }
   }
 
@@ -715,7 +738,7 @@ export class Supervisor {
       await this.o.docker.remove(id);
       this.log('info', 'removed orphan agent container', { container_id: id.slice(0, 12), job_id: job });
     } catch (e) {
-      this.log('warn', 'could not remove orphan container', { container_id: id.slice(0, 12), error: (e as Error).message });
+      this.log('warn', 'could not remove orphan container', { container_id: id.slice(0, 12), error: errorMessage(e) });
     }
   }
 
@@ -797,12 +820,12 @@ export class Supervisor {
         `still being pulled after ${Math.round(deadline / 1000)} s; the pull goes on, and the next start uses it`,
       );
     } catch (e) {
-      imageError = `image ${p.image}: ${(e as Error).message}`;
+      imageError = `image ${p.image}: ${errorMessage(e)}`;
     }
     try {
       network = await this.agentNetwork();
     } catch (e) {
-      imageError ??= (e as Error).message;
+      imageError ??= errorMessage(e);
     }
     for (const a of p.agents) {
       if (imageError) {
@@ -820,8 +843,8 @@ export class Supervisor {
         this.log('info', 'agent container started', { job_id: a.job_id, container_id: id.slice(0, 12) });
       } catch (e) {
         if (id) await this.o.docker.remove(id).catch(() => {});
-        results.push({ job_id: a.job_id, container_id: null, error: (e as Error).message });
-        this.log('warn', 'agent container did not start', { job_id: a.job_id, error: (e as Error).message });
+        results.push({ job_id: a.job_id, container_id: null, error: errorMessage(e) });
+        this.log('warn', 'agent container did not start', { job_id: a.job_id, error: errorMessage(e) });
       }
     }
     this.send('agents.started', { request_id: p.request_id, results });
@@ -866,12 +889,12 @@ export class Supervisor {
     try {
       await withDeadline(this.o.docker.stop(id, graceMs), graceMs + slack, `docker stop did not return within ${graceMs + slack} ms`);
     } catch (e) {
-      this.log('warn', 'agent container did not stop; killing it', { job_id: job, error: (e as Error).message });
+      this.log('warn', 'agent container did not stop; killing it', { job_id: job, error: errorMessage(e) });
       try {
         await this.o.docker.kill(id);
       } catch (k) {
         // The next agents.stop (control repeats it while the slot is stopping) tries again.
-        this.log('warn', 'agent container could not be killed', { job_id: job, error: (k as Error).message });
+        this.log('warn', 'agent container could not be killed', { job_id: job, error: errorMessage(k) });
         return;
       }
     }
@@ -880,7 +903,7 @@ export class Supervisor {
       this.log('info', 'agent container stopped', { job_id: job });
     } catch (e) {
       // It has stopped: the status reports its exit and retries the removal.
-      this.log('warn', 'stopped agent container could not be removed', { job_id: job, error: (e as Error).message });
+      this.log('warn', 'stopped agent container could not be removed', { job_id: job, error: errorMessage(e) });
     }
   }
 
@@ -888,7 +911,7 @@ export class Supervisor {
 
   private async doctor(p: Payload<'doctor.run'>): Promise<void> {
     const network = await this.agentNetwork().catch((e: unknown) => {
-      this.log('warn', 'agent network unknown', { error: (e as Error).message });
+      this.log('warn', 'agent network unknown', { error: errorMessage(e) });
       return null;
     });
     const report = await runHostDoctor(
@@ -920,7 +943,7 @@ export class Supervisor {
       }
       await this.replaceSelf(p.supervisor_image, () => result('restarting', `starting ${p.supervisor_image}`));
     } catch (e) {
-      result('failed', (e as Error).message);
+      result('failed', errorMessage(e));
     }
   }
 
@@ -981,7 +1004,7 @@ export class Supervisor {
         this.log('info', 'removed the previous supervisor container', { name: c.Names[0] });
       }
     } catch (e) {
-      this.log('warn', 'could not clean up the previous supervisor', { error: (e as Error).message });
+      this.log('warn', 'could not clean up the previous supervisor', { error: errorMessage(e) });
     }
   }
 }

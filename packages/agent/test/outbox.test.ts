@@ -60,6 +60,24 @@ describe('durable outbox', () => {
     expect(c.enqueue('job.accepted', { job_id: 'job_test0002' }).seq).toBe(4);
   });
 
+  it('drops a line that is JSON but not a protocol frame, says so, and replays the frames around it', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.enqueue('job.accepted', { job_id: 'job_test0002' });
+    const log = path.join(d, 'outbox.jsonl');
+    const [first, second] = readFileSync(log, 'utf8').trim().split('\n');
+    const bad = JSON.stringify({ v: 1, id: 'x', ts: 'later', seq: 5, type: 'job.accepted', payload: {} });
+    writeFileSync(log, `${first}\n${bad}\n${second}\n`);
+    const logs: string[] = [];
+    const b = new DurableOutbox(d, (m) => logs.push(m));
+    expect(b.pending().map((f) => f.seq)).toEqual([1, 2]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/not a valid protocol frame/);
+    // The dropped frame's seq is not handed out again.
+    expect(b.enqueue('job.accepted', { job_id: 'job_test0003' }).seq).toBe(6);
+  });
+
   it('keeps a last frame that lost only its newline, and appends the next one on its own line', () => {
     const d = dir();
     const a = new DurableOutbox(d);

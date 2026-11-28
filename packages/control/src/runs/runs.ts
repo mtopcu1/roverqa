@@ -5,6 +5,8 @@ import {
   type ApiBody,
   type AppAssignment,
   type ControlMessage,
+  type DurableControlType,
+  errorMessage,
   type Job,
   type JobAppInstance,
   type JobAssignment,
@@ -26,10 +28,11 @@ import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import { agentFromRow, all, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { wired } from '../util/wired.js';
 
 type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -57,18 +60,23 @@ export interface InstanceAllocator {
   /** Fail jobs of lost agents that hold an instance. */
   sweep(): void;
 }
-export type DurableControlType = 'job.assign' | 'job.stop' | 'agent.command' | 'vision.update';
+export type { DurableControlType };
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
 
 const TERMINAL: JobStatus[] = ['completed', 'failed', 'cancelled'];
 const ACTIVE: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
 
 type StartRunBody = ApiBody<'startRun'>;
+type StopReason = 'timeout' | 'manual_stop' | 'usage_cap';
+/** A repro job (all its attempts) is stopped after this long; its layer counts it as inconclusive. */
+export const REPRO_JOB_MAX_MINUTES = 60;
+const REPRO_TIMEOUT_NOTE = 'repro timed out after';
+/** A job rejected by this many different agents fails. */
+export const REJECTIONS_TO_FAIL = 3;
+/** A job still `stopping` this long after stop_grace_ms fails. */
+export const STOP_SLACK_MS = 2 * 60_000;
 
 export class Runs {
-  /** Agents that rejected a job: don't offer it to them again (in memory; resets on restart). */
-  private rejectedBy = new Map<string, Set<string>>();
-  private stopReasons = new Map<string, 'timeout' | 'manual_stop' | 'usage_cap'>();
   /** Called once when a run ends (final metrics snapshot). */
   onRunEnded?: (runId: string) => void;
   link: AgentLink | null = null;
@@ -114,6 +122,36 @@ export class Runs {
   private saveJob(job: Job) {
     this.store.putJob(job);
     this.emitJob(job);
+  }
+
+  /** Why a run is being stopped; the first reason wins. Stored on the run row, so it survives a restart. */
+  private setStopReason(runId: string, reason: StopReason): void {
+    this.db.prepare('UPDATE runs SET stop_reason = ? WHERE id = ? AND stop_reason IS NULL').run(reason, runId);
+  }
+  private stopReason(runId: string): StopReason | null {
+    return one<{ stop_reason: StopReason | null }>(this.db, 'SELECT stop_reason FROM runs WHERE id = ?', runId)?.stop_reason ?? null;
+  }
+
+  /**
+   * The one place a job ends (completed, failed, cancelled). Whatever ended it, the same follow-ups run: the agent is
+   * freed, the host slot and the job's claims are released, and the run ends if this was its last job. The caller
+   * ticks when it is safe to (not from inside the queue loop).
+   */
+  private endJob(job: Job, status: 'completed' | 'failed' | 'cancelled', summary: string | null = null): Job {
+    const ended: Job = { ...job, status, ended_at: this.now(), ...(summary ? { outcome_summary: summary.slice(0, 500) } : {}) };
+    this.db.transaction(() => {
+      this.store.putJob(ended);
+      if (job.agent_id)
+        this.db
+          .prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?")
+          .run(job.agent_id, job.id);
+    })();
+    this.emitJob(ended);
+    this.placer?.release(job.id);
+    this.memory.releaseJobClaims(job.id);
+    if (job.agent_id) this.emitAgent(job.agent_id);
+    if (job.run_id) this.finishRunIfDone(job.run_id);
+    return ended;
   }
 
   // ------------------------------------------------------------------------------------------- start / stop
@@ -177,7 +215,7 @@ export class Runs {
   stopRun(runId: string, reason: string): Run {
     const run = this.store.run(runId);
     if (['completed', 'failed', 'cancelled'].includes(run.status)) return run;
-    this.stopReasons.set(runId, 'manual_stop');
+    this.setStopReason(runId, 'manual_stop');
     this.store.putRun({ ...run, status: 'stopping' });
     for (const job of this.store.jobsOfRun(runId)) this.stopJob(job, reason);
     this.finishRunIfDone(runId);
@@ -190,7 +228,7 @@ export class Runs {
   stopRunForCap(runId: string, reason: string): void {
     const run = this.store.run(runId);
     if (['completed', 'failed', 'cancelled'].includes(run.status)) return;
-    this.stopReasons.set(runId, 'usage_cap');
+    this.setStopReason(runId, 'usage_cap');
     this.store.putRun({ ...run, status: 'stopping' });
     for (const job of this.store.jobsOfRun(runId)) this.stopJob(job, reason);
     this.finishRunIfDone(runId);
@@ -201,7 +239,7 @@ export class Runs {
   stopActiveForCap(reason: string): void {
     for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('assigned', 'starting', 'running', 'paused')`)) {
       const job = this.store.job(r.id);
-      if (job.run_id && !this.stopReasons.has(job.run_id)) this.stopReasons.set(job.run_id, 'usage_cap');
+      if (job.run_id) this.setStopReason(job.run_id, 'usage_cap');
       this.stopJob(job, reason);
     }
   }
@@ -224,12 +262,17 @@ export class Runs {
 
   private stopJob(job: Job, reason: string): void {
     if (job.status === 'queued') {
-      this.saveJob({ ...job, status: 'cancelled', ended_at: this.now() });
+      this.endJob(job, 'cancelled');
       return;
     }
     if (!ACTIVE.includes(job.status) || job.status === 'stopping' || !job.agent_id) return;
-    this.link?.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
+    wired(this.link, 'runs.link').sendDurable(job.agent_id, 'job.stop', {
+      job_id: job.id,
+      grace_ms: this.settings.get().timeouts.stop_grace_ms,
+      reason,
+    });
     this.saveJob({ ...job, status: 'stopping' });
+    this.db.prepare('UPDATE jobs SET stop_requested_at = ? WHERE id = ?').run(this.now(), job.id);
   }
 
   /** Dashboard agent command. `stop` stops the agent's current job; the others are durable agent.command frames. */
@@ -241,7 +284,7 @@ export class Runs {
       this.stopJob(this.store.job(agent.current_job_id), 'stopped from the dashboard');
       return true;
     }
-    this.link?.sendDurable(agentId, 'agent.command', { command, version: null });
+    wired(this.link, 'runs.link').sendDurable(agentId, 'agent.command', { command, version: null });
     return true;
   }
 
@@ -270,7 +313,7 @@ export class Runs {
   }
 
   private idleAgents(): string[] {
-    return all<Row>(
+    return all<RowOf<'agents'>>(
       this.db,
       "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL AND host_id IS NULL ORDER BY last_heartbeat_at, id",
     )
@@ -364,7 +407,8 @@ export class Runs {
         if (vision.chosen === vision.primary) this.visionChoice.delete(job.id);
         else this.visionChoice.set(job.id, vision.chosen);
       };
-      const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
+      const rejected = this.rejectedBy(job.id);
+      const agentId = idle.find((a) => !rejected.has(a));
       if (agentId) {
         idle = idle.filter((a) => a !== agentId);
         try {
@@ -452,18 +496,29 @@ export class Runs {
    * A job that can't be assigned (e.g. its persona was removed) fails on its own; it must not throw out of tick(),
    * which runs inside agent frame handling and on a timer.
    */
+  /** Agents that rejected this job (job_rejections): it isn't offered to them again. */
+  private rejectedBy(jobId: string): Set<string> {
+    return new Set(
+      all<{ agent_id: string }>(this.db, 'SELECT agent_id FROM job_rejections WHERE job_id = ?', jobId).map((r) => r.agent_id),
+    );
+  }
+
   private failUnassignable(job: Job, e: unknown): void {
-    this.saveJob({
-      ...job,
-      status: 'failed',
-      ended_at: this.now(),
-      outcome_summary: `cannot assign: ${(e as Error).message}`.slice(0, 500),
-    });
+    this.endJob(job, 'failed', `cannot assign: ${errorMessage(e)}`);
   }
 
   private assign(job: Job, agentId: string, instance: JobAppInstance | null = null): void {
-    const assigned: Job = { ...job, agent_id: agentId, status: 'assigned', app_instance: instance };
+    const assigned: Job = {
+      ...job,
+      agent_id: agentId,
+      status: 'assigned',
+      app_instance: instance,
+      // The "waiting for another agent" note of an earlier rejection is no longer true.
+      ...(job.outcome_summary?.startsWith('rejected by ') ? { outcome_summary: null } : {}),
+    };
     const payload = this.assignment(assigned);
+    // The job.assign outbox row is written in the same transaction: if it can't be, nothing changed (the agent stays
+    // free and the job queued, then fails as unassignable), instead of a busy agent holding a job it never got.
     this.db.transaction(() => {
       this.store.putJob(assigned);
       this.db.prepare("UPDATE agents SET current_job_id = ?, status = 'busy' WHERE id = ?").run(job.id, agentId);
@@ -471,8 +526,8 @@ export class Runs {
         const run = this.store.run(job.run_id);
         if (run.status === 'queued') this.store.putRun({ ...run, status: 'running', started_at: this.now() });
       }
+      wired(this.link, 'runs.link').sendDurable(agentId, 'job.assign', payload);
     })();
-    this.link!.sendDurable(agentId, 'job.assign', payload);
     this.emitJob(assigned);
     if (job.run_id) this.emitRun(this.store.run(job.run_id));
     this.emitAgent(agentId);
@@ -511,8 +566,8 @@ export class Runs {
       briefing: this.briefing(job, persona),
       credentials: this.secrets.values(job.project_id),
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
-      repro: job.kind === 'repro' ? (this.reproPlan?.(job) ?? null) : null,
-      repro_analysis: job.kind === 'repro' ? (this.reproAnalysis?.(job) ?? null) : null,
+      repro: job.kind === 'repro' ? wired(this.reproPlan, 'runs.reproPlan')(job) : null,
+      repro_analysis: job.kind === 'repro' ? wired(this.reproAnalysis, 'runs.reproAnalysis')(job) : null,
       ...(this.instances ? { app: this.instances.assignmentApp(job) } : {}),
     };
   }
@@ -543,6 +598,9 @@ export class Runs {
   private deadline(job: Job): number | null {
     const mode = job.mode;
     const start = job.started_at ?? null;
+    // A repro job has no mode, but must end: a hung browser, brain or vision call would hold the finding in
+    // repro_running and the agent for good. Its layer counts the stopped job as inconclusive, never not reproduced.
+    if (job.kind === 'repro' && start) return Date.parse(start) + REPRO_JOB_MAX_MINUTES * 60_000;
     if (!mode || !start) return null;
     const minutes = mode.kind === 'mission' ? mode.timeout_minutes : mode.end.kind === 'manual' ? null : mode.end.minutes;
     return minutes == null ? null : Date.parse(start) + minutes * 60_000;
@@ -550,12 +608,29 @@ export class Runs {
 
   private enforceTimeouts(): void {
     const now = this.clock.now().getTime();
+    // An agent that never confirms a stop (hung, or gone after acking job.stop while still heartbeating) would hold
+    // its job, slot and run forever: fail the job once the stop grace and 2 minutes have passed.
+    const stopLimit = this.settings.get().timeouts.stop_grace_ms + STOP_SLACK_MS;
+    for (const r of all<Row>(this.db, "SELECT id, stop_requested_at FROM jobs WHERE status = 'stopping'")) {
+      if (!r.stop_requested_at) {
+        // Stopping since before this column existed: count from now.
+        this.db.prepare('UPDATE jobs SET stop_requested_at = ? WHERE id = ?').run(this.now(), r.id);
+        continue;
+      }
+      if (now - Date.parse(r.stop_requested_at) < stopLimit) continue;
+      const job = this.store.job(r.id);
+      this.endJob(job, 'failed', `agent did not stop within ${Math.round(stopLimit / 1000)} s`);
+    }
     for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('starting', 'running', 'paused')`)) {
       const job = this.store.job(r.id);
       const d = this.deadline(job);
       if (d !== null && now >= d) {
-        if (job.run_id && !this.stopReasons.has(job.run_id)) this.stopReasons.set(job.run_id, 'timeout');
+        if (job.run_id) this.setStopReason(job.run_id, 'timeout');
         this.stopJob(job, 'timeout');
+        if (job.kind === 'repro')
+          this.db
+            .prepare('UPDATE jobs SET outcome_summary = ? WHERE id = ?')
+            .run(`${REPRO_TIMEOUT_NOTE} ${REPRO_JOB_MAX_MINUTES} min`, job.id);
       }
     }
   }
@@ -573,46 +648,58 @@ export class Runs {
     if (job.agent_id !== agentId) return;
     // A paused agent takes the job after "resume": don't rule it out for this job, just stop offering it work.
     const paused = reason === 'agent paused';
-    if (!paused) {
-      const set = this.rejectedBy.get(jobId) ?? new Set();
-      set.add(agentId);
-      this.rejectedBy.set(jobId, set);
-    }
-    this.placer?.release(jobId);
-    const fail = !paused && (this.failOnReject?.(job, reason) ?? false);
-    this.db.transaction(() => {
-      this.store.putJob(
-        fail
-          ? { ...job, status: 'failed', ended_at: this.now(), outcome_summary: `rejected: ${reason}`.slice(0, 500) }
-          : { ...job, status: 'queued', agent_id: null, app_instance: null },
-      );
+    if (!paused)
       this.db
-        .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
-        .run(paused ? 'paused' : 'online', agentId, jobId);
-    })();
-    this.emitJob(this.store.job(jobId));
-    this.emitAgent(agentId);
+        .prepare(
+          'INSERT INTO job_rejections (job_id, agent_id, reason, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET reason = excluded.reason, at = excluded.at',
+        )
+        .run(jobId, agentId, reason.slice(0, 500), this.now());
+    const rejections = paused ? 0 : this.rejectedBy(jobId).size;
+    if (!paused && (this.failOnReject?.(job, reason) ?? false)) {
+      this.endJob(job, 'failed', `rejected: ${reason}`);
+    } else if (rejections >= REJECTIONS_TO_FAIL) {
+      // The same rejection from several agents is about the job, not the agent: requeueing would never end.
+      this.endJob(job, 'failed', `rejected by every agent (${rejections}): ${reason}`);
+    } else {
+      this.placer?.release(jobId);
+      this.db.transaction(() => {
+        this.store.putJob({
+          ...job,
+          status: 'queued',
+          agent_id: null,
+          app_instance: null,
+          // Shown on the queued job: why it is waiting again.
+          ...(paused
+            ? {}
+            : {
+                outcome_summary:
+                  `rejected by ${rejections} agent${rejections === 1 ? '' : 's'}: ${reason}; waiting for another agent`.slice(0, 500),
+              }),
+        });
+        this.db
+          .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
+          .run(paused ? 'paused' : 'online', agentId, jobId);
+      })();
+      this.emitJob(this.store.job(jobId));
+      this.emitAgent(agentId);
+    }
     this.tick();
   }
 
   onJobStatus(agentId: string, jobId: string, status: JobStatus, detail: string | null): void {
     const job = this.store.job(jobId);
     if (job.agent_id !== agentId || TERMINAL.includes(job.status)) return;
+    if (TERMINAL.includes(status)) {
+      // Keep control's own reason for a stop (a repro deadline) and add what the agent said.
+      const note = job.status === 'stopping' && job.outcome_summary?.startsWith(REPRO_TIMEOUT_NOTE) ? job.outcome_summary : null;
+      const summary = note ? `${note}${detail ? ` (${detail})` : ''}` : detail;
+      this.endJob(job, status as 'completed' | 'failed' | 'cancelled', summary);
+      this.tick();
+      return;
+    }
     const next: Job = { ...job, status };
     if (!next.started_at && ['starting', 'running'].includes(status)) next.started_at = this.now();
-    if (TERMINAL.includes(status)) {
-      next.ended_at = this.now();
-      if (detail) next.outcome_summary = detail;
-    }
     this.saveJob(next);
-    if (TERMINAL.includes(status)) {
-      this.placer?.release(jobId);
-      this.db.prepare("UPDATE agents SET current_job_id = NULL, status = 'online' WHERE id = ? AND current_job_id = ?").run(agentId, jobId);
-      this.memory.releaseJobClaims(jobId);
-      this.emitAgent(agentId);
-      if (job.run_id) this.finishRunIfDone(job.run_id);
-      this.tick();
-    }
   }
 
   onSessionStarted(s: AgentSession): void {
@@ -648,7 +735,7 @@ export class Runs {
     if (['completed', 'failed', 'cancelled'].includes(run.status)) return;
     const jobs = this.store.jobsOfRun(runId);
     if (jobs.length === 0 || !jobs.every((j) => TERMINAL.includes(j.status))) return;
-    const reason = this.stopReasons.get(runId);
+    const reason = this.stopReason(runId);
     const allFailed = jobs.every((j) => j.status === 'failed');
     const neverStarted = jobs.every((j) => j.status === 'cancelled' && !j.started_at);
     const done: Run = {

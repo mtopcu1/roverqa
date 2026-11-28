@@ -25,7 +25,7 @@ const hb = () => ({
   vision: null,
 });
 
-async function setup(opts: { token?: string; autoAck?: boolean } = {}) {
+async function setup(opts: { token?: string; autoAck?: boolean; reconnect?: { initialMs: number; maxMs: number } } = {}) {
   const control = await new MockControl({ autoAck: opts.autoAck ?? true }).start();
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-buf-'));
   const outbox = new DurableOutbox(dir);
@@ -36,7 +36,7 @@ async function setup(opts: { token?: string; autoAck?: boolean } = {}) {
     platform: 'linux-container',
     outbox,
     heartbeat: hb,
-    reconnect: null,
+    reconnect: opts.reconnect ?? null,
   });
   cleanups.push(async () => {
     await client.close();
@@ -90,6 +90,31 @@ describe('control client', () => {
     const resent = control.received.filter((f) => 'seq' in f && f.seq === 1);
     expect(resent).toHaveLength(1);
   });
+
+  it('backs off while control keeps refusing the same frame, and is quick again once frames are acked', async () => {
+    const { control, client, outbox } = await setup({ reconnect: { initialMs: 50, maxMs: 5_000 } });
+    control.rejectSeq = 1;
+    await client.connect();
+    client.sendDurable('job.accepted', { job_id: 'job_test0001' });
+    await new Promise((r) => setTimeout(r, 1_600));
+    // 50, 100, 200, 400, 800 ms: about 5 tries in 1.6 s, not one every 50 ms (30 or more).
+    expect(control.hellos.length).toBeGreaterThanOrEqual(3);
+    expect(control.hellos.length).toBeLessThanOrEqual(7);
+    expect(outbox.pendingCount).toBe(1);
+
+    control.rejectSeq = null;
+    await control.waitFor(() => control.stored.size === 1, 10_000);
+    await control.waitFor(() => outbox.pendingCount === 0 || control.connected);
+    control.ackNow();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(outbox.pendingCount).toBe(0);
+    // An ack that moved forward resets the backoff: a later drop reconnects after the initial delay.
+    const before = control.hellos.length;
+    const t0 = Date.now();
+    control.dropConnection();
+    await control.waitFor(() => control.hellos.length > before && control.connected);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+  }, 20_000);
 
   it('delivers durable control frames once, acks them and dedupes resends', async () => {
     const { control, client, outbox } = await setup();

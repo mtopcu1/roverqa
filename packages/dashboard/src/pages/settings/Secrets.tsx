@@ -4,7 +4,7 @@ import type { SecretMeta } from '@roverqa/shared';
 import { useState } from 'react';
 import { Empty, ErrorNote } from '../../components/ui.js';
 import { useM, useNow, useQ } from '../../data/hooks.js';
-import { SECRET_NAME_RE, secretAge, secretUsage } from '../../data/settings-view.js';
+import { isSecretName, secretAge, secretUsage } from '../../data/settings-view.js';
 import { Section, SettingsPage } from './common.js';
 
 export function SecretsSection() {
@@ -121,7 +121,7 @@ function SecretForm({ editing, onDone }: { editing: NonNullable<Editing>; onDone
   const [label, setLabel] = useState(old?.label ?? '');
   const [description, setDescription] = useState(old?.description ?? '');
   const [expires, setExpires] = useState(old?.expires_at?.slice(0, 10) ?? '');
-  const validName = SECRET_NAME_RE.test(name);
+  const validName = isSecretName(name);
   const save = () =>
     put.mutate(
       {

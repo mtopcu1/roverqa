@@ -1,6 +1,7 @@
 // OpenAI-compatible vision client for Rover's own calls (describe, symptom check, grey zone, deep-locate).
 // Vision cost rule 2: every call is stateless and carries exactly ONE image. There is no conversation history.
 import type { VisionEndpoint } from '@roverqa/shared';
+import { firstJson } from '../util/json.js';
 import { resolveSecretRef } from '../util/secrets.js';
 
 export interface VisionCallOptions {
@@ -18,6 +19,8 @@ export interface VisionCallResult {
   usage: { input: number; output: number };
   ms: number;
   model: string;
+  /** The server's finish_reason (`stop`, `length`, …); null when it sent none. */
+  finishReason?: string | null;
 }
 
 export interface VisionCaller {
@@ -42,8 +45,12 @@ export function countImages(body: unknown): number {
   return n;
 }
 
-/** Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). */
-const TRANSIENT = new Set([429, 502, 503, 504]);
+/**
+ * Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). 500 too: gateways
+ * pass an upstream hiccup on as a 500, and a real outage still fails after the retries (and counts towards
+ * vision/outage.ts).
+ */
+const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 /** Retries of a transient answer, and the waits before them (a Retry-After up to 10 s wins). */
 export const VISION_RETRY_WAITS_MS = [1_000, 3_000];
 
@@ -99,27 +106,31 @@ export class VisionClient implements VisionCaller {
     if (!res.ok) throw new Error(`vision endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const j = (await res.json()) as {
       model?: string;
-      choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } }[];
+      choices?: {
+        message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null };
+        finish_reason?: string | null;
+      }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    const msg = j.choices?.[0]?.message ?? {};
+    // A 200 without a choice is an error, not an empty answer (an empty answer would read as "unclear" at best).
+    if (!j.choices?.length) throw new Error('vision endpoint answered without a choice (empty choices)');
+    const choice = j.choices[0]!;
+    const msg = choice.message ?? {};
     return {
       text: msg.content ?? '',
       reasoning: msg.reasoning_content ?? msg.reasoning ?? null,
       usage: { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0 },
       ms: Date.now() - t0,
       model: j.model ?? this.endpoint.model,
+      finishReason: choice.finish_reason ?? null,
     };
   }
 }
 
-/** First JSON object in a model reply (models sometimes wrap it in prose or code fences). */
+/**
+ * First JSON object in a model reply (models sometimes wrap it in prose or code fences); null when none parses.
+ * The first balanced `{…}` wins: two objects in one reply are not merged into one unparseable span.
+ */
 export function extractJson(text: string): unknown | null {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
-  }
+  return firstJson(text) ?? null;
 }

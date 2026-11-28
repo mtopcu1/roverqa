@@ -511,6 +511,36 @@ describe('agent containers', () => {
     expect(status.docker.image_present).toBe(true);
   });
 
+  it("an exited job container's last output goes to control with the exit, before the container is removed", async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const early = Array.from({ length: 100 }, (_, i) => `step ${i}`).join('\n');
+    docker.add({
+      Labels: agentLabels(JOB_A),
+      State: 'exited',
+      ExitCode: 1,
+      Output: `${early}\nwarning: no vision endpoint answered\njob failed: claude: invalid x-api-key\n`,
+    });
+    await sup.sendStatus();
+    const { output } = ws.of('agent.exited')[0]!.payload;
+    expect(output).toContain('job failed: claude: invalid x-api-key');
+    expect(output).toContain('warning: no vision endpoint answered');
+    expect(output).not.toContain('step 0\n'); // only the end of what it printed
+    expect(output!.length).toBeLessThanOrEqual(4000);
+    expect(docker.logQueries).toEqual([expect.stringMatching(/(^|&)tail=\d+/)]); // Docker sends only the end
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
+  it('an exit whose output Docker cannot read is still reported, without output', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const c = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1, Output: 'job failed: x' });
+    docker.logsFail.add(c.Id);
+    await sup.sendStatus();
+    expect(ws.of('agent.exited')[0]!.payload).toMatchObject({ job_id: JOB_A, exit_code: 1, output: null });
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
   it('a job container that exits is reported and removed right away, without waiting for the heartbeat', async () => {
     const { docker, connect, sup } = setup();
     docker.images.add(IMAGE);
@@ -630,7 +660,7 @@ describe('exit reporting', () => {
       expect.objectContaining({ container_id: oom.Id, state: 'exited', exit_code: 137 }),
     ]);
     expect(second.ws.of('agent.exited').map((m) => m.payload)).toEqual([
-      { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory' },
+      { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory', output: null },
     ]);
     expect(docker.containers.has(oom.Id)).toBe(false);
   });
@@ -665,7 +695,7 @@ describe('exit reporting', () => {
         .payload.containers.map((c) => c.job_id),
     ).toEqual([JOB_B]);
     expect(ws.of('agent.exited').map((m) => m.payload)).toEqual([
-      { job_id: JOB_A, container_id: bad.Id, exit_code: null, detail: expect.stringContaining('inspect failed') },
+      { job_id: JOB_A, container_id: bad.Id, exit_code: null, detail: expect.stringContaining('inspect failed'), output: null },
     ]);
   });
 
