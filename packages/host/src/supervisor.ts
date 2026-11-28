@@ -24,6 +24,7 @@ import {
   type HostMessage,
   type HostResources,
   type HostRuntimeConfig,
+  MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
 import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
@@ -58,8 +59,12 @@ export interface HostSocket {
   on(event: 'message', cb: (data: { toString(): string }) => void): unknown;
   on(event: 'close', cb: (code: number, reason: { toString(): string }) => void): unknown;
   on(event: 'error', cb: (err: Error) => void): unknown;
+  on(event: 'pong', cb: () => void): unknown;
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  ping(): void;
+  /** Drop the connection at once, without a closing handshake (the peer may be gone). */
+  terminate(): void;
 }
 
 export interface SupervisorOptions {
@@ -93,6 +98,8 @@ export interface SupervisorOptions {
   /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
   stopSlackMs?: number;
   now?: () => Date;
+  /** Monotonic milliseconds for durations (default Date.now). */
+  clock?: () => number;
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -163,6 +170,10 @@ export class Supervisor {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
   }
 
+  private lastHeard = 0;
+  private clock(): number {
+    return this.o.clock?.() ?? Date.now();
+  }
   private now() {
     return this.o.now?.() ?? new Date();
   }
@@ -260,9 +271,16 @@ export class Supervisor {
     const code = await new Promise<number>((resolve) => {
       ws.on('open', () => {
         this.live = ws;
+        this.lastHeard = this.clock();
         this.enqueue(() => this.hello());
       });
-      ws.on('message', (d) => this.dispatch(d.toString()));
+      ws.on('message', (d) => {
+        this.lastHeard = this.clock();
+        this.dispatch(d.toString());
+      });
+      ws.on('pong', () => {
+        this.lastHeard = this.clock();
+      });
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
         if (this.live === ws) this.live = null;
@@ -389,6 +407,19 @@ export class Supervisor {
    * `docker stop` waiting out its grace, a doctor run): control drops a host after a few missed heartbeats.
    */
   heartbeat(): void {
+    const ws = this.live;
+    if (ws) {
+      // Control answers every ping. Silence for as long as control itself allows (a hard power-off, a partition
+      // without a reset) means a half-open connection: drop it now rather than after the kernel's TCP timeout.
+      const limit = MISSED_HEARTBEATS_OFFLINE * (this.config?.heartbeat_interval_ms ?? 15_000);
+      if (this.clock() - this.lastHeard > limit) {
+        this.log('warn', 'control has not answered for a while; reconnecting', { silent_ms: this.clock() - this.lastHeard });
+        this.live = null;
+        ws.terminate();
+        return;
+      }
+      ws.ping();
+    }
     void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }));
   }
 

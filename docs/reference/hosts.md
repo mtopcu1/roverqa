@@ -24,6 +24,7 @@ sequenceDiagram
 
 - The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600).
 - The host socket is not durable: every `host.status` carries the full container list, and control reconciles (missing containers → job failed, unknown containers → stopped).
+- Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute.
 - Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
 
 ## Messages

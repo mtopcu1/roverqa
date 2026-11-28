@@ -42,6 +42,7 @@ function setup(
     stopSlackMs?: number;
   } = {},
 ) {
+  const clock = { ms: 1_000_000 };
   const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
   dirs.push(stateDir);
   const docker = new FakeDocker();
@@ -77,6 +78,7 @@ function setup(
       ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
       ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
       now: () => NOW,
+      clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
     });
   const sup = make();
@@ -92,7 +94,7 @@ function setup(
     await s.idle();
     return { ws, done };
   };
-  return { stateDir, docker, sockets, logs, joins, sup, make, connect };
+  return { stateDir, docker, sockets, logs, joins, sup, make, connect, clock };
 }
 
 /** Wait for a condition that becomes true after pending promises settle (no timers). */
@@ -578,6 +580,40 @@ describe('frame ordering', () => {
     await sup.idle();
     expect(docker.calls.filter((c) => c.endsWith('/kill'))).toHaveLength(1);
     expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+});
+
+describe('control socket liveness', () => {
+  it('pings control with every heartbeat and drops a connection that stays silent for 3 intervals', async () => {
+    const { connect, sup, clock } = setup();
+    const { ws, done } = await connect();
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.pings).toBe(1);
+    // Control answers: the connection stays up however long it lasts.
+    for (let i = 0; i < 5; i++) {
+      clock.ms += config.heartbeat_interval_ms;
+      ws.pong();
+      sup.heartbeat();
+      await sup.idle();
+    }
+    expect(ws.closed).toBeNull();
+    // Half-open: nothing comes back any more.
+    clock.ms += 3 * config.heartbeat_interval_ms + 1;
+    sup.heartbeat();
+    await expect(done).resolves.toBe(1006);
+    expect(ws.terminated).toBe(true);
+  });
+
+  it('any frame from control counts as a sign of life', async () => {
+    const { connect, sup, clock } = setup();
+    const { ws } = await connect();
+    clock.ms += 2 * config.heartbeat_interval_ms;
+    ws.deliver('host.config', { config });
+    clock.ms += 2 * config.heartbeat_interval_ms;
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.closed).toBeNull();
   });
 });
 
