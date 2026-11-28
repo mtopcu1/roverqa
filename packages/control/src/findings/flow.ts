@@ -67,6 +67,22 @@ const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']
 const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
 /** reconcile leaves a finding alone this long after its last change (a verification may still be starting). */
 export const RECONCILE_GRACE_MS = 10 * 60_000;
+/** Auto-filing tries a confirmed finding this many times when GitHub fails for a while. */
+export const AUTO_FILE_ATTEMPTS = 5;
+/** Wait after failed auto-file attempt `n` (1-based): 10 min, then doubled. */
+const autoFileWaitMs = (n: number) => RECONCILE_GRACE_MS * 2 ** (n - 1);
+
+/**
+ * A filing failure that may clear by itself: GitHub 5xx or 429, a 403 rate limit, or no network. A bad token, no
+ * access or no repository won't, so those aren't retried.
+ */
+export function transientFilingError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const status = (e as { details?: { github_status?: unknown } }).details?.github_status;
+  if (typeof status === 'number') return status >= 500 || status === 429 || (status === 403 && /rate limit/i.test(e.message));
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return true;
+  return /can't reach api\.github\.com|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(e.message);
+}
 /**
  * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
  * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
@@ -413,6 +429,48 @@ export class FindingsPipeline implements FindingsFlow {
     }
   }
 
+  /**
+   * Auto-file a confirmed finding. A failure never throws: it is a note on the finding's history. A temporary one
+   * (GitHub 5xx or 429, a rate limit, no network) is retried by the sweep after 10 min, then 20, 40, … up to
+   * AUTO_FILE_ATTEMPTS attempts; a lasting one (token, access, no repo) says what to fix and is not retried.
+   */
+  private async autoFileAttempt(id: string, attempt: number): Promise<void> {
+    try {
+      await this.file(id, null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: id, attempt, error: msg });
+      let note: string;
+      if (!transientFilingError(e)) note = `issue filing failed: ${msg}; fix it, then use File issue`;
+      else if (attempt >= AUTO_FILE_ATTEMPTS)
+        note = `issue filing failed (attempt ${attempt} of ${AUTO_FILE_ATTEMPTS}): ${msg}; no more automatic retries: use File issue`;
+      else
+        note = `issue filing failed (attempt ${attempt} of ${AUTO_FILE_ATTEMPTS}): ${msg}; the sweep retries it in ${autoFileWaitMs(attempt) / 60_000} min`;
+      this.f.note(id, 'control', note);
+    }
+  }
+
+  /** The sweep's part of auto-filing: retry confirmed findings whose last auto-file attempt failed for a while. */
+  private async retryAutoFiling(): Promise<void> {
+    const now = this.d.clock.now().getTime();
+    for (const r of all<{ id: string }>(this.d.db, "SELECT id FROM findings WHERE status = 'confirmed' AND issue_json IS NULL")) {
+      try {
+        await this.serial(r.id, async () => {
+          const f = this.f.get(r.id);
+          if (f.status !== 'confirmed' || f.issue || !this.autoFile(f)) return;
+          const last = [...f.history].reverse().find((h) => h.note?.startsWith('issue filing failed'));
+          const m = last?.note?.match(/^issue filing failed \(attempt (\d+) of \d+\).*the sweep retries it/);
+          if (!last || !m) return;
+          const attempt = Number(m[1]);
+          if (attempt >= AUTO_FILE_ATTEMPTS || now < Date.parse(last.at) + autoFileWaitMs(attempt)) return;
+          await this.autoFileAttempt(f.id, attempt + 1);
+        });
+      } catch (e) {
+        this.log('error', 'reconcile: retrying an issue filing failed', { finding_id: r.id, error: String(e) });
+      }
+    }
+  }
+
   private async afterReproduced(id: string): Promise<void> {
     const f = this.f.get(id);
     const policy = this.d.policy();
@@ -423,13 +481,7 @@ export class FindingsPipeline implements FindingsFlow {
       return;
     }
     this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
-    if (this.autoFile(f)) {
-      try {
-        await this.file(f.id, null);
-      } catch (e) {
-        this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: f.id, error: String(e) });
-      }
-    }
+    if (this.autoFile(f)) await this.autoFileAttempt(f.id, 1);
     // The layers that verified it already found the shortest path; only a finding verified without them (an older
     // job in flight at an upgrade) is analysed now, after confirmation and filing.
     try {
@@ -558,7 +610,8 @@ export class FindingsPipeline implements FindingsFlow {
    * 1. a layer repro job that ended while nobody handled its end is handled now;
    * 2. a stored verdict is applied;
    * 3. a finding left in `reproduced` (its confirmation step threw) runs that step again;
-   * 4. a verifying finding with no repro job left and no verdict ends inconclusive, so the retry policy takes it.
+   * 4. a verifying finding with no repro job left and no verdict ends inconclusive, so the retry policy takes it;
+   * 5. a confirmed finding whose auto-filing failed for a while (GitHub down, no network) is filed again.
    * Steps 3 and 4 wait RECONCILE_GRACE_MS after the finding's last change. One finding's failure does not stop the rest.
    */
   async reconcile(): Promise<void> {
@@ -602,6 +655,7 @@ export class FindingsPipeline implements FindingsFlow {
         this.f.transition(f.id, 'inconclusive', 'control', reason, reason);
       });
     }
+    await this.retryAutoFiling();
   }
 
   private liveReproJob(findingId: string): boolean {
