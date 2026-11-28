@@ -38,6 +38,13 @@ import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
 import { AgentScope } from './scope.js';
 
+/** Why control refused an agent's connection (AgentHub.lastReject). */
+export interface AgentRejection {
+  code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error';
+  message: string;
+  at: string;
+}
+
 export interface HubDeps {
   db: Db;
   clock: Clock;
@@ -83,6 +90,7 @@ export class AgentHub implements AgentLink {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   private conns = new Map<string, Conn>();
   private all = new Set<Conn>();
+  private rejections = new Map<string, AgentRejection>();
   private shuttingDown = false;
   private scope: AgentScope;
 
@@ -125,9 +133,17 @@ export class AgentHub implements AgentLink {
     c.ws.close(code, reason.slice(0, 120));
   }
 
-  private reject(c: Conn, code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error', message: string, close: number): void {
+  private reject(c: Conn, code: AgentRejection['code'], message: string, close: number): void {
+    // Without this the agent's job later reads as "never connected" (a network problem), and control logs nothing.
+    this.log('warn', 'agent rejected', { code, message, token_id: c.tokenId || null, agent_id: c.agentId });
+    if (c.tokenId) this.rejections.set(c.tokenId, { code, message, at: this.now() });
     this.send(c, 'reject', { code, message, supported_versions: [...SUPPORTED_PROTOCOL_VERSIONS] });
     this.close(c, close, message);
+  }
+
+  /** The last time control refused a connection with this agent token (kept in memory), or null. */
+  lastReject(tokenId: string): AgentRejection | null {
+    return this.rejections.get(tokenId) ?? null;
   }
 
   private onConnection(ws: WebSocket, secret: string | null): void {

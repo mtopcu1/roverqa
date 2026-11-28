@@ -37,6 +37,7 @@ import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
+import type { AgentRejection } from '../ws/hub.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
 
 type HostControlType = HostControlMessage['type'];
@@ -56,7 +57,18 @@ export interface HostLink {
 /** What the hosts service needs from the agent hub. */
 export interface AgentTokenLink {
   disconnectToken(tokenId: string): void;
+  /** Why control last refused this agent token, if it did (AgentHub.lastReject). */
+  lastReject?(tokenId: string): AgentRejection | null;
 }
+
+/** What to do about a refused agent connection, by its reject code. */
+const REJECT_FIX: Record<AgentRejection['code'], string> = {
+  version_unsupported:
+    "the agent image is older or newer than control: rebuild your agent image FROM the roverqa/agent tag that matches control's version and set it in the host menu",
+  bad_token: "control refused the per-job agent token: check that the host's clock and control's agree, then start the job again",
+  revoked: 'the per-job agent token was revoked (the job was stopped or the host revoked)',
+  protocol_error: 'the agent connected but did not complete its hello: check the agent image (run doctor from the host menu)',
+};
 
 export interface HostsDeps {
   db: Db;
@@ -595,9 +607,12 @@ export class Hosts {
       if (c) {
         if (c.state === 'exited' || c.state === 'dead') this.containerGone(s, c.exit_code, `container ${c.state}`);
         else if (strict && s.state !== 'stopping' && this.neverConnected(s)) {
-          // Running, but its agent can't reach control (wrong URL / network): fail the job, the tick stops the container.
-          const why =
-            'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
+          // Running, but its agent can't reach control (wrong URL / network), or control refused it: fail the job, the
+          // tick stops the container.
+          const rejected = this.agents?.lastReject?.(s.token_id) ?? null;
+          const why = rejected
+            ? `control rejected the agent: ${rejected.message}; ${REJECT_FIX[rejected.code]}`
+            : 'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
           this.startErrors.set(hostId, { message: why, at: this.ms() });
           this.failJob(s, why);
         } else if (s.container_id !== c.container_id || s.state === 'starting')
