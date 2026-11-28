@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { makeLogger } from '@roverqa/shared';
 import { DEFAULT_DOCKER_SOCKET, Docker, unixTransport } from './docker.js';
-import { DEFAULT_STATE_DIR, FatalError, Supervisor } from './supervisor.js';
+import { parseEnv } from './env.js';
+import { DEFAULT_STATE_DIR, Supervisor } from './supervisor.js';
 
 const HELP = `roverqa-host: Rover QA agent host supervisor. Dials out to control; starts one agent container per job.
 
@@ -19,7 +20,8 @@ environment:
   ROVERQA_DOCKER_SOCKET      Docker Engine socket (default ${DEFAULT_DOCKER_SOCKET})
   ROVERQA_AGENT_CONTROL_URL  control URL for agent containers, if not ROVERQA_CONTROL_URL
   ROVERQA_AGENT_NETWORK      Docker network for agent containers; "self" = the supervisor container's network
-  ROVERQA_AGENT_SHM_MB       /dev/shm size of agent containers (default 1024)`;
+  ROVERQA_AGENT_SHM_MB       /dev/shm size of agent containers in MB, 64-65536 (default 1024)
+  ROVERQA_SELF_CONTAINER     this supervisor's container id, if /proc/self/mountinfo doesn't show it (self-update)`;
 
 function version(): string {
   try {
@@ -33,7 +35,7 @@ function version(): string {
 const log = makeLogger('host');
 
 /** Inside a container, HOSTNAME is the container id prefix unless --hostname was set. */
-function selfContainerId(): string | null {
+function selfContainerId(fallback: string | null): string | null {
   try {
     const cg = readFileSync('/proc/self/mountinfo', 'utf8');
     const m = /\/containers\/([0-9a-f]{64})\//.exec(cg);
@@ -41,7 +43,7 @@ function selfContainerId(): string | null {
   } catch {
     // not linux
   }
-  return process.env.ROVERQA_SELF_CONTAINER ?? (process.env.HOSTNAME ? hostname() : null);
+  return fallback ?? (process.env.HOSTNAME ? hostname() : null);
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -58,34 +60,39 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write(`unknown command ${cmd}\n\n${HELP}\n`);
     return 2;
   }
-  const controlUrl = process.env.ROVERQA_CONTROL_URL;
-  if (!controlUrl) {
-    log('error', 'set ROVERQA_CONTROL_URL (the URL of control as this host reaches it)');
+  let env: ReturnType<typeof parseEnv>;
+  try {
+    env = parseEnv(process.env);
+  } catch (e) {
+    log('error', `bad environment: ${(e as Error).message}`);
     return 2;
   }
   const sup = new Supervisor({
-    controlUrl,
-    joinToken: process.env.ROVERQA_JOIN_TOKEN || null,
-    joinTokenFile: process.env.ROVERQA_JOIN_TOKEN_FILE || null,
-    stateDir: process.env.ROVERQA_STATE_DIR || DEFAULT_STATE_DIR,
-    docker: new Docker(unixTransport(process.env.ROVERQA_DOCKER_SOCKET || DEFAULT_DOCKER_SOCKET)),
+    controlUrl: env.controlUrl,
+    joinToken: env.joinToken,
+    joinTokenFile: env.joinTokenFile,
+    stateDir: env.stateDir,
+    docker: new Docker(unixTransport(env.dockerSocket)),
     version: version(),
-    agentControlUrl: process.env.ROVERQA_AGENT_CONTROL_URL || null,
-    agentNetwork: process.env.ROVERQA_AGENT_NETWORK || null,
-    agentShmMb: process.env.ROVERQA_AGENT_SHM_MB ? Number(process.env.ROVERQA_AGENT_SHM_MB) : 1024,
-    selfContainerId: selfContainerId(),
+    agentControlUrl: env.agentControlUrl,
+    agentNetwork: env.agentNetwork,
+    agentShmMb: env.agentShmMb,
+    selfContainerId: selfContainerId(env.selfContainer),
     log,
   });
-  log('info', 'roverqa-host starting', { version: version(), control_url: controlUrl });
-  try {
-    await sup.run();
-    return 0;
-  } catch (e) {
-    log('error', (e as Error).message);
-    // A fatal error must not crash-loop under --restart unless-stopped: wait, then exit non-zero.
-    if (e instanceof FatalError) await new Promise((r) => setTimeout(r, 60_000));
-    return 1;
-  }
+  // As PID 1 in a container, Node has no default action for SIGTERM: without these, `docker stop` waits 10 s and
+  // SIGKILLs. Stop cleanly instead (normal close to control, no reconnect).
+  const onSignal = (signal: NodeJS.Signals) => {
+    log('info', `${signal}: stopping`);
+    sup.stop();
+  };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  log('info', 'roverqa-host starting', { version: version(), control_url: env.controlUrl });
+  return sup.serve();
 }
 
-process.exitCode = await main(process.argv.slice(2));
+const code = await main(process.argv.slice(2));
+process.exitCode = code;
+// Pending Docker long-polls (`docker wait` on agent containers) would keep the process alive: leave once logs flushed.
+setTimeout(() => process.exit(code), 200).unref();

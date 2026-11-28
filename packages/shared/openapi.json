@@ -14033,6 +14033,9 @@
             "type": "number",
             "minimum": 0
           },
+          "host_busy": {
+            "type": "boolean"
+          },
           "conflict": {
             "type": "string"
           }
@@ -15468,7 +15471,8 @@
               "embedding",
               "grey_zone",
               "new",
-              "offline"
+              "offline",
+              "control_error"
             ]
           },
           "similarity": {
