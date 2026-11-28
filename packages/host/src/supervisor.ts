@@ -7,9 +7,8 @@
 //   a job container that exited → agent.exited, once per container id, then removed (only after the frame went out)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
-import { join } from 'node:path';
 import {
   type AgentContainer,
   type AgentLaunch,
@@ -24,12 +23,17 @@ import {
   type HostMessage,
   type HostResources,
   type HostRuntimeConfig,
+  imageRepository,
+  MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
+import { CredentialStore, type StoredCredential } from './credential-store.js';
+import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
+/** How long serve() waits after a fatal error before it returns. */
+export const FATAL_WAIT_MS = 60_000;
 export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
 /**
  * An agents.start that isn't done after this (mostly: a slow image pull) is reported as failed and its container is
@@ -58,14 +62,21 @@ export interface HostSocket {
   on(event: 'message', cb: (data: { toString(): string }) => void): unknown;
   on(event: 'close', cb: (code: number, reason: { toString(): string }) => void): unknown;
   on(event: 'error', cb: (err: Error) => void): unknown;
+  on(event: 'pong', cb: () => void): unknown;
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  ping(): void;
+  /** Drop the connection at once, without a closing handshake (the peer may be gone). */
+  terminate(): void;
 }
 
 export interface SupervisorOptions {
   /** Control's URL as this host reaches it. */
   controlUrl: string;
-  /** URL agent containers dial; default: the control_url control sends with each job. */
+  /**
+   * URL agent containers dial. Default: `controlUrl`, the URL this host reaches control at. The `control_url` in
+   * agents.start (control's public URL) is not used: from a host's network it is often not the right address.
+   */
   agentControlUrl?: string | null;
   /** Single-use join token; only needed until the credential is stored. */
   joinToken?: string | null;
@@ -93,15 +104,14 @@ export interface SupervisorOptions {
   /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
   stopSlackMs?: number;
   now?: () => Date;
+  /** Monotonic milliseconds for durations (default Date.now). */
+  clock?: () => number;
+  /** Wait `ms` (reconnect backoff, fatal wait). Default: a timer. */
+  sleep?: (ms: number) => Promise<void>;
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
 }
 
-interface Credential {
-  host_id: string;
-  host_name: string;
-  credential: string;
-  control_url: string;
-}
+type Credential = StoredCredential;
 
 /** Fatal: retrying won't help (revoked, bad credential, used join token). */
 export class FatalError extends Error {}
@@ -158,16 +168,27 @@ export class Supervisor {
   /** Set once self-update started a replacement: don't reconnect. */
   replaced = false;
   private readonly stateDir: string;
+  private readonly store: CredentialStore;
 
   constructor(private o: SupervisorOptions) {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
+    this.store = new CredentialStore(this.stateDir);
   }
 
+  private lastHeard = 0;
+  private clock(): number {
+    return this.o.clock?.() ?? Date.now();
+  }
   private now() {
     return this.o.now?.() ?? new Date();
   }
   private log(level: Level, msg: string, extra?: Record<string, unknown>) {
     this.o.log?.(level, msg, extra);
+    // Warnings and errors also go to control (its log names the host), while the socket is open.
+    if (level === 'warn' || level === 'error') {
+      const detail = typeof extra?.error === 'string' ? `: ${extra.error}` : '';
+      this.send('log', { level, message: `${msg}${detail}`.slice(0, 2000) });
+    }
   }
   get hostId(): string | null {
     return this.cred?.host_id ?? null;
@@ -175,25 +196,31 @@ export class Supervisor {
 
   // ------------------------------------------------------------------------------------------- enrollment
 
-  private credFile() {
-    return join(this.stateDir, 'credential.json');
-  }
-
-  /** The stored host credential, or a join (exchanging the join token) on first start. */
+  /**
+   * The stored host credential, or a join (exchanging the join token) on first start. A file that can't be read is
+   * set aside and treated as missing: the host joins again if it has a join token.
+   */
   async credential(): Promise<Credential> {
     if (this.cred) return this.cred;
-    if (existsSync(this.credFile())) {
-      const c = JSON.parse(readFileSync(this.credFile(), 'utf8')) as Credential;
+    const stored = this.store.read();
+    let unreadable: string | null = null;
+    if (stored.state === 'ok') {
+      const c = stored.credential;
       if (c.control_url === this.o.controlUrl) {
         this.cred = c;
         return c;
       }
       this.log('warn', 'stored credential is for another control URL; joining again', { stored: c.control_url });
+    } else if (stored.state === 'corrupt') {
+      unreadable = this.store.setAside();
+      this.log('warn', 'the stored host credential is unreadable; set aside, joining again', { error: stored.error, moved_to: unreadable });
     }
     const joinToken = this.joinToken();
     if (!joinToken) {
       throw new FatalError(
-        'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
+        unreadable
+          ? `the stored host credential was unreadable (moved to ${unreadable}) and no join token is set. Create a new join token in the dashboard (Hosts → Add host) or remove the host and add it again.`
+          : 'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
       );
     }
     const docker = await this.dockerState(null);
@@ -216,9 +243,7 @@ export class Supervisor {
     }
     const j = HostJoinResponse.parse(body);
     const c: Credential = { host_id: j.host_id, host_name: j.host_name, credential: j.credential, control_url: this.o.controlUrl };
-    mkdirSync(this.stateDir, { recursive: true });
-    writeFileSync(this.credFile(), JSON.stringify(c), { mode: 0o600 });
-    chmodSync(this.credFile(), 0o600);
+    this.store.write(c);
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
     this.cred = c;
     this.joinedNow = true;
@@ -240,7 +265,7 @@ export class Supervisor {
    */
   private forgetCredentialForRejoin(): boolean {
     if (this.joinedNow || !this.joinToken()) return false;
-    rmSync(this.credFile(), { force: true });
+    this.store.forget();
     this.cred = null;
     this.log('warn', 'control does not know the stored host credential; joining again with the join token');
     return true;
@@ -256,13 +281,22 @@ export class Supervisor {
     const cred = await this.credential();
     const url = `${this.o.controlUrl.replace(/\/$/, '').replace(/^http/, 'ws')}${HOST_WS_PATH}`;
     const open = this.o.openSocket ?? defaultOpenSocket;
+    if (this.stopped) return CloseCode.normal;
     const ws = open(url, { authorization: `Bearer ${cred.credential}` });
+    this.socket = ws;
     const code = await new Promise<number>((resolve) => {
       ws.on('open', () => {
         this.live = ws;
+        this.lastHeard = this.clock();
         this.enqueue(() => this.hello());
       });
-      ws.on('message', (d) => this.dispatch(d.toString()));
+      ws.on('message', (d) => {
+        this.lastHeard = this.clock();
+        this.dispatch(d.toString());
+      });
+      ws.on('pong', () => {
+        this.lastHeard = this.clock();
+      });
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
         if (this.live === ws) this.live = null;
@@ -271,6 +305,7 @@ export class Supervisor {
       });
     });
     this.live = null;
+    this.socket = null;
     await this.idle();
     if (code === CloseCode.revoked)
       throw new FatalError('this host was revoked in the dashboard. Remove the container; add the host again to re-enroll.');
@@ -282,7 +317,56 @@ export class Supervisor {
     return code;
   }
 
-  /** Reconnect forever with backoff (1 s → 30 s). Returns only on a fatal error or after self-update. */
+  private socket: HostSocket | null = null;
+  private stopped = false;
+  private wake: (() => void) | null = null;
+
+  /**
+   * Stop serving (SIGTERM, SIGINT): close the control socket with a normal close and end run(). Agent containers keep
+   * running; the next supervisor picks them up after its welcome.
+   */
+  stop(): void {
+    this.stopped = true;
+    this.socket?.close(CloseCode.normal, 'supervisor stopping');
+    this.wake?.();
+  }
+
+  /** Wait `ms`, or less if stop() is called. */
+  private async pause(ms: number): Promise<void> {
+    if (this.stopped) return;
+    let timer: NodeJS.Timeout | undefined;
+    const sleep =
+      this.o.sleep?.(ms) ??
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+      });
+    const woken = new Promise<void>((r) => {
+      this.wake = r;
+    });
+    try {
+      await Promise.race([sleep, woken]);
+    } finally {
+      clearTimeout(timer);
+      this.wake = null;
+    }
+  }
+
+  /**
+   * run(), for the CLI: 0 after stop() or self-update. After a fatal error, log it and wait FATAL_WAIT_MS before
+   * returning 1, so `--restart unless-stopped` doesn't crash-loop; stop() during the wait returns 0.
+   */
+  async serve(): Promise<0 | 1> {
+    try {
+      await this.run();
+      return 0;
+    } catch (e) {
+      this.log('error', (e as Error).message);
+      if (e instanceof FatalError) await this.pause(FATAL_WAIT_MS);
+      return this.stopped ? 0 : 1;
+    }
+  }
+
+  /** Reconnect forever with backoff (1 s → 30 s). Returns on stop() and after self-update; throws on a fatal error. */
   async run(timers = { status: true }): Promise<void> {
     let delay = 1000;
     // Status doubles as the heartbeat: every heartbeat_interval_ms control asked for in welcome.
@@ -297,17 +381,17 @@ export class Supervisor {
     if (timers.status) schedule();
     try {
       await this.cleanupOldSelf();
-      for (;;) {
-        const started = Date.now();
+      while (!this.stopped) {
+        const started = this.clock();
         try {
           await this.connect();
         } catch (e) {
           if (e instanceof FatalError) throw e;
           this.log('warn', 'connection failed', { error: (e as Error).message });
         }
-        if (this.replaced) return;
-        if (Date.now() - started > 60_000) delay = 1000;
-        await new Promise((r) => setTimeout(r, delay));
+        if (this.replaced || this.stopped) return;
+        if (this.clock() - started > 60_000) delay = 1000;
+        await this.pause(delay);
         delay = Math.min(30_000, delay * 2);
       }
     } finally {
@@ -389,6 +473,19 @@ export class Supervisor {
    * `docker stop` waiting out its grace, a doctor run): control drops a host after a few missed heartbeats.
    */
   heartbeat(): void {
+    const ws = this.live;
+    if (ws) {
+      // Control answers every ping. Silence for as long as control itself allows (a hard power-off, a partition
+      // without a reset) means a half-open connection: drop it now rather than after the kernel's TCP timeout.
+      const limit = MISSED_HEARTBEATS_OFFLINE * (this.config?.heartbeat_interval_ms ?? 15_000);
+      if (this.clock() - this.lastHeard > limit) {
+        this.log('warn', 'control has not answered for a while; reconnecting', { silent_ms: this.clock() - this.lastHeard });
+        this.live = null;
+        ws.terminate();
+        return;
+      }
+      ws.ping();
+    }
     void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }));
   }
 
@@ -667,12 +764,17 @@ export class Supervisor {
         [HOST_CONTAINER_LABELS.host]: this.cred!.host_id,
         [HOST_CONTAINER_LABELS.job]: a.job_id,
       },
-      HostConfig: {
-        // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
-        Init: true,
-        ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
-        ...(network ? { NetworkMode: network } : {}),
-      },
+      HostConfig: this.agentHostConfig(network),
+    };
+  }
+
+  /** HostConfig of agent containers; the doctor's throwaway container uses it too. */
+  private agentHostConfig(network: string | null): Record<string, unknown> {
+    return {
+      // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
+      Init: true,
+      ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
+      ...(network ? { NetworkMode: network } : {}),
     };
   }
 
@@ -787,7 +889,7 @@ export class Supervisor {
         docker: this.o.docker,
         hostId: this.cred!.host_id,
         agentControlUrl: this.o.agentControlUrl ?? this.o.controlUrl,
-        agentNetwork: network,
+        hostConfig: this.agentHostConfig(network),
         diskFreeMb: () => this.resources().disk_free_mb,
         now: () => this.now(),
         ensureImage: (image) => this.ensureImage(image),
