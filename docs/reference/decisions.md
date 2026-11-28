@@ -164,6 +164,13 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
 | DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
 
+## Dashboard dialogs (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| DL1 | **Every modal dialog and sheet uses `useModal`**: it moves focus in on open, keeps Tab and Shift+Tab inside, closes on Escape and returns focus to the opener, or to the control that replaced it (`returnFocus`). Only the topmost modal reacts to keys. Sheets are `<div role="dialog">`, not `<aside>`. `e2e/dialogs.spec.ts` checks each dialog. [`dashboard/src/components/useModal.ts`] | Four of the dialogs declared `aria-modal` but let Tab reach the page behind, and focus landed on the page body or an unrelated link after closing. |
+| DL2 | **No dialog writes its own modal plumbing**: the image viewer and the pair-review summary use `useModal` too (the viewer with `lockScroll`). `test/modal-plumbing.test.ts` fails any `aria-modal` component without `useModal` or with its own Tab trap, Escape handler or focus return. | The same code had been written six times, in two different Tab traps, and two copies had drifted (no trap, no focus return). |
+
 ## Dashboard (M1 hardening)
 
 | # | Decision | Reason |
