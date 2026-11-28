@@ -14,11 +14,82 @@ function strip(schema: Json): Json {
   return rest;
 }
 
-function ensureNamed(schema: z.ZodType, fallback: string): string {
-  const meta = registry.get(schema);
+type Registry = ReturnType<typeof z.registry<{ id: string; description?: string }>>;
+
+/** A copy of the shared registry, so naming unnamed route schemas here leaves the shared one as it was. */
+function localRegistry(): Registry {
+  const local: Registry = z.registry<{ id: string; description?: string }>();
+  for (const schema of (registry as unknown as { _idmap: Map<string, z.ZodType> })._idmap.values()) {
+    const meta = registry.get(schema);
+    if (meta) local.add(schema, meta);
+  }
+  return local;
+}
+
+function ensureNamed(reg: Registry, schema: z.ZodType, fallback: string): string {
+  const meta = reg.get(schema);
   if (meta?.id) return meta.id;
-  registry.add(schema, { id: fallback });
+  reg.add(schema, { id: fallback });
   return fallback;
+}
+
+const REF = '#/components/schemas/';
+const INPUT_REF = '#/input/';
+const refsIn = (v: Json): string[] => [...JSON.stringify(v).matchAll(/"\$ref":"([^"]+)"/g)].map((m) => m[1]!);
+
+/**
+ * Request bodies in input io (D3, amended by W11): a field with a default is optional for the client. A body
+ * component whose input shape differs from its output shape gets a `<Name>Input` twin, and so does every component
+ * it reaches that differs; bodies point at the twin. Responses and the plain names stay in output io.
+ */
+function inputTwins(
+  reg: Registry,
+  output: Record<string, Json>,
+  bodyNames: string[],
+): { schemas: Record<string, Json>; name: (n: string) => string } {
+  const input = (
+    z.toJSONSchema(reg, {
+      target: 'draft-2020-12',
+      io: 'input',
+      uri: (id) => `${INPUT_REF}${id}`,
+      unrepresentable: 'any',
+      // zod leaves input objects open; control refuses unknown keys in request bodies (W4), so say so.
+      override: (ctx) => {
+        const def = (ctx.zodSchema as unknown as { _zod: { def: { type: string; catchall?: unknown } } })._zod.def;
+        if (def.type === 'object' && !def.catchall && ctx.jsonSchema.additionalProperties === undefined)
+          ctx.jsonSchema.additionalProperties = false;
+      },
+    }) as {
+      schemas: Record<string, Json>;
+    }
+  ).schemas;
+  const plain = (v: Json) => JSON.stringify(v).split(INPUT_REF).join(REF);
+  // Components reachable from a request body, in the input graph.
+  const reach = new Set<string>();
+  const todo = [...bodyNames];
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (reach.has(n) || !input[n]) continue;
+    reach.add(n);
+    for (const r of refsIn(input[n]!)) if (r.startsWith(INPUT_REF)) todo.push(r.slice(INPUT_REF.length));
+  }
+  // Differs itself, or reaches one that differs.
+  const differs = new Set([...reach].filter((n) => plain(input[n]!) !== JSON.stringify(output[n])));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const n of reach)
+      if (!differs.has(n) && refsIn(input[n]!).some((r) => differs.has(r.slice(INPUT_REF.length)))) {
+        differs.add(n);
+        grew = true;
+      }
+  }
+  const name = (n: string) => (differs.has(n) ? `${n}Input` : n);
+  const schemas: Record<string, Json> = {};
+  for (const n of differs) {
+    const text = JSON.stringify(input[n]).replace(/"#\/input\/([^"]+)"/g, (_m, id: string) => JSON.stringify(`${REF}${name(id)}`));
+    schemas[name(n)] = JSON.parse(text) as Json;
+  }
+  return { schemas, name };
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -39,21 +110,24 @@ function paramList(obj: z.ZodObject | undefined, where: 'path' | 'query'): Json[
 export function buildOpenApi(): Json {
   const routes = API_ROUTES as readonly RouteDef[];
   // Name every body/response schema first so the components pass can $ref them.
+  const reg = localRegistry();
   const names = new Map<RouteDef, { body?: string; response?: string }>();
   for (const r of routes) {
     names.set(r, {
-      body: r.body ? ensureNamed(r.body, `${cap(r.operationId)}Body`) : undefined,
-      response: r.response ? ensureNamed(r.response, `${cap(r.operationId)}Response`) : undefined,
+      body: r.body ? ensureNamed(reg, r.body, `${cap(r.operationId)}Body`) : undefined,
+      response: r.response ? ensureNamed(reg, r.response, `${cap(r.operationId)}Response`) : undefined,
     });
   }
-  const ref = (n: string) => ({ $ref: `#/components/schemas/${n}` });
-  const all = z.toJSONSchema(registry, {
+  const ref = (n: string) => ({ $ref: `${REF}${n}` });
+  const all = z.toJSONSchema(reg, {
     target: 'draft-2020-12',
-    uri: (id) => `#/components/schemas/${id}`,
+    uri: (id) => `${REF}${id}`,
     unrepresentable: 'any',
   }) as { schemas: Record<string, Json> };
+  const bodyNames = [...names.values()].flatMap((n) => (n.body ? [n.body] : []));
+  const twins = inputTwins(reg, all.schemas, bodyNames);
   const schemas = Object.fromEntries(
-    Object.entries(all.schemas)
+    Object.entries({ ...all.schemas, ...twins.schemas })
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => [k, strip(v)]),
   );
@@ -76,7 +150,7 @@ export function buildOpenApi(): Json {
       },
       ...(r.public ? { security: [] } : {}),
     };
-    if (n.body) op.requestBody = { required: true, content: { 'application/json': { schema: ref(n.body) } } };
+    if (n.body) op.requestBody = { required: true, content: { 'application/json': { schema: ref(twins.name(n.body)) } } };
     else if (r.bodyContentType)
       op.requestBody = { required: true, content: { [r.bodyContentType]: { schema: { type: 'string', format: 'binary' } } } };
     paths[r.path] ??= {};
