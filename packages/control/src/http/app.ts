@@ -3,7 +3,7 @@
 // ApiError body. The agent WebSocket upgrade is handled by the Node server (see server.ts), not here.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId, parseStrict } from '@roverqa/shared';
+import { API_PREFIX, API_ROUTES, type ApiHandlerTable, type ApiRoute, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { ZodError, type z } from 'zod';
@@ -17,17 +17,18 @@ import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
 
-export interface Req {
+/** What the server adds to every parsed request. */
+export interface ReqContext {
   c: Context;
-  params: Record<string, string>;
-  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
-  query: any;
-  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
-  body: any;
   caller: Caller | { via: 'agent'; token_id: string };
 }
 
-export type Handler = (ctl: Control, req: Req) => unknown | Promise<unknown>;
+/** Every HTTP handler, typed by its route: parsed params, query and body in, the response schema's input out. */
+export type Handlers = ApiHandlerTable<Control, ReqContext, Response>;
+export type HandledOperation = keyof Handlers;
+export type Handler<O extends HandledOperation> = Handlers[O];
+/** A request as a handler of `O` gets it. */
+export type Req<O extends HandledOperation> = Parameters<Handler<O>>[1];
 
 const BLOB_PATH = /^\/api\/v1\/agent\/blobs\/[^/]+$/;
 const PUBLIC_PATHS = new Set(
@@ -60,7 +61,7 @@ function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
   return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
 }
 
-function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
+function authenticate(ctl: Control, c: Context, route: ApiRoute): ReqContext['caller'] {
   const secret = bearer(c.req.header('authorization'));
   if (route.tag === 'agent-transport') {
     const v = secret ? ctl.auth.verifyToken(secret, 'agent') : null;
@@ -104,7 +105,9 @@ export function createApp(ctl: Control): Hono {
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;
-    const handler = handlers[route.operationId as Exclude<OperationId, 'agentWebSocket'>] as Handler;
+    // The loop is over all routes, so TypeScript can't pair this handler with its route: its own types were checked
+    // where the table was written (Handlers), and the route's schemas parse the request and the result here.
+    const handler = handlers[route.operationId as HandledOperation] as (ctl: Control, req: unknown) => unknown;
     // Bodies and queries of the dashboard/API routes are strict: an unknown (e.g. misspelt) key is a 400, never a
     // silent no-op. Agent and host transport stay lenient, so a newer agent or supervisor can talk to an older control.
     const transport = route.tag === 'agent-transport' || route.tag === 'host-transport';
