@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI4 | **One table says what each finding status means in the dashboard.** `FINDING_STATUS_VIEW` is a `Record<FindingStatus, …>` with the Findings group and the Map chip, so a new contract status fails the typecheck. The Findings chips, the Map chips and the picker order read from it. Retry, Reject and File come from `canTransition`; Known limit stays suspect-only (a filed finding gets there through its issue label). [`dashboard/src/data/finding-status.ts`] | Copies of the rules drifted: an inconclusive finding had no Retry or Reject and showed as "Rejected" on the Map. |

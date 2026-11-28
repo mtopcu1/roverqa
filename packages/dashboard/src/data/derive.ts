@@ -25,6 +25,10 @@ import {
   type UncertainPair,
   type UsageRecord,
 } from '@roverqa/shared';
+import { FINDING_STATUS_VIEW, type FindingGroup, statusesInGroup } from './finding-status.js';
+
+export { type FindingActions, findingActions } from './finding-status.js';
+
 import { capitalize, toMs } from './format.js';
 
 export type Tone = 'accent' | 'info' | 'warn' | 'danger' | 'violet' | 'neutral';
@@ -50,23 +54,20 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   finished: { label: 'Finished', tone: 'neutral' },
 };
 
-/** Filter chips on the findings page, in display order. */
+/** Filter chips on the findings page, in display order. The statuses come from FINDING_STATUS_VIEW. */
 export const FINDING_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
-  { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'inconclusive'] },
-  { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
-  { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
+  { key: 'confirmed', label: 'Confirmed', statuses: statusesInGroup('confirmed') },
+  { key: 'suspect', label: 'Suspect', statuses: statusesInGroup('suspect') },
+  { key: 'repro', label: 'Repro', statuses: statusesInGroup('repro') },
+  { key: 'filed', label: 'Filed', statuses: statusesInGroup('filed') },
   // A merged finding stays visible (not dismissed): it is "merged into X" and can be unmerged.
-  { key: 'merged', label: 'Merged', statuses: ['duplicate'] },
-  { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'known_limit', 'rejected_at_gate'] },
-] as const satisfies readonly { key: string; label: string; statuses: readonly FindingStatus[] | null }[];
+  { key: 'merged', label: 'Merged', statuses: statusesInGroup('merged') },
+  { key: 'dismissed', label: 'Dismissed', statuses: statusesInGroup('dismissed') },
+] as const satisfies readonly { key: 'all' | FindingGroup; label: string; statuses: readonly FindingStatus[] | null }[];
 export type FindingGroupKey = (typeof FINDING_GROUPS)[number]['key'];
 
-export function findingGroup(status: FindingStatus): Exclude<FindingGroupKey, 'all'> {
-  for (const g of FINDING_GROUPS) if (g.statuses && (g.statuses as readonly FindingStatus[]).includes(status)) return g.key as never;
-  return 'dismissed';
-}
+export const findingGroup = (status: FindingStatus): FindingGroup => FINDING_STATUS_VIEW[status].group;
 
 export function countByGroup(findings: readonly Pick<Finding, 'status'>[]): Record<FindingGroupKey, number> {
   const out: Record<FindingGroupKey, number> = {
@@ -241,21 +242,6 @@ export function hypothesisTone(status: string): Tone {
   if (status === 'running' || status === 'pending') return 'info';
   if (status === 'error') return 'danger';
   return 'neutral';
-}
-
-/** Actions a user may take on a finding, from the contract's allowed transitions. */
-export function findingActions(status: FindingStatus): {
-  retry: boolean;
-  reject: boolean;
-  knownLimit: boolean;
-  file: boolean;
-  unmerge: boolean;
-} {
-  const retry = ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'dropped', 'rejected', 'known_limit', 'rejected_at_gate'].includes(
-    status,
-  );
-  const reject = ['suspect', 'repro_queued', 'unconfirmed', 'flaky', 'not_reproduced', 'reproduced', 'rejected_at_gate'].includes(status);
-  return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed', unmerge: status === 'duplicate' };
 }
 
 /** Confirmed findings first (they need the user), then the rest in their given order. */
