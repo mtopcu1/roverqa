@@ -18,6 +18,9 @@ import type {
   UsageRecord,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
+import type { RowOf } from './row-types.gen.js';
+
+export type { RowOf, TableRows } from './row-types.gen.js';
 
 // biome-ignore lint/suspicious/noExplicitAny: SQLite rows are untyped.
 export type Row = Record<string, any>;
@@ -62,21 +65,21 @@ export function upsert(db: Db, table: string, row: Record<string, unknown>, mode
 
 // ---------------------------------------------------------------- agents, runs, jobs, sessions, steps
 
-export const agentFromRow = (r: Row): Agent => ({
+export const agentFromRow = (r: RowOf<'agents'>): Agent => ({
   id: r.id,
   name: r.name,
-  platform: r.platform,
+  platform: r.platform as Agent['platform'],
   version: r.version,
-  status: r.status,
+  status: r.status as Agent['status'],
   current_job_id: r.current_job_id,
   last_heartbeat_at: r.last_heartbeat_at,
   created_at: r.created_at,
 });
 
-export const runFromRow = (r: Row): Run => ({
+export const runFromRow = (r: RowOf<'runs'>): Run => ({
   id: r.id,
   project_id: r.project_id,
-  status: r.status,
+  status: r.status as Run['status'],
   fleet: j(r.fleet_json),
   build_id: r.build_id,
   changelog: r.changelog,
@@ -84,7 +87,7 @@ export const runFromRow = (r: Row): Run => ({
   created_at: r.created_at,
   started_at: r.started_at,
   ended_at: r.ended_at,
-  end_reason: r.end_reason,
+  end_reason: r.end_reason as Run['end_reason'],
   report: j(r.report_json),
 });
 export const runToRow = (x: Run): Row => ({
@@ -102,16 +105,16 @@ export const runToRow = (x: Run): Row => ({
   report_json: x.report ? json(x.report) : null,
 });
 
-export const jobFromRow = (r: Row): Job => ({
+export const jobFromRow = (r: RowOf<'jobs'>): Job => ({
   id: r.id,
   project_id: r.project_id,
   run_id: r.run_id,
-  kind: r.kind,
+  kind: r.kind as Job['kind'],
   persona_id: r.persona_id,
   mode: j(r.mode_json),
   finding_id: r.finding_id,
   agent_id: r.agent_id,
-  status: r.status,
+  status: r.status as Job['status'],
   created_at: r.created_at,
   started_at: r.started_at,
   ended_at: r.ended_at,
@@ -137,7 +140,7 @@ export const jobToRow = (x: Job): Row => ({
   app_instance_json: x.app_instance ? json(x.app_instance) : null,
 });
 
-export const sessionFromRow = (r: Row): AgentSession => ({
+export const sessionFromRow = (r: RowOf<'sessions'>): AgentSession => ({
   id: r.id,
   job_id: r.job_id,
   agent_id: r.agent_id,
@@ -146,7 +149,7 @@ export const sessionFromRow = (r: Row): AgentSession => ({
   environment: j(r.environment_json),
   started_at: r.started_at,
   ended_at: r.ended_at,
-  end_reason: r.end_reason,
+  end_reason: r.end_reason as AgentSession['end_reason'],
   continuations: r.continuations,
   peak_context_tokens: r.peak_context_tokens,
   ...(r.started_fresh === null || r.started_fresh === undefined
@@ -170,14 +173,14 @@ export const sessionToRow = (x: AgentSession): Row => ({
   app_instance_id: x.app_instance_id ?? null,
 });
 
-export const stepFromRow = (r: Row): Step => ({
+export const stepFromRow = (r: RowOf<'steps'>): Step => ({
   id: r.id,
   project_id: r.project_id,
   run_id: r.run_id,
   job_id: r.job_id,
   session_id: r.session_id,
   seq: r.seq,
-  tool: r.tool,
+  tool: r.tool as Step['tool'],
   instruction: r.instruction,
   brain_thought: r.brain_thought,
   started_at: r.started_at,
@@ -216,19 +219,19 @@ export const stepToRow = (x: Step): Row => ({
 
 // ---------------------------------------------------------------- map
 
-export const observationFromRow = (r: Row): ScreenObservation => ({
+export const observationFromRow = (r: RowOf<'observations'>): ScreenObservation => ({
   id: r.id,
   project_id: r.project_id,
   session_id: r.session_id,
   step_id: r.step_id,
-  source: r.source,
+  source: r.source as ScreenObservation['source'],
   substep_index: r.substep_index,
   captured_at: r.captured_at,
   image: j(r.image_json),
   phash: r.phash,
   description_from: r.description_from,
   description: j(r.description_json),
-  identity_key: { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay },
+  identity_key: { area: r.key_area, kind: r.key_kind as ScreenObservation['identity_key']['kind'], overlay: r.key_overlay },
   canonical_text: r.canonical_text,
   embedding: r.embedding_model ? { table: 'vec_observations', rowid: r.rowid, model: r.embedding_model, dims: 384 } : null,
   scroll: j(r.scroll_json),
@@ -255,10 +258,10 @@ export const observationToRow = (x: ScreenObservation, embeddingModel: string | 
   build_id: x.build_id,
 });
 
-export const derivationFromRow = (r: Row): Derivation => ({
+export const derivationFromRow = (r: RowOf<'derivations'>): Derivation => ({
   id: r.id,
   project_id: r.project_id,
-  reason: r.reason,
+  reason: r.reason as Derivation['reason'],
   matcher_version: r.matcher_version,
   embedder_model: r.embedder_model,
   match_threshold: r.match_threshold,
@@ -267,12 +270,12 @@ export const derivationFromRow = (r: Row): Derivation => ({
   map_version: r.map_version,
 });
 
-export const screenFromRow = (r: Row): Screen => ({
+export const screenFromRow = (r: RowOf<'screens'>): Screen => ({
   id: r.id,
   project_id: r.project_id,
   name: r.name,
-  name_source: r.name_source,
-  identity_key: { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay },
+  name_source: r.name_source as Screen['name_source'],
+  identity_key: { area: r.key_area, kind: r.key_kind as Screen['identity_key']['kind'], overlay: r.key_overlay },
   canonical_observation_id: r.canonical_observation_id,
   canonical_text: r.canonical_text,
   thumbnail: j(r.thumbnail_json),
@@ -308,21 +311,21 @@ export const screenToRow = (x: Screen): Row => ({
   derivation_id: x.derivation_id,
 });
 
-export const memberFromRow = (r: Row): ScreenMember => ({
+export const memberFromRow = (r: RowOf<'screen_members'>): ScreenMember => ({
   observation_id: r.observation_id,
   screen_id: r.screen_id,
-  method: r.method,
+  method: r.method as ScreenMember['method'],
   similarity: r.similarity,
   derivation_id: r.derivation_id,
 });
 
-export const transitionFromRow = (r: Row): Transition => ({
+export const transitionFromRow = (r: RowOf<'transitions'>): Transition => ({
   id: r.id,
   project_id: r.project_id,
   from_screen_id: r.from_screen_id,
   to_screen_id: r.to_screen_id,
   action: r.action,
-  action_kind: r.action_kind,
+  action_kind: r.action_kind as Transition['action_kind'],
   replay: j(r.replay_json),
   traversals: r.traversals,
   outcome_count: r.outcome_count,
@@ -350,7 +353,7 @@ export const transitionToRow = (x: Transition): Row => ({
 });
 
 /** `r` must include `rowid` (the vec_flow_intents rowid); `model` is the embedder that wrote the intent vector. */
-export const flowFromRow = (r: Row, model: string): Flow => ({
+export const flowFromRow = (r: RowOf<'flows'>, model: string): Flow => ({
   id: r.id,
   project_id: r.project_id,
   intent: r.intent,
@@ -363,7 +366,7 @@ export const flowFromRow = (r: Row, model: string): Flow => ({
   derivation_id: r.derivation_id,
 });
 
-export const correctionFromRow = (r: Row): MapCorrection => ({
+export const correctionFromRow = (r: RowOf<'corrections'>): MapCorrection => ({
   id: r.id,
   project_id: r.project_id,
   created_at: r.created_at,
@@ -372,15 +375,15 @@ export const correctionFromRow = (r: Row): MapCorrection => ({
   change: j(r.change_json),
 });
 
-export const pairFromRow = (r: Row): UncertainPair => ({
+export const pairFromRow = (r: RowOf<'uncertain_pairs'>): UncertainPair => ({
   id: r.id,
   project_id: r.project_id,
   observation_id: r.observation_id,
   candidate_screen_id: r.candidate_screen_id,
   assigned_screen_id: r.assigned_screen_id,
   similarity: r.similarity,
-  grey_zone_choice: r.grey_zone_choice,
-  status: r.status,
+  grey_zone_choice: r.grey_zone_choice as UncertainPair['grey_zone_choice'],
+  status: r.status as UncertainPair['status'],
   resolution_correction_id: r.resolution_correction_id,
   created_at: r.created_at,
   derivation_id: r.derivation_id,
@@ -388,7 +391,7 @@ export const pairFromRow = (r: Row): UncertainPair => ({
 
 // ---------------------------------------------------------------- findings, claims, usage
 
-export function findingFromRow(db: Db, r: Row): Finding {
+export function findingFromRow(db: Db, r: RowOf<'findings'>): Finding {
   const history = all<Row>(db, 'SELECT * FROM finding_events WHERE finding_id = ? ORDER BY id', r.id).map((e) => ({
     at: e.at,
     from: e.from_status,
@@ -414,13 +417,13 @@ export function findingFromRow(db: Db, r: Row): Finding {
     ...(a.response_json ? { response: j<Finding['repro_attempts'][number]['response']>(a.response_json) } : {}),
     ...(a.reason != null ? { reason: a.reason } : {}),
   }));
-  const hasVec = one<Row>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
+  const hasVec = one<{ rowid: number }>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
   return {
     id: r.id,
     project_id: r.project_id,
-    status: r.status,
+    status: r.status as Finding['status'],
     title: r.title,
-    severity: r.severity,
+    severity: r.severity as Finding['severity'],
     expected: r.expected,
     actual: r.actual,
     reported_steps: r.reported_steps,
@@ -434,7 +437,7 @@ export function findingFromRow(db: Db, r: Row): Finding {
     duplicate_of: r.duplicate_of,
     occurrences: r.occurrences ?? 1,
     gate: r.gate_json ? j(r.gate_json) : null,
-    ...(r.kind && r.kind !== 'bug' ? { kind: r.kind } : {}),
+    ...(r.kind && r.kind !== 'bug' ? { kind: r.kind as Finding['kind'] } : {}),
     ...(r.timing_json ? { timing: j<Finding['timing']>(r.timing_json) } : {}),
     evidence: j(r.evidence_json),
     repro_path: j(r.repro_path_json),
@@ -443,16 +446,16 @@ export function findingFromRow(db: Db, r: Row): Finding {
     issue: j(r.issue_json),
     history,
     updated_at: r.updated_at,
-    ...(r.symptom_kind ? { symptom_kind: r.symptom_kind } : {}),
+    ...(r.symptom_kind ? { symptom_kind: r.symptom_kind as Finding['symptom_kind'] } : {}),
     ...(r.sightings_json ? { sightings: j<NonNullable<Finding['sightings']>>(r.sightings_json) } : {}),
-    ...(r.path_source ? { path_source: r.path_source } : {}),
+    ...(r.path_source ? { path_source: r.path_source as Finding['path_source'] } : {}),
     ...(r.unmerged_from_json ? { unmerged_from: j<string[]>(r.unmerged_from_json) } : {}),
     ...(r.inconclusive_reason ? { inconclusive_reason: r.inconclusive_reason } : {}),
     ...(r.priority ? { priority: r.priority } : {}),
   };
 }
 
-export const claimFromRow = (r: Row): Claim => ({
+export const claimFromRow = (r: RowOf<'claims'>): Claim => ({
   id: r.id,
   project_id: r.project_id,
   job_id: r.job_id,
@@ -464,12 +467,12 @@ export const claimFromRow = (r: Row): Claim => ({
   released_at: r.released_at,
 });
 
-export const usageFromRow = (r: Row): UsageRecord => ({
+export const usageFromRow = (r: RowOf<'usage_records'>): UsageRecord => ({
   id: r.id,
   project_id: r.project_id,
   at: r.at,
-  source: r.source,
-  purpose: r.purpose,
+  source: r.source as UsageRecord['source'],
+  purpose: r.purpose as UsageRecord['purpose'],
   model: r.model,
   agent_id: r.agent_id,
   job_id: r.job_id,

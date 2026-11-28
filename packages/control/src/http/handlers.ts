@@ -41,6 +41,7 @@ import {
   one,
   pairFromRow,
   type Row,
+  type RowOf,
   runFromRow,
   screenFromRow,
   sessionFromRow,
@@ -70,9 +71,10 @@ function decodeCursor(cursor: string | undefined): number {
 }
 
 /** Offset pagination with an opaque cursor. `sql` must not have LIMIT/OFFSET. */
-function paginate<T>(ctl: Control, sql: string, args: unknown[], q: { cursor?: string; limit: number }, map: (r: Row) => T) {
+/** One page of `sql`'s rows, mapped. `R` is the row type the query returns (the caller's SQL decides it). */
+function paginate<R, T>(ctl: Control, sql: string, args: unknown[], q: { cursor?: string; limit: number }, map: (r: R) => T) {
   const offset = decodeCursor(q.cursor);
-  const rows = all<Row>(ctl.db, `${sql} LIMIT ? OFFSET ?`, ...args, q.limit + 1, offset);
+  const rows = all<R>(ctl.db, `${sql} LIMIT ? OFFSET ?`, ...args, q.limit + 1, offset);
   const total = one<{ n: number }>(ctl.db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args)!.n;
   const more = rows.length > q.limit;
   return {
@@ -104,13 +106,13 @@ function mapSnapshot(ctl: Control, projectId: string): ApiResponse<'getMap'> {
     map_version: ctl.map.mapVersion(projectId),
     derivation: ctl.map.currentDerivation(projectId),
     screens: ctl.map.screens(projectId),
-    transitions: all<Row>(
+    transitions: all<RowOf<'transitions'>>(
       ctl.db,
       'SELECT * FROM transitions WHERE project_id = ? ORDER BY from_screen_id, action, to_screen_id',
       projectId,
     ).map(transitionFromRow),
-    flows: all<Row>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', projectId).map((r) =>
-      flowFromRow(r, model),
+    flows: all<RowOf<'flows'>>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', projectId).map(
+      (r) => flowFromRow(r, model),
     ),
     open_uncertain_pairs: one<{ n: number }>(
       ctl.db,
@@ -121,16 +123,16 @@ function mapSnapshot(ctl: Control, projectId: string): ApiResponse<'getMap'> {
   };
 }
 
-function observationView(ctl: Control, r: Row) {
-  const m = one<Row>(ctl.db, 'SELECT * FROM screen_members WHERE observation_id = ?', r.id);
+function observationView(ctl: Control, r: RowOf<'observations'>) {
+  const m = one<RowOf<'screen_members'>>(ctl.db, 'SELECT * FROM screen_members WHERE observation_id = ?', r.id);
   return { observation: observationFromRow(r), member: m ? memberFromRow(m) : null };
 }
 
 function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
-  const r = one<Row>(ctl.db, 'SELECT * FROM screens WHERE id = ?', id);
+  const r = one<RowOf<'screens'>>(ctl.db, 'SELECT * FROM screens WHERE id = ?', id);
   if (!r) throw notFound('screen', id);
   const screen: Screen = screenFromRow(r);
-  const obs = all<Row>(
+  const obs = all<RowOf<'observations'>>(
     ctl.db,
     'SELECT o.rowid AS rowid, o.* FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE m.screen_id = ? ORDER BY o.captured_at DESC LIMIT 50',
     id,
@@ -138,11 +140,13 @@ function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
   return {
     screen,
     observations: obs,
-    outgoing: all<Row>(ctl.db, 'SELECT * FROM transitions WHERE from_screen_id = ? ORDER BY traversals DESC, id', id).map(
+    outgoing: all<RowOf<'transitions'>>(ctl.db, 'SELECT * FROM transitions WHERE from_screen_id = ? ORDER BY traversals DESC, id', id).map(
       transitionFromRow,
     ),
-    incoming: all<Row>(ctl.db, 'SELECT * FROM transitions WHERE to_screen_id = ? ORDER BY traversals DESC, id', id).map(transitionFromRow),
-    flows: all<Row>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', screen.project_id)
+    incoming: all<RowOf<'transitions'>>(ctl.db, 'SELECT * FROM transitions WHERE to_screen_id = ? ORDER BY traversals DESC, id', id).map(
+      transitionFromRow,
+    ),
+    flows: all<RowOf<'flows'>>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', screen.project_id)
       .filter((f) => (JSON.parse(f.screen_ids_json) as string[]).includes(id))
       .map((f) => flowFromRow(f, ctl.embedder.model)),
     finding_ids: all<{ id: string }>(ctl.db, 'SELECT id FROM findings WHERE screen_id = ? ORDER BY reported_at DESC', id).map((x) => x.id),
@@ -307,8 +311,12 @@ export const handlers: Handlers = {
       const runs = ids.map((id: string) => ctl.store.run(id)).filter((r: Run) => r.project_id === params.project_id);
       return { items: runs.map((r: Run) => ctl.runMetrics.get(r.id)), page: { next_cursor: null, total: runs.length } };
     }
-    return paginate(ctl, 'SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC, id DESC', [params.project_id], query, (r) =>
-      ctl.runMetrics.get(r.id),
+    return paginate(
+      ctl,
+      'SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC, id DESC',
+      [params.project_id],
+      query,
+      (r: { id: string }) => ctl.runMetrics.get(r.id),
     );
   },
   syncIssues: async (ctl, { params }) => {
@@ -395,7 +403,7 @@ export const handlers: Handlers = {
   getJob: (ctl, { params }) => ctl.store.job(params.job_id),
   listJobSessions: (ctl, { params }) => {
     ctl.store.job(params.job_id);
-    return all<Row>(ctl.db, 'SELECT * FROM sessions WHERE job_id = ? ORDER BY idx', params.job_id).map(sessionFromRow);
+    return all<RowOf<'sessions'>>(ctl.db, 'SELECT * FROM sessions WHERE job_id = ? ORDER BY idx', params.job_id).map(sessionFromRow);
   },
   listSessionSteps: (ctl, { params, query }) => {
     ctl.store.session(params.session_id);
@@ -428,14 +436,16 @@ export const handlers: Handlers = {
       `SELECT o.rowid AS rowid, o.* FROM observations o LEFT JOIN screen_members m ON m.observation_id = o.id${w.sql} ORDER BY o.captured_at, o.id`,
       w.args,
       query,
-      (r) => observationView(ctl, r),
+      (r: RowOf<'observations'>) => observationView(ctl, r),
     );
   },
   listCorrections: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
-    return all<Row>(ctl.db, 'SELECT * FROM corrections WHERE project_id = ? ORDER BY created_at, id', params.project_id).map(
-      correctionFromRow,
-    );
+    return all<RowOf<'corrections'>>(
+      ctl.db,
+      'SELECT * FROM corrections WHERE project_id = ? ORDER BY created_at, id',
+      params.project_id,
+    ).map(correctionFromRow);
   },
   createCorrection: (ctl, { params, body, caller }) => {
     projectExists(ctl, params.project_id);
@@ -448,7 +458,9 @@ export const handlers: Handlers = {
       ['project_id = ?', params.project_id],
       ['status = ?', query.status],
     ]);
-    return all<Row>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(pairFromRow);
+    return all<RowOf<'uncertain_pairs'>>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(
+      pairFromRow,
+    );
   },
   resolveUncertainPair: (ctl, req) => ctl.map.resolvePair(req.params.pair_id, req.body.same, callerName(req)),
   reopenUncertainPair: (ctl, { params }) => ctl.map.reopenPair(params.pair_id),
@@ -465,14 +477,18 @@ export const handlers: Handlers = {
       ['status = ?', query.status],
       ['severity = ?', query.severity],
     ]);
-    return paginate(ctl, `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`, w.args, query, (r) =>
-      findingFromRow(ctl.db, r),
+    return paginate(
+      ctl,
+      `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`,
+      w.args,
+      query,
+      (r: RowOf<'findings'>) => findingFromRow(ctl.db, r),
     );
   },
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   exportReproLog: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
-    const rows = all<Row>(ctl.db, 'SELECT * FROM findings WHERE project_id = ? ORDER BY reported_at, id', params.project_id);
+    const rows = all<RowOf<'findings'>>(ctl.db, 'SELECT * FROM findings WHERE project_id = ? ORDER BY reported_at, id', params.project_id);
     return {
       project_id: params.project_id,
       exported_at: ctl.clock.now().toISOString(),
