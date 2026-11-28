@@ -21,7 +21,7 @@ import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EventBus } from './events.js';
-import { Findings } from './findings/findings.js';
+import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
 import type { FetchLike } from './github/client.js';
@@ -319,6 +319,31 @@ export class Control {
     );
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
+    this.assertWired();
+  }
+
+  /** Throws when a service wired after construction is missing a wire: calls through it would otherwise do nothing. */
+  assertWired(): void {
+    const wires: Record<string, unknown> = {
+      'runs.link': this.runs.link,
+      'runs.instances': this.runs.instances,
+      'runs.reproPlan': this.runs.reproPlan,
+      'runs.reproAnalysis': this.runs.reproAnalysis,
+      'runs.failOnReject': this.runs.failOnReject,
+      'runs.caps': this.runs.caps,
+      'runs.placer': this.runs.placer,
+      'runs.onRunEnded': this.runs.onRunEnded,
+      'runs.visionHealth': this.runs.visionHealth,
+      'caps.actions': this.caps.actions,
+      'usage.onChange': this.usage.onChange,
+      'findings.flow': this.findings.flow === noopFindingsFlow ? null : this.findings.flow,
+      'hosts.agents': this.hosts.agents,
+      'hosts.link': this.hosts.link,
+    };
+    const missing = Object.entries(wires)
+      .filter(([, v]) => v === null || v === undefined)
+      .map(([k]) => k);
+    if (missing.length > 0) throw new Error(`control wiring incomplete: ${missing.join(', ')}`);
   }
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
