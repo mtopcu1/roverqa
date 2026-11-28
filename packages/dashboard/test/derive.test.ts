@@ -80,6 +80,23 @@ describe('findings', () => {
     const base = { repro_attempts: [], history: [], gate: null };
     expect(findingReason({ ...base, status: 'confirmed' })).toBeNull();
     expect(findingReason({ ...base, status: 'filed' })).toBeNull();
+    const ev = (note: string) => ({
+      at: '2026-11-28T10:00:00.000Z',
+      from: 'confirmed' as const,
+      to: 'confirmed' as const,
+      actor: 'control' as const,
+      note,
+    });
+    expect(
+      findingReason({
+        ...base,
+        status: 'confirmed',
+        history: [ev('issue filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min')],
+      }),
+    ).toBe('Not filed: filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min');
+    expect(
+      findingReason({ ...base, status: 'confirmed', history: [ev('auto-file skipped: the run was launched with "File issues" off')] }),
+    ).toBe('Not filed: skipped: the run was launched with "File issues" off');
     const confirmed = b.findings.find((x) => x.status === 'confirmed')!;
     expect(findingReason({ ...confirmed, status: 'repro_queued' })).toBe(
       `Waiting for repro · attempt ${confirmed.repro_attempts.length + 1}/3`,

@@ -38,6 +38,13 @@ import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
 import { AgentScope } from './scope.js';
 
+/** Why control refused an agent's connection (AgentHub.lastReject). */
+export interface AgentRejection {
+  code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error';
+  message: string;
+  at: string;
+}
+
 export interface HubDeps {
   db: Db;
   clock: Clock;
@@ -83,6 +90,7 @@ export class AgentHub implements AgentLink {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   private conns = new Map<string, Conn>();
   private all = new Set<Conn>();
+  private rejections = new Map<string, AgentRejection>();
   private shuttingDown = false;
   private scope: AgentScope;
 
@@ -125,9 +133,17 @@ export class AgentHub implements AgentLink {
     c.ws.close(code, reason.slice(0, 120));
   }
 
-  private reject(c: Conn, code: 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error', message: string, close: number): void {
+  private reject(c: Conn, code: AgentRejection['code'], message: string, close: number): void {
+    // Without this the agent's job later reads as "never connected" (a network problem), and control logs nothing.
+    this.log('warn', 'agent rejected', { code, message, token_id: c.tokenId || null, agent_id: c.agentId });
+    if (c.tokenId) this.rejections.set(c.tokenId, { code, message, at: this.now() });
     this.send(c, 'reject', { code, message, supported_versions: [...SUPPORTED_PROTOCOL_VERSIONS] });
     this.close(c, close, message);
+  }
+
+  /** The last time control refused a connection with this agent token (kept in memory), or null. */
+  lastReject(tokenId: string): AgentRejection | null {
+    return this.rejections.get(tokenId) ?? null;
   }
 
   private onConnection(ws: WebSocket, secret: string | null): void {
@@ -164,6 +180,7 @@ export class AgentHub implements AgentLink {
     if (!this.shuttingDown && c.agentId && this.conns.get(c.agentId) === c) {
       this.conns.delete(c.agentId);
       this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(c.agentId);
+      this.log('info', 'agent disconnected', { agent_id: c.agentId });
       this.d.runs.onAgentOffline(c.agentId);
     }
   }
@@ -279,6 +296,13 @@ export class AgentHub implements AgentLink {
     c.agentId = agentId;
     this.conns.set(agentId, c);
     const row = one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId)!;
+    this.log('info', 'agent connected', {
+      agent_id: agentId,
+      agent_name: row.name,
+      host_id: row.host_id ?? null,
+      version: h.agent_version,
+      resumed: !!prev,
+    });
     this.send(c, 'welcome', {
       protocol_version: PROTOCOL_VERSION,
       agent_id: agentId,
@@ -464,6 +488,7 @@ export class AgentHub implements AgentLink {
       case 'job.accepted':
         return runs.onJobAccepted(agentId, msg.payload.job_id);
       case 'job.rejected':
+        this.log('warn', 'agent rejected job', { agent_id: agentId, job_id: msg.payload.job_id, reason: msg.payload.reason });
         return runs.onJobRejected(agentId, msg.payload.job_id, msg.payload.reason);
       case 'job.status':
         return runs.onJobStatus(agentId, msg.payload.job_id, msg.payload.status, msg.payload.detail);
@@ -580,6 +605,7 @@ export class AgentHub implements AgentLink {
       if (!r?.last_heartbeat_at || Date.parse(r.last_heartbeat_at) < cutoff) {
         this.conns.delete(agentId);
         this.d.db.prepare("UPDATE agents SET status = 'offline' WHERE id = ?").run(agentId);
+        this.log('warn', 'agent offline (missed heartbeats)', { agent_id: agentId, last_heartbeat_at: r?.last_heartbeat_at ?? null });
         this.close(c, 1001, 'missed heartbeats');
         this.d.runs.onAgentOffline(agentId);
       }
