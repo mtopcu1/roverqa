@@ -37,6 +37,7 @@ import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
+import { wired } from '../util/wired.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
 
 type HostControlType = HostControlMessage['type'];
@@ -441,7 +442,7 @@ export class Hosts {
       .prepare('UPDATE hosts SET name = ?, max_agents = ?, draining = ?, agent_image = ? WHERE id = ?')
       .run(next.name, next.max_agents, next.draining, next.agent_image, hostId);
     if (next.agent_image !== r.agent_image) this.startErrors.delete(hostId);
-    this.link?.send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
+    wired(this.link, 'hosts.link').send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
     this.d.runs.tick();
     return this.get(hostId);
   }
@@ -451,7 +452,7 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.doctorRequests.set(hostId, request_id);
-    return { queued: this.link!.send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
+    return { queued: wired(this.link, 'hosts.link').send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
   }
 
   requestUpdate(hostId: string, version: string | null): { queued: boolean } {
@@ -462,7 +463,7 @@ export class Hosts {
     const repo = (this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE).replace(/:[^:/]+$/, '');
     const update = { requested_at: this.now(), requested_version: version, state: 'requested' as const, detail: null };
     this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(update), hostId);
-    const queued = this.link!.send(hostId, 'host.update', {
+    const queued = wired(this.link, 'hosts.link').send(hostId, 'host.update', {
       request_id,
       agent_image: r.agent_image,
       supervisor_image: version ? `${repo}:${version}` : null,
@@ -749,7 +750,8 @@ export class Hosts {
     for (const s of all<SlotRow>(this.d.db, "SELECT * FROM host_slots WHERE state = 'stopping' ORDER BY ended_at")) {
       const age = now - Date.parse(s.ended_at ?? s.created_at);
       if (age < grace) continue;
-      if (this.connected(s.host_id)) this.link!.send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
+      if (this.connected(s.host_id))
+        wired(this.link, 'hosts.link').send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
       else if (age > 2 * grace) this.finalize(s);
     }
   }
