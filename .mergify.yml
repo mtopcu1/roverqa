@@ -36,8 +36,9 @@ queue_rules:
       - check-success=check
       - check-success=e2e
     merge_method: squash
-    batch_size: 2
-    batch_max_wait_time: 2 min
+    # Fix waves open many small PRs: test up to 5 together on top of main; a red batch is split to find the culprit.
+    batch_size: 5
+    batch_max_wait_time: 5 min
 
 pull_request_rules:
   - name: never queue held PRs
