@@ -18,6 +18,7 @@ import {
   JOIN_TOKEN_TTL_MS,
   type LiveEvent,
   type MapCorrection,
+  mergePatch,
   type OperationId,
   type ReproAnalysis,
   reproLayerState,
@@ -601,7 +602,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       token: { ok: true, kind: 'pat', expires_at: null, detail: 'token valid', note: null },
     }),
     updateSettings: (a) => {
-      settings = Settings.parse({ ...settings, ...a.body });
+      settings = Settings.parse(mergePatch(settings, a.body));
       return settings;
     },
     checkBrain: () => ({
