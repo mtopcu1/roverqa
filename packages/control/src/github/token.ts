@@ -16,7 +16,7 @@ import type { Redactor } from '../credentials/redact.js';
 import { ControlError } from '../util/errors.js';
 import { type AppCredentials, type AppSecretStore, readAppCredentials } from './app/credentials.js';
 import { appJwt } from './app/jwt.js';
-import type { FetchLike } from './client.js';
+import { type FetchLike, githubFetch } from './client.js';
 import { noGitHubRepo } from './errors.js';
 
 export interface GitHubAuth {
@@ -115,16 +115,10 @@ export class GitHubTokenProvider {
 
   /** JWT-authenticated request to an /app/* (or /repos/…/installation) endpoint. */
   async appRequest<T>(app: AppCredentials, method: string, path: string, body?: unknown): Promise<{ status: number; data: T | null }> {
-    const res = await this.d.fetch(`${this.d.apiBase}${path}`, {
+    const res = await githubFetch(this.d.fetch, `${this.d.apiBase}${path}`, {
       method,
-      headers: {
-        authorization: `Bearer ${appJwt(app.id, app.pem, this.d.now())}`,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'roverqa',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      token: appJwt(app.id, app.pem, this.d.now()),
+      body,
     });
     const data = res.status === 204 ? null : ((await res.json().catch(() => null)) as T | null);
     return { status: res.status, data };
