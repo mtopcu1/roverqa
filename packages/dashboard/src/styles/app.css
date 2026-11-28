@@ -2794,6 +2794,13 @@ fieldset.seg {
     inset 0 0 0 1px var(--accent-default);
 }
 
+/* Muted text loses contrast on the accent tint: rows and cards on it use secondary text instead. */
+.finding-row.confirmed .meta,
+.finding-row.confirmed .muted,
+.type-card.selected .type-desc {
+  color: var(--text-secondary);
+}
+
 .finding-detail.confirmed {
   border-color: var(--accent-default);
   box-shadow: inset 0 3px 0 var(--accent-default);

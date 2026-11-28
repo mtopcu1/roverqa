@@ -168,6 +168,14 @@ curl -s "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" \
 
 Running jobs keep their values; the next job uses the new ones.
 
+## Accessibility
+
+The dashboard follows these rules in every theme:
+
+| What | How the dashboard does it |
+|---|---|
+| Text contrast | All text, hints included, keeps 4.5:1 or more on its background (WCAG AA) |
+
 ## Check it works
 
 ```bash
