@@ -102,6 +102,7 @@ Same for all three modes:
 | Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
 | Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
+| Repro job fails: `stopped, but the repro did not stop within N s` | The repro was stopped (deadline or a manual stop) while a browser or brain call hung. The finding is retried later. If it keeps happening, check the app for a dialog that blocks the page, and the vision endpoint's response times. |
 | By-design behaviour keeps coming back | Label the issue `rover:intended`, or add a known limit. |
 
 ## Agent hosts
