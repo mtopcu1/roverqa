@@ -7,7 +7,6 @@ import { promisify } from 'node:util';
 import {
   type ApiResponse,
   appInstanceProblems,
-  type LiveEvent,
   MIN_VISION_CONTEXT_TOKENS,
   mergePatch,
   type OperationId,
@@ -24,6 +23,7 @@ import { SESSION_COOKIE } from '../auth.js';
 import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
+import { LiveQueue } from '../events.js';
 import { noGitHubRepo } from '../github/errors.js';
 import { probeVisionModels } from '../health/checks.js';
 import { healthHandlers } from '../health/http.js';
@@ -559,33 +559,34 @@ export const handlers: Handlers = {
           ? !ctl.auth.token(caller.token_id)?.revoked_at
           : false;
     return streamSSE(c, async (stream) => {
-      const pending: LiveEvent[] = [];
       let wake: (() => void) | null = null;
-      const unsubscribe = ctl.bus.subscribe(params.project_id!, (e) => {
-        pending.push(e);
-        wake?.();
-      });
       let open = true;
+      // Bounded: a client that stops reading is dropped (and reconnects) instead of queueing without limit.
+      const pending = new LiveQueue(ctl.bus, params.project_id!, {
+        onEvent: () => wake?.(),
+        onOverflow: () => {
+          open = false;
+          stream.abort();
+        },
+      });
       stream.onAbort(() => {
         open = false;
-        unsubscribe();
+        pending.close();
         wake?.();
       });
       await stream.writeSSE({ event: 'ready', data: JSON.stringify({ map_version: ctl.map.mapVersion(params.project_id!) }) });
       while (open) {
         if (!stillAllowed()) break;
-        while (pending.length > 0) {
-          const e = pending.shift()!;
-          await stream.writeSSE({ event: e.type, data: JSON.stringify(e) });
-        }
+        for (let e = pending.next(); e && open; e = pending.next()) await stream.writeSSE(e);
         await new Promise<void>((r) => {
           wake = r;
           const t = setTimeout(r, 15_000);
           t.unref?.();
         });
         wake = null;
-        if (open && pending.length === 0) await stream.write(': keepalive\n\n');
+        if (open && pending.size === 0) await stream.write(': keepalive\n\n');
       }
+      pending.close();
     });
   },
 
