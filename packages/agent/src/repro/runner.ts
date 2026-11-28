@@ -4,6 +4,7 @@
 // and the screen is checked before the trigger. When the path breaks, the attempt is redone with AI-located steps
 // from the break on; if that breaks too, an optional brain-guided attempt (signed in first) reproduces from the
 // reported steps. An attempt that never reaches the trigger is `inconclusive` with a reason, never `not_reproduced`.
+
 import { execFile } from 'node:child_process';
 import type {
   JobAssignment,
@@ -15,6 +16,7 @@ import type {
   SetupAction,
   UsageRecord,
 } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { z } from 'zod';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
@@ -432,7 +434,7 @@ export class ReproRunner {
       try {
         err = await this.runStep(h, s, aiFrom !== null && i >= aiFrom, i);
       } catch (e) {
-        err = (e as Error).message;
+        err = errorMessage(e);
       }
       if (err) return { ok: false, at: i, why: err };
       if (s.trigger && this.measured) continue;
@@ -549,7 +551,7 @@ export class ReproRunner {
           ? await this.askChange(h, before, secondClickQuestion(t.prompt, this.plan.expected))
           : await this.askEnabled(before, t);
     } catch (e) {
-      return out('inconclusive', `vision check failed: ${(e as Error).message}`.slice(0, 300));
+      return out('inconclusive', `vision check failed: ${errorMessage(e)}`.slice(0, 300));
     }
     if (vc?.answer === 'yes') return out('reproduced', undefined, vc);
     m.conflict =
@@ -721,7 +723,7 @@ export class ReproRunner {
         }
         return done({ mode, note: r.why, outcome: 'inconclusive', reason: this.reasonFor(r), failed_at_step: r.at, vision_check: null });
       } catch (e) {
-        return done({ mode, note: (e as Error).message.slice(0, 500), outcome: 'error', failed_at_step: null, vision_check: null });
+        return done({ mode, note: errorMessage(e).slice(0, 500), outcome: 'error', failed_at_step: null, vision_check: null });
       } finally {
         if (h) await closeWithin(h, undefined, (m) => this.log(m));
       }

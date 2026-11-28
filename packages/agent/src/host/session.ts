@@ -7,6 +7,7 @@ import {
   BrainConfig,
   DEFAULT_TIMEOUTS,
   type ElementOutcome,
+  errorMessage,
   type FindingKind,
   type FindingTiming,
   GRACE_CHECK_MS,
@@ -398,7 +399,7 @@ export class SessionHost {
       this.offlineLogged = true;
       return 'offline';
     }
-    const msg = maskCredentials(e instanceof Error ? e.message : String(e), this.ctx.credentials);
+    const msg = maskCredentials(errorMessage(e), this.ctx.credentials);
     this.ctx.log?.(`control error on ${method}: ${msg}`.slice(0, 500));
     return 'error';
   }

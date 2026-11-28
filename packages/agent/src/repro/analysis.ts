@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   type AnalysisStep,
+  errorMessage,
   type JobAssignment,
   type ReproAnalysisRequest,
   type ReproAnalysisResult,
@@ -149,7 +150,7 @@ export function parseAnalysisAnswer(text: string | null, r: ReproAnalysisRequest
   try {
     j = jsonIn(text);
   } catch (e) {
-    return { candidates: [], error: (e as Error).message };
+    return { candidates: [], error: errorMessage(e) };
   }
   const raw = Array.isArray(j) ? j : (j as { candidates?: unknown }).candidates;
   if (!Array.isArray(raw)) return { candidates: [], error: 'the brain answered JSON without "candidates"' };
@@ -297,7 +298,7 @@ export async function runReproAnalysisJob(d: AnalysisJobDeps): Promise<AnalysisJ
       ...(d.isStopped ? { isStopped: d.isStopped } : {}),
     });
   } catch (e) {
-    answer = { text: null, error: (e as Error).message.slice(0, 500), results: [] };
+    answer = { text: null, error: errorMessage(e).slice(0, 500), results: [] };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

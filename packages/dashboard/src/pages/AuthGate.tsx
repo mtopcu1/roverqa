@@ -1,4 +1,5 @@
 // Shows the admin login when control answers 401; renders the app otherwise. Fixture mode is always signed in.
+import { errorMessage } from '@roverqa/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { BrandLockup } from '../components/Brand.js';
@@ -21,7 +22,7 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
       await api.call('login', { body: { password } });
       await qc.invalidateQueries();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     }
   };
   return (

@@ -1,5 +1,7 @@
 // Small shared components: Badge, Card, PageHead, Kpi, BlobImg, states.
+
 import type { ImageRef } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
@@ -92,7 +94,7 @@ export function Loading({ what = 'Loading' }: { what?: string }) {
 
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
-  return <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div>;
+  return <div className="notice danger">{errorMessage(error)}</div>;
 }
 
 export function Empty({ children }: { children: ReactNode }) {

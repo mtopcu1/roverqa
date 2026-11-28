@@ -5,6 +5,7 @@ import {
   type ApiBody,
   type AppAssignment,
   type ControlMessage,
+  errorMessage,
   type Job,
   type JobAppInstance,
   type JobAssignment,
@@ -390,7 +391,7 @@ export class Runs {
       ...job,
       status: 'failed',
       ended_at: this.now(),
-      outcome_summary: `cannot assign: ${(e as Error).message}`.slice(0, 500),
+      outcome_summary: `cannot assign: ${errorMessage(e)}`.slice(0, 500),
     });
   }
 

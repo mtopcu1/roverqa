@@ -2,7 +2,9 @@
 // reporting step, so the agent can replay them deterministically on a fresh app (spec §9.2, brief W2).
 // Long sessions are cut to the last MAX_REPRO_STEPS steps; in front: the session's recorded preamble (e.g. sign-in
 // with its inputs) and the shortest known route from where it ends.
+
 import type { ReplayAction, ReproStep, Step } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Memory, RouteOptions } from '../memory/memory.js';
 import { all, one, type Row, stepFromRow } from '../store/rows.js';
@@ -207,7 +209,7 @@ export function routeSteps(memory: Route, from: string | null, to: string, names
   try {
     r = memory.route({ from_screen_id: from, to_screen_id: to }, { noBack: true });
   } catch (e) {
-    throw new NoRouteError(e instanceof Error ? e.message : String(e));
+    throw new NoRouteError(errorMessage(e));
   }
   if (from !== null && r.from_start) throw new NoRouteError(`no known route from ${from} to ${to}`);
   return r.path.map((hop) => {

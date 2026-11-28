@@ -35,3 +35,20 @@ export function makeLogger(component: string, o: LoggerOptions = {}): Logger {
   if (!valid) log('warn', 'ROVERQA_LOG_LEVEL must be debug, info, warn or error; using info', { value: raw });
   return log;
 }
+
+/**
+ * Text for anything thrown: an Error's message (its name when the message is empty), a string as is, the `message` of
+ * an error-like object, else its JSON. Use this rather than casting to Error, whose message is `undefined` for a non-Error throw.
+ */
+export function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message || e.name;
+  if (typeof e === 'string') return e;
+  if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') return (e as { message: string }).message;
+  try {
+    const json = JSON.stringify(e);
+    if (json !== undefined) return json;
+  } catch {
+    // circular: fall through
+  }
+  return String(e);
+}

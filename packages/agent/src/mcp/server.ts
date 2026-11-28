@@ -2,7 +2,7 @@
 // each call to a handler. In production the handler is the IPC bridge to the long-lived `run` process.
 // Rule: outputs are text only. Nothing here can return an image or base64 data (see assertTextOnly).
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { MCP_TOOL_NAMES, MCP_TOOLS, type McpToolName } from '@roverqa/shared';
+import { errorMessage, MCP_TOOL_NAMES, MCP_TOOLS, type McpToolName } from '@roverqa/shared';
 import { AGENT_VERSION } from '../transport/client.js';
 
 export interface ToolReply {
@@ -31,7 +31,7 @@ export function createMcpServer(handler: ToolHandler): McpServer {
       try {
         reply = await handler(name, args);
       } catch (e) {
-        reply = { text: `Tool error: ${(e as Error).message}`, isError: true };
+        reply = { text: `Tool error: ${errorMessage(e)}`, isError: true };
       }
       return { content: [{ type: 'text' as const, text: assertTextOnly(reply.text) }], isError: reply.isError };
     });

@@ -10,6 +10,7 @@
 // Verification jobs are ordinary queued repro jobs (kind 'repro', no run). Runs asks `reproAssignment()` for the plan
 // when it hands a job to an agent, so the path is built from the current map right before it runs. The verdict is
 // taken when the layers reach one (job.updated events, repro.analysis messages).
+
 import type {
   Finding,
   FindingSighting,
@@ -21,6 +22,7 @@ import type {
   ReproAnalysisRequest,
   ReproAnalysisResult,
 } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
@@ -423,7 +425,7 @@ export class FindingsPipeline implements FindingsFlow {
     try {
       await this.afterReproduced(id);
     } catch (e) {
-      const note = `confirmation step failed: ${e instanceof Error ? e.message : String(e)}; the sweep retries it`;
+      const note = `confirmation step failed: ${errorMessage(e)}; the sweep retries it`;
       this.log('warn', 'confirmation of a reproduced finding failed; the sweep retries it', { finding_id: id, error: String(e) });
       this.f.note(id, 'control', note);
     }
@@ -438,7 +440,7 @@ export class FindingsPipeline implements FindingsFlow {
     try {
       await this.file(id, null);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = errorMessage(e);
       this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: id, attempt, error: msg });
       let note: string;
       if (!transientFilingError(e)) note = `issue filing failed: ${msg}; fix it, then use File issue`;
@@ -585,7 +587,7 @@ export class FindingsPipeline implements FindingsFlow {
             out.finished++;
           }
         } catch (e) {
-          out.errors.push({ finding_id: f.id, message: e instanceof Error ? e.message : String(e) });
+          out.errors.push({ finding_id: f.id, message: errorMessage(e) });
         }
       });
     }
@@ -600,7 +602,7 @@ export class FindingsPipeline implements FindingsFlow {
       try {
         await this.syncIssues(p.id);
       } catch (e) {
-        this.log('warn', 'issue sync skipped', { project_id: p.id, error: e instanceof Error ? e.message : String(e) });
+        this.log('warn', 'issue sync skipped', { project_id: p.id, error: errorMessage(e) });
       }
     }
   }

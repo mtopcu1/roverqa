@@ -1,3 +1,4 @@
+import { errorMessage } from '@roverqa/shared';
 // Client for control's "Connect GitHub" routes (/api/github/*, outside the /api/v1 contract; see
 // packages/control/src/http/github-app.ts). In fixture mode the sample data answers instead; `?gh=app|pat|none`
 // picks which connection state the page shows.
@@ -45,7 +46,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
-    throw new Error(`Cannot reach control: ${(e as Error).message}`);
+    throw new Error(`Cannot reach control: ${errorMessage(e)}`);
   }
   const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
   if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);

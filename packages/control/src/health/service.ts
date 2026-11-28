@@ -1,8 +1,9 @@
 // Runs the health checks: all of them every 60 s (start()) and on demand (POST /health/run), keeps the latest
 // result per check and publishes `health.updated` to the live feed.
+
 import { createHash } from 'node:crypto';
-import type { HealthCheck, HealthReport, HealthStatus, HealthSummary } from '@roverqa/shared';
-import type { LogFn } from '../credentials/redact.js';
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
 import { all } from '../store/rows.js';
@@ -63,7 +64,7 @@ export class HealthService {
     private d: CheckDeps,
     private store: RawStore,
     private bus: EventBus,
-    private log: LogFn = () => {},
+    private log: Logger = () => {},
   ) {
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
@@ -173,7 +174,7 @@ export class HealthService {
       ]);
       clearTimeout(timer);
     } catch (e) {
-      r = { status: 'fail', detail: `check crashed: ${(e as Error).message}` };
+      r = { status: 'fail', detail: `check crashed: ${errorMessage(e)}` };
     }
     return this.record(def, r, Math.max(0, Date.now() - t0));
   }
@@ -288,7 +289,7 @@ export class HealthService {
   /** Re-run everything every 60 s (server only; tests call run()). */
   start(intervalMs = HEALTH_INTERVAL_MS): void {
     if (this.timer) return;
-    const tick = () => void this.run(null, false).catch((e) => this.log('error', 'health run failed', { error: (e as Error).message }));
+    const tick = () => void this.run(null, false).catch((e) => this.log('error', 'health run failed', { error: errorMessage(e) }));
     tick();
     this.timer = setInterval(tick, intervalMs);
     this.timer.unref();

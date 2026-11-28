@@ -11,6 +11,7 @@
 //   POST   /api/github/test-issue     → file "Rover QA connection test", close it, return the link
 //
 // Secrets (the app's key, webhook secret, tokens) never appear in a response, a redirect URL or a log line.
+import { errorMessage } from '@roverqa/shared';
 import type { Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -72,7 +73,7 @@ function errorJson(c: Context, ctl: Control, e: unknown): Response {
   if (e instanceof ControlError) return c.json(e.toBody(), e.status as 400);
   if (e instanceof z.ZodError)
     return c.json({ error: { code: 'bad_request', message: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') } }, 400);
-  ctl.log('error', 'github app route failed', { error: String((e as Error)?.message ?? e) });
+  ctl.log('error', 'github app route failed', { error: errorMessage(e) });
   return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
 }
 
@@ -117,7 +118,7 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
         headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'roverqa' },
       });
     } catch (e) {
-      ctl.log('warn', 'GitHub app manifest conversion failed', { error: String((e as Error)?.message ?? e) });
+      ctl.log('warn', 'GitHub app manifest conversion failed', { error: errorMessage(e) });
       return back(c, { github_error: 'Control could not reach GitHub to finish creating the app.' });
     }
     if (res.status !== 201) {
@@ -161,7 +162,7 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
         if (!id) return back(c, { github_error: `${app.slug} is not installed yet. Install it, then reload.` });
       }
     } catch (e) {
-      ctl.log('warn', 'GitHub installation lookup failed', { error: String((e as Error)?.message ?? e) });
+      ctl.log('warn', 'GitHub installation lookup failed', { error: errorMessage(e) });
       return back(c, { github_error: 'Control could not reach GitHub to confirm the installation.' });
     }
     writeAppSecret(ctl.secrets, 'installationId', id);
@@ -213,7 +214,7 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
         };
       } catch (e) {
         out.mode = app ? 'app' : 'none';
-        out.token = { ok: false, kind: null, expires_at: null, detail: (e as Error).message, note: null };
+        out.token = { ok: false, kind: null, expires_at: null, detail: errorMessage(e), note: null };
       }
       return out;
     }),

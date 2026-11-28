@@ -1,6 +1,15 @@
 // Typed API client built from the contract's route table (`API_ROUTES`). Both the HTTP client (real control) and the
 // fixture adapter implement the same `Api` interface, so views never know which one they talk to.
-import { type ApiBody, ApiError, type ApiResponse, type ApiRoute, getRoute, LiveEvent, type OperationId } from '@roverqa/shared';
+import {
+  type ApiBody,
+  ApiError,
+  type ApiResponse,
+  type ApiRoute,
+  errorMessage,
+  getRoute,
+  LiveEvent,
+  type OperationId,
+} from '@roverqa/shared';
 import type { z } from 'zod';
 
 type RouteOf<O extends OperationId> = Extract<ApiRoute, { operationId: O }>;
@@ -126,7 +135,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
           body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
         });
       } catch (e) {
-        throw new ApiRequestError(0, 'network', `Cannot reach control: ${(e as Error).message}`);
+        throw new ApiRequestError(0, 'network', `Cannot reach control: ${errorMessage(e)}`);
       }
       const text = await res.text();
       const json: unknown = text ? safeJson(text) : null;

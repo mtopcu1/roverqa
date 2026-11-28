@@ -2,7 +2,7 @@
 // in an appendix). Against control it is the
 // auth'd route GET /api/v1/findings/{id}/repro.pdf (same-origin session, cached there by evidence hash). In fixture
 // mode there is no server, so the same builder runs in the browser on the sample data.
-import { type AppendixStep, type EvidenceStep, type Finding, reproPdfFileName } from '@roverqa/shared';
+import { type AppendixStep, type EvidenceStep, errorMessage, type Finding, reproPdfFileName } from '@roverqa/shared';
 import { useState } from 'react';
 import type { Api } from '../../data/api.js';
 import { DownloadIcon } from '../viewer/icons.js';
@@ -79,7 +79,7 @@ export function ReproPdfButton({
       save(url, name);
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

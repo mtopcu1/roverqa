@@ -25,6 +25,8 @@ import {
   imageRepository,
   JOIN_TOKEN_TTL_MS,
   type Job,
+  type Logger,
+  type LogLevel,
   MANUAL_HOST_ID,
   type UpdateHostRequest,
 } from '@roverqa/shared';
@@ -72,7 +74,7 @@ export interface HostsDeps {
   supervisorImage?: string;
   /** Live feed: `host.updated` whenever a host's view changes (containers, status, settings). */
   bus?: EventBus;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
 }
 
 /**
@@ -155,7 +157,7 @@ export class Hosts {
   private ms() {
     return this.d.clock.now().getTime();
   }
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
   private row(hostId: string): Row {

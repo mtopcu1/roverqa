@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type AgentSession, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
@@ -130,7 +130,7 @@ export class JobRunner {
     } catch (e) {
       // A full disk, a bad temp dir or a bridge that can't listen: the job never starts, so say why and end it here.
       releaseSecrets();
-      const detail = `job setup failed: ${(e as Error).message}`.slice(0, 500);
+      const detail = `job setup failed: ${errorMessage(e)}`.slice(0, 500);
       this.log(detail);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
       return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
@@ -184,7 +184,7 @@ export class JobRunner {
       }
     } catch (e) {
       status = 'failed';
-      detail = (e as Error).message.slice(0, 500);
+      detail = errorMessage(e).slice(0, 500);
       this.log(`job failed: ${detail}`);
     } finally {
       // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.

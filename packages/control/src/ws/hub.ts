@@ -13,6 +13,9 @@ import {
   CloseCode,
   ControlMessage,
   DURABLE_AGENT_MESSAGES,
+  errorMessage,
+  type Logger,
+  type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
   PROTOCOL_VERSION,
   type ReproProgress,
@@ -54,7 +57,7 @@ export interface HubDeps {
   helloTimeoutMs?: number;
   /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
   reproProgress?: (p: ReproProgress) => void;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -94,7 +97,7 @@ export class AgentHub implements AgentLink {
   private now() {
     return this.d.clock.now().toISOString();
   }
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
 
@@ -152,8 +155,7 @@ export class AgentHub implements AgentLink {
   }
 
   private fail(c: Conn, e: unknown): void {
-    const message =
-      e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : String((e as Error)?.message ?? e);
+    const message = e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
     this.log('warn', 'agent protocol error', { agent_id: c.agentId, message });
     this.close(c, CloseCode.protocolError, message);
   }
@@ -468,7 +470,7 @@ export class AgentHub implements AgentLink {
           ? { code: 'invalid_params' as const, message: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
           : e instanceof ControlError
             ? { code: rpcCode(e.code), message: e.message }
-            : { code: 'internal' as const, message: String((e as Error)?.message ?? e) };
+            : { code: 'internal' as const, message: errorMessage(e) };
       if (error.code === 'internal') this.log('error', 'rpc failed', { method, error: error.message });
       this.send(c, 'rpc.response', { request_id: requestId, ok: false, error });
     }

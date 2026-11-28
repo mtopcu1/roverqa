@@ -2,7 +2,7 @@
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
 import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
-import { type HealthStatus, type Host, MANUAL_HOST_ID, type ProjectConfig, type VisionEndpoint } from '@roverqa/shared';
+import { errorMessage, type HealthStatus, type Host, MANUAL_HOST_ID, type ProjectConfig, type VisionEndpoint } from '@roverqa/shared';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -57,9 +57,10 @@ export const HEALTH_MIN_CONTEXT = 24_000;
 const MB = 1024 * 1024;
 const fmtBytes = (n: number) => (n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : `${Math.round(n / MB)} MB`);
 const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+/** An error as check text: "timed out" for a timeout, a network error's code (ECONNREFUSED), else its message. */
 const errText = (e: unknown) => {
-  const err = e as Error & { cause?: { code?: string } };
-  return err.name === 'TimeoutError' ? 'timed out' : (err.cause?.code ?? err.message ?? String(e));
+  const err = e as { name?: unknown; cause?: { code?: string } } | null;
+  return err?.name === 'TimeoutError' ? 'timed out' : (err?.cause?.code ?? errorMessage(e));
 };
 
 // ------------------------------------------------------------------------------------------- control

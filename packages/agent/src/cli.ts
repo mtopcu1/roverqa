@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { makeLogger } from '@roverqa/shared';
 import { runAgent } from './agent.js';
 import { loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
@@ -97,7 +98,8 @@ async function main(argv: string[]): Promise<number> {
       mcpCommand: { command: process.execPath, args: [...process.execArgv, process.argv[1]!, 'mcp'] },
       once: values.once ?? false,
       maxMinutes: values['max-minutes'] ? Number(values['max-minutes']) : null,
-      log,
+      // One JSON line per entry with its level, like control and the host supervisor.
+      log: makeLogger('agent'),
       claudeVersion,
     });
     return result && result.status === 'failed' ? 1 : 0;

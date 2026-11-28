@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import {
   type ApiResponse,
   appInstanceProblems,
+  errorMessage,
   type LiveEvent,
   MIN_VISION_CONTEXT_TOKENS,
   type OperationId,
@@ -172,7 +173,7 @@ async function visionHealth(ctl: Control, endpointId: string): Promise<ApiRespon
       context = model?.max_model_len ?? null;
     }
   } catch (e) {
-    problems.push(`unreachable: ${(e as Error).message}`);
+    problems.push(`unreachable: ${errorMessage(e)}`);
   }
   const effective = context ?? ep.max_context_tokens;
   if (effective < MIN_VISION_CONTEXT_TOKENS) problems.push(`context ${effective} is below the ${MIN_VISION_CONTEXT_TOKENS} minimum`);

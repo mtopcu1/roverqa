@@ -1,5 +1,5 @@
 // Host doctor: the supervisor's own checks plus `roverqa-agent doctor` run in a throwaway agent container.
-import { type DoctorCheck, HOST_CONTAINER_LABELS, type HostDoctorReport, worstStatus } from '@roverqa/shared';
+import { type DoctorCheck, errorMessage, HOST_CONTAINER_LABELS, type HostDoctorReport, worstStatus } from '@roverqa/shared';
 import { z } from 'zod';
 import type { Docker } from './docker.js';
 
@@ -87,7 +87,7 @@ export async function runHostDoctor(d: DoctorDeps, image: string | null): Promis
     checks.push({
       check: 'docker',
       status: 'fail',
-      detail: (e as Error).message,
+      detail: errorMessage(e),
       fix: 'Start the supervisor with -v /var/run/docker.sock:/var/run/docker.sock and check that Docker runs.',
     });
     return done();
@@ -109,7 +109,7 @@ export async function runHostDoctor(d: DoctorDeps, image: string | null): Promis
     checks.push({
       check: 'agent image',
       status: 'fail',
-      detail: (e as Error).message,
+      detail: errorMessage(e),
       fix: 'Push the image to a registry this host can pull from (docker login on the host), or docker load it.',
     });
     return done();
@@ -164,7 +164,7 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
       {
         check: 'agent doctor',
         status: 'fail',
-        detail: (e as Error).message,
+        detail: errorMessage(e),
         fix: 'Check that the agent image is built FROM roverqa/agent.',
       },
     ];

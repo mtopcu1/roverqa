@@ -8,6 +8,7 @@ import {
   AgentMessage as AgentMessageSchema,
   ControlMessage,
   DURABLE_CONTROL_MESSAGES,
+  errorMessage,
   PROTOCOL_VERSION,
   RPC_METHODS,
   type RpcMethod,
@@ -149,7 +150,7 @@ export class ControlClient extends EventEmitter {
         try {
           frame = ControlMessage.parse(JSON.parse(String(data)));
         } catch (e) {
-          this.log('warn', `dropping invalid control frame: ${(e as Error).message.slice(0, 200)}`);
+          this.log('warn', `dropping invalid control frame: ${errorMessage(e).slice(0, 200)}`);
           return;
         }
         if (frame.type === 'welcome' && !settled) {
@@ -189,7 +190,7 @@ export class ControlClient extends EventEmitter {
     this.backoff = Math.min(r?.maxMs ?? 30_000, Math.max(1, this.backoff * 2));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connect().catch((e) => this.log('warn', `reconnect failed: ${(e as Error).message}`));
+      this.connect().catch((e) => this.log('warn', `reconnect failed: ${errorMessage(e)}`));
     }, delay);
   }
 

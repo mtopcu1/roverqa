@@ -6,7 +6,7 @@
 // Actions: stop_run (that run: queued jobs cancelled, running jobs finish their step), pause_fleet (no new jobs,
 // running jobs finish their step and stop; queued jobs wait), no_new_jobs (queued jobs wait). The fleet state is
 // the strongest active action.
-import type { Job, UsageCapState, UsageCapTrip } from '@roverqa/shared';
+import type { Job, Logger, UsageCapState, UsageCapTrip } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { SettingsStore } from '../settings.js';
@@ -65,7 +65,7 @@ export class UsageCapService {
     private clock: Clock,
     private settings: SettingsStore,
     private bus: EventBus,
-    private log: (msg: string) => void = () => {},
+    private log: Logger = () => {},
   ) {}
 
   // ------------------------------------------------------------------------------------------- measures
@@ -222,7 +222,8 @@ export class UsageCapService {
     const state = UsageCapService.stateOf(this.activeRows());
     for (const t of changes) {
       this.bus.publish(null, { type: 'usage.cap', trip: t, state });
-      this.log(t.cleared_at ? `usage cap cleared: ${t.cap}` : `usage cap reached: ${t.reason} → ${t.action}`);
+      if (t.cleared_at) this.log('info', `usage cap cleared: ${t.cap}`);
+      else this.log('warn', `usage cap reached: ${t.reason} → ${t.action}`, { cap: t.cap, action: t.action });
     }
     // Act after recording, so a re-entrant tick sees the cap as active and doesn't act twice.
     for (const t of tripped) {

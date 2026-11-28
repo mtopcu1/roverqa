@@ -1,7 +1,7 @@
 // roverqa-host: `run` (default; join on first start, then serve control) and `version`.
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { makeLogger } from '@roverqa/shared';
+import { errorMessage, makeLogger } from '@roverqa/shared';
 import { DEFAULT_DOCKER_SOCKET, Docker, unixTransport } from './docker.js';
 import { parseEnv } from './env.js';
 import { DEFAULT_STATE_DIR, Supervisor } from './supervisor.js';
@@ -64,7 +64,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     env = parseEnv(process.env);
   } catch (e) {
-    log('error', `bad environment: ${(e as Error).message}`);
+    log('error', `bad environment: ${errorMessage(e)}`);
     return 2;
   }
   const sup = new Supervisor({

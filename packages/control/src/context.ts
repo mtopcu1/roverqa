@@ -8,6 +8,7 @@ import {
   ControlConfig as ControlConfigSchema,
   HELLO_TIMEOUT_MS,
   type JobAssignment,
+  type Logger,
   makeLogger,
 } from '@roverqa/shared';
 import { Auth } from './auth.js';
@@ -74,7 +75,7 @@ export interface ControlOptions {
   blobMinFreeBytes?: number;
   /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
   supervisorImage?: string;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
   /** HTTP client for health checks (tests inject a fake; no network in CI). */
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
@@ -173,7 +174,7 @@ export class Control {
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
-    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, (m) => this.log('warn', m));
+    this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
     this.appInstances = new AppInstances({
       db: this.db,
