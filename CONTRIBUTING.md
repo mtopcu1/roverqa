@@ -33,6 +33,7 @@ CI runs these on every pull request. Run them locally before you push.
 | `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests |
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
 | Runner guard | `node scripts/ci/check-runs-on.mjs` | Part of `check`: every `runs-on` that can pick a self-hosted runner sends fork PRs to GitHub-hosted runners |
+| `mutation` | `node stryker/run.mjs --base origin/main` | Only when a decision module changes: Stryker mutates the changed lines; see [Mutation tests](#mutation-tests) |
 | `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
 | `gitleaks` | `gitleaks git .` (optional locally) | Secret scan over the PR's commits, rules in `.gitleaks.toml` |
 | `vale`, `markdownlint`, `docs-gen-drift`, `review-dates` | `pnpm docs:lint && pnpm docs:gen:check && pnpm docs:review-dates` | Docs prose style, Markdown structure, reference tables generated from the code (`pnpm docs:gen` rewrites them), and each user doc's `reviewed:` date. See [docs/STYLE.md](docs/STYLE.md#check-the-docs) |
@@ -52,7 +53,7 @@ By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository varia
 
 | Variable | Jobs | Example value |
 |---|---|---|
-| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `links`, `private-terms`, `gitleaks` and the docs jobs | `["self-hosted","<LABEL>"]` |
+| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `links`, `private-terms`, `gitleaks`, the docs jobs and the mutation `gate` | `["self-hosted","<LABEL>"]` |
 | `RQ_RUNS_ON_E2E` | `e2e` only | `["self-hosted","<E2E_LABEL>"]` |
 
 - `<LABEL>`: a label every runner in the pool has.
@@ -86,6 +87,46 @@ The value is a JSON `runs-on` value: a string or a list of labels. The release w
 
 > [!WARNING]
 > Jobs wait in the queue while no online runner has their label. Delete the variables before the runners go offline.
+
+### Mutation tests
+
+Stryker changes the code of the decision modules one small edit (a *mutant*) at a time and runs the package's tests. A mutant that no test catches *survives*: some behaviour has no test. The modules and their thresholds are in `stryker/targets.mjs`.
+
+| Run | When | What | Fails |
+|---|---|---|---|
+| `gate` | A pull request changes one of the modules | Only the changed lines, incremental per branch | When a target's score is under its threshold: 90 for the finding gate and timing rules, 70 for the rest |
+| `nightly` | Every night, or by hand from the Actions tab | Every mutant, one job per target | Never; the HTML report is an artifact |
+
+1. Run the gate on your branch before you push (bash, repo root):
+
+   ```bash
+   node stryker/run.mjs --base origin/main
+   ```
+
+2. Or run every mutant of one target (bash, repo root):
+
+   ```bash
+   node stryker/run.mjs --all --only <TARGET>
+   ```
+
+   - `<TARGET>`: `control-core`, `control`, `agent` or `shared`.
+
+3. Open the report: `reports/stryker/<TARGET>/index.html`.
+
+Add a test for each surviving mutant that changes an outcome. When a mutant can't change behaviour (an *equivalent* mutant), mark it on the line above:
+
+```ts
+// Stryker disable next-line <MUTATOR>: equivalent, <WHY>
+```
+
+> [!NOTE]
+> Stryker runs in place: it edits the files in your checkout and puts them back at the end. Don't edit code while it runs, and run `git status` after a run you stopped with Ctrl-C.
+
+| Problem | Fix |
+|---|---|
+| `There were failed tests in the initial test run` | The package's tests fail without any mutant. Run `pnpm --filter <PACKAGE> test` and fix them first. |
+| Files changed after a stopped run | Check `git diff`, then `git restore <FILE>` for each file Stryker left changed. The originals are also in `.stryker-tmp/<TARGET>/`. |
+| `no changed line, skipped` for every target | Your branch doesn't change a module, or `origin/main` is stale: `git fetch origin main`. |
 
 ## Pull requests
 
