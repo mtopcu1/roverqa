@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, PageHead, QueryState } from '../components/ui.js';
 import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
 import { useNow, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
@@ -46,82 +46,83 @@ function RunList() {
           </button>
         }
       />
-      <ErrorNote error={runs.error} />
-      <Card testId="runs-table">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Run</th>
-              <th>Status</th>
-              <th>Started</th>
-              <th>Duration</th>
-              <th>Fleet</th>
-              <th>Build</th>
-              <th>Steps</th>
-              <th>Screens</th>
-              <th>Findings</th>
-              <th>Tokens (brain / vision)</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((r) => {
-              const start = toMs(r.started_at);
-              const end = toMs(r.ended_at) ?? (r.status === 'running' ? now : null);
-              return (
-                <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
-                  <td>
-                    #{runNumber(r, items)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
-                  </td>
-                  <td>
-                    <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
-                  </td>
-                  <td>{fmtDateTime(r.started_at ?? r.created_at)}</td>
-                  <td>{start && end ? fmtSpan(end - start) : '—'}</td>
-                  <td className="ellipsis" style={{ maxWidth: 220 }}>
-                    {r.fleet.map((f) => `${f.count}× ${personaName(project.data?.personas ?? [], f.persona_id)}`).join(', ')}
-                  </td>
-                  <td className="mono secondary">{r.build_id ?? '—'}</td>
-                  <td>{r.report?.steps ?? '—'}</td>
-                  <td>{r.report ? `${r.report.screens_visited}/${r.report.screens_discovered}` : '—'}</td>
-                  <td>{r.report?.findings_reported ?? '—'}</td>
-                  <td className="secondary">
-                    {r.report
-                      ? `${fmtTokens(r.report.brain_tokens.input + r.report.brain_tokens.output)} / ${fmtTokens(r.report.vision_tokens.input + r.report.vision_tokens.output)}`
-                      : '—'}
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn xs"
-                      title="Open Launch with this run's lines"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openLaunch({ kind: 'run', runId: r.id });
-                      }}
-                    >
-                      Run again
-                    </button>
+      <QueryState q={runs} what="runs">
+        <Card testId="runs-table">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>Status</th>
+                <th>Started</th>
+                <th>Duration</th>
+                <th>Fleet</th>
+                <th>Build</th>
+                <th>Steps</th>
+                <th>Screens</th>
+                <th>Findings</th>
+                <th>Tokens (brain / vision)</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((r) => {
+                const start = toMs(r.started_at);
+                const end = toMs(r.ended_at) ?? (r.status === 'running' ? now : null);
+                return (
+                  <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
+                    <td>
+                      #{runNumber(r, items)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                    </td>
+                    <td>
+                      <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
+                    </td>
+                    <td>{fmtDateTime(r.started_at ?? r.created_at)}</td>
+                    <td>{start && end ? fmtSpan(end - start) : '—'}</td>
+                    <td className="ellipsis" style={{ maxWidth: 220 }}>
+                      {r.fleet.map((f) => `${f.count}× ${personaName(project.data?.personas ?? [], f.persona_id)}`).join(', ')}
+                    </td>
+                    <td className="mono secondary">{r.build_id ?? '—'}</td>
+                    <td>{r.report?.steps ?? '—'}</td>
+                    <td>{r.report ? `${r.report.screens_visited}/${r.report.screens_discovered}` : '—'}</td>
+                    <td>{r.report?.findings_reported ?? '—'}</td>
+                    <td className="secondary">
+                      {r.report
+                        ? `${fmtTokens(r.report.brain_tokens.input + r.report.brain_tokens.output)} / ${fmtTokens(r.report.vision_tokens.input + r.report.vision_tokens.output)}`
+                        : '—'}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn xs"
+                        title="Open Launch with this run's lines"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openLaunch({ kind: 'run', runId: r.id });
+                        }}
+                      >
+                        Run again
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!items.length && !runs.isLoading && (
+                <tr>
+                  <td colSpan={11}>
+                    <div className="row empty-launch">
+                      <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
+                      <button type="button" className="btn primary sm" onClick={() => openLaunch()}>
+                        ▶ Launch
+                      </button>
+                    </div>
                   </td>
                 </tr>
-              );
-            })}
-            {!items.length && !runs.isLoading && (
-              <tr>
-                <td colSpan={11}>
-                  <div className="row empty-launch">
-                    <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
-                    <button type="button" className="btn primary sm" onClick={() => openLaunch()}>
-                      ▶ Launch
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </Card>
-      <RunMetricsTable projectId={projectId} runs={items} />
+              )}
+            </tbody>
+          </table>
+        </Card>
+        <RunMetricsTable projectId={projectId} runs={items} />
+      </QueryState>
     </>
   );
 }
