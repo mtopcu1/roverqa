@@ -8,7 +8,7 @@ import { NumField, SaveRow, SecretRefSelect, Section, SettingsPage, useDraft } f
 export function BrainSection() {
   const api = useApi();
   const settings = useQ('getSettings', {});
-  const save = useM('updateSettings', ['getSettings', 'listSecrets', 'getHealthChecks', 'getHealthSummary']);
+  const save = useM('updateSettings');
   const [b, setB, dirty] = useDraft<BrainConfig>(settings.data?.brain);
   const check = useQuery({ queryKey: ['checkBrain'], queryFn: () => api.call('checkBrain'), enabled: false, retry: false });
   const c = check.data;
