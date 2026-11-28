@@ -42,19 +42,19 @@ export interface HostEnv {
 }
 
 /** Throws an Error naming every bad variable. */
-export function parseEnv(env: Record<string, string | undefined>): HostEnv {
-  const r = Env.safeParse(env);
+export function parseEnv(source: Record<string, string | undefined>): HostEnv {
+  const r = Env.safeParse(source);
   if (!r.success) throw new Error(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
-  const e = r.data;
+  const env = r.data;
   return {
-    controlUrl: e.ROVERQA_CONTROL_URL,
-    joinToken: e.ROVERQA_JOIN_TOKEN ?? null,
-    joinTokenFile: e.ROVERQA_JOIN_TOKEN_FILE ?? null,
-    stateDir: e.ROVERQA_STATE_DIR ?? DEFAULT_STATE_DIR,
-    dockerSocket: e.ROVERQA_DOCKER_SOCKET ?? DEFAULT_DOCKER_SOCKET,
-    agentControlUrl: e.ROVERQA_AGENT_CONTROL_URL ?? null,
-    agentNetwork: e.ROVERQA_AGENT_NETWORK ?? null,
-    agentShmMb: e.ROVERQA_AGENT_SHM_MB ?? 1024,
-    selfContainer: e.ROVERQA_SELF_CONTAINER ?? null,
+    controlUrl: env.ROVERQA_CONTROL_URL,
+    joinToken: env.ROVERQA_JOIN_TOKEN ?? null,
+    joinTokenFile: env.ROVERQA_JOIN_TOKEN_FILE ?? null,
+    stateDir: env.ROVERQA_STATE_DIR ?? DEFAULT_STATE_DIR,
+    dockerSocket: env.ROVERQA_DOCKER_SOCKET ?? DEFAULT_DOCKER_SOCKET,
+    agentControlUrl: env.ROVERQA_AGENT_CONTROL_URL ?? null,
+    agentNetwork: env.ROVERQA_AGENT_NETWORK ?? null,
+    agentShmMb: env.ROVERQA_AGENT_SHM_MB ?? 1024,
+    selfContainer: env.ROVERQA_SELF_CONTAINER ?? null,
   };
 }
