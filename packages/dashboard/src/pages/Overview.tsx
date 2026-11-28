@@ -215,7 +215,7 @@ export function Overview() {
   );
 }
 
-export function findingMeta(f: Finding, agent: string | undefined, now: number): string {
+function findingMeta(f: Finding, agent: string | undefined, now: number): string {
   const who = agent ?? 'agent';
   switch (f.status) {
     case 'filed':

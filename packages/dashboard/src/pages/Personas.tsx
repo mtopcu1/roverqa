@@ -169,7 +169,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export function Avatar({ persona, size }: { persona: Pick<Persona, 'avatar' | 'name'>; size: number }) {
+function Avatar({ persona, size }: { persona: Pick<Persona, 'avatar' | 'name'>; size: number }) {
   const style = { width: size, height: size };
   if (persona.avatar) return <img className="avatar" src={AVATARS[persona.avatar].src} alt={AVATARS[persona.avatar].alt} style={style} />;
   return (

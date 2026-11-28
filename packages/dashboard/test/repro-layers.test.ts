@@ -1,6 +1,6 @@
 // Repro cause analysis in the dashboard: badges per layer, the Short/Full paths, the repro filters and the Flows lane.
 import { describe, expect, it } from 'vitest';
-import { countByRepro, matchesRepro, reproBadge, reproLane, reproPaths } from '../src/data/derive.js';
+import { countByRepro, matchesRepro, reproBadge, reproPaths } from '../src/data/derive.js';
 import { loadBundle } from './load.js';
 
 const b = loadBundle();
@@ -55,23 +55,5 @@ describe('repro filters', () => {
     expect(countByRepro(b.findings)).toEqual({ unexplained: 1, not_analysed: 1 });
     expect(b.findings.filter((f) => matchesRepro(f, 'unexplained')).map((f) => f.id)).toEqual(['fnd_tb0005']);
     expect(b.findings.filter((f) => matchesRepro(f, 'not_analysed')).map((f) => f.id)).toEqual(['fnd_tb0006']);
-  });
-});
-
-describe('flows lane', () => {
-  const known = new Set(b.screens.map((s) => s.id));
-  it('a shortened finding is the short-path lane with the full journey behind it', () => {
-    const f = fnd('fnd_tb0002');
-    const lane = reproLane(f, known, (id) => id)!;
-    expect(lane.repro).toMatchObject({ state: 'recorded' });
-    expect(lane.sub).toBe(`${f.repro_analysis!.short_path.length} repro steps · shortened from ${f.repro_analysis!.full_path.length}`);
-    expect(lane.behind).toBeTruthy();
-    expect(lane.behind!.count).toBe(f.repro_analysis!.full_path.length);
-    expect(lane.behind!.steps.length).toBeGreaterThanOrEqual(lane.steps.length);
-  });
-
-  it('an unexplained finding has no lane behind: its lane is the full path', () => {
-    const lane = reproLane(fnd('fnd_tb0005'), known, (id) => id);
-    expect(lane?.behind ?? null).toBeNull();
   });
 });

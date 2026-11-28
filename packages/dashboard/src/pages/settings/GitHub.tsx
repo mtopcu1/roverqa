@@ -18,7 +18,7 @@ function useProject() {
 const statusKey = (pid: string) => ['githubAppStatus', pid] as const;
 
 /** One line: who Rover acts as on GitHub, on which repo, and whether the token works. */
-export function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'danger' | 'neutral'; label: string; text: string } {
+function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'danger' | 'neutral'; label: string; text: string } {
   const repo = s.project?.repo ? ` · repo ${s.project.repo}` : ' · no repo set';
   const token = s.token ? ` · ${s.token.detail}` : '';
   if (s.mode === 'app' && s.app) {

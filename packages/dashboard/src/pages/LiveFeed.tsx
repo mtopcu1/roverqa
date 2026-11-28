@@ -124,7 +124,7 @@ export function LiveFeed() {
 type AgentCommand = 'pause' | 'resume' | 'stop';
 
 /** One line on what a command did. Stop acts on the job in control; pause/resume wait for an offline agent. */
-export function commandOutcome(a: Pick<Agent, 'name' | 'status'>, cmd: AgentCommand, queued: boolean): string {
+function commandOutcome(a: Pick<Agent, 'name' | 'status'>, cmd: AgentCommand, queued: boolean): string {
   if (cmd === 'stop') return queued ? `Stopping ${a.name}'s job.` : `${a.name} has no job to stop.`;
   if (a.status === 'offline') return `${a.name} is offline · it will ${cmd} when it reconnects.`;
   return `${cmd === 'pause' ? 'Pause' : 'Resume'} sent to ${a.name}.`;

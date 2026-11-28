@@ -10,7 +10,7 @@ import { SecretsCard } from './Secrets.js';
 import { VisionEndpointCard } from './Vision.js';
 
 /** Re-runs all checks (or one) and puts the fresh report in the cache. */
-export function useRunChecks() {
+function useRunChecks() {
   const qc = useQueryClient();
   const run = useM('runHealthChecks');
   return {
