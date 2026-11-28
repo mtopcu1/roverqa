@@ -236,6 +236,8 @@ type Handler = (...args: never[]) => void;
 export class FakeSocket implements HostSocket {
   sent: HostMessage[] = [];
   closed: number | null = null;
+  pings = 0;
+  terminated = false;
   private handlers = new Map<string, Handler[]>();
   constructor(
     readonly url: string,
@@ -254,6 +256,18 @@ export class FakeSocket implements HostSocket {
   }
   close(code = 1000): void {
     this.serverClose(code);
+  }
+  ping(): void {
+    this.pings++;
+  }
+  /** Drop the connection without a closing handshake (ws: close event with 1006). */
+  terminate(): void {
+    this.terminated = true;
+    this.serverClose(1006);
+  }
+  /** Control's automatic answer to a ping. */
+  pong(): void {
+    this.emit('pong');
   }
   open(): void {
     this.emit('open');

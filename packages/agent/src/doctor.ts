@@ -241,6 +241,14 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
   return rows;
 }
 
+/**
+ * The rows as one JSON line, for the host supervisor (`--json`, or ROVERQA_DOCTOR_JSON=1, which older agents ignore).
+ * Unlike the table it keeps every detail whole and the skip status.
+ */
+export function formatDoctorJson(rows: CheckRow[]): string {
+  return JSON.stringify({ roverqa_doctor: 1, checks: rows });
+}
+
 const ICON: Record<CheckStatus, string> = { ok: 'OK  ', warn: 'WARN', fail: 'FAIL', skip: 'SKIP' };
 
 export function formatDoctorTable(rows: CheckRow[]): string {
