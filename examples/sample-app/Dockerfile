@@ -1,7 +1,7 @@
 # TaskBoard sample app: one container, port 8080.
 # Build: docker build -t taskboard-sample examples/sample-app
 
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -10,7 +10,7 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
-FROM node:22-alpine
+FROM node:26-alpine
 ENV NODE_ENV=production \
     PORT=8080 \
     HOST=0.0.0.0 \

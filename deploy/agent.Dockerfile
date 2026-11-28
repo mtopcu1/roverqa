@@ -4,7 +4,7 @@
 # Secrets never go into the image: CLAUDE_CODE_OAUTH_TOKEN and ROVERQA_AGENT_TOKEN arrive as env at run time.
 # Users: `node` (1000) runs the agent, `app` (1001) runs an app inside the agent (docs/app-modes.md).
 
-FROM node:22-bookworm-slim AS base
+FROM node:26-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /app
@@ -27,7 +27,7 @@ COPY packages/agent/package.json packages/agent/
 RUN pnpm install --frozen-lockfile --prod --filter @roverqa/agent...
 
 # ---- runtime
-FROM node:22-bookworm-slim AS agent
+FROM node:26-bookworm-slim AS agent
 ARG CLAUDE_CODE_VERSION=latest
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
