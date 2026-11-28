@@ -154,7 +154,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
  * (with its one-line cause), unexplained warn; analysing and not-analysed-yet neutral. Not analysed is never shown as
  * unexplained.
  */
-export const REPRO_BADGE: Record<ReproLayerState, { label: string; tone: Tone }> = {
+const REPRO_BADGE: Record<ReproLayerState, { label: string; tone: Tone }> = {
   direct: { label: REPRO_LAYER_UI.direct.label, tone: 'accent' },
   recorded: { label: REPRO_LAYER_UI.recorded.label, tone: 'info' },
   inferred: { label: REPRO_LAYER_UI.inferred.label, tone: 'violet' },
@@ -358,7 +358,7 @@ export function agentBadge(agent: Pick<Agent, 'status'>, job: Pick<Job, 'kind'> 
 }
 
 /** How long an offline agent stays in the lists after its last heartbeat. */
-export const RECENT_AGENT_MS = 10 * 60_000;
+const RECENT_AGENT_MS = 10 * 60_000;
 
 /**
  * Split agents into the ones worth a row (online, busy, paused, holding a job, or heard from in the
@@ -428,84 +428,6 @@ export function screenFlags(screen: Pick<Screen, 'id' | 'visit_count' | 'seed_on
     review: openPairs.some((p) => p.status === 'open' && (p.assigned_screen_id === screen.id || p.candidate_screen_id === screen.id)),
     unvisited: screen.seed_only || screen.visit_count === 0,
   };
-}
-
-export interface MapLayout {
-  positions: Map<string, { x: number; y: number }>;
-  /** Transitions that form the spanning tree drawn by default. */
-  treeEdges: Set<string>;
-  root: string | null;
-}
-
-/**
- * Left-to-right tree layout: BFS spanning tree from the entry screen (earliest seen), columns by depth, leaves on
- * consecutive rows and parents centred on their children. Screens not reachable from the root go in a last column.
- */
-export function layoutMap(
-  screens: readonly Pick<Screen, 'id' | 'first_seen_at' | 'visit_count'>[],
-  transitions: readonly Pick<Transition, 'id' | 'from_screen_id' | 'to_screen_id' | 'traversals'>[],
-  opts: { colWidth?: number; rowHeight?: number } = {},
-): MapLayout {
-  const colW = opts.colWidth ?? 166;
-  const rowH = opts.rowHeight ?? 62;
-  const positions = new Map<string, { x: number; y: number }>();
-  const treeEdges = new Set<string>();
-  if (!screens.length) return { positions, treeEdges, root: null };
-
-  const ids = new Set(screens.map((s) => s.id));
-  const incoming = new Map<string, number>();
-  for (const t of transitions)
-    if (t.from_screen_id !== t.to_screen_id) incoming.set(t.to_screen_id, (incoming.get(t.to_screen_id) ?? 0) + 1);
-  const byFirstSeen = [...screens].sort(
-    (a, b) => (a.first_seen_at ?? '9').localeCompare(b.first_seen_at ?? '9') || (incoming.get(a.id) ?? 0) - (incoming.get(b.id) ?? 0),
-  );
-  const root = byFirstSeen[0]!.id;
-
-  const out = new Map<string, (typeof transitions)[number][]>();
-  for (const t of transitions) {
-    if (!ids.has(t.from_screen_id) || !ids.has(t.to_screen_id) || t.from_screen_id === t.to_screen_id) continue;
-    const l = out.get(t.from_screen_id) ?? [];
-    l.push(t);
-    out.set(t.from_screen_id, l);
-  }
-  const visits = new Map(screens.map((s) => [s.id, s.visit_count]));
-  for (const l of out.values())
-    l.sort((a, b) => (visits.get(b.to_screen_id) ?? 0) - (visits.get(a.to_screen_id) ?? 0) || a.id.localeCompare(b.id));
-
-  const children = new Map<string, string[]>();
-  const depth = new Map<string, number>([[root, 0]]);
-  const queue = [root];
-  while (queue.length) {
-    const cur = queue.shift()!;
-    for (const t of out.get(cur) ?? []) {
-      if (depth.has(t.to_screen_id)) continue;
-      depth.set(t.to_screen_id, depth.get(cur)! + 1);
-      treeEdges.add(t.id);
-      children.set(cur, [...(children.get(cur) ?? []), t.to_screen_id]);
-      queue.push(t.to_screen_id);
-    }
-  }
-
-  let row = 0;
-  const place = (idv: string): number => {
-    const kids = children.get(idv) ?? [];
-    let y: number;
-    if (!kids.length) y = row++ * rowH;
-    else {
-      const ys = kids.map(place);
-      y = (Math.min(...ys) + Math.max(...ys)) / 2;
-    }
-    positions.set(idv, { x: depth.get(idv)! * colW, y });
-    return y;
-  };
-  place(root);
-
-  const maxDepth = Math.max(...depth.values());
-  for (const s of screens) {
-    if (positions.has(s.id)) continue;
-    positions.set(s.id, { x: (maxDepth + 1) * colW, y: row++ * rowH });
-  }
-  return { positions, treeEdges, root };
 }
 
 // ------------------------------------------------------------------ map: labels, screens view, flows view
@@ -788,39 +710,6 @@ export function journeyLanes(
   return lanes;
 }
 
-/** A finding's repro path as a flow, from app start to the symptom. */
-export function reproLane(
-  f: Pick<Finding, 'id' | 'title' | 'status' | 'repro_path' | 'repro_analysis'>,
-  known: ReadonlySet<string>,
-  nameOf: (screenId: string) => string,
-): FlowLane | null {
-  const lane = (path: readonly ReproStep[]) =>
-    laneSteps(
-      path
-        .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
-        .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null })),
-      nameOf,
-    );
-  const { short, full } = reproPaths(f);
-  const shown = short ?? full;
-  const { steps, loops } = lane(shown);
-  if (!steps.length) return null;
-  const back = short ? lane(full) : null;
-  const n = (k: number) => `${k} repro step${k === 1 ? '' : 's'}`;
-  return {
-    id: `r:${f.id}`,
-    kind: 'repro',
-    title: `Repro · ${f.title}`,
-    sub: short ? `${n(short.length)} · shortened from ${full.length}` : n(shown.length),
-    session_id: null,
-    finding_id: f.id,
-    steps,
-    loops,
-    repro: reproBadge(f),
-    behind: back?.steps.length ? { ...back, count: full.length } : null,
-  };
-}
-
 /** Arc nesting level per loop so overlapping arcs stack instead of crossing (0 = lowest). */
 export function loopLevels(loops: readonly FlowLoop[]): number[] {
   const order = loops.map((l, i) => ({ i, span: l.from - l.to })).sort((a, b) => a.span - b.span || a.i - b.i);
@@ -1011,7 +900,7 @@ export function seesChips(d: {
 // ------------------------------------------------------------------------------------------------ response time
 
 /** "1.8 s" for a time in ms. */
-export const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /**
  * The kind badge of a slow response ("Slow response 1.8 s") or no reaction ("No reaction"); null for a bug

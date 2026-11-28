@@ -4,9 +4,9 @@
 export type SwipeDirection = 'left' | 'right' | 'up';
 
 /** A drag shorter than this (px) is not a swipe. */
-export const SWIPE_MIN_PX = 24;
+const SWIPE_MIN_PX = 24;
 /** A drag past this share of the stage width (or height, for up) commits the swipe. */
-export const SWIPE_COMMIT = 0.22;
+const SWIPE_COMMIT = 0.22;
 /** Trackpad: accumulated horizontal wheel delta that commits a swipe. */
 export const WHEEL_COMMIT_PX = 140;
 
@@ -46,15 +46,9 @@ export interface Pan {
   x: number;
   y: number;
 }
-export const clamp01 = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5);
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5);
 
 /** Pan after dragging by (dx, dy) px over an image that overflows its frame by (ox, oy) px. */
 export function panBy(p: Pan, dx: number, dy: number, ox: number, oy: number): Pan {
   return { x: ox > 0 ? clamp01(p.x - dx / ox) : p.x, y: oy > 0 ? clamp01(p.y - dy / oy) : p.y };
-}
-
-/** Offset (px) of the image inside its frame for one pan axis: centred when it fits. */
-export function panOffset(fraction: number, natural: number, frame: number): number {
-  const over = natural - frame;
-  return over > 0 ? -clamp01(fraction) * over : -over / 2;
 }
