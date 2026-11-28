@@ -1,7 +1,9 @@
 // The host credential on disk (<state dir>/credential.json, 0600): its shape, atomic writes, and the one rule for a
 // file that is missing or unreadable. Nothing else reads or writes the file.
+
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { errorMessage } from '@roverqa/shared';
 import { z } from 'zod';
 
 export const StoredCredential = z.object({
@@ -47,7 +49,7 @@ export class CredentialStore {
       raw = readFileSync(this.file, 'utf8');
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { state: 'absent' };
-      return { state: 'corrupt', error: (e as Error).message };
+      return { state: 'corrupt', error: errorMessage(e) };
     }
     try {
       const parsed = StoredCredential.safeParse(JSON.parse(raw));
@@ -57,7 +59,7 @@ export class CredentialStore {
         error: `not a host credential: ${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}`,
       };
     } catch (e) {
-      return { state: 'corrupt', error: `not a host credential: ${(e as Error).message}` };
+      return { state: 'corrupt', error: `not a host credential: ${errorMessage(e)}` };
     }
   }
 

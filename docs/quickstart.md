@@ -124,8 +124,8 @@ bootstrap-1  | [bootstrap] created project prj_… (TaskBoard sample) with perso
 bootstrap-1  | [bootstrap] app instances: taskboard (discovery), taskboard-verify (verification)
 bootstrap-1  | [bootstrap] secret CLAUDE_CODE_OAUTH_TOKEN stored (Settings → Secrets)
 bootstrap-1  | [bootstrap] started discovery run run_… for 15 min
-agent-1      | [roverqa-agent …] connected to control as agt_…
-agent-1      | [roverqa-agent …] job job_… (discovery) started
+agent-1      | {"t":"…","level":"info","component":"agent","msg":"connected to control as agt_… (0 buffered frames resent)"}
+agent-1      | {"t":"…","level":"info","component":"agent","msg":"job job_… (discovery) started"}
 ```
 
 The first step shows up in **Live feed** about 40 seconds after `up` once the images are built.

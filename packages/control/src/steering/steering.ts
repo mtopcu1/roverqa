@@ -21,7 +21,7 @@ import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
-import { all, jobFromRow, json, one, type Row } from '../store/rows.js';
+import { all, jobFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -90,7 +90,7 @@ export class Steering {
   }
 
   private job(jobId: string): Job & { agent_name: string | null } {
-    const r = one<Row>(
+    const r = one<RowOf<'jobs'> & { agent_name: string | null }>(
       this.db,
       'SELECT j.*, a.name AS agent_name FROM jobs j LEFT JOIN agents a ON a.id = j.agent_id WHERE j.id = ?',
       jobId,

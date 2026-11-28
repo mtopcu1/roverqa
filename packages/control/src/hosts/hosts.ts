@@ -25,6 +25,8 @@ import {
   imageRepository,
   JOIN_TOKEN_TTL_MS,
   type Job,
+  type Logger,
+  type LogLevel,
   MANUAL_HOST_ID,
   type UpdateHostRequest,
 } from '@roverqa/shared';
@@ -38,6 +40,7 @@ import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
+import { wired } from '../util/wired.js';
 import type { AgentRejection } from '../ws/hub.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
 
@@ -84,7 +87,9 @@ export interface HostsDeps {
   supervisorImage?: string;
   /** Live feed: `host.updated` whenever a host's view changes (containers, status, settings). */
   bus?: EventBus;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
+  /** Replaces stored secret values in text an agent printed before it goes into a job's outcome. */
+  redact?: (text: string) => string;
 }
 
 /**
@@ -167,7 +172,7 @@ export class Hosts {
   private ms() {
     return this.d.clock.now().getTime();
   }
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
   private row(hostId: string): Row {
@@ -459,7 +464,7 @@ export class Hosts {
       .prepare('UPDATE hosts SET name = ?, max_agents = ?, draining = ?, agent_image = ? WHERE id = ?')
       .run(next.name, next.max_agents, next.draining, next.agent_image, hostId);
     if (next.agent_image !== r.agent_image) this.startErrors.delete(hostId);
-    this.link?.send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
+    wired(this.link, 'hosts.link').send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
     this.d.runs.tick();
     return this.get(hostId);
   }
@@ -469,7 +474,7 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.doctorRequests.set(hostId, request_id);
-    return { queued: this.link!.send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
+    return { queued: wired(this.link, 'hosts.link').send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
   }
 
   requestUpdate(hostId: string, version: string | null): { queued: boolean } {
@@ -480,7 +485,7 @@ export class Hosts {
     const repo = imageRepository(this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE);
     const update = { requested_at: this.now(), requested_version: version, state: 'requested' as const, detail: null };
     this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(update), hostId);
-    const queued = this.link!.send(hostId, 'host.update', {
+    const queued = wired(this.link, 'hosts.link').send(hostId, 'host.update', {
       request_id,
       agent_image: r.agent_image,
       supervisor_image: version ? `${repo}:${version}` : null,
@@ -576,12 +581,23 @@ export class Hosts {
     }
   }
 
-  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null, containerId?: string): void {
+  onAgentExited(
+    hostId: string,
+    jobId: string,
+    exitCode: number | null,
+    detail: string | null,
+    containerId?: string,
+    output?: string | null,
+  ): void {
     const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ? AND host_id = ?', jobId, hostId);
     if (!s) return;
     // A late exit of the job's previous container (the job was requeued and placed again) is not this slot's.
     if (containerId && s.container_id && s.container_id !== containerId) return;
-    this.containerGone(s, exitCode, detail);
+    const out = output?.trimEnd() || null;
+    // The container is removed after this: its last lines are the only record of why the agent ended (OBS-01).
+    if (out && s.state !== 'stopping')
+      this.log('warn', 'agent container output', { host_id: hostId, job_id: jobId, exit_code: exitCode, output: out });
+    this.containerGone(s, exitCode, detail, out);
     // A slot is free now: start the next queued job at once, not on the next periodic tick.
     this.d.runs.tick();
   }
@@ -671,9 +687,11 @@ export class Hosts {
     return !!a && a.last_heartbeat_at === null;
   }
 
-  private containerGone(s: SlotRow, exitCode: number | null, detail: string | null): void {
+  private containerGone(s: SlotRow, exitCode: number | null, detail: string | null, output: string | null = null): void {
     if (s.state !== 'stopping') {
-      const why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
+      let why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
+      const last = output ? lastLine(this.d.redact ? this.d.redact(output) : output) : null;
+      if (last) why += `; last output: ${last} (the agent's last lines are in control's log: agent container output)`;
       this.failJob(s, why);
     }
     this.finalize(s);
@@ -793,8 +811,21 @@ export class Hosts {
     for (const s of all<SlotRow>(this.d.db, "SELECT * FROM host_slots WHERE state = 'stopping' ORDER BY ended_at")) {
       const age = now - Date.parse(s.ended_at ?? s.created_at);
       if (age < grace) continue;
-      if (this.connected(s.host_id)) this.link!.send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
+      if (this.connected(s.host_id))
+        wired(this.link, 'hosts.link').send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
       else if (age > 2 * grace) this.finalize(s);
     }
   }
 }
+
+/** The last non-empty line of an agent's output, cut to LAST_LINE_MAX characters (the job outcome is one line). */
+function lastLine(output: string): string | null {
+  const line = output
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (!line) return null;
+  return line.length > LAST_LINE_MAX ? `${line.slice(0, LAST_LINE_MAX - 1)}…` : line;
+}
+const LAST_LINE_MAX = 300;

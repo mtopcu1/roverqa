@@ -20,6 +20,8 @@ export function useCurrentRun() {
     sessions,
     steps,
     loading: runs.isLoading || detail.isLoading,
+    /** The run list query, for its loading and error states. */
+    query: runs,
   };
 }
 

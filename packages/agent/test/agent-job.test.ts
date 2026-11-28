@@ -5,10 +5,10 @@ import { settleJob } from '../src/agent.js';
 describe('a job run that throws', () => {
   it('ends as failed with the reason, and the failed status is sent', async () => {
     const sent: unknown[] = [];
-    const logs: string[] = [];
+    const logs: { level: string; msg: string }[] = [];
     const r = await settleJob(Promise.reject(new Error('EISDIR: illegal operation on a directory, write')), 'job_test0001', {
       send: (payload) => sent.push(payload),
-      log: (m) => logs.push(m),
+      log: (level, msg) => logs.push({ level, msg }),
     });
     expect(r).toEqual({
       status: 'failed',
@@ -18,7 +18,7 @@ describe('a job run that throws', () => {
       steps: 0,
     });
     expect(sent).toEqual([{ job_id: 'job_test0001', status: 'failed', detail: r.detail }]);
-    expect(logs.join('\n')).toMatch(/job job_test0001 threw: EISDIR/);
+    expect(logs).toEqual([{ level: 'error', msg: expect.stringMatching(/job job_test0001 threw: EISDIR/) }]);
   });
 
   it('still settles when the failed status cannot be sent either', async () => {

@@ -1,6 +1,6 @@
 // Settings › GitHub & issues: how Rover talks to GitHub (your own GitHub App, or a personal token as the fallback),
 // the repo issues go to, and the findings policy. docs/github.md walks through the same screens.
-import type { FindingsPolicy, ProjectConfig } from '@roverqa/shared';
+import { type FindingsPolicy, type ProjectConfig, parseSecretRef } from '@roverqa/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -176,7 +176,8 @@ function ConnectCard({ project }: { project: ProjectConfig }) {
 
 function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: string }) {
   const qc = useQueryClient();
-  const secretName = tokenRef.startsWith('secret:') ? tokenRef.slice(7) : null;
+  const ref = parseSecretRef(tokenRef);
+  const secretName = ref?.source === 'secret' ? ref.name : null;
   const put = useM('putSecret');
   const run = useM('runHealthChecks');
   const [value, setValue] = useState('');

@@ -13,15 +13,20 @@ import {
   CloseCode,
   ControlMessage,
   DURABLE_AGENT_MESSAGES,
+  errorMessage,
+  type Logger,
+  type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
   PROTOCOL_VERSION,
   type ReproProgress,
   RPC_METHODS,
+  type RpcError,
   type RpcMethod,
+  type RpcParams,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
-import { ZodError } from 'zod';
+import { ZodError, type z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { BlobStore } from '../blobs.js';
 import type { Db } from '../db/migrate.js';
@@ -31,11 +36,12 @@ import type { MapEngine } from '../map/engine.js';
 import type { Memory } from '../memory/memory.js';
 import type { AgentLink, DurableControlType, DurablePayload, Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import { agentFromRow, all, one, type Row, type RowOf } from '../store/rows.js';
 import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
+import { dispatchRpc, type RpcHandlers, rpcHandlers } from './rpc.js';
 import { AgentScope } from './scope.js';
 
 /** Why control refused an agent's connection (AgentHub.lastReject). */
@@ -61,7 +67,7 @@ export interface HubDeps {
   helloTimeoutMs?: number;
   /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
   reproProgress?: (p: ReproProgress) => void;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -93,16 +99,32 @@ export class AgentHub implements AgentLink {
   private rejections = new Map<string, AgentRejection>();
   private shuttingDown = false;
   private scope: AgentScope;
+  private readonly rpcHandlers: RpcHandlers;
 
   constructor(private d: HubDeps) {
     d.runs.link = this;
     this.scope = new AgentScope(d.db);
+    this.rpcHandlers = rpcHandlers(d);
+    this.markAllOffline();
+  }
+
+  /**
+   * At startup no agent is connected yet. After a crash (no graceful closeAll) the rows still say idle/busy, and
+   * nothing would ever mark them offline: their jobs and runs stayed running forever. An agent that reconnects goes
+   * back to idle/busy on hello; one that doesn't is lost after LOST_AGENT_MS like any offline agent. An agent that
+   * never sent a heartbeat counts from now.
+   */
+  private markAllOffline(): void {
+    const n = this.d.db
+      .prepare("UPDATE agents SET status = 'offline', last_heartbeat_at = COALESCE(last_heartbeat_at, ?) WHERE status != 'offline'")
+      .run(this.now()).changes;
+    if (n) this.log('info', 'agents marked offline until they reconnect', { agents: n });
   }
 
   private now() {
     return this.d.clock.now().toISOString();
   }
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
 
@@ -333,7 +355,7 @@ export class AgentHub implements AgentLink {
   }
 
   private emitAgent(agentId: string): void {
-    const r = one<Row>(this.d.db, 'SELECT * FROM agents WHERE id = ?', agentId);
+    const r = one<RowOf<'agents'>>(this.d.db, 'SELECT * FROM agents WHERE id = ?', agentId);
     if (!r) return;
     const a = agentFromRow(r);
     this.d.bus.publish(null, {
@@ -534,65 +556,37 @@ export class AgentHub implements AgentLink {
   // ------------------------------------------------------------------------------------------- RPC
 
   private async onRpc(c: Conn, requestId: string, method: RpcMethod, rawParams: unknown): Promise<void> {
-    try {
-      const params = RPC_METHODS[method].params.parse(rawParams);
-      const result = RPC_METHODS[method].result.parse(await this.call(c.agentId!, method, params));
-      this.send(c, 'rpc.response', { request_id: requestId, ok: true, result });
-    } catch (e) {
-      const error =
-        e instanceof ZodError
-          ? { code: 'invalid_params' as const, message: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }
-          : e instanceof ControlError
-            ? { code: rpcCode(e.code), message: e.message }
-            : { code: 'internal' as const, message: String((e as Error)?.message ?? e) };
-      if (error.code === 'internal') this.log('error', 'rpc failed', { method, error: error.message });
+    const spec = RPC_METHODS[method];
+    const reply = (error: { code: RpcErrorCode; message: string }) =>
       this.send(c, 'rpc.response', { request_id: requestId, ok: false, error });
+    // The agent's params: a contract failure here is the agent's mistake.
+    const params = spec.params.safeParse(rawParams);
+    if (!params.success) return reply({ code: 'invalid_params', message: zodMessage(params.error) });
+    let raw: unknown;
+    try {
+      raw = await this.call(c.agentId!, method, params.data as RpcParams<typeof method>);
+    } catch (e) {
+      if (e instanceof ControlError) {
+        const code = rpcCode(e.code);
+        if (code === 'internal') this.log('error', 'rpc failed', { method, error: e.message });
+        return reply({ code, message: e.message });
+      }
+      const message = errorMessage(e);
+      this.log('error', 'rpc failed', { method, error: message });
+      return reply({ code: 'internal', message });
     }
+    // Control's result: a contract failure here is control's bug, not the agent's.
+    const result = spec.result.safeParse(raw);
+    if (!result.success) {
+      this.log('error', 'rpc result failed its contract schema', { method, error: zodMessage(result.error) });
+      return reply({ code: 'internal', message: `control returned an invalid ${method} result` });
+    }
+    this.send(c, 'rpc.response', { request_id: requestId, ok: true, result: result.data });
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params above.
-  private async call(agentId: string, method: RpcMethod, p: any): Promise<unknown> {
-    const { map, memory, findings, blobs, store } = this.d;
+  private async call<M extends RpcMethod>(agentId: string, method: M, p: RpcParams<M>): Promise<unknown> {
     this.scope.rpc(agentId, method, p);
-    // Steering RPCs (spec §21), dispatched by name so they work as soon as the contract lists them.
-    switch (method as string) {
-      case 'steer.shortlist':
-        return memory.steering.shortlist(p);
-      case 'steer.pick':
-        return memory.steering.pick(p);
-      case 'claim.renew':
-        return memory.steering.renewClaim(p);
-      case 'memory.vocabulary':
-        return memory.steering.vocabularyForJob(p.job_id);
-    }
-    switch (method) {
-      case 'screen.identify':
-        store.project(p.observation.project_id);
-        return map.ingestObservation(p.observation, p.predicted_screen_id);
-      case 'screen.resolve_grey_zone':
-        return map.resolveGreyZone(p.observation_id, p.choice_screen_id);
-      case 'memory.recall':
-        return memory.recall(p);
-      case 'memory.find_screen': {
-        const job = one<{ project_id: string }>(
-          this.d.db,
-          'SELECT j.project_id FROM agents a JOIN jobs j ON j.id = a.current_job_id WHERE a.id = ?',
-          agentId,
-        );
-        if (!job) throw new ControlError('conflict', 'find_screen needs a current job (to know the project)');
-        return memory.findScreen(job.project_id, p);
-      }
-      case 'memory.route':
-        return memory.route(p);
-      case 'claim.acquire':
-        return memory.acquireClaim(p);
-      case 'claim.release':
-        return memory.releaseClaim(p);
-      case 'finding.dedupe_hint':
-        return findings.dedupeHint(p.finding_id);
-      case 'blob.missing':
-        return { missing: blobs.missing(p.sha256) };
-    }
+    return dispatchRpc(this.rpcHandlers, agentId, method, p);
   }
 
   // ------------------------------------------------------------------------------------------- liveness
@@ -622,7 +616,12 @@ export class AgentHub implements AgentLink {
   }
 }
 
-function rpcCode(code: ControlError['code']): 'not_found' | 'invalid_params' | 'unavailable' | 'internal' | 'conflict' {
+type RpcErrorCode = z.infer<typeof RpcError>['code'];
+
+const zodMessage = (e: ZodError): string => e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+
+/** ControlError code → RpcError code; exhaustive, so a new API error code has to be mapped here. */
+function rpcCode(code: ControlError['code']): RpcErrorCode {
   switch (code) {
     case 'not_found':
       return 'not_found';
@@ -632,7 +631,11 @@ function rpcCode(code: ControlError['code']): 'not_found' | 'invalid_params' | '
       return 'conflict';
     case 'unavailable':
       return 'unavailable';
-    default:
+    // An agent asking for what its job may not touch: answered like a missing id (the scope checks do the same).
+    case 'forbidden':
+      return 'not_found';
+    case 'unauthorized':
+    case 'internal':
       return 'internal';
   }
 }
@@ -656,9 +659,7 @@ export const DEAD_FRAME_MAX_FAILURES = 5;
 export const DEAD_FRAME_MIN_MS = 60_000;
 
 function errorText(e: unknown): string {
-  return e instanceof ZodError
-    ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`
-    : String((e as Error)?.message ?? e);
+  return e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
 }
 
 /** The job a durable frame belongs to: a `job_id` in its payload (or one level down), else its session's job. */

@@ -1,9 +1,10 @@
 // Periodic tasks (the 5 s queue tick, heartbeats, metrics snapshots, the findings sweep) run on timers. One that
 // throws must not take control down: the error is logged as one JSON line (at most once a minute per task, with a
 // repeat count), kept for the Control health row, and the task runs again on its next tick.
+import type { Logger } from '@roverqa/shared';
 import type { Clock } from './clock.js';
 
-type Log = (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+type Log = Logger;
 
 export interface PeriodicFailure {
   task: string;

@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-28
 ---
 
 # Connect GitHub
@@ -122,5 +122,7 @@ To rotate the key without changing anything else: **Reconnect** creates a new ap
 | Health: "GitHub rejected the app" | The app was deleted on GitHub or its key revoked. **Reconnect**. |
 | Health warns "… using the personal token" | The app can't reach the repo, so the token is used. Install the app on the repo. |
 | `503 no GitHub credentials for …` | Neither an app nor a token. Connect GitHub, or save a token. |
+| `GitHub: can't reach api.github.com (…)` | Control got no answer from GitHub: DNS, proxy, TLS, or no answer within 30 s (`GitHub did not answer within 30 s`). From the control container: `curl -sI https://api.github.com`. |
+| `GitHub 200 on … unexpected response: the body is not JSON` | Something between control and GitHub answered instead of GitHub, often a proxy's login page. Let control reach `api.github.com` directly, or set the proxy up for it. |
 
 More: [findings.md](findings.md#troubleshooting), [troubleshooting.md](troubleshooting.md).

@@ -13,9 +13,8 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HealthService } from '../../packages/control/src/health/service.ts';
-import { API_ROUTES, type RouteDef, Settings } from '../../packages/shared/src/api.ts';
-import { RunMetrics } from '../../packages/shared/src/model/runs.ts';
+import { HealthService } from '@roverqa/control';
+import { API_ROUTES, type RouteDef, RunMetrics, Settings } from '@roverqa/shared';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // zod is a dependency of the contract package, not of the repo root: load the copy the schemas use.

@@ -3,7 +3,7 @@
 // ApiError body. The agent WebSocket upgrade is handled by the Node server (see server.ts), not here.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { API_PREFIX, API_ROUTES, type ApiRoute, type OperationId } from '@roverqa/shared';
+import { API_PREFIX, API_ROUTES, type ApiHandlerTable, type ApiRoute, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { matchedRoutes } from 'hono/route';
@@ -19,17 +19,18 @@ import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
 
-export interface Req {
+/** What the server adds to every parsed request. */
+export interface ReqContext {
   c: Context;
-  params: Record<string, string>;
-  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
-  query: any;
-  // biome-ignore lint/suspicious/noExplicitAny: validated by the route's zod schema.
-  body: any;
   caller: Caller | { via: 'agent'; token_id: string };
 }
 
-export type Handler = (ctl: Control, req: Req) => unknown | Promise<unknown>;
+/** Every HTTP handler, typed by its route: parsed params, query and body in, the response schema's input out. */
+export type Handlers = ApiHandlerTable<Control, ReqContext, Response>;
+export type HandledOperation = keyof Handlers;
+export type Handler<O extends HandledOperation> = Handlers[O];
+/** A request as a handler of `O` gets it. */
+export type Req<O extends HandledOperation> = Parameters<Handler<O>>[1];
 
 const BLOB_PATH = /^\/api\/v1\/agent\/blobs\/[^/]+$/;
 const PUBLIC_PATHS = new Set(
@@ -103,13 +104,13 @@ function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
 }
 
 /** Who made the request, for the request log: `session`, `token:<id>` or `agent:<token id>`. */
-function authenticate(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
+function authenticate(ctl: Control, c: Context, route: ApiRoute): ReqContext['caller'] {
   const caller = checkCaller(ctl, c, route);
   c.set('caller', caller.via === 'session' ? 'session' : `${caller.via}:${caller.token_id}`);
   return caller;
 }
 
-function checkCaller(ctl: Control, c: Context, route: ApiRoute): Req['caller'] {
+function checkCaller(ctl: Control, c: Context, route: ApiRoute): ReqContext['caller'] {
   const secret = bearer(c.req.header('authorization'));
   if (route.tag === 'agent-transport') {
     const v = secret ? ctl.auth.verifyToken(secret, 'agent') : null;
@@ -154,12 +155,18 @@ export function createApp(ctl: Control): Hono {
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;
-    const handler = handlers[route.operationId as Exclude<OperationId, 'agentWebSocket'>] as Handler;
+    // The loop is over all routes, so TypeScript can't pair this handler with its route: its own types were checked
+    // where the table was written (Handlers), and the route's schemas parse the request and the result here.
+    const handler = handlers[route.operationId as HandledOperation] as (ctl: Control, req: unknown) => unknown;
+    // Bodies and queries of the dashboard/API routes are strict: an unknown (e.g. misspelt) key is a 400, never a
+    // silent no-op. Agent and host transport stay lenient, so a newer agent or supervisor can talk to an older control.
+    const transport = route.tag === 'agent-transport' || route.tag === 'host-transport';
+    const parse = (schema: z.ZodType, input: unknown) => (transport ? schema.parse(input) : parseStrict(schema, input));
     app.on(route.method.toUpperCase(), honoPath(route.path), async (c) => {
       try {
         const caller = 'public' in route && route.public ? ({ via: 'session' } as const) : authenticate(ctl, c, route);
         const params = 'params' in route && route.params ? (route.params.parse(c.req.param()) as Record<string, string>) : {};
-        const query = 'query' in route && route.query ? route.query.parse(c.req.query()) : {};
+        const query = 'query' in route && route.query ? parse(route.query, c.req.query()) : {};
         let body: unknown;
         if ('body' in route && route.body) {
           let raw: unknown;
@@ -168,7 +175,7 @@ export function createApp(ctl: Control): Hono {
           } catch {
             throw new ControlError('bad_request', 'body must be JSON');
           }
-          body = route.body.parse(raw);
+          body = parse(route.body, raw);
         }
         const out = await handler(ctl, { c, params, query, body, caller });
         if (out instanceof Response) return out;
@@ -187,7 +194,7 @@ export function createApp(ctl: Control): Hono {
     });
   }
 
-  // Connect GitHub (manifest flow): outside the /api/v1 contract, see github-app.ts.
+  // Connect GitHub: the two browser redirects from github.com (the JSON routes are in the table above).
   mountGitHubApp(app, ctl);
 
   app.all(`${API_PREFIX}/*`, (c) => c.json({ error: { code: 'not_found', message: `no route ${c.req.method} ${c.req.path}` } }, 404));

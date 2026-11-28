@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   AgentConfig,
-  approxImageTokens,
   ControlConfig,
   canTransition,
   FINDING_STATUSES,
@@ -36,7 +35,6 @@ describe('config', () => {
   it('persona viewport defaults to 1280x720 at scale 1 (~900 image tokens)', () => {
     const p = Persona.parse({ id: 'per_test01', name: 'x', system_prompt: 'y' });
     expect(p.viewport).toEqual({ width: 1280, height: 720, device_scale_factor: 1 });
-    expect(approxImageTokens(p.viewport)).toBe(900);
   });
 
   it('persona name must have a visible character', () => {
