@@ -168,6 +168,18 @@ curl -s "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" \
 
 Running jobs keep their values; the next job uses the new ones.
 
+## Accessibility
+
+The dashboard follows these rules in every theme:
+
+| What | How the dashboard does it |
+|---|---|
+| Text contrast | All text, hints included, keeps 4.5:1 or more on its background (WCAG AA) |
+| Keyboard focus | Every field, button and link shows an accent outline when you reach it with Tab |
+| Skip link | The first Tab on any page shows **Skip to main content**; press Enter to jump past the sidebar |
+| Screen readers | Card titles are headings one level under the page title, every table column has a name, and no button sits inside another |
+| Long text | Long titles, URLs and IDs wrap inside their card. Narrow cells (Runs › Build, the project picker) cut the value short; hover to see all of it |
+
 ## Check it works
 
 ```bash
