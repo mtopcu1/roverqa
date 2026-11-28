@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-28
 ---
 
 # Settings and secrets
@@ -150,8 +150,9 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | `The secret-store key does not match the key this database was created with.` | Start with the original key. |
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
-| Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. |
-| Job fails with `Claude token missing or invalid`, agent logs `claude` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
+| Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. If a job then fails on the token, the row turns `fail`. |
+| Health: Claude token `fail`: `job … failed … Claude token missing or invalid` | The token expired or was revoked. Run `claude setup-token` again and replace the secret. The row clears when the secret changes or the next job makes a step. |
+| Job fails with `Claude token missing or invalid`, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
 

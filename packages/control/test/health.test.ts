@@ -234,6 +234,55 @@ describe('Claude token check', () => {
   });
 });
 
+describe('Claude token row fed by jobs', () => {
+  const AUTH_FAIL =
+    'Claude token missing or invalid (claude said: "Invalid API key · Please run /login"). Create one with `claude setup-token`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.';
+  const failedJob = (outcome: string) => ({ ...fixtures().jobs[0]!, status: 'failed' as const, outcome_summary: outcome });
+  const brainRow = () => t.ctl.health.report().checks.find((c) => c.id === 'brain')!;
+
+  it('turns the row red with the agent message and the setup-token fix after a job fails on auth', async () => {
+    // The shipped control image has no claude CLI: the validator can't decide.
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated (no claude CLI on control)' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('unknown');
+    expect(brainRow().fix).toContain('claude setup-token');
+
+    const events: LiveEvent[] = [];
+    t.ctl.bus.subscribe('prj_taskboard', (e) => events.push(e));
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob('the brain made no move (claude said: "overloaded")') });
+    expect(brainRow().status).toBe('unknown');
+
+    const job = failedJob(AUTH_FAIL);
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job });
+    const row = brainRow();
+    expect(row.status).toBe('fail');
+    expect(row.detail).toContain('Invalid API key');
+    expect(row.detail).toContain(job.id);
+    expect(row.fix).toContain('claude setup-token');
+    expect(t.ctl.health.summary().status).toBe('fail');
+    expect(events.some((e) => e.type === 'health.updated')).toBe(true);
+
+    // The periodic check can't validate the token: it doesn't hide what a job saw.
+    await t.ctl.health.run(null, false);
+    expect(brainRow().status).toBe('fail');
+
+    // A step accepted from a job means the brain works again.
+    t.ctl.bus.publish('prj_taskboard', { type: 'step.created', step: fixtures().steps[0]! });
+    expect(brainRow().status).toBe('unknown');
+  });
+
+  it('clears when the token secret changes', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-old-1234');
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(AUTH_FAIL) });
+    expect(brainRow().status).toBe('fail');
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-new-5678');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('unknown');
+  });
+});
+
 describe('target app check', () => {
   const project = () => fixtures().project;
   it('reports the health URL and the reset hook', async () => {

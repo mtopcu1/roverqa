@@ -1,5 +1,6 @@
 // Runs the health checks: all of them every 60 s (start()) and on demand (POST /health/run), keeps the latest
 // result per check and publishes `health.updated` to the live feed.
+import { createHash } from 'node:crypto';
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
@@ -15,11 +16,25 @@ import {
   checkGitHub,
   checkTarget,
   checkVision,
+  SETUP_TOKEN_FIX,
 } from './checks.js';
 
 export const HEALTH_INTERVAL_MS = 60_000;
 /** Periodic runs validate the Claude token at most this often; an on-demand run at most every 10 minutes. */
-const BRAIN_CACHE_PERIODIC_MS = 6 * 3600_000;
+const BRAIN_CACHE_PERIODIC_MS = 3600_000;
+/**
+ * How an agent words a job that failed because claude refused the token (agent `brainErrorDetail`). Control can't
+ * validate the token itself in the shipped image (no claude CLI), so a job failing this way is the signal.
+ */
+export const BRAIN_AUTH_FAILURE = /^Claude token missing or invalid\b/;
+
+interface BrainFailure {
+  detail: string;
+  jobId: string;
+  at: string;
+  /** sha256 of the token control resolved when the job failed (null: none set). Replacing the token clears it. */
+  tokenHash: string | null;
+}
 const BRAIN_CACHE_ON_DEMAND_MS = 10 * 60_000;
 const CHECK_TIMEOUT_MS = 90_000;
 
@@ -38,13 +53,54 @@ export class HealthService {
   private inflight: Promise<HealthReport> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private lastRunAt: string | null = null;
+  private brainFailure: BrainFailure | null = null;
 
   constructor(
     private d: CheckDeps,
     private store: RawStore,
     private bus: EventBus,
     private log: (msg: string) => void = () => {},
-  ) {}
+  ) {
+    // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
+    bus.tap((_, e) => {
+      if (e.type === 'job.updated' && e.job.status === 'failed' && BRAIN_AUTH_FAILURE.test(e.job.outcome_summary ?? ''))
+        this.noteBrainFailure(e.job.outcome_summary!, e.job.id);
+      else if (e.type === 'step.created' && this.brainFailure) this.clearBrainFailure();
+    });
+  }
+
+  private tokenHash(): string | null {
+    const token = this.d.secrets.resolve(this.d.settings.get().brain.oauth_token_ref);
+    return token ? createHash('sha256').update(token).digest('hex') : null;
+  }
+
+  private brainFailureResult(f: BrainFailure): CheckResult {
+    return {
+      status: 'fail',
+      detail: `job ${f.jobId} failed at ${f.at}: ${f.detail}`,
+      metric: 'reported by an agent',
+      fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
+    };
+  }
+
+  /** A job failed because claude refused the token: show it on the Claude token row until a step or a new token. */
+  noteBrainFailure(detail: string, jobId: string): void {
+    this.brainFailure = { detail: detail.slice(0, 400), jobId, at: this.d.clock.now().toISOString(), tokenHash: this.tokenHash() };
+    this.brainCache = null;
+    const def = this.defs().find((x) => x.id === 'brain');
+    if (!def) return;
+    this.record(def, this.brainFailureResult(this.brainFailure), 0);
+    this.log(`Claude token: job ${jobId} failed on the token; the Claude token health check now fails`);
+    this.publish();
+  }
+
+  private clearBrainFailure(): void {
+    this.brainFailure = null;
+    // Back to "not checked yet" until the next run (at most a minute away) validates the token again.
+    this.results.delete('brain');
+    this.log('Claude token: a job made a step again; the Claude token failure is cleared');
+    this.publish();
+  }
 
   /** The checks that exist for the current settings and projects. */
   defs(): CheckDef[] {
@@ -74,6 +130,10 @@ export class HealthService {
         kind: 'brain',
         name: 'Claude token',
         run: async (onDemand) => {
+          const f = this.brainFailure;
+          // What a job saw wins until the token changes: control often can't validate it itself.
+          if (f && f.tokenHash === this.tokenHash()) return this.brainFailureResult(f);
+          this.brainFailure = null;
           const r = await checkBrainToken(this.d, this.brainCache, onDemand ? BRAIN_CACHE_ON_DEMAND_MS : BRAIN_CACHE_PERIODIC_MS);
           this.brainCache = r.cache;
           return r.result;
@@ -108,6 +168,10 @@ export class HealthService {
     } catch (e) {
       r = { status: 'fail', detail: `check crashed: ${(e as Error).message}` };
     }
+    return this.record(def, r, Math.max(0, Date.now() - t0));
+  }
+
+  private record(def: CheckDef, r: CheckResult, durationMs: number): HealthCheck {
     const check: HealthCheck = {
       id: def.id,
       kind: def.kind,
@@ -117,7 +181,7 @@ export class HealthService {
       metric: r.metric ?? null,
       fix: r.status === 'ok' ? null : (r.fix ?? null),
       checked_at: this.d.clock.now().toISOString(),
-      duration_ms: Math.max(0, Date.now() - t0),
+      duration_ms: durationMs,
     };
     this.results.set(def.id, check);
     return check;

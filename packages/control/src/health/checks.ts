@@ -295,7 +295,12 @@ export async function checkBrainToken(
       ? { status: 'ok', detail: `token valid · model ${brain.model}`, metric: 'checked with one short call' }
       : v.ok === false
         ? { status: 'fail', detail: `token rejected: ${v.detail}`, metric: null, fix: SETUP_TOKEN_FIX.replace('add it', 'replace it') }
-        : { status: 'unknown', detail: `token present; ${v.detail}`, metric: null };
+        : {
+            status: 'unknown',
+            detail: `token present; ${v.detail}. If jobs fail with "Claude token missing or invalid", this row turns red.`,
+            metric: null,
+            fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
+          };
   return { result, cache: { hash, at: now, result } };
 }
 

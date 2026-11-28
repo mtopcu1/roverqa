@@ -133,3 +133,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
+
+## Observability (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| O1 | **The Claude token row learns from jobs.** A job that ends `failed` with the agent's `Claude token missing or invalid` message turns the `brain` health row `fail` with that message and the `setup-token` fix; a step from any job, or a new token secret, clears it. An `unknown` row (control has no `claude` CLI) still shows its fix. Periodic validation runs at most hourly. [`control/src/health/service.ts BRAIN_AUTH_FAILURE`] | The shipped control image can't validate the token, so the row stayed `unknown` while every job failed on an expired token. |
