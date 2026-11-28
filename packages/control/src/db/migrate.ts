@@ -1,4 +1,5 @@
-// Applies migrations/*.sql in name order, each once, inside a transaction. sqlite-vec is loaded first because the
+// Applies migrations/*.sql in name order, each once, inside a transaction. A pending file that sorts before an
+// applied one is refused unless it is marked `-- order-independent`. sqlite-vec is loaded first because the
 // schema has vec0 tables.
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -59,6 +60,15 @@ export class MigrationError extends Error {
   }
 }
 
+/** A migration that may run after later-numbered ones: its leading comment has a `-- order-independent` line. */
+function orderIndependent(dir: string, file: string): boolean {
+  for (const line of readFileSync(`${dir}/${file}`, 'utf8').split('\n')) {
+    if (/^--\s*order-independent\b/i.test(line.trim())) return true;
+    if (line.trim() !== '' && !line.trim().startsWith('--')) return false;
+  }
+  return false;
+}
+
 type MigrateLog = (level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>) => void;
 
 /** Apply pending migrations. Returns the names that were applied. A failing one throws MigrationError. */
@@ -74,6 +84,19 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR, log: MigrateLog = 
       unknown,
       fix: 'run the newer image again, or restore a backup made before the upgrade',
     });
+  // A pending file that sorts before an applied one would run in a different order here than on a fresh database
+  // (a late-merged migration with an old number). Refuse, unless the file says its order does not matter.
+  const last = [...done].sort().at(-1);
+  const early = files.filter((f) => !done.has(f) && last !== undefined && f < last && !orderIndependent(dir, f));
+  if (early.length > 0)
+    throw new MigrationError(
+      early[0]!,
+      db.name,
+      new Error(
+        `it sorts before ${last}, which this database already applied, so it would run out of order (pending: ${early.join(', ')}). ` +
+          'Give it a number after the highest migration, or start it with "-- order-independent: <why>" if it touches nothing a later migration does',
+      ),
+    );
   const applied: string[] = [];
   // Migrations that rebuild a table (CREATE x_new, copy, DROP x, RENAME) must run with foreign keys off: with them on,
   // DROP TABLE findings fails while rows point at findings (duplicate_of), and the server would never start. SQLite
