@@ -69,4 +69,26 @@ describe('durable outbox', () => {
     new DurableOutbox(d).enqueue('job.accepted', { job_id: 'job_test0002' });
     expect(new DurableOutbox(d).pending().map((f) => f.seq)).toEqual([1, 2]);
   });
+
+  it('numbers new frames after the last seq control has, when the buffer was wiped', () => {
+    const d = dir();
+    const logs: string[] = [];
+    const a = new DurableOutbox(d, (m) => logs.push(m));
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.resumeFrom(50);
+    expect(a.pending().map((f) => f.seq)).toEqual([51]);
+    expect(a.enqueue('job.accepted', { job_id: 'job_test0002' }).seq).toBe(52);
+    expect(logs.join('\n')).toMatch(/control already has seq 50/);
+    const b = new DurableOutbox(d);
+    expect(b.pending().map((f) => f.seq)).toEqual([51, 52]);
+    expect(b.enqueue('job.accepted', { job_id: 'job_test0003' }).seq).toBe(53);
+  });
+
+  it('on a normal resume, drops only what control has and keeps the numbering', () => {
+    const a = new DurableOutbox(dir());
+    for (let i = 0; i < 3; i++) a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.resumeFrom(2);
+    expect(a.pending().map((f) => f.seq)).toEqual([3]);
+    expect(a.enqueue('job.accepted', { job_id: 'job_test0001' }).seq).toBe(4);
+  });
 });

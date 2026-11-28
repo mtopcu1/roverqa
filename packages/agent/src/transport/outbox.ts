@@ -97,6 +97,31 @@ export class DurableOutbox {
     if (this.ackedSinceCompact >= 200 || this.frames.length === 0) this.compact();
   }
 
+  /**
+   * Resume after a welcome: control has stored every frame up to `lastAgentSeq`. When that is at or past our next
+   * seq, our buffer was wiped (or replaced) under the same agent identity, and control would take our new frames for
+   * old ones and drop them. Renumber the waiting frames to follow control's last seq instead.
+   */
+  resumeFrom(lastAgentSeq: number): void {
+    if (lastAgentSeq < this.state.next_seq) {
+      this.ack(lastAgentSeq);
+      return;
+    }
+    this.log(
+      `outbox: control already has seq ${lastAgentSeq} but this buffer only reached seq ${this.state.next_seq - 1}; ` +
+        `${this.frames.length} waiting frame(s) renumbered from seq ${lastAgentSeq + 1}`,
+    );
+    let seq = lastAgentSeq;
+    this.frames = this.frames.map((f) => {
+      const frame = { ...f.frame, seq: ++seq } as DurableFrame;
+      return { frame, bytes: Buffer.byteLength(JSON.stringify(frame)) };
+    });
+    this.state.acked_seq = lastAgentSeq;
+    this.state.next_seq = seq + 1;
+    this.compact();
+    this.saveState();
+  }
+
   /** Rewrite the log with only the unacked frames. */
   compact(): void {
     const tmp = `${this.logFile}.tmp`;
