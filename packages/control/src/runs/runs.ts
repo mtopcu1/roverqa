@@ -6,6 +6,7 @@ import {
   type AppAssignment,
   type ControlMessage,
   type DurableControlType,
+  errorMessage,
   type Job,
   type JobAppInstance,
   type JobAssignment,
@@ -503,7 +504,7 @@ export class Runs {
   }
 
   private failUnassignable(job: Job, e: unknown): void {
-    this.endJob(job, 'failed', `cannot assign: ${(e as Error).message}`);
+    this.endJob(job, 'failed', `cannot assign: ${errorMessage(e)}`);
   }
 
   private assign(job: Job, agentId: string, instance: JobAppInstance | null = null): void {

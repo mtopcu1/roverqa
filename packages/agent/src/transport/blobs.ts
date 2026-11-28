@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { AGENT_BLOB_PATH } from '@roverqa/shared';
+import { AGENT_BLOB_PATH, errorMessage } from '@roverqa/shared';
 
 const EXT_BY_MIME: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const MIME_BY_EXT: Record<string, string> = Object.fromEntries(Object.entries(EXT_BY_MIME).map(([m, e]) => [e, m]));
@@ -145,7 +145,7 @@ export class BlobUploader {
           this.lastError = `upload of blob ${sha} timed out after ${Math.round(timeoutMs / 1000)} s`;
           continue;
         }
-        this.lastError = (e as Error).message;
+        this.lastError = errorMessage(e);
         return; // control unreachable: keep the rest for the next drain (after reconnect)
       }
     }

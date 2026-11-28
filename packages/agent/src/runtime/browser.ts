@@ -1,7 +1,9 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
+
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
 import { maskOutcome, substituteCredentials } from '../masking/credentials.js';
@@ -238,7 +240,7 @@ export class BrowserHands implements Hands {
                 loc.rect = r.rect;
               }
             } catch (e) {
-              this.log(`deep-locate skipped: ${(e as Error).message}`);
+              this.log(`deep-locate skipped: ${errorMessage(e)}`);
             }
           }
           // A date / time input: set the value the text means and read it back, instead of typing into its segments.
@@ -290,7 +292,7 @@ export class BrowserHands implements Hands {
       summary = r == null ? null : String(typeof r === 'object' ? JSON.stringify(r) : r).slice(0, 500) || null;
     } catch (e) {
       status = 'failed';
-      error = String((e as Error)?.message ?? e).slice(0, 500);
+      error = errorMessage(e).slice(0, 500);
     } finally {
       if (timer) clearTimeout(timer);
       this.forceDeepLocate = false;

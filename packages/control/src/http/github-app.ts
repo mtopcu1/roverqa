@@ -14,7 +14,14 @@
 //
 // Secrets (the app's key, webhook secret, tokens) never appear in a response, a redirect URL or a log line.
 
-import type { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from '@roverqa/shared';
+import {
+  errorMessage,
+  type GitHubAppDisconnect,
+  type GitHubAppManifest,
+  type GitHubAppManifestRequest,
+  type GitHubAppStatus,
+  type GitHubTestIssue,
+} from '@roverqa/shared';
 import type { Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import type { z } from 'zod';
@@ -68,7 +75,7 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
     try {
       res = await githubFetch(fetch, `${apiBase}/app-manifests/${code}/conversions`, { method: 'POST', token: null });
     } catch (e) {
-      ctl.log('warn', 'GitHub app manifest conversion failed', { error: String((e as Error)?.message ?? e) });
+      ctl.log('warn', 'GitHub app manifest conversion failed', { error: errorMessage(e) });
       return back(c, { github_error: 'Control could not reach GitHub to finish creating the app.' });
     }
     if (res.status !== 201) {
@@ -112,7 +119,7 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
         if (!id) return back(c, { github_error: `${app.slug} is not installed yet. Install it, then reload.` });
       }
     } catch (e) {
-      ctl.log('warn', 'GitHub installation lookup failed', { error: String((e as Error)?.message ?? e) });
+      ctl.log('warn', 'GitHub installation lookup failed', { error: errorMessage(e) });
       return back(c, { github_error: 'Control could not reach GitHub to confirm the installation.' });
     }
     writeAppSecret(ctl.secrets, 'installationId', id);
@@ -178,7 +185,7 @@ export const githubAppHandlers = {
       };
     } catch (e) {
       out.mode = app ? 'app' : 'none';
-      out.token = { ok: false, kind: null, expires_at: null, detail: (e as Error).message, note: null };
+      out.token = { ok: false, kind: null, expires_at: null, detail: errorMessage(e), note: null };
     }
     return out;
   },

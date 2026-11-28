@@ -13,6 +13,9 @@ import {
   CloseCode,
   ControlMessage,
   DURABLE_AGENT_MESSAGES,
+  errorMessage,
+  type Logger,
+  type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
   PROTOCOL_VERSION,
   type ReproProgress,
@@ -62,7 +65,7 @@ export interface HubDeps {
   helloTimeoutMs?: number;
   /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
   reproProgress?: (p: ReproProgress) => void;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -117,7 +120,7 @@ export class AgentHub implements AgentLink {
   private now() {
     return this.d.clock.now().toISOString();
   }
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
 
@@ -564,7 +567,7 @@ export class AgentHub implements AgentLink {
         if (code === 'internal') this.log('error', 'rpc failed', { method, error: e.message });
         return reply({ code, message: e.message });
       }
-      const message = String((e as Error)?.message ?? e);
+      const message = errorMessage(e);
       this.log('error', 'rpc failed', { method, error: message });
       return reply({ code: 'internal', message });
     }
@@ -692,9 +695,7 @@ export const DEAD_FRAME_MAX_FAILURES = 5;
 export const DEAD_FRAME_MIN_MS = 60_000;
 
 function errorText(e: unknown): string {
-  return e instanceof ZodError
-    ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`
-    : String((e as Error)?.message ?? e);
+  return e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
 }
 
 /** The job a durable frame belongs to: a `job_id` in its payload (or one level down), else its session's job. */

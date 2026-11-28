@@ -6,6 +6,7 @@ import {
   type ApiParams,
   type ApiQuery,
   type ApiResponse,
+  errorMessage,
   getRoute,
   LIVE_EVENT_TYPES,
   LiveEvent,
@@ -127,7 +128,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
           body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
         });
       } catch (e) {
-        throw new ApiRequestError(0, 'network', `Cannot reach control: ${(e as Error).message}`);
+        throw new ApiRequestError(0, 'network', `Cannot reach control: ${errorMessage(e)}`);
       }
       const text = await res.text();
       const json: unknown = text ? safeJson(text) : null;
