@@ -29,7 +29,7 @@ import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
 import type { RawStore } from '../store/raw.js';
-import { all, findingFromRow, one, type Row } from '../store/rows.js';
+import { all, findingFromRow, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { Dedupe, type DedupeMatch } from './dedupe.js';
@@ -219,7 +219,11 @@ export class FindingsPipeline implements FindingsFlow {
     if (!this.d.policy().repro_layers.enabled) {
       throw new ControlError('conflict', 'the repro cause analysis is turned off (findings.repro_layers.enabled)');
     }
-    const rows = all<Row>(this.d.db, "SELECT * FROM findings WHERE project_id = ? AND status IN ('confirmed', 'filed')", projectId);
+    const rows = all<RowOf<'findings'>>(
+      this.d.db,
+      "SELECT * FROM findings WHERE project_id = ? AND status IN ('confirmed', 'filed')",
+      projectId,
+    );
     const { start, skipped } = backfillSelection(rows.map((r) => findingFromRow(this.d.db, r)));
     this.watch(projectId);
     for (const f of start) {

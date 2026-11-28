@@ -13,7 +13,6 @@ import {
   type LiveStreamReady,
   MIN_VISION_CONTEXT_TOKENS,
   mergePatch,
-  type OperationId,
   PROTOCOL_VERSION,
   ProjectConfig,
   type Run,
@@ -43,6 +42,7 @@ import {
   one,
   pairFromRow,
   type Row,
+  type RowOf,
   runFromRow,
   screenFromRow,
   sessionFromRow,
@@ -53,7 +53,7 @@ import {
 import { capHandlers } from '../usage/http.js';
 import { badRequest, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
-import type { Handler, Req } from './app.js';
+import type { Handlers, ReqContext } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
 import { githubAppHandlers } from './github-app.js';
 
@@ -73,9 +73,10 @@ function decodeCursor(cursor: string | undefined): number {
 }
 
 /** Offset pagination with an opaque cursor. `sql` must not have LIMIT/OFFSET. */
-function paginate<T>(ctl: Control, sql: string, args: unknown[], q: { cursor?: string; limit: number }, map: (r: Row) => T) {
+/** One page of `sql`'s rows, mapped. `R` is the row type the query returns (the caller's SQL decides it). */
+function paginate<R, T>(ctl: Control, sql: string, args: unknown[], q: { cursor?: string; limit: number }, map: (r: R) => T) {
   const offset = decodeCursor(q.cursor);
-  const rows = all<Row>(ctl.db, `${sql} LIMIT ? OFFSET ?`, ...args, q.limit + 1, offset);
+  const rows = all<R>(ctl.db, `${sql} LIMIT ? OFFSET ?`, ...args, q.limit + 1, offset);
   const total = one<{ n: number }>(ctl.db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args)!.n;
   const more = rows.length > q.limit;
   return {
@@ -89,7 +90,7 @@ const where = (conds: [string, unknown][]) => {
   return { sql: used.length ? ` WHERE ${used.map(([c]) => c).join(' AND ')}` : '', args: used.map(([, v]) => v) };
 };
 
-function callerName(req: Req): string {
+function callerName(req: Pick<ReqContext, 'caller'>): string {
   return req.caller.via === 'token' ? `token:${req.caller.name}` : 'admin';
 }
 
@@ -107,13 +108,13 @@ function mapSnapshot(ctl: Control, projectId: string): ApiResponse<'getMap'> {
     map_version: ctl.map.mapVersion(projectId),
     derivation: ctl.map.currentDerivation(projectId),
     screens: ctl.map.screens(projectId),
-    transitions: all<Row>(
+    transitions: all<RowOf<'transitions'>>(
       ctl.db,
       'SELECT * FROM transitions WHERE project_id = ? ORDER BY from_screen_id, action, to_screen_id',
       projectId,
     ).map(transitionFromRow),
-    flows: all<Row>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', projectId).map((r) =>
-      flowFromRow(r, model),
+    flows: all<RowOf<'flows'>>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', projectId).map(
+      (r) => flowFromRow(r, model),
     ),
     open_uncertain_pairs: one<{ n: number }>(
       ctl.db,
@@ -124,16 +125,16 @@ function mapSnapshot(ctl: Control, projectId: string): ApiResponse<'getMap'> {
   };
 }
 
-function observationView(ctl: Control, r: Row) {
-  const m = one<Row>(ctl.db, 'SELECT * FROM screen_members WHERE observation_id = ?', r.id);
+function observationView(ctl: Control, r: RowOf<'observations'>) {
+  const m = one<RowOf<'screen_members'>>(ctl.db, 'SELECT * FROM screen_members WHERE observation_id = ?', r.id);
   return { observation: observationFromRow(r), member: m ? memberFromRow(m) : null };
 }
 
 function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
-  const r = one<Row>(ctl.db, 'SELECT * FROM screens WHERE id = ?', id);
+  const r = one<RowOf<'screens'>>(ctl.db, 'SELECT * FROM screens WHERE id = ?', id);
   if (!r) throw notFound('screen', id);
   const screen: Screen = screenFromRow(r);
-  const obs = all<Row>(
+  const obs = all<RowOf<'observations'>>(
     ctl.db,
     'SELECT o.rowid AS rowid, o.* FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE m.screen_id = ? ORDER BY o.captured_at DESC LIMIT 50',
     id,
@@ -141,11 +142,13 @@ function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
   return {
     screen,
     observations: obs,
-    outgoing: all<Row>(ctl.db, 'SELECT * FROM transitions WHERE from_screen_id = ? ORDER BY traversals DESC, id', id).map(
+    outgoing: all<RowOf<'transitions'>>(ctl.db, 'SELECT * FROM transitions WHERE from_screen_id = ? ORDER BY traversals DESC, id', id).map(
       transitionFromRow,
     ),
-    incoming: all<Row>(ctl.db, 'SELECT * FROM transitions WHERE to_screen_id = ? ORDER BY traversals DESC, id', id).map(transitionFromRow),
-    flows: all<Row>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', screen.project_id)
+    incoming: all<RowOf<'transitions'>>(ctl.db, 'SELECT * FROM transitions WHERE to_screen_id = ? ORDER BY traversals DESC, id', id).map(
+      transitionFromRow,
+    ),
+    flows: all<RowOf<'flows'>>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', screen.project_id)
       .filter((f) => (JSON.parse(f.screen_ids_json) as string[]).includes(id))
       .map((f) => flowFromRow(f, ctl.embedder.model)),
     finding_ids: all<{ id: string }>(ctl.db, 'SELECT id FROM findings WHERE screen_id = ? ORDER BY reported_at DESC', id).map((x) => x.id),
@@ -244,8 +247,6 @@ function checkInstances(p: ProjectConfig): void {
 
 // ------------------------------------------------------------------------------------------------- handlers
 
-type Handlers = Record<Exclude<OperationId, 'agentWebSocket'>, Handler>;
-
 export const handlers: Handlers = {
   // --- health & auth
   getHealth: () => ({ ok: true, version: controlVersion(), protocol_version: PROTOCOL_VERSION }),
@@ -279,8 +280,8 @@ export const handlers: Handlers = {
   listTokens: (ctl) => ctl.auth.tokens(),
   createToken: (ctl, { body }) => ctl.auth.createToken(body.name, body.scope),
   revokeToken: (ctl, { params }) => {
-    ctl.auth.revoke(params.token_id!);
-    ctl.hub.disconnectToken(params.token_id!);
+    ctl.auth.revoke(params.token_id);
+    ctl.hub.disconnectToken(params.token_id);
     return { ok: true };
   },
 
@@ -299,11 +300,11 @@ export const handlers: Handlers = {
     ctl.store.putProject(p);
     return p;
   },
-  getProject: (ctl, { params }) => ctl.store.project(params.project_id!),
+  getProject: (ctl, { params }) => ctl.store.project(params.project_id),
   // Contract stubs (W2 polish): implemented by the run-metrics and issue-sync PRs.
-  getRunMetrics: (ctl, { params }) => ctl.runMetrics.get(params.run_id!),
+  getRunMetrics: (ctl, { params }) => ctl.runMetrics.get(params.run_id),
   listRunMetrics: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     const ids = query.run_ids
       ?.split(',')
       .map((x: string) => x.trim())
@@ -312,28 +313,32 @@ export const handlers: Handlers = {
       const runs = ids.map((id: string) => ctl.store.run(id)).filter((r: Run) => r.project_id === params.project_id);
       return { items: runs.map((r: Run) => ctl.runMetrics.get(r.id)), page: { next_cursor: null, total: runs.length } };
     }
-    return paginate(ctl, 'SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC, id DESC', [params.project_id], query, (r) =>
-      ctl.runMetrics.get(r.id),
+    return paginate(
+      ctl,
+      'SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC, id DESC',
+      [params.project_id],
+      query,
+      (r: { id: string }) => ctl.runMetrics.get(r.id),
     );
   },
   syncIssues: async (ctl, { params }) => {
-    const p = ctl.store.project(params.project_id!);
+    const p = ctl.store.project(params.project_id);
     if (!p.github) throw noGitHubRepo();
     return ctl.findingsFlow.syncIssues(p.id); // 503 when the token is not set
   },
   updateProject: (ctl, { params, body }) => {
-    const cur = ctl.store.project(params.project_id!);
+    const cur = ctl.store.project(params.project_id);
     // A true partial update: objects deep-merge, arrays replace only when given, omitted fields stay as stored.
     const p = ProjectConfig.parse({ ...mergePatch(cur, body), id: cur.id, created_at: cur.created_at });
     checkInstances(p);
     ctl.store.putProject(p);
     return p;
   },
-  listAppInstances: (ctl, { params }) => ctl.appInstances.list(params.project_id!),
-  checkAppInstance: (ctl, { params }) => ctl.appInstances.check(params.project_id!, params.instance_id!),
+  listAppInstances: (ctl, { params }) => ctl.appInstances.list(params.project_id),
+  checkAppInstance: (ctl, { params }) => ctl.appInstances.check(params.project_id, params.instance_id),
   putPersona: (ctl, { params, body }) => {
     if (body.id !== params.persona_id) throw badRequest('persona id in the body must match the path');
-    const cur = ctl.store.project(params.project_id!);
+    const cur = ctl.store.project(params.project_id);
     const personas = cur.personas.some((p) => p.id === body.id)
       ? cur.personas.map((p) => (p.id === body.id ? body : p))
       : [...cur.personas, body];
@@ -341,7 +346,7 @@ export const handlers: Handlers = {
     return body;
   },
   listPersonaStats: (ctl, { params }) => {
-    const p = ctl.store.project(params.project_id!);
+    const p = ctl.store.project(params.project_id);
     return personaStats(
       ctl.db,
       p.id,
@@ -349,61 +354,61 @@ export const handlers: Handlers = {
     );
   },
   deletePersona: (ctl, { params }) => {
-    const cur = ctl.store.project(params.project_id!);
-    if (!cur.personas.some((p) => p.id === params.persona_id)) throw notFound('persona', params.persona_id!);
+    const cur = ctl.store.project(params.project_id);
+    if (!cur.personas.some((p) => p.id === params.persona_id)) throw notFound('persona', params.persona_id);
     ctl.store.putProject({ ...cur, personas: cur.personas.filter((p) => p.id !== params.persona_id) });
     return { ok: true };
   },
   listCredentials: (ctl, { params }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.secrets.list(params.project_id!);
+    projectExists(ctl, params.project_id);
+    return ctl.secrets.list(params.project_id);
   },
   putCredential: (ctl, { params, body }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.secrets.put(params.project_id!, params.name!, body.value, body.description, body.mask_in_screenshots);
+    projectExists(ctl, params.project_id);
+    return ctl.secrets.put(params.project_id, params.name, body.value, body.description, body.mask_in_screenshots);
   },
   deleteCredential: (ctl, { params }) => {
-    ctl.secrets.delete(params.project_id!, params.name!);
+    ctl.secrets.delete(params.project_id, params.name);
     return { ok: true };
   },
   getSettings: (ctl) => ctl.settings.get(),
   // Connect GitHub (/api/github/*): github-app.ts.
   ...githubAppHandlers,
   updateSettings: (ctl, { body }) => ctl.settings.update(body),
-  getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
+  getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id),
   checkBrain: (ctl) => checkBrain(ctl),
   ...secretHandlers,
   ...healthHandlers,
-  getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),
-  startCodeDiscovery: (ctl, { params, body }) => ctl.codeDiscovery.start(params.project_id!, body.source, body.notes),
+  getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id),
+  startCodeDiscovery: (ctl, { params, body }) => ctl.codeDiscovery.start(params.project_id, body.source, body.notes),
 
   // --- runs
   listRuns: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     const w = where([
       ['project_id = ?', params.project_id],
       ['status = ?', query.status],
     ]);
     return paginate(ctl, `SELECT * FROM runs${w.sql} ORDER BY created_at DESC, id DESC`, w.args, query, runFromRow);
   },
-  startRun: (ctl, { params, body }) => ctl.runs.startRun(params.project_id!, body),
+  startRun: (ctl, { params, body }) => ctl.runs.startRun(params.project_id, body),
   splitChangelog: (ctl, { params, body }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     return splitChangelog(body.changelog);
   },
   getRun: (ctl, { params }) => ({
-    run: { ...ctl.store.run(params.run_id!), steering: ctl.memory.steering.runMetrics(params.run_id!) },
-    jobs: ctl.store.jobsOfRun(params.run_id!),
-    sessions: ctl.store.sessionsOfRun(params.run_id!),
+    run: { ...ctl.store.run(params.run_id), steering: ctl.memory.steering.runMetrics(params.run_id) },
+    jobs: ctl.store.jobsOfRun(params.run_id),
+    sessions: ctl.store.sessionsOfRun(params.run_id),
   }),
-  stopRun: (ctl, { params, body }) => ctl.runs.stopRun(params.run_id!, body.reason),
-  getJob: (ctl, { params }) => ctl.store.job(params.job_id!),
+  stopRun: (ctl, { params, body }) => ctl.runs.stopRun(params.run_id, body.reason),
+  getJob: (ctl, { params }) => ctl.store.job(params.job_id),
   listJobSessions: (ctl, { params }) => {
-    ctl.store.job(params.job_id!);
-    return all<Row>(ctl.db, 'SELECT * FROM sessions WHERE job_id = ? ORDER BY idx', params.job_id).map(sessionFromRow);
+    ctl.store.job(params.job_id);
+    return all<RowOf<'sessions'>>(ctl.db, 'SELECT * FROM sessions WHERE job_id = ? ORDER BY idx', params.job_id).map(sessionFromRow);
   },
   listSessionSteps: (ctl, { params, query }) => {
-    ctl.store.session(params.session_id!);
+    ctl.store.session(params.session_id);
     return paginate(
       ctl,
       'SELECT * FROM steps WHERE session_id = ? AND seq > ? ORDER BY seq',
@@ -412,17 +417,17 @@ export const handlers: Handlers = {
       stepFromRow,
     );
   },
-  getStep: (ctl, { params }) => ctl.store.step(params.step_id!),
+  getStep: (ctl, { params }) => ctl.store.step(params.step_id),
 
   // --- agents
   listAgents: (ctl) => ctl.store.agents(),
-  commandAgent: (ctl, { params, body }) => ({ queued: ctl.runs.commandAgent(params.agent_id!, body.command) }),
+  commandAgent: (ctl, { params, body }) => ({ queued: ctl.runs.commandAgent(params.agent_id, body.command) }),
 
   // --- map
-  getMap: (ctl, { params }) => mapSnapshot(ctl, params.project_id!),
-  getScreen: (ctl, { params }) => screenDetail(ctl, params.screen_id!),
+  getMap: (ctl, { params }) => mapSnapshot(ctl, params.project_id),
+  getScreen: (ctl, { params }) => screenDetail(ctl, params.screen_id),
   listObservations: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     const w = where([
       ['o.project_id = ?', params.project_id],
       ['m.screen_id = ?', query.screen_id],
@@ -433,71 +438,79 @@ export const handlers: Handlers = {
       `SELECT o.rowid AS rowid, o.* FROM observations o LEFT JOIN screen_members m ON m.observation_id = o.id${w.sql} ORDER BY o.captured_at, o.id`,
       w.args,
       query,
-      (r) => observationView(ctl, r),
+      (r: RowOf<'observations'>) => observationView(ctl, r),
     );
   },
   listCorrections: (ctl, { params }) => {
-    projectExists(ctl, params.project_id!);
-    return all<Row>(ctl.db, 'SELECT * FROM corrections WHERE project_id = ? ORDER BY created_at, id', params.project_id).map(
-      correctionFromRow,
-    );
+    projectExists(ctl, params.project_id);
+    return all<RowOf<'corrections'>>(
+      ctl.db,
+      'SELECT * FROM corrections WHERE project_id = ? ORDER BY created_at, id',
+      params.project_id,
+    ).map(correctionFromRow);
   },
-  createCorrection: (ctl, { params, body, caller, ...rest }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.map.createCorrection(params.project_id!, body, callerName({ params, body, caller, ...rest }));
+  createCorrection: (ctl, { params, body, caller }) => {
+    projectExists(ctl, params.project_id);
+    return ctl.map.createCorrection(params.project_id, body, callerName({ caller }));
   },
-  undoCorrection: (ctl, { params }) => ctl.map.undoCorrection(params.correction_id!),
+  undoCorrection: (ctl, { params }) => ctl.map.undoCorrection(params.correction_id),
   listUncertainPairs: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     const w = where([
       ['project_id = ?', params.project_id],
       ['status = ?', query.status],
     ]);
-    return all<Row>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(pairFromRow);
+    return all<RowOf<'uncertain_pairs'>>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(
+      pairFromRow,
+    );
   },
-  resolveUncertainPair: (ctl, req) => ctl.map.resolvePair(req.params.pair_id!, req.body.same, callerName(req)),
-  reopenUncertainPair: (ctl, { params }) => ctl.map.reopenPair(params.pair_id!),
+  resolveUncertainPair: (ctl, req) => ctl.map.resolvePair(req.params.pair_id, req.body.same, callerName(req)),
+  reopenUncertainPair: (ctl, { params }) => ctl.map.reopenPair(params.pair_id),
   recomputeMap: (ctl, { params }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.map.rebuild(params.project_id!, 'manual');
+    projectExists(ctl, params.project_id);
+    return ctl.map.rebuild(params.project_id, 'manual');
   },
 
   // --- findings
   listFindings: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     const w = where([
       ['project_id = ?', params.project_id],
       ['status = ?', query.status],
       ['severity = ?', query.severity],
     ]);
-    return paginate(ctl, `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`, w.args, query, (r) =>
-      findingFromRow(ctl.db, r),
+    return paginate(
+      ctl,
+      `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`,
+      w.args,
+      query,
+      (r: RowOf<'findings'>) => findingFromRow(ctl.db, r),
     );
   },
-  getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id!),
+  getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   exportReproLog: (ctl, { params }) => {
-    projectExists(ctl, params.project_id!);
-    const rows = all<Row>(ctl.db, 'SELECT * FROM findings WHERE project_id = ? ORDER BY reported_at, id', params.project_id);
+    projectExists(ctl, params.project_id);
+    const rows = all<RowOf<'findings'>>(ctl.db, 'SELECT * FROM findings WHERE project_id = ? ORDER BY reported_at, id', params.project_id);
     return {
-      project_id: params.project_id!,
+      project_id: params.project_id,
       exported_at: ctl.clock.now().toISOString(),
       findings: rows.flatMap((r) => reproLogEntry(findingFromRow(ctl.db, r)) ?? []),
     };
   },
   getPipeline: (ctl, { params }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.pipeline.build(params.project_id!);
+    projectExists(ctl, params.project_id);
+    return ctl.pipeline.build(params.project_id);
   },
   setFindingPriority: (ctl, { params, body }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.pipeline.setPriority(params.project_id!, params.finding_id!, body.position);
+    projectExists(ctl, params.project_id);
+    return ctl.pipeline.setPriority(params.project_id, params.finding_id, body.position);
   },
   backfillReproAnalysis: (ctl, { params }) => {
-    projectExists(ctl, params.project_id!);
-    return ctl.findingsFlow.backfillReproAnalysis(params.project_id!);
+    projectExists(ctl, params.project_id);
+    return ctl.findingsFlow.backfillReproAnalysis(params.project_id);
   },
   getFindingReproPdf: async (ctl, { c, params }) => {
-    const f = ctl.findings.get(params.finding_id!);
+    const f = ctl.findings.get(params.finding_id);
     const pdf = await ctl.reproPdf.render(f);
     const etag = `"${pdf.hash}"`;
     const headers = {
@@ -515,11 +528,11 @@ export const handlers: Handlers = {
       },
     });
   },
-  findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id!, body.action, body.note),
+  findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id, body.action, body.note),
 
   // --- usage
   listUsageRecords: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     const w = where([
       ['project_id = ?', params.project_id],
       ['at >= ?', query.from],
@@ -538,9 +551,9 @@ export const handlers: Handlers = {
 
   // --- blobs, events
   getBlob: (ctl, { params }) => {
-    const meta = ctl.blobs.meta(params.sha256!);
-    if (!meta) throw notFound('blob', params.sha256!);
-    const stream = Readable.toWeb(createReadStream(ctl.blobs.path(params.sha256!))) as ReadableStream;
+    const meta = ctl.blobs.meta(params.sha256);
+    if (!meta) throw notFound('blob', params.sha256);
+    const stream = Readable.toWeb(createReadStream(ctl.blobs.path(params.sha256))) as ReadableStream;
     // Served on the dashboard's origin: only images render inline (older rows may carry an uploader's mime).
     const image = IMAGE_MIMES.has(meta.mime);
     return new Response(stream, {
@@ -555,7 +568,7 @@ export const handlers: Handlers = {
     });
   },
   streamEvents: (ctl, { c, params, caller }) => {
-    projectExists(ctl, params.project_id!);
+    projectExists(ctl, params.project_id);
     // A stream ends once its session is signed out (logout-all, password change) or its token is revoked.
     const sid = getCookie(c, SESSION_COOKIE);
     const stillAllowed = () =>
@@ -567,7 +580,7 @@ export const handlers: Handlers = {
     return streamSSE(c, async (stream) => {
       const pending: LiveEvent[] = [];
       let wake: (() => void) | null = null;
-      const unsubscribe = ctl.bus.subscribe(params.project_id!, (e) => {
+      const unsubscribe = ctl.bus.subscribe(params.project_id, (e) => {
         pending.push(e);
         wake?.();
       });
@@ -577,7 +590,7 @@ export const handlers: Handlers = {
         unsubscribe();
         wake?.();
       });
-      const ready: LiveStreamReady = { map_version: ctl.map.mapVersion(params.project_id!) };
+      const ready: LiveStreamReady = { map_version: ctl.map.mapVersion(params.project_id) };
       await stream.writeSSE({ event: LIVE_STREAM_READY, data: JSON.stringify(ready) });
       while (open) {
         if (!stillAllowed()) break;
@@ -602,6 +615,6 @@ export const handlers: Handlers = {
   // --- agent transport
   agentPutBlob: async (ctl, { c, params }) => {
     const data = await readBody(c, BODY_LIMITS.blob);
-    return ctl.blobs.put(params.sha256!, data, c.req.header('content-type') ?? 'application/octet-stream');
+    return ctl.blobs.put(params.sha256, data, c.req.header('content-type') ?? 'application/octet-stream');
   },
 };

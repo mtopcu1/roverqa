@@ -32,7 +32,7 @@ import type { MapEngine } from '../map/engine.js';
 import type { Memory } from '../memory/memory.js';
 import type { AgentLink, DurableControlType, DurablePayload, Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import { agentFromRow, all, one, type Row, type RowOf } from '../store/rows.js';
 import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
@@ -348,7 +348,7 @@ export class AgentHub implements AgentLink {
   }
 
   private emitAgent(agentId: string): void {
-    const r = one<Row>(this.d.db, 'SELECT * FROM agents WHERE id = ?', agentId);
+    const r = one<RowOf<'agents'>>(this.d.db, 'SELECT * FROM agents WHERE id = ?', agentId);
     if (!r) return;
     const a = agentFromRow(r);
     this.d.bus.publish(null, {

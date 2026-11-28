@@ -27,7 +27,7 @@ import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, one, type Row } from '../store/rows.js';
+import { agentFromRow, all, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -312,7 +312,7 @@ export class Runs {
   }
 
   private idleAgents(): string[] {
-    return all<Row>(
+    return all<RowOf<'agents'>>(
       this.db,
       "SELECT * FROM agents WHERE status = 'online' AND current_job_id IS NULL AND host_id IS NULL ORDER BY last_heartbeat_at, id",
     )

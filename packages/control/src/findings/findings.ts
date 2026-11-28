@@ -15,7 +15,7 @@ import {
 
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
-import { findingFromRow, json, one, type Row } from '../store/rows.js';
+import { findingFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId, sha256Hex } from '../util/ids.js';
@@ -80,7 +80,7 @@ export class Findings {
   }
 
   get(id: string): Finding {
-    const r = one<Row>(this.db, 'SELECT rowid, * FROM findings WHERE id = ?', id);
+    const r = one<RowOf<'findings'>>(this.db, 'SELECT rowid, * FROM findings WHERE id = ?', id);
     if (!r) throw notFound('finding', id);
     return findingFromRow(this.db, r);
   }
