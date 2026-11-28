@@ -1,11 +1,11 @@
 // Content-addressed blob store (decision D9/P5): files under <data_dir>/blobs/<aa>/<sha256>, indexed in `blobs`.
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ImageRef } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
 import { one, type Row } from './store/rows.js';
 import type { Clock } from './util/clock.js';
-import { badRequest } from './util/errors.js';
+import { badRequest, ControlError } from './util/errors.js';
 import { sha256Hex } from './util/ids.js';
 
 export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -27,12 +27,55 @@ export function safeToDecode(b: Uint8Array): boolean {
   return !!d && d.mime !== 'image/webp' && imageWithinLimits(d);
 }
 
+export interface BlobLimits {
+  /** Total bytes of all stored blobs; 0 = no limit. */
+  quotaBytes: number;
+  /** Free space to keep on the blob directory's disk; 0 = don't check. */
+  minFreeBytes: number;
+}
+
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+
 export class BlobStore {
+  private storedBytes: number;
+
   constructor(
     private db: Db,
     private dir: string,
     private clock: Clock,
-  ) {}
+    private limits: BlobLimits = { quotaBytes: 0, minFreeBytes: 0 },
+  ) {
+    this.storedBytes = one<{ n: number | null }>(db, 'SELECT SUM(bytes) AS n FROM blobs')?.n ?? 0;
+  }
+
+  /** Bytes of all stored blobs. */
+  get totalBytes(): number {
+    return this.storedBytes;
+  }
+
+  /** Refuse a new blob that would pass the quota or leave the disk with less than the free-space floor (507). */
+  private checkRoom(bytes: number): void {
+    const { quotaBytes, minFreeBytes } = this.limits;
+    if (quotaBytes > 0 && this.storedBytes + bytes > quotaBytes)
+      throw new ControlError(
+        'unavailable',
+        `blob storage is full: ${gb(this.storedBytes)} of ${gb(quotaBytes)} used. Raise ROVERQA_BLOB_QUOTA_GB or delete old data`,
+        undefined,
+        507,
+      );
+    if (minFreeBytes > 0) {
+      mkdirSync(this.dir, { recursive: true });
+      const fs = statfsSync(this.dir);
+      const free = fs.bavail * fs.bsize;
+      if (free - bytes < minFreeBytes)
+        throw new ControlError(
+          'unavailable',
+          `disk almost full: ${gb(free)} free on the data volume, control keeps at least ${gb(minFreeBytes)} (ROVERQA_BLOB_MIN_FREE_GB)`,
+          undefined,
+          507,
+        );
+    }
+  }
 
   path(sha: string): string {
     return join(this.dir, sha.slice(0, 2), sha);
@@ -67,6 +110,9 @@ export class BlobStore {
         ? { sha256: sha, mime: dims.mime as ImageRef['mime'], width: dims.width, height: dims.height, masked: false }
         : null;
     if (this.has(sha)) return { stored: false, image };
+    this.checkRoom(data.length);
+    // A row whose file went missing is replaced: count only the difference.
+    const prev = one<{ bytes: number }>(this.db, 'SELECT bytes FROM blobs WHERE sha256 = ?', sha)?.bytes ?? 0;
     const p = this.path(sha);
     mkdirSync(join(this.dir, sha.slice(0, 2)), { recursive: true });
     const tmp = `${p}.${process.pid}.tmp`;
@@ -75,6 +121,7 @@ export class BlobStore {
     this.db
       .prepare('INSERT OR REPLACE INTO blobs (sha256, mime, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(sha, kind, data.length, dims?.width ?? null, dims?.height ?? null, this.clock.now().toISOString());
+    this.storedBytes += data.length - prev;
     return { stored: true, image };
   }
 }
