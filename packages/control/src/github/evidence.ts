@@ -13,10 +13,10 @@
 //                                         grace period (or the first change), after the second click
 //   rover/<finding_id>/repro.pdf          the full repro as one PDF: a cover and one page per step (repro-pdf.ts)
 import {
-  CRED_REF_PATTERN,
   FINDING_KIND_UI,
   type Finding,
   findingKind,
+  maskCredRefs,
   REPRO_LAYER_UI,
   type ReproLayer,
   type ReproStep,
@@ -87,7 +87,7 @@ export function evidenceDir(f: Pick<Finding, 'id'>): string {
 
 /** `{{cred:name}}` → `‹secret›`: credentials never appear in an issue, not even their names. */
 export function maskSecrets(s: string): string {
-  return s.replace(new RegExp(CRED_REF_PATTERN.source, 'g'), '‹secret›');
+  return maskCredRefs(s);
 }
 
 /** Rover's own replay format: the repro path with exact actions, readable and re-runnable by `roverqa`. */

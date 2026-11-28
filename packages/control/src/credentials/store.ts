@@ -2,7 +2,7 @@
 // - global secrets, referenced from config as `secret:NAME` (API keys, the Claude token, GitHub token);
 // - project credentials, typed by agents via `{{cred:name}}` (test accounts).
 // Values leave this class only through resolve()/credentialValues(), at the point of use; never through the API.
-import type { ApiBody, CredentialMeta, JobAssignment, SecretMeta } from '@roverqa/shared';
+import { type ApiBody, type CredentialMeta, type JobAssignment, parseSecretRef, type SecretMeta } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -175,9 +175,10 @@ export class SecretStore {
    * characters as `_`). null when unset or empty. Never log or return the result through the API.
    */
   resolve(ref: string, env: NodeJS.ProcessEnv = this.env): string | null {
-    if (ref.startsWith('env:')) return this.fromEnv(env[ref.slice(4)]);
-    const name = secretName(ref);
-    if (name === null) return null;
+    const p = parseSecretRef(ref);
+    if (!p) return null;
+    if (p.source === 'env') return this.fromEnv(env[p.name]);
+    const name = p.name;
     const r = this.row({ project: null, kind: 'secret' }, name);
     const stored = r ? this.open(r) : null;
     if (stored) return stored;
@@ -194,7 +195,7 @@ export class SecretStore {
   /** `secret:` refs a job's config uses, resolved for JobAssignment.secrets. `env:` refs stay on the agent's side. */
   jobSecrets(refs: (string | null | undefined)[]): NonNullable<JobAssignment['secrets']> {
     const out: NonNullable<JobAssignment['secrets']> = [];
-    for (const ref of new Set(refs.filter((r): r is string => !!r && r.startsWith('secret:')))) {
+    for (const ref of new Set(refs.filter((r): r is string => !!r && secretName(r) !== null))) {
       const value = this.resolve(ref);
       if (value !== null) out.push({ ref, value });
     }
