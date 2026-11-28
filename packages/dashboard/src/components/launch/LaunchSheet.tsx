@@ -26,7 +26,7 @@ import {
   toFleet,
   type WhatMode,
 } from '../../data/launch.js';
-import { Badge, ErrorNote } from '../ui.js';
+import { Badge, ErrorNote, LoadError } from '../ui.js';
 import { SlotLegend, Squares, useCapacity } from './Capacity.js';
 import type { LaunchRequest } from './open.js';
 
@@ -175,7 +175,11 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
 
         <div className="sheet-body">
           {!draft ? (
-            <p className="muted">Loading…</p>
+            project.error ? (
+              <LoadError what="the project" errors={[project.error]} onRetry={() => project.refetch()} />
+            ) : (
+              <p className="muted">Loading…</p>
+            )
           ) : (
             <>
               <WhatSection key={requestKey} draft={draft} set={set} textRef={textRef} />
@@ -193,22 +197,20 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
                     placeholder="e.g. v1.4.0 or an image tag"
                   />
                 </label>
-                <label className={`launch-check ${github ? '' : 'disabled'}`}>
-                  <input
-                    type="checkbox"
-                    disabled={!github}
-                    checked={github ? (fileIssues ?? fileDefault) : false}
-                    onChange={(e) => setFileIssues(e.target.checked)}
-                  />
-                  File confirmed bugs to GitHub
-                  {github ? (
+                {github ? (
+                  <label className="launch-check">
+                    <input type="checkbox" checked={fileIssues ?? fileDefault} onChange={(e) => setFileIssues(e.target.checked)} />
+                    File confirmed bugs to GitHub
                     <span className="meta launch-check-hint">{github.repo}</span>
-                  ) : (
+                  </label>
+                ) : (
+                  <div className="launch-check">
+                    <span className="muted">Filing confirmed bugs needs a repository.</span>
                     <Link className="meta sheet-link launch-check-hint" to="/settings/github" onClick={onClose}>
                       Connect a repository in Settings › GitHub
                     </Link>
-                  )}
-                </label>
+                  </div>
+                )}
                 <label className="launch-check">
                   <input type="checkbox" checked={keep} onChange={(e) => setKeepSlot(e.target.checked)} />
                   Keep {Math.max(1, reserveSetting)} slot{Math.max(1, reserveSetting) === 1 ? '' : 's'} for verification
@@ -570,23 +572,27 @@ function LinesSection({
           </button>
         </div>
       ))}
-      <button
-        type="button"
-        className="btn sm ghost"
-        disabled={!personas.length}
-        onClick={() =>
-          personas[0] &&
-          set({
-            lines: [
-              ...draft.lines,
-              { key: nextLineKey(), persona_id: personas[0].id, kind: 'explore', goal: '', minutes: DEFAULT_EXPLORE_MINUTES, count: 1 },
-            ],
-          })
-        }
-      >
-        + Add line
-      </button>
-      <span className="meta"> a different persona doing something else in the same run</span>
+      {/* A line needs a persona: without one, Who says how to add one. */}
+      {personas[0] && (
+        <>
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={() =>
+              personas[0] &&
+              set({
+                lines: [
+                  ...draft.lines,
+                  { key: nextLineKey(), persona_id: personas[0].id, kind: 'explore', goal: '', minutes: DEFAULT_EXPLORE_MINUTES, count: 1 },
+                ],
+              })
+            }
+          >
+            + Add line
+          </button>
+          <span className="meta"> a different persona doing something else in the same run</span>
+        </>
+      )}
     </div>
   );
 }
