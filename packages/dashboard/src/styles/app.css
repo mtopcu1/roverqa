@@ -3783,6 +3783,17 @@ fieldset.seg {
     display: none;
   }
 }
+/* Last software update of a host, under its version (Settings → Agents & hosts). */
+.update-line {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.update-line.danger {
+  color: var(--status-danger);
+  white-space: normal;
+}
 
 /* "Showing N of M" under a paged list. */
 .list-more {

@@ -30,8 +30,10 @@ class FakeSource {
 }
 
 let sources: FakeSource[];
-const api = () =>
+/** `me`: the status `/auth/me` answers when the stream closes (401 once the session ended). */
+const api = (me = 200) =>
   createHttpApi({
+    fetch: (async () => new Response('{}', { status: me, headers: { 'content-type': 'application/json' } })) as never,
     eventSource: () => {
       const s = new FakeSource();
       sources.push(s);
@@ -46,29 +48,29 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('live feed reconnect', () => {
-  it('opens a new stream when the browser gives up, then refreshes the views', () => {
+  it('opens a new stream when the browser gives up, then refreshes the views', async () => {
     const qc = new QueryClient();
     qc.setQueryData(['sessionSteps', 'ses_1'], []);
     subscribeLive(api(), 'prj_1', qc);
     sources[0]!.ready();
     sources[0]!.fail(true);
     expect(sources).toHaveLength(1);
-    vi.advanceTimersByTime(30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(sources).toHaveLength(2);
     expect(sources[0]!.closed).toBe(true);
     sources[1]!.ready();
     expect(qc.getQueryState(['sessionSteps', 'ses_1'])!.isInvalidated).toBe(true);
   });
 
-  it('waits longer after each failed reopen, up to 30 s', () => {
+  it('waits longer after each failed reopen, up to 30 s', async () => {
     subscribeLive(api(), 'prj_1', new QueryClient());
     sources[0]!.fail(true);
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(sources).toHaveLength(2);
     sources[1]!.fail(true);
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(sources).toHaveLength(2);
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(sources).toHaveLength(3);
   });
 
@@ -88,11 +90,22 @@ describe('live feed reconnect', () => {
     expect(states).toEqual([true, false, true]);
   });
 
-  it('stops reopening after unsubscribe', () => {
+  it('does not reopen a stream closed because the session ended, and checks who is signed in', async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['getMe', {}], { authenticated: true });
+    subscribeLive(api(401), 'prj_1', qc);
+    sources[0]!.ready();
+    sources[0]!.fail(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sources).toHaveLength(1);
+    expect(qc.getQueryState(['getMe', {}])!.isInvalidated).toBe(true);
+  });
+
+  it('stops reopening after unsubscribe', async () => {
     const stop = subscribeLive(api(), 'prj_1', new QueryClient());
     sources[0]!.fail(true);
     stop();
-    vi.advanceTimersByTime(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(sources).toHaveLength(1);
   });
 });
