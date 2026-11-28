@@ -3718,3 +3718,13 @@ fieldset.seg {
   justify-content: space-between;
   padding: 10px 12px;
 }
+
+/* "Live updates paused" while the live feed reconnects: over the page, never moving it. */
+.live-paused {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  box-shadow: var(--shadow-popover);
+}
