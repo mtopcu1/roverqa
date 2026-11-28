@@ -20,6 +20,10 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 
 | Method | Path | Auth | Operation | Summary |
 |---|---|---|---|---|
+| `DELETE` | `/api/github/app` | session or API token | `disconnectGitHubApp` | Forget the connected GitHub App (its secrets are deleted; uninstall it on GitHub) |
+| `POST` | `/api/github/app/manifest` | session or API token | `startGitHubApp` | Start Connect GitHub: the app manifest and the github.com URL to post it to |
+| `GET` | `/api/github/app/status` | session or API token | `getGitHubAppStatus` | Which GitHub auth a project uses (app, token, none) and whether its token works; default: the first project |
+| `POST` | `/api/github/test-issue` | session or API token | `fileGitHubTestIssue` | File a "Rover QA connection test" issue in the project's repo, close it, and return its link |
 | `PUT` | `/api/v1/agent/blobs/{sha256}` | agent token | `agentPutBlob` | Agent uploads a blob (content-addressed, idempotent) |
 | `GET` | `/api/v1/agent/ws` | agent token | `agentWebSocket` | WebSocket upgrade for the agent protocol (see AgentMessage / ControlMessage) |
 | `GET` | `/api/v1/agents` | session or API token | `listAgents` | Registered agents and their status |

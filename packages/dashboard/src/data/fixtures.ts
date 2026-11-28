@@ -588,6 +588,18 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return { ok: true };
     },
     getSettings: () => settings,
+    // The Settings → GitHub page has its own sample client (`?gh=`); this answers API callers in fixture mode.
+    getGitHubAppStatus: () => ({
+      mode: 'pat',
+      app: null,
+      project: {
+        id: data.project.id,
+        name: data.project.name,
+        repo: data.project.github?.repo ?? null,
+        token_ref: data.project.github?.token_ref ?? null,
+      },
+      token: { ok: true, kind: 'pat', expires_at: null, detail: 'token valid', note: null },
+    }),
     updateSettings: (a) => {
       settings = Settings.parse({ ...settings, ...a.body });
       return settings;

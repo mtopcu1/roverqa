@@ -332,6 +332,85 @@ const v1 = (p: string) => `${API_PREFIX}${p}`;
 /** A new admin password set through the API (POST /auth/password) has at least this many characters. */
 export const MIN_ADMIN_PASSWORD_LENGTH = 12;
 
+// --- Connect GitHub (docs/github.md). These routes keep their /api/github paths (GitHub's app settings point at
+// them); the two browser redirects from github.com (callback, setup) are served outside this table.
+const GITHUB_PREFIX = '/api/github';
+
+export const GitHubAppManifestRequest = named(
+  'GitHubAppManifestRequest',
+  z.object({
+    /** The dashboard's origin (window.location.origin), so callbacks reach this control the way the browser does. */
+    origin: z.url().refine((u) => /^https?:$/.test(new URL(u).protocol), 'origin must be http(s)'),
+    name: z.string().trim().min(1).max(34).optional(),
+    /** Organization login to create the app under; omitted or empty = the user's own account. */
+    org: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    project_id: z.string().optional(),
+  }),
+);
+export type GitHubAppManifestRequest = z.input<typeof GitHubAppManifestRequest>;
+
+export const GitHubAppManifest = named(
+  'GitHubAppManifest',
+  z.object({
+    /** github.com URL the dashboard POSTs the manifest to, as a form (GitHub's manifest flow requires it). */
+    action_url: z.string(),
+    manifest: z.record(z.string(), z.unknown()),
+    state: z.string(),
+  }),
+);
+export type GitHubAppManifest = z.infer<typeof GitHubAppManifest>;
+
+export const GitHubAppStatus = named(
+  'GitHubAppStatus',
+  z.object({
+    mode: z.enum(['app', 'pat', 'none']),
+    app: z
+      .object({
+        slug: z.string(),
+        bot: z.string(),
+        installation_id: z.string().nullable(),
+        settings_url: z.string(),
+        install_url: z.string(),
+      })
+      .nullable(),
+    project: z.object({ id: z.string(), name: z.string(), repo: z.string().nullable(), token_ref: z.string().nullable() }).nullable(),
+    token: z
+      .object({
+        ok: z.boolean(),
+        kind: z.enum(['app', 'pat']).nullable(),
+        expires_at: z.string().nullable(),
+        detail: z.string(),
+        note: z.string().nullable(),
+      })
+      .nullable(),
+  }),
+);
+export type GitHubAppStatus = z.infer<typeof GitHubAppStatus>;
+
+export const GitHubAppDisconnect = named(
+  'GitHubAppDisconnect',
+  z.object({
+    ok: z.literal(true),
+    /** Names of the secrets control deleted. */
+    deleted: z.array(z.string()),
+    /** Where to uninstall (and delete) the app on GitHub; control only forgets it. */
+    uninstall_url: z.string().nullable(),
+    apps_settings_url: z.string(),
+  }),
+);
+export type GitHubAppDisconnect = z.infer<typeof GitHubAppDisconnect>;
+
+export const GitHubTestIssue = named(
+  'GitHubTestIssue',
+  z.object({ url: z.string(), number: z.number().int(), via: z.enum(['app', 'pat']) }),
+);
+export type GitHubTestIssue = z.infer<typeof GitHubTestIssue>;
+
 export const API_ROUTES = [
   // --- health & auth
   {
@@ -535,6 +614,41 @@ export const API_ROUTES = [
     tag: 'settings',
     body: named('UpdateSettingsRequest', Settings.partial()),
     response: Settings,
+  },
+  {
+    method: 'post',
+    path: `${GITHUB_PREFIX}/app/manifest`,
+    operationId: 'startGitHubApp',
+    summary: 'Start Connect GitHub: the app manifest and the github.com URL to post it to',
+    tag: 'settings',
+    body: GitHubAppManifestRequest,
+    response: GitHubAppManifest,
+  },
+  {
+    method: 'get',
+    path: `${GITHUB_PREFIX}/app/status`,
+    operationId: 'getGitHubAppStatus',
+    summary: 'Which GitHub auth a project uses (app, token, none) and whether its token works; default: the first project',
+    tag: 'settings',
+    query: z.object({ project_id: z.string().optional() }),
+    response: GitHubAppStatus,
+  },
+  {
+    method: 'delete',
+    path: `${GITHUB_PREFIX}/app`,
+    operationId: 'disconnectGitHubApp',
+    summary: 'Forget the connected GitHub App (its secrets are deleted; uninstall it on GitHub)',
+    tag: 'settings',
+    response: GitHubAppDisconnect,
+  },
+  {
+    method: 'post',
+    path: `${GITHUB_PREFIX}/test-issue`,
+    operationId: 'fileGitHubTestIssue',
+    summary: 'File a "Rover QA connection test" issue in the project\'s repo, close it, and return its link',
+    tag: 'settings',
+    body: named('GitHubTestIssueRequest', z.object({ project_id: z.string() })),
+    response: GitHubTestIssue,
   },
   {
     method: 'get',

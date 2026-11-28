@@ -51,6 +51,7 @@ import { newId } from '../util/ids.js';
 import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
+import { githubAppHandlers } from './github-app.js';
 
 export const VERSION = '0.1.0';
 const execFileP = promisify(execFile);
@@ -377,6 +378,8 @@ export const handlers: Handlers = {
     return { ok: true };
   },
   getSettings: (ctl) => ctl.settings.get(),
+  // Connect GitHub (/api/github/*): github-app.ts.
+  ...githubAppHandlers,
   updateSettings: (ctl, { body }) => ctl.settings.update(body),
   getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
   checkBrain: (ctl) => checkBrain(ctl),

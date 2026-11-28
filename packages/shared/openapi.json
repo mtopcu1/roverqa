@@ -984,6 +984,163 @@
         }
       }
     },
+    "/api/github/app/manifest": {
+      "post": {
+        "operationId": "startGitHubApp",
+        "summary": "Start Connect GitHub: the app manifest and the github.com URL to post it to",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Start Connect GitHub: the app manifest and the github.com URL to post it to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAppManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubAppManifestRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/app/status": {
+      "get": {
+        "operationId": "getGitHubAppStatus",
+        "summary": "Which GitHub auth a project uses (app, token, none) and whether its token works; default: the first project",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Which GitHub auth a project uses (app, token, none) and whether its token works; default: the first project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAppStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/app": {
+      "delete": {
+        "operationId": "disconnectGitHubApp",
+        "summary": "Forget the connected GitHub App (its secrets are deleted; uninstall it on GitHub)",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Forget the connected GitHub App (its secrets are deleted; uninstall it on GitHub)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAppDisconnect"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/test-issue": {
+      "post": {
+        "operationId": "fileGitHubTestIssue",
+        "summary": "File a \"Rover QA connection test\" issue in the project's repo, close it, and return its link",
+        "tags": [
+          "settings"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "File a \"Rover QA connection test\" issue in the project's repo, close it, and return its link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubTestIssue"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubTestIssueRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/vision-endpoints/{endpoint_id}/health": {
       "get": {
         "operationId": "getVisionHealth",
@@ -8923,6 +9080,238 @@
         ],
         "additionalProperties": false
       },
+      "GitHubAppDisconnect": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uninstall_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apps_settings_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "deleted",
+          "uninstall_url",
+          "apps_settings_url"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubAppManifest": {
+        "type": "object",
+        "properties": {
+          "action_url": {
+            "type": "string"
+          },
+          "manifest": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_url",
+          "manifest",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubAppManifestRequest": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "format": "uri"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 34
+          },
+          "org": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+              },
+              {}
+            ]
+          },
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubAppStatus": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "app",
+              "pat",
+              "none"
+            ]
+          },
+          "app": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "slug": {
+                    "type": "string"
+                  },
+                  "bot": {
+                    "type": "string"
+                  },
+                  "installation_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "settings_url": {
+                    "type": "string"
+                  },
+                  "install_url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slug",
+                  "bot",
+                  "installation_id",
+                  "settings_url",
+                  "install_url"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "token_ref": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "repo",
+                  "token_ref"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "app",
+                          "pat"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "ok",
+                  "kind",
+                  "expires_at",
+                  "detail",
+                  "note"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "app",
+          "project",
+          "token"
+        ],
+        "additionalProperties": false
+      },
       "GitHubTarget": {
         "type": "object",
         "properties": {
@@ -8957,6 +9346,44 @@
           "evidence_branch",
           "labels",
           "token_ref"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubTestIssue": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "via": {
+            "type": "string",
+            "enum": [
+              "app",
+              "pat"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "number",
+          "via"
+        ],
+        "additionalProperties": false
+      },
+      "GitHubTestIssueRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
         ],
         "additionalProperties": false
       },
