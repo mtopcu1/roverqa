@@ -1,3 +1,4 @@
+-- order-independent: rebuilds findings and adds finding_events/repro_attempts; its 0003 siblings touch hosts, agents, secrets and usage caps only.
 -- Findings flow (M1 W2): new statuses (rejected_at_gate, flaky, not_reproduced), the suspect gate's verdict,
 -- occurrence counts for duplicates, and per-attempt repro details.
 --
