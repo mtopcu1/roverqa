@@ -32,7 +32,16 @@ afterEach(() => {
   dirs = [];
 });
 
-function setup(opts: { joinStatus?: number; selfContainerId?: string | null; agentNetwork?: string; joinTokenFile?: string } = {}) {
+function setup(
+  opts: {
+    joinStatus?: number;
+    selfContainerId?: string | null;
+    agentNetwork?: string;
+    joinTokenFile?: string;
+    startDeadlineMs?: number;
+    stopSlackMs?: number;
+  } = {},
+) {
   const stateDir = mkdtempSync(join(tmpdir(), 'roverqa-host-'));
   dirs.push(stateDir);
   const docker = new FakeDocker();
@@ -65,6 +74,8 @@ function setup(opts: { joinStatus?: number; selfContainerId?: string | null; age
         return s;
       },
       resources: () => resources,
+      ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
+      ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
       now: () => NOW,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
     });
@@ -398,6 +409,175 @@ describe('agent containers', () => {
     await sup.idle();
     expect(docker.byJob(JOB_B)).toBeUndefined();
     expect(ws.of('host.status').length).toBeGreaterThan(before);
+  });
+});
+
+describe('exit reporting', () => {
+  it('keeps sending host.status when an exited container cannot be removed, and reports its exit once', async () => {
+    const { docker, connect, sup, logs } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    docker.removeFails.add(stuck.Id);
+    const before = ws.of('host.status').length;
+    for (let i = 0; i < 3; i++) {
+      sup.heartbeat();
+      await sup.idle();
+    }
+    expect(ws.of('host.status').length).toBe(before + 3);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => c.job_id),
+    ).toEqual([JOB_B]);
+    expect(ws.of('agent.exited').map((m) => m.payload.container_id)).toEqual([stuck.Id]);
+    expect(logs.filter((l) => l.includes('could not remove')).length).toBe(1);
+
+    // Once Docker lets go of it, the next heartbeat removes it.
+    docker.removeFails.clear();
+    sup.heartbeat();
+    await sup.idle();
+    expect(docker.containers.has(stuck.Id)).toBe(false);
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('a socket that closes mid-status loses no exit: the container stays and the exit is reported after reconnect', async () => {
+    const { docker, connect, sup } = setup();
+    const first = await connect(undefined, [JOB_A]);
+    const oom = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 137, OOMKilled: true });
+    docker.onInspect = (id) => {
+      if (id === oom.Id) first.ws.serverClose(1006);
+    };
+    sup.heartbeat();
+    await sup.idle();
+    await first.done;
+    docker.onInspect = null;
+    expect(first.ws.of('agent.exited')).toHaveLength(0);
+    expect(docker.containers.has(oom.Id)).toBe(true); // not removed: nobody was told
+
+    const second = await connect(undefined, []);
+    await sup.idle();
+    expect(second.ws.of('host.hello')[0]!.payload.containers).toEqual([
+      expect.objectContaining({ container_id: oom.Id, state: 'exited', exit_code: 137 }),
+    ]);
+    expect(second.ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory' },
+    ]);
+    expect(docker.containers.has(oom.Id)).toBe(false);
+  });
+
+  it('overlapping heartbeats and status requests report an exit once', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 0 });
+    sup.heartbeat();
+    sup.heartbeat();
+    const queued = sup.sendStatus();
+    sup.heartbeat();
+    await queued;
+    await sup.idle();
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('one container that cannot be inspected does not drop the status of the others', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A, JOB_B]);
+    const bad = docker.add({ Labels: agentLabels(JOB_A), State: 'exited' });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    docker.inspectFails.add(bad.Id);
+    const before = ws.of('host.status').length;
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.of('host.status').length).toBe(before + 1);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => c.job_id),
+    ).toEqual([JOB_B]);
+    expect(ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: bad.Id, exit_code: null, detail: expect.stringContaining('inspect failed') },
+    ]);
+  });
+
+  it('welcome still cleans up the other orphans when one cannot be removed', async () => {
+    const { docker, connect } = setup();
+    const stuck = docker.add({ Labels: agentLabels(JOB_A) });
+    docker.add({ Labels: agentLabels(JOB_B) });
+    docker.removeFails.add(stuck.Id);
+    const { ws } = await connect(undefined, []);
+    expect(docker.byJob(JOB_B)).toBeUndefined();
+    expect(ws.of('host.status')).toHaveLength(1);
+  });
+});
+
+describe('frame ordering', () => {
+  const launch = (job_id: string) => ({ job_id, agent_name: job_id, agent_token: 'rqa_x', control_url: 'http://c', env: {} });
+  const OTHER = 'registry.example.com/other-app-rover:2.0.0';
+
+  it('a slow image pull for one job does not hold the start of another job', async () => {
+    const { docker, connect } = setup();
+    docker.images.add(IMAGE);
+    let release!: () => void;
+    docker.slowImages.set(OTHER, new Promise<void>((r) => (release = r)));
+    const { ws } = await connect();
+    ws.deliver('agents.start', { request_id: 'r1', image: OTHER, agents: [launch(JOB_A)] });
+    await until(() => docker.calls.includes('POST /images/create'));
+    ws.deliver('agents.start', { request_id: 'r2', image: IMAGE, agents: [launch(JOB_B)] });
+    await until(() => ws.of('agents.started').length === 1);
+    expect(ws.of('agents.started')[0]!.payload).toMatchObject({ request_id: 'r2', results: [{ job_id: JOB_B, error: null }] });
+    release();
+    await until(() => ws.of('agents.started').length === 2);
+  });
+
+  it('a pull that outlives the start deadline fails the start and never creates the container', async () => {
+    const { docker, connect, sup } = setup({ startDeadlineMs: 20 });
+    let release!: () => void;
+    docker.slowImages.set(OTHER, new Promise<void>((r) => (release = r)));
+    const { ws } = await connect();
+    ws.deliver('agents.start', { request_id: 'r1', image: OTHER, agents: [launch(JOB_A)] });
+    await sup.idle();
+    expect(ws.of('agents.started')[0]!.payload.results[0]).toEqual({
+      job_id: JOB_A,
+      container_id: null,
+      error: expect.stringContaining('still being pulled'),
+    });
+    release();
+    await until(() => docker.images.has(OTHER)); // the pull goes on: the next start finds the image
+    await sup.idle();
+    expect(docker.calls).not.toContain('POST /containers/create');
+  });
+
+  it('repeated agents.stop for a job that is already stopping make one docker stop', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    let release!: () => void;
+    docker.slow = new Promise<void>((r) => (release = r));
+    for (let i = 0; i < 10; i++) ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 10_000 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    docker.slow = null;
+    release();
+    await sup.idle();
+    expect(docker.calls.filter((c) => c.endsWith('/stop'))).toHaveLength(1);
+    expect(docker.byJob(JOB_A)).toBeUndefined();
+  });
+
+  it('a docker stop that hangs holds no other job, and the container is killed after grace plus slack', async () => {
+    const { docker, connect, sup } = setup({ stopSlackMs: 10 });
+    docker.images.add(IMAGE);
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    docker.stopHangs.add(JOB_A);
+    ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 10 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    ws.deliver('agents.start', { request_id: 'r1', image: IMAGE, agents: [launch(JOB_B)] });
+    await until(() => ws.of('agents.started').length === 1);
+    expect(docker.byJob(JOB_B)!.State).toBe('running');
+    await sup.idle();
+    expect(docker.calls.filter((c) => c.endsWith('/kill'))).toHaveLength(1);
+    expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 });
 
