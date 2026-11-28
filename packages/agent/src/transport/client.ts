@@ -182,6 +182,10 @@ export class ControlClient extends EventEmitter {
     });
   }
 
+  private resetBackoff(): void {
+    this.backoff = this.opts.reconnect?.initialMs ?? 1000;
+  }
+
   private scheduleReconnect(): void {
     const r = this.opts.reconnect;
     if (r === null || this.reconnectTimer) return;
@@ -197,10 +201,13 @@ export class ControlClient extends EventEmitter {
     switch (frame.type) {
       case 'welcome': {
         this.welcomed = true;
-        this.backoff = this.opts.reconnect?.initialMs ?? 1000;
         this.opts.outbox.setIdentity(frame.payload.agent_id, frame.payload.resume_token);
         // Everything control already stored is acked (and a wiped buffer renumbered after it); resend the rest.
+        const acked = this.opts.outbox.snapshot.acked_seq;
         this.opts.outbox.resumeFrom(frame.payload.last_agent_seq);
+        // A welcome alone is no progress: control can close again on the first resent frame (4006), and resetting
+        // here made that a reconnect loop once a second. The backoff resets once frames move (here or on an ack).
+        if (this.opts.outbox.pendingCount === 0 || this.opts.outbox.snapshot.acked_seq > acked) this.resetBackoff();
         for (const f of this.opts.outbox.pending(frame.payload.last_agent_seq)) this.sendRaw(f);
         this.startHeartbeat(frame.payload.heartbeat_interval_ms);
         this.emit('welcome', frame.payload);
@@ -210,9 +217,12 @@ export class ControlClient extends EventEmitter {
       case 'reject':
         this.emit('rejected', frame.payload);
         return;
-      case 'ack':
+      case 'ack': {
+        const before = this.opts.outbox.snapshot.acked_seq;
         this.opts.outbox.ack(frame.payload.up_to_seq);
+        if (this.opts.outbox.snapshot.acked_seq > before) this.resetBackoff();
         return;
+      }
       case 'heartbeat.ack':
         return;
       case 'rpc.response': {
