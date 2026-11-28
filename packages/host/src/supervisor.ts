@@ -3,13 +3,12 @@
 //   first start: POST /host/join {join_token} → host credential, kept in <state dir>/credential.json (0600)
 //   then: WebSocket OUT to control (never listens) → host.hello → host.welcome {config, keep_job_ids}
 //   agents.start → one fresh container per job (agent token + control URL as env) → agents.started
-//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}; exited job
-//   containers → agent.exited + removed
+//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}
+//   a job container that exited → agent.exited, once per container id, then removed (only after the frame went out)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
-import { join } from 'node:path';
 import {
   type AgentContainer,
   type AgentLaunch,
@@ -22,15 +21,38 @@ import {
   type HostDocker,
   HostJoinResponse,
   type HostMessage,
+  type HostPayload,
   type HostResources,
   type HostRuntimeConfig,
+  hostFrame,
+  imageRepository,
+  MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
+import { CredentialStore, type StoredCredential } from './credential-store.js';
+import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
+/** How long serve() waits after a fatal error before it returns. */
+export const FATAL_WAIT_MS = 60_000;
 export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
+/**
+ * An agents.start that isn't done after this (mostly: a slow image pull) is reported as failed and its container is
+ * never created. Below control's 3-minute start timeout, after which control has given up on the start and revoked
+ * the job's agent token. The pull goes on, so the next start finds the image.
+ */
+export const START_DEADLINE_MS = 150_000;
+const STOP_SLACK_MS = 30_000;
+
+/** Rejects with `message` after `ms`; `p` goes on (and its rejection stays handled). */
+function withDeadline<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), Math.max(0, ms));
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type Ctl = HostControlMessage;
@@ -42,14 +64,21 @@ export interface HostSocket {
   on(event: 'message', cb: (data: { toString(): string }) => void): unknown;
   on(event: 'close', cb: (code: number, reason: { toString(): string }) => void): unknown;
   on(event: 'error', cb: (err: Error) => void): unknown;
+  on(event: 'pong', cb: () => void): unknown;
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  ping(): void;
+  /** Drop the connection at once, without a closing handshake (the peer may be gone). */
+  terminate(): void;
 }
 
 export interface SupervisorOptions {
   /** Control's URL as this host reaches it. */
   controlUrl: string;
-  /** URL agent containers dial; default: the control_url control sends with each job. */
+  /**
+   * URL agent containers dial. Default: `controlUrl`, the URL this host reaches control at. The `control_url` in
+   * agents.start (control's public URL) is not used: from a host's network it is often not the right address.
+   */
   agentControlUrl?: string | null;
   /** Single-use join token; only needed until the credential is stored. */
   joinToken?: string | null;
@@ -72,16 +101,19 @@ export interface SupervisorOptions {
   fetch?: typeof fetch;
   openSocket?: (url: string, headers: Record<string, string>) => HostSocket;
   resources?: () => HostResources;
+  /** How long an agents.start may take before it is reported as failed (default START_DEADLINE_MS). */
+  startDeadlineMs?: number;
+  /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
+  stopSlackMs?: number;
   now?: () => Date;
+  /** Monotonic milliseconds for durations (default Date.now). */
+  clock?: () => number;
+  /** Wait `ms` (reconnect backoff, fatal wait). Default: a timer. */
+  sleep?: (ms: number) => Promise<void>;
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
 }
 
-interface Credential {
-  host_id: string;
-  host_name: string;
-  credential: string;
-  control_url: string;
-}
+type Credential = StoredCredential;
 
 /** Fatal: retrying won't help (revoked, bad credential, used join token). */
 export class FatalError extends Error {}
@@ -107,10 +139,30 @@ export function measureResources(dir: string, now: Date): HostResources {
   };
 }
 
+/** A job container's exit: recorded once per container id, sent once, removed after it was sent. */
+interface Exit {
+  job_id: string;
+  container_id: string;
+  exit_code: number | null;
+  detail: string | null;
+  sent: boolean;
+  /** `docker rm` failed at least once (logged once; retried every status). */
+  removeFailed: boolean;
+}
+
+interface Snapshot {
+  resources: HostResources;
+  docker: HostDocker;
+  containers: AgentContainer[];
+  /** Exited job containers with what inspect said about them. */
+  exited: Omit<Exit, 'sent' | 'removeFailed'>[];
+}
+
 const STATES = new Set<AgentContainer['state']>(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
 
 export class Supervisor {
-  private ws: HostSocket | null = null;
+  /** The socket once it is open, until it closes: frames go only here. */
+  private live: HostSocket | null = null;
   private cred: Credential | null = null;
   config: HostRuntimeConfig | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -118,16 +170,27 @@ export class Supervisor {
   /** Set once self-update started a replacement: don't reconnect. */
   replaced = false;
   private readonly stateDir: string;
+  private readonly store: CredentialStore;
 
   constructor(private o: SupervisorOptions) {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
+    this.store = new CredentialStore(this.stateDir);
   }
 
+  private lastHeard = 0;
+  private clock(): number {
+    return this.o.clock?.() ?? Date.now();
+  }
   private now() {
     return this.o.now?.() ?? new Date();
   }
   private log(level: Level, msg: string, extra?: Record<string, unknown>) {
     this.o.log?.(level, msg, extra);
+    // Warnings and errors also go to control (its log names the host), while the socket is open.
+    if (level === 'warn' || level === 'error') {
+      const detail = typeof extra?.error === 'string' ? `: ${extra.error}` : '';
+      this.send('log', { level, message: `${msg}${detail}`.slice(0, 2000) });
+    }
   }
   get hostId(): string | null {
     return this.cred?.host_id ?? null;
@@ -135,25 +198,31 @@ export class Supervisor {
 
   // ------------------------------------------------------------------------------------------- enrollment
 
-  private credFile() {
-    return join(this.stateDir, 'credential.json');
-  }
-
-  /** The stored host credential, or a join (exchanging the join token) on first start. */
+  /**
+   * The stored host credential, or a join (exchanging the join token) on first start. A file that can't be read is
+   * set aside and treated as missing: the host joins again if it has a join token.
+   */
   async credential(): Promise<Credential> {
     if (this.cred) return this.cred;
-    if (existsSync(this.credFile())) {
-      const c = JSON.parse(readFileSync(this.credFile(), 'utf8')) as Credential;
+    const stored = this.store.read();
+    let unreadable: string | null = null;
+    if (stored.state === 'ok') {
+      const c = stored.credential;
       if (c.control_url === this.o.controlUrl) {
         this.cred = c;
         return c;
       }
       this.log('warn', 'stored credential is for another control URL; joining again', { stored: c.control_url });
+    } else if (stored.state === 'corrupt') {
+      unreadable = this.store.setAside();
+      this.log('warn', 'the stored host credential is unreadable; set aside, joining again', { error: stored.error, moved_to: unreadable });
     }
     const joinToken = this.joinToken();
     if (!joinToken) {
       throw new FatalError(
-        'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
+        unreadable
+          ? `the stored host credential was unreadable (moved to ${unreadable}) and no join token is set. Create a new join token in the dashboard (Hosts → Add host) or remove the host and add it again.`
+          : 'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
       );
     }
     const docker = await this.dockerState(null);
@@ -176,9 +245,7 @@ export class Supervisor {
     }
     const j = HostJoinResponse.parse(body);
     const c: Credential = { host_id: j.host_id, host_name: j.host_name, credential: j.credential, control_url: this.o.controlUrl };
-    mkdirSync(this.stateDir, { recursive: true });
-    writeFileSync(this.credFile(), JSON.stringify(c), { mode: 0o600 });
-    chmodSync(this.credFile(), 0o600);
+    this.store.write(c);
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
     this.cred = c;
     this.joinedNow = true;
@@ -200,7 +267,7 @@ export class Supervisor {
    */
   private forgetCredentialForRejoin(): boolean {
     if (this.joinedNow || !this.joinToken()) return false;
-    rmSync(this.credFile(), { force: true });
+    this.store.forget();
     this.cred = null;
     this.log('warn', 'control does not know the stored host credential; joining again with the join token');
     return true;
@@ -216,23 +283,32 @@ export class Supervisor {
     const cred = await this.credential();
     const url = `${this.o.controlUrl.replace(/\/$/, '').replace(/^http/, 'ws')}${HOST_WS_PATH}`;
     const open = this.o.openSocket ?? defaultOpenSocket;
+    if (this.stopped) return CloseCode.normal;
     const ws = open(url, { authorization: `Bearer ${cred.credential}` });
-    this.ws = ws;
+    this.socket = ws;
     const code = await new Promise<number>((resolve) => {
       ws.on('open', () => {
+        this.live = ws;
+        this.lastHeard = this.clock();
         this.enqueue(() => this.hello());
       });
       ws.on('message', (d) => {
-        this.enqueue(() => this.onFrame(d.toString()));
+        this.lastHeard = this.clock();
+        this.dispatch(d.toString());
+      });
+      ws.on('pong', () => {
+        this.lastHeard = this.clock();
       });
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
+        if (this.live === ws) this.live = null;
         this.log('info', 'disconnected from control', { code: c, reason: reason.toString() });
         resolve(c);
       });
     });
-    this.ws = null;
-    await this.queue;
+    this.live = null;
+    this.socket = null;
+    await this.idle();
     if (code === CloseCode.revoked)
       throw new FatalError('this host was revoked in the dashboard. Remove the container; add the host again to re-enroll.');
     if (code === CloseCode.badToken && this.forgetCredentialForRejoin()) return code;
@@ -243,7 +319,56 @@ export class Supervisor {
     return code;
   }
 
-  /** Reconnect forever with backoff (1 s → 30 s). Returns only on a fatal error or after self-update. */
+  private socket: HostSocket | null = null;
+  private stopped = false;
+  private wake: (() => void) | null = null;
+
+  /**
+   * Stop serving (SIGTERM, SIGINT): close the control socket with a normal close and end run(). Agent containers keep
+   * running; the next supervisor picks them up after its welcome.
+   */
+  stop(): void {
+    this.stopped = true;
+    this.socket?.close(CloseCode.normal, 'supervisor stopping');
+    this.wake?.();
+  }
+
+  /** Wait `ms`, or less if stop() is called. */
+  private async pause(ms: number): Promise<void> {
+    if (this.stopped) return;
+    let timer: NodeJS.Timeout | undefined;
+    const sleep =
+      this.o.sleep?.(ms) ??
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+      });
+    const woken = new Promise<void>((r) => {
+      this.wake = r;
+    });
+    try {
+      await Promise.race([sleep, woken]);
+    } finally {
+      clearTimeout(timer);
+      this.wake = null;
+    }
+  }
+
+  /**
+   * run(), for the CLI: 0 after stop() or self-update. After a fatal error, log it and wait FATAL_WAIT_MS before
+   * returning 1, so `--restart unless-stopped` doesn't crash-loop; stop() during the wait returns 0.
+   */
+  async serve(): Promise<0 | 1> {
+    try {
+      await this.run();
+      return 0;
+    } catch (e) {
+      this.log('error', (e as Error).message);
+      if (e instanceof FatalError) await this.pause(FATAL_WAIT_MS);
+      return this.stopped ? 0 : 1;
+    }
+  }
+
+  /** Reconnect forever with backoff (1 s → 30 s). Returns on stop() and after self-update; throws on a fatal error. */
   async run(timers = { status: true }): Promise<void> {
     let delay = 1000;
     // Status doubles as the heartbeat: every heartbeat_interval_ms control asked for in welcome.
@@ -258,17 +383,17 @@ export class Supervisor {
     if (timers.status) schedule();
     try {
       await this.cleanupOldSelf();
-      for (;;) {
-        const started = Date.now();
+      while (!this.stopped) {
+        const started = this.clock();
         try {
           await this.connect();
         } catch (e) {
           if (e instanceof FatalError) throw e;
           this.log('warn', 'connection failed', { error: (e as Error).message });
         }
-        if (this.replaced) return;
-        if (Date.now() - started > 60_000) delay = 1000;
-        await new Promise((r) => setTimeout(r, delay));
+        if (this.replaced || this.stopped) return;
+        if (this.clock() - started > 60_000) delay = 1000;
+        await this.pause(delay);
         delay = Math.min(30_000, delay * 2);
       }
     } finally {
@@ -276,69 +401,147 @@ export class Supervisor {
     }
   }
 
-  private enqueue(fn: () => Promise<void> | void): void {
-    this.pending++;
-    this.queue = this.queue
-      .then(fn)
-      .catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }))
-      .finally(() => {
-        this.pending--;
-      });
-  }
-
-  /**
-   * The periodic host.status (it doubles as the heartbeat). Normally queued behind the frame handlers; while one of
-   * them takes long (an image pull, `docker stop` waiting out its grace, a doctor run) it goes out on its own, at
-   * most one at a time: control drops a host after a few missed heartbeats.
-   */
-  heartbeat(): void {
-    if (this.pending === 0) {
-      this.enqueue(() => this.sendStatus());
-      return;
-    }
-    if (this.outOfBand) return;
-    this.outOfBand = true;
-    void this.sendStatus()
-      .catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }))
-      .finally(() => {
-        this.outOfBand = false;
-      });
-  }
-  private pending = 0;
-  private outOfBand = false;
-
-  /** Wait until every queued frame handler ran (tests). */
-  idle(): Promise<void> {
+  /** Run after everything enqueued before; never rejects. */
+  private enqueue(fn: () => Promise<void> | void): Promise<void> {
+    this.queue = this.queue.then(fn).catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }));
     return this.queue;
   }
 
-  private send(type: HostMessage['type'], payload: unknown): void {
-    this.ws?.send(
-      JSON.stringify({
-        v: HOST_PROTOCOL_VERSION,
-        id: `${this.now().getTime()}-${++this.seq}`,
-        ts: this.now().toISOString(),
-        type,
-        payload,
-      }),
-    );
+  /** The current connection's welcome (orphan cleanup): job frames wait for it. Never rejects. */
+  private welcomed: Promise<void> = Promise.resolve();
+  /** Per job: the last start or stop for it. Frames for one job run in order; different jobs run side by side. */
+  private jobChains = new Map<string, Promise<void>>();
+  /** Jobs with a stop in progress: another agents.stop for them joins it. */
+  private stopping = new Set<string>();
+
+  private forJobs(jobIds: string[], fn: () => Promise<void>): void {
+    const before = [this.welcomed, ...jobIds.map((j) => this.jobChains.get(j))];
+    const p: Promise<void> = Promise.all(before)
+      .then(fn)
+      .catch((e) => this.log('error', 'handler failed', { error: (e as Error).message }))
+      .finally(() => {
+        for (const j of jobIds) if (this.jobChains.get(j) === p) this.jobChains.delete(j);
+      });
+    for (const j of jobIds) this.jobChains.set(j, p);
+  }
+
+  /**
+   * Control frames: agents.start and agents.stop are ordered per job (after the welcome); a slow pull or stop of one
+   * job doesn't hold another. Everything else runs in order on one queue.
+   */
+  private dispatch(raw: string): void {
+    let msg: HostControlMessage;
+    try {
+      msg = HostControlMessage.parse(JSON.parse(raw));
+    } catch (e) {
+      this.log('error', 'invalid frame from control', { error: (e as Error).message });
+      return;
+    }
+    const received = Date.now();
+    switch (msg.type) {
+      case 'agents.start': {
+        const p = msg.payload;
+        this.forJobs(
+          p.agents.map((a) => a.job_id),
+          () => this.startAgents(p, received),
+        );
+        return;
+      }
+      case 'agents.stop': {
+        const jobs = msg.payload.job_ids.filter((j) => !this.stopping.has(j));
+        if (jobs.length === 0) return;
+        const grace = msg.payload.grace_ms;
+        for (const j of jobs) this.stopping.add(j);
+        this.forJobs(jobs, async () => {
+          try {
+            await this.stopAgents(jobs, grace);
+          } finally {
+            for (const j of jobs) this.stopping.delete(j);
+          }
+          await this.sendStatus();
+        });
+        return;
+      }
+      case 'host.welcome':
+        this.welcomed = this.enqueue(() => this.onFrame(msg));
+        return;
+      default:
+        this.enqueue(() => this.onFrame(msg));
+    }
+  }
+
+  /**
+   * The periodic host.status (it doubles as the heartbeat). It does not wait behind the frame handlers (an image pull,
+   * `docker stop` waiting out its grace, a doctor run): control drops a host after a few missed heartbeats.
+   */
+  heartbeat(): void {
+    const ws = this.live;
+    if (ws) {
+      // Control answers every ping. Silence for as long as control itself allows (a hard power-off, a partition
+      // without a reset) means a half-open connection: drop it now rather than after the kernel's TCP timeout.
+      const limit = MISSED_HEARTBEATS_OFFLINE * (this.config?.heartbeat_interval_ms ?? 15_000);
+      if (this.clock() - this.lastHeard > limit) {
+        this.log('warn', 'control has not answered for a while; reconnecting', { silent_ms: this.clock() - this.lastHeard });
+        this.live = null;
+        ws.terminate();
+        return;
+      }
+      ws.ping();
+    }
+    void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: (e as Error).message }));
+  }
+
+  /** Wait until every queued frame handler and status send finished (tests, and before a reconnect). */
+  async idle(): Promise<void> {
+    for (;;) {
+      const q = this.queue;
+      await q;
+      await Promise.all(this.jobChains.values());
+      await this.statusRun?.catch(() => {});
+      await this.statusNext?.catch(() => {});
+      if (q === this.queue && this.jobChains.size === 0 && !this.statusRun && !this.statusNext) return;
+    }
+  }
+
+  /**
+   * Hands a frame to the open socket. False when there is none (closed, or not open yet): the frame was not sent. The
+   * frame is checked against the protocol first, so a bad one never reaches control.
+   */
+  private send<T extends HostMessage['type']>(type: T, payload: HostPayload<T>): boolean {
+    const ws = this.live;
+    if (!ws) return false;
+    const now = this.now();
+    let frame: HostMessage;
+    try {
+      frame = hostFrame(type, payload, `${now.getTime()}-${++this.seq}`, now);
+    } catch (e) {
+      // A frame that breaks the protocol is a bug here: control would close the socket on it. Drop it (sending it
+      // again would not help) and say so locally; not through log(), which sends a frame itself.
+      this.o.log?.('error', `${type} frame not sent: it does not match the host protocol`, { error: String(e) });
+      return true;
+    }
+    ws.send(JSON.stringify(frame));
+    return true;
   }
 
   private async hello(): Promise<void> {
-    const state = await this.state(false);
-    const info = state.docker.reachable ? await this.o.docker.info().catch(() => null) : null;
+    const { resources, docker, containers } = await this.snapshot();
+    const info = docker.reachable ? await this.o.docker.info().catch(() => null) : null;
+    // An exit not reported yet is listed as exited (with its code): control reconciles it. The frame follows the
+    // welcome.
     this.send('host.hello', {
       protocol_version: HOST_PROTOCOL_VERSION,
       host_id: this.cred!.host_id,
       supervisor_version: this.o.version,
       platform: 'docker',
       hostname: info?.Name ?? 'unknown',
-      ...state,
+      resources,
+      docker,
+      containers: this.unreported(containers),
     });
   }
 
-  private async onFrame(raw: string): Promise<void> {
-    const msg = HostControlMessage.parse(JSON.parse(raw));
+  private async onFrame(msg: HostControlMessage): Promise<void> {
     switch (msg.type) {
       case 'host.welcome':
         this.config = msg.payload.config;
@@ -353,12 +556,8 @@ export class Supervisor {
         this.config = msg.payload.config;
         return;
       case 'agents.start':
-        await this.startAgents(msg.payload);
-        return;
       case 'agents.stop':
-        await this.stopAgents(msg.payload.job_ids, msg.payload.grace_ms);
-        await this.sendStatus();
-        return;
+        return; // dispatch() runs these per job
       case 'doctor.run':
         await this.doctor(msg.payload);
         return;
@@ -392,38 +591,102 @@ export class Supervisor {
   }
 
   /**
-   * Resources, docker state and the agent containers. With `reportExits`, job containers that stopped are reported
-   * (agent.exited) and removed instead of listed.
+   * Resources, docker state and the agent containers, read only: no frames, no removes. A container Docker can't
+   * inspect is still listed (without an exit code): one bad container never costs the whole status.
    */
-  private async state(reportExits: boolean): Promise<{ resources: HostResources; docker: HostDocker; containers: AgentContainer[] }> {
-    const docker = await this.dockerState(this.config?.agent_image ?? null);
+  private async snapshot(): Promise<Snapshot> {
+    let docker = await this.dockerState(this.config?.agent_image ?? null);
     const containers: AgentContainer[] = [];
+    const exited: Snapshot['exited'] = [];
     if (docker.reachable) {
-      for (const c of await this.agentContainers()) {
+      let list: ContainerSummary[] = [];
+      try {
+        list = await this.agentContainers();
+      } catch (e) {
+        docker = { ...docker, reachable: false, error: (e as Error).message };
+      }
+      for (const c of list) {
         const jobId = c.Labels[HOST_CONTAINER_LABELS.job] ?? null;
         const state = (STATES.has(c.State as AgentContainer['state']) ? c.State : 'dead') as AgentContainer['state'];
         let exitCode: number | null = null;
-        let detail: string | null = null;
         if (state === 'exited' || state === 'dead') {
-          const i = await this.o.docker.inspect(c.Id);
-          exitCode = i?.State.ExitCode ?? null;
-          detail = i?.State.OOMKilled ? 'out of memory' : i?.State.Error || null;
-          if (reportExits && jobId) {
-            this.send('agent.exited', { job_id: jobId, container_id: c.Id, exit_code: exitCode, detail });
-            await this.o.docker.remove(c.Id);
-            this.log('info', 'agent container exited', { job_id: jobId, exit_code: exitCode });
-            continue;
+          let detail: string | null;
+          try {
+            const i = await this.o.docker.inspect(c.Id);
+            exitCode = i?.State.ExitCode ?? null;
+            detail = i ? (i.State.OOMKilled ? 'out of memory' : i.State.Error || null) : 'the container disappeared';
+          } catch (e) {
+            detail = `exit code unknown: ${(e as Error).message}`;
           }
+          if (jobId) exited.push({ job_id: jobId, container_id: c.Id, exit_code: exitCode, detail });
         }
         containers.push({ container_id: c.Id, job_id: jobId, image: c.Image, state, exit_code: exitCode });
       }
     }
-    return { resources: this.resources(), docker, containers };
+    return { resources: this.resources(), docker, containers, exited };
   }
 
-  async sendStatus(): Promise<void> {
-    if (!this.ws || !this.config) return;
-    this.send('host.status', await this.state(true));
+  /** Exits of job containers, by container id, until the container is removed. */
+  private exits = new Map<string, Exit>();
+
+  /** Containers whose exit control already has (they only wait for `docker rm`) are no longer listed. */
+  private unreported(containers: AgentContainer[]): AgentContainer[] {
+    return containers.filter((c) => !this.exits.get(c.container_id)?.sent);
+  }
+
+  private statusRun: Promise<void> | null = null;
+  private statusNext: Promise<void> | null = null;
+
+  /**
+   * Send host.status (and agent.exited for each exit not sent yet). One at a time: a request while one runs is
+   * served by one more run after it, shared by every request in the meantime.
+   */
+  sendStatus(): Promise<void> {
+    if (!this.statusRun) {
+      this.statusRun = this.statusOnce().finally(() => {
+        this.statusRun = null;
+      });
+      return this.statusRun;
+    }
+    this.statusNext ??= this.statusRun
+      .catch(() => {})
+      .then(() => {
+        this.statusNext = null;
+        return this.sendStatus();
+      });
+    return this.statusNext;
+  }
+
+  private async statusOnce(): Promise<void> {
+    if (!this.live || !this.config) return;
+    const snap = await this.snapshot();
+    for (const e of snap.exited) {
+      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, sent: false, removeFailed: false });
+    }
+    for (const e of this.exits.values()) {
+      if (e.sent) continue;
+      const { job_id, container_id, exit_code, detail } = e;
+      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail })) return; // reported after reconnect
+      e.sent = true;
+      this.log('info', 'agent container exited', { job_id, exit_code });
+    }
+    if (!this.send('host.status', { resources: snap.resources, docker: snap.docker, containers: this.unreported(snap.containers) })) return;
+    // Remove only what control was told about. A container Docker can't remove now is retried with the next status.
+    for (const e of [...this.exits.values()]) {
+      if (!e.sent) continue;
+      try {
+        await this.o.docker.remove(e.container_id);
+        this.exits.delete(e.container_id);
+      } catch (err) {
+        if (!e.removeFailed)
+          this.log('warn', 'could not remove an exited agent container; retrying with every status', {
+            job_id: e.job_id,
+            container_id: e.container_id.slice(0, 12),
+            error: (err as Error).message,
+          });
+        e.removeFailed = true;
+      }
+    }
   }
 
   /** After welcome: remove agent containers of jobs control no longer expects (orphans of a crash or restart). */
@@ -437,13 +700,22 @@ export class Supervisor {
         this.watchExit(c.Id, job); // started before this connection (or before a supervisor restart)
         continue;
       }
-      await this.o.docker.remove(c.Id);
-      this.log('info', 'removed orphan agent container', { container_id: c.Id.slice(0, 12), job_id: job ?? null });
+      await this.removeOrphan(c.Id, job ?? null);
     }
     for (const c of await this.o.docker.list({
       label: [`${HOST_CONTAINER_LABELS.kind}=doctor`, `${HOST_CONTAINER_LABELS.host}=${this.cred!.host_id}`],
     })) {
-      await this.o.docker.remove(c.Id);
+      await this.removeOrphan(c.Id, null);
+    }
+  }
+
+  /** One container that can't be removed doesn't keep the others (or the status after welcome) from happening. */
+  private async removeOrphan(id: string, job: string | null): Promise<void> {
+    try {
+      await this.o.docker.remove(id);
+      this.log('info', 'removed orphan agent container', { container_id: id.slice(0, 12), job_id: job });
+    } catch (e) {
+      this.log('warn', 'could not remove orphan container', { container_id: id.slice(0, 12), error: (e as Error).message });
     }
   }
 
@@ -499,21 +771,31 @@ export class Supervisor {
         [HOST_CONTAINER_LABELS.host]: this.cred!.host_id,
         [HOST_CONTAINER_LABELS.job]: a.job_id,
       },
-      HostConfig: {
-        // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
-        Init: true,
-        ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
-        ...(network ? { NetworkMode: network } : {}),
-      },
+      HostConfig: this.agentHostConfig(network),
     };
   }
 
-  private async startAgents(p: Payload<'agents.start'>): Promise<void> {
+  /** HostConfig of agent containers; the doctor's throwaway container uses it too. */
+  private agentHostConfig(network: string | null): Record<string, unknown> {
+    return {
+      // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
+      Init: true,
+      ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
+      ...(network ? { NetworkMode: network } : {}),
+    };
+  }
+
+  private async startAgents(p: Payload<'agents.start'>, received: number): Promise<void> {
     const results: { job_id: string; container_id: string | null; error: string | null }[] = [];
     let imageError: string | null = null;
     let network: string | null = null;
+    const deadline = this.o.startDeadlineMs ?? START_DEADLINE_MS;
     try {
-      await this.ensureImage(p.image);
+      await withDeadline(
+        this.ensureImage(p.image),
+        deadline - (Date.now() - received),
+        `still being pulled after ${Math.round(deadline / 1000)} s; the pull goes on, and the next start uses it`,
+      );
     } catch (e) {
       imageError = `image ${p.image}: ${(e as Error).message}`;
     }
@@ -568,23 +850,37 @@ export class Supervisor {
       }
       this.watching.delete(id);
       this.log('debug', 'agent container ended', { job_id: jobId, container_id: id.slice(0, 12) });
-      this.enqueue(() => this.sendStatus());
+      this.heartbeat();
     })();
   }
 
   private async stopAgents(jobIds: string[], graceMs: number): Promise<void> {
     const wanted = new Set(jobIds);
-    for (const c of await this.agentContainers()) {
-      const job = c.Labels[HOST_CONTAINER_LABELS.job];
-      if (!job || !wanted.has(job)) continue;
+    const mine = (await this.agentContainers()).filter((c) => wanted.has(c.Labels[HOST_CONTAINER_LABELS.job] ?? ''));
+    await Promise.all(mine.map((c) => this.stopContainer(c.Id, c.Labels[HOST_CONTAINER_LABELS.job]!, graceMs)));
+  }
+
+  /** `docker stop`, bounded: a stop that fails or doesn't return in grace + slack is followed by `docker kill`. */
+  private async stopContainer(id: string, job: string, graceMs: number): Promise<void> {
+    const slack = this.o.stopSlackMs ?? STOP_SLACK_MS;
+    try {
+      await withDeadline(this.o.docker.stop(id, graceMs), graceMs + slack, `docker stop did not return within ${graceMs + slack} ms`);
+    } catch (e) {
+      this.log('warn', 'agent container did not stop; killing it', { job_id: job, error: (e as Error).message });
       try {
-        await this.o.docker.stop(c.Id, graceMs);
-        await this.o.docker.remove(c.Id);
-        this.log('info', 'agent container stopped', { job_id: job });
-      } catch (e) {
-        // The others still get stopped; the next agents.stop (or status) deals with this one.
-        this.log('warn', 'agent container did not stop', { job_id: job, error: (e as Error).message });
+        await this.o.docker.kill(id);
+      } catch (k) {
+        // The next agents.stop (control repeats it while the slot is stopping) tries again.
+        this.log('warn', 'agent container could not be killed', { job_id: job, error: (k as Error).message });
+        return;
       }
+    }
+    try {
+      await this.o.docker.remove(id);
+      this.log('info', 'agent container stopped', { job_id: job });
+    } catch (e) {
+      // It has stopped: the status reports its exit and retries the removal.
+      this.log('warn', 'stopped agent container could not be removed', { job_id: job, error: (e as Error).message });
     }
   }
 
@@ -600,7 +896,7 @@ export class Supervisor {
         docker: this.o.docker,
         hostId: this.cred!.host_id,
         agentControlUrl: this.o.agentControlUrl ?? this.o.controlUrl,
-        agentNetwork: network,
+        hostConfig: this.agentHostConfig(network),
         diskFreeMb: () => this.resources().disk_free_mb,
         now: () => this.now(),
         ensureImage: (image) => this.ensureImage(image),

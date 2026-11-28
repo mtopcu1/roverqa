@@ -9,9 +9,9 @@ import {
   findingActions,
   findingReason,
   forecast,
-  layoutMap,
   lifecycle,
   modeLabel,
+  openFindingsSummary,
   plannedEnd,
   runNumber,
   screenFlags,
@@ -61,6 +61,16 @@ describe('findings', () => {
   it('counts filter groups', () => {
     expect(countByGroup(b.findings)).toEqual({ all: 6, suspect: 1, repro: 0, confirmed: 3, filed: 2, merged: 0, dismissed: 0 });
   });
+  it('the Overview counts open findings the way the Findings filter chips do', () => {
+    const statuses = ['suspect', 'flaky', 'not_reproduced', 'inconclusive', 'repro_running', 'confirmed', 'filed', 'rejected'] as const;
+    const findings = statuses.map((status) => ({ status }));
+    const chips = countByGroup(findings);
+    expect(openFindingsSummary(findings)).toEqual({
+      open: chips.suspect + chips.repro + chips.confirmed,
+      confirmed: chips.confirmed,
+      suspect: chips.suspect,
+    });
+  });
   it('offers only actions the contract allows', () => {
     expect(findingActions('suspect')).toEqual({ retry: true, reject: true, knownLimit: true, file: false, unmerge: false });
     expect(findingActions('duplicate')).toMatchObject({ retry: false, reject: false, unmerge: true });
@@ -70,6 +80,23 @@ describe('findings', () => {
     const base = { repro_attempts: [], history: [], gate: null };
     expect(findingReason({ ...base, status: 'confirmed' })).toBeNull();
     expect(findingReason({ ...base, status: 'filed' })).toBeNull();
+    const ev = (note: string) => ({
+      at: '2026-11-28T10:00:00.000Z',
+      from: 'confirmed' as const,
+      to: 'confirmed' as const,
+      actor: 'control' as const,
+      note,
+    });
+    expect(
+      findingReason({
+        ...base,
+        status: 'confirmed',
+        history: [ev('issue filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min')],
+      }),
+    ).toBe('Not filed: filing failed (attempt 1 of 5): GitHub: 502; the sweep retries it in 10 min');
+    expect(
+      findingReason({ ...base, status: 'confirmed', history: [ev('auto-file skipped: the run was launched with "File issues" off')] }),
+    ).toBe('Not filed: skipped: the run was launched with "File issues" off');
     const confirmed = b.findings.find((x) => x.status === 'confirmed')!;
     expect(findingReason({ ...confirmed, status: 'repro_queued' })).toBe(
       `Waiting for repro · attempt ${confirmed.repro_attempts.length + 1}/3`,
@@ -121,7 +148,7 @@ describe('runs and agents', () => {
   });
   it('numbers runs by creation order and computes the planned end', () => {
     const running = b.runs.find((r) => r.status === 'running')!;
-    expect(runNumber(running, b.runs)).toBe(3);
+    expect(runNumber(running, b.runs, b.runs.length)).toBe(3);
     const end = plannedEnd(running);
     expect(end).not.toBeNull();
     expect(end! - Date.parse(running.started_at!)).toBeGreaterThan(0);
@@ -140,15 +167,6 @@ describe('coverage and map', () => {
     const cov = coverageByArea(b.screens, visited);
     expect(cov.find((c) => c.area === 'Tasks')).toEqual({ area: 'Tasks', total: 6, visited: 2 });
     expect(cov.reduce((n, c) => n + c.total, 0)).toBe(b.screens.length);
-  });
-  it('layout places every screen, roots at the entry screen and keeps a spanning tree', () => {
-    const l = layoutMap(b.screens, b.transitions);
-    expect(l.root).toBe('scr_signin');
-    expect(l.positions.size).toBe(b.screens.length);
-    expect(l.treeEdges.size).toBe(b.screens.length - 1);
-    expect(l.positions.get('scr_signin')!.x).toBe(0);
-    const keys = new Set([...l.positions.values()].map((p) => `${p.x},${p.y}`));
-    expect(keys.size).toBe(b.screens.length);
   });
   it('flags screens under review or never visited', () => {
     const open = b.uncertain_pairs.filter((p) => p.status === 'open');

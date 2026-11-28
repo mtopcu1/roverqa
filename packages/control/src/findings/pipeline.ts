@@ -19,6 +19,7 @@ import {
   type ReproHypothesis,
   type ReproProgress,
   stageName,
+  type WaitReason,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -42,12 +43,15 @@ export interface PipelineDeps {
   bus: EventBus;
   /** Attempts per repro job (FindingsPolicy.repro_attempts). */
   attempts: () => number;
+  /** Why a queued job hasn't started (Runs.waitReason). */
+  waitReason?: (jobId: string) => WaitReason | null;
 }
 
 interface LayerRow {
   job_id: string;
   kind: 'replay' | 'analysis';
-  layer: 'direct' | 'recorded' | 'inferred';
+  /** `full` is the full recorded path, the safety net after the layers: a repro, not an analysis. */
+  layer: 'direct' | 'recorded' | 'inferred' | 'full';
   hypothesis_id: string | null;
 }
 
@@ -87,7 +91,8 @@ export class PipelineView {
     ))
       ids.add(r.id);
 
-    const findings = [...ids].map((id) => this.entry(id, current.get(id) ?? null, position));
+    // A job can outlive its finding (jobs.finding_id has no foreign key): such a job is left out, not a crash.
+    const findings = [...ids].flatMap((id) => this.entry(id, current.get(id) ?? null, position) ?? []);
     const rank: Record<PipelineState, number> = { running: 0, control: 1, waiting: 2, queued: 3 };
     findings.sort(
       (a, b) =>
@@ -106,6 +111,7 @@ export class PipelineView {
         persona_id: j.persona_id,
         state: this.jobState(j),
         position: position.get(j.id) ?? null,
+        wait_reason: this.waitOf(j),
         agent_id: j.agent_id,
         created_at: j.created_at,
         started_at: j.started_at,
@@ -115,13 +121,18 @@ export class PipelineView {
     return { project_id: projectId, generated_at: this.now(), findings, jobs: other };
   }
 
+  private waitOf(j: Job): WaitReason | null {
+    return j.status === 'queued' ? (this.d.waitReason?.(j.id) ?? null) : null;
+  }
+
   private jobState(j: Job): PipelineState {
     if (j.status === 'queued') return 'queued';
     return j.agent_id && j.status !== 'assigned' ? 'running' : 'waiting';
   }
 
-  private entry(findingId: string, job: Job | null, position: Map<string, number>): PipelineFinding {
-    const r = one<Row>(this.d.db, 'SELECT * FROM findings WHERE id = ?', findingId)!;
+  private entry(findingId: string, job: Job | null, position: Map<string, number>): PipelineFinding | null {
+    const r = one<Row>(this.d.db, 'SELECT * FROM findings WHERE id = ?', findingId);
+    if (!r) return null;
     const f = findingFromRow(this.d.db, r);
     const layer = job ? (one<LayerRow>(this.d.db, 'SELECT * FROM repro_layer_jobs WHERE job_id = ?', job.id) ?? null) : null;
     const attempts = job ? this.attemptsOf(job.id) : [];
@@ -135,6 +146,7 @@ export class PipelineView {
       stage: this.stage(f, job, layer, attempts.length),
       state,
       position: job ? (position.get(job.id) ?? null) : null,
+      wait_reason: job ? this.waitOf(job) : null,
       job_id: job?.id ?? null,
       agent_id: state === 'running' || state === 'waiting' ? (job?.agent_id ?? null) : null,
       queued_at: job?.created_at ?? null,
@@ -176,17 +188,17 @@ export class PipelineView {
         ? { index: Math.min(p.step + 1, p.steps), of: p.steps, expected_screen: p.expected_screen, phase: p.phase }
         : null;
     if (layer?.kind === 'analysis') return { ...blank('analysis', layer.layer), action: 'ask_brain' };
-    if (layer && layer.layer !== 'direct') {
+    if (layer && layer.layer !== 'direct' && layer.layer !== 'full') {
       return { kind: 'analysis', stage: layer.layer, action: 'replay', attempt, hypothesis: hypothesisOf(f, layer), step };
     }
-    return { kind: 'repro', stage: layer ? 'direct' : 'full', action: null, attempt, hypothesis: null, step };
+    return { kind: 'repro', stage: layer?.layer === 'direct' ? 'direct' : 'full', action: null, attempt, hypothesis: null, step };
   }
 
   /** Control-side steps of the current repro: status changes and the analysis's candidates, newest last. */
   private log(f: Finding): PipelineLogEntry[] {
     const out: PipelineLogEntry[] = f.history.map((h) => ({
       at: h.at,
-      text: `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
+      text: h.from === h.to && h.note ? h.note : `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
     }));
     for (const h of f.repro_analysis?.hypotheses ?? []) {
       const where = stageName(h.layer) ?? h.layer;

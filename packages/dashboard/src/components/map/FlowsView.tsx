@@ -44,7 +44,7 @@ const ARC_STEP = 18;
 /** Arcs higher than this many levels share the top level, so long journeys stay compact. */
 const MAX_LEVEL = 4;
 /** Loop arrows drawn at rest per lane; the rest show while the lane is hovered or focused. */
-export const LOOP_CAP = 4;
+const LOOP_CAP = 4;
 
 export interface FlowFilters {
   run: string | null;
@@ -320,7 +320,7 @@ function FindingLaneView({
 }) {
   const f = lane.finding;
   const [open, setOpen] = useState(true);
-  const action = useM('findingAction', ['listFindings', 'getFinding']);
+  const action = useM('findingAction');
   const badge = reproBadge(f);
   const offerAnalyze = badge?.state === 'not_analysed';
   const bodyId = `lane-body-${lane.id.replace(/[^a-z0-9]/gi, '-')}`;

@@ -26,6 +26,12 @@ export interface BrainRunnerOptions {
   onStderr?: (line: string) => void;
   /** Give up after this many parts in a row that fail without starting a session. */
   maxConsecutiveFailures?: number;
+  /** Pause before retrying after a rate limit or overload, times the failures in a row (default 15 s). */
+  retryDelayMs?: number;
+  /** After SIGTERM, wait this long for claude to exit, then SIGKILL it (default 5 s). */
+  killGraceMs?: number;
+  /** A part that writes nothing for this long is killed and counts as a failed part (default 10 min; null = never). */
+  idleTimeoutMs?: number | null;
   now?: () => number;
   /**
    * Opt-in context reset (brain.context_reset): checked between parts. When `shouldReset()` says so, the brain is
@@ -100,7 +106,17 @@ export class BrainRunner {
   /** Hard-kill the current part (used after the stop grace period or at the deadline). */
   kill(): void {
     this.killed = true;
-    this.child?.kill('SIGTERM');
+    if (this.child) this.terminate(this.child);
+  }
+
+  /** SIGTERM, then SIGKILL if claude is still running after the kill grace. */
+  private terminate(child: ReturnType<typeof spawn>): void {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM');
+    const t = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }, this.o.killGraceMs ?? 5000);
+    child.once('close', () => clearTimeout(t));
   }
 
   async run(): Promise<BrainRunResult> {
@@ -144,6 +160,21 @@ export class BrainRunner {
       if (part.lastText) lastText = part.lastText;
       if (part.sessionId) sessionId = part.sessionId;
 
+      // A usage limit or a bad token won't clear by asking again: end now, as an error. A rate limit or overload may:
+      // retry after a pause, and end as an error if it doesn't. Neither counts as an idle turn (that would end the
+      // job "completed" with whatever it did so far, which reads as a clean run).
+      const kind = part.error ? brainErrorKind(part.error) : null;
+      if (kind === 'usage_limit' || kind === 'auth') {
+        error = part.error;
+        return finish('error');
+      }
+      if (kind === 'rate_limit') {
+        failures++;
+        error = part.error;
+        if (failures >= maxFail) return finish('error');
+        await this.pause((this.o.retryDelayMs ?? 15_000) * failures, now);
+        continue;
+      }
       if (part.exitCode !== 0 && part.toolUses === 0 && !part.sawResult) {
         failures++;
         error = part.error ?? `claude exited with code ${part.exitCode}`;
@@ -173,6 +204,13 @@ export class BrainRunner {
         reset.onReset?.();
       }
     }
+  }
+
+  /** Sleep up to `ms`, cut short by a stop, a kill or the deadline. */
+  private async pause(ms: number, now: () => number): Promise<void> {
+    const end = Math.min(now() + ms, this.o.deadline?.getTime() ?? Number.POSITIVE_INFINITY);
+    while (now() < end && !this.o.isStopped() && !this.killed && !this.o.isDone())
+      await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, end - now()))));
   }
 
   private runPart(
@@ -208,8 +246,23 @@ export class BrainRunner {
       let deadlineTimer: NodeJS.Timeout | undefined;
       if (this.o.deadline) {
         const ms = this.o.deadline.getTime() - (this.o.now ?? Date.now)();
-        deadlineTimer = setTimeout(() => child.kill('SIGTERM'), Math.max(0, ms));
+        deadlineTimer = setTimeout(() => this.terminate(child), Math.max(0, ms));
       }
+      // Watchdog: a part that writes nothing (a hung CLI, a stuck connection) is killed, so a job without a deadline
+      // can't hang forever.
+      const idleMs = this.o.idleTimeoutMs === undefined ? 10 * 60_000 : this.o.idleTimeoutMs;
+      let stalled: string | null = null;
+      let idleTimer: NodeJS.Timeout | undefined;
+      const armIdle = () => {
+        if (idleMs == null) return;
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          stalled = `claude sent nothing for ${+(idleMs / 1000).toFixed(1)} s; the part was stopped`;
+          this.o.onStderr?.(stalled);
+          this.terminate(child);
+        }, idleMs);
+      };
+      armIdle();
       const handle = (events: StreamEvent[]) => {
         for (const e of events) {
           if (e.kind === 'init' && e.sessionId) sessionId = e.sessionId;
@@ -229,7 +282,10 @@ export class BrainRunner {
         }
       };
       child.stdout?.setEncoding('utf8');
-      child.stdout?.on('data', (d: string) => handle(parser.push(d)));
+      child.stdout?.on('data', (d: string) => {
+        armIdle();
+        handle(parser.push(d));
+      });
       child.stderr?.setEncoding('utf8');
       child.stderr?.on('data', (d: string) => {
         stderr += d;
@@ -240,6 +296,7 @@ export class BrainRunner {
       });
       child.on('close', (code) => {
         if (deadlineTimer) clearTimeout(deadlineTimer);
+        clearTimeout(idleTimer);
         handle(parser.flush());
         this.child = null;
         resolve({
@@ -250,10 +307,21 @@ export class BrainRunner {
           lastText,
           texts,
           sawResult,
-          error: resultError ?? (stderr.trim().slice(-500) || null),
+          error: stalled ?? resultError ?? (stderr.trim().slice(-500) || null),
         });
       });
       child.stdin?.end(prompt);
     });
   }
+}
+
+/**
+ * What kind of error a claude result or exit is: `usage_limit` (the plan's quota is used up), `auth` (no or a bad
+ * token), `rate_limit` (429 / overloaded, may clear on its own) or null (anything else).
+ */
+export function brainErrorKind(error: string): 'usage_limit' | 'auth' | 'rate_limit' | null {
+  if (/usage limit|limit reached|out of (extra )?usage|credit balance is too low|quota/i.test(error)) return 'usage_limit';
+  if (/not logged in|\/login|invalid api key|oauth token|authenticat|unauthorized|\b401\b/i.test(error)) return 'auth';
+  if (/\b429\b|rate.?limit|\b529\b|overloaded/i.test(error)) return 'rate_limit';
+  return null;
 }

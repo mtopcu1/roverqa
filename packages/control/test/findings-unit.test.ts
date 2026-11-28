@@ -4,6 +4,7 @@ import {
   canTransition,
   FINDING_STATUSES,
   FINDING_TRANSITIONS,
+  FINDING_USER_ACTIONS,
   type Finding,
   type FindingStatus,
   type ReproAnalysis,
@@ -11,6 +12,7 @@ import {
   type Step,
   SubStep,
   type SuspectReport,
+  userActionAllowed,
 } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HashEmbedder } from '../src/embedder/index.js';
@@ -101,10 +103,38 @@ describe('FINDING_TRANSITIONS enforcement', () => {
     expect(Object.keys(FINDING_TRANSITIONS).sort()).toEqual([...all].sort());
   });
 
+  it("user actions are accepted exactly where the contract's user-action table allows them", async () => {
+    const seen: string[] = [];
+    t.ctl.findings.flow = {
+      ...noopFindingsFlow,
+      fileIssue: (f) => f,
+      analyzeRepro: (f) => f,
+      unmerge: (f) => f,
+      onReproRequested: (f) => void seen.push(f.id),
+    };
+    for (const status of FINDING_STATUSES)
+      for (const action of FINDING_USER_ACTIONS) {
+        const f = await t.ctl.findings.storeSuspect(report());
+        const other = await t.ctl.findings.storeSuspect(report({ title: `other ${status} ${action}` }));
+        t.ctl.db
+          .prepare('UPDATE findings SET status = ?, duplicate_of = ? WHERE id = ?')
+          .run(status, status === 'duplicate' ? other.id : null, f.id);
+        const ok = await t.ctl.findings.action(f.id, action, null).then(
+          () => true,
+          (e) => {
+            expect(e, `${action} from ${status}`).toBeInstanceOf(ControlError);
+            expect((e as ControlError).code).toBe('conflict');
+            return false;
+          },
+        );
+        expect(ok, `${action} from ${status}`).toBe(userActionAllowed(action, status));
+      }
+  });
+
   it('files only confirmed findings', async () => {
     t.ctl.findings.flow = noopFindingsFlow;
     const f = await t.ctl.findings.storeSuspect(report());
-    await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/only confirmed/);
+    await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/file_issue needs one of: confirmed/);
   });
 });
 
@@ -169,6 +199,32 @@ describe('retry sweep', () => {
     const dropped = t.ctl.findings.get(f.id);
     expect(dropped.status).toBe('dropped');
     expect(dropped.history.at(-1)!.note).toBe('not confirmed after 4 repro rounds');
+  });
+});
+
+describe('per-finding serialisation', () => {
+  it("runs a finding's flow work in order and forgets the finding once it is done", async () => {
+    const flow = t.ctl.findingsFlow as unknown as {
+      serial<T>(id: string, fn: () => Promise<T>): Promise<T>;
+      chains: Map<string, unknown>;
+    };
+    const order: string[] = [];
+    const first = flow.serial('fnd_chain0001', async () => {
+      await new Promise((r) => setImmediate(r));
+      order.push('first');
+      throw new Error('boom');
+    });
+    const second = flow.serial('fnd_chain0001', async () => order.push('second'));
+    expect(flow.chains.size).toBe(1);
+    await first.catch(() => {});
+    // A third call while the second is still queued keeps the entry.
+    const third = flow.serial('fnd_chain0001', async () => order.push('third'));
+    await second;
+    expect(flow.chains.size).toBe(1);
+    await third;
+    await new Promise((r) => setImmediate(r));
+    expect(order).toEqual(['first', 'second', 'third']);
+    expect(flow.chains.size).toBe(0);
   });
 });
 
@@ -466,7 +522,6 @@ describe('evidence and issue formatting', () => {
       roverqa_version: '0.1.0',
     },
     screen_names: new Map(),
-    closest: { number: 7, similarity: 0.41 },
   };
   // The sample finding with recorded actions, as a real filing has them, before any repro cause analysis.
   const sample: Finding = {

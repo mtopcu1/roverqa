@@ -13,6 +13,7 @@ import {
   HostControlMessage,
   HostMessage,
   MISSED_HEARTBEATS_OFFLINE,
+  type RejectCode,
   SUPPORTED_HOST_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
@@ -37,8 +38,6 @@ interface Conn {
   helloTimer: NodeJS.Timeout | null;
   closed: boolean;
 }
-
-type RejectCode = 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error';
 
 export class HostHub implements HostLink {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
@@ -162,7 +161,7 @@ export class HostHub implements HostLink {
         hosts.onAgentsStarted(c.hostId, msg.payload.results);
         return;
       case 'agent.exited':
-        hosts.onAgentExited(c.hostId, msg.payload.job_id, msg.payload.exit_code, msg.payload.detail);
+        hosts.onAgentExited(c.hostId, msg.payload.job_id, msg.payload.exit_code, msg.payload.detail, msg.payload.container_id);
         return;
       case 'doctor.result':
         hosts.onDoctorResult(c.hostId, msg.payload.request_id, msg.payload.report);

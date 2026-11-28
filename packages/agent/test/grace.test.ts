@@ -33,12 +33,12 @@ beforeAll(async () => {
 });
 afterAll(() => vision.stop());
 
-const tap = (rect: SubStep['rect']): SubStep => ({
+const tap = (rect: SubStep['rect'], durationMs = 5): SubStep => ({
   index: 0,
   kind: 'action',
   status: 'finished',
   started_at: '2026-11-25T12:00:00.000Z',
-  duration_ms: 5,
+  duration_ms: durationMs,
   thought: null,
   output: null,
   yaml_flow: null,
@@ -60,6 +60,8 @@ const EDIT = { left: 100, top: 40, width: 96, height: 29 };
 interface TimedAct {
   frames?: { at: number; shot: Buffer }[];
   rect?: SubStep['rect'];
+  /** How long the act itself takes after its click (Midscene's own waits after an action), in fake-clock ms. */
+  takes?: number;
 }
 
 /** Hands whose screen changes on a timeline (the fake clock), not at once like FakeHands. */
@@ -76,13 +78,18 @@ class TimedHands extends FakeHands {
     this.acts.push(instruction);
     if (opts) this.actOpts.push(opts);
     const p = this.plan.shift() ?? {};
+    this.clock.t += p.takes ?? 0;
     this.timeline = (p.frames ?? []).map((f) => ({ at: this.clock.t + f.at, shot: f.shot }));
     return {
       status: 'ok',
       summary: 'done',
       error: null,
-      ms: 5,
-      mapped: { substeps: p.rect ? [tap(p.rect)] : [], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+      ms: 5 + (p.takes ?? 0),
+      mapped: {
+        substeps: p.rect ? [tap(p.rect, 5 + (p.takes ?? 0))] : [],
+        planShots: new Map(),
+        tokens: { input: 0, output: 0, calls: 0 },
+      },
     };
   }
   override async screenshot(): Promise<Buffer> {
@@ -159,6 +166,17 @@ describe('act loop: grace period', () => {
     // Once per element and screen per session.
     await host.call('act', { instruction: 'press Escape' });
     expect(suspects(link)).toHaveLength(1);
+  });
+
+  it('a response the act itself waited out is timed from the click, but raises no suspect on its own', async () => {
+    // The click lands at once; the act returns 1200 ms later (Midscene waited for the network), when the dialog shows.
+    const { host, link } = make([{ takes: 1200, frames: [{ at: 0, shot: SCREENS.dialog }], rect: EDIT }]);
+    await host.call('look', {});
+    const r = await host.call('act', { instruction: 'click Edit' });
+    // From the click to the first look: 1200 ms in the act + the 600 ms settle.
+    expect(r.verification?.response).toMatchObject({ reaction: 'immediate', response_ms: 1800 });
+    // An upper bound (the change came somewhere inside the act, e.g. while typing): recorded, never a suspect alone.
+    expect(suspects(link)).toEqual([]);
   });
 
   it('a change at 800 ms: grace period used, below the threshold, no suspect', async () => {
@@ -492,6 +510,31 @@ describe('repro: timing findings are measured again', () => {
     expect(t.calls()).toBe(0);
   });
 
+  it('an AI-step trigger that reacts slowly is never "not reproduced"; its time counts from the click', async () => {
+    /** No recorded actions: the trigger runs as an AI step whose act returns once the dialog is there, 1500 ms on. */
+    class AiStepDriver extends SlowDriver {
+      override async act(instruction: string): Promise<ActOutcome> {
+        this.acts.push(instruction);
+        this.clicks++;
+        this.clock.t += 1500;
+        this.current = SCREENS.dialog;
+        return {
+          status: 'ok',
+          summary: null,
+          error: null,
+          ms: 1500,
+          mapped: { substeps: [tap(null, 1500)], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+        };
+      }
+    }
+    const t = repro('slow_response', [], [(c) => new AiStepDriver(null, c)], { step: { actions: [] } });
+    (t.runner as unknown as { plan: { attempts: number } }).plan.attempts = 1;
+    await t.runner.run();
+    const [x] = t.attempts();
+    expect(x!.outcome).not.toBe('not_reproduced');
+    expect(x!.response?.response_ms).toBe(1500);
+  });
+
   it('E: a reproduction measured on a busy host is not counted ("host busy"); the load is stored', async () => {
     const bug = (c: { t: number }) => new SecondClickDriver(1, c);
     const busy = repro('first_click', [], [bug, bug, bug], { load: 2.5, maxLoad: 1 });
@@ -500,6 +543,8 @@ describe('repro: timing findings are measured again', () => {
     expect(busy.attempts().map((x) => [x.outcome, x.reason, x.response?.host_load])).toEqual(
       Array(3).fill(['inconclusive', hostBusy(2.5), 2.5]),
     );
+    // Control reads the flag, not the reason text.
+    expect(busy.attempts().map((x) => x.response?.host_busy)).toEqual([true, true, true]);
     const calm = repro('slow_response', [1500, 1500, 1500], undefined, { load: 0.4, maxLoad: 1 });
     expect((await calm.runner.run()).detail).toBe('3/3 attempts reproduced');
   });

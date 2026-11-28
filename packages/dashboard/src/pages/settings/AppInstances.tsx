@@ -70,7 +70,9 @@ export function AppInstancesEditor({ target: t, onChange }: { target: TargetApp;
                   <th>URL</th>
                   <th>Reset URL or command</th>
                   <th style={{ width: '14%' }}>Used for</th>
-                  <th style={{ width: 70 }} />
+                  <th style={{ width: 70 }}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -155,7 +157,7 @@ const CHECK_TONE = { ok: 'accent', warn: 'warn', fail: 'danger' } as const;
 /** Saved instances, the job holding each, and a Check (reset from control, then load the URL). */
 export function AppInstancesLive({ projectId }: { projectId: string }) {
   const q = useQ('listAppInstances', { params: { project_id: projectId } }, { refetchInterval: 5000 });
-  const check = useM('checkAppInstance', ['listAppInstances']);
+  const check = useM('checkAppInstance');
   const [results, setResults] = useState<Record<string, AppInstanceCheck>>({});
   const [pending, setPending] = useState<string | null>(null);
   const data = q.data;

@@ -17,7 +17,6 @@ import {
   type ReproLayerState,
   type ReproStep,
   type Run,
-  replayRound,
   reproLayerState,
   type Screen,
   type Step,
@@ -25,6 +24,10 @@ import {
   type UncertainPair,
   type UsageRecord,
 } from '@roverqa/shared';
+import { FINDING_STATUS_VIEW, type FindingGroup, statusesInGroup } from './finding-status.js';
+
+export { type FindingActions, findingActions } from './finding-status.js';
+
 import { capitalize, toMs } from './format.js';
 
 export type Tone = 'accent' | 'info' | 'warn' | 'danger' | 'violet' | 'neutral';
@@ -50,23 +53,20 @@ export const FINDING_UI: Record<FindingStatus, { label: string; tone: Tone }> = 
   finished: { label: 'Finished', tone: 'neutral' },
 };
 
-/** Filter chips on the findings page, in display order. */
+/** Filter chips on the findings page, in display order. The statuses come from FINDING_STATUS_VIEW. */
 export const FINDING_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
-  { key: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { key: 'suspect', label: 'Suspect', statuses: ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'inconclusive'] },
-  { key: 'repro', label: 'Repro', statuses: ['repro_queued', 'repro_running', 'reproduced'] },
-  { key: 'filed', label: 'Filed', statuses: ['filed', 'finished'] },
+  { key: 'confirmed', label: 'Confirmed', statuses: statusesInGroup('confirmed') },
+  { key: 'suspect', label: 'Suspect', statuses: statusesInGroup('suspect') },
+  { key: 'repro', label: 'Repro', statuses: statusesInGroup('repro') },
+  { key: 'filed', label: 'Filed', statuses: statusesInGroup('filed') },
   // A merged finding stays visible (not dismissed): it is "merged into X" and can be unmerged.
-  { key: 'merged', label: 'Merged', statuses: ['duplicate'] },
-  { key: 'dismissed', label: 'Dismissed', statuses: ['dropped', 'rejected', 'known_limit', 'rejected_at_gate'] },
-] as const satisfies readonly { key: string; label: string; statuses: readonly FindingStatus[] | null }[];
+  { key: 'merged', label: 'Merged', statuses: statusesInGroup('merged') },
+  { key: 'dismissed', label: 'Dismissed', statuses: statusesInGroup('dismissed') },
+] as const satisfies readonly { key: 'all' | FindingGroup; label: string; statuses: readonly FindingStatus[] | null }[];
 export type FindingGroupKey = (typeof FINDING_GROUPS)[number]['key'];
 
-export function findingGroup(status: FindingStatus): Exclude<FindingGroupKey, 'all'> {
-  for (const g of FINDING_GROUPS) if (g.statuses && (g.statuses as readonly FindingStatus[]).includes(status)) return g.key as never;
-  return 'dismissed';
-}
+export const findingGroup = (status: FindingStatus): FindingGroup => FINDING_STATUS_VIEW[status].group;
 
 export function countByGroup(findings: readonly Pick<Finding, 'status'>[]): Record<FindingGroupKey, number> {
   const out: Record<FindingGroupKey, number> = {
@@ -82,10 +82,11 @@ export function countByGroup(findings: readonly Pick<Finding, 'status'>[]): Reco
   return out;
 }
 
-/** Findings still being worked on (not yet filed or dismissed). */
-export function isOpenFinding(status: FindingStatus): boolean {
-  const g = findingGroup(status);
-  return g === 'suspect' || g === 'repro' || g === 'confirmed';
+/** The Overview's "Open findings" tile: open findings (suspect, repro or confirmed: not yet filed or dismissed), and how many are confirmed and suspect. */
+export function openFindingsSummary(findings: readonly Pick<Finding, 'status'>[]): { open: number; confirmed: number; suspect: number } {
+  // The same groups as the Findings filter chips, so both pages show the same numbers.
+  const g = countByGroup(findings);
+  return { open: g.suspect + g.repro + g.confirmed, confirmed: g.confirmed, suspect: g.suspect };
 }
 
 export type StageState = 'done' | 'current' | 'pending' | 'failed';
@@ -153,7 +154,7 @@ export function lifecycle(f: Pick<Finding, 'status' | 'repro_attempts' | 'issue'
  * (with its one-line cause), unexplained warn; analysing and not-analysed-yet neutral. Not analysed is never shown as
  * unexplained.
  */
-export const REPRO_BADGE: Record<ReproLayerState, { label: string; tone: Tone }> = {
+const REPRO_BADGE: Record<ReproLayerState, { label: string; tone: Tone }> = {
   direct: { label: REPRO_LAYER_UI.direct.label, tone: 'accent' },
   recorded: { label: REPRO_LAYER_UI.recorded.label, tone: 'info' },
   inferred: { label: REPRO_LAYER_UI.inferred.label, tone: 'violet' },
@@ -243,21 +244,6 @@ export function hypothesisTone(status: string): Tone {
   return 'neutral';
 }
 
-/** Actions a user may take on a finding, from the contract's allowed transitions. */
-export function findingActions(status: FindingStatus): {
-  retry: boolean;
-  reject: boolean;
-  knownLimit: boolean;
-  file: boolean;
-  unmerge: boolean;
-} {
-  const retry = ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'dropped', 'rejected', 'known_limit', 'rejected_at_gate'].includes(
-    status,
-  );
-  const reject = ['suspect', 'repro_queued', 'unconfirmed', 'flaky', 'not_reproduced', 'reproduced', 'rejected_at_gate'].includes(status);
-  return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed', unmerge: status === 'duplicate' };
-}
-
 /** Confirmed findings first (they need the user), then the rest in their given order. */
 export function confirmedFirst<T extends Pick<Finding, 'status'>>(findings: readonly T[]): T[] {
   return [...findings.filter((f) => f.status === 'confirmed'), ...findings.filter((f) => f.status !== 'confirmed')];
@@ -289,6 +275,9 @@ export function findingReason(
       // No attempt reached the trigger: a warning, not a verdict. The reason says what got in the way.
       return `Inconclusive: ${f.inconclusive_reason?.trim() || note || 'no attempt reached the trigger'}`;
     case 'confirmed':
+      // Why it wasn't filed automatically: skipped ("auto-file skipped: …"), or the last attempt failed ("issue filing failed …").
+      if (note?.startsWith('auto-file skipped')) return `Not filed: ${note.replace(/^auto-file /, '')}`;
+      return note?.startsWith('issue filing failed') ? `Not filed: ${note.replace(/^issue /, '')}` : null;
     case 'filed':
       return null;
     default:
@@ -321,9 +310,15 @@ export function plannedEnd(run: Pick<Run, 'started_at' | 'fleet'>): number | nul
 }
 
 /** Run label "#3": 1-based position in creation order. */
-export function runNumber(run: Pick<Run, 'id'>, runs: readonly Pick<Run, 'id' | 'created_at'>[]): number {
-  const sorted = [...runs].sort((a, b) => a.created_at.localeCompare(b.created_at));
-  return sorted.findIndex((r) => r.id === run.id) + 1;
+/**
+ * A run's number in its project: 1 for the first run. `runs` is the first page of listRuns (newest first) and `total`
+ * its `page.total`, so the number is the same whatever page size a view loaded. Runs are never deleted, so a number
+ * never changes. 0 when the run isn't in `runs`.
+ */
+export function runNumber(run: Pick<Run, 'id'>, runs: readonly Pick<Run, 'id' | 'created_at'>[], total: number | undefined): number {
+  const newestFirst = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  const i = newestFirst.findIndex((r) => r.id === run.id);
+  return i < 0 ? 0 : (total ?? runs.length) - i;
 }
 
 export function runKindLabel(run: Pick<Run, 'fleet'>): string {
@@ -355,7 +350,7 @@ export function agentBadge(agent: Pick<Agent, 'status'>, job: Pick<Job, 'kind'> 
 }
 
 /** How long an offline agent stays in the lists after its last heartbeat. */
-export const RECENT_AGENT_MS = 10 * 60_000;
+const RECENT_AGENT_MS = 10 * 60_000;
 
 /**
  * Split agents into the ones worth a row (online, busy, paused, holding a job, or heard from in the
@@ -425,84 +420,6 @@ export function screenFlags(screen: Pick<Screen, 'id' | 'visit_count' | 'seed_on
     review: openPairs.some((p) => p.status === 'open' && (p.assigned_screen_id === screen.id || p.candidate_screen_id === screen.id)),
     unvisited: screen.seed_only || screen.visit_count === 0,
   };
-}
-
-export interface MapLayout {
-  positions: Map<string, { x: number; y: number }>;
-  /** Transitions that form the spanning tree drawn by default. */
-  treeEdges: Set<string>;
-  root: string | null;
-}
-
-/**
- * Left-to-right tree layout: BFS spanning tree from the entry screen (earliest seen), columns by depth, leaves on
- * consecutive rows and parents centred on their children. Screens not reachable from the root go in a last column.
- */
-export function layoutMap(
-  screens: readonly Pick<Screen, 'id' | 'first_seen_at' | 'visit_count'>[],
-  transitions: readonly Pick<Transition, 'id' | 'from_screen_id' | 'to_screen_id' | 'traversals'>[],
-  opts: { colWidth?: number; rowHeight?: number } = {},
-): MapLayout {
-  const colW = opts.colWidth ?? 166;
-  const rowH = opts.rowHeight ?? 62;
-  const positions = new Map<string, { x: number; y: number }>();
-  const treeEdges = new Set<string>();
-  if (!screens.length) return { positions, treeEdges, root: null };
-
-  const ids = new Set(screens.map((s) => s.id));
-  const incoming = new Map<string, number>();
-  for (const t of transitions)
-    if (t.from_screen_id !== t.to_screen_id) incoming.set(t.to_screen_id, (incoming.get(t.to_screen_id) ?? 0) + 1);
-  const byFirstSeen = [...screens].sort(
-    (a, b) => (a.first_seen_at ?? '9').localeCompare(b.first_seen_at ?? '9') || (incoming.get(a.id) ?? 0) - (incoming.get(b.id) ?? 0),
-  );
-  const root = byFirstSeen[0]!.id;
-
-  const out = new Map<string, (typeof transitions)[number][]>();
-  for (const t of transitions) {
-    if (!ids.has(t.from_screen_id) || !ids.has(t.to_screen_id) || t.from_screen_id === t.to_screen_id) continue;
-    const l = out.get(t.from_screen_id) ?? [];
-    l.push(t);
-    out.set(t.from_screen_id, l);
-  }
-  const visits = new Map(screens.map((s) => [s.id, s.visit_count]));
-  for (const l of out.values())
-    l.sort((a, b) => (visits.get(b.to_screen_id) ?? 0) - (visits.get(a.to_screen_id) ?? 0) || a.id.localeCompare(b.id));
-
-  const children = new Map<string, string[]>();
-  const depth = new Map<string, number>([[root, 0]]);
-  const queue = [root];
-  while (queue.length) {
-    const cur = queue.shift()!;
-    for (const t of out.get(cur) ?? []) {
-      if (depth.has(t.to_screen_id)) continue;
-      depth.set(t.to_screen_id, depth.get(cur)! + 1);
-      treeEdges.add(t.id);
-      children.set(cur, [...(children.get(cur) ?? []), t.to_screen_id]);
-      queue.push(t.to_screen_id);
-    }
-  }
-
-  let row = 0;
-  const place = (idv: string): number => {
-    const kids = children.get(idv) ?? [];
-    let y: number;
-    if (!kids.length) y = row++ * rowH;
-    else {
-      const ys = kids.map(place);
-      y = (Math.min(...ys) + Math.max(...ys)) / 2;
-    }
-    positions.set(idv, { x: depth.get(idv)! * colW, y });
-    return y;
-  };
-  place(root);
-
-  const maxDepth = Math.max(...depth.values());
-  for (const s of screens) {
-    if (positions.has(s.id)) continue;
-    positions.set(s.id, { x: (maxDepth + 1) * colW, y: row++ * rowH });
-  }
-  return { positions, treeEdges, root };
 }
 
 // ------------------------------------------------------------------ map: labels, screens view, flows view
@@ -785,39 +702,6 @@ export function journeyLanes(
   return lanes;
 }
 
-/** A finding's repro path as a flow, from app start to the symptom. */
-export function reproLane(
-  f: Pick<Finding, 'id' | 'title' | 'status' | 'repro_path' | 'repro_analysis'>,
-  known: ReadonlySet<string>,
-  nameOf: (screenId: string) => string,
-): FlowLane | null {
-  const lane = (path: readonly ReproStep[]) =>
-    laneSteps(
-      path
-        .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
-        .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null })),
-      nameOf,
-    );
-  const { short, full } = reproPaths(f);
-  const shown = short ?? full;
-  const { steps, loops } = lane(shown);
-  if (!steps.length) return null;
-  const back = short ? lane(full) : null;
-  const n = (k: number) => `${k} repro step${k === 1 ? '' : 's'}`;
-  return {
-    id: `r:${f.id}`,
-    kind: 'repro',
-    title: `Repro · ${f.title}`,
-    sub: short ? `${n(short.length)} · shortened from ${full.length}` : n(shown.length),
-    session_id: null,
-    finding_id: f.id,
-    steps,
-    loops,
-    repro: reproBadge(f),
-    behind: back?.steps.length ? { ...back, count: full.length } : null,
-  };
-}
-
 /** Arc nesting level per loop so overlapping arcs stack instead of crossing (0 = lowest). */
 export function loopLevels(loops: readonly FlowLoop[]): number[] {
   const order = loops.map((l, i) => ({ i, span: l.from - l.to })).sort((a, b) => a.span - b.span || a.i - b.i);
@@ -1008,7 +892,7 @@ export function seesChips(d: {
 // ------------------------------------------------------------------------------------------------ response time
 
 /** "1.8 s" for a time in ms. */
-export const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /**
  * The kind badge of a slow response ("Slow response 1.8 s") or no reaction ("No reaction"); null for a bug
@@ -1020,53 +904,4 @@ export function kindBadge(f: Pick<Finding, 'kind' | 'timing'>): { label: string;
   const ms = f.timing?.discovery.response_ms;
   if (kind === 'slow_response') return { label: `${FINDING_KIND_UI[kind].label}${ms != null ? ` ${secondsText(ms)}` : ''}`, tone: 'warn' };
   return { label: FINDING_KIND_UI[kind].label, tone: 'danger' };
-}
-
-/** " · load 0.42": the host load a measurement was taken at (1-minute load average per CPU); '' when not recorded. */
-function loadText(load: number | undefined): string {
-  return load === undefined ? '' : ` · load ${load.toFixed(2)}`;
-}
-
-/** A replay's measurement; a second-click replay also says what the second click did; the host load it was measured at. */
-function measuredText(
-  r: { response_ms: number | null; second_click_ms?: number | null; grace_ms: number; host_load?: number },
-  at: (ms: number | null) => string,
-): string {
-  const load = loadText(r.host_load);
-  // A first-click replay whose element changed only after the grace period: a slow response, no second click made.
-  if (r.second_click_ms === undefined && r.response_ms !== null && r.response_ms > r.grace_ms)
-    return `${at(r.response_ms)} (after the grace period; no second click)${load}`;
-  if (r.second_click_ms === undefined) return `${at(r.response_ms)}${load}`;
-  const second = r.second_click_ms === null ? 'no change either' : `first change after ${r.second_click_ms} ms`;
-  return `${at(r.response_ms)}; second click: ${second}${load}`;
-}
-
-/**
- * One row per measurement: discovery, then each finished replay, with the repro round it belongs to (`group`: the
- * layer and hypothesis, null without a layered repro). Empty when the finding was not timed.
- */
-export function responseRows(
-  f: Pick<Finding, 'timing' | 'repro_attempts' | 'repro_analysis'>,
-): { id: string; group: string | null; run: string; measured: string; reproduced: boolean | null }[] {
-  const d = f.timing?.discovery;
-  if (!d) return [];
-  const at = (ms: number | null) => (ms == null ? `no change within ${secondsText(d.grace_ms)}` : `first change after ${ms} ms`);
-  const discovery =
-    d.reaction === 'second_click'
-      ? `no change within ${secondsText(d.grace_ms)}; a second click worked`
-      : d.reaction === 'none'
-        ? `no change within ${secondsText(d.grace_ms)}, also not after a second click`
-        : at(d.response_ms);
-  return [
-    { id: 'discovery', group: null, run: 'Discovery', measured: `${discovery}${loadText(d.host_load)}`, reproduced: null },
-    ...f.repro_attempts
-      .filter((a) => a.outcome !== null && a.outcome !== 'error')
-      .map((a, i) => ({
-        id: a.id,
-        group: replayRound(f.repro_analysis, a.job_id),
-        run: `Replay ${(a.index ?? i) + 1}`,
-        measured: a.response ? measuredText(a.response, at) : 'not measured',
-        reproduced: a.outcome === 'reproduced',
-      })),
-  ];
 }

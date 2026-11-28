@@ -22,6 +22,7 @@ import {
   type HostMessage,
   type HostRuntimeConfig,
   type HostSlot,
+  imageRepository,
   JOIN_TOKEN_TTL_MS,
   type Job,
   MANUAL_HOST_ID,
@@ -37,6 +38,8 @@ import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
+import { wired } from '../util/wired.js';
+import type { AgentRejection } from '../ws/hub.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
 
 type HostControlType = HostControlMessage['type'];
@@ -56,7 +59,18 @@ export interface HostLink {
 /** What the hosts service needs from the agent hub. */
 export interface AgentTokenLink {
   disconnectToken(tokenId: string): void;
+  /** Why control last refused this agent token, if it did (AgentHub.lastReject). */
+  lastReject?(tokenId: string): AgentRejection | null;
 }
+
+/** What to do about a refused agent connection, by its reject code. */
+const REJECT_FIX: Record<AgentRejection['code'], string> = {
+  version_unsupported:
+    "the agent image is older or newer than control: rebuild your agent image FROM the roverqa/agent tag that matches control's version and set it in the host menu",
+  bad_token: "control refused the per-job agent token: check that the host's clock and control's agree, then start the job again",
+  revoked: 'the per-job agent token was revoked (the job was stopped or the host revoked)',
+  protocol_error: 'the agent connected but did not complete its hello: check the agent image (run doctor from the host menu)',
+};
 
 export interface HostsDeps {
   db: Db;
@@ -79,6 +93,11 @@ export interface HostsDeps {
  * given up after this long.
  */
 export const START_TIMEOUT_MS = 3 * 60_000;
+/**
+ * While a host reports Docker unreachable (a daemon restart, an upgrade), its empty container list means "unknown":
+ * its slots are left alone for this long, then its jobs fail with that reason.
+ */
+export const DOCKER_DOWN_GRACE_MS = 2 * START_TIMEOUT_MS;
 /** A failed container start keeps the host out of scheduling this long (so jobs don't loop on a broken host). */
 export const START_ERROR_HOLD_MS = 5 * 60_000;
 /** Extra time a finished job's container gets to exit on its own before the supervisor is told to stop it. */
@@ -441,7 +460,7 @@ export class Hosts {
       .prepare('UPDATE hosts SET name = ?, max_agents = ?, draining = ?, agent_image = ? WHERE id = ?')
       .run(next.name, next.max_agents, next.draining, next.agent_image, hostId);
     if (next.agent_image !== r.agent_image) this.startErrors.delete(hostId);
-    this.link?.send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
+    wired(this.link, 'hosts.link').send(hostId, 'host.config', { config: this.runtimeConfig(hostId) });
     this.d.runs.tick();
     return this.get(hostId);
   }
@@ -451,7 +470,7 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.doctorRequests.set(hostId, request_id);
-    return { queued: this.link!.send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
+    return { queued: wired(this.link, 'hosts.link').send(hostId, 'doctor.run', { request_id, image: r.agent_image }) };
   }
 
   requestUpdate(hostId: string, version: string | null): { queued: boolean } {
@@ -459,10 +478,10 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.updateRequests.set(hostId, request_id);
-    const repo = (this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE).replace(/:[^:/]+$/, '');
+    const repo = imageRepository(this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE);
     const update = { requested_at: this.now(), requested_version: version, state: 'requested' as const, detail: null };
     this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(update), hostId);
-    const queued = this.link!.send(hostId, 'host.update', {
+    const queued = wired(this.link, 'hosts.link').send(hostId, 'host.update', {
       request_id,
       agent_image: r.agent_image,
       supervisor_image: version ? `${repo}:${version}` : null,
@@ -503,14 +522,16 @@ export class Hosts {
   onHello(hostId: string, p: HelloPayload): { config: HostRuntimeConfig; keep_job_ids: string[] } {
     const before = this.row(hostId);
     this.d.db.prepare('UPDATE hosts SET version = ?, hostname = ? WHERE id = ?').run(p.supervisor_version, p.hostname, hostId);
-    // A self-update ends with a new supervisor process connecting; the old one can't report `done`.
+    // A self-update ends with a new supervisor process connecting; the old one can't report `done`, and after
+    // `restarting` it never reconnects, so this hello is the new one even when the version string didn't change.
     const upd = parse<NonNullable<Host['update']>>(before.update_json);
-    if (upd && upd.state === 'restarting' && before.version !== p.supervisor_version) {
-      const done = { ...upd, state: 'done' as const, detail: `now ${p.supervisor_version}` };
+    if (upd && upd.state === 'restarting') {
+      const detail = before.version !== p.supervisor_version ? `now ${p.supervisor_version}` : `restarted, still ${p.supervisor_version}`;
+      const done = { ...upd, state: 'done' as const, detail };
       this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(done), hostId);
     }
     this.saveStatus(hostId, p);
-    this.reconcile(hostId, p.containers, false);
+    this.reconcileUnlessDockerDown(hostId, p, false);
     const keep = this.slots(hostId).map((s) => s.job_id);
     return { config: this.runtimeConfig(hostId), keep_job_ids: keep };
   }
@@ -525,7 +546,7 @@ export class Hosts {
   onStatus(hostId: string, p: StatusPayload): void {
     const before = this.view(this.row(hostId)).status;
     this.saveStatus(hostId, p);
-    this.reconcile(hostId, p.containers, true);
+    this.reconcileUnlessDockerDown(hostId, p, true);
     if (before !== 'online' && this.view(this.row(hostId)).status === 'online') this.d.runs.tick();
   }
 
@@ -556,9 +577,11 @@ export class Hosts {
     }
   }
 
-  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null): void {
+  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null, containerId?: string): void {
     const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ? AND host_id = ?', jobId, hostId);
     if (!s) return;
+    // A late exit of the job's previous container (the job was requeued and placed again) is not this slot's.
+    if (containerId && s.container_id && s.container_id !== containerId) return;
     this.containerGone(s, exitCode, detail);
     // A slot is free now: start the next queued job at once, not on the next periodic tick.
     this.d.runs.tick();
@@ -583,6 +606,25 @@ export class Hosts {
 
   // ------------------------------------------------------------------------------------------- reconcile
 
+  /** Since when each host has reported Docker unreachable (in memory: a control restart starts the grace again). */
+  private dockerDown = new Map<string, number>();
+
+  private reconcileUnlessDockerDown(hostId: string, p: StatusPayload, strict: boolean): void {
+    if (p.docker.reachable) {
+      this.dockerDown.delete(hostId);
+      this.reconcile(hostId, p.containers, strict);
+      return;
+    }
+    const since = this.dockerDown.get(hostId) ?? this.ms();
+    this.dockerDown.set(hostId, since);
+    const minutes = Math.round((this.ms() - since) / 60_000);
+    if (this.ms() - since <= DOCKER_DOWN_GRACE_MS) return;
+    for (const s of this.slots(hostId)) {
+      if (s.state !== 'stopping') this.failJob(s, `Docker on this host has been unreachable for ${minutes} min`);
+      this.finalize(s);
+    }
+  }
+
   /**
    * Compare the supervisor's container list with the slots. A job whose container exited or vanished fails;
    * containers of jobs control doesn't expect are stopped. `strict` = also time out slots that never got a container.
@@ -595,9 +637,12 @@ export class Hosts {
       if (c) {
         if (c.state === 'exited' || c.state === 'dead') this.containerGone(s, c.exit_code, `container ${c.state}`);
         else if (strict && s.state !== 'stopping' && this.neverConnected(s)) {
-          // Running, but its agent can't reach control (wrong URL / network): fail the job, the tick stops the container.
-          const why =
-            'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
+          // Running, but its agent can't reach control (wrong URL / network), or control refused it: fail the job, the
+          // tick stops the container.
+          const rejected = this.agents?.lastReject?.(s.token_id) ?? null;
+          const why = rejected
+            ? `control rejected the agent: ${rejected.message}; ${REJECT_FIX[rejected.code]}`
+            : 'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
           this.startErrors.set(hostId, { message: why, at: this.ms() });
           this.failJob(s, why);
         } else if (s.container_id !== c.container_id || s.state === 'starting')
@@ -749,13 +794,9 @@ export class Hosts {
     for (const s of all<SlotRow>(this.d.db, "SELECT * FROM host_slots WHERE state = 'stopping' ORDER BY ended_at")) {
       const age = now - Date.parse(s.ended_at ?? s.created_at);
       if (age < grace) continue;
-      if (this.connected(s.host_id)) this.link!.send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
+      if (this.connected(s.host_id))
+        wired(this.link, 'hosts.link').send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
       else if (age > 2 * grace) this.finalize(s);
     }
-  }
-
-  /** For doctor checks shown in tests and the dev seed. */
-  static worst(checks: DoctorCheck[]): HostDoctorReport['status'] {
-    return checks.some((c) => c.status === 'fail') ? 'fail' : checks.some((c) => c.status === 'warn') ? 'warn' : 'ok';
   }
 }

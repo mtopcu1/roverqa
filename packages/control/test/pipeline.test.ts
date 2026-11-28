@@ -220,6 +220,28 @@ describe('pipeline view', () => {
     expect(t.ctl.pipeline.build(P).findings[0]!.stage).toMatchObject({ kind: 'analysis', stage: 'inferred', action: 'replay' });
   });
 
+  it('a job whose finding is gone is left out instead of breaking the view and its live update', async () => {
+    const a = await finding('A');
+    reproJob(a);
+    const orphan = reproJob(a);
+    t.ctl.db.pragma('foreign_keys = OFF');
+    t.ctl.db.prepare("UPDATE jobs SET finding_id = 'fnd_gone0001' WHERE id = ?").run(orphan.id);
+    t.ctl.db.pragma('foreign_keys = ON');
+    expect(t.ctl.pipeline.build(P).findings.map((f) => f.finding_id)).toEqual([a]);
+    expect(() => t.ctl.pipeline.flush(P)).not.toThrow();
+  });
+
+  it('the full-path replay (the safety net) is a repro, not an analysis', async () => {
+    const a = await finding('Full path');
+    const job = reproJob(a);
+    t.ctl.db
+      .prepare(
+        "INSERT INTO repro_layer_jobs (job_id, finding_id, kind, layer, hypothesis_id, request_json, done, created_at) VALUES (?, ?, 'replay', 'full', NULL, NULL, 0, '2026-11-24T10:00:00.000Z')",
+      )
+      .run(job.id, a);
+    expect(t.ctl.pipeline.build(P).findings[0]!.stage).toMatchObject({ kind: 'repro', stage: 'full', action: null, hypothesis: null });
+  });
+
   it('a just-reported finding is triage on control', async () => {
     const a = await finding('Fresh');
     t.ctl.db.prepare("UPDATE findings SET status = 'suspect' WHERE id = ?").run(a);
@@ -251,6 +273,8 @@ describe('dispatch: verification first, and slots reserved for it', () => {
   beforeEach(() => {
     // Only this test's agents count as capacity.
     t.ctl.db.prepare("UPDATE agents SET status = 'offline'").run();
+    // Slot reserves, not the vision endpoint's Max parallel (hosts.test.ts › vision endpoint limits).
+    t.ctl.settings.update({ vision_endpoints: t.ctl.settings.get().vision_endpoints.map((e) => ({ ...e, max_concurrent_agents: 50 })) });
   });
 
   it('hands queued verification out before queued discovery, whatever was queued first', async () => {
@@ -310,5 +334,39 @@ describe('dispatch: verification first, and slots reserved for it', () => {
     reserve(0);
     t.ctl.runs.tick();
     expect(assigned()).toHaveLength(4);
+  });
+});
+
+describe('why a queued job waits', () => {
+  const discovery = (count: number) =>
+    t.ctl.runs.startRun(P, { fleet: [{ persona_id: 'per_explorer', count, mode: { kind: 'discovery', end: { kind: 'manual' } } }] });
+  const waits = () =>
+    t.ctl.pipeline
+      .build(P)
+      .jobs.filter((j) => j.state === 'queued')
+      .map((j) => j.wait_reason);
+  beforeEach(() => t.ctl.db.prepare("UPDATE agents SET status = 'offline'").run());
+
+  it('names the blocker: no agent, the verification reserve, a usage cap', async () => {
+    discovery(1);
+    t.ctl.runs.tick();
+    expect(waits()).toEqual([{ code: 'no_agent', detail: 'no agent is connected and no host is online (see Hosts)' }]);
+
+    for (const a of ['agt_wait1', 'agt_wait2']) agent(a);
+    t.ctl.store.putProject({ ...t.ctl.store.project(P), reserve_verification_slots: 1 });
+    discovery(1);
+    t.ctl.runs.tick();
+    expect(waits()).toEqual([{ code: 'verification_reserve', detail: 'the last free slot is kept for verification' }]);
+
+    t.ctl.runs.caps = { evaluate: () => {}, canDispatch: () => false };
+    t.ctl.runs.tick();
+    expect(waits()).toEqual([{ code: 'usage_cap', detail: 'a usage cap is stopping new jobs (Settings → Limits)' }]);
+  });
+
+  it('a job that leaves the queue has no wait reason', () => {
+    agent('agt_wait1');
+    discovery(1);
+    t.ctl.runs.tick();
+    expect(t.ctl.pipeline.build(P).jobs.map((j) => j.wait_reason ?? null)).toEqual([null]);
   });
 });

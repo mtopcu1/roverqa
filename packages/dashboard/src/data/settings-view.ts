@@ -103,6 +103,15 @@ const PLATFORM_LABEL: Record<Host['platform'], string> = {
 };
 export const platformLabel = (p: Host['platform']) => PLATFORM_LABEL[p];
 
+/** The last software update of a host, under its version: in progress, done, or failed with the supervisor's reason. */
+export function hostUpdateLine(h: Pick<Host, 'update'>): { text: string; tone: Tone } | null {
+  const u = h.update;
+  if (!u) return null;
+  if (u.state === 'failed') return { text: `Update failed: ${u.detail ?? 'no reason given'}`, tone: 'danger' };
+  if (u.state === 'done') return { text: u.detail ? `Updated: ${u.detail}` : 'Updated', tone: 'neutral' };
+  return { text: `Update: ${u.state}…`, tone: 'info' };
+}
+
 /** Status badge of a host row. */
 export function hostBadge(h: Pick<Host, 'status' | 'draining' | 'agents_running'>): { label: string; tone: Tone } {
   if (h.status === 'revoked') return { label: 'Revoked', tone: 'danger' };
@@ -123,7 +132,7 @@ export function hostDot(h: Pick<Host, 'status'>): Tone {
  * Slots in use: every container the host holds for a job (starting, running, or stopping until it is gone), which is
  * what counts against max_agents. Older controls send no slots: their running agents.
  */
-export function slotsInUse(h: Pick<Host, 'agents_running' | 'slots'>): number {
+function slotsInUse(h: Pick<Host, 'agents_running' | 'slots'>): number {
   return h.slots ? h.slots.length : h.agents_running;
 }
 

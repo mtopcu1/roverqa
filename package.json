@@ -21,6 +21,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
+    "knip": "pnpm dlx knip@5.88.1",
     "test": "pnpm -r test",
     "gen": "pnpm --filter @roverqa/shared gen",
     "docs:vale": "node scripts/docs/vale.mjs",
@@ -32,6 +33,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@roverqa/control": "workspace:*",
+    "@roverqa/shared": "workspace:*",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "^22.20.5",

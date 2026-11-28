@@ -1,10 +1,11 @@
 // Personas: the people Rover plays. A stats strip, one card per persona (picture, style, tagline, status, Edit and
 // Launch), a dashed "New persona" card, and a 600px side sheet to edit one or add a new one (blank or a preset).
 import { PERSONA_AVATARS, Persona, type PersonaAvatar, type PersonaStats, presetPersonas } from '@roverqa/shared';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
-import { ErrorNote, PageHead } from '../components/ui.js';
+import { ErrorNote, PageHead, QueryState } from '../components/ui.js';
+import { useModal } from '../components/useModal.js';
 import { useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 import {
   AVATARS,
@@ -77,74 +78,77 @@ export function Personas() {
           </button>
         }
       />
-      <div className="persona-strip" data-testid="persona-strip">
-        <Stat label="personas" value={personas.length} />
-        <Stat label="runs" value={runs.data?.page.total ?? '—'} />
-        <Stat label="bugs found" value={bugs} />
-        <Stat label="top finder" value={top ? `${top.name} · ${top.bugs} ${top.bugs === 1 ? 'bug' : 'bugs'}` : '—'} />
-        <span className="meta persona-strip-hint">Habits are passed to the agent as exploration hints.</span>
-      </div>
-      {project.data && personas.length === 0 && (
-        <div className="notice persona-empty" data-testid="persona-empty">
-          <span>No personas yet. Add people from the preset cast of {PRESET_COUNT}, or start a blank one.</span>
-          <button type="button" className="btn primary" onClick={startNew}>
-            Choose from the preset cast
+      <QueryState q={project} what="personas">
+        <ErrorNote error={statsQ.error} />
+        <div className="persona-strip" data-testid="persona-strip">
+          <Stat label="personas" value={personas.length} />
+          <Stat label="runs" value={runs.data?.page.total ?? '—'} />
+          <Stat label="bugs found" value={bugs} />
+          <Stat label="top finder" value={top ? `${top.name} · ${top.bugs} ${top.bugs === 1 ? 'bug' : 'bugs'}` : '—'} />
+          <span className="meta persona-strip-hint">Habits are passed to the agent as exploration hints.</span>
+        </div>
+        {project.data && personas.length === 0 && (
+          <div className="notice persona-empty" data-testid="persona-empty">
+            <span>No personas yet. Add people from the preset cast of {PRESET_COUNT}, or start a blank one.</span>
+            <button type="button" className="btn primary" onClick={startNew}>
+              Choose from the preset cast
+            </button>
+          </div>
+        )}
+        <div className="persona-grid" data-testid="persona-list">
+          {personas.map((p) => {
+            const s = statOf(p.id);
+            const st = statusLine(s, now);
+            const adv = styleOf(p) === 'adversarial';
+            return (
+              <article key={p.id} className={`persona-card ${adv ? 'adversarial' : ''}`} data-testid={`persona-card-${p.id}`}>
+                <div className="persona-card-top">
+                  <Avatar persona={p} size={56} />
+                  <div className="persona-card-id">
+                    <div className="row persona-card-name">
+                      <span className="persona-name">{p.name}</span>
+                      <StyleBadge persona={p} />
+                    </div>
+                    {p.tagline && <div className="persona-tagline">{p.tagline}</div>}
+                    <div className={`meta ${st.running ? 'c-accent' : ''}`}>{st.running ? `● ${st.text}` : st.text}</div>
+                  </div>
+                </div>
+                {p.hints.length > 0 && (
+                  <ul className="persona-habits">
+                    {p.hints.slice(0, 4).map((h) => (
+                      <li key={h} className="chip static persona-habit" title={h}>
+                        <span className="persona-habit-text">{h}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <footer className="persona-card-foot">
+                  <span className="meta">{countsLine(s)}</span>
+                  <span className="persona-gap" />
+                  <button type="button" className="btn xs" onClick={() => setEditing({ persona: p, isNew: false })}>
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="btn xs primary"
+                    onClick={() => openLaunch({ kind: 'persona', personaId: p.id })}
+                    aria-label={`Launch ${p.name}`}
+                  >
+                    ▶ Launch
+                  </button>
+                </footer>
+              </article>
+            );
+          })}
+          <button type="button" className="persona-card persona-new" onClick={startNew} data-testid="persona-new">
+            <span className="persona-new-plus" aria-hidden>
+              +
+            </span>
+            <span>New persona</span>
+            <span className="meta">Pick from the preset cast of {PRESET_COUNT} or start blank</span>
           </button>
         </div>
-      )}
-      <div className="persona-grid" data-testid="persona-list">
-        {personas.map((p) => {
-          const s = statOf(p.id);
-          const st = statusLine(s, now);
-          const adv = styleOf(p) === 'adversarial';
-          return (
-            <article key={p.id} className={`persona-card ${adv ? 'adversarial' : ''}`} data-testid={`persona-card-${p.id}`}>
-              <div className="persona-card-top">
-                <Avatar persona={p} size={56} />
-                <div className="persona-card-id">
-                  <div className="row persona-card-name">
-                    <span className="persona-name">{p.name}</span>
-                    <StyleBadge persona={p} />
-                  </div>
-                  {p.tagline && <div className="persona-tagline">{p.tagline}</div>}
-                  <div className={`meta ${st.running ? 'c-accent' : ''}`}>{st.running ? `● ${st.text}` : st.text}</div>
-                </div>
-              </div>
-              {p.hints.length > 0 && (
-                <ul className="persona-habits">
-                  {p.hints.slice(0, 4).map((h) => (
-                    <li key={h} className="chip static persona-habit" title={h}>
-                      <span className="persona-habit-text">{h}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <footer className="persona-card-foot">
-                <span className="meta">{countsLine(s)}</span>
-                <span className="persona-gap" />
-                <button type="button" className="btn xs" onClick={() => setEditing({ persona: p, isNew: false })}>
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  className="btn xs primary"
-                  onClick={() => openLaunch({ kind: 'persona', personaId: p.id })}
-                  aria-label={`Launch ${p.name}`}
-                >
-                  ▶ Launch
-                </button>
-              </footer>
-            </article>
-          );
-        })}
-        <button type="button" className="persona-card persona-new" onClick={startNew} data-testid="persona-new">
-          <span className="persona-new-plus" aria-hidden>
-            +
-          </span>
-          <span>New persona</span>
-          <span className="meta">Pick from the preset cast of {PRESET_COUNT} or start blank</span>
-        </button>
-      </div>
+      </QueryState>
       {editing && projectId && (
         <PersonaSheet
           key={`${editing.persona.id}:${editing.isNew}`}
@@ -169,7 +173,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export function Avatar({ persona, size }: { persona: Pick<Persona, 'avatar' | 'name'>; size: number }) {
+function Avatar({ persona, size }: { persona: Pick<Persona, 'avatar' | 'name'>; size: number }) {
   const style = { width: size, height: size };
   if (persona.avatar) return <img className="avatar" src={AVATARS[persona.avatar].src} alt={AVATARS[persona.avatar].alt} style={style} />;
   return (
@@ -211,19 +215,14 @@ function PersonaSheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [screen, setScreen] = useState<ScreenKey>(screenOf(persona.viewport));
   const [habit, setHabit] = useState('');
-  const save = useM('putPersona', ['getProject', 'listProjects', 'listPersonaStats']);
-  const del = useM('deletePersona', ['getProject', 'listProjects', 'listPersonaStats']);
+  const save = useM('putPersona');
+  const del = useM('deletePersona');
   const set = <K extends keyof Persona>(k: K, v: Persona[K]) => setP((cur) => ({ ...cur, [k]: v }));
   const presets = isNew ? missingPresets(personas) : [];
   const st = statusLine(stats, now);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const sheet = useRef<HTMLDivElement>(null);
+  useModal(sheet, onClose);
 
   const addHabit = () => {
     const h = habit.trim();
@@ -246,7 +245,7 @@ function PersonaSheet({
   return (
     <>
       <div className="sheet-scrim" onClick={onClose} aria-hidden data-testid="persona-scrim" />
-      <aside className="sheet" role="dialog" aria-modal="true" aria-labelledby="persona-sheet-title" data-testid="persona-sheet">
+      <div ref={sheet} className="sheet" role="dialog" aria-modal="true" aria-labelledby="persona-sheet-title" data-testid="persona-sheet">
         <header className="sheet-head">
           <h2 id="persona-sheet-title">{isNew ? 'New persona' : 'Edit persona'}</h2>
           <span className="spacer" />
@@ -531,7 +530,7 @@ function PersonaSheet({
             {isNew ? 'Add persona' : 'Save'}
           </button>
         </footer>
-      </aside>
+      </div>
     </>
   );
 }

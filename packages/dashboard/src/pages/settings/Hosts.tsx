@@ -12,14 +12,13 @@ import {
   hostLoad,
   hostSlotRows,
   hostsSummary,
+  hostUpdateLine,
   lastSeen,
   platformLabel,
   shortImage,
 } from '../../data/settings-view.js';
 import { AddHostDialog } from './AddHost.js';
 import { CopyButton, Dot, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
-
-const HOST_INVALIDATE = ['listHosts', 'getHost', 'listAgents', 'getHealthChecks'] as const;
 
 export function HostsSection() {
   const [adding, setAdding] = useState(false);
@@ -49,7 +48,7 @@ export function HostsSection() {
 function ReserveSlots() {
   const projectId = useProjectId();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
-  const update = useM('updateProject', ['getProject']);
+  const update = useM('updateProject');
   const [n, setN, dirty] = useDraft<number>(project.data?.reserve_verification_slots);
   if (!project.data || n === undefined) return null;
   return (
@@ -158,7 +157,9 @@ function HostsTable() {
               <th>Version</th>
               <th>Last seen</th>
               <th>Status</th>
-              <th aria-label="Actions" />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -179,6 +180,7 @@ function HostRows({ h, now }: { h: Host; now: number }) {
   const load = hostLoad(h);
   const badge = hostBadge(h);
   const problem = h.problem && h.status !== 'pending' ? h.problem : null;
+  const upd = hostUpdateLine(h);
   return (
     <>
       <tr className={problem ? 'has-fix' : ''} data-testid="host-row">
@@ -202,7 +204,14 @@ function HostRows({ h, now }: { h: Host; now: number }) {
             <span className="muted">—</span>
           )}
         </td>
-        <td className="secondary">{h.version ?? '—'}</td>
+        <td className="secondary">
+          {h.version ?? '—'}
+          {upd && (
+            <div className={`meta update-line ${upd.tone}`} data-testid="host-update" title={upd.text}>
+              {upd.text}
+            </div>
+          )}
+        </td>
         <td className="secondary">{lastSeen(h.last_seen_at, now)}</td>
         <td>
           <Badge tone={badge.tone}>{badge.label}</Badge>
@@ -272,12 +281,11 @@ function HostMenu({ h }: { h: Host }) {
   const [mode, setMode] = useState<MenuMode>(null);
   const [max, setMax] = useState(h.max_agents);
   const ref = useRef<HTMLDivElement>(null);
-  const inv = [...HOST_INVALIDATE];
-  const update = useM('updateHost', inv);
-  const doctor = useM('runHostDoctor', inv);
-  const software = useM('updateHostSoftware', inv);
-  const revoke = useM('revokeHost', inv);
-  const remove = useM('removeHost', inv);
+  const update = useM('updateHost');
+  const doctor = useM('runHostDoctor');
+  const software = useM('updateHostSoftware');
+  const revoke = useM('revokeHost');
+  const remove = useM('removeHost');
   const connected = h.status === 'online' || h.status === 'degraded';
   const params = { host_id: h.id };
   const close = () => setMode(null);
@@ -325,25 +333,30 @@ function HostMenu({ h }: { h: Host }) {
           <button type="button" role="menuitem" onClick={() => setMode('max')}>
             Set max agents
           </button>
-          <button type="button" role="menuitem" disabled={!connected} onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
-            Run doctor
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!connected}
-            onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
-          >
-            Update
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={h.status === 'revoked'}
-            onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
-          >
-            {h.draining ? 'Stop draining' : 'Drain'}
-          </button>
+          {/* Doctor and update run on the host: only offered while it is connected. */}
+          {connected && (
+            <>
+              <button type="button" role="menuitem" onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
+                Run doctor
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
+              >
+                Update
+              </button>
+            </>
+          )}
+          {h.status !== 'revoked' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
+            >
+              {h.draining ? 'Stop draining' : 'Drain'}
+            </button>
+          )}
           <button type="button" role="menuitem" className="danger" onClick={() => setMode('remove')}>
             Revoke & remove
           </button>

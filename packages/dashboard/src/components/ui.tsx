@@ -1,8 +1,12 @@
 // Small shared components: Badge, Card, PageHead, Kpi, BlobImg, states.
 import type { ImageRef } from '@roverqa/shared';
 import type { CSSProperties, ReactNode } from 'react';
+import { Link } from 'react-router';
+import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
+
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
@@ -15,6 +19,7 @@ export function Card({
   className = '',
   style,
   testId,
+  as: Heading = 'h2',
 }: {
   title?: ReactNode;
   right?: ReactNode;
@@ -22,15 +27,17 @@ export function Card({
   className?: string;
   style?: CSSProperties;
   testId?: string;
+  /** Heading level of the title: h2 under the page's h1, h3 for a card inside a titled section. */
+  as?: 'h2' | 'h3';
 }) {
   return (
     <section className={`card ${className}`} style={style} data-testid={testId}>
       {(title || right) && (
-        <h3 className="card-title">
+        <Heading className="card-title">
           {title}
           <span className="spacer" />
           {right}
-        </h3>
+        </Heading>
       )}
       {children}
     </section>
@@ -87,16 +94,111 @@ export function BlobImg({
 }
 
 export function Loading({ what = 'Loading' }: { what?: string }) {
-  return <div className="empty">{what}…</div>;
+  return (
+    <div className="empty" role="status" aria-busy="true" data-testid="loading">
+      {what}…
+    </div>
+  );
+}
+
+/** The parts of a TanStack query (or `useQ`) that `QueryState` reads. */
+export interface QueryLike {
+  isLoading: boolean;
+  error: unknown;
+  data?: unknown;
+  refetch: () => unknown;
+}
+
+/** "Couldn't load <what>: <message>" with a Retry that refetches the failed queries. */
+export function LoadError({ what, errors, onRetry }: { what: string; errors: unknown[]; onRetry: () => void }) {
+  const messages = [...new Set(errors.map(errorText))];
+  return (
+    <div className="notice danger row load-error" role="alert" data-testid="load-error">
+      <span>
+        Couldn't load {what}: {messages.join(' · ')}
+      </span>
+      <button type="button" className="btn sm" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Loading, then error, then the content: a failed query never renders as an empty state. A query that failed with no
+ * data replaces the content with the error; one that failed to refresh keeps its last data and shows the error above.
+ * Disabled queries (a parameter isn't known yet) count as neither loading nor failed.
+ */
+export function QueryState({ q, what, children }: { q: QueryLike | readonly QueryLike[]; what: string; children?: ReactNode }) {
+  const qs: readonly QueryLike[] = Array.isArray(q) ? q : [q as QueryLike];
+  const failed = qs.filter((x) => x.error);
+  const retry = () => {
+    for (const x of failed) x.refetch();
+  };
+  if (failed.some((x) => x.data === undefined)) return <LoadError what={what} errors={failed.map((x) => x.error)} onRetry={retry} />;
+  if (qs.some((x) => x.isLoading)) return <Loading what={`Loading ${what}`} />;
+  return (
+    <>
+      {failed.length > 0 && <LoadError what={what} errors={failed.map((x) => x.error)} onRetry={retry} />}
+      {children}
+    </>
+  );
 }
 
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
-  return <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div>;
+  return (
+    <div className="notice danger" role="alert">
+      {errorText(error)}
+    </div>
+  );
+}
+
+/** True when control answered 404 for the thing asked for. */
+export const isNotFound = (error: unknown) => error instanceof ApiRequestError && error.status === 404;
+
+/** A link to something that doesn't exist: say so and offer the way back. */
+export function NotFound({ what, to, back }: { what: string; to: string; back: string }) {
+  return (
+    <div className="empty not-found" role="status" data-testid="not-found">
+      <strong>{what} not found.</strong> The link may be wrong, or it belongs to another project. <Link to={to}>{back}</Link>
+    </div>
+  );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
+}
+
+/** "Showing N of M" under a long list, with a button for the next page while there is one. */
+export function ListMore({
+  shown,
+  total,
+  hasMore,
+  loading,
+  onMore,
+  what,
+}: {
+  shown: number;
+  total: number | undefined;
+  hasMore: boolean;
+  loading: boolean;
+  onMore: () => void;
+  what: string;
+}) {
+  if (!hasMore && (total === undefined || total <= shown)) return null;
+  return (
+    <div className="row list-more" data-testid="list-more">
+      <span className="muted">
+        Showing {shown} of {total ?? `${shown}+`} {what}
+      </span>
+      {hasMore && (
+        <button type="button" className="btn sm" disabled={loading} onClick={onMore}>
+          {loading ? 'Loading…' : 'Load more'}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Quiet "+N offline" / "Hide offline" switch for agent lists (collapsed by default where it is used). */

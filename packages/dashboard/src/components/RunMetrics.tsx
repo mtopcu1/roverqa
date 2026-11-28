@@ -10,11 +10,19 @@ import { Card, Empty, ErrorNote } from './ui.js';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-export function useRunMetrics(projectId: string | null, limit = 10) {
+function useRunMetrics(projectId: string | null, limit = 10) {
   return useQ('listRunMetrics', projectId ? { params: { project_id: projectId }, query: { limit } } : null, { refetchInterval: 60_000 });
 }
 
-export function RunMetricsTable({ projectId, runs }: { projectId: string | null; runs: readonly Run[] }) {
+export function RunMetricsTable({
+  projectId,
+  runs,
+  runsTotal,
+}: {
+  projectId: string | null;
+  runs: readonly Run[];
+  runsTotal: number | undefined;
+}) {
   const q = useRunMetrics(projectId);
   const items = q.data?.items ?? [];
   return (
@@ -38,7 +46,7 @@ export function RunMetricsTable({ projectId, runs }: { projectId: string | null;
           </thead>
           <tbody>
             {items.map((m) => (
-              <MetricsRow key={m.run_id} m={m} runs={runs} />
+              <MetricsRow key={m.run_id} m={m} runs={runs} runsTotal={runsTotal} />
             ))}
           </tbody>
         </table>
@@ -49,10 +57,10 @@ export function RunMetricsTable({ projectId, runs }: { projectId: string | null;
   );
 }
 
-function MetricsRow({ m, runs }: { m: RunMetrics; runs: readonly Run[] }) {
+function MetricsRow({ m, runs, runsTotal }: { m: RunMetrics; runs: readonly Run[]; runsTotal: number | undefined }) {
   const f = m.findings;
   const top = m.area_shares[0];
-  const n = runs.some((r) => r.id === m.run_id) ? `#${runNumber({ id: m.run_id }, runs)}` : m.run_id;
+  const n = runs.some((r) => r.id === m.run_id) ? `#${runNumber({ id: m.run_id }, runs, runsTotal)}` : m.run_id;
   return (
     <tr>
       <td>
@@ -80,10 +88,18 @@ function MetricsRow({ m, runs }: { m: RunMetrics; runs: readonly Run[] }) {
 }
 
 /** Claude (brain) and vision tokens per run, oldest left. */
-export function RunUsageChart({ projectId, runs }: { projectId: string | null; runs: readonly Run[] }) {
+export function RunUsageChart({
+  projectId,
+  runs,
+  runsTotal,
+}: {
+  projectId: string | null;
+  runs: readonly Run[];
+  runsTotal: number | undefined;
+}) {
   const q = useRunMetrics(projectId);
   const data = [...(q.data?.items ?? [])].reverse().map((m) => ({
-    name: runs.some((r) => r.id === m.run_id) ? `#${runNumber({ id: m.run_id }, runs)}` : m.run_id,
+    name: runs.some((r) => r.id === m.run_id) ? `#${runNumber({ id: m.run_id }, runs, runsTotal)}` : m.run_id,
     brain: m.brain.input_tokens + m.brain.output_tokens,
     vision: m.vision.input_tokens + m.vision.output_tokens,
   }));

@@ -22,11 +22,24 @@ function doing(path: string): string {
   return 'calling the GitHub API';
 }
 
+const NETWORK_CODE =
+  /^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPIPE|UND_ERR|CERT_|UNABLE_TO_|SELF_SIGNED|DEPTH_ZERO)/;
+
+/** fetch() could not get an answer: connection, DNS, proxy, TLS or a timeout (undici puts the reason in `cause`). */
+function isNetworkFailure(e: unknown): e is Error {
+  if (!(e instanceof Error)) return false;
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return true;
+  const code = (e as { code?: unknown }).code ?? (e.cause as { code?: unknown } | undefined)?.code;
+  if (typeof code === 'string' && NETWORK_CODE.test(code)) return true;
+  return /fetch failed|ECONN|ETIMEDOUT|ENOTFOUND|did not answer within/i.test(e.message);
+}
+
 export function githubControlError(e: unknown, repo: string): ControlError | null {
   if (e instanceof ControlError) return e;
   if (!(e instanceof GitHubError)) {
-    // fetch() itself failed: DNS, proxy, TLS, timeout.
-    if (e instanceof TypeError || (e instanceof Error && /fetch failed|ECONN|ETIMEDOUT|ENOTFOUND/i.test(e.message)))
+    // fetch() itself failed: DNS, proxy, TLS, timeout. Any other error (a TypeError in our own code) is not a network
+    // problem: it goes to the generic 500 and the log.
+    if (isNetworkFailure(e))
       return new ControlError(
         'unavailable',
         `GitHub: can't reach api.github.com (${redactTokens(e.message)}): check the control server's network and proxy`,

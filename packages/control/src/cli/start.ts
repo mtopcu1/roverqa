@@ -1,6 +1,9 @@
 // pnpm --filter @roverqa/control start [--config roverqa-control.json] [--data-dir ./data] [--dashboard-dir <dir>]
+import { join } from 'node:path';
 import { SecretKeyError } from '../credentials/crypto.js';
+import { controlVersion } from '../http/handlers.js';
 import { startControl } from '../server.js';
+import { startupFailure } from '../util/periodic.js';
 import { controlOptions, parse } from './options.js';
 
 const { values } = parse({ 'dashboard-dir': { type: 'string' }, port: { type: 'string' } });
@@ -10,10 +13,29 @@ if (values.help) {
 }
 const opts = controlOptions(values);
 if (values['dashboard-dir']) opts.dashboardDir = values['dashboard-dir'];
+// Anything that still escapes (a bug): one JSON line with the stack, then exit, so the restart policy starts over.
+const fatal = (kind: string) => (e: unknown) => {
+  console.error(
+    JSON.stringify({
+      t: new Date().toISOString(),
+      level: 'error',
+      msg: `control stopped: ${kind}`,
+      error: String(e),
+      stack: (e as Error)?.stack,
+    }),
+  );
+  process.exit(1);
+};
+process.on('uncaughtException', fatal('uncaught exception'));
+process.on('unhandledRejection', fatal('unhandled rejection'));
 const running = await startControl({ ...opts, ...(values.port ? { port: Number(values.port) } : {}) }).catch((e: unknown) => {
-  // No (or the wrong) secret-store key: say what to do instead of a stack trace.
-  if (e instanceof SecretKeyError) {
-    console.error(`roverqa control: ${e.message}`);
+  // No (or the wrong) secret-store key, a failed migration, a full disk: say what to do instead of a stack trace.
+  const line =
+    e instanceof SecretKeyError
+      ? `roverqa control: ${e.message}`
+      : startupFailure(e, opts.dbPath ?? join(opts.config?.data_dir ?? '.', 'control.db'));
+  if (line) {
+    console.error(line);
     process.exit(1);
   }
   throw e;
@@ -25,6 +47,7 @@ if (pw && ctl.auth.applyEnvPassword(pw) === 'changed') {
   ctl.log('warn', 'ROVERQA_ADMIN_PASSWORD changed: admin password replaced, all sessions signed out', {});
 }
 ctl.log('info', 'control started', {
+  version: controlVersion(),
   url: running.url,
   data_dir: ctl.config.data_dir,
   dashboard: ctl.dashboardDir ?? '(not served)',

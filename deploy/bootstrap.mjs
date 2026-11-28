@@ -19,6 +19,7 @@
 //   ROVERQA_CONTROL_URL=http://localhost:8640 ROVERQA_ADMIN_PASSWORD=... node deploy/bootstrap.mjs
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const env = process.env;
 const CONTROL = (env.ROVERQA_CONTROL_URL ?? 'http://localhost:8640').replace(/\/$/, '');
@@ -93,6 +94,8 @@ function visionEndpoint(keyRef) {
     model,
     family: env.ROVER_VISION_FAMILY ?? 'qwen3-vl',
     ...(env.ROVER_VISION_CONTEXT ? { max_context_tokens: Number(env.ROVER_VISION_CONTEXT) } : {}),
+    // Jobs on this endpoint at once; more wait in the queue (vLLM: its --max-num-seqs).
+    ...(env.ROVER_VISION_MAX_PARALLEL ? { max_concurrent_agents: Number(env.ROVER_VISION_MAX_PARALLEL) } : {}),
   };
 }
 
@@ -294,13 +297,34 @@ function readState() {
   }
 }
 
-/** The host id the supervisor holds a credential for, or null (first start, or its volume was removed). */
-function supervisorHostId() {
+/**
+ * What the supervisor's state volume says: `absent` (first start, or its volume was removed), `ok` with the host id
+ * it holds a credential for, or `unreadable` (the supervisor sets such a file aside itself and joins again).
+ */
+export function heldCredential(dir = HOST_STATE_DIR) {
+  let raw;
   try {
-    return JSON.parse(readFileSync(`${HOST_STATE_DIR}/credential.json`, 'utf8')).host_id ?? null;
-  } catch {
-    return null;
+    raw = readFileSync(`${dir}/credential.json`, 'utf8');
+  } catch (e) {
+    return e.code === 'ENOENT' ? { state: 'absent' } : { state: 'unreadable', error: e.message };
   }
+  try {
+    const id = JSON.parse(raw).host_id;
+    return typeof id === 'string' && id ? { state: 'ok', host_id: id } : { state: 'unreadable', error: 'no host_id in the file' };
+  } catch (e) {
+    return { state: 'unreadable', error: e.message };
+  }
+}
+
+/**
+ * Whether an enrolled host must be removed and added again (which fails its running jobs). Only when the supervisor
+ * provably holds no credential for it, and never while the host is connected.
+ */
+export function mustReenroll(host, held) {
+  if (!host?.enrolled_at || host.status === 'online') return false;
+  if (held.state === 'absent') return true;
+  if (held.state === 'ok') return held.host_id !== host.id;
+  return false;
 }
 
 function writeJoinToken(enrollment) {
@@ -322,8 +346,12 @@ async function enrollHost(previous) {
   if (!Number.isInteger(maxAgents) || maxAgents < 0 || maxAgents > 64) fail('ROVERQA_MAX_AGENTS must be a whole number from 0 to 64');
   const hosts = await api('get', '/hosts');
   let host = hosts.find((h) => h.name === HOST_NAME && h.platform === 'docker' && h.status !== 'revoked');
-  const held = supervisorHostId();
-  if (host?.enrolled_at && held !== host.id) {
+  const held = heldCredential();
+  if (held.state === 'unreadable' && host?.enrolled_at && host.status !== 'online')
+    log(
+      `host ${HOST_NAME} (${host.id}): the supervisor's credential file is unreadable (${held.error}). The supervisor sets it aside; run bootstrap again to enroll the host anew`,
+    );
+  if (mustReenroll(host, held)) {
     // Enrolled, but the supervisor lost its credential (its volume was removed): enroll it as a new host.
     log(`host ${HOST_NAME} (${host.id}) is enrolled, but the supervisor holds no credential for it: adding it again`);
     await api('delete', `/hosts/${host.id}`);
@@ -351,4 +379,5 @@ async function enrollHost(previous) {
   return maxAgents;
 }
 
-main().catch((e) => fail(e.message));
+// Run as a script (`node bootstrap.mjs`); importing it (tests) runs nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => fail(e.message));

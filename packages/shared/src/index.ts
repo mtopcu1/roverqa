@@ -1,11 +1,15 @@
 // @roverqa/shared: the contract between control, agent and dashboard.
 export * from './api.js';
+export * from './build-info.js';
 export * from './capacity.js';
 export * from './common.js';
 export * from './config.js';
+export * from './envelope.js';
 export * from './evidence-steps.js';
 export * from './fixtures.js';
 export * from './host-protocol.js';
+export * from './images.js';
+export * from './log.js';
 export * from './mcp.js';
 export * from './metrics.js';
 export * from './model/findings.js';
@@ -20,3 +24,4 @@ export * from './persona-presets.js';
 export * from './pipeline.js';
 export * from './protocol.js';
 export * from './repro-analysis.js';
+export * from './response-time.js';

@@ -18,6 +18,8 @@ export interface VisionCallResult {
   usage: { input: number; output: number };
   ms: number;
   model: string;
+  /** The server's finish_reason (`stop`, `length`, …); null when it sent none. */
+  finishReason?: string | null;
 }
 
 export interface VisionCaller {
@@ -42,8 +44,12 @@ export function countImages(body: unknown): number {
   return n;
 }
 
-/** Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). */
-const TRANSIENT = new Set([429, 502, 503, 504]);
+/**
+ * Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). 500 too: gateways
+ * pass an upstream hiccup on as a 500, and a real outage still fails after the retries (and counts towards
+ * vision/outage.ts).
+ */
+const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 /** Retries of a transient answer, and the waits before them (a Retry-After up to 10 s wins). */
 export const VISION_RETRY_WAITS_MS = [1_000, 3_000];
 
@@ -99,27 +105,56 @@ export class VisionClient implements VisionCaller {
     if (!res.ok) throw new Error(`vision endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const j = (await res.json()) as {
       model?: string;
-      choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } }[];
+      choices?: {
+        message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null };
+        finish_reason?: string | null;
+      }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    const msg = j.choices?.[0]?.message ?? {};
+    // A 200 without a choice is an error, not an empty answer (an empty answer would read as "unclear" at best).
+    if (!j.choices?.length) throw new Error('vision endpoint answered without a choice (empty choices)');
+    const choice = j.choices[0]!;
+    const msg = choice.message ?? {};
     return {
       text: msg.content ?? '',
       reasoning: msg.reasoning_content ?? msg.reasoning ?? null,
       usage: { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0 },
       ms: Date.now() - t0,
       model: j.model ?? this.endpoint.model,
+      finishReason: choice.finish_reason ?? null,
     };
   }
 }
 
-/** First JSON object in a model reply (models sometimes wrap it in prose or code fences). */
+/**
+ * First JSON object in a model reply (models sometimes wrap it in prose or code fences). The first balanced
+ * `{…}` wins: two objects in one reply are not merged into one unparseable span.
+ */
 export function extractJson(text: string): unknown | null {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
+  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+    const end = balancedEnd(text, start);
+    if (end < 0) return null;
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch {
+      // Not JSON (prose with a brace): try the next one.
+    }
   }
+  return null;
+}
+
+/** Index of the `}` that closes the `{` at `start` (strings and escapes respected), or -1 when it never closes. */
+function balancedEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return i;
+  }
+  return -1;
 }

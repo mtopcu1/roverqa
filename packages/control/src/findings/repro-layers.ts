@@ -39,7 +39,7 @@ import type {
   Step,
   SymptomKind,
 } from '@roverqa/shared';
-import { reproLayerState } from '@roverqa/shared';
+import { type ReproAttemptOutcome, reproLayerState, stageName } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -375,7 +375,6 @@ export function causeLine(hyp: Hyp): string | null {
   return /^needed:/i.test(s) ? s : `needed: ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
 }
 
-type ReproAttemptOutcome = 'reproduced' | 'not_reproduced' | 'inconclusive' | 'path_failed' | 'error';
 export interface AttemptResult {
   outcome: ReproAttemptOutcome | null;
   reason: string | null;
@@ -551,9 +550,9 @@ const NEXT: Record<ReproAnalysis['stage'] & string, 'recorded' | 'inferred' | nu
   full: null,
 };
 const LAYER_NAME: Record<CandidateLayer | 'full', string> = {
-  direct: 'layer 1 (direct)',
-  recorded: 'layer 2 (recorded cause)',
-  inferred: 'layer 3 (inferred cause)',
+  direct: `${stageName('direct')} (direct)`,
+  recorded: `${stageName('recorded')} (recorded cause)`,
+  inferred: `${stageName('inferred')} (inferred cause)`,
   full: 'the full recorded path',
 };
 
@@ -561,8 +560,6 @@ const LAYER_NAME: Record<CandidateLayer | 'full', string> = {
 const verifying = (f: Pick<Finding, 'status'>) => VERIFYING.has(f.status);
 
 export class ReproLayers {
-  private verdicts = new Map<string, Verdict>();
-
   constructor(private readonly d: ReproLayersDeps) {}
 
   private get f() {
@@ -580,11 +577,21 @@ export class ReproLayers {
     return one<LayerJobRow>(this.d.db, 'SELECT * FROM repro_layer_jobs WHERE job_id = ?', jobId) ?? null;
   }
 
-  /** The verification verdict reached since the last call, if any (the findings flow moves the finding with it). */
-  takeVerdict(findingId: string): Verdict | null {
-    const v = this.verdicts.get(findingId) ?? null;
-    this.verdicts.delete(findingId);
-    return v;
+  /**
+   * The verification verdict reached and not applied yet, if any (the findings flow moves the finding with it, then
+   * calls clearVerdict in the same transaction). It is stored on the finding, so a restart or a throw does not lose it.
+   */
+  pendingVerdict(findingId: string): Verdict | null {
+    const r = one<{ v: string | null }>(this.d.db, 'SELECT pending_verdict_json AS v FROM findings WHERE id = ?', findingId);
+    return r?.v ? (JSON.parse(r.v) as Verdict) : null;
+  }
+
+  clearVerdict(findingId: string): void {
+    this.d.db.prepare('UPDATE findings SET pending_verdict_json = NULL WHERE id = ?').run(findingId);
+  }
+
+  private setVerdict(findingId: string, v: Verdict): void {
+    this.d.db.prepare('UPDATE findings SET pending_verdict_json = ? WHERE id = ?').run(json(v), findingId);
   }
 
   /** The recorded session the paths are built from: the finding's own, or the sighting `path_source` names. */
@@ -640,6 +647,7 @@ export class ReproLayers {
     let f = this.f.get(findingId);
     if (!verifying(f)) throw new ControlError('conflict', `finding ${f.id} is ${f.status}; only a queued repro is verified`);
     this.cancelOpenJobs(f.id);
+    this.clearVerdict(f.id);
     const steps = this.sourceSteps(f);
     const layered = this.d.policy().repro_layers.enabled && steps.some(isReplayable);
     const analysis = this.fresh(f, steps, layered ? 'direct' : 'full');
@@ -774,8 +782,20 @@ export class ReproLayers {
       .run(job.id, f.id, kind, layer, hypothesisId, request ? json(request) : null, job.created_at);
     this.d.store.putJob(job);
     this.d.bus.publish(job.project_id, { type: 'job.updated', job });
-    this.d.tick();
     return job;
+  }
+
+  /**
+   * Let the scheduler place a job queued by queueJob. Called after the analysis that points at the job is saved: a
+   * throw in the scheduler must not leave a queued job no hypothesis points at (the job stays queued for the next tick).
+   */
+  private place(f: Finding): Finding {
+    try {
+      this.d.tick();
+    } catch (e) {
+      this.log('error', 'scheduler failed after a repro job was queued; the next tick places it', { finding_id: f.id, error: String(e) });
+    }
+    return f;
   }
 
   private replay(f: Finding, h: Hyp): Finding {
@@ -784,7 +804,7 @@ export class ReproLayers {
     h.status = 'running';
     h.job_id = job.id;
     this.log('info', 'repro layer replay queued', { finding_id: f.id, layer: h.layer, hypothesis_id: h.id, steps: h.path.length });
-    return this.save(f.id, a);
+    return this.place(this.save(f.id, a));
   }
 
   /** The verification's safety net: the full recorded path, with the AI-step and brain-guided fallbacks. */
@@ -793,7 +813,7 @@ export class ReproLayers {
     a.stage = 'full';
     const job = this.queueJob(f, 'replay', 'full', null, null);
     this.log('info', 'full recorded path replay queued', { finding_id: f.id, job_id: job.id, steps: a.full_path.length });
-    return this.save(f.id, a);
+    return this.place(this.save(f.id, a));
   }
 
   private askBrain(f: Finding, layer: 'recorded' | 'inferred'): Finding {
@@ -829,7 +849,7 @@ export class ReproLayers {
     if (request.steps.length === 0) return this.escalate(f);
     const job = this.queueJob(f, 'analysis', layer, null, request);
     this.log('info', 'repro cause analysis asked', { finding_id: f.id, layer, job_id: job.id });
-    return f;
+    return this.place(f);
   }
 
   /** The analysis request for an analysis job's JobAssignment (null for other jobs). */
@@ -1005,7 +1025,7 @@ export class ReproLayers {
     this.log('info', 'repro layer reproduced', { finding_id: f.id, layer: win.layer, flaky, steps: a.short_path.length });
     const status = verifying(f) ? (win.reproduced >= this.need(f) ? 'reproduced' : 'flaky') : null;
     if (status)
-      this.verdicts.set(f.id, {
+      this.setVerdict(f.id, {
         status,
         summary: `${LAYER_NAME[win.layer]}: ${win.reproduced}/${win.attempts} attempts reproduced`,
         reason: null,
@@ -1027,7 +1047,7 @@ export class ReproLayers {
     a.metrics.steps_after = a.short_path.length;
     a.note = [`no shorter path reproduced; the full recorded path did (${verdictLine(v)})`, a.note].filter(Boolean).join('. ');
     a.ended_at = this.now();
-    this.verdicts.set(f.id, { status: 'reproduced', summary: `${LAYER_NAME.full}: ${verdictLine(v)}`, reason: null });
+    this.setVerdict(f.id, { status: 'reproduced', summary: `${LAYER_NAME.full}: ${verdictLine(v)}`, reason: null });
     return this.done(this.save(f.id, a));
   }
 
@@ -1072,14 +1092,14 @@ export class ReproLayers {
       a.metrics.steps_after = a.short_path.length;
       const where = win ? LAYER_NAME[win.layer] : LAYER_NAME.full;
       const counts = win ? `${win.reproduced}/${win.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
-      this.verdicts.set(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (fewer than needed)`, reason: null });
+      this.setVerdict(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (fewer than needed)`, reason: null });
     } else if (reached > 0) {
       // Every layer-3 hypothesis the cap allows was tried: say so ("Cause not found", retryable), never silently.
       const max = this.d.policy().repro_layers.max_hypotheses;
       const capped = a.hypotheses.filter((h) => h.layer === 'inferred').length >= max;
       a.layer = capped ? 'unexplained' : null;
       if (capped) a.note = [`cause not found: the ${max} hypotheses the cap allows were tried`, a.note].filter(Boolean).join('. ');
-      this.verdicts.set(f.id, {
+      this.setVerdict(f.id, {
         status: 'not_reproduced',
         summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom${capped ? `; cause not found (hypothesis cap ${max} reached)` : ''}`,
         reason: null,
@@ -1089,9 +1109,9 @@ export class ReproLayers {
       const reason =
         commonReason(results.filter((r) => r.outcome === 'inconclusive' || r.outcome === 'path_failed').map((r) => r.reason)) ??
         (results.length === 0 ? 'no attempt finished (the repro jobs were lost)' : 'the path never reached the trigger');
-      this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
+      this.setVerdict(f.id, { status: 'inconclusive', summary: reason, reason });
     }
-    this.log('info', 'verification ended without confirmation', { finding_id: f.id, verdict: this.verdicts.get(f.id)?.status });
+    this.log('info', 'verification ended without confirmation', { finding_id: f.id, verdict: this.pendingVerdict(f.id)?.status });
     return this.save(f.id, a);
   }
 
@@ -1112,7 +1132,7 @@ export class ReproLayers {
     a.cause = null;
     a.note = [reason, a.note].filter(Boolean).join('. ');
     a.ended_at = this.now();
-    this.verdicts.set(f.id, { status: 'inconclusive', summary: reason, reason });
+    this.setVerdict(f.id, { status: 'inconclusive', summary: reason, reason });
     this.log('info', 'verification inconclusive, stopped', { finding_id: f.id, why });
     return this.save(f.id, a);
   }
