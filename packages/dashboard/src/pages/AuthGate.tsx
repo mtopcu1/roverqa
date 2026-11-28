@@ -71,7 +71,7 @@ function Unreachable({ error, onRetry }: { error: unknown; onRetry: () => void }
 }
 
 /** How long the first request may take before the gate says control is not answering. */
-export const CONNECT_TIMEOUT_MS = 10_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 
 function Connecting({ onRetry }: { onRetry: () => void }) {
   const [slow, setSlow] = useState(false);

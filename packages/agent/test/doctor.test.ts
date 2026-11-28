@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { formatDoctorTable, runDoctor } from '../src/doctor.js';
+import { formatDoctorJson, formatDoctorTable, runDoctor } from '../src/doctor.js';
 import { visionEndpoint } from './helpers/fixtures.js';
 import { MockControl } from './helpers/mock-control.js';
 import { MockVision } from './helpers/mock-vision.js';
@@ -105,5 +105,17 @@ describe('doctor', () => {
       env: {},
     });
     expect(plain.filter((r) => r.status === 'fail').map((r) => r.check)).toEqual(['Vision endpoint configured', 'Claude CLI logged in']);
+  });
+});
+
+describe('doctor JSON', () => {
+  it('prints every row whole on one line, marked for the host supervisor', () => {
+    const rows = [
+      { check: 'Vision endpoint', status: 'fail' as const, detail: `answered 503 ${'x'.repeat(200)}`, fix: 'Check the endpoint.' },
+      { check: 'Claude token', status: 'skip' as const, detail: 'control hands it out with each job', fix: null },
+    ];
+    const out = formatDoctorJson(rows);
+    expect(out).not.toContain('\n');
+    expect(JSON.parse(out)).toEqual({ roverqa_doctor: 1, checks: rows });
   });
 });

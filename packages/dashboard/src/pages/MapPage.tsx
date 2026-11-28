@@ -35,7 +35,7 @@ export function MapPage() {
   const [review, setReview] = useState<{ pairs: UncertainPair[]; start: number } | null>(null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const pairs = useQ('listUncertainPairs', projectId ? { params: { project_id: projectId }, query: { status: 'open' } } : null);
-  const recompute = useM('recomputeMap', ['getMap', 'getScreen', 'listUncertainPairs']);
+  const recompute = useM('recomputeMap');
 
   const screens = map.data?.screens ?? [];
   const transitions = map.data?.transitions ?? [];
@@ -219,7 +219,7 @@ function ScreenPanel({ screen, screens }: { screen: Screen; screens: Screen[] })
   const projectId = useProjectId();
   const now = useNow(10_000);
   const detail = useQ('getScreen', { params: { screen_id: screen.id } });
-  const correct = useM('createCorrection', ['getMap', 'getScreen', 'listCorrections']);
+  const correct = useM('createCorrection');
   const [mode, setMode] = useState<'none' | 'rename' | 'merge' | 'split' | 'steps'>('none');
   const [shots, setShots] = useState(false);
   const [name, setName] = useState(screen.name);
@@ -487,7 +487,7 @@ function ReviewList({ pairs, screens, onOpen }: { pairs: UncertainPair[]; screen
 }
 
 function PairRow({ pair, screens, onOpen }: { pair: UncertainPair; screens: Screen[]; onOpen: () => void }) {
-  const resolve = useM('resolveUncertainPair', ['listUncertainPairs', 'getMap', 'getScreen']);
+  const resolve = useM('resolveUncertainPair');
   const assigned = useQ('getScreen', { params: { screen_id: pair.assigned_screen_id } });
   const obs = assigned.data?.observations.find((v) => v.observation.id === pair.observation_id)?.observation;
   const candidate = screens.find((s) => s.id === pair.candidate_screen_id);

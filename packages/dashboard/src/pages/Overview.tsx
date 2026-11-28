@@ -41,7 +41,7 @@ export function Overview() {
   const [showOffline, setShowOffline] = useState(false);
   const { shown, offline } = splitAgents(agents, now);
   const listed = showOffline ? [...shown, ...offline] : shown;
-  const stopRun = useM('stopRun', ['listRuns', 'getRun']);
+  const stopRun = useM('stopRun');
 
   const personas = project.data?.personas ?? [];
   const screens = map.data?.screens ?? [];
@@ -217,7 +217,7 @@ export function Overview() {
   );
 }
 
-export function findingMeta(f: Finding, agent: string | undefined, now: number): string {
+function findingMeta(f: Finding, agent: string | undefined, now: number): string {
   const who = agent ?? 'agent';
   switch (f.status) {
     case 'filed':
