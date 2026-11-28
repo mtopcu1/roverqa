@@ -15467,7 +15467,8 @@
               "embedding",
               "grey_zone",
               "new",
-              "offline"
+              "offline",
+              "control_error"
             ]
           },
           "similarity": {
