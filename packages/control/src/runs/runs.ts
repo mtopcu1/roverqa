@@ -63,12 +63,12 @@ const ACTIVE: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopp
 
 type StartRunBody = ApiBody<'startRun'>;
 type StopReason = 'timeout' | 'manual_stop' | 'usage_cap';
+/** A job rejected by this many different agents fails. */
+export const REJECTIONS_TO_FAIL = 3;
 /** A job still `stopping` this long after stop_grace_ms fails. */
 export const STOP_SLACK_MS = 2 * 60_000;
 
 export class Runs {
-  /** Agents that rejected a job: don't offer it to them again (in memory; resets on restart). */
-  private rejectedBy = new Map<string, Set<string>>();
   /** Called once when a run ends (final metrics snapshot). */
   onRunEnded?: (runId: string) => void;
   link: AgentLink | null = null;
@@ -117,7 +117,7 @@ export class Runs {
     this.db.prepare('UPDATE runs SET stop_reason = ? WHERE id = ? AND stop_reason IS NULL').run(reason, runId);
   }
   private stopReason(runId: string): StopReason | null {
-    return (one<{ stop_reason: StopReason | null }>(this.db, 'SELECT stop_reason FROM runs WHERE id = ?', runId)?.stop_reason ?? null);
+    return one<{ stop_reason: StopReason | null }>(this.db, 'SELECT stop_reason FROM runs WHERE id = ?', runId)?.stop_reason ?? null;
   }
 
   /**
@@ -319,7 +319,8 @@ export class Runs {
       // No free app instance: the job waits; never two jobs on one app.
       const instance = this.instances ? this.instances.pick(job) : null;
       if (instance === false) continue;
-      const agentId = idle.find((a) => !this.rejectedBy.get(job.id)?.has(a));
+      const rejected = this.rejectedBy(job.id);
+      const agentId = idle.find((a) => !rejected.has(a));
       if (agentId) {
         idle = idle.filter((a) => a !== agentId);
         try {
@@ -348,12 +349,26 @@ export class Runs {
    * A job that can't be assigned (e.g. its persona was removed) fails on its own; it must not throw out of tick(),
    * which runs inside agent frame handling and on a timer.
    */
+  /** Agents that rejected this job (job_rejections): it isn't offered to them again. */
+  private rejectedBy(jobId: string): Set<string> {
+    return new Set(
+      all<{ agent_id: string }>(this.db, 'SELECT agent_id FROM job_rejections WHERE job_id = ?', jobId).map((r) => r.agent_id),
+    );
+  }
+
   private failUnassignable(job: Job, e: unknown): void {
     this.endJob(job, 'failed', `cannot assign: ${(e as Error).message}`);
   }
 
   private assign(job: Job, agentId: string, instance: JobAppInstance | null = null): void {
-    const assigned: Job = { ...job, agent_id: agentId, status: 'assigned', app_instance: instance };
+    const assigned: Job = {
+      ...job,
+      agent_id: agentId,
+      status: 'assigned',
+      app_instance: instance,
+      // The "waiting for another agent" note of an earlier rejection is no longer true.
+      ...(job.outcome_summary?.startsWith('rejected by ') ? { outcome_summary: null } : {}),
+    };
     const payload = this.assignment(assigned);
     // The job.assign outbox row is written in the same transaction: if it can't be, nothing changed (the agent stays
     // free and the job queued, then fails as unassignable), instead of a busy agent holding a job it never got.
@@ -479,18 +494,34 @@ export class Runs {
     if (job.agent_id !== agentId) return;
     // A paused agent takes the job after "resume": don't rule it out for this job, just stop offering it work.
     const paused = reason === 'agent paused';
-    if (!paused) {
-      const set = this.rejectedBy.get(jobId) ?? new Set();
-      set.add(agentId);
-      this.rejectedBy.set(jobId, set);
-    }
-    const fail = !paused && (this.failOnReject?.(job, reason) ?? false);
-    if (fail) {
+    if (!paused)
+      this.db
+        .prepare(
+          'INSERT INTO job_rejections (job_id, agent_id, reason, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET reason = excluded.reason, at = excluded.at',
+        )
+        .run(jobId, agentId, reason.slice(0, 500), this.now());
+    const rejections = paused ? 0 : this.rejectedBy(jobId).size;
+    if (!paused && (this.failOnReject?.(job, reason) ?? false)) {
       this.endJob(job, 'failed', `rejected: ${reason}`);
+    } else if (rejections >= REJECTIONS_TO_FAIL) {
+      // The same rejection from several agents is about the job, not the agent: requeueing would never end.
+      this.endJob(job, 'failed', `rejected by every agent (${rejections}): ${reason}`);
     } else {
       this.placer?.release(jobId);
       this.db.transaction(() => {
-        this.store.putJob({ ...job, status: 'queued', agent_id: null, app_instance: null });
+        this.store.putJob({
+          ...job,
+          status: 'queued',
+          agent_id: null,
+          app_instance: null,
+          // Shown on the queued job: why it is waiting again.
+          ...(paused
+            ? {}
+            : {
+                outcome_summary:
+                  `rejected by ${rejections} agent${rejections === 1 ? '' : 's'}: ${reason}; waiting for another agent`.slice(0, 500),
+              }),
+        });
         this.db
           .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
           .run(paused ? 'paused' : 'online', agentId, jobId);

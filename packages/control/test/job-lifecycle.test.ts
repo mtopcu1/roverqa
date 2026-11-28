@@ -144,3 +144,48 @@ describe('stopping that never ends', () => {
     expect(ctl.store.run(run.id)).toMatchObject({ status: 'failed' });
   });
 });
+
+describe('rejections', () => {
+  it('a job rejected by 3 different agents fails with the reason; before that it waits and shows the last reason', () => {
+    const { ctl, agent, start } = setup();
+    agent('agt_a');
+    const run = start();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    ctl.runs.onJobRejected('agt_a', j!.id, 'repro job without a repro plan');
+    expect(ctl.store.job(j!.id)).toMatchObject({
+      status: 'queued',
+      outcome_summary: expect.stringMatching(/^rejected by 1 agent: repro job without a repro plan/),
+    });
+    for (const id of ['agt_b', 'agt_c']) {
+      agent(id);
+      ctl.runs.tick();
+      expect(ctl.store.job(j!.id)).toMatchObject({ status: 'assigned', agent_id: id });
+      ctl.runs.onJobRejected(id, j!.id, 'repro job without a repro plan');
+    }
+    expect(ctl.store.job(j!.id)).toMatchObject({
+      status: 'failed',
+      outcome_summary: 'rejected by every agent (3): repro job without a repro plan',
+    });
+    expect(ctl.store.run(run.id).status).toBe('failed');
+  });
+
+  it('"agent paused" does not count, and the agents that rejected are remembered across a restart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-reject-'));
+    const dbPath = join(dir, 'control.db');
+    const clock = new ManualClock('2026-11-24T10:00:00.000Z');
+    let s = setup({ dbPath, clock });
+    s.agent('agt_a');
+    const run = s.start();
+    const [j] = s.ctl.store.jobsOfRun(run.id);
+    s.ctl.runs.onJobRejected('agt_a', j!.id, 'agent paused');
+    s.ctl.db.prepare("UPDATE agents SET status = 'online' WHERE id = 'agt_a'").run();
+    s.ctl.runs.tick();
+    expect(s.ctl.store.job(j!.id)).toMatchObject({ status: 'assigned', agent_id: 'agt_a' });
+    s.ctl.runs.onJobRejected('agt_a', j!.id, 'no browser');
+    t.close();
+    s = setup({ dbPath, clock });
+    s.ctl.db.prepare("UPDATE agents SET status = 'online' WHERE id = 'agt_a'").run();
+    s.ctl.runs.tick();
+    expect(s.ctl.store.job(j!.id)).toMatchObject({ status: 'queued', agent_id: null });
+  });
+});
