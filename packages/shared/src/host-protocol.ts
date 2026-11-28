@@ -12,9 +12,9 @@
 // connect to control directly with their own per-job agent token; job data never flows through the supervisor.
 // The Claude token never passes through the supervisor either: agents get it in memory with their job assignment.
 import { z } from 'zod';
-import { id, named, Timestamp } from './common.js';
+import { id, LogLevel, named, RejectCode, Timestamp } from './common.js';
 import { type FramePayload, frameEnvelope } from './envelope.js';
-import { HostDocker, HostDoctorReport, HostPlatform, HostResources } from './model/hosts.js';
+import { HostDocker, HostDoctorReport, HostPlatform, HostResources, HostUpdateStep } from './model/hosts.js';
 
 export const HOST_PROTOCOL_VERSION = 1;
 export const SUPPORTED_HOST_PROTOCOL_VERSIONS = [1] as const;
@@ -136,11 +136,12 @@ export const HostMessage = named(
       'update.result',
       z.object({
         request_id: z.string().min(1),
-        state: z.enum(['pulling', 'restarting', 'done', 'failed']),
+        /** Every step but `requested` (control's own, before the host answers). */
+        state: HostUpdateStep.exclude(['requested']),
         detail: z.string().nullable(),
       }),
     ),
-    message('log', z.object({ level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string() })),
+    message('log', z.object({ level: LogLevel, message: z.string() })),
   ]),
   'Any frame a supervisor sends to control.',
 );
@@ -173,7 +174,7 @@ export const HostControlMessage = named(
     message(
       'host.reject',
       z.object({
-        code: z.enum(['bad_token', 'version_unsupported', 'revoked', 'protocol_error']),
+        code: RejectCode,
         message: z.string(),
         supported_versions: z.array(z.number().int()),
       }),
@@ -197,6 +198,3 @@ export const HostControlMessage = named(
   'Any frame control sends to a supervisor.',
 );
 export type HostControlMessage = z.infer<typeof HostControlMessage>;
-
-export type HostMessageType = HostMessage['type'];
-export type HostControlMessageType = HostControlMessage['type'];

@@ -7,6 +7,7 @@ import {
   type ApiRoute,
   errorMessage,
   getRoute,
+  LIVE_EVENT_TYPES,
   LiveEvent,
   type OperationId,
 } from '@roverqa/shared';
@@ -97,19 +98,7 @@ export function buildQuery(query: Record<string, unknown> | undefined): string {
   return `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)])).toString()}`;
 }
 
-export const LIVE_EVENT_TYPES = [
-  'step.created',
-  'run.updated',
-  'job.updated',
-  'finding.updated',
-  'agent.updated',
-  'map.updated',
-  'usage.recorded',
-  'health.updated',
-  'usage.cap',
-  'pipeline.updated',
-  'host.updated',
-] as const satisfies readonly LiveEvent['type'][];
+export { LIVE_EVENT_TYPES };
 
 export interface HttpApiOptions {
   /** Origin of control, '' for same origin (served by control, or the Vite dev proxy). */
@@ -170,8 +159,14 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       let failures = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const handler = (m: MessageEvent) => {
-        const parsed = LiveEvent.safeParse(safeJson(m.data));
+        const data = safeJson(m.data);
+        const parsed = LiveEvent.safeParse(data);
         if (parsed.success) onEvent(parsed.data);
+        // Dropped either way; in a dev build (and the tests) say so, so a contract drift doesn't vanish unseen.
+        else if (import.meta.env.DEV) {
+          const type = (data as { type?: unknown } | null)?.type ?? m.type;
+          console.warn(`live event ${String(type || 'message')} does not match the contract: ${parsed.error.message}`);
+        }
       };
       // A 401 on reconnect closes the stream like a proxy's 502 does; only `/auth/me` tells them apart.
       const signedOut = async () => {

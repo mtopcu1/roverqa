@@ -16,6 +16,7 @@ import {
   type Logger,
   type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
+  type RejectCode,
   SUPPORTED_HOST_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
@@ -40,8 +41,6 @@ interface Conn {
   helloTimer: NodeJS.Timeout | null;
   closed: boolean;
 }
-
-type RejectCode = 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error';
 
 export class HostHub implements HostLink {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });

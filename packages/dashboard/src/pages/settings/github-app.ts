@@ -1,64 +1,68 @@
-import { errorMessage } from '@roverqa/shared';
-// Client for control's "Connect GitHub" routes (/api/github/*, outside the /api/v1 contract; see
-// packages/control/src/http/github-app.ts). In fixture mode the sample data answers instead; `?gh=app|pat|none`
-// picks which connection state the page shows.
+// Client for control's "Connect GitHub" routes (/api/github/*, in the contract: see packages/shared/src/api.ts and
+// packages/control/src/http/github-app.ts). Every response is parsed with its contract schema. In fixture mode the
+// sample data answers instead; `?gh=app|pat|none` picks which connection state the page shows.
+import {
+  ApiError,
+  errorMessage,
+  type GitHubAppDisconnect,
+  GitHubAppDisconnect as GitHubAppDisconnectSchema,
+  type GitHubAppManifest,
+  type GitHubAppManifestRequest,
+  GitHubAppManifest as GitHubAppManifestSchema,
+  type GitHubAppStatus,
+  GitHubAppStatus as GitHubAppStatusSchema,
+  type GitHubTestIssue,
+  GitHubTestIssue as GitHubTestIssueSchema,
+  getRoute,
+  type OperationId,
+} from '@roverqa/shared';
+import type { z } from 'zod';
 
-export interface GitHubAppStatus {
-  mode: 'app' | 'pat' | 'none';
-  app: { slug: string; bot: string; installation_id: string | null; settings_url: string; install_url: string } | null;
-  project: { id: string; name: string; repo: string | null; token_ref: string | null } | null;
-  token: { ok: boolean; kind: 'app' | 'pat' | null; expires_at: string | null; detail: string; note: string | null } | null;
-}
-
-export interface ManifestStart {
-  action_url: string;
-  manifest: Record<string, unknown>;
-  state: string;
-}
-
-export interface DisconnectResult {
-  ok: true;
-  uninstall_url: string | null;
-  apps_settings_url: string;
-}
-
-export interface TestIssue {
-  url: string;
-  number: number;
-  via: 'app' | 'pat';
-}
+export type { GitHubAppStatus };
+export type ManifestStart = GitHubAppManifest;
+export type DisconnectResult = GitHubAppDisconnect;
+export type TestIssue = GitHubTestIssue;
 
 export interface GitHubAppClient {
   readonly sample: boolean;
   status(projectId: string): Promise<GitHubAppStatus>;
-  start(body: { origin: string; name?: string; org?: string; project_id?: string }): Promise<ManifestStart>;
+  start(body: GitHubAppManifestRequest): Promise<ManifestStart>;
   disconnect(): Promise<DisconnectResult>;
   testIssue(projectId: string): Promise<TestIssue>;
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<S extends z.ZodType>(
+  op: OperationId,
+  schema: S,
+  opts: { query?: Record<string, string>; body?: unknown } = {},
+): Promise<z.output<S>> {
+  const route = getRoute(op);
+  const q = opts.query ? `?${new URLSearchParams(opts.query)}` : '';
   let res: Response;
   try {
-    res = await fetch(`${import.meta.env.VITE_CONTROL_URL ?? ''}${path}`, {
-      method,
+    res = await fetch(`${import.meta.env.VITE_CONTROL_URL ?? ''}${route.path}${q}`, {
+      method: route.method.toUpperCase(),
       credentials: 'same-origin',
-      headers: body === undefined ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers:
+        opts.body === undefined ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
   } catch (e) {
     throw new Error(`Cannot reach control: ${errorMessage(e)}`);
   }
-  const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-  if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);
-  return data as T;
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(ApiError.safeParse(data).data?.error.message ?? `HTTP ${res.status}`);
+  const parsed = schema.safeParse(data);
+  if (!parsed.success) throw new Error(`control sent an unexpected ${op} answer`);
+  return parsed.data;
 }
 
 const httpClient: GitHubAppClient = {
   sample: false,
-  status: (id) => call('GET', `/api/github/app/status?project_id=${encodeURIComponent(id)}`),
-  start: (body) => call('POST', '/api/github/app/manifest', body),
-  disconnect: () => call('DELETE', '/api/github/app'),
-  testIssue: (id) => call('POST', '/api/github/test-issue', { project_id: id }),
+  status: (id) => call('getGitHubAppStatus', GitHubAppStatusSchema, { query: { project_id: id } }),
+  start: (body) => call('startGitHubApp', GitHubAppManifestSchema, { body }),
+  disconnect: () => call('disconnectGitHubApp', GitHubAppDisconnectSchema),
+  testIssue: (id) => call('fileGitHubTestIssue', GitHubTestIssueSchema, { body: { project_id: id } }),
 };
 
 /** Sample data for `--mode fixtures` (and the Playwright run): no network, no GitHub. */
@@ -99,7 +103,12 @@ function fixtureClient(initial: GitHubAppStatus['mode']): GitHubAppClient {
     }),
     disconnect: async () => {
       mode = 'pat';
-      return { ok: true, uninstall_url: `https://github.com/apps/${slug}`, apps_settings_url: 'https://github.com/settings/installations' };
+      return {
+        ok: true,
+        deleted: [],
+        uninstall_url: `https://github.com/apps/${slug}`,
+        apps_settings_url: 'https://github.com/settings/installations',
+      };
     },
     testIssue: async () => ({ url: 'https://github.com/example-org/taskboard/issues/42', number: 42, via: mode === 'app' ? 'app' : 'pat' }),
   };
