@@ -62,6 +62,16 @@ Rover replays the steps 3 times and resets the app before each attempt. If the a
 
 Label the issue `rover:intended`. Rover stores it as a known limit and stops reporting it ([findings.md](findings.md#not-a-bug-mark-it-intended)).
 
+## Can I use the dashboard with only a keyboard?
+
+Yes. Dialogs and side sheets (Launch, Edit persona, Add host, the issue result) work like this:
+
+| Key | What happens |
+|---|---|
+| Opening | Focus moves into the dialog |
+| Tab, Shift+Tab | Stay inside the dialog until it closes |
+| Esc | Closes it; focus goes back to the button that opened it |
+
 ## Where do I start?
 
 [Quickstart](quickstart.md), then [Add your own app](add-your-app.md). All docs: [index.md](index.md).

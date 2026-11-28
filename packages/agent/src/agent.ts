@@ -105,6 +105,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
     },
     rpc: (method, params) => client.rpc(method, params),
     putBlob: (sha, bytes, mime) => blobs.put(sha, bytes, mime),
+    sendLog: (level, message, jobId) => client.sendLog(level, message, jobId),
   };
 
   let agentId: string | null = null;

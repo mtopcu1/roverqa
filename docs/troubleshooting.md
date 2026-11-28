@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-27
+reviewed: 2026-11-28
 ---
 
 # Troubleshooting
@@ -21,6 +21,14 @@ flowchart TD
 
 Every health row has a copyable fix. Most problems show up there first.
 
+### What an agent sends to control's log
+
+An agent's own output is gone once its container is removed, so the lines that explain a failure also go to control, tagged with the job id: `agent: tool … failed`, `agent: claude: …` (the brain's error output) and `agent: warning: …`. At most 20 a minute per job.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
+```
+
 ## Starting the stack
 
 | Symptom | Fix |
@@ -29,10 +37,15 @@ Every health row has a copyable fix. Most problems show up there first.
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
+| `data dir <DIR> is in use by another control process` | Another control already runs on that data dir (a second `docker compose` project, or a service plus a manual start). Stop the other one: `docker ps --filter name=control`. |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
 | Dashboard actions fail with `cross-site request refused` behind a reverse proxy | The proxy rewrites the `Host` header. Set `ROVERQA_PUBLIC_URL` to the address you open in the browser, or pass `Host` through. |
 | First sign-in fails with `first start: set the admin password from localhost` | Set `ROVERQA_ADMIN_PASSWORD`, or open the dashboard on `localhost` or `ROVERQA_PUBLIC_URL` for the first sign-in. |
 | `413` with `request body too large` | Control caps request bodies: 64 KB without credentials (sign-in, host join), 1 MB for other API calls, 64 MB for an agent's screenshot upload. A bigger body is a bug or an attack. Behind a proxy, check it doesn't merge requests. |
+| Control exits with `migration <FILE> failed on <DB>: …` | The upgrade's migration failed; the database was not changed. Go back to the previous control image, or restore the data dir from a backup, and report the line. |
+| Control exits with `the disk holding … is full` | Free space on the data volume, or move the data dir to a bigger disk. |
+| Health: Control `fail` with `<TASK> failing since …` | A periodic task (queue tick, heartbeats, findings sweep) keeps failing; control stays up and retries. `SQLITE_FULL`: free disk space. Otherwise: `docker compose -f deploy/docker-compose.yml logs control \| grep "periodic task failed"`. |
+| Too few or too many lines in `docker compose logs control` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` only when their status changes. |
 | Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
 | Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
 | Agent logs `blob upload: <N> waiting (upload of blob <SHA> timed out after 60 s)` | Control or the network to it is slow. Each upload gives up after 60 s, and the agent goes on with the next screenshot. It tries the rest again every 30 s. Screenshots still waiting when the agent stops are uploaded after its next start. |
@@ -59,6 +72,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
+| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
 | Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
 
 ## Your app
@@ -108,6 +122,7 @@ Same for all three modes:
 | Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
 | Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
+| Job failed with `frame <TYPE> rejected: <REASON>` | Control couldn't store one of the agent's messages five times in a row, over at least a minute. It set the message aside and failed the job, so the agent isn't blocked. The reason names the cause (often the embedder). Fix it, then launch again. The message is kept in control's `dead_frames` table. |
 | By-design behaviour keeps coming back | Label the issue `rover:intended`, or add a known limit. |
 
 ## Agent hosts

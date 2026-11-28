@@ -48,7 +48,7 @@ import {
   verifyAct,
 } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
-import { maskCredentials, maskDescription, maskNullable } from '../masking/credentials.js';
+import { maskCredentials, maskDescription, maskNullable, maskOutcome, substituteCredentials } from '../masking/credentials.js';
 import { CredentialFieldMasker } from '../masking/index.js';
 import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
@@ -868,10 +868,7 @@ export class SessionHost {
 
   /** Substitute {{cred:name}} with values at typing time (SPEC §10). Unknown names stay as they are. */
   private substituteCredentials(text: string): string {
-    return text.replace(
-      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-      (m, name: string) => this.ctx.credentials.find((c) => c.name === name)?.value ?? m,
-    );
+    return substituteCredentials(text, this.ctx.credentials);
   }
 
   /** A view of the current screen without a new step (or a look() when there is none yet). */
@@ -998,6 +995,8 @@ export class SessionHost {
       actStart = this.now();
       outcome = await this.hands.act(text, actOpts);
     }
+    // Whatever the hands adapter reports carries references, never values (errors and locate prompts included).
+    outcome = maskOutcome(outcome, this.ctx.credentials);
     // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
     // idle after an action before it returns, and planShots below may call the vision model.
     const actReturned = this.now();
@@ -1061,7 +1060,7 @@ export class SessionHost {
     if (change === 'none' && timed) {
       retried = true;
       const firstAfter = quiet ?? { png: after.png, ref: after.ref };
-      const second = await this.hands.act(text, { ...actOpts, deepLocate: true });
+      const second = maskOutcome(await this.hands.act(text, { ...actOpts, deepLocate: true }), this.ctx.credentials);
       const offset = substeps.length;
       for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
       actMs += second.ms;
