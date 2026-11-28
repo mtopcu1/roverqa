@@ -14,7 +14,7 @@ export type ThemeId = (typeof THEMES)[number]['id'];
 export const DEFAULT_THEME: ThemeId = 'mission';
 export const THEME_KEY = 'roverqa.theme';
 
-export function isThemeId(v: unknown): v is ThemeId {
+function isThemeId(v: unknown): v is ThemeId {
   return THEMES.some((t) => t.id === v);
 }
 

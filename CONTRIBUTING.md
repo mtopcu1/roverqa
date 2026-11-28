@@ -22,6 +22,14 @@ You need Node.js 22 (see `.nvmrc`), Corepack (ships with Node) and, for the end-
 
    All three should finish without errors.
 
+3. Optional: install Playwright's Chromium so the agent's real-browser tests (replay, `route_to`, drag, date inputs) run too. Without it they are skipped locally; in CI they must run (bash, repo root):
+
+   ```bash
+   pnpm --filter @roverqa/agent exec playwright install chromium
+   ```
+
+   Check it works: `pnpm --filter @roverqa/agent test` reports no skipped tests.
+
 To run the whole stack from your checkout, follow [docs/quickstart.md](docs/quickstart.md) and add `--build` to `docker compose up`.
 
 ## Checks
@@ -30,7 +38,7 @@ CI runs these on every pull request. Run them locally before you push.
 
 | Check | Command (bash, repo root) | What it does |
 |---|---|---|
-| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests |
+| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests. Installs Playwright's Chromium first: the agent's real-browser tests fail the job when it is missing |
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
 | Runner guard | `node scripts/ci/check-runs-on.mjs` | Part of `check`: every `runs-on` that can pick a self-hosted runner sends fork PRs to GitHub-hosted runners |
 | `private-terms` | (CI only) | Blocks private names; see [Public repo, generic content](#public-repo-generic-content) |
@@ -60,7 +68,7 @@ By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository varia
 
 The value is a JSON `runs-on` value: a string or a list of labels. The release workflow always runs on GitHub-hosted runners.
 
-1. Prepare each self-hosted runner machine once (bash, as root on the runner machine): Docker with Compose v2, and the Playwright system libraries.
+1. Prepare each self-hosted runner machine once (bash, as root on the runner machine): Docker with Compose v2, and the Playwright system libraries. Both pools need the libraries: `e2e` and `check` (the agent's browser tests) run Chromium.
 
    ```bash
    npx -y playwright@<PLAYWRIGHT_VERSION> install-deps chromium
@@ -68,7 +76,7 @@ The value is a JSON `runs-on` value: a string or a list of labels. The release w
 
    - `<PLAYWRIGHT_VERSION>`: the `@playwright/test` version in `pnpm-lock.yaml`.
 
-   On self-hosted runners the `e2e` job skips the steps that need `sudo` (freeing disk space, `--with-deps`) and uses the Docker daemon's own layer cache.
+   On self-hosted runners the `e2e` and `check` jobs skip the steps that need `sudo` (freeing disk space, `--with-deps`), and `e2e` uses the Docker daemon's own layer cache.
 
 2. Point the jobs at the runners (bash, any machine with an authenticated `gh`):
 
