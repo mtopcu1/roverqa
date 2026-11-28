@@ -48,6 +48,7 @@ services:
       ROVERQA_VISION_API_KEY: ${ROVERQA_VISION_API_KEY:-none}
       ROVER_VISION_FAMILY: ${ROVER_VISION_FAMILY:-qwen3-vl}
       ROVER_VISION_CONTEXT: ${ROVER_VISION_CONTEXT:-}
+      ROVER_VISION_MAX_PARALLEL: ${ROVER_VISION_MAX_PARALLEL:-}
       ROVERQA_BRAIN_MODEL: ${ROVERQA_BRAIN_MODEL:-}
       ROVERQA_START_RUN_MINUTES: ${ROVERQA_START_RUN_MINUTES:-0}
       # Optional, from your shell only (not deploy/.env): stored once in Settings → Secrets, then not needed again.

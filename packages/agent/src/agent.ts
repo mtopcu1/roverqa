@@ -37,8 +37,33 @@ export function assignRefusal(busy: boolean, paused: boolean): string | null {
   return null;
 }
 
+/**
+ * A job's result, whatever happened: a run that throws (a write that failed, a bug) still ends as `failed` with the
+ * reason, reported to control when that is possible, so the agent is free again and the job doesn't hang at
+ * "starting" or "running".
+ */
+export async function settleJob(
+  run: Promise<JobResult>,
+  jobId: string,
+  d: { send: (payload: { job_id: string; status: 'failed'; detail: string }) => void; log: (msg: string) => void },
+): Promise<JobResult> {
+  try {
+    return await run;
+  } catch (e) {
+    const message = (e as Error).message ?? String(e);
+    d.log(`job ${jobId} threw: ${message}`);
+    const detail = `agent error: ${message}`.slice(0, 500);
+    try {
+      d.send({ job_id: jobId, status: 'failed', detail });
+    } catch (sendError) {
+      d.log(`could not report job ${jobId} as failed: ${(sendError as Error).message}`);
+    }
+    return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+  }
+}
+
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
-  const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'));
+  const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log(`[warn] ${m}`));
   const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token, fetch, (m) => o.log(`[warn] ${m}`));
   let job: JobRunner | null = null;
   let hb: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null } = {
@@ -138,13 +163,16 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
         });
         job = runner;
         o.log(`job ${a.job.id} (${a.job.kind}) started`);
-        void runner.run().then(async (r) => {
+        void settleJob(runner.run(), a.job.id, {
+          send: (payload) => client.sendDurable('job.status', payload),
+          log: o.log,
+        }).then(async (r) => {
           lastResult = r;
           o.log(`job ${a.job.id} ${r.status}: ${r.detail ?? ''} (${r.steps} steps, ${r.sessions} session(s))`);
           job = null;
           hb = { sessionId: null, lastStepSeq: null, contextTokens: null };
-          await blobs.drain();
-          if (blobs.lastError) o.log(`blob upload: ${blobs.pending} waiting (${blobs.lastError})`);
+          if (!(await blobs.drainWithin(60_000)) || blobs.lastError)
+            o.log(`blob upload: ${blobs.pending} waiting (${blobs.lastError ?? 'still uploading'})`);
           if (o.once) resolveDone?.();
         });
         return;
@@ -186,7 +214,8 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   // Give control a moment to ack the last frames; they stay on disk otherwise and are resent next start.
   const t0 = Date.now();
   while (outbox.pendingCount > 0 && client.online && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 100));
-  await blobs.drain();
+  // Bounded: blobs that don't make it stay in the buffer and are uploaded after the next start.
+  if (!(await blobs.drainWithin(30_000))) o.log(`blob upload: ${blobs.pending} waiting at exit; uploaded after the next start`);
   await client.close();
   return lastResult;
 }
