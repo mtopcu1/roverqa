@@ -133,3 +133,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
+
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI1 | **A failed request never renders as an empty state.** Pages wrap their data in `QueryState`: loading, then "Couldn't load `<what>`: `<message>`" with **Retry** (in place of the content when there is no data, above it when only a refresh failed), then the content. A failed project list shows above every page, and "No project yet" only appears once the list loaded empty. [`dashboard/src/components/ui.tsx QueryState`, `components/Layout.tsx ProjectsError`] | "No agents connected" or "No run yet" during a control outage sent users to fix things that were fine. |

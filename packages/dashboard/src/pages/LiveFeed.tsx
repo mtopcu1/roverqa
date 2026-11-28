@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { WatchHeader } from '../components/pipeline/WatchHeader.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Empty, OfflineToggle, PageHead } from '../components/ui.js';
+import { Empty, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
 import { modeLabel, splitAgents } from '../data/derive.js';
 import { useAgentSessions, useM, useNow, usePipeline, useSessionSteps } from '../data/hooks.js';
 import { entryOfAgent, reproChipLabel } from '../data/pipeline-view.js';
@@ -11,7 +11,7 @@ import { entryOfAgent, reproChipLabel } from '../data/pipeline-view.js';
 export function LiveFeed() {
   const [params, setParams] = useSearchParams();
   const now = useNow(1000);
-  const { rows, agents } = useAgentSessions();
+  const { rows, agents, query: agentsQ } = useAgentSessions();
   const withJob = agents.filter((a) => rows.find((r) => r.agentId === a.id)?.session);
   const agentId = params.get('agent') ?? withJob[0]?.id ?? null;
   const ctx = rows.find((r) => r.agentId === agentId);
@@ -103,20 +103,22 @@ export function LiveFeed() {
         )}
       </div>
       {watching && <WatchHeader entry={watching} agentName={agentName} />}
-      {!agents.length ? (
-        <Empty>No agents connected.</Empty>
-      ) : (
-        <div className="feed-grid">
-          <StepDetail step={selected} subIndex={selected && pick?.stepId === selected.id ? pick.sub : null} />
-          <StepList
-            steps={steps}
-            selectedId={selected?.id ?? null}
-            subIndex={pick?.sub ?? null}
-            now={now}
-            onSelect={(stepId, sub) => setPick(stepId === latest?.id && sub == null ? null : { stepId, sub })}
-          />
-        </div>
-      )}
+      <QueryState q={agentsQ} what="agents">
+        {!agents.length ? (
+          <Empty>No agents connected.</Empty>
+        ) : (
+          <div className="feed-grid">
+            <StepDetail step={selected} subIndex={selected && pick?.stepId === selected.id ? pick.sub : null} />
+            <StepList
+              steps={steps}
+              selectedId={selected?.id ?? null}
+              subIndex={pick?.sub ?? null}
+              now={now}
+              onSelect={(stepId, sub) => setPick(stepId === latest?.id && sub == null ? null : { stepId, sub })}
+            />
+          </div>
+        )}
+      </QueryState>
     </>
   );
 }

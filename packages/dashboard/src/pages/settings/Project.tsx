@@ -132,6 +132,10 @@ export function TargetSection() {
 /** Textarea lines, keeping one trailing empty line so typing Enter works. */
 const lines = (v: string) => v.split('\n').filter((l, i, a) => l.trim() || i === a.length - 1);
 
+/** "No project yet", only once the project list has loaded empty (the shell shows a failed list). */
 export function NoProject() {
+  const projects = useQ('listProjects', {});
+  if (projects.isLoading) return <Loading />;
+  if (!projects.data) return null;
   return <Empty>No project yet. Create one in the setup wizard.</Empty>;
 }

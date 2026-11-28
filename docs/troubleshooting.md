@@ -111,6 +111,12 @@ Same for all three modes:
 | Jobs fail with "never connected" | Agent containers can't reach control: `ROVERQA_AGENT_NETWORK` or `ROVERQA_AGENT_CONTROL_URL`. |
 | Host **degraded** | Docker socket not mounted, or the agent image isn't set or isn't on the host ([set it](agent-hosts.md#set-the-agent-image)). |
 
+## Dashboard
+
+| Symptom | Fix |
+|---|---|
+| A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
+
 ## Start over
 
 ```bash

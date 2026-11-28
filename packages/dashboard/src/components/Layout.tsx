@@ -7,6 +7,7 @@ import { BrandLockup } from './Brand.js';
 import { CapacityStrip } from './launch/Capacity.js';
 import { LaunchSheet } from './launch/LaunchSheet.js';
 import { isTyping, LAUNCH_PARAM, parseLaunchParam, useOpenLaunch } from './launch/open.js';
+import { LoadError } from './ui.js';
 
 const NAV = [
   ['/', 'Overview'],
@@ -42,6 +43,7 @@ export function Layout() {
         </div>
       </aside>
       <main className="main">
+        <ProjectsError />
         <Outlet />
       </main>
       <LaunchSheetHost />
@@ -103,9 +105,18 @@ function ProjectSwitcher() {
           {p.name}
         </option>
       ))}
-      {!projects.data?.length && <option value="">No project yet</option>}
+      {!projects.data?.length && (
+        <option value="">{projects.error ? "Couldn't load projects" : projects.isLoading ? 'Loading…' : 'No project yet'}</option>
+      )}
     </select>
   );
+}
+
+/** Every page depends on the project list: when it fails, say so above the page (which then has no project). */
+function ProjectsError() {
+  const projects = useQ('listProjects', {});
+  if (!projects.error) return null;
+  return <LoadError what="projects" errors={[projects.error]} onRetry={() => projects.refetch()} />;
 }
 
 /** Sidebar footer: the health summary of Settings › Health, refreshed every minute. */

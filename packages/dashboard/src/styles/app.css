@@ -529,6 +529,12 @@ textarea {
   color: var(--text-secondary);
 }
 
+/* "Couldn't load …" with Retry, in place of a page's content or above it. */
+.notice.load-error {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
 .notice.ok {
   background: var(--accent-subtle);
   color: var(--accent-default);

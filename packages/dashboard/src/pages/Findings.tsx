@@ -7,7 +7,7 @@ import { FileIssueDialog, type FileIssueResult } from '../components/findings/Fi
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
-import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
@@ -113,89 +113,91 @@ export function FindingsPage() {
           </>
         }
       />
-      <div className="chips" style={{ marginBottom: 20 }}>
-        {FINDING_GROUPS.map((g) => (
-          <button
-            type="button"
-            key={g.key}
-            className={`chip ${group === g.key ? 'active' : ''}`}
-            onClick={() => setParams(query(g.key, repro))}
-          >
-            {g.label} {counts[g.key]}
-          </button>
-        ))}
-        <span className="chips-sep" aria-hidden />
-        {REPRO_FILTERS.map((r) => (
-          <button
-            type="button"
-            key={r.key}
-            className={`chip repro-chip ${r.key} ${repro === r.key ? 'active' : ''}`}
-            data-testid={`repro-filter-${r.key}`}
-            aria-pressed={repro === r.key}
-            onClick={() => setParams(query(group, repro === r.key ? null : r.key))}
-          >
-            {r.label} {reproCounts[r.key]}
-          </button>
-        ))}
-      </div>
-      <ErrorNote error={list.error ?? backfill.error} />
-      {backfill.data && (
-        <div className="notice info" data-testid="repro-backfill-note">
-          {backfill.data.started.length
-            ? `Finding the shortest path for ${backfill.data.started.length} finding${backfill.data.started.length === 1 ? '' : 's'} in the background.`
-            : 'Every confirmed and filed finding is already analysed.'}
-        </div>
-      )}
-      <div className="findings-grid">
-        <Card className="finding-list" testId="finding-list">
-          {shown.map((f) => (
-            <div key={f.id} className="finding-row-wrap">
-              <Link
-                to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
-                className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
-                data-status={f.status}
-              >
-                <span className="row-badges">
-                  <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
-                  <KindBadge finding={f} />
-                  <ReproBadge badge={reproBadge(f)} />
-                </span>
-                <span>{f.title}</span>
-                {f.duplicate_of && (
-                  <span className="meta c-warn" data-testid="merged-into">
-                    Merged into "{titleOf(f.duplicate_of)}"
-                  </span>
-                )}
-                <span className="meta status-line" data-testid="status-line">
-                  {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
-                </span>
-                <span className="meta">
-                  {f.issue
-                    ? relTime(f.updated_at, now)
-                    : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')}
-                </span>
-              </Link>
-              {f.issue && (
-                <a className="issue-ref row-issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="row-issue-link">
-                  Open issue #{f.issue.number} ↗
-                </a>
-              )}
-            </div>
+      <QueryState q={list} what="findings">
+        <div className="chips" style={{ marginBottom: 20 }}>
+          {FINDING_GROUPS.map((g) => (
+            <button
+              type="button"
+              key={g.key}
+              className={`chip ${group === g.key ? 'active' : ''}`}
+              onClick={() => setParams(query(g.key, repro))}
+            >
+              {g.label} {counts[g.key]}
+            </button>
           ))}
-          {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
-        </Card>
-        {selected ? (
-          <FindingDetail
-            key={selected.id}
-            finding={selected}
-            agent={agentOf.get(selected.id)}
-            mergedInto={selected.duplicate_of ? titleOf(selected.duplicate_of) : null}
-            status={findingStatusLine(selected, entryOfFinding(pipeline, selected.id), agentName)}
-          />
-        ) : (
-          <Card className="finding-detail">{<Empty>Select a finding.</Empty>}</Card>
+          <span className="chips-sep" aria-hidden />
+          {REPRO_FILTERS.map((r) => (
+            <button
+              type="button"
+              key={r.key}
+              className={`chip repro-chip ${r.key} ${repro === r.key ? 'active' : ''}`}
+              data-testid={`repro-filter-${r.key}`}
+              aria-pressed={repro === r.key}
+              onClick={() => setParams(query(group, repro === r.key ? null : r.key))}
+            >
+              {r.label} {reproCounts[r.key]}
+            </button>
+          ))}
+        </div>
+        <ErrorNote error={backfill.error} />
+        {backfill.data && (
+          <div className="notice info" data-testid="repro-backfill-note">
+            {backfill.data.started.length
+              ? `Finding the shortest path for ${backfill.data.started.length} finding${backfill.data.started.length === 1 ? '' : 's'} in the background.`
+              : 'Every confirmed and filed finding is already analysed.'}
+          </div>
         )}
-      </div>
+        <div className="findings-grid">
+          <Card className="finding-list" testId="finding-list">
+            {shown.map((f) => (
+              <div key={f.id} className="finding-row-wrap">
+                <Link
+                  to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
+                  className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
+                  data-status={f.status}
+                >
+                  <span className="row-badges">
+                    <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+                    <KindBadge finding={f} />
+                    <ReproBadge badge={reproBadge(f)} />
+                  </span>
+                  <span>{f.title}</span>
+                  {f.duplicate_of && (
+                    <span className="meta c-warn" data-testid="merged-into">
+                      Merged into "{titleOf(f.duplicate_of)}"
+                    </span>
+                  )}
+                  <span className="meta status-line" data-testid="status-line">
+                    {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
+                  </span>
+                  <span className="meta">
+                    {f.issue
+                      ? relTime(f.updated_at, now)
+                      : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')}
+                  </span>
+                </Link>
+                {f.issue && (
+                  <a className="issue-ref row-issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="row-issue-link">
+                    Open issue #{f.issue.number} ↗
+                  </a>
+                )}
+              </div>
+            ))}
+            {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
+          </Card>
+          {selected ? (
+            <FindingDetail
+              key={selected.id}
+              finding={selected}
+              agent={agentOf.get(selected.id)}
+              mergedInto={selected.duplicate_of ? titleOf(selected.duplicate_of) : null}
+              status={findingStatusLine(selected, entryOfFinding(pipeline, selected.id), agentName)}
+            />
+          ) : (
+            <Card className="finding-detail">{<Empty>Select a finding.</Empty>}</Card>
+          )}
+        </div>
+      </QueryState>
     </>
   );
 }

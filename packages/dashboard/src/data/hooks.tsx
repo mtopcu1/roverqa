@@ -219,7 +219,13 @@ export interface AgentContext {
 }
 
 /** For each agent with a job: the job and its latest session (via the job's run). */
-export function useAgentSessions(): { rows: AgentContext[]; agents: ApiResponse<'listAgents'>; loading: boolean } {
+export function useAgentSessions(): {
+  rows: AgentContext[];
+  agents: ApiResponse<'listAgents'>;
+  loading: boolean;
+  /** The agent list query, for its loading and error states. */
+  query: ReturnType<typeof useQ<'listAgents'>>;
+} {
   const api = useApi();
   const agents = useQ('listAgents', {});
   const list = agents.data ?? [];
@@ -245,5 +251,10 @@ export function useAgentSessions(): { rows: AgentContext[]; agents: ApiResponse<
     const session = own.sort((x, y) => y.index - x.index)[0] ?? null;
     return { agentId: a.id, job, session };
   });
-  return { rows, agents: list, loading: agents.isLoading || jobs.some((j) => j.isLoading) || sessions.some((r) => r.isLoading) };
+  return {
+    rows,
+    agents: list,
+    loading: agents.isLoading || jobs.some((j) => j.isLoading) || sessions.some((r) => r.isLoading),
+    query: agents,
+  };
 }
