@@ -51,6 +51,8 @@ export interface JobResult {
   sessions: number;
   brain: BrainRunResult | null;
   steps: number;
+  /** What the brain said in its done() call, if it made one. */
+  done?: { outcome: string; summary: string } | null;
 }
 
 /** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
@@ -197,7 +199,15 @@ export class JobRunner {
       releaseSecrets();
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
-    return { status, detail, sessions, brain: brainResult, steps };
+    const doneCall = this.host?.doneResult;
+    return {
+      status,
+      detail,
+      sessions,
+      brain: brainResult,
+      steps,
+      done: doneCall ? { outcome: doneCall.outcome, summary: doneCall.summary } : null,
+    };
   }
 
   private async runSession(

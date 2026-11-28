@@ -140,3 +140,4 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | VL1 | **Only a clear "no" is not reproduced.** The symptom answer is normalised (case, quotes, trailing punctuation); anything else is `unclear` and the attempt is `inconclusive` ("vision answer unclear: …"). A reply cut off at the token limit, or one without a choice, is a vision error. [`agent/src/vision/checks.ts normalizeAnswer`, `agent/src/repro/runner.ts symptomOutcome`] | An empty, garbled or truncated reply used to count as "no", a wrong verdict. |
+| VL2 | **A brain-guided repro attempt counts only after `done(completed)`.** `gave_up`, `blocked`, a timeout or going idle end the attempt `inconclusive`. [`agent/src/repro/index.ts brainRepro`] | The screen a brain stopped on was judged even when it never reached the trigger. |
