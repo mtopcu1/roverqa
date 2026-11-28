@@ -16,7 +16,7 @@
 // RPC: request/response for memory queries the MCP tools need live (identify, recall, route, claims). Not durable:
 // when offline, the agent degrades (e.g. identification is deferred; control matches on upload).
 import { z } from 'zod';
-import { ImageRef, id, named, SecretRef, Sha256, Timestamp } from './common.js';
+import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
@@ -72,9 +72,7 @@ const IdentifyCandidate = z.object({
   similarity: z.number(),
 });
 
-/**
- * `memory.vocabulary` RPC (spec §22): the map's existing area and overlay names, for the describe prompt.
- */
+/** `memory.vocabulary` RPC (spec §22): the map's existing area and overlay names, for the describe prompt. */
 export const MemoryVocabularyParams = z.object({ job_id: id('job') });
 export const MemoryVocabularyResult = z.object({ areas: z.array(z.string()), overlays: z.array(z.string()) });
 
@@ -161,10 +159,12 @@ export const RpcError = named(
     message: z.string(),
   }),
 );
+export type RpcError = z.infer<typeof RpcError>;
 
 // ------------------------------------------- agent → control ---------------------------------------------------
 
 export const AgentStatus = named('AgentStatus', z.enum(['idle', 'starting', 'busy', 'paused', 'stopping', 'updating']));
+export type AgentStatus = z.infer<typeof AgentStatus>;
 
 /** A suspect as the agent reports it. Agent-generated id; control dedupes and runs the findings flow. */
 export const SuspectReport = named(
@@ -270,7 +270,7 @@ export const AgentMessage = named(
     message('repro.progress', ReproProgress),
     durableMessage('usage', z.object({ records: z.array(UsageRecord).min(1) })),
     durableMessage('account_limits', z.object({ sample: AccountLimitSample })),
-    message('log', z.object({ level: z.enum(['debug', 'info', 'warn', 'error']), message: z.string(), job_id: id('job').nullable() })),
+    message('log', z.object({ level: LogLevel, message: z.string(), job_id: id('job').nullable() })),
   ]),
   'Any frame the agent sends to control.',
 );
@@ -422,7 +422,7 @@ export const ControlMessage = named(
     message(
       'reject',
       z.object({
-        code: z.enum(['bad_token', 'version_unsupported', 'revoked', 'protocol_error']),
+        code: RejectCode,
         message: z.string(),
         supported_versions: z.array(z.number().int()),
       }),
@@ -480,8 +480,4 @@ export const DURABLE_CONTROL_MESSAGES = [
   'agent.command',
   'vision.update',
 ] as const satisfies readonly ControlMessageType[];
-
-/** Parse and validate an RPC request's params for its method. */
-export function parseRpcParams<M extends RpcMethod>(method: M, params: unknown): RpcParams<M> {
-  return RPC_METHODS[method].params.parse(params) as RpcParams<M>;
-}
+export type DurableControlType = (typeof DURABLE_CONTROL_MESSAGES)[number];

@@ -1,6 +1,4 @@
-// "Connect GitHub": the GitHub App manifest flow and its helpers (docs/github.md). These routes live outside the
-// /api/v1 contract on purpose: two of them are browser redirects from github.com, and the rest only serve the
-// Settings → GitHub & issues page.
+// "Connect GitHub": the GitHub App manifest flow and its helpers (docs/github.md).
 //
 //   POST   /api/github/app/manifest   → { action_url, manifest } the dashboard POSTs to github.com as a form
 //   GET    /api/github/app/callback   ← GitHub, with ?code&state: convert the code, store the app as secrets,
@@ -10,10 +8,16 @@
 //   DELETE /api/github/app            → forget the app (secrets deleted); the user uninstalls it on GitHub
 //   POST   /api/github/test-issue     → file "Rover QA connection test", close it, return the link
 //
+// The four JSON routes are in the contract (API_ROUTES, parsed both ways like every other route); their handlers
+// are `githubAppHandlers`. The callback and setup routes are mounted here by hand: they are browser redirects from
+// github.com that answer with a 302 to the settings page, not JSON.
+//
 // Secrets (the app's key, webhook secret, tokens) never appear in a response, a redirect URL or a log line.
+
+import type { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from '@roverqa/shared';
 import type { Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { bearer, SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
 import { APP_SECRETS, clearAppCredentials, readAppCredentials, redactPem, writeAppSecret } from '../github/app/credentials.js';
@@ -21,6 +25,7 @@ import { appSettingsUrl, buildManifest, defaultAppName, installUrl, manifestActi
 import { FlowStates, sessionBinding } from '../github/app/state.js';
 import { GitHubClient, githubFetch } from '../github/client.js';
 import { ControlError } from '../util/errors.js';
+import type { Handler, Req } from './app.js';
 
 export const TEST_ISSUE_TITLE = 'Rover QA connection test';
 const SETTINGS_PAGE = '/settings/github';
@@ -45,62 +50,11 @@ function binding(ctl: Control, c: Context): string | null {
   return sid && ctl.auth.checkSession(sid) ? sessionBinding(sid) : null;
 }
 
-function requireCaller(ctl: Control, c: Context): string {
-  const b = binding(ctl, c);
-  if (!b) throw new ControlError('unauthorized', 'login required');
-  return b;
-}
-
-const ManifestBody = z.object({
-  /** The dashboard's origin (window.location.origin), so callbacks reach this control the way the browser does. */
-  origin: z.url().refine((u) => /^https?:$/.test(new URL(u).protocol), 'origin must be http(s)'),
-  name: z.string().trim().min(1).max(34).optional(),
-  /** Organization login to create the app under; omitted = the user's own account. */
-  org: z
-    .string()
-    .trim()
-    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
-    .optional()
-    .or(z.literal('').transform(() => undefined)),
-  project_id: z.string().optional(),
-});
-
 /** Back to the settings page with a short message (never a secret). */
 const back = (c: Context, params: Record<string, string>) => c.redirect(`${SETTINGS_PAGE}?${new URLSearchParams(params)}`, 302);
 
-function errorJson(c: Context, ctl: Control, e: unknown): Response {
-  if (e instanceof ControlError) return c.json(e.toBody(), e.status as 400);
-  if (e instanceof z.ZodError)
-    return c.json({ error: { code: 'bad_request', message: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') } }, 400);
-  ctl.log('error', 'github app route failed', { error: String((e as Error)?.message ?? e) });
-  return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
-}
-
-const json =
-  (ctl: Control, fn: (c: Context) => Promise<unknown> | unknown) =>
-  async (c: Context): Promise<Response> => {
-    try {
-      return c.json((await fn(c)) as object);
-    } catch (e) {
-      return errorJson(c, ctl, e);
-    }
-  };
-
 export function mountGitHubApp(app: Hono, ctl: Control): void {
   const P = '/api/github';
-
-  app.post(
-    `${P}/app/manifest`,
-    json(ctl, async (c) => {
-      const who = requireCaller(ctl, c);
-      const body = ManifestBody.parse(await c.req.json().catch(() => ({})));
-      const origin = new URL(body.origin).origin;
-      const project = body.project_id ? ctl.store.projects().find((p) => p.id === body.project_id) : ctl.store.projects()[0];
-      const name = body.name ?? defaultAppName(project?.name ?? 'control');
-      const state = flows(ctl).issue({ binding: who, purpose: 'create', origin });
-      return { action_url: manifestActionUrl(state, body.org ?? null), manifest: buildManifest(origin, name), state };
-    }),
-  );
 
   app.get(`${P}/app/callback`, async (c) => {
     const flow = flows(ctl).consume(c.req.query('state'), binding(ctl, c), 'create');
@@ -165,90 +119,98 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
     ctl.githubTokens.invalidate();
     return back(c, { github: 'connected' });
   });
-
-  app.get(
-    `${P}/app/status`,
-    json(ctl, async (c) => {
-      requireCaller(ctl, c);
-      const pid = c.req.query('project_id');
-      const project = pid ? ctl.store.projects().find((p) => p.id === pid) : ctl.store.projects()[0];
-      if (pid && !project) throw new ControlError('not_found', `project ${pid} not found`);
-      const app = ctl.githubTokens.app();
-      const gh = project?.github ?? null;
-      const out = {
-        app: app
-          ? {
-              slug: app.slug,
-              bot: `${app.slug}[bot]`,
-              installation_id: app.installationId,
-              settings_url: appSettingsUrl(app.slug),
-              install_url: installUrl(app.slug),
-            }
-          : null,
-        project: project ? { id: project.id, name: project.name, repo: gh?.repo ?? null, token_ref: gh?.token_ref ?? null } : null,
-        mode: 'none' as 'app' | 'pat' | 'none',
-        token: null as null | { ok: boolean; kind: 'app' | 'pat' | null; expires_at: string | null; detail: string; note: string | null },
-      };
-      if (!gh) {
-        out.mode = app ? 'app' : 'none';
-        return out;
-      }
-      try {
-        const auth = await ctl.githubTokens.getGitHubToken(project!);
-        out.mode = auth.kind;
-        const { fetch, apiBase } = ctl.githubTokens.http();
-        const r = await githubFetch(fetch, `${apiBase}/repos/${gh.repo}`, { method: 'GET', token: auth.token });
-        out.token = {
-          ok: r.ok,
-          kind: auth.kind,
-          expires_at: auth.expires_at,
-          detail: r.ok ? 'token valid' : r.status === 401 ? 'token rejected' : `no access to ${gh.repo} (HTTP ${r.status})`,
-          note: auth.note,
-        };
-      } catch (e) {
-        out.mode = app ? 'app' : 'none';
-        out.token = { ok: false, kind: null, expires_at: null, detail: (e as Error).message, note: null };
-      }
-      return out;
-    }),
-  );
-
-  app.delete(
-    `${P}/app`,
-    json(ctl, (c) => {
-      requireCaller(ctl, c);
-      const app = ctl.githubTokens.app();
-      clearAppCredentials(ctl.secrets);
-      ctl.githubTokens.invalidate();
-      return {
-        ok: true,
-        deleted: Object.values(APP_SECRETS),
-        // Control forgets the app; uninstalling (and deleting) it is done on GitHub.
-        uninstall_url: app ? appSettingsUrl(app.slug) : null,
-        apps_settings_url: 'https://github.com/settings/installations',
-      };
-    }),
-  );
-
-  app.post(
-    `${P}/test-issue`,
-    json(ctl, async (c) => {
-      requireCaller(ctl, c);
-      const body = z.object({ project_id: z.string() }).parse(await c.req.json().catch(() => ({})));
-      const project = ctl.store.projects().find((p) => p.id === body.project_id);
-      if (!project) throw new ControlError('not_found', `project ${body.project_id} not found`);
-      if (!project.github) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
-      const auth = await ctl.githubTokens.getGitHubToken(project);
-      const { fetch, apiBase } = ctl.githubTokens.http();
-      const client = new GitHubClient(auth.token, project.github.repo, fetch, apiBase);
-      const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${project.github.token_ref}`;
-      const issue = await client.createIssue({
-        title: TEST_ISSUE_TITLE,
-        body: `Rover QA filed this to check its connection to this repo (via ${via}) and closed it right away. You can delete it.`,
-        labels: [],
-      });
-      await client.closeIssue(issue.number);
-      return { url: issue.html_url, number: issue.number, via: auth.kind };
-    }),
-  );
 }
+
+/** Who is calling, for the manifest flow's state binding; the route table has already checked the caller. */
+function callerBinding(ctl: Control, c: Context): string {
+  const b = binding(ctl, c);
+  if (!b) throw new ControlError('unauthorized', 'login required');
+  return b;
+}
+
+/** Handlers of the Connect GitHub routes in API_ROUTES (registered with the others from `handlers`). */
+export const githubAppHandlers = {
+  startGitHubApp: (ctl: Control, { c, body }: Req): GitHubAppManifest => {
+    const who = callerBinding(ctl, c);
+    const b = body as z.output<typeof GitHubAppManifestRequest>;
+    const origin = new URL(b.origin).origin;
+    const project = b.project_id ? ctl.store.projects().find((p) => p.id === b.project_id) : ctl.store.projects()[0];
+    const name = b.name ?? defaultAppName(project?.name ?? 'control');
+    const state = flows(ctl).issue({ binding: who, purpose: 'create', origin });
+    return { action_url: manifestActionUrl(state, b.org ?? null), manifest: { ...buildManifest(origin, name) }, state };
+  },
+
+  getGitHubAppStatus: async (ctl: Control, { query }: Req): Promise<GitHubAppStatus> => {
+    const pid = (query as { project_id?: string }).project_id;
+    const project = pid ? ctl.store.projects().find((p) => p.id === pid) : ctl.store.projects()[0];
+    if (pid && !project) throw new ControlError('not_found', `project ${pid} not found`);
+    const app = ctl.githubTokens.app();
+    const gh = project?.github ?? null;
+    const out: GitHubAppStatus = {
+      app: app
+        ? {
+            slug: app.slug,
+            bot: `${app.slug}[bot]`,
+            installation_id: app.installationId,
+            settings_url: appSettingsUrl(app.slug),
+            install_url: installUrl(app.slug),
+          }
+        : null,
+      project: project ? { id: project.id, name: project.name, repo: gh?.repo ?? null, token_ref: gh?.token_ref ?? null } : null,
+      mode: 'none',
+      token: null,
+    };
+    if (!gh) {
+      out.mode = app ? 'app' : 'none';
+      return out;
+    }
+    try {
+      const auth = await ctl.githubTokens.getGitHubToken(project!);
+      out.mode = auth.kind;
+      const { fetch, apiBase } = ctl.githubTokens.http();
+      const r = await githubFetch(fetch, `${apiBase}/repos/${gh.repo}`, { method: 'GET', token: auth.token });
+      out.token = {
+        ok: r.ok,
+        kind: auth.kind,
+        expires_at: auth.expires_at,
+        detail: r.ok ? 'token valid' : r.status === 401 ? 'token rejected' : `no access to ${gh.repo} (HTTP ${r.status})`,
+        note: auth.note,
+      };
+    } catch (e) {
+      out.mode = app ? 'app' : 'none';
+      out.token = { ok: false, kind: null, expires_at: null, detail: (e as Error).message, note: null };
+    }
+    return out;
+  },
+
+  disconnectGitHubApp: (ctl: Control): GitHubAppDisconnect => {
+    const app = ctl.githubTokens.app();
+    clearAppCredentials(ctl.secrets);
+    ctl.githubTokens.invalidate();
+    return {
+      ok: true,
+      deleted: Object.values(APP_SECRETS),
+      // Control forgets the app; uninstalling (and deleting) it is done on GitHub.
+      uninstall_url: app ? appSettingsUrl(app.slug) : null,
+      apps_settings_url: 'https://github.com/settings/installations',
+    };
+  },
+
+  fileGitHubTestIssue: async (ctl: Control, { body }: Req): Promise<GitHubTestIssue> => {
+    const { project_id } = body as { project_id: string };
+    const project = ctl.store.projects().find((p) => p.id === project_id);
+    if (!project) throw new ControlError('not_found', `project ${project_id} not found`);
+    if (!project.github) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
+    const auth = await ctl.githubTokens.getGitHubToken(project);
+    const { fetch, apiBase } = ctl.githubTokens.http();
+    const client = new GitHubClient(auth.token, project.github.repo, fetch, apiBase);
+    const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${project.github.token_ref}`;
+    const issue = await client.createIssue({
+      title: TEST_ISSUE_TITLE,
+      body: `Rover QA filed this to check its connection to this repo (via ${via}) and closed it right away. You can delete it.`,
+      labels: [],
+    });
+    await client.closeIssue(issue.number);
+    return { url: issue.html_url, number: issue.number, via: auth.kind };
+  },
+} satisfies Record<string, Handler>;

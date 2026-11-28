@@ -37,6 +37,10 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   deleteSecret: ['listSecrets', ...HEALTH],
   runHealthChecks: HEALTH,
   checkBrain: [],
+  // The GitHub App connection: the setup page reads its status; the app's token is what health checks test.
+  startGitHubApp: [],
+  disconnectGitHubApp: ['getGitHubAppStatus', ...HEALTH],
+  fileGitHubTestIssue: [],
   startCodeDiscovery: ['getCodeDiscovery'],
 
   startRun: ['listRuns'],

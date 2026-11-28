@@ -86,16 +86,21 @@ export const HostDoctorReport = named(
 );
 export type HostDoctorReport = z.infer<typeof HostDoctorReport>;
 
+/** The steps of a host software update (docs/agent-hosts.md). */
+export const HostUpdateStep = z.enum(['requested', 'pulling', 'restarting', 'done', 'failed']);
+export type HostUpdateStep = z.infer<typeof HostUpdateStep>;
+
 export const HostUpdateState = named(
   'HostUpdateState',
   z.object({
     requested_at: Timestamp,
     /** Supervisor version asked for; null = only re-pull the agent image. */
     requested_version: z.string().nullable(),
-    state: z.enum(['requested', 'pulling', 'restarting', 'done', 'failed']),
+    state: HostUpdateStep,
     detail: z.string().nullable(),
   }),
 );
+export type HostUpdateState = z.infer<typeof HostUpdateState>;
 
 export const HostSlot = named(
   'HostSlot',
@@ -193,6 +198,7 @@ export const CreateHostRequest = named(
     agent_image: z.string().min(1).nullable().default(null),
   }),
 );
+export type CreateHostRequest = z.infer<typeof CreateHostRequest>;
 
 export const UpdateHostRequest = named(
   'UpdateHostRequest',
@@ -203,3 +209,4 @@ export const UpdateHostRequest = named(
     agent_image: z.string().min(1).nullable().optional(),
   }),
 );
+export type UpdateHostRequest = z.infer<typeof UpdateHostRequest>;

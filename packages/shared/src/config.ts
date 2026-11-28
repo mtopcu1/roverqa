@@ -66,6 +66,7 @@ export const VisionRoles = named(
     locate_endpoint_id: id('visionEndpoint').nullable().default(null),
   }),
 );
+export type VisionRoles = z.infer<typeof VisionRoles>;
 
 /** Vision cost rules (spec §20): send pixels only when needed and never keep them around. */
 export const VisionCostPolicy = named(
@@ -259,6 +260,7 @@ export const MissionMode = named(
     no_timeout_acknowledged: z.boolean().default(false),
   }),
 );
+export type MissionMode = z.infer<typeof MissionMode>;
 
 export const DiscoveryEnd = named(
   'DiscoveryEnd',
@@ -269,6 +271,7 @@ export const DiscoveryEnd = named(
     z.object({ kind: z.literal('manual') }),
   ]),
 );
+export type DiscoveryEnd = z.infer<typeof DiscoveryEnd>;
 
 export const DiscoveryMode = named(
   'DiscoveryMode',
@@ -279,6 +282,7 @@ export const DiscoveryMode = named(
     randomness: z.number().min(0).max(1).default(0.2),
   }),
 );
+export type DiscoveryMode = z.infer<typeof DiscoveryMode>;
 
 /** Mission vs discovery. Repro jobs are created by control only (findings flow), never configured by users. */
 export const Mode = named('Mode', z.discriminatedUnion('kind', [MissionMode, DiscoveryMode]));
@@ -463,6 +467,7 @@ export const Pinning = named(
     expected_to_vary: z.array(z.string()).default([]),
   }),
 );
+export type Pinning = z.infer<typeof Pinning>;
 
 export const GitHubTarget = named(
   'GitHubTarget',
@@ -477,6 +482,7 @@ export const GitHubTarget = named(
     auto_file: z.boolean().optional(),
   }),
 );
+export type GitHubTarget = z.infer<typeof GitHubTarget>;
 
 export const ProjectConfig = named(
   'ProjectConfig',
