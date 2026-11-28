@@ -248,7 +248,8 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
 
 /**
  * Keep the query cache in step with the project's live feed. After a reconnect every cached view is fetched again:
- * what happened while the feed was down never arrives as an event. Exported for tests.
+ * what happened while the feed was down never arrives as an event. When the feed closed because the session ended,
+ * who is signed in is checked again, so the sign-in form comes back. Exported for tests.
  */
 export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLive?: (live: boolean) => void): () => void {
   return api.subscribe(
@@ -256,6 +257,7 @@ export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLi
     (e) => applyLiveEvent(qc, e),
     () => void qc.invalidateQueries(),
     onLive,
+    () => void qc.invalidateQueries({ queryKey: ['getMe'] }),
   );
 }
 
@@ -272,7 +274,7 @@ export function LiveBridge() {
   if (live) return null;
   return (
     <div className="notice warn live-paused" role="status" data-testid="live-paused">
-      Live updates paused: reconnecting to control…
+      Live updates paused: reconnecting to control… If this stays, check that control is running.
     </div>
   );
 }

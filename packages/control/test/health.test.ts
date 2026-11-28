@@ -102,7 +102,9 @@ describe('control check', () => {
     const { deps } = setup({});
     const r = await checkControl(deps);
     expect(r.status).toBe('ok');
-    expect(r.metric).toMatch(/^v0\.1\.0 · DB \d+ MB · blobs \d+ MB$/);
+    expect(r.metric).toMatch(/^dev · DB \d+ MB · blobs \d+ MB$/);
+    const { deps: built } = setup({});
+    expect((await checkControl({ ...built, version: '1.2.3 (abc1234)' })).metric).toMatch(/^v1\.2\.3 \(abc1234\) · DB /);
   });
 });
 
@@ -257,6 +259,32 @@ describe('agents check', () => {
     const late = checkAgents(live);
     expect(late.status).toBe('warn');
     expect(late.detail).toContain('late heartbeat: agent-2');
+  });
+
+  it('names a running job that has sent no step for a long time', () => {
+    const { deps, clock } = setup({});
+    const now = '2026-11-24T12:00:00.000Z';
+    t.ctl.db
+      .prepare(
+        "INSERT INTO agents (id, name, platform, version, status, last_heartbeat_at, created_at) VALUES ('agt_s1', 'agent-1', 'linux-container', '0.1.0', 'busy', ?, ?)",
+      )
+      .run(now, now);
+    const run = t.ctl.runs.startRun(fixtures().project.id, {
+      fleet: [{ persona_id: 'per_explorer', count: 1, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const [job] = t.ctl.store.jobsOfRun(run.id);
+    t.ctl.db.prepare("UPDATE jobs SET status = 'running', agent_id = 'agt_s1', started_at = ? WHERE id = ?").run(now, job!.id);
+    const live = { ...deps, isConnected: () => true };
+    clock.advance(9 * 60_000);
+    // Heartbeats keep coming: only the job is stuck.
+    t.ctl.db.prepare('UPDATE agents SET last_heartbeat_at = ?').run(clock.now().toISOString());
+    expect(checkAgents(live).status).toBe('ok');
+    clock.advance(5 * 60_000);
+    t.ctl.db.prepare('UPDATE agents SET last_heartbeat_at = ?').run(clock.now().toISOString());
+    const r = checkAgents(live);
+    expect(r.status).toBe('warn');
+    expect(r.detail).toContain(`job ${job!.id} on agent-1: no step for 14 min`);
+    expect(r.fix).toContain('Stop');
   });
 
   it('is ok without connected agents when an online host has free slots (agents start per job)', () => {
