@@ -66,11 +66,9 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
     return () => {
       stack.splice(stack.indexOf(token), 1);
       if (latest.current.opts.lockScroll) document.body.style.overflow = overflow;
-      // After React has removed the dialog and applied the state that closed it (a replaced button, say).
-      queueMicrotask(() => {
-        const back = usable(opener) ? opener : latest.current.opts.returnFocus?.();
-        if (usable(back)) back.focus();
-      });
+      // The opener, or when it is gone or disabled the control that replaced it (already rendered by now).
+      const back = usable(opener) ? opener : latest.current.opts.returnFocus?.();
+      if (usable(back)) back.focus();
     };
   }, [ref, token]);
 
