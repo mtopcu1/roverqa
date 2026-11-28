@@ -150,8 +150,7 @@
   min-width: 0;
 }
 .flow-lane-bar .flow-lane-head .muted,
-.flow-lane-bar > .btn,
-.flow-lane-bar > .repro-badge-wrap {
+.flow-lane-bar > .btn {
   flex: none;
   white-space: nowrap;
 }
