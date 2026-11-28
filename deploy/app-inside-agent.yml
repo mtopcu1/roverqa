@@ -79,6 +79,7 @@ services:
       dockerfile: deploy/host/Dockerfile
     image: ${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/host:${ROVERQA_VERSION:-dev}
     restart: unless-stopped
+    init: true
     depends_on:
       bootstrap:
         condition: service_completed_successfully
