@@ -51,6 +51,8 @@ const ACTION_KIND: Record<string, string> = {
 
 export class MapEngine {
   private states = new Map<string, MatchState>();
+  /** Bumped when memberships are rewritten (`membershipEpoch`). */
+  private epoch = 0;
 
   constructor(private d: MapEngineDeps) {}
 
@@ -165,6 +167,15 @@ export class MapEngine {
   invalidate(projectId?: string): void {
     if (projectId) this.states.delete(projectId);
     else this.states.clear();
+    this.epoch++;
+  }
+
+  /**
+   * Changes whenever screen memberships may have been rewritten rather than appended to (a rebuild, an invalidation).
+   * Readers that cache what they derived from memberships (steering's element candidates) start over when it moves.
+   */
+  membershipEpoch(): number {
+    return this.epoch;
   }
 
   private vecOf(observationId: string): Float32Array | undefined {
@@ -926,6 +937,7 @@ export class MapEngine {
       while (ci < corrections.length) st.applyCorrection(corrections[ci++]!.c);
 
       this.clearDerived(projectId);
+      this.epoch++;
       for (const s of st.screens.values()) this.writeScreen(st, s, drv.id);
       for (const obsId of st.members.keys()) this.writeMember(obsId, st, drv.id);
       // Resolved pairs first: an open pair for a pair of screens the user already decided is not asked again.

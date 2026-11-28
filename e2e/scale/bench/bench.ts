@@ -181,6 +181,19 @@ const sections: Record<string, Section> = {
     run_metrics_compute: await time(() => b.ctl.runMetrics.compute(RUN, false)),
     run_report: await time(() => b.ctl.runs.report(RUN)),
   }),
+  /** What an agent waits for between steps: its shortlist (first call, then warm), and the brief a new session gets. */
+  steering: async (b) => {
+    const job = 'job_run3a';
+    const s = b.ctl.memory.steering;
+    const t0 = performance.now();
+    s.shortlist({ job_id: job, screen_id: null, limit: 5 });
+    const first = +(performance.now() - t0).toFixed(2);
+    return {
+      shortlist_first_ms: first,
+      shortlist: await time(() => s.shortlist({ job_id: job, screen_id: null, limit: 5 })),
+      brief: await time(() => s.brief(job)),
+    };
+  },
   /** 3 live-event clients that never read while 30k job events are published: heap growth and subscribers left. */
   sseStalled: async (b) => {
     const project = loadFixtureBundle().project.id;
