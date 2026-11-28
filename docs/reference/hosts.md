@@ -25,6 +25,7 @@ sequenceDiagram
 - The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600), written atomically. A credential file it can't read is renamed to `credential.json.unreadable-<ms>` and treated as missing: the supervisor joins again if it has a join token. The compose bootstrap re-adds the host only when that file is missing and the host is not online.
 - The host socket is not durable: every `host.status` carries the full container list, and control reconciles (missing containers → job failed, unknown containers → stopped).
 - Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute.
+- On SIGTERM or SIGINT (`docker stop`, Ctrl-C) the supervisor closes its socket with a normal close and exits 0 at once. Agent containers keep running; the next supervisor takes them over after its welcome.
 - Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
 
 ## Messages

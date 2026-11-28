@@ -175,6 +175,21 @@ describe('enrollment', () => {
   });
 });
 
+describe('stop', () => {
+  it('stop() closes the control socket normally and ends run()', async () => {
+    const { sup, sockets } = setup();
+    const running = sup.run({ status: false });
+    await until(() => sockets.length === 1);
+    const ws = sockets[0]!;
+    ws.open();
+    await sup.idle();
+    sup.stop();
+    await expect(running).resolves.toBeUndefined();
+    expect(ws.closed).toBe(1000);
+    expect(sockets).toHaveLength(1); // no reconnect
+  });
+});
+
 describe('compose enrollment', () => {
   it('reads the join token from ROVERQA_JOIN_TOKEN_FILE when no token is set', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'roverqa-token-'));

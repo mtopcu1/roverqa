@@ -79,16 +79,39 @@ async function main(argv: string[]): Promise<number> {
     selfContainerId: selfContainerId(),
     log,
   });
+  // As PID 1 in a container, Node has no default action for SIGTERM: without these, `docker stop` waits 10 s and
+  // SIGKILLs. Stop cleanly instead (normal close to control, no reconnect).
+  let stopped = false;
+  let wakeFatal: (() => void) | null = null;
+  const onSignal = (signal: NodeJS.Signals) => {
+    log('info', `${signal}: stopping`);
+    stopped = true;
+    sup.stop();
+    wakeFatal?.();
+  };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
   log('info', 'roverqa-host starting', { version: version(), control_url: controlUrl });
   try {
     await sup.run();
     return 0;
   } catch (e) {
     log('error', (e as Error).message);
+    if (stopped) return 0;
     // A fatal error must not crash-loop under --restart unless-stopped: wait, then exit non-zero.
-    if (e instanceof FatalError) await new Promise((r) => setTimeout(r, 60_000));
-    return 1;
+    if (e instanceof FatalError)
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, 60_000);
+        wakeFatal = () => {
+          clearTimeout(t);
+          r();
+        };
+      });
+    return stopped ? 0 : 1;
   }
 }
 
-process.exitCode = await main(process.argv.slice(2));
+const code = await main(process.argv.slice(2));
+process.exitCode = code;
+// Pending Docker long-polls (`docker wait` on agent containers) would keep the process alive: leave once logs flushed.
+setTimeout(() => process.exit(code), 200).unref();

@@ -268,7 +268,9 @@ export class Supervisor {
     const cred = await this.credential();
     const url = `${this.o.controlUrl.replace(/\/$/, '').replace(/^http/, 'ws')}${HOST_WS_PATH}`;
     const open = this.o.openSocket ?? defaultOpenSocket;
+    if (this.stopped) return CloseCode.normal;
     const ws = open(url, { authorization: `Bearer ${cred.credential}` });
+    this.socket = ws;
     const code = await new Promise<number>((resolve) => {
       ws.on('open', () => {
         this.live = ws;
@@ -290,6 +292,7 @@ export class Supervisor {
       });
     });
     this.live = null;
+    this.socket = null;
     await this.idle();
     if (code === CloseCode.revoked)
       throw new FatalError('this host was revoked in the dashboard. Remove the container; add the host again to re-enroll.');
@@ -301,7 +304,35 @@ export class Supervisor {
     return code;
   }
 
-  /** Reconnect forever with backoff (1 s → 30 s). Returns only on a fatal error or after self-update. */
+  private socket: HostSocket | null = null;
+  private stopped = false;
+  private wake: (() => void) | null = null;
+
+  /**
+   * Stop serving (SIGTERM, SIGINT): close the control socket with a normal close and end run(). Agent containers keep
+   * running; the next supervisor picks them up after its welcome.
+   */
+  stop(): void {
+    this.stopped = true;
+    this.socket?.close(CloseCode.normal, 'supervisor stopping');
+    this.wake?.();
+  }
+
+  /** Wait `ms`, or less if stop() is called. */
+  private pause(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const t = setTimeout(done, ms);
+      function done() {
+        clearTimeout(t);
+        resolve();
+      }
+      this.wake = done;
+    }).finally(() => {
+      this.wake = null;
+    });
+  }
+
+  /** Reconnect forever with backoff (1 s → 30 s). Returns on stop() and after self-update; throws on a fatal error. */
   async run(timers = { status: true }): Promise<void> {
     let delay = 1000;
     // Status doubles as the heartbeat: every heartbeat_interval_ms control asked for in welcome.
@@ -316,7 +347,7 @@ export class Supervisor {
     if (timers.status) schedule();
     try {
       await this.cleanupOldSelf();
-      for (;;) {
+      while (!this.stopped) {
         const started = Date.now();
         try {
           await this.connect();
@@ -324,9 +355,9 @@ export class Supervisor {
           if (e instanceof FatalError) throw e;
           this.log('warn', 'connection failed', { error: (e as Error).message });
         }
-        if (this.replaced) return;
+        if (this.replaced || this.stopped) return;
         if (Date.now() - started > 60_000) delay = 1000;
-        await new Promise((r) => setTimeout(r, delay));
+        await this.pause(delay);
         delay = Math.min(30_000, delay * 2);
       }
     } finally {
