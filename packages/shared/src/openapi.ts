@@ -38,7 +38,7 @@ const INPUT_REF = '#/input/';
 const refsIn = (v: Json): string[] => [...JSON.stringify(v).matchAll(/"\$ref":"([^"]+)"/g)].map((m) => m[1]!);
 
 /**
- * Request bodies in input io (D3, amended by W11): a field with a default is optional for the client. A body
+ * Request bodies in input io (D3, amended by W28): a field with a default is optional for the client. A body
  * component whose input shape differs from its output shape gets a `<Name>Input` twin, and so does every component
  * it reaches that differs; bodies point at the twin. Responses and the plain names stay in output io.
  */

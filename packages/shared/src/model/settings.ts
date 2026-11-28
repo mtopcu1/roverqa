@@ -60,7 +60,10 @@ export type PutSecretRequest = z.infer<typeof PutSecretRequest>;
 export const HealthStatus = named('HealthStatus', z.enum(['ok', 'warn', 'fail', 'unknown']));
 export type HealthStatus = z.infer<typeof HealthStatus>;
 
-export const HealthCheckKind = named('HealthCheckKind', z.enum(['control', 'vision', 'agents', 'brain', 'target', 'github', 'embedder']));
+export const HealthCheckKind = named(
+  'HealthCheckKind',
+  z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder']),
+);
 export type HealthCheckKind = z.infer<typeof HealthCheckKind>;
 
 export const HealthCheck = named(

@@ -61,3 +61,29 @@ export interface Hands {
   takeTypedMismatches?(): string[];
   close(): Promise<void>;
 }
+
+/** How long a browser gets to close before the job goes on without it. */
+export const HANDS_CLOSE_TIMEOUT_MS = 10_000;
+
+/**
+ * Close the hands, but wait at most `ms`: a browser that hangs on close must not keep a job from sending its terminal
+ * status. A browser that hangs is left running until the agent exits. Never throws.
+ */
+export async function closeWithin(hands: Hands, ms = HANDS_CLOSE_TIMEOUT_MS, log?: (msg: string) => void): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((r) => {
+    timer = setTimeout(() => r('late'), ms);
+  });
+  try {
+    const r = await Promise.race([
+      hands.close().then(
+        () => 'closed' as const,
+        () => 'closed' as const,
+      ),
+      late,
+    ]);
+    if (r === 'late') log?.(`warning: the browser did not close within ${+(ms / 1000).toFixed(1)} s; going on without it`);
+  } finally {
+    clearTimeout(timer);
+  }
+}

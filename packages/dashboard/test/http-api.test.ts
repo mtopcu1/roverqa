@@ -93,7 +93,8 @@ describe('HTTP client', () => {
     // Every option of the contract's LiveEvent union, with no list to keep by hand.
     const contractTypes = LiveEvent.options.map((o) => o.shape.type.value);
     expect([...LIVE_EVENT_TYPES].sort()).toEqual([...contractTypes].sort());
-    expect([...listeners.keys()].sort()).toEqual([...contractTypes].sort());
+    // Plus `ready`, the stream's own hello, which is not a LiveEvent.
+    expect([...listeners.keys()].sort()).toEqual([...contractTypes, 'ready'].sort());
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     listeners.get('step.created')!({ data: JSON.stringify({ type: 'step.created', step: bundle.steps[0] }) } as MessageEvent);
     listeners.get('map.updated')!({ data: JSON.stringify({ type: 'map.updated', map_version: 'bad' }) } as MessageEvent);
