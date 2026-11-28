@@ -87,6 +87,12 @@ export const START_TIMEOUT_MS = 3 * 60_000;
 export const DOCKER_DOWN_GRACE_MS = 2 * START_TIMEOUT_MS;
 /** A failed container start keeps the host out of scheduling this long (so jobs don't loop on a broken host). */
 export const START_ERROR_HOLD_MS = 5 * 60_000;
+/**
+ * A host with no frame for this long (counted from control's start at the earliest) has lost its agents: their
+ * running jobs go back to the queue. It covers the offline threshold (3 missed 15 s heartbeats) plus a grace period
+ * for a reboot or a network blip.
+ */
+export const HOST_LOST_MS = 3 * 60_000;
 /** Extra time a finished job's container gets to exit on its own before the supervisor is told to stop it. */
 const EXIT_SLACK_MS = 30_000;
 
@@ -134,7 +140,11 @@ export class Hosts {
   /** Last view sent as host.updated per host, without the fields every heartbeat changes. */
   private announced = new Map<string, string>();
 
+  /** When this control started: hosts get HOST_LOST_MS from here to reconnect after a restart. */
+  private readonly startedAt: number;
+
   constructor(private d: HostsDeps) {
+    this.startedAt = d.clock.now().getTime();
     // Everything that can change a host's view ends with announce() (host.updated for what changed), on every path.
     const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
     for (const name of MUTATIONS) {
@@ -778,6 +788,33 @@ export class Hosts {
       if (age < grace) continue;
       if (this.connected(s.host_id)) this.link!.send(s.host_id, 'agents.stop', { job_ids: [s.job_id], grace_ms: this.d.stopGraceMs() });
       else if (age > 2 * grace) this.finalize(s);
+    }
+    this.requeueLost(now);
+  }
+
+  /**
+   * A host that stays offline past HOST_LOST_MS (crashed, rebooted, cut off) never reports its agents' exits: give
+   * up its slots and send their jobs back to the queue, unless the agent itself is still connected (only the
+   * supervisor is gone). Jobs being stopped are left to end as they are.
+   */
+  private requeueLost(now: number): void {
+    const hosts = all<Row>(
+      this.d.db,
+      "SELECT DISTINCT h.id, h.name, h.last_seen_at, h.created_at FROM hosts h JOIN host_slots s ON s.host_id = h.id WHERE s.state IN ('starting', 'running')",
+    );
+    for (const h of hosts) {
+      const since = Math.max(Date.parse(h.last_seen_at ?? h.created_at), this.startedAt);
+      if (this.connected(h.id) || now - since < HOST_LOST_MS) continue;
+      for (const s of this.slots(h.id, ['starting', 'running'])) {
+        if (this.d.runs.link?.isConnected(s.agent_id)) continue;
+        const job = one<Row>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
+        const active = !!job && job.agent_id === s.agent_id && ['assigned', 'starting', 'running', 'paused'].includes(job.status);
+        if (job && job.agent_id === s.agent_id && !active) continue;
+        this.finalize(s);
+        if (!active) continue;
+        this.log('warn', 'host offline: job requeued', { host_id: h.id, job_id: s.job_id });
+        this.d.runs.onJobRejected(s.agent_id, s.job_id, `host ${h.name} offline for more than ${HOST_LOST_MS / 60_000} min`);
+      }
     }
   }
 }
