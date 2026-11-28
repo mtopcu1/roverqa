@@ -47,6 +47,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | A job fails with `job setup failed: <REASON>` or `agent error: <REASON>` | The agent couldn't prepare or run the job, often a full disk or a temp dir it can't write in its container. Free space on the agent's volumes, then start the run again. The agent takes the next job meanwhile. |
 | A job fails with `claude sent nothing for 600 s; the part was stopped` | The Claude CLI hung: no output for 10 minutes. The agent stopped it and resumed the session; after three such parts in a row, the job fails. Check the agent's network to Anthropic, then start the run again. |
 | Live feed says "No steps yet" | No run is going. Press **Launch** in the sidebar (or `L`). |
+| **Live updates paused: reconnecting to control…** at the top | The live feed lost control (restart, network drop, laptop sleep). The dashboard reconnects by itself, waiting up to 30 s between tries, then reloads what it shows. If it stays, check that control is running. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
 
