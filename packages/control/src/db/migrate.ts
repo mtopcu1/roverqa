@@ -15,6 +15,33 @@ export function openDb(path: string): Db {
   sqliteVec.load(db);
   if (path !== ':memory:') db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  return cacheStatements(db);
+}
+
+/**
+ * Cache prepared statements per connection, keyed by SQL text: `db.prepare(sql)` returns the statement prepared
+ * earlier for the same text. Preparing cost more CPU than running the statements on control's hot paths.
+ * - A cached statement that is still running an `.iterate()` is not handed out again: the caller gets a fresh one.
+ * - Least recently used statements beyond `max` are dropped (SQL with a variable number of `?` varies by text).
+ * - Callers must not change a statement's mode (`pluck`, `raw`, `expand`, `safeIntegers`): it is shared.
+ */
+export function cacheStatements(db: Db, max = 1000): Db {
+  const prepare = db.prepare.bind(db);
+  const cache = new Map<string, Database.Statement>();
+  db.prepare = ((sql: string) => {
+    const hit = cache.get(sql);
+    if (hit && !hit.busy) {
+      cache.delete(sql);
+      cache.set(sql, hit);
+      return hit;
+    }
+    const stmt = prepare(sql);
+    if (!hit) {
+      cache.set(sql, stmt);
+      if (cache.size > max) cache.delete(cache.keys().next().value!);
+    }
+    return stmt;
+  }) as Db['prepare'];
   return db;
 }
 
