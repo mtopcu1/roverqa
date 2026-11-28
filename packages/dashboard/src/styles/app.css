@@ -3776,3 +3776,13 @@ fieldset.seg {
     display: none;
   }
 }
+/* The live feed is down (LiveBridge): pinned above every page until it reconnects. */
+.live-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  max-width: min(640px, calc(100vw - 32px));
+  box-shadow: var(--shadow-popover);
+}

@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Observability (M1 hardening), batch 4
+
+| # | Decision | Reason |
+|---|---|---|
+| O15 | **A live feed that closes is reported and reopened.** When the browser's EventSource closes for good, the dashboard asks `GET /auth/me`. If the answer is `401`, the session ended: it checks who is signed in again, so the sign-in form comes back. Otherwise it shows a "Live updates paused" banner and reconnects after 1 s, doubling up to 30 s. The browser's own retries count as `connecting` and show no banner. [`dashboard/src/data/api.ts subscribe`, `dashboard/src/data/hooks.tsx LiveBridge`] | An EventSource that gets a non-200 (a `401` after the session expired, a `502` from a proxy) never retries. The Live feed and Queue then stopped updating with no sign. |
