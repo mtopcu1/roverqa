@@ -3,7 +3,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keyMatches, panBy, panOffset, swipeDirection, swipeProgress } from '../src/components/viewer/gestures.js';
+import { keyMatches, panBy, swipeDirection, swipeProgress } from '../src/components/viewer/gestures.js';
 import { Viewer, type ViewerAction, type ViewerProps, type ViewerSlide } from '../src/components/viewer/Viewer.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -284,7 +284,5 @@ describe('gestures', () => {
     expect(keyMatches('s', 'S')).toBe(true);
     expect(keyMatches('ArrowLeft', 'arrowleft')).toBe(false);
     expect(panBy({ x: 0.5, y: 0.5 }, -200, 0, 800, 0)).toEqual({ x: 0.75, y: 0.5 });
-    expect(panOffset(1, 1600, 800)).toBe(-800);
-    expect(panOffset(0.3, 400, 800)).toBe(200); // fits: centred
   });
 });

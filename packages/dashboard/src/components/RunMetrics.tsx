@@ -10,7 +10,7 @@ import { Card, Empty, ErrorNote } from './ui.js';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-export function useRunMetrics(projectId: string | null, limit = 10) {
+function useRunMetrics(projectId: string | null, limit = 10) {
   return useQ('listRunMetrics', projectId ? { params: { project_id: projectId }, query: { limit } } : null, { refetchInterval: 60_000 });
 }
 

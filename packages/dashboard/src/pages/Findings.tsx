@@ -72,9 +72,9 @@ export function FindingsPage() {
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? id;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
-  const sync = useM('syncIssues', ['listFindings', 'getFinding', 'getProject']);
+  const sync = useM('syncIssues');
   // Backfill: findings confirmed before the repro cause analysis existed get it in the background.
-  const backfill = useM('backfillReproAnalysis', ['listFindings', 'getFinding']);
+  const backfill = useM('backfillReproAnalysis');
   const hasGithub = !!project.data?.github;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per project and page load.
   useEffect(() => {
@@ -236,7 +236,7 @@ function FindingDetail({
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const runs = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
-  const action = useM('findingAction', ['listFindings', 'getFinding']);
+  const action = useM('findingAction');
   const fileIssue = useFileIssue();
   const [filed, setFiled] = useState<FileIssueResult | null>(null);
   const file = () =>
