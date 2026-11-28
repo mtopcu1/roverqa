@@ -14,6 +14,7 @@ import {
   checkControl,
   checkEmbedder,
   checkGitHub,
+  checkHosts,
   checkTarget,
   checkVision,
   SETUP_TOKEN_FIX,
@@ -127,6 +128,7 @@ export class HealthService {
         }),
       ),
       { id: 'agents', kind: 'agents', name: 'Agents', run: () => checkAgents(this.d) },
+      { id: 'hosts', kind: 'hosts', name: 'Hosts', run: () => checkHosts(this.d) },
       {
         id: 'brain',
         kind: 'brain',

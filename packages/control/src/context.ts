@@ -297,6 +297,7 @@ export class Control {
           const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
           return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
         },
+        hosts: () => this.hosts.list(),
         visionActive: () => this.runs.visionLoad(),
         periodicFailures: () => this.periodic.failing(),
         dataDir,

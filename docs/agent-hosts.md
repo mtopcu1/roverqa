@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-26
+reviewed: 2026-11-28
 ---
 
 # Agent hosts
@@ -154,6 +154,8 @@ docker logs roverqa-host 2>&1 | grep -E '"(joined control|connected to control)"
 
 You should see `joined control` (first start only) and `connected to control`. While a run is going, `docker ps --filter label=io.roverqa.kind=agent` lists one container per job.
 
+**Settings → Health → Hosts** turns `ok` once every host you added is **online**. It names each host that isn't, with the reason and the fix from the host menu.
+
 ## Day-to-day
 
 Each host row in **Settings → Agents & hosts** has a menu:
@@ -225,6 +227,8 @@ flowchart LR
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
+| Health: Hosts `fail` or `warn`: `<HOST>: the supervisor is not connected` | The host can't reach control or its container stopped. On that machine: `docker ps` and `docker logs roverqa-host`. The Agents row then points at the same host. |
+| Health: Agents `warn`, late heartbeat, fix `docker logs … roverqa-agent-<JOB_ID>` | Run that command on the agent's host: the agent container is named after its job. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
 | `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |
 | Agent steps fail with vision `401` | The vision key isn't a secret yet. Store it in **Settings → Secrets** and pick it in **Settings → Vision models** ([settings.md](settings.md)). |

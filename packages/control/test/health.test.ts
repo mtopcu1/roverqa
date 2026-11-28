@@ -10,6 +10,7 @@ import {
   checkControl,
   checkEmbedder,
   checkGitHub,
+  checkHosts,
   checkTarget,
   checkVision,
   VISION_CALL_MAX_TOKENS,
@@ -270,6 +271,63 @@ describe('agents check', () => {
   });
 });
 
+describe('hosts check', () => {
+  /** A host created in the dashboard; `join` runs its join command but the supervisor stays disconnected. */
+  const addHost = async (name: string, join: boolean) => {
+    const created = await t.call('POST', '/api/v1/hosts', {
+      name,
+      platform: 'docker',
+      max_agents: 2,
+      agent_image: 'registry.example.com/app-rover:1',
+    });
+    expect(created.status).toBe(201);
+    if (join)
+      t.ctl.hosts.join({
+        join_token: created.body.join_token.secret,
+        hostname: `${name}.local`,
+        platform: 'docker',
+        supervisor_version: '0.1.0',
+      });
+    return created.body.host.id as string;
+  };
+  const hostsDeps = () => (t.ctl.health as unknown as { d: CheckDeps }).d;
+
+  it('is ok without hosts, and fails naming each host that is offline or never joined, with its fix', async () => {
+    setup({});
+    expect(checkHosts(hostsDeps())).toMatchObject({ status: 'ok', detail: 'no hosts added' });
+    await addHost('box1', true);
+    await addHost('box2', false);
+    const r = checkHosts(hostsDeps());
+    expect(r.status).toBe('fail');
+    expect(r.detail).toContain('box1: the supervisor is not connected');
+    expect(r.detail).toContain('box2: waiting for the host to connect with its join token');
+    expect(r.fix).toContain('docker logs roverqa-host');
+    expect(r.metric).toBe('0/2 online');
+  });
+
+  it('the Agents row points at the offline host instead of saying "add a host"', async () => {
+    setup({});
+    await addHost('box1', true);
+    const r = checkAgents(hostsDeps());
+    expect(r.status).toBe('warn');
+    expect(r.detail).toBe('no agent connected · host box1: the supervisor is not connected (see Hosts)');
+    expect(r.fix).not.toContain('add a host');
+    expect(r.fix).toContain('docker logs roverqa-host');
+  });
+
+  it("names the late agent's container when a host started it", () => {
+    const { deps } = setup({});
+    t.ctl.db
+      .prepare(
+        "INSERT INTO agents (id, name, platform, version, status, current_job_id, host_id, last_heartbeat_at, created_at) VALUES ('agt_late01', 'agent-late', 'linux-container', '0.1.0', 'busy', 'job_abc123', 'hst_box1', ?, ?)",
+      )
+      .run('2026-11-24T11:50:00.000Z', '2026-11-24T11:50:00.000Z');
+    const r = checkAgents({ ...deps, isConnected: () => true });
+    expect(r.status).toBe('warn');
+    expect(r.fix).toBe("docker logs --tail 50 roverqa-agent-job_abc123   # agent agent-late misses heartbeats; run it on the agent's host");
+  });
+});
+
 describe('Claude token check', () => {
   it('warns when the secret is missing, validates once and caches by token', async () => {
     const { deps, put, validations, clock } = setup({});
@@ -501,13 +559,14 @@ describe('health service and API', () => {
       ['control', 'ok'],
       ['vision:vep_localgpu', 'ok'],
       ['agents', 'warn'],
+      ['hosts', 'ok'],
       ['brain', 'ok'],
       ['target:prj_taskboard', 'ok'],
       ['github:prj_taskboard', 'fail'],
       ['embedder', 'ok'],
     ]);
     for (const c of report.checks) if (c.status !== 'ok') expect(c.fix, c.id).toBeTruthy();
-    expect(report.summary).toMatchObject({ status: 'fail', ok: 5, warn: 1, fail: 1 });
+    expect(report.summary).toMatchObject({ status: 'fail', ok: 6, warn: 1, fail: 1 });
     expect(report.summary.problems.map((p) => p.check_id)).toEqual(['github:prj_taskboard', 'agents']);
     expect(events.filter((e) => e.type === 'health.updated')).toHaveLength(1);
 

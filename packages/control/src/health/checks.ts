@@ -2,7 +2,7 @@
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
 import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
-import type { HealthStatus, ProjectConfig, VisionEndpoint } from '@roverqa/shared';
+import { type HealthStatus, type Host, MANUAL_HOST_ID, type ProjectConfig, type VisionEndpoint } from '@roverqa/shared';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -34,6 +34,8 @@ export interface CheckDeps {
   isConnected: (agentId: string) => boolean;
   /** Agent hosts that are online and take jobs: free slots start agents on demand. */
   hostSlots?: () => { hosts: number; free: number };
+  /** Every host as the Hosts page shows it (status and problem), the manual pseudo-host included. */
+  hosts?: () => Host[];
   /** Periodic tasks that are failing right now (util/periodic.ts). */
   periodicFailures?: () => PeriodicFailure[];
   /** Active jobs per vision endpoint, counting jobs sent to a fallback (Runs.visionLoad). */
@@ -303,7 +305,7 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
 export function checkAgents(d: CheckDeps): CheckResult {
   const hbMs = d.settings.get().timeouts.heartbeat_ms;
   const now = d.clock.now().getTime();
-  const rows = all<Row>(d.db, "SELECT id, name, status, last_heartbeat_at FROM agents WHERE status != 'offline'");
+  const rows = all<Row>(d.db, "SELECT id, name, status, current_job_id, host_id, last_heartbeat_at FROM agents WHERE status != 'offline'");
   const connected = rows.filter((r) => d.isConnected(r.id));
   const hosts = d.hostSlots?.() ?? { hosts: 0, free: 0 };
   if (connected.length === 0 && hosts.free > 0)
@@ -312,6 +314,18 @@ export function checkAgents(d: CheckDeps): CheckResult {
       detail: `no agent connected · ${hosts.free} free slot${hosts.free === 1 ? '' : 's'} on ${hosts.hosts} host${hosts.hosts === 1 ? '' : 's'} (agents start per job)`,
       metric: null,
     };
+  // Hosts exist but none takes jobs: say which one and why rather than "add a host".
+  const broken = enrolledHosts(d).filter((h) => h.status !== 'online');
+  if (connected.length === 0 && hosts.hosts === 0 && broken.length > 0) {
+    const h = broken[0]!;
+    const more = broken.length > 1 ? ` (+${broken.length - 1} more)` : '';
+    return {
+      status: 'warn',
+      detail: `no agent connected · host ${h.name}: ${h.problem?.message ?? h.status}${more} (see Hosts)`,
+      metric: null,
+      fix: h.problem?.fix ?? 'Open Hosts and check the host menu.',
+    };
+  }
   if (connected.length === 0)
     return {
       status: 'warn',
@@ -334,9 +348,40 @@ export function checkAgents(d: CheckDeps): CheckResult {
       status: 'warn',
       detail: `${detail} · late heartbeat: ${stale.map((r) => r.name).join(', ')}`,
       metric,
-      fix: `docker logs --tail 50 <AGENT_CONTAINER>   # agent ${stale[0]!.name} misses heartbeats`,
+      fix: agentLogsFix(stale[0]!),
     };
   return { status: 'ok', detail, metric };
+}
+
+/** A host's supervisor names each agent container after its job (host AGENT_CONTAINER_PREFIX). */
+const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
+
+function agentLogsFix(r: Row): string {
+  const why = `# agent ${r.name} misses heartbeats`;
+  if (r.host_id && r.host_id !== MANUAL_HOST_ID && r.current_job_id)
+    return `docker logs --tail 50 ${AGENT_CONTAINER_PREFIX}${r.current_job_id}   ${why}; run it on the agent's host`;
+  return `docker logs --tail 50 <AGENT_CONTAINER>   ${why}`;
+}
+
+const enrolledHosts = (d: CheckDeps): Host[] => (d.hosts?.() ?? []).filter((h) => h.id !== MANUAL_HOST_ID);
+
+// ------------------------------------------------------------------------------------------- hosts
+
+/** One row for all hosts: ok when each one added takes jobs; names every host that doesn't, with its fix. */
+export function checkHosts(d: CheckDeps): CheckResult {
+  const hosts = enrolledHosts(d);
+  if (hosts.length === 0) return { status: 'ok', detail: 'no hosts added', metric: null };
+  const online = hosts.filter((h) => h.status === 'online');
+  const broken = hosts.filter((h) => h.status !== 'online');
+  const free = online.filter((h) => !h.draining).reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0);
+  const metric = `${online.length}/${hosts.length} online${online.length ? ` · ${free} free slot${free === 1 ? '' : 's'}` : ''}`;
+  if (broken.length === 0) return { status: 'ok', detail: hosts.map((h) => h.name).join(', '), metric };
+  return {
+    status: online.length === 0 ? 'fail' : 'warn',
+    detail: broken.map((h) => `${h.name}: ${h.problem?.message ?? h.status}`).join(' · '),
+    metric,
+    fix: broken.map((h) => `${h.name}: ${h.problem?.fix ?? 'open the host menu on Hosts'}`).join(' · '),
+  };
 }
 
 // ------------------------------------------------------------------------------------------- brain
