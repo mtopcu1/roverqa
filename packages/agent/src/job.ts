@@ -12,6 +12,7 @@ import { BrainUsageMeter } from './brain/usage.js';
 import type { ControlLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
 import { startToolBridge } from './mcp/bridge.js';
+import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
 import type { Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -82,6 +83,11 @@ export class JobRunner {
     this.jobId = d.assignment.job.id;
   }
 
+  /** Set when the job is ended from inside (repeated vision failures): the job fails with this detail. */
+  private failure: string | null = null;
+  /** Warnings for control's log, with this job's id; rate-limited so a failing loop can't flood control. */
+  private readonly toControl = rateLimited((line) => this.d.link.sendLog?.('warn', line, this.jobId));
+
   private log(m: string): void {
     this.d.log?.(m);
   }
@@ -118,9 +124,19 @@ export class JobRunner {
     const work = this.d.workDir ?? mkdtempSync(path.join(tmpdir(), 'roverqa-job-'));
     const brainCwd = path.join(work, 'brain-cwd');
     mkdirSync(brainCwd, { recursive: true });
+    const failures = new ToolFailures({
+      endpointName: () => this.d.vision.endpoint.name,
+      report: this.toControl,
+      onGiveUp: (why) => {
+        this.failure = why;
+        this.log(why);
+        this.stop(a.timeouts.stop_grace_ms);
+      },
+    });
     const bridge = await startToolBridge(
       () => this.host,
       (m) => this.log(m),
+      failures,
     );
     const mcpConfigPath = path.join(work, 'mcp.json');
     writeFileSync(
@@ -168,7 +184,10 @@ export class JobRunner {
         handover = r.brain.lastText;
       }
       const end = brainResult?.endReason;
-      if (this.stopped || end === 'stopped') {
+      if (this.failure) {
+        status = 'failed';
+        detail = this.failure;
+      } else if (this.stopped || end === 'stopped') {
         status = 'cancelled';
         detail = 'stopped';
       } else if (end === 'error') {

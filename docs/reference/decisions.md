@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Observability (M1 hardening), batch 3
+
+| # | Decision | Reason |
+|---|---|---|
+| O13 | **Repeated vision failures end the job, and each tool failure reaches control.** The agent counts vision failures in a row per job (a tool call that works resets it). After 5, it refuses further tool calls and fails the job with `vision endpoint <name> failing: <status> <message>` and what to check. Every tool failure is sent to control as a `log` frame with the job id, at most 20 per minute per job. [`agent/src/mcp/tool-failures.ts`, `agent/src/mcp/bridge.ts`, `agent/src/job.ts`] | A vision outage mid-job left only a line on the agent's stderr: the live feed stopped, the job ran to its deadline, and its outcome said nothing about vision. |

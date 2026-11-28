@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-27
+reviewed: 2026-11-28
 ---
 
 # Troubleshooting
@@ -54,6 +54,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
+| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
 | Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
 
 ## Your app

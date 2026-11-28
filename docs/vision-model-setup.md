@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-28
 ---
 
 # Vision model setup
@@ -115,6 +115,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK). |
+| Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. Fix the cause in the status (the rows above), check **Settings → Health → Vision**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |
 | Many missed clicks (`act_failed`) | Check locate accuracy with `roverqa-agent doctor`; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
 
 More: [troubleshooting.md](troubleshooting.md).
