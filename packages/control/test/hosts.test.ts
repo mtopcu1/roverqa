@@ -572,7 +572,10 @@ describe('vision endpoint limits', () => {
     expect(starts()).toHaveLength(1);
     const placed = starts()[0]!.payload.agents[0].job_id as string;
     const all = t.ctl.db.prepare("SELECT id FROM jobs WHERE project_id = 'prj_taskboard'").all() as { id: string }[];
-    expect(all.filter((r) => job(r.id).status === 'queued')).toHaveLength(1);
+    const waiting = all.filter((r) => job(r.id).status === 'queued');
+    expect(waiting).toHaveLength(1);
+    // The Queue page says why it waits (O8).
+    expect(t.ctl.runs.waitReason(waiting[0]!.id)?.code).toBe('vision_busy');
 
     // The first job ends: the endpoint has room again.
     t.ctl.runs.onJobStatus(job(placed).agent_id!, placed, 'completed', 'done');
@@ -662,6 +665,29 @@ describe('revoke and remove', () => {
     expect(after.update).toMatchObject({ state: 'done', detail: 'now 0.2.0' });
     link.connected.delete(hostId);
     expect((await t.call('POST', `/api/v1/hosts/${hostId}/doctor`)).status).toBe(409);
+  });
+
+  it('a self-update to the same version string is done once the new supervisor says hello', async () => {
+    const { t, link, enroll } = setup();
+    const hostId = await enroll('buildbox', 1);
+    const before = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body.version;
+    await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: null });
+    const req = link.of('host.update').at(-1)!.payload.request_id;
+    t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'restarting', detail: null });
+    t.ctl.hosts.onHello(hostId, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: hostId,
+      supervisor_version: before,
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(new Date().toISOString()),
+      docker: dockerOk,
+      containers: [],
+    });
+    expect((await t.call('GET', `/api/v1/hosts/${hostId}`)).body.update).toMatchObject({
+      state: 'done',
+      detail: `restarted, still ${before}`,
+    });
   });
 });
 
@@ -800,6 +826,62 @@ class FakeSupervisor {
 }
 
 describe('host WebSocket (real server)', () => {
+  it('an agent control rejects (old protocol) fails its job with that reason, not as a network problem', async () => {
+    const clock = new ManualClock();
+    const logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    const srv = await serverControl({ helloTimeoutMs: 500, clock, log: (level, msg, extra) => logs.push({ level, msg, extra }) });
+    cleanup = srv.cleanup;
+    const ctl = srv.control;
+    appPerAgent(ctl);
+    const link = new RecordingLink();
+    ctl.hosts.link = link;
+    const created = ctl.hosts.create({ name: 'buildbox', platform: 'docker', max_agents: 1, agent_image: IMAGE });
+    const hostId = created.host.id;
+    ctl.hosts.join({ join_token: created.join_token.secret, hostname: 'buildbox.local', platform: 'docker', supervisor_version: '0.1.0' });
+    link.connected.add(hostId);
+    const now = () => clock.now().toISOString();
+    ctl.hosts.onHello(hostId, {
+      protocol_version: HOST_PROTOCOL_VERSION,
+      host_id: hostId,
+      supervisor_version: '0.1.0',
+      platform: 'docker',
+      hostname: 'buildbox.local',
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [],
+    });
+    ctl.hosts.onDoctorResult(hostId, link.of('doctor.run').at(-1)?.payload.request_id ?? 'x', {
+      ran_at: now(),
+      status: 'ok',
+      checks: [{ check: 'docker', status: 'ok', detail: 'reachable', fix: null }],
+    });
+    ctl.runs.startRun('prj_taskboard', {
+      fleet: [{ persona_id: 'per_explorer', count: 1, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const launch = link.of('agents.start').at(-1)!.payload.agents[0];
+    ctl.hosts.onAgentsStarted(hostId, [{ job_id: launch.job_id, container_id: 'c1', error: null }]);
+
+    // The container's agent is from an older image: control refuses its protocol.
+    const agent = new FakeAgent({ url: srv.url, token: launch.agent_token, name: launch.agent_name, protocolVersion: 999 });
+    await agent.connect().catch(() => {});
+    expect(await agent.waitClose()).toBe(CloseCode.versionUnsupported);
+    expect(logs.filter((l) => l.msg === 'agent rejected')).toEqual([
+      expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ code: 'version_unsupported' }) }),
+    ]);
+
+    clock.advance(START_TIMEOUT_MS + 1);
+    ctl.hosts.onStatus(hostId, {
+      resources: resources(now()),
+      docker: dockerOk,
+      containers: [{ container_id: 'c1', job_id: launch.job_id, image: IMAGE, state: 'running', exit_code: null }],
+    });
+    const job = ctl.store.job(launch.job_id);
+    expect(job.status).toBe('failed');
+    expect(job.outcome_summary).toContain('control rejected the agent: protocol 999 is not supported');
+    expect(job.outcome_summary).toContain('agent image');
+    expect(job.outcome_summary).not.toContain('ROVERQA_AGENT_CONTROL_URL');
+  });
+
   it('join → hello/welcome → doctor → agents.start → agent gets its job → revoke closes both sockets', async () => {
     const srv = await serverControl({ helloTimeoutMs: 500 });
     cleanup = srv.cleanup;
