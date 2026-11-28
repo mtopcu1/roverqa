@@ -2,16 +2,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  type AgentSession,
-  claudeCliMissingDetail,
-  errorMessage,
-  type JobAssignment,
-  MCP_TOOL_NAMES,
-  type UsageRecord,
-} from '@roverqa/shared';
+import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
-import { findClaudeCli } from './brain/find-cli.js';
+import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, brainErrorKind, claudeEnv } from './brain/runner.js';
@@ -188,7 +181,7 @@ export class JobRunner {
       }
     }
     // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
-    // opens or the app resets. Control shows the same reason on Settings → Health (CLAUDE_CLI_MISSING_PREFIX).
+    // opens or the app resets. Control shows the same reason on Settings → Health.
     if (!findClaudeCli(this.d.claudeBin, env)) {
       releaseSecrets();
       const detail = claudeCliMissingDetail(this.d.claudeBin);

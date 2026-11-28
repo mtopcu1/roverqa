@@ -2,8 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CLAUDE_CLI_DOC, errorMessage, makeLogger } from '@roverqa/shared';
+import { errorMessage, makeLogger } from '@roverqa/shared';
 import { runAgent } from './agent.js';
+import { CLAUDE_CLI_DOC } from './brain/find-cli.js';
 import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
 import { bridgeHandler } from './mcp/bridge.js';

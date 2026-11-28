@@ -1,7 +1,21 @@
-// Where the Claude CLI is, without running it: the agent image does not include it (docs/quickstart.md), so a job
-// checks before it opens a browser or resets the app.
+// The Claude CLI that runs the brain. The agent image does not include it: the user adds it in their own image
+// (docs/quickstart.md). A job checks for it before it opens a browser or resets the app.
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
+
+/** The doc section that shows how to add the Claude CLI to the agent image. */
+export const CLAUDE_CLI_DOC = 'docs/quickstart.md#add-the-claude-cli-to-the-agent-image';
+
+/**
+ * The job detail when the agent has no Claude CLI. Control matches its start ("Claude CLI not found") to fail the
+ * Agents row on Settings → Health (control/src/health/service.ts CLAUDE_CLI_MISSING): keep the two in step.
+ */
+export function claudeCliMissingDetail(bin: string): string {
+  return (
+    `Claude CLI not found on this agent (looked for \`${bin}\`). The Rover agent image does not include it: ` +
+    `add it to your agent image (${CLAUDE_CLI_DOC}) or set ROVERQA_CLAUDE_BIN to its path, then start the run again.`
+  );
+}
 
 function executable(file: string): boolean {
   try {

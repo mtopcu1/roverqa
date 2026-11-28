@@ -1,13 +1,8 @@
 // `roverqa-agent doctor`: checks the machine can run a job and prints a table with a fix for each failed row.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import {
-  CLAUDE_CLI_DOC,
-  errorMessage,
-  MIN_VISION_CONTEXT_TOKENS,
-  RECOMMENDED_VISION_CONTEXT_TOKENS,
-  type VisionEndpoint,
-} from '@roverqa/shared';
+import { errorMessage, MIN_VISION_CONTEXT_TOKENS, RECOMMENDED_VISION_CONTEXT_TOKENS, type VisionEndpoint } from '@roverqa/shared';
+import { CLAUDE_CLI_DOC } from './brain/find-cli.js';
 import { solidPng } from './image/png.js';
 import { VisionClient } from './vision/client.js';
 

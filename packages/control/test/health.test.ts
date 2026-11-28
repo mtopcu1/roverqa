@@ -1,6 +1,6 @@
 // Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
 // embedder. No network.
-import { claudeCliMissingDetail, HealthReport, HealthSummary, type LiveEvent, VisionEndpoint } from '@roverqa/shared';
+import { HealthReport, HealthSummary, type LiveEvent, VisionEndpoint } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAppSecret } from '../src/github/app/credentials.js';
 import type { CheckDeps } from '../src/health/checks.js';
@@ -471,7 +471,10 @@ describe('Agents row: Claude CLI missing on an agent', () => {
     const before = agentsRow().status;
     expect(before).not.toBe('fail');
 
-    const job = failedJob(claudeCliMissingDetail('claude'));
+    // What the agent sends (agent/src/brain/find-cli.ts claudeCliMissingDetail).
+    const job = failedJob(
+      'Claude CLI not found on this agent (looked for `claude`). The Rover agent image does not include it: add it to your agent image (docs/quickstart.md#add-the-claude-cli-to-the-agent-image) or set ROVERQA_CLAUDE_BIN to its path, then start the run again.',
+    );
     t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job });
     const row = agentsRow();
     expect(row.status).toBe('fail');

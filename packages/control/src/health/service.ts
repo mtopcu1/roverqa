@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger } from '@roverqa/shared';
-import { CLAUDE_CLI_DOC, CLAUDE_CLI_MISSING_PREFIX, errorMessage } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
 import { all } from '../store/rows.js';
@@ -31,9 +31,10 @@ const BRAIN_CACHE_PERIODIC_MS = 3600_000;
  */
 export const BRAIN_AUTH_FAILURE = /^Claude token missing or invalid\b/;
 
-/** An agent ended a job because it has no Claude CLI (agent `claudeCliMissingDetail`). */
-const CLAUDE_CLI_MISSING = new RegExp(`^${CLAUDE_CLI_MISSING_PREFIX}\\b`);
-const CLAUDE_CLI_FIX = `Add the Claude CLI to the agent image (${CLAUDE_CLI_DOC}), or set ROVERQA_CLAUDE_BIN on the agent to its path; then start the run again.`;
+/** An agent ended a job because it has no Claude CLI (agent `claudeCliMissingDetail` in brain/find-cli.ts). */
+const CLAUDE_CLI_MISSING = /^Claude CLI not found\b/;
+const CLAUDE_CLI_FIX =
+  'Add the Claude CLI to the agent image (docs/quickstart.md#add-the-claude-cli-to-the-agent-image), or set ROVERQA_CLAUDE_BIN on the agent to its path; then start the run again.';
 
 interface CliMissing {
   detail: string;
