@@ -556,9 +556,11 @@ export class Hosts {
     }
   }
 
-  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null): void {
+  onAgentExited(hostId: string, jobId: string, exitCode: number | null, detail: string | null, containerId?: string): void {
     const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ? AND host_id = ?', jobId, hostId);
     if (!s) return;
+    // A late exit of the job's previous container (the job was requeued and placed again) is not this slot's.
+    if (containerId && s.container_id && s.container_id !== containerId) return;
     this.containerGone(s, exitCode, detail);
     // A slot is free now: start the next queued job at once, not on the next periodic tick.
     this.d.runs.tick();
