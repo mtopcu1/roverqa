@@ -97,6 +97,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | AS1 | **A stop always ends a repro job.** `job.stop` reaches the brain runner of a repro attempt too. If the repro still hasn't returned when the stop grace is over, the agent sends `job.status failed` ("the repro did not stop within N s") and the job ends there. [`agent/src/job.ts`, `agent/src/repro/index.ts`] | A browser call stuck on a modal or a hung brain call never returns. The job then stayed `running` and the agent kept heartbeating it as busy. |
+| AS2 | **The reconnect backoff resets only on progress:** when control acks a seq it hadn't acked before, or when the agent has nothing to resend. A welcome alone doesn't reset it. [`agent/src/transport/client.ts`] | Control closing on the same frame each time (4006) made the agent reconnect about once a second, for ever, without a heartbeat. |
 
 ## Control (M1 W1)
 
