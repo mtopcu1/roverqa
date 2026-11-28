@@ -79,6 +79,14 @@ You should see all Vitest tests pass, then `28 passed` from Playwright in well u
 | A component colour doesn't change with the theme | It uses a raw colour. Use a `var(--…)` token from `tokens.css`; `pnpm test` lists every raw colour it finds. |
 | Sidebar shows a warning under **System** | A health check failed. Open **Settings › Health**; each failing row has a copyable fix. |
 
+## UI rules
+
+| Rule | Example |
+|---|---|
+| Never render an action the user can't use now. Hide it, or show what to do instead. Don't grey it out with no reason. | **Stop run** appears only while a run is going. With no project, the sidebar shows **Create a project** instead of **Launch**. |
+| A button may be disabled only while its own request runs, or while its form isn't valid yet. | **Save** while saving; **Add credential** until name and value are set. |
+| A failed action shows control's message next to it. | `stopRun failed with HTTP 500` under the page head. |
+
 ## Reference
 
 | Script | What it does |

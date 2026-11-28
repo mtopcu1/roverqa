@@ -113,6 +113,18 @@ Same for all three modes:
 | Jobs fail with "never connected" | Agent containers can't reach control: `ROVERQA_AGENT_NETWORK` or `ROVERQA_AGENT_CONTROL_URL`. |
 | Host **degraded** | Docker socket not mounted, or the agent image isn't set or isn't on the host ([set it](agent-hosts.md#set-the-agent-image)). |
 
+## Dashboard
+
+| Symptom | Fix |
+|---|---|
+| The window says **Connecting to control…**, then **Control is not answering** | The browser reaches the dashboard but not control's API, or control hangs. Check `docker compose -f deploy/docker-compose.yml ps` and control's log, then press **Retry**. Behind a reverse proxy, check that it forwards `/api`. |
+| A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
+| The window says **Cannot reach control.** with **Retry** | Control's first answer was an error, not a login prompt: control is down, restarting, or a proxy in front of it fails. Check `docker compose -f deploy/docker-compose.yml logs control`, then press **Retry**. |
+| The login form comes back while you work | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
+| A red note under a button, e.g. `stopRun failed with HTTP 500` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. |
+| **Something went wrong** with an error message instead of a page | The page hit a bug while drawing. Press **Back to Overview** or **Reload**, and report the message shown. |
+| A button you expect is missing (**Stop run**, **Export**, **Run doctor**, …) | It shows only when it can work: a run is going, the map has screens, the host is connected. With no project, the sidebar shows **Create a project** instead of **Launch**. |
+
 ## Start over
 
 ```bash
