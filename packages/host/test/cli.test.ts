@@ -59,4 +59,10 @@ describe('roverqa-host process', () => {
     expect(r.code).toBe(0);
     expect(r.ms).toBeLessThan(2000);
   }, 25_000);
+
+  it('a bad ROVERQA_AGENT_SHM_MB stops the start with exit 2 and names the variable', async () => {
+    const r = await signalAfter(/^$/, 'SIGTERM', { ROVERQA_CONTROL_URL: 'http://127.0.0.1:9', ROVERQA_AGENT_SHM_MB: 'abc' });
+    expect(r.code).toBe(2);
+    expect(r.out).toContain('ROVERQA_AGENT_SHM_MB');
+  }, 25_000);
 });

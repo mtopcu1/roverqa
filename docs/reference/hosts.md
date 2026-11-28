@@ -93,7 +93,11 @@ On every connect, the supervisor removes agent and doctor containers with its ho
 | `ROVERQA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket inside the supervisor container |
 | `ROVERQA_AGENT_CONTROL_URL` | `ROVERQA_CONTROL_URL` | Control URL for agent containers (and the doctor), if it differs |
 | `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers. `self`: the supervisor container's own network (compose) |
-| `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers (Chromium needs more than Docker's 64 MB) |
+| `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers in MB, 64 to 65536 (Chromium needs more than Docker's 64 MB) |
+| `ROVERQA_SELF_CONTAINER` | (found in `/proc`) | This supervisor's container id, for self-update. Set it only if the supervisor can't find its own container |
+
+> [!NOTE]
+> A bad value (a URL that isn't http(s), a non-number `ROVERQA_AGENT_SHM_MB`) stops the supervisor at start with exit code 2 and `bad environment: <VARIABLE>: <reason>` in its log.
 
 Control side: `ROVERQA_HOST_IMAGE` (default `roverqa/host:latest`) is the image the **Add host** command uses.
 

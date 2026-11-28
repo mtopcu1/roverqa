@@ -31,6 +31,8 @@ import { type ContainerSummary, type Docker, DockerError, imageRepository } from
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
+/** How long serve() waits after a fatal error before it returns. */
+export const FATAL_WAIT_MS = 60_000;
 export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
 /**
  * An agents.start that isn't done after this (mostly: a slow image pull) is reported as failed and its container is
@@ -100,6 +102,8 @@ export interface SupervisorOptions {
   now?: () => Date;
   /** Monotonic milliseconds for durations (default Date.now). */
   clock?: () => number;
+  /** Wait `ms` (reconnect backoff, fatal wait). Default: a timer. */
+  sleep?: (ms: number) => Promise<void>;
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -319,17 +323,38 @@ export class Supervisor {
   }
 
   /** Wait `ms`, or less if stop() is called. */
-  private pause(ms: number): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const t = setTimeout(done, ms);
-      function done() {
-        clearTimeout(t);
-        resolve();
-      }
-      this.wake = done;
-    }).finally(() => {
-      this.wake = null;
+  private async pause(ms: number): Promise<void> {
+    if (this.stopped) return;
+    let timer: NodeJS.Timeout | undefined;
+    const sleep =
+      this.o.sleep?.(ms) ??
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+      });
+    const woken = new Promise<void>((r) => {
+      this.wake = r;
     });
+    try {
+      await Promise.race([sleep, woken]);
+    } finally {
+      clearTimeout(timer);
+      this.wake = null;
+    }
+  }
+
+  /**
+   * run(), for the CLI: 0 after stop() or self-update. After a fatal error, log it and wait FATAL_WAIT_MS before
+   * returning 1, so `--restart unless-stopped` doesn't crash-loop; stop() during the wait returns 0.
+   */
+  async serve(): Promise<0 | 1> {
+    try {
+      await this.run();
+      return 0;
+    } catch (e) {
+      this.log('error', (e as Error).message);
+      if (e instanceof FatalError) await this.pause(FATAL_WAIT_MS);
+      return this.stopped ? 0 : 1;
+    }
   }
 
   /** Reconnect forever with backoff (1 s → 30 s). Returns on stop() and after self-update; throws on a fatal error. */
@@ -348,7 +373,7 @@ export class Supervisor {
     try {
       await this.cleanupOldSelf();
       while (!this.stopped) {
-        const started = Date.now();
+        const started = this.clock();
         try {
           await this.connect();
         } catch (e) {
@@ -356,7 +381,7 @@ export class Supervisor {
           this.log('warn', 'connection failed', { error: (e as Error).message });
         }
         if (this.replaced || this.stopped) return;
-        if (Date.now() - started > 60_000) delay = 1000;
+        if (this.clock() - started > 60_000) delay = 1000;
         await this.pause(delay);
         delay = Math.min(30_000, delay * 2);
       }
