@@ -1,7 +1,7 @@
 // Queue: what Rover works on now and next. Running findings first (with Watch live), then the queue in the order
 // agents take it, with up / down / Run next; explore and discovery jobs listed apart. Moves show at once and are
 // corrected by control's answer (or rolled back when it refuses).
-import { type FindingPriorityRequest, type Pipeline, type PipelineFinding, statusLine } from '@roverqa/shared';
+import { type FindingPriorityRequest, type Pipeline, type PipelineFinding, queuedLine, statusLine } from '@roverqa/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -117,7 +117,7 @@ export function Queue() {
                       </span>
                       <span className="meta">
                         {j.state === 'queued'
-                          ? `Queued · position ${j.position}`
+                          ? queuedLine(j.position, j.wait_reason)
                           : j.agent_id
                             ? `Running on ${agentName(j.agent_id)} · started ${relTime(j.started_at, now)}`
                             : 'Waiting for an agent'}

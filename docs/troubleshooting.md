@@ -21,6 +21,28 @@ flowchart TD
 
 Every health row has a copyable fix. Most problems show up there first.
 
+### Follow one run in the logs
+
+Control logs each run and job as it changes: `run started`, `job failed`, `job requeued`, `run ended`, plus `agent connected`, `agent disconnected`, `agent offline (missed heartbeats)` and `agent rejected job`. Each line has the ids, so one search finds a run's whole story.
+
+Run this in a shell on the compose machine:
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep <RUN_ID>
+```
+
+`<RUN_ID>` is the id in the run's page address (`run_…`). Use a job id (`job_…`) or agent id (`agt_…`) the same way.
+
+### Match a dashboard error to the log
+
+A server error in the dashboard ends with `(ref <REQUEST_ID>)`. Search control's log for that id: the `unhandled error` line has the cause, and the `request failed` line has the route, status and caller. Refused requests (`401`, `403`), such as a wrong password or a bad API token, also log `request failed`, without the password or token.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep <REQUEST_ID>
+```
+
+`<REQUEST_ID>` is the text after `ref` in the message. A reverse proxy that sets `x-request-id` keeps its own id.
+
 ### What an agent sends to control's log
 
 An agent's own output is gone once its container is removed, so the lines that explain a failure also go to control, tagged with the job id: `agent: tool … failed`, `agent: claude: …` (the brain's error output) and `agent: warning: …`. At most 20 a minute per job.
@@ -60,7 +82,8 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 | A job fails with `job setup failed: <REASON>` or `agent error: <REASON>` | The agent couldn't prepare or run the job, often a full disk or a temp dir it can't write in its container. Free space on the agent's volumes, then start the run again. The agent takes the next job meanwhile. |
 | A job fails with `claude sent nothing for 600 s; the part was stopped` | The Claude CLI hung: no output for 10 minutes. The agent stopped it and resumed the session; after three such parts in a row, the job fails. Check the agent's network to Anthropic, then start the run again. |
 | Live feed says "No steps yet" | No run is going. Press **Launch** in the sidebar (or `L`). |
-| **Live updates paused: reconnecting to control…** at the top | The live feed lost control (restart, network drop, laptop sleep). The dashboard reconnects by itself, waiting up to 30 s between tries, then reloads what it shows. If it stays, check that control is running. |
+| **Live updates paused: reconnecting to control…** at the top | The live feed lost control (restart, network drop, laptop sleep, a proxy error). The dashboard reconnects by itself, waiting up to 30 s between tries, then reloads what it shows. If it stays, check that control is running: `docker compose -f deploy/docker-compose.yml ps control`. When the session has expired, the sign-in form comes back instead. |
+| Health → Agents: "job `<JOB_ID>` on `<AGENT>`: no step for N min" | The agent is connected, but the job made no step for over 10 minutes (a hung brain or browser). Open Live to see the last step. Then stop the job on the Queue page, and read the agent log: `docker logs --tail 100 <AGENT_CONTAINER>`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
 

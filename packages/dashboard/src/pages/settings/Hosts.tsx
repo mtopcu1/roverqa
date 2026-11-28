@@ -12,6 +12,7 @@ import {
   hostLoad,
   hostSlotRows,
   hostsSummary,
+  hostUpdateLine,
   lastSeen,
   platformLabel,
   shortImage,
@@ -179,6 +180,7 @@ function HostRows({ h, now }: { h: Host; now: number }) {
   const load = hostLoad(h);
   const badge = hostBadge(h);
   const problem = h.problem && h.status !== 'pending' ? h.problem : null;
+  const upd = hostUpdateLine(h);
   return (
     <>
       <tr className={problem ? 'has-fix' : ''} data-testid="host-row">
@@ -202,7 +204,14 @@ function HostRows({ h, now }: { h: Host; now: number }) {
             <span className="muted">—</span>
           )}
         </td>
-        <td className="secondary">{h.version ?? '—'}</td>
+        <td className="secondary">
+          {h.version ?? '—'}
+          {upd && (
+            <div className={`meta update-line ${upd.tone}`} data-testid="host-update" title={upd.text}>
+              {upd.text}
+            </div>
+          )}
+        </td>
         <td className="secondary">{lastSeen(h.last_seen_at, now)}</td>
         <td>
           <Badge tone={badge.tone}>{badge.label}</Badge>
