@@ -42,8 +42,12 @@ export function countImages(body: unknown): number {
   return n;
 }
 
-/** Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). */
-const TRANSIENT = new Set([429, 502, 503, 504]);
+/**
+ * Statuses a hosted endpoint answers when it is busy for a moment (shared provider pools, gateways). 500 too: gateways
+ * pass an upstream hiccup on as a 500, and a real outage still fails after the retries (and counts towards
+ * vision/outage.ts).
+ */
+const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 /** Retries of a transient answer, and the waits before them (a Retry-After up to 10 s wins). */
 export const VISION_RETRY_WAITS_MS = [1_000, 3_000];
 
