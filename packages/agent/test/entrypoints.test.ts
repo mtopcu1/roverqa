@@ -45,18 +45,37 @@ function run(script: string, uid: number, env: Record<string, string> = {}) {
   return { code: r.status, out: r.stdout + r.stderr };
 }
 const read = (f: string) => readFileSync(join(dir, f), 'utf8');
+/**
+ * The app-entrypoint starts the app in the background (through setpriv as root), so the script can exit before the
+ * app's side has written anything. Poll for `f` until it exists and is not empty, and fail clearly at the deadline.
+ */
+function waitForFile(f: string, timeoutMs = 5000): string {
+  const deadline = Date.now() + timeoutMs;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    if (existsSync(join(dir, f))) {
+      const text = read(f);
+      if (text !== '') return text;
+    }
+    if (Date.now() >= deadline) throw new Error(`${f} was not written within ${timeoutMs} ms`);
+    Atomics.wait(pause, 0, 0, 10);
+  }
+}
 /** The app runs in the background: wait for the env snapshot it writes. */
 function appEnv(): string {
-  for (let i = 0; i < 200 && !existsSync(join(dir, 'app.env.done')); i++) execFileSync('sleep', ['0.02']);
+  waitForFile('app.env.done');
   return read('app.env');
 }
-const appStart = () => ({ ROVERQA_APP_START: `env > ${dir}/app.env; touch ${dir}/app.env.done`, ROVERQA_APP_URL: 'http://localhost:8080' });
+const appStart = () => ({
+  ROVERQA_APP_START: `env > ${dir}/app.env; echo done > ${dir}/app.env.done`,
+  ROVERQA_APP_URL: 'http://localhost:8080',
+});
 
 describe('roverqa-app-entrypoint', () => {
   it('as root: runs the app as `app` without the secrets, then hands over to the agent entrypoint', () => {
     const r = run('app-entrypoint.sh', 0, appStart());
     expect(r.code).toBe(0);
-    expect(read('setpriv.log')).toMatch(/^--reuid=app --regid=app --init-groups --no-new-privs --bounding-set=-all -- sh -c /m);
+    expect(waitForFile('setpriv.log')).toMatch(/^--reuid=app --regid=app --init-groups --no-new-privs --bounding-set=-all -- sh -c /m);
     const env = appEnv();
     for (const v of Object.values(SECRETS)) expect(env).not.toContain(v);
     expect(env).toMatch(/^HOME=\/home\/app$/m);
@@ -78,8 +97,8 @@ describe('roverqa-app-entrypoint', () => {
     const r = run('app-entrypoint.sh', 1000, appStart());
     expect(r.code).toBe(0);
     expect(r.out).toContain('WARNING: started as uid 1000');
+    const env = appEnv(); // the app has run, so setpriv would have logged by now
     expect(existsSync(join(dir, 'setpriv.log'))).toBe(false);
-    const env = appEnv();
     for (const v of Object.values(SECRETS)) expect(env).not.toContain(v);
   });
 
