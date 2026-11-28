@@ -59,6 +59,14 @@ export interface ToolFailureOptions {
   limit?: number;
 }
 
+/** Why a job ends after `inARow` failed vision calls: the same text whichever check notices the outage first. */
+export function visionOutageDetail(endpointName: string, message: string, inARow: number): string {
+  return (
+    `vision endpoint ${endpointName} failing: ${visionCause(message)} (${inARow} calls in a row). ` +
+    'Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.'
+  );
+}
+
 export class ToolFailures {
   private visionInARow = 0;
   /** Why the job is ending, once it gave up; tool calls after that are refused with this text. */
@@ -71,9 +79,7 @@ export class ToolFailures {
     if (classifyToolError(e) !== 'vision') return;
     this.visionInARow++;
     if (this.ending || this.visionInARow < (this.o.limit ?? VISION_FAILURE_LIMIT)) return;
-    this.ending =
-      `vision endpoint ${this.o.endpointName()} failing: ${visionCause(msg)} (${this.visionInARow} calls in a row). ` +
-      'Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.';
+    this.ending = visionOutageDetail(this.o.endpointName(), msg, this.visionInARow);
     this.o.onGiveUp(this.ending);
   }
 
