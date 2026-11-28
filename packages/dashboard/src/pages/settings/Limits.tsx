@@ -16,7 +16,9 @@ const pct = (v: number | null) => (v == null ? '—' : `${Math.round(v)} %`);
 
 export function LimitsSection() {
   const settings = useQ('getSettings', {});
+  // One mutation per form, so each form shows only its own pending, saved and error state.
   const save = useM('updateSettings', ['getSettings', 'getUsageCaps']);
+  const saveT = useM('updateSettings', ['getSettings']);
   const [c, setC, dirty] = useDraft<UsageCaps>(settings.data?.usage_caps);
   const [t, setT, tDirty] = useDraft<Timeouts>(settings.data?.timeouts);
   const set =
@@ -95,10 +97,10 @@ export function LimitsSection() {
           </div>
           <SaveRow
             dirty={tDirty}
-            pending={save.isPending}
-            saved={save.isSuccess}
-            error={save.error}
-            onSave={() => save.mutate({ body: { timeouts: t } })}
+            pending={saveT.isPending}
+            saved={saveT.isSuccess}
+            error={saveT.error}
+            onSave={() => saveT.mutate({ body: { timeouts: t } })}
           />
         </Section>
       )}

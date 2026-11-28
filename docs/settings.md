@@ -127,7 +127,7 @@ Do this after a cookie may have leaked, e.g. a shared or lost computer. Changing
 
 ## Set usage caps
 
-In **Settings → Limits & usage caps**, or with the API (bash):
+In **Settings → Limits & usage caps**, or with the API (bash). **Caps** and **Timeouts** save separately, and each shows only its own error.
 
 ```bash
 curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
