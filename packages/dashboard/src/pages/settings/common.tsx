@@ -7,7 +7,7 @@ import type { Tone } from '../../data/derive.js';
 import { useQ } from '../../data/hooks.js';
 import { secretNameOf } from '../../data/settings-view.js';
 
-export const SECTIONS = [
+const SECTIONS = [
   ['health', 'Health'],
   ['secrets', 'Secrets'],
   ['vision', 'Vision models'],
