@@ -2,6 +2,7 @@
 // (ROVER_SECRET_KEY_FILE) or the config's encryption_key_ref. Control refuses to start without one.
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { parseSecretRef } from '@roverqa/shared';
 
 export const KEY_ENV = 'ROVER_SECRET_KEY';
 export const KEY_FILE_ENV = 'ROVER_SECRET_KEY_FILE';
@@ -45,8 +46,10 @@ export function loadSecretKey(opts: { env?: NodeJS.ProcessEnv; configRef?: strin
     }
     return parseKey(text, `key file ${file}`);
   }
-  const ref = opts.configRef;
-  if (ref?.startsWith('env:') && env[ref.slice(4)]) return parseKey(env[ref.slice(4)]!, ref.slice(4));
+  // Only an `env:` ref can hold the key: the store it unlocks can't hold its own key.
+  const ref = opts.configRef ? parseSecretRef(opts.configRef) : null;
+  const value = ref?.source === 'env' ? env[ref.name] : undefined;
+  if (ref && value) return parseKey(value, ref.name);
   throw new SecretKeyError(`No secret-store key: control won't start without one.\n${KEY_HINT}`);
 }
 

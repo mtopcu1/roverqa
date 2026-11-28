@@ -1,7 +1,7 @@
 import type { Finding } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Badge, Card, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
 import {
   agentBadge,
   coverageByArea,
@@ -74,17 +74,20 @@ export function Overview() {
         title="Overview"
         sub={sub}
         actions={
-          // New runs start from the sidebar's Launch button; this page only stops the current one.
-          <button
-            type="button"
-            className="btn"
-            disabled={current?.status !== 'running' || stopRun.isPending}
-            onClick={() => current && stopRun.mutate({ params: { run_id: current.id }, body: { reason: 'manual stop' } })}
-          >
-            Stop run
-          </button>
+          // New runs start from the sidebar's Launch button; this page only stops the current one, while it runs.
+          current?.status === 'running' && (
+            <button
+              type="button"
+              className="btn"
+              disabled={stopRun.isPending}
+              onClick={() => stopRun.mutate({ params: { run_id: current.id }, body: { reason: 'manual stop' } })}
+            >
+              Stop run
+            </button>
+          )
         }
       />
+      <ErrorNote error={stopRun.error} />
 
       <QueryState q={[runsQ, agentsQ, findings, map, project]} what="the overview">
         <div className="kpis">

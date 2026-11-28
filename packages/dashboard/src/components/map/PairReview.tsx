@@ -1,7 +1,9 @@
 // "Review all": the shared viewer in compare mode, one slide per uncertain pair. Left: the known screen; right: the
 // observation under review. Same / Different / Skip run resolveUncertainPair, Undo (Z) re-opens the pair. The pair list
 // is frozen when the review opens, so resolving (which drops a pair from the open list) never shifts the slides.
+
 import type { Screen, ScreenObservation, UncertainPair } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { relTime } from '../../data/format.js';
@@ -71,7 +73,7 @@ export function PairReview({ pairs: initial, screens, start = 0, onClose, transi
         }
         setError(null);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(errorMessage(e)))
       .finally(() => invalidateAfter(qc, 'resolveUncertainPair'));
   };
 

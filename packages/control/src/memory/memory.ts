@@ -5,7 +5,7 @@ import { cosine, type Embedder } from '../embedder/index.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
 import { Steering } from '../steering/steering.js';
-import { all, claimFromRow, json, one, type Row, screenFromRow, transitionFromRow } from '../store/rows.js';
+import { all, claimFromRow, json, one, type Row, type RowOf, screenFromRow, transitionFromRow } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -46,7 +46,7 @@ export class Memory {
   // ------------------------------------------------------------------------------------------- claims
 
   activeClaims(projectId: string) {
-    return all<Row>(
+    return all<RowOf<'claims'>>(
       this.db,
       'SELECT * FROM claims WHERE project_id = ? AND released_at IS NULL AND expires_at > ? ORDER BY created_at',
       projectId,
@@ -201,7 +201,7 @@ export class Memory {
     const target = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', p.to_screen_id);
     if (!target) throw notFound('screen', p.to_screen_id);
     const projectId = target.project_id as string;
-    const all_ = all<Row>(this.db, 'SELECT * FROM transitions WHERE project_id = ?', projectId)
+    const all_ = all<RowOf<'transitions'>>(this.db, 'SELECT * FROM transitions WHERE project_id = ?', projectId)
       .map(transitionFromRow)
       .filter((t) => t.from_screen_id !== t.to_screen_id)
       // Repro paths never use browser Back: on a fresh app there is no history to go back through.
@@ -258,7 +258,7 @@ export class Memory {
   }
 
   screen(id: string): Screen | null {
-    const r = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', id);
+    const r = one<RowOf<'screens'>>(this.db, 'SELECT * FROM screens WHERE id = ?', id);
     return r ? screenFromRow(r) : null;
   }
 }

@@ -4,7 +4,7 @@ Reference for contributors, coding agents and anyone scripting control's API. Th
 
 ## Secrets
 
-Secrets are API keys and tokens (Claude token, GitHub token, vision API key) that config refers to by name: `secret:NAME`. Config never holds a value. `env:NAME` refs read the process's own environment instead.
+Secrets are API keys and tokens (Claude token, GitHub token, vision API key) that config refers to by name: `secret:NAME`. Config never holds a value. `env:NAME` refs read the process's own environment instead. A variable that is set but empty counts as unset, on control and on agents alike.
 
 | Rule | How |
 |---|---|
@@ -117,7 +117,7 @@ Every check in control's registry (`HealthService.defs()`) and the fix hints its
 | Check | id | Kind | Function | Fix hints (when warn or fail) |
 |---|---|---|---|---|
 | `Control` | `control` | `control` | `checkControl` | `docker compose restart control`<br>`du -sh <DATA_DIR>/*   # the data volume is full: free space or move the data dir to a bigger disk`<br>`docker compose logs control \| grep "periodic task failed"   # the error and its cause`<br>`du -sh <DATA_DIR>/*   # then free space or move the data dir to a bigger disk` |
-| `Vision · <ENDPOINT_NAME>` | `vision:<ENDPOINT_ID>` | `vision` | `checkVision` | `Replace the secret <API_KEY_REF> in Settings → Secrets with a valid key`<br>`vllm serve <MODEL> --max-model-len 32768   # or fix the model name in Settings → Vision models`<br>`curl -s <BASE>/models   # start the vision server, or fix the base URL`<br>`Serve the instruct (non-thinking) variant of the model, e.g. <MODEL>`<br>`vllm serve <MODEL> --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`<br>`The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint`<br>`Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.` |
+| `Vision · <ENDPOINT_NAME>` | `vision:<ENDPOINT_ID>` | `vision` | `checkVision` | `Serve the instruct (non-thinking) variant of the model, e.g. <MODEL>`<br>`vllm serve <MODEL> --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`<br>`The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint`<br>`Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.`<br>`Replace the secret <API_KEY_REF> in Settings → Secrets with a valid key`<br>`vllm serve <MODEL> --max-model-len 32768   # or fix the model name in Settings → Vision models`<br>`curl -s <BASE>/models   # start the vision server, or fix the base URL` |
 | `Agents` | `agents` | `agents` | `checkAgents` | `Open Hosts and check the host menu.`<br>`Every online host is full or its agents have not connected yet: open Hosts, raise Max agents or wait for a job to end.` |
 | `Hosts` | `hosts` | `hosts` | `checkHosts` | — |
 | `Claude token` | `brain` | `brain` | `checkBrainToken` | `claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN`<br>`Store the token as a control secret: claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN` |

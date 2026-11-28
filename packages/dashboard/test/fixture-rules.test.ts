@@ -1,9 +1,8 @@
 // The fixture adapter follows control's rules instead of its own copies: a finding action is allowed exactly when the
-// contract's transitions allow it, and a project PATCH merges like control's (decision W1), so the demo and the e2e
+// contract's user-action table allows it, and a project PATCH merges like control's (decision W1), so the demo and the e2e
 // tests can't accept what control refuses.
-import { canTransition, FINDING_STATUSES, type Finding, type FindingStatus } from '@roverqa/shared';
+import { FINDING_STATUSES, type Finding, type FindingStatus, mergePatch, userActionAllowed } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { deepMerge } from '../../control/src/util/merge.js';
 import type { ApiRequestError } from '../src/data/api.js';
 import { createFixtureApi } from '../src/data/fixtures.js';
 import { loadBundle } from './load.js';
@@ -24,7 +23,7 @@ describe('finding actions follow the contract', () => {
     it.each(FINDING_STATUSES)(`${action} on %s`, async (status) => {
       const { api, id } = withFinding(status);
       const call = api.call('findingAction', { params: { finding_id: id }, body: { action, note: null } });
-      if (canTransition(status, to)) await expect(call).resolves.toMatchObject({ status: to });
+      if (userActionAllowed(action, status)) await expect(call).resolves.toMatchObject({ status: to });
       else await expect(call).rejects.toMatchObject({ status: 409 } satisfies Partial<ApiRequestError>);
     });
   }
@@ -40,7 +39,7 @@ describe('project PATCH merges like control', () => {
   it.each(cases)('%s', async (_name, body) => {
     const api = createFixtureApi(loadBundle(), { speed: 1 });
     const before = await api.call('getProject', { params: { project_id: P } });
-    const expected = deepMerge(structuredClone(before), body);
+    const expected = mergePatch(structuredClone(before), body);
     await api.call('updateProject', { params: { project_id: P }, body: body as never });
     const after = await api.call('getProject', { params: { project_id: P } });
     expect({ ...after, updated_at: null }).toEqual({ ...expected, updated_at: null });

@@ -9,6 +9,7 @@ import {
   appInstances,
   canTransition,
   computeRunMetrics,
+  FINDING_USER_ACTION_FROM,
   type Finding,
   type FixtureBundle,
   type HealthCheck,
@@ -18,6 +19,7 @@ import {
   JOIN_TOKEN_TTL_MS,
   type LiveEvent,
   type MapCorrection,
+  mergePatch,
   type OperationId,
   type ReproAnalysis,
   reproLayerState,
@@ -27,6 +29,7 @@ import {
   type Step,
   type UsageCapState,
   type UsageCapTrip,
+  userActionAllowed,
 } from '@roverqa/shared';
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
@@ -589,8 +592,20 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return { ok: true };
     },
     getSettings: () => settings,
+    // The Settings → GitHub page has its own sample client (`?gh=`); this answers API callers in fixture mode.
+    getGitHubAppStatus: () => ({
+      mode: 'pat',
+      app: null,
+      project: {
+        id: data.project.id,
+        name: data.project.name,
+        repo: data.project.github?.repo ?? null,
+        token_ref: data.project.github?.token_ref ?? null,
+      },
+      token: { ok: true, kind: 'pat', expires_at: null, detail: 'token valid', note: null },
+    }),
     updateSettings: (a) => {
-      settings = Settings.parse({ ...settings, ...a.body });
+      settings = Settings.parse(mergePatch(settings, a.body));
       return settings;
     },
     checkBrain: () => ({
@@ -941,15 +956,17 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
-      if (a.body!.action === 'analyze_repro') {
-        if (f.status !== 'confirmed' && f.status !== 'filed')
-          throw new ApiRequestError(409, 'conflict', 'only confirmed or filed findings can be analysed');
-        return f;
-      }
       const action = a.body!.action;
+      // The same user-action table control enforces.
+      if (!userActionAllowed(action, f.status))
+        throw new ApiRequestError(
+          409,
+          'conflict',
+          `finding ${f.id} is ${f.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
+        );
+      if (action === 'analyze_repro') return f;
       if (action === 'unmerge') {
-        if (f.status !== 'duplicate' || !f.duplicate_of)
-          throw new ApiRequestError(409, 'conflict', 'only a merged finding can be unmerged');
+        if (!f.duplicate_of) throw new ApiRequestError(409, 'conflict', `finding ${f.id} is not merged into a cluster; nothing to unmerge`);
         const head = data.findings.find((x) => x.id === f.duplicate_of);
         if (head) {
           head.occurrences = Math.max(1, (head.occurrences ?? 1) - 1);

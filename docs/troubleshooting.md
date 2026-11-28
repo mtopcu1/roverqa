@@ -51,6 +51,12 @@ An agent's own output is gone once its container is removed, so the lines that e
 docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 ```
 
+On a host, the supervisor also reads the last 40 lines an agent container printed before it removes the container. When the job fails, its outcome ends with `last output: <the agent's last line>`, and control logs all 40 lines as `agent container output` with the host and job ids. Stored credential values are replaced in both.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep '"agent container output"'
+```
+
 ## Starting the stack
 
 | Symptom | Fix |
@@ -59,6 +65,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 | `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
+| Agent exits with `run: agent config (<FILE>): <FIELD>: <PROBLEM>` | The `--config` file is missing, isn't valid JSON, or has a wrong value. Fix the field it names. Without `--config`, the same message names the `ROVERQA_*` variables instead. |
 | `data dir <DIR> is in use by another control process` | Another control already runs on that data dir (a second `docker compose` project, or a service plus a manual start). Stop the other one: `docker ps --filter name=control`. |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
 | Dashboard actions fail with `cross-site request refused` behind a reverse proxy | The proxy rewrites the `Host` header. Set `ROVERQA_PUBLIC_URL` to the address you open in the browser, or pass `Host` through. |
@@ -67,7 +74,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 | Control exits with `migration <FILE> failed on <DB>: …` | The upgrade's migration failed; the database was not changed. Go back to the previous control image, or restore the data dir from a backup, and report the line. |
 | Control exits with `the disk holding … is full` | Free space on the data volume, or move the data dir to a bigger disk. |
 | Health: Control `fail` with `<TASK> failing since …` | A periodic task (queue tick, heartbeats, findings sweep) keeps failing; control stays up and retries. `SQLITE_FULL`: free disk space. Otherwise: `docker compose -f deploy/docker-compose.yml logs control \| grep "periodic task failed"`. |
-| Too few or too many lines in `docker compose logs control` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` only when their status changes. |
+| Too few or too many lines in `docker compose logs control`, `docker compose logs agent` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` only when their status changes. |
 | Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
 | Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
 | Agent logs `blob upload: <N> waiting (upload of blob <SHA> timed out after 60 s)` | Control or the network to it is slow. Each upload gives up after 60 s, and the agent goes on with the next screenshot. It tries the rest again every 30 s. Screenshots still waiting when the agent stops are uploaded after its next start. |
@@ -78,6 +85,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 |---|---|
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Secrets**, then press **Launch** in the sidebar. |
 | `Claude token missing or invalid` or `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
+| A job `failed`: `Claude usage limit reached (resets …)` or `Claude rate limit or overload` | The Claude plan's limit was hit mid-job. The job stopped early and is not a full run. Start it again after the reset time. |
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
 | A job fails with `job setup failed: <REASON>` or `agent error: <REASON>` | The agent couldn't prepare or run the job, often a full disk or a temp dir it can't write in its container. Free space on the agent's volumes, then start the run again. The agent takes the next job meanwhile. |
 | A job fails with `claude sent nothing for 600 s; the part was stopped` | The Claude CLI hung: no output for 10 minutes. The agent stopped it and resumed the session; after three such parts in a row, the job fails. Check the agent's network to Anthropic, then start the run again. |
@@ -168,6 +176,9 @@ Same for all three modes:
 | A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
 | The window says **Cannot reach control.** with **Retry** | Control's first answer was an error, not a login prompt: control is down, restarting, or a proxy in front of it fails. Check `docker compose -f deploy/docker-compose.yml logs control`, then press **Retry**. |
 | The login form comes back while you work | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
+| A red note under a button, e.g. `stopRun failed with HTTP 500` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. |
+| **Something went wrong** with an error message instead of a page | The page hit a bug while drawing. Press **Back to Overview** or **Reload**, and report the message shown. |
+| A button you expect is missing (**Stop run**, **Export**, **Run doctor**, …) | It shows only when it can work: a run is going, the map has screens, the host is connected. With no project, the sidebar shows **Create a project** instead of **Launch**. |
 
 ## Start over
 

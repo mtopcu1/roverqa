@@ -5,13 +5,6 @@
   "license": "AGPL-3.0-only",
   "description": "Rover QA agent: brain runner (claude -p), MCP server, Midscene runtime, control client.",
   "type": "module",
-  "exports": {
-    ".": {
-      "@roverqa/source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -3820,6 +3820,20 @@ fieldset.seg {
   padding: 10px 12px;
 }
 
+/* A page that crashed while rendering. */
+.route-error {
+  max-width: 640px;
+  margin: 80px auto;
+  padding: 0 24px;
+}
+.route-error pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-raised);
+}
+
 /* "Live updates paused" while the live feed reconnects: over the page, never moving it. */
 .live-paused {
   position: fixed;

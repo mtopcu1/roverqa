@@ -1,5 +1,7 @@
 // Settings › Agents & hosts: summary cards, the hosts table with a row menu, and the Add host dialog.
+
 import type { Host } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
@@ -333,25 +335,30 @@ function HostMenu({ h }: { h: Host }) {
           <button type="button" role="menuitem" onClick={() => setMode('max')}>
             Set max agents
           </button>
-          <button type="button" role="menuitem" disabled={!connected} onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
-            Run doctor
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!connected}
-            onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
-          >
-            Update
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={h.status === 'revoked'}
-            onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
-          >
-            {h.draining ? 'Stop draining' : 'Drain'}
-          </button>
+          {/* Doctor and update run on the host: only offered while it is connected. */}
+          {connected && (
+            <>
+              <button type="button" role="menuitem" onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
+                Run doctor
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
+              >
+                Update
+              </button>
+            </>
+          )}
+          {h.status !== 'revoked' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
+            >
+              {h.draining ? 'Stop draining' : 'Drain'}
+            </button>
+          )}
           <button type="button" role="menuitem" className="danger" onClick={() => setMode('remove')}>
             Revoke & remove
           </button>
@@ -402,7 +409,7 @@ function HostMenu({ h }: { h: Host }) {
           </div>
         </div>
       )}
-      {err && mode && <div className="menu-error notice danger">{err instanceof Error ? err.message : String(err)}</div>}
+      {err && mode && <div className="menu-error notice danger">{errorMessage(err)}</div>}
     </div>
   );
 }

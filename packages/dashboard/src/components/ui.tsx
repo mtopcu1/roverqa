@@ -1,12 +1,14 @@
 // Small shared components: Badge, Card, PageHead, Kpi, BlobImg, states.
+
 import type { ImageRef } from '@roverqa/shared';
+import { errorMessage } from '@roverqa/shared';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const errorText = errorMessage;
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;

@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // Map › Re-run matching: the button says what happened. A finished pass shows the map version it produced, a
 // queued one says it started, and a refused one shows control's error instead of failing silently.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -24,13 +26,16 @@ const derivation = (finished: boolean) => ({
   map_version: 7,
 });
 
+// Matching is offered once the map has a screen: one from the sample dataset.
+const screen = JSON.parse(readFileSync(resolve(process.cwd(), '../shared/fixtures/taskboard/screens.json'), 'utf8'))[0];
+
 /** Only what the page reads, plus a scripted answer for the recompute call. */
 function stubApi(recompute: () => Promise<unknown>): Api {
   return {
     mode: 'fixture',
     call: async (op: string) => {
       if (op === 'listProjects') return [{ id: 'prj_x0000001', name: 'Sample' }];
-      if (op === 'getMap') return { screens: [], transitions: [] };
+      if (op === 'getMap') return { screens: [screen], transitions: [] };
       if (op === 'recomputeMap') return recompute();
       return [];
     },

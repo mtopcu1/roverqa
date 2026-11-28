@@ -103,19 +103,23 @@ export function MapPage() {
           `${cardCount} screens · ${screens.length - cardCount} overlays · ${transitions.length} transitions · ${openPairs.length} pair${openPairs.length === 1 ? '' : 's'} need${openPairs.length === 1 ? 's' : ''} your review`
         }
         actions={
-          <>
-            <button
-              type="button"
-              className="btn"
-              disabled={!projectId || recompute.isPending}
-              onClick={() => projectId && recompute.mutate({ params: { project_id: projectId } })}
-            >
-              {recompute.isPending ? 'Matching…' : 'Re-run matching'}
-            </button>
-            <button type="button" className="btn" disabled={!map.data} onClick={exportMap}>
-              Export
-            </button>
-          </>
+          // Matching and export need screens: none before the first run.
+          projectId &&
+          screens.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={recompute.isPending}
+                onClick={() => recompute.mutate({ params: { project_id: projectId } })}
+              >
+                {recompute.isPending ? 'Matching…' : 'Re-run matching'}
+              </button>
+              <button type="button" className="btn" onClick={exportMap}>
+                Export
+              </button>
+            </>
+          )
         }
       />
       {/* Re-run matching answers 202 with the derivation; say what it did, or why control refused it. */}
@@ -529,6 +533,7 @@ function PairRow({ pair, screens, onOpen }: { pair: UncertainPair; screens: Scre
           Different
         </button>
       </div>
+      <ErrorNote error={resolve.error} />
     </div>
   );
 }

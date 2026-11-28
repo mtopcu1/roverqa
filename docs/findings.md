@@ -92,9 +92,13 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 | `confirmed` | **Create GitHub issue** |
 | `filed` | **Open issue #…** (the issue link also sits next to the status) |
 | `suspect` | **Re-run repro**, **Known limit**, **Dismiss** |
-| `repro_queued` | **Dismiss** |
-| `flaky`, `not_reproduced`, `rejected_at_gate` | **Re-run repro**, **Dismiss** |
+| `repro_queued`, `reproduced` | **Dismiss** |
+| `repro_running` | None: wait for the repro to end |
+| `flaky`, `not_reproduced`, `inconclusive`, `unconfirmed`, `rejected_at_gate` | **Re-run repro**, **Dismiss** |
 | `rejected`, `dropped`, `known_limit` | **Re-run repro** |
+| `duplicate` | **Unmerge** |
+
+The API (`POST /findings/{id}/actions`) allows the same actions, from the same table. Any other action answers `409`, with the statuses it needs.
 
 **Download all as PDF** is always there. If filing fails, the message above the buttons says what GitHub refused and what to do.
 
@@ -190,6 +194,7 @@ Rover tries the cheapest layer first and stops at the first one that confirms.
 | 1 of 3 | The next layer. If nothing confirms, the finding is **flaky** with this path. |
 | 0 of 3 | The next layer. |
 | No attempt got to the bug | The next layer; if none does, **inconclusive** with the reason, retried later. Never "not reproduced". |
+| The vision answer is not a clear yes or no | The attempt is **inconclusive** ("vision answer unclear"). Only a clear "no" counts as not seen. |
 
 ### Read it in the dashboard
 
@@ -340,13 +345,15 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
 | Confirmed finding says `Not filed: filing failed (attempt N of 5): …` (history: `issue filing failed …`) | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **File issue**. |
-| `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
+| `409 … file_issue needs one of: confirmed` | Wait for the repro job, or use **Re-run repro**. |
+| `409 … retry_repro needs one of: …` on a running repro | A repro that is running can't be restarted. Wait for it to end, then **Re-run repro**. |
 | Attempts are `inconclusive`: "a typed value did not stick" | A date or time field didn't take the value Rover typed. The message shows what it reads and what was expected. Often the app rewrites the field, or the recorded text isn't a date. |
 | Every attempt is `inconclusive` ("replay broke at step N") | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
 | Finding stays `reproduced`, history says "confirmation step failed: …" | A step after the verification failed (often the embedder). Nothing is lost: the sweep runs it again every 10 minutes. Fix the cause the message names. |
 | Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Retry repro** now. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
+| Analysis error `the brain did not answer within <N> s` | The agent's Claude CLI hung or was too slow. The agent stops it, and kills it 5 s later if it is still running. Check the CLI's login on that agent, then click **Find shortest path** again. |
 | A finding stays **Finding the shortest path** | Its replay jobs wait for a free agent. **Runs** shows them as repro jobs. |
 | `409 the repro cause analysis is turned off` | `findings.repro_layers.enabled` is `false`. Turn it on in the settings. |
 | Many **Cause not found** findings | Usually a non-deterministic app: pin the clock and data seed. The hypothesis log shows what was tried. |

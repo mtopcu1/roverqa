@@ -1,5 +1,6 @@
 // A vision endpoint that keeps failing during exploration: the job ends `failed` with the reason, instead of the brain
 // carrying on blind and the job ending `completed` with nothing found.
+import { errorMessage } from '@roverqa/shared';
 import { visionOutageDetail } from '../mcp/tool-failures.js';
 import type { VisionCaller, VisionCallOptions, VisionCallResult } from './client.js';
 
@@ -29,7 +30,7 @@ export class VisionOutageGuard implements VisionCaller {
     } catch (e) {
       // A call we aborted ourselves (a stop) says nothing about the endpoint.
       if (!opts?.signal?.aborted && ++this.failures >= this.limit && !this.down) {
-        this.down = visionOutageDetail(this.inner.endpoint.name, String((e as Error)?.message ?? e), this.failures);
+        this.down = visionOutageDetail(this.inner.endpoint.name, errorMessage(e), this.failures);
         this.onDown(this.down);
       }
       throw e;

@@ -8,11 +8,15 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
   CloseCode,
+  errorMessage,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
   HostMessage,
+  type Logger,
+  type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
+  type RejectCode,
   SUPPORTED_HOST_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
@@ -26,7 +30,7 @@ export interface HostHubDeps {
   hosts: Hosts;
   heartbeatMs: () => number;
   helloTimeoutMs?: number;
-  log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  log?: Logger;
 }
 
 interface Conn {
@@ -38,8 +42,6 @@ interface Conn {
   closed: boolean;
 }
 
-type RejectCode = 'bad_token' | 'version_unsupported' | 'revoked' | 'protocol_error';
-
 export class HostHub implements HostLink {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   private conns = new Map<string, Conn>();
@@ -50,7 +52,7 @@ export class HostHub implements HostLink {
     d.hosts.link = this;
   }
 
-  private log(level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
+  private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
 
@@ -122,10 +124,7 @@ export class HostHub implements HostLink {
       try {
         this.onFrame(c, data.toString());
       } catch (e) {
-        const message =
-          e instanceof ZodError
-            ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`
-            : String((e as Error)?.message ?? e);
+        const message = e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
         this.log('warn', 'host protocol error', { host_id: c.hostId, message });
         this.close(c, CloseCode.protocolError, message);
       }
@@ -162,7 +161,14 @@ export class HostHub implements HostLink {
         hosts.onAgentsStarted(c.hostId, msg.payload.results);
         return;
       case 'agent.exited':
-        hosts.onAgentExited(c.hostId, msg.payload.job_id, msg.payload.exit_code, msg.payload.detail, msg.payload.container_id);
+        hosts.onAgentExited(
+          c.hostId,
+          msg.payload.job_id,
+          msg.payload.exit_code,
+          msg.payload.detail,
+          msg.payload.container_id,
+          msg.payload.output,
+        );
         return;
       case 'doctor.result':
         hosts.onDoctorResult(c.hostId, msg.payload.request_id, msg.payload.report);

@@ -2,6 +2,7 @@
 // While the first answer is pending it says so ("Connecting to control…"), and after CONNECT_TIMEOUT_MS that control
 // is not answering, with Retry: never a blank window. A first answer that fails for another reason says control
 // cannot be reached, with Retry. A 401 later on (session ended) brings the login back: see data/query-client.ts.
+import { errorMessage } from '@roverqa/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { BrandLockup } from '../components/Brand.js';
@@ -28,7 +29,7 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
       await api.call('login', { body: { password } });
       await qc.invalidateQueries();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     }
   };
   return (
@@ -51,7 +52,7 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
 }
 
 function Unreachable({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   return (
     <div className="gate">
       <div className="card stack gate-card">

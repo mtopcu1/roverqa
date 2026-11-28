@@ -1,5 +1,6 @@
 // Shared pieces of the Settings section: the page frame with its sub-nav, section cards, copy buttons and the
 // secret reference picker.
+import { errorMessage } from '@roverqa/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { NavLink } from 'react-router';
 import { PageHead } from '../../components/ui.js';
@@ -175,7 +176,7 @@ export function SaveRow({
         </button>
         {saved && !dirty && <span className="c-accent meta">Saved</span>}
       </div>
-      {error ? <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div> : null}
+      {error ? <div className="notice danger">{errorMessage(error)}</div> : null}
     </>
   );
 }

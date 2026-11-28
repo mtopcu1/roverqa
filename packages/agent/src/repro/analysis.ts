@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   type AnalysisStep,
+  errorMessage,
   type JobAssignment,
   type ReproAnalysisRequest,
   type ReproAnalysisResult,
@@ -17,6 +18,7 @@ import { claudeEnv } from '../brain/runner.js';
 import { type StreamEvent, StreamParser } from '../brain/stream.js';
 import type { ControlLink } from '../host/link.js';
 import { newId, nowIso } from '../util/ids.js';
+import { firstJson } from '../util/json.js';
 import { resolveSecretRef } from '../util/secrets.js';
 
 /** Minutes the brain gets for one analysis. */
@@ -125,18 +127,13 @@ export function analysisPrompt(r: ReproAnalysisRequest): string {
   ].join('\n');
 }
 
-/** The first JSON object in the text (a fenced block or a bare object). */
+/** The first JSON object or array in the answer (a fenced block or bare, with any text around it). */
 function jsonIn(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fenced ? fenced[1]! : text;
-  const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('the brain answered no JSON');
-  try {
-    return JSON.parse(body.slice(start, end + 1));
-  } catch {
-    throw new Error('the brain answered invalid JSON');
-  }
+  const v = firstJson(text, { arrays: true });
+  if (v !== undefined) return v;
+  // Nothing parses: an opening with a closing after it is broken JSON, anything else is no JSON at all.
+  const start = text.search(/[{[]/);
+  throw new Error(start >= 0 && /[}\]]/.test(text.slice(start + 1)) ? 'the brain answered invalid JSON' : 'the brain answered no JSON');
 }
 
 /**
@@ -149,7 +146,7 @@ export function parseAnalysisAnswer(text: string | null, r: ReproAnalysisRequest
   try {
     j = jsonIn(text);
   } catch (e) {
-    return { candidates: [], error: (e as Error).message };
+    return { candidates: [], error: errorMessage(e) };
   }
   const raw = Array.isArray(j) ? j : (j as { candidates?: unknown }).candidates;
   if (!Array.isArray(raw)) return { candidates: [], error: 'the brain answered JSON without "candidates"' };
@@ -184,6 +181,8 @@ export interface AskOnceOptions {
   cwd: string;
   timeoutMs: number;
   isStopped?: () => boolean;
+  /** SIGKILL this long after SIGTERM, for a CLI that does not stop (default 5 s). */
+  killGraceMs?: number;
 }
 
 /** `claude -p` once, without tools or MCP servers. Exported for tests. */
@@ -217,9 +216,21 @@ export function askBrainOnce(o: AskOnceOptions): Promise<BrainAnswer> {
     const results: BrainAnswer['results'] = [];
     let stderr = '';
     const child = spawn(o.claudeBin, askOnceArgs(o, mcp), { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => child.kill('SIGTERM'), o.timeoutMs);
+    let timedOut = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    // SIGTERM first; a CLI that ignores it gets SIGKILL after the grace, so the analysis always ends.
+    const terminate = () => {
+      if (killTimer || child.exitCode !== null || child.signalCode !== null) return;
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => child.kill('SIGKILL'), o.killGraceMs ?? 5_000);
+      killTimer.unref();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminate();
+    }, o.timeoutMs);
     const stopPoll = setInterval(() => {
-      if (o.isStopped?.()) child.kill('SIGTERM');
+      if (o.isStopped?.()) terminate();
     }, 1000);
     const handle = (events: StreamEvent[]) => {
       for (const e of events) {
@@ -238,16 +249,19 @@ export function askBrainOnce(o: AskOnceOptions): Promise<BrainAnswer> {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      clearTimeout(killTimer);
       clearInterval(stopPoll);
       handle(parser.flush());
       const res = results.at(-1);
       const text = res?.text ?? texts.at(-1) ?? null;
       const error = res?.isError
         ? (res.text ?? 'error result').slice(0, 500)
-        : code !== 0 && !text
-          ? stderr.trim().slice(-500) || `claude exited with code ${code}`
-          : null;
-      resolve({ text: res?.isError ? null : text, error, results });
+        : timedOut && !res
+          ? `the brain did not answer within ${o.timeoutMs / 1000} s`
+          : code !== 0 && !text
+            ? stderr.trim().slice(-500) || `claude exited with code ${code}`
+            : null;
+      resolve({ text: res?.isError || (timedOut && !res) ? null : text, error, results });
     });
     child.stdin?.end(o.prompt);
   });
@@ -297,7 +311,7 @@ export async function runReproAnalysisJob(d: AnalysisJobDeps): Promise<AnalysisJ
       ...(d.isStopped ? { isStopped: d.isStopped } : {}),
     });
   } catch (e) {
-    answer = { text: null, error: (e as Error).message.slice(0, 500), results: [] };
+    answer = { text: null, error: errorMessage(e).slice(0, 500), results: [] };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

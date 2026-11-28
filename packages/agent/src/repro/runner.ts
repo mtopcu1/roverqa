@@ -4,8 +4,10 @@
 // and the screen is checked before the trigger. When the path breaks, the attempt is redone with AI-located steps
 // from the break on; if that breaks too, an optional brain-guided attempt (signed in first) reproduces from the
 // reported steps. An attempt that never reaches the trigger is `inconclusive` with a reason, never `not_reproduced`.
+
 import { execFile } from 'node:child_process';
 import {
+  errorMessage,
   GRACE_CHECK_MS,
   type JobAssignment,
   type LocatedAction,
@@ -24,6 +26,7 @@ import { maskOutcome } from '../masking/credentials.js';
 import { isMaskedShot, maskedHands } from '../masking/index.js';
 import { closeWithin, type Hands } from '../runtime/hands.js';
 import { inputMoment, watchForChange } from '../runtime/response-probe.js';
+import { APP_RESET_TIMEOUT_MS } from '../timeouts.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -125,14 +128,21 @@ export interface ReproJobResult {
   detail: string;
 }
 
-export async function defaultResetApp(reset: Plan['reset']): Promise<void> {
+/** Reset the app by URL (POST, or GET when POST is not allowed) or command; both give up after `timeoutMs`. */
+export async function defaultResetApp(reset: Plan['reset'], timeoutMs = APP_RESET_TIMEOUT_MS): Promise<void> {
   if (reset.url) {
-    let res = await fetch(reset.url, { method: 'POST' });
-    if (res.status === 405) res = await fetch(reset.url);
-    if (!res.ok) throw new Error(`app reset ${reset.url} answered ${res.status}`);
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      let res = await fetch(reset.url, { method: 'POST', signal });
+      if (res.status === 405) res = await fetch(reset.url, { signal });
+      if (!res.ok) throw new Error(`app reset ${reset.url} answered ${res.status}`);
+    } catch (e) {
+      if (signal.aborted) throw new Error(`app reset ${reset.url}: no answer within ${timeoutMs / 1000} s`);
+      throw e;
+    }
   } else if (reset.command) {
     await new Promise<void>((resolve, reject) =>
-      execFile('/bin/sh', ['-c', reset.command!], { timeout: 120_000 }, (e) => (e ? reject(e) : resolve())),
+      execFile('/bin/sh', ['-c', reset.command!], { timeout: timeoutMs }, (e) => (e ? reject(e) : resolve())),
     );
   }
 }
@@ -142,6 +152,19 @@ type Break = { at: number; why: string; wrongScreen?: boolean };
 /** `diverged`: the first step whose screen didn't match the recording (soft: transient toasts, focus rings). */
 type StepRun = { ok: true; diverged: { at: number; why: string } | null } | ({ ok: false } & Break);
 type Verdict = Pick<Attempt, 'outcome' | 'vision_check' | 'response' | 'reason'>;
+
+/** Reason of an attempt whose symptom question got no clear yes or no. */
+export const UNCLEAR_ANSWER = 'vision answer unclear';
+
+/**
+ * The symptom question's answer as an attempt outcome. Only a clear "no" is `not_reproduced`; an unclear answer
+ * (empty, garbled, neither yes nor no) says nothing about the bug, so it is `inconclusive` with the model's words.
+ */
+export function symptomOutcome(vc: Attempt['vision_check']): Pick<Attempt, 'outcome' | 'reason'> {
+  if (vc?.answer === 'yes') return { outcome: 'reproduced' };
+  if (vc?.answer === 'no') return { outcome: 'not_reproduced' };
+  return { outcome: 'inconclusive', reason: `${UNCLEAR_ANSWER}: ${vc?.explanation ?? 'no answer'}`.slice(0, 300) };
+}
 
 export class ReproRunner {
   /** Screenshot right before the trigger step of the current attempt (before/after symptom check). */
@@ -453,7 +476,7 @@ export class ReproRunner {
       try {
         err = await this.runStep(h, s, aiFrom !== null && i >= aiFrom, i);
       } catch (e) {
-        err = (e as Error).message;
+        err = errorMessage(e);
       }
       if (err) return { ok: false, at: i, why: err };
       if (s.trigger && this.measured) continue;
@@ -535,7 +558,7 @@ export class ReproRunner {
     if (this.plan.symptom_kind === 'change' && !(this.captured ?? this.beforeTrigger))
       return { outcome: 'inconclusive', reason: 'no before image for the change symptom', vision_check: null };
     const vc = await this.check(h);
-    return { outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced', vision_check: vc, ...(m ? { response: m } : {}) };
+    return { ...symptomOutcome(vc), vision_check: vc, ...(m ? { response: m } : {}) };
   }
 
   /**
@@ -573,7 +596,7 @@ export class ReproRunner {
           ? await this.askChange(h, before, secondClickQuestion(t.prompt, this.plan.expected))
           : await this.askEnabled(before, t);
     } catch (e) {
-      return out('inconclusive', `vision check failed: ${(e as Error).message}`.slice(0, 300));
+      return out('inconclusive', `vision check failed: ${errorMessage(e)}`.slice(0, 300));
     }
     if (vc?.answer === 'yes') return out('reproduced', undefined, vc);
     m.conflict =
@@ -698,7 +721,7 @@ export class ReproRunner {
         typed(h, {
           ...brain,
           note: `replay and AI steps broke at step ${brk.at + 1}; brain-guided`,
-          outcome: vc?.answer === 'yes' ? ('reproduced' as const) : ('not_reproduced' as const),
+          ...symptomOutcome(vc),
           failed_at_step: null,
           vision_check: vc,
         }),
@@ -711,8 +734,9 @@ export class ReproRunner {
         const r = await this.drive(h, mode === 'ai_steps' ? aiFrom : null);
         if (r.ok) {
           const v = await this.verdict(h);
-          if (v.outcome === 'not_reproduced' && r.diverged && (mode === 'replay' || this.brain)) {
-            // Not seen, and the path went off the recording: treat it as a break and fall back.
+          const notSeen = v.outcome === 'not_reproduced' || (v.outcome === 'inconclusive' && v.reason?.startsWith(UNCLEAR_ANSWER));
+          if (notSeen && r.diverged && (mode === 'replay' || this.brain)) {
+            // Not seen (or not judged), and the path went off the recording: treat it as a break and fall back.
             lastBreak = r.diverged;
             this.log(`${mode} diverged at step ${r.diverged.at + 1} and the symptom wasn't seen: ${r.diverged.why}`);
             if (mode === 'replay') {
@@ -747,7 +771,7 @@ export class ReproRunner {
         }
         return done({ mode, note: r.why, outcome: 'inconclusive', reason: this.reasonFor(r), failed_at_step: r.at, vision_check: null });
       } catch (e) {
-        return done({ mode, note: (e as Error).message.slice(0, 500), outcome: 'error', failed_at_step: null, vision_check: null });
+        return done({ mode, note: errorMessage(e).slice(0, 500), outcome: 'error', failed_at_step: null, vision_check: null });
       } finally {
         if (h) await closeWithin(h, undefined, (m) => this.log(m));
       }
