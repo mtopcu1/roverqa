@@ -1,6 +1,7 @@
 // roverqa-host: `run` (default; join on first start, then serve control) and `version`.
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { makeLogger } from '@roverqa/shared';
 import { DEFAULT_DOCKER_SOCKET, Docker, unixTransport } from './docker.js';
 import { DEFAULT_STATE_DIR, FatalError, Supervisor } from './supervisor.js';
 
@@ -29,11 +30,7 @@ function version(): string {
   }
 }
 
-function log(level: string, msg: string, extra?: Record<string, unknown>): void {
-  const line = JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra });
-  if (level === 'error' || level === 'warn') console.error(line);
-  else if (level !== 'debug') console.log(line);
-}
+const log = makeLogger('host');
 
 /** Inside a container, HOSTNAME is the container id prefix unless --hostname was set. */
 function selfContainerId(): string | null {

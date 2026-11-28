@@ -3,7 +3,13 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ControlConfig, ControlConfig as ControlConfigSchema, HELLO_TIMEOUT_MS, type JobAssignment } from '@roverqa/shared';
+import {
+  type ControlConfig,
+  ControlConfig as ControlConfigSchema,
+  HELLO_TIMEOUT_MS,
+  type JobAssignment,
+  makeLogger,
+} from '@roverqa/shared';
 import { Auth } from './auth.js';
 import { BlobStore } from './blobs.js';
 import { loadSecretKey, parseKey } from './credentials/crypto.js';
@@ -120,7 +126,7 @@ export class Control {
   constructor(opts: ControlOptions = {}) {
     this.config = ControlConfigSchema.parse({ public_url: 'http://localhost:8640', ...opts.config });
     this.clock = opts.clock ?? systemClock;
-    this.log = redactingLog(opts.log ?? defaultLog, this.redactor);
+    this.log = redactingLog(opts.log ?? makeLogger('control'), this.redactor);
     this.periodic = new PeriodicTasks(this.clock, this.log);
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
@@ -309,7 +315,7 @@ export class Control {
       },
       this.store,
       this.bus,
-      (m) => this.log('warn', m),
+      this.log,
     );
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
@@ -334,12 +340,6 @@ export class Control {
     this.hub.closeAll();
     this.db.close();
   }
-}
-
-function defaultLog(level: string, msg: string, extra?: Record<string, unknown>): void {
-  const line = JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra });
-  if (level === 'error' || level === 'warn') console.error(line);
-  else if (level !== 'debug') console.log(line);
 }
 
 /** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */

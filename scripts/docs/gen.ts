@@ -171,6 +171,8 @@ function envVars(): string {
   // Default secret refs in the contract (`SecretRef.default('env:…')`): read by whoever loads that config.
   for (const file of walk('packages/shared/src')) {
     for (const m of strip(read(file)).matchAll(READ[2]!)) add(m[1]!, 'shared (default ref)', file);
+    // Read at run time by shared code every component uses (the logger).
+    for (const m of strip(read(file)).matchAll(READ[0]!)) add(m[1]!, 'shared (logger)', file);
   }
   const rows = [...found.keys()].sort().map((name) => {
     const e = found.get(name)!;

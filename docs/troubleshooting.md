@@ -36,6 +36,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | Control exits with `migration <FILE> failed on <DB>: …` | The upgrade's migration failed; the database was not changed. Go back to the previous control image, or restore the data dir from a backup, and report the line. |
 | Control exits with `the disk holding … is full` | Free space on the data volume, or move the data dir to a bigger disk. |
 | Health: Control `fail` with `<TASK> failing since …` | A periodic task (queue tick, heartbeats, findings sweep) keeps failing; control stays up and retries. `SQLITE_FULL`: free disk space. Otherwise: `docker compose -f deploy/docker-compose.yml logs control \| grep "periodic task failed"`. |
+| Too few or too many lines in `docker compose logs control` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` only when their status changes. |
 | Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
 
 ## No steps in the Live feed

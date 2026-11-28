@@ -2,6 +2,7 @@
 // result per check and publishes `health.updated` to the live feed.
 import { createHash } from 'node:crypto';
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary } from '@roverqa/shared';
+import type { LogFn } from '../credentials/redact.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
 import { all } from '../store/rows.js';
@@ -55,12 +56,14 @@ export class HealthService {
   private timer: NodeJS.Timeout | null = null;
   private lastRunAt: string | null = null;
   private brainFailure: BrainFailure | null = null;
+  /** Last status logged per check: the log gets a line when a row changes, not on every run. */
+  private logged = new Map<string, HealthStatus>();
 
   constructor(
     private d: CheckDeps,
     private store: RawStore,
     private bus: EventBus,
-    private log: (msg: string) => void = () => {},
+    private log: LogFn = () => {},
   ) {
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
@@ -91,7 +94,7 @@ export class HealthService {
     const def = this.defs().find((x) => x.id === 'brain');
     if (!def) return;
     this.record(def, this.brainFailureResult(this.brainFailure), 0);
-    this.log(`Claude token: job ${jobId} failed on the token; the Claude token health check now fails`);
+    this.log('warn', 'Claude token: a job failed on the token; the Claude token health check now fails', { job_id: jobId });
     this.publish();
   }
 
@@ -99,7 +102,7 @@ export class HealthService {
     this.brainFailure = null;
     // Back to "not checked yet" until the next run (at most a minute away) validates the token again.
     this.results.delete('brain');
-    this.log('Claude token: a job made a step again; the Claude token failure is cleared');
+    this.log('info', 'Claude token: a job made a step again; the Claude token failure is cleared');
     this.publish();
   }
 
@@ -215,9 +218,26 @@ export class HealthService {
   private publish(): HealthReport {
     const r = this.report();
     this.bus.publish(null, { type: 'health.updated', summary: r.summary });
-    const bad = r.summary.problems.map((p) => `${p.name}: ${p.status}`);
-    if (bad.length) this.log(`health: ${bad.join('; ')}`);
+    this.logChanges(r.checks);
     return r;
+  }
+
+  private logChanges(checks: HealthCheck[]): void {
+    for (const c of checks) {
+      if (!this.results.has(c.id)) continue;
+      const previous = this.logged.get(c.id) ?? 'ok';
+      this.logged.set(c.id, c.status);
+      if (c.status === previous) continue;
+      const bad = c.status === 'warn' || c.status === 'fail';
+      this.log(bad ? 'warn' : 'info', 'health check changed', {
+        check_id: c.id,
+        name: c.name,
+        status: c.status,
+        previous,
+        detail: c.detail,
+        ...(c.fix ? { fix: c.fix } : {}),
+      });
+    }
   }
 
   /** Latest results; checks that haven't run yet show as `unknown`. Removed endpoints/projects drop out. */
@@ -268,7 +288,7 @@ export class HealthService {
   /** Re-run everything every 60 s (server only; tests call run()). */
   start(intervalMs = HEALTH_INTERVAL_MS): void {
     if (this.timer) return;
-    const tick = () => void this.run(null, false).catch((e) => this.log(`health run failed: ${(e as Error).message}`));
+    const tick = () => void this.run(null, false).catch((e) => this.log('error', 'health run failed', { error: (e as Error).message }));
     tick();
     this.timer = setInterval(tick, intervalMs);
     this.timer.unref();

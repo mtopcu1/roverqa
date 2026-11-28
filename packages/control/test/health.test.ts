@@ -66,6 +66,8 @@ function vllm(over: { maxLen?: number | null; reasoning?: string; models?: strin
 }
 
 let t: ReturnType<typeof testControl>;
+/** What control logged in the current test (setup() captures it). */
+let logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
 afterEach(() => t?.close());
 
 function setup(
@@ -77,8 +79,10 @@ function setup(
   const f = fakeFetch(routes);
   const validations: string[] = [];
   if (app) app.now = () => clock.now().getTime();
+  logs = [];
   t = testControl({
     clock,
+    log: (level, msg, extra) => logs.push({ level, msg, ...(extra ? { extra } : {}) }),
     fetch: f,
     ...(app ? { githubFetch: app.fetch } : {}),
     githubApi: 'https://gh.test',
@@ -325,6 +329,25 @@ describe('hosts check', () => {
     const r = checkAgents({ ...deps, isConnected: () => true });
     expect(r.status).toBe('warn');
     expect(r.fix).toBe("docker logs --tail 50 roverqa-agent-job_abc123   # agent agent-late misses heartbeats; run it on the agent's host");
+  });
+});
+
+describe('health log', () => {
+  it('logs a row when its status changes, with detail and fix, not every run', async () => {
+    const routes: Record<string, Route> = {};
+    setup(routes);
+    const rows = () => logs.filter((l) => l.msg === 'health check changed' && l.extra?.check_id === 'vision:vep_localgpu');
+    await t.ctl.health.run(null, false);
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ level: 'warn', extra: { status: 'fail' } });
+    expect(rows()[0]!.extra!.detail).toBeTruthy();
+    expect(rows()[0]!.extra!.fix).toBeTruthy();
+    expect(logs.some((l) => l.msg.startsWith('health: '))).toBe(false);
+    Object.assign(routes, vllm());
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1]).toMatchObject({ level: 'info', extra: { status: 'ok', previous: 'fail' } });
   });
 });
 
