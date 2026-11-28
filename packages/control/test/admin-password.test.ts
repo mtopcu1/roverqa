@@ -106,6 +106,19 @@ describe('POST /auth/logout-all', () => {
 });
 
 describe('expired sessions', () => {
+  it('stop working once the session time-to-live has passed', async () => {
+    const s = await login('first-password-A');
+    const id = decodeURIComponent(s.cookie.split('=')[1]!);
+    clock.advance(SESSION_TTL_MS - 1000);
+    expect(t.ctl.auth.checkSession(id)).toBe(true);
+    expect((await asSession(s.cookie)).status).toBe(200);
+    clock.advance(1000); // exactly at the expiry time
+    expect(t.ctl.auth.checkSession(id)).toBe(false);
+    expect((await asSession(s.cookie)).status).toBe(401);
+    clock.advance(1);
+    expect((await asSession(s.cookie, 'GET', `/api/v1/projects/${fixtures().project.id}`)).status).toBe(401);
+  });
+
   it('are deleted at the next login', async () => {
     await login('first-password-A');
     await login('first-password-A');
