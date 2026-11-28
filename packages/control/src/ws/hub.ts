@@ -19,6 +19,7 @@ import {
   RPC_METHODS,
   type RpcError,
   type RpcMethod,
+  type RpcParams,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
@@ -37,6 +38,7 @@ import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
+import { dispatchRpc, type RpcHandlers, rpcHandlers } from './rpc.js';
 import { AgentScope } from './scope.js';
 
 export interface HubDeps {
@@ -86,10 +88,12 @@ export class AgentHub implements AgentLink {
   private all = new Set<Conn>();
   private shuttingDown = false;
   private scope: AgentScope;
+  private readonly rpcHandlers: RpcHandlers;
 
   constructor(private d: HubDeps) {
     d.runs.link = this;
     this.scope = new AgentScope(d.db);
+    this.rpcHandlers = rpcHandlers(d);
   }
 
   private now() {
@@ -467,7 +471,7 @@ export class AgentHub implements AgentLink {
     if (!params.success) return reply({ code: 'invalid_params', message: zodMessage(params.error) });
     let raw: unknown;
     try {
-      raw = await this.call(c.agentId!, method, params.data);
+      raw = await this.call(c.agentId!, method, params.data as RpcParams<typeof method>);
     } catch (e) {
       if (e instanceof ControlError) {
         const code = rpcCode(e.code);
@@ -487,49 +491,9 @@ export class AgentHub implements AgentLink {
     this.send(c, 'rpc.response', { request_id: requestId, ok: true, result: result.data });
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: params were validated against RPC_METHODS[method].params above.
-  private async call(agentId: string, method: RpcMethod, p: any): Promise<unknown> {
-    const { map, memory, findings, blobs, store } = this.d;
+  private async call<M extends RpcMethod>(agentId: string, method: M, p: RpcParams<M>): Promise<unknown> {
     this.scope.rpc(agentId, method, p);
-    // Steering RPCs (spec §21), dispatched by name so they work as soon as the contract lists them.
-    switch (method as string) {
-      case 'steer.shortlist':
-        return memory.steering.shortlist(p);
-      case 'steer.pick':
-        return memory.steering.pick(p);
-      case 'claim.renew':
-        return memory.steering.renewClaim(p);
-      case 'memory.vocabulary':
-        return memory.steering.vocabularyForJob(p.job_id);
-    }
-    switch (method) {
-      case 'screen.identify':
-        store.project(p.observation.project_id);
-        return map.ingestObservation(p.observation, p.predicted_screen_id);
-      case 'screen.resolve_grey_zone':
-        return map.resolveGreyZone(p.observation_id, p.choice_screen_id);
-      case 'memory.recall':
-        return memory.recall(p);
-      case 'memory.find_screen': {
-        const job = one<{ project_id: string }>(
-          this.d.db,
-          'SELECT j.project_id FROM agents a JOIN jobs j ON j.id = a.current_job_id WHERE a.id = ?',
-          agentId,
-        );
-        if (!job) throw new ControlError('conflict', 'find_screen needs a current job (to know the project)');
-        return memory.findScreen(job.project_id, p);
-      }
-      case 'memory.route':
-        return memory.route(p);
-      case 'claim.acquire':
-        return memory.acquireClaim(p);
-      case 'claim.release':
-        return memory.releaseClaim(p);
-      case 'finding.dedupe_hint':
-        return findings.dedupeHint(p.finding_id);
-      case 'blob.missing':
-        return { missing: blobs.missing(p.sha256) };
-    }
+    return dispatchRpc(this.rpcHandlers, agentId, method, p);
   }
 
   // ------------------------------------------------------------------------------------------- liveness
