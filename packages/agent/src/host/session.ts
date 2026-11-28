@@ -1038,17 +1038,24 @@ export class SessionHost {
 
     // Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1).
     let o: ObserveResult | null = null;
-    let cheap: { ok: boolean; note: string } | null = null;
-    if (run.cheapCheck && change !== 'none') {
-      const a = await checkSymptom(this.vision, after.png, `Is this the "${run.cheapCheck.name}" screen of the app?`);
+    let cheap: { ok: boolean; note: string; target: { screenId: string; name: string } } | null = null;
+    const target = run.cheapCheck;
+    if (target && change !== 'none') {
+      const a = await checkSymptom(this.vision, after.png, `Is this the "${target.name}" screen of the app?`);
       this.usage(draft, 'symptom_check', a.usage, a.ms);
-      cheap = { ok: a.answer === 'yes', note: a.explanation };
+      cheap = { ok: a.answer === 'yes', note: a.explanation, target };
     }
+    // The route stop the yes/no check confirmed; without it, `o` (a full observe) says where the act landed.
+    const reached = cheap?.ok ? cheap.target : null;
+    const landedOn = (): { screenId: string; name: string } => {
+      if (!reached) throw new Error('internal: an act with neither an observation nor a confirmed route stop');
+      return reached;
+    };
     let atCapture: AtCapture;
-    if (cheap?.ok) {
+    if (reached) {
       atCapture = {
-        screen_id: run.cheapCheck!.screenId,
-        name: run.cheapCheck!.name,
+        screen_id: reached.screenId,
+        name: reached.name,
         is_new: false,
         method: 'route_prediction',
         similarity: null,
@@ -1057,13 +1064,13 @@ export class SessionHost {
       o = await this.observe(draft, after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
       atCapture = o.atCapture;
     }
-    if (cheap?.ok) {
+    if (reached) {
       // The screen is known; the next observe must describe it again (no reuse of the old screen's description).
       this.lastObs = null;
-      this.currentScreen = { id: run.cheapCheck!.screenId, name: run.cheapCheck!.name };
+      this.currentScreen = { id: reached.screenId, name: reached.name };
     }
 
-    const afterScreenId = o ? o.location.screen_id : run.cheapCheck!.screenId;
+    const afterScreenId = o ? o.location.screen_id : landedOn().screenId;
     const outcomeClass = actionOutcome(
       change,
       prevObs && o
@@ -1082,7 +1089,7 @@ export class SessionHost {
             verified: cheap.ok,
             method: 'vision' as const,
             retried,
-            note: cheap.ok ? `reached ${run.cheapCheck!.name}` : `expected ${run.cheapCheck!.name}: ${cheap.note}`,
+            note: cheap.ok ? `reached ${cheap.target.name}` : `expected ${cheap.target.name}: ${cheap.note}`,
           },
           vision: null,
         }
@@ -1157,7 +1164,7 @@ export class SessionHost {
     const screen: ScreenView = o
       ? this.view(o, draft.seq)
       : {
-          location: { screen_id: run.cheapCheck!.screenId, name: run.cheapCheck!.name, status: 'known', visits: 0, expected_screen: null },
+          location: { screen_id: landedOn().screenId, name: landedOn().name, status: 'known', visits: 0, expected_screen: null },
           description: prevObs?.description ?? emptyDescription(),
           unchanged: false,
           step_seq: draft.seq,

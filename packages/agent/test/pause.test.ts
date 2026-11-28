@@ -11,8 +11,13 @@ describe('agent pause', () => {
   });
 
   it('refuses new jobs while paused or busy', () => {
-    expect(assignRefusal(false, true)).toBe('agent paused');
-    expect(assignRefusal(true, true)).toBe('agent busy');
-    expect(assignRefusal(false, false)).toBeNull();
+    expect(assignRefusal(false, true, 'agt_mock0001')).toBe('agent paused');
+    expect(assignRefusal(true, true, 'agt_mock0001')).toBe('agent busy');
+    expect(assignRefusal(false, false, 'agt_mock0001')).toBeNull();
+  });
+
+  it('refuses a job before control has told the agent its id, instead of inventing one', () => {
+    expect(assignRefusal(false, false, null)).toBe('agent has no id from control yet');
+    expect(assignRefusal(false, false, 'agt_mock0001')).toBeNull();
   });
 });
