@@ -11,6 +11,7 @@ import {
   AppMode,
   BrainConfig,
   CredentialMeta,
+  type DeepPatch,
   EmbedderConfig,
   FindingsPolicy,
   FleetEntry,
@@ -18,6 +19,7 @@ import {
   PersonaStats,
   ProjectConfig,
   ProjectPatch,
+  patchSchema,
   Timeouts,
   UsageCaps,
   VisionCostPolicy,
@@ -89,6 +91,18 @@ export const Settings = named(
   }),
 );
 export type Settings = z.infer<typeof Settings>;
+
+/**
+ * `PATCH /settings` body: a true partial update, like `ProjectPatch`. Objects are deep-merged into the stored
+ * settings (`mergePatch`), arrays (`vision_endpoints`) replace the stored ones only when given, `null` clears a
+ * nullable field.
+ */
+export type SettingsPatch = DeepPatch<z.input<typeof Settings>>;
+export const UpdateSettingsRequest = named(
+  'UpdateSettingsRequest',
+  patchSchema(Settings) as unknown as z.ZodType<SettingsPatch, SettingsPatch>,
+);
+export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequest>;
 
 export const VisionHealth = named(
   'VisionHealth',
@@ -635,9 +649,9 @@ export const API_ROUTES = [
     method: 'patch',
     path: v1('/settings'),
     operationId: 'updateSettings',
-    summary: 'Update global settings (partial)',
+    summary: 'Update global settings: a true partial update (objects deep-merged, arrays replaced only when given)',
     tag: 'settings',
-    body: named('UpdateSettingsRequest', Settings.partial()),
+    body: UpdateSettingsRequest,
     response: Settings,
   },
   {

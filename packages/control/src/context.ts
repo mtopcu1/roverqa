@@ -51,6 +51,8 @@ import { AgentHub } from './ws/hub.js';
 
 export interface ControlOptions {
   config?: Partial<ControlConfig>;
+  /** Control's environment for `env:` secret refs and `ROVERQA_SECRET_<NAME>`; default `process.env`. */
+  env?: NodeJS.ProcessEnv;
   /** SQLite file; default <data_dir>/control.db. ':memory:' for tests. */
   dbPath?: string;
   /** Directory with the dashboard's built files (index.html). null = don't serve. */
@@ -155,6 +157,7 @@ export class Control {
       this.redactor,
       () => configRefs(this.settings.get(), this.store.projects()),
       (m) => this.log('warn', m),
+      opts.env ?? process.env,
     );
     const githubFetch = opts.githubFetch ?? (fetch as unknown as FetchLike);
     this.githubTokens = new GitHubTokenProvider({

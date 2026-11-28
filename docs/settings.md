@@ -156,15 +156,14 @@ After a click, Rover waits `settle_ms` and compares the screen with the one befo
 In **Settings → Limits & usage caps → Timeouts**, or with the API (bash):
 
 ```bash
-curl -s "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" \
-  | jq '{timeouts: (.timeouts + {grace_ms: <GRACE_MS>, slow_response_ms: <SLOW_MS>})}' \
-  | curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d @- | jq .timeouts
+curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' \
+  -d '{"timeouts":{"grace_ms":<GRACE_MS>,"slow_response_ms":<SLOW_MS>}}' | jq .timeouts
 ```
 - `<GRACE_MS>`: the longest wait for a reaction, e.g. `3000`. Raise it for an app that is slow on purpose.
 - `<SLOW_MS>`: the slow-response limit, e.g. `1000`. Keep it below `<GRACE_MS>`: a change after the grace period is never measured.
 
 > [!NOTE]
-> The command sends the whole `timeouts` object back. A `PATCH` with only some of its fields resets the others to their defaults.
+> `PATCH /api/v1/settings` changes only the fields you send. The other fields of `timeouts`, `usage_caps` and every other section keep their values. A list such as `vision_endpoints` is replaced as a whole.
 
 Running jobs keep their values; the next job uses the new ones.
 
