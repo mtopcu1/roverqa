@@ -1,12 +1,11 @@
 // Global settings (the API's Settings view), stored per key in the `settings` table. Defaults come from the
 // control config file; PATCH /settings overrides keys.
-import { type ControlConfig, Settings } from '@roverqa/shared';
-import type { z } from 'zod';
+import { type ControlConfig, mergePatch, Settings, type SettingsPatch } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
 import { all, json, upsert } from './store/rows.js';
 import type { Clock } from './util/clock.js';
 
-export type SettingsT = z.infer<typeof Settings>;
+export type SettingsT = Settings;
 const KEYS = ['brain', 'vision_endpoints', 'vision_cost', 'timeouts', 'usage_caps', 'findings', 'embedder'] as const;
 
 export class SettingsStore {
@@ -30,11 +29,12 @@ export class SettingsStore {
     return this.cache;
   }
 
-  update(patch: Partial<SettingsT>): SettingsT {
-    const next = Settings.parse({ ...this.get(), ...patch });
+  /** A deep partial update (PATCH semantics): nested fields not in `patch` keep their stored values. */
+  update(patch: SettingsPatch): SettingsT {
+    const next = Settings.parse(mergePatch(this.get(), patch));
     const now = this.clock.now().toISOString();
     this.db.transaction(() => {
-      for (const k of KEYS) if (k in patch) upsert(this.db, 'settings', { key: k, value_json: json(next[k]), updated_at: now });
+      for (const k of KEYS) if (patch[k] !== undefined) upsert(this.db, 'settings', { key: k, value_json: json(next[k]), updated_at: now });
     })();
     this.cache = next;
     return next;
