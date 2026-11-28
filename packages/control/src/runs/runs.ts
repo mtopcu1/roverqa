@@ -63,6 +63,8 @@ const ACTIVE: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopp
 
 type StartRunBody = ApiBody<'startRun'>;
 type StopReason = 'timeout' | 'manual_stop' | 'usage_cap';
+/** A job still `stopping` this long after stop_grace_ms fails. */
+export const STOP_SLACK_MS = 2 * 60_000;
 
 export class Runs {
   /** Agents that rejected a job: don't offer it to them again (in memory; resets on restart). */
@@ -238,6 +240,7 @@ export class Runs {
     if (!ACTIVE.includes(job.status) || job.status === 'stopping' || !job.agent_id) return;
     this.link?.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
     this.saveJob({ ...job, status: 'stopping' });
+    this.db.prepare('UPDATE jobs SET stop_requested_at = ? WHERE id = ?').run(this.now(), job.id);
   }
 
   /** Dashboard agent command. `stop` stops the agent's current job; the others are durable agent.command frames. */
@@ -440,6 +443,19 @@ export class Runs {
 
   private enforceTimeouts(): void {
     const now = this.clock.now().getTime();
+    // An agent that never confirms a stop (hung, or gone after acking job.stop while still heartbeating) would hold
+    // its job, slot and run forever: fail the job once the stop grace and 2 minutes have passed.
+    const stopLimit = this.settings.get().timeouts.stop_grace_ms + STOP_SLACK_MS;
+    for (const r of all<Row>(this.db, "SELECT id, stop_requested_at FROM jobs WHERE status = 'stopping'")) {
+      if (!r.stop_requested_at) {
+        // Stopping since before this column existed: count from now.
+        this.db.prepare('UPDATE jobs SET stop_requested_at = ? WHERE id = ?').run(this.now(), r.id);
+        continue;
+      }
+      if (now - Date.parse(r.stop_requested_at) < stopLimit) continue;
+      const job = this.store.job(r.id);
+      this.endJob(job, 'failed', `agent did not stop within ${Math.round(stopLimit / 1000)} s`);
+    }
     for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('starting', 'running', 'paused')`)) {
       const job = this.store.job(r.id);
       const d = this.deadline(job);
