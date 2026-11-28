@@ -133,11 +133,13 @@ flowchart LR
 | **No reaction** | The brain, when the element should do something | Nothing changes within `grace_ms`, and the element looked visible and enabled before the click, in at least 2 of 3 replays | `rover:no-reaction` |
 | **Ignores the first click** | The brain | The replay clicks once and waits `grace_ms`. When nothing changed, it finds the element again and clicks it a second time. Confirmed when the first click changed nothing and the second produced the expected result, in at least 2 of 3 replays | none extra |
 
+Times count from the click itself. When the agent's browser driver waits for the page after a click (navigation, network idle), that wait is part of the response time. A change Rover sees at its first look after the act is timed up to that look, but never raises a suspect on its own. The time is an upper bound: the change came somewhere before the look, for example while text was typed.
+
 The repro measures again. Each replay records its time, the second click's time, and the host load. The issue lists these times from discovery and from every replay, with the grace period and the limit.
 
 "No change" is also what a misclick looks like: dead space, the wrong screen, or a disabled element. So a measurement counts only when the replay proves it hit the right thing:
 
-- **Proof of the target**: the trigger's screen matched the recording before the click, and the element was found by its description. Without both, the replay is `inconclusive` ("misclick not ruled out") and never confirms.
+- **Proof of the target**: the trigger's screen matched the recording before the click, and the element was found by its description. Without both, the replay is `inconclusive` ("misclick not ruled out"): it neither confirms nor counts as `not_reproduced`. A trigger replayed as an AI step has no such proof. A replay with no screenshot before the trigger can't be measured and breaks there.
 - **Ignores the first click**: before the second click, the replay checks the element again. If it changed since the first click, there is no second click; the replay records "reacted after the grace period" (a slow response). A second click on a slow toggle would undo it, and a second submit would run twice. A vision check then compares the screen before the first click with the screen after the second: it must show the expected result.
 - **No reaction**: a vision check on the screen before the click asks if the element is visible and looks enabled.
 - **Disagreement**: when the measurement says "bug" and the vision check of the same replay says no, that replay is `inconclusive`. The verification stops there; more hypotheses would only repeat it. A replay where the element reacted normally is `not_reproduced`, and the layers go on.
