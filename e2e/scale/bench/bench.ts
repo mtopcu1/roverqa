@@ -5,8 +5,9 @@
 //
 // Options: --run-copies N (jobs of every run cloned N times into the same run, default 50), --history-copies N
 // (every run cloned N times as new runs, default 4), --only a,b (sections), --iterations N (default 10), --json.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -31,6 +32,10 @@ const { values: args } = parseArgs({
   },
 });
 const N = Number(args.iterations);
+// pngjs is control's dependency, not the repo root's.
+const { PNG } = createRequire(new URL('../../../packages/control/package.json', import.meta.url))('pngjs') as {
+  PNG: { new (o: { width: number; height: number }): { data: Buffer }; sync: { write(png: unknown): Buffer } };
+};
 const RUN = 'run_tb0003';
 
 // ------------------------------------------------------------------------------------------------ setup
@@ -193,6 +198,41 @@ const sections: Record<string, Section> = {
       shortlist: await time(() => s.shortlist({ job_id: job, screen_id: null, limit: 5 })),
       brief: await time(() => s.brief(job)),
     };
+  },
+  /** 8 observations with full-HD screenshots ingested one after another: time per ingest and the longest event-loop stall. */
+  ingest: async (b) => {
+    const base = loadFixtureBundle().observations[0]!;
+    const shot = (seed: number) => {
+      const png = new PNG({ width: 1920, height: 1080 });
+      let s = seed * 2654435761;
+      for (let i = 0; i < png.data.length; i += 4) {
+        const p = i / 4;
+        const panel = (((p % 1920) >> 7) + (Math.floor(p / 1920) >> 6) + seed) % 3;
+        s = (s * 1103515245 + 12345) >>> 0;
+        const v = panel === 0 ? 245 : panel === 1 ? 225 : ((s >>> 24) & 0x7f) + 64;
+        png.data[i] = png.data[i + 1] = png.data[i + 2] = v;
+        png.data[i + 3] = 255;
+      }
+      return PNG.sync.write(png);
+    };
+    const obs = Array.from({ length: 8 }, (_, i) => {
+      const png = shot(i + 1);
+      const sha = createHash('sha256').update(png).digest('hex');
+      b.ctl.blobs.put(sha, png, 'image/png');
+      return { ...base, id: `obs_bench_hd${i}`, step_id: `stp_bench_hd${i}`, image: { ...base.image, sha256: sha } };
+    });
+    let last = performance.now();
+    let stall = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      stall = Math.max(stall, now - last);
+      last = now;
+    }, 1);
+    const per = await time((i) => b.ctl.map.ingestObservation(obs[i]!), obs.length);
+    // Work that never yields to the timers counts as one stall up to here.
+    stall = Math.max(stall, performance.now() - last);
+    clearInterval(timer);
+    return { ingest_hd: per, max_event_loop_stall_ms: +stall.toFixed(1) };
   },
   /** 3 live-event clients that never read while 30k job events are published: heap growth and subscribers left. */
   sseStalled: async (b) => {
