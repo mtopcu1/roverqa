@@ -100,6 +100,8 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 
 The API (`POST /findings/{id}/actions`) allows the same actions, from the same table. Any other action answers `409`, with the statuses it needs.
 
+**Dismiss** during a repro stops it: queued repro jobs are cancelled, and results of a job already running are ignored.
+
 **Download all as PDF** is always there. If filing fails, the message above the buttons says what GitHub refused and what to do.
 
 ## Look at the evidence
