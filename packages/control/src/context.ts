@@ -3,7 +3,13 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { type ControlConfig, ControlConfig as ControlConfigSchema, HELLO_TIMEOUT_MS, type JobAssignment } from '@roverqa/shared';
+import {
+  type ControlConfig,
+  ControlConfig as ControlConfigSchema,
+  HELLO_TIMEOUT_MS,
+  type JobAssignment,
+  makeLogger,
+} from '@roverqa/shared';
 import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
 import { BlobStore } from './blobs.js';
@@ -38,6 +44,7 @@ import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
+import { PeriodicTasks } from './util/periodic.js';
 import { AgentHub } from './ws/hub.js';
 
 export interface ControlOptions {
@@ -114,19 +121,22 @@ export class Control {
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
+  /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
+  readonly periodic: PeriodicTasks;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
     this.config = ControlConfigSchema.parse({ public_url: 'http://localhost:8640', ...opts.config });
     this.clock = opts.clock ?? systemClock;
-    this.log = redactingLog(opts.log ?? defaultLog, this.redactor);
+    this.log = redactingLog(opts.log ?? makeLogger('control'), this.redactor);
+    this.periodic = new PeriodicTasks(this.clock, this.log);
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
     if (dbPath !== ':memory:') mkdirSync(dataDir, { recursive: true });
     // One control process per data dir (two would both schedule, sweep and file issues), taken before anything is touched.
     this.dirLock = dbPath !== ':memory:' ? lockDataDir(dataDir) : null;
     this.db = openDb(dbPath);
-    migrate(this.db);
+    migrate(this.db, undefined, this.log);
     this.embedder = opts.embedder ?? new E5Embedder(this.config.embedder.model, join(dataDir, 'models'));
     this.store = new RawStore(this.db);
     this.auth = new Auth(this.db, this.clock);
@@ -297,6 +307,9 @@ export class Control {
           const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
           return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
         },
+        hosts: () => this.hosts.list(),
+        visionActive: () => this.runs.visionLoad(),
+        periodicFailures: () => this.periodic.failing(),
         dataDir,
         version: VERSION,
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
@@ -306,20 +319,24 @@ export class Control {
       },
       this.store,
       this.bus,
-      (m) => this.log('warn', m),
+      this.log,
     );
+    // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
+    this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
     this.dirLock?.ready();
   }
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
   startFindingsSweep(everyMs = 10 * 60_000): void {
+    const sweep = this.periodic.wrap('findings.sweep', () => this.findingsFlow.sweep());
+    // rover:intended / closed issues (docs/issue-format.md).
+    const sync = this.periodic.wrap('issues.sync', () => this.findingsFlow.syncAllIssues());
     // Once now: finish verifications a crash or a throw left half-way (stored verdicts, repro jobs that ended unseen).
     if (!this.sweepTimer)
       this.findingsFlow.reconcile().catch((e) => this.log('error', 'findings reconcile at start failed', { error: String(e) }));
     this.sweepTimer ??= setInterval(() => {
-      this.findingsFlow.sweep().catch((e) => this.log('error', 'findings sweep failed', { error: String(e) }));
-      // rover:intended / closed issues (docs/issue-format.md).
-      this.findingsFlow.syncAllIssues().catch((e) => this.log('error', 'issue sync failed', { error: String(e) }));
+      sweep();
+      sync();
     }, everyMs);
     this.sweepTimer.unref?.();
   }
@@ -382,12 +399,6 @@ export function lockDataDir(dir: string): DataDirLock {
       db.close();
     },
   };
-}
-
-function defaultLog(level: string, msg: string, extra?: Record<string, unknown>): void {
-  const line = JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra });
-  if (level === 'error' || level === 'warn') console.error(line);
-  else if (level !== 'debug') console.log(line);
 }
 
 /** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */

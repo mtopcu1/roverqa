@@ -123,7 +123,7 @@ export function hostDot(h: Pick<Host, 'status'>): Tone {
  * Slots in use: every container the host holds for a job (starting, running, or stopping until it is gone), which is
  * what counts against max_agents. Older controls send no slots: their running agents.
  */
-export function slotsInUse(h: Pick<Host, 'agents_running' | 'slots'>): number {
+function slotsInUse(h: Pick<Host, 'agents_running' | 'slots'>): number {
   return h.slots ? h.slots.length : h.agents_running;
 }
 

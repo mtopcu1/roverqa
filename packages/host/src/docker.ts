@@ -1,6 +1,7 @@
 // Minimal Docker Engine API client over the local unix socket (no CLI, no SDK). The transport is injectable so the
 // supervisor can be tested against a mocked Docker API.
 import { request } from 'node:http';
+import { splitImage } from '@roverqa/shared';
 
 export interface DockerResponse {
   status: number;
@@ -116,21 +117,6 @@ const q = (params: Record<string, string | number | boolean>) =>
   `?${Object.entries(params)
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&')}`;
-
-/** `repo:tag` → fromImage/tag for /images/create (handles registry ports and digests). */
-export function splitImage(image: string): { fromImage: string; tag: string } {
-  if (image.includes('@')) return { fromImage: image, tag: '' };
-  const slash = image.lastIndexOf('/');
-  const colon = image.lastIndexOf(':');
-  if (colon > slash) return { fromImage: image.slice(0, colon), tag: image.slice(colon + 1) };
-  return { fromImage: image, tag: 'latest' };
-}
-
-/** Repository of an image reference, without tag or digest; Docker Hub's implicit prefixes removed. */
-export function imageRepository(image: string): string {
-  const repo = splitImage(image.split('@')[0]!).fromImage.toLowerCase();
-  return repo.replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, '').replace(/^library\//, '');
-}
 
 /** Docker multiplexes stdout/stderr of non-TTY containers in 8-byte-header frames. */
 export function demuxLogs(buf: Buffer): string {

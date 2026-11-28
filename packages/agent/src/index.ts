@@ -4,7 +4,7 @@ export { buildSystemPrompt, renderBriefing } from './brain/prompt.js';
 export { BrainRunner, claudeArgs, claudeEnv } from './brain/runner.js';
 export { StreamParser } from './brain/stream.js';
 export { loadAgentConfig, visionFromEnv } from './config.js';
-export { formatDoctorTable, runDoctor } from './doctor.js';
+export { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
 export type { ControlLink } from './host/link.js';
 export { SessionHost } from './host/session.js';
 export { cropPng, hammingDistance, imageRefFor, perceptualHash } from './image/png.js';

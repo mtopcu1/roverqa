@@ -24,13 +24,16 @@ export async function startControl(
   server.on('upgrade', (req, socket, head) => {
     if (!control.hub.handleUpgrade(req, socket, head) && !control.hostHub.handleUpgrade(req, socket, head)) socket.destroy();
   });
+  // A task that throws is logged and shown on the Control health row; it never stops control (util/periodic.ts).
+  const every = (task: string, ms: number, fn: () => unknown) => setInterval(control.periodic.wrap(task, fn), ms);
+  const heartbeatMs = control.settings.get().timeouts.heartbeat_ms;
   const timers = [
-    setInterval(() => control.runs.tick(), 5_000),
+    every('runs.tick', 5_000, () => control.runs.tick()),
     // Run metrics snapshot of active runs every few minutes (spec §23).
-    setInterval(() => control.runMetrics.snapshotActive(), 60_000),
-    setInterval(() => control.hub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
-    setInterval(() => control.hostHub.checkHeartbeats(), control.settings.get().timeouts.heartbeat_ms),
-    setInterval(() => control.hosts.tick(), 5_000),
+    every('run_metrics.snapshot', 60_000, () => control.runMetrics.snapshotActive()),
+    every('agents.heartbeats', heartbeatMs, () => control.hub.checkHeartbeats()),
+    every('hosts.heartbeats', heartbeatMs, () => control.hostHub.checkHeartbeats()),
+    every('hosts.tick', 5_000, () => control.hosts.tick()),
   ];
   for (const t of timers) t.unref();
   control.startFindingsSweep();

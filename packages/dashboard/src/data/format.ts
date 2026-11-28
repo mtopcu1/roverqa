@@ -78,7 +78,7 @@ const quote = (s: string | null | undefined) => `"${s ?? '?'}"`;
 const at = (p: SubStep['center']) => (p ? ` at (${p[0]}, ${p[1]})` : '');
 
 /** Number of atomic actions a plan sub-step planned (its YAML flow entries). */
-export function plannedActions(sub: SubStep): number {
+function plannedActions(sub: SubStep): number {
   return sub.yaml_flow?.length ?? 0;
 }
 

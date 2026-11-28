@@ -24,6 +24,7 @@ services:
     environment:
       ROVER_VISION_BASE_URL: http://mock-vision:8000/v1
       ROVER_VISION_MODEL: mock-vl-instruct
+      ROVER_VISION_MAX_PARALLEL: "8"
       ROVERQA_START_RUN_MINUTES: "0"
       CLAUDE_CODE_OAUTH_TOKEN: e2e-fake-claude-token
       ROVERQA_HOST_AGENT_IMAGE: ${E2E_AGENT_IMAGE:-roverqa/agent-taskboard-e2e:dev}

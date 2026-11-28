@@ -19,8 +19,6 @@ import {
 import { AddHostDialog } from './AddHost.js';
 import { CopyButton, Dot, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
-const HOST_INVALIDATE = ['listHosts', 'getHost', 'listAgents', 'getHealthChecks'] as const;
-
 export function HostsSection() {
   const [adding, setAdding] = useState(false);
   return (
@@ -49,7 +47,7 @@ export function HostsSection() {
 function ReserveSlots() {
   const projectId = useProjectId();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
-  const update = useM('updateProject', ['getProject']);
+  const update = useM('updateProject');
   const [n, setN, dirty] = useDraft<number>(project.data?.reserve_verification_slots);
   if (!project.data || n === undefined) return null;
   return (
@@ -272,12 +270,11 @@ function HostMenu({ h }: { h: Host }) {
   const [mode, setMode] = useState<MenuMode>(null);
   const [max, setMax] = useState(h.max_agents);
   const ref = useRef<HTMLDivElement>(null);
-  const inv = [...HOST_INVALIDATE];
-  const update = useM('updateHost', inv);
-  const doctor = useM('runHostDoctor', inv);
-  const software = useM('updateHostSoftware', inv);
-  const revoke = useM('revokeHost', inv);
-  const remove = useM('removeHost', inv);
+  const update = useM('updateHost');
+  const doctor = useM('runHostDoctor');
+  const software = useM('updateHostSoftware');
+  const revoke = useM('revokeHost');
+  const remove = useM('removeHost');
   const connected = h.status === 'online' || h.status === 'degraded';
   const params = { host_id: h.id };
   const close = () => setMode(null);
