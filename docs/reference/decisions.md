@@ -170,6 +170,16 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DL1 | **Every modal dialog and sheet uses `useModal`**: it moves focus in on open, keeps Tab and Shift+Tab inside, closes on Escape and returns focus to the opener, or to the control that replaced it (`returnFocus`). Only the topmost modal reacts to keys. Sheets are `<div role="dialog">`, not `<aside>`. `e2e/dialogs.spec.ts` checks each dialog. [`dashboard/src/components/useModal.ts`] | Four of the dialogs declared `aria-modal` but let Tab reach the page behind, and focus landed on the page body or an unrelated link after closing. |
 | DL2 | **No dialog writes its own modal plumbing**: the image viewer and the pair-review summary use `useModal` too (the viewer with `lockScroll`). `test/modal-plumbing.test.ts` fails any `aria-modal` component without `useModal` or with its own Tab trap, Escape handler or focus return. | The same code had been written six times, in two different Tab traps, and two copies had drifted (no trap, no focus return). |
 
+## Dashboard accessibility (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| A1 | **`--text-muted` keeps 4.5:1 on app, surface and raised backgrounds in every theme**; text on the accent tint uses `--text-secondary`. `test/tokens.test.ts` enforces both. [`dashboard/src/styles/tokens.css`] | Muted text is body-size text (meta lines, timestamps, hints), so WCAG AA asks 4.5:1, not the 3:1 for large text. |
+| A2 | **Keyboard focus is always visible**: inputs, selects and textareas get a 2 px accent outline on `:focus-visible`, and a zero-specificity `:where(…):focus-visible` rule covers every other control. `test/focus.test.ts` fails any rule that switches the outline off without a `:focus-visible` outline. | The fields set `outline: none` and only changed the border shade, so keyboard users could not see where they were. |
+| A3 | **Long words wrap, single-line cells truncate with a tooltip**: headings, paragraphs, list items, `dd` and cards use `overflow-wrap: anywhere`; the Runs Build column is capped at 18ch with an ellipsis and `title`; the project picker has a `title`. `e2e/long-text.spec.ts` checks it. | Titles and texts come from the agent and the vision model, URLs and build IDs from users: one long value used to widen the whole page. |
+| A4 | **A skip link is the first tab stop**: `Skip to main content` links to `<main id="main" tabIndex={-1}>`, hidden until focused. `e2e/skip-link.spec.ts` checks it. | The sidebar put 13 tab stops before the page content on every page. |
+| A5 | **Card titles are `h2` by default** (`Card as="h3"` for a card inside a titled section); action columns have screen-reader-only header text; a step row's header is its one button, with the sub-step buttons beside it, not inside it. `test/structure.test.tsx` checks all three. | Card titles were `h3` straight under the page `h1`, four tables had empty header cells, and the selected step row was a button containing buttons. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
