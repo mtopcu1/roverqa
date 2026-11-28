@@ -1,0 +1,111 @@
+// An app that shows a credential back (a search page that repeats the query, a profile with an API key, an error
+// that echoes the input): the value must not leave the agent. The vision description, the observation and canonical
+// text sent to control, the identify call, the step, the suspect gate and every tool reply to the brain carry
+// `{{cred:name}}` instead (spec §10).
+import { ScreenDescription, type SuspectReport } from '@roverqa/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SessionHost } from '../src/host/session.js';
+import { maskCredentials, maskDescription } from '../src/masking/credentials.js';
+import { bridgeHandler, startToolBridge, type ToolBridge } from '../src/mcp/bridge.js';
+import { VisionClient } from '../src/vision/client.js';
+import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { memoryMatcher } from './helpers/mock-control.js';
+import { CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
+
+const VALUE = 's3cret-pass'; // the demo-user credential in sessionContext()
+const REF = '{{cred:demo-user}}';
+
+/** What a vision model returns for a screen that shows the value back. */
+const ECHOING: ScreenDescription = ScreenDescription.parse({
+  ...CANNED_DESCRIPTION,
+  title: `No results for "${VALUE}"`,
+  anomalies: [`Error: password ${VALUE} is invalid`],
+  primary_controls: ['Search', `Copy ${VALUE}`],
+  elements: [{ label: `API key ${VALUE}`, type: 'text', region: 'main', confidence: 'low', occluded: false }],
+  counters: [`0 matches for ${VALUE}`],
+});
+
+let vision: MockVision;
+let bridge: ToolBridge;
+let host: SessionHost;
+let link: FakeLink;
+let call: ReturnType<typeof bridgeHandler>;
+
+beforeAll(async () => {
+  vision = await new MockVision((req) => {
+    if (req.prompt.includes('STRUCTURE')) return JSON.stringify(ECHOING);
+    return JSON.stringify({ answer: 'yes', explanation: `The banner says ${VALUE} is wrong.` });
+  }).start();
+  link = new FakeLink({
+    'screen.identify': memoryMatcher().identify,
+    'finding.dedupe_hint': () => ({ possible_duplicate: null }),
+  });
+  host = new SessionHost(
+    sessionContext(),
+    new FakeHands(SCREENS.list, [{ after: SCREENS.detail, outcome: { summary: `typed ${VALUE} and searched` } }]),
+    new VisionClient(visionEndpoint(vision.url)),
+    link,
+    async () => {},
+  );
+  bridge = await startToolBridge(() => host);
+  call = bridgeHandler(bridge.url, bridge.token);
+});
+afterAll(async () => {
+  await bridge.close();
+  await vision.stop();
+});
+
+describe('a credential value the app shows back', () => {
+  it('never leaves the agent: control gets references, the brain gets references', async () => {
+    host.setBrainThought(`The page shows ${VALUE}, interesting.`);
+    const look = await call('look', {});
+    const act = await call('act', { instruction: `search for ${VALUE}` });
+    const suspect = await call('report_suspect', {
+      title: 'Search echoes the password',
+      severity: 'S2',
+      expected: 'no secret on screen',
+      actual: 'the password is shown',
+      steps: 'search',
+      symptom_check: 'Does the page show the password?',
+      symptom_kind: 'static',
+    });
+
+    // Brain side: every tool reply.
+    for (const r of [look, act, suspect]) {
+      expect(r.isError).toBe(false);
+      expect(r.text).not.toContain(VALUE);
+    }
+    expect(look.text).toContain(REF);
+
+    // Control side: every durable frame and every RPC.
+    const sent = JSON.stringify({ durable: link.durable, rpc: link.rpcCalls });
+    expect(sent).not.toContain(VALUE);
+    const obs = link.of('observation') as { observation: { description: ScreenDescription; canonical_text: string } }[];
+    expect(obs[0]!.observation.description.title).toBe(`No results for "${REF}"`);
+    expect(obs[0]!.observation.canonical_text).not.toContain(VALUE);
+    const steps = (link.of('step') as { step: { brain_thought: string | null; result: { summary: string | null } } }[]).map((s) => s.step);
+    expect(steps[0]!.brain_thought).toContain(REF);
+    expect(steps.some((s) => s.result.summary?.includes(REF))).toBe(true);
+    const { suspect: report } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
+    expect(report.gate?.symptom?.answer).toBe('yes');
+  });
+});
+
+describe('maskCredentials', () => {
+  const creds = [
+    { name: 'short', value: 'abc' },
+    { name: 'pw', value: 'hunter22' },
+    { name: 'pw-long', value: 'hunter22-admin' },
+  ];
+  it('masks the longest value first and leaves values under 4 characters alone', () => {
+    expect(maskCredentials('hunter22-admin / hunter22 / abc', creds)).toBe('{{cred:pw-long}} / {{cred:pw}} / abc');
+    expect(maskCredentials('abc', creds, 1)).toBe('{{cred:short}}');
+    expect(maskCredentials('', creds)).toBe('');
+  });
+  it('masks every free-text field of a description and keeps the rest', () => {
+    const d = maskDescription(ECHOING, [{ name: 'demo-user', value: VALUE }]);
+    expect(JSON.stringify(d)).not.toContain(VALUE);
+    expect(d.screen_kind).toBe(ECHOING.screen_kind);
+    expect(d.elements[0]).toMatchObject({ type: 'text', confidence: 'low', label: `API key ${REF}` });
+  });
+});
