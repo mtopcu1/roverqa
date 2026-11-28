@@ -1,7 +1,7 @@
 // One place for what each finding status means in the dashboard: its Findings group, its Map chip and the actions a
 // user may take. The record is exhaustive, so a new contract status fails the typecheck here instead of falling into
-// a default; the actions come from the contract's FINDING_TRANSITIONS, so they can't drift from what control allows.
-import { canTransition, FINDING_STATUSES, type FindingStatus } from '@roverqa/shared';
+// a default; the actions come from the contract's FINDING_USER_ACTION_FROM, so they can't drift from what control allows.
+import { FINDING_STATUSES, type FindingStatus, userActionAllowed } from '@roverqa/shared';
 
 /** Findings page filter group (the chips, except "All"). */
 export type FindingGroup = 'confirmed' | 'suspect' | 'repro' | 'filed' | 'merged' | 'dismissed';
@@ -40,15 +40,13 @@ export interface FindingActions {
   unmerge: boolean;
 }
 
-/** Actions a user may take on a finding, from the contract's allowed transitions. */
+/** Actions a user may take on a finding: the contract's user-action table (the same one control enforces). */
 export function findingActions(s: FindingStatus): FindingActions {
   return {
-    // A running repro is requeued by control itself, and a merged finding comes back through Unmerge.
-    retry: canTransition(s, 'repro_queued') && s !== 'repro_running' && s !== 'duplicate',
-    reject: canTransition(s, 'rejected'),
-    // A filed finding becomes a known limit through its issue's label, so the repo and the dashboard agree.
-    knownLimit: canTransition(s, 'known_limit') && s !== 'filed',
-    file: canTransition(s, 'filed'),
-    unmerge: s === 'duplicate',
+    retry: userActionAllowed('retry_repro', s),
+    reject: userActionAllowed('reject', s),
+    knownLimit: userActionAllowed('mark_known_limit', s),
+    file: userActionAllowed('file_issue', s),
+    unmerge: userActionAllowed('unmerge', s),
   };
 }
