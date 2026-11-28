@@ -36,6 +36,8 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `GITHUB_TOKEN` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |
 | `HOSTNAME` | host | [host/src/cli.ts](../../packages/host/src/cli.ts) |
 | `MIDSCENE_RUN_DIR` | agent | [agent/src/runtime/browser.ts](../../packages/agent/src/runtime/browser.ts) |
+| `PATH` | agent | [agent/src/brain/find-cli.ts](../../packages/agent/src/brain/find-cli.ts) |
+| `PATHEXT` | agent | [agent/src/brain/find-cli.ts](../../packages/agent/src/brain/find-cli.ts) |
 | `ROVERQA_ADMIN_PASSWORD` | control | [control/src/cli/seed.ts](../../packages/control/src/cli/seed.ts)<br>[control/src/cli/start.ts](../../packages/control/src/cli/start.ts) |
 | `ROVERQA_AGENT_CONTROL_URL` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_AGENT_NAME` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
