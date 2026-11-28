@@ -1,10 +1,10 @@
 // Typing into date, time and datetime-local inputs: the value the text means, read back. The parsing runs anywhere;
-// the page tests need Playwright's Chromium (skipped where it isn't installed, as in CI).
-import { existsSync } from 'node:fs';
+// the page tests need Playwright's Chromium (skipped where it isn't installed; CI installs it).
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { performOnPage } from '../src/repro/replay.js';
 import { type DateOrder, sameInputValue, toInputValue } from '../src/runtime/typed-value.js';
+import { hasChromium } from './helpers/chromium.js';
 
 const DMY: DateOrder = ['day', 'month', 'year'];
 const MDY: DateOrder = ['month', 'day', 'year'];
@@ -45,14 +45,6 @@ describe('toInputValue', () => {
     expect(sameInputValue('2026-12-25', '2026-25-12')).toBe(false);
   });
 });
-
-const hasChromium = (() => {
-  try {
-    return existsSync(chromium.executablePath());
-  } catch {
-    return false;
-  }
-})();
 
 const input = (text: string, at: [number, number]) => ({
   action_type: 'Input',
@@ -105,6 +97,29 @@ describe.skipIf(!hasChromium)('typing into date-like inputs (real Chromium)', ()
       // Text that isn't a date at all is noted too.
       await performOnPage(page, input('next friday', [60, 25]), [], 0, (m) => void noted.push(m));
       expect(noted[1]).toBe('the typed text is not a date value');
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+describe.skipIf(!hasChromium)('replaying typed credentials (real Chromium)', () => {
+  it('types the value of a {{cred:name}} placeholder, into a text field and a date field', async () => {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 600, height: 300 }, locale: 'de-DE' });
+      await page.setContent(`<body style="margin:0">
+        <input id="p" type="text" style="position:absolute;left:10px;top:10px;width:200px;height:30px">
+        <input id="d" type="date" style="position:absolute;left:10px;top:60px;width:200px;height:30px">
+      </body>`);
+      const credentials = [
+        { name: 'password', value: 's3cret-pass' },
+        { name: 'birthday', value: '25.12.2026' },
+      ];
+      await performOnPage(page, input('{{cred:password}}', [60, 25]), credentials);
+      await performOnPage(page, input('{{cred:birthday}}', [60, 75]), credentials);
+      const v = await page.evaluate(`['p','d'].map((id) => document.getElementById(id).value)`);
+      expect(v).toEqual(['s3cret-pass', '2026-12-25']);
     } finally {
       await browser.close();
     }
