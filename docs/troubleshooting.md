@@ -21,6 +21,28 @@ flowchart TD
 
 Every health row has a copyable fix. Most problems show up there first.
 
+### Follow one run in the logs
+
+Control logs each run and job as it changes: `run started`, `job failed`, `job requeued`, `run ended`, plus `agent connected`, `agent disconnected`, `agent offline (missed heartbeats)` and `agent rejected job`. Each line has the ids, so one search finds a run's whole story.
+
+Run this in a shell on the compose machine:
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep <RUN_ID>
+```
+
+`<RUN_ID>` is the id in the run's page address (`run_…`). Use a job id (`job_…`) or agent id (`agt_…`) the same way.
+
+### Match a dashboard error to the log
+
+A server error in the dashboard ends with `(ref <REQUEST_ID>)`. Search control's log for that id: the `unhandled error` line has the cause, and the `request failed` line has the route, status and caller. Refused requests (`401`, `403`), such as a wrong password or a bad API token, also log `request failed`, without the password or token.
+
+```bash
+docker compose -f deploy/docker-compose.yml logs control | grep <REQUEST_ID>
+```
+
+`<REQUEST_ID>` is the text after `ref` in the message. A reverse proxy that sets `x-request-id` keeps its own id.
+
 ### What an agent sends to control's log
 
 An agent's own output is gone once its container is removed, so the lines that explain a failure also go to control, tagged with the job id: `agent: tool … failed`, `agent: claude: …` (the brain's error output) and `agent: warning: …`. At most 20 a minute per job.

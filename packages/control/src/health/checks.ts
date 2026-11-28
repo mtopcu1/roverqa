@@ -72,7 +72,7 @@ export async function checkControl(d: CheckDeps): Promise<CheckResult> {
   }
   const page = (d.db.pragma('page_count', { simple: true }) as number) * (d.db.pragma('page_size', { simple: true }) as number);
   const blobs = one<{ n: number }>(d.db, 'SELECT COALESCE(SUM(bytes), 0) AS n FROM blobs')!.n;
-  const metric = `v${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}`;
+  const metric = `${/^\d/.test(d.version) ? 'v' : ''}${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}`;
   let free: number | null = null;
   try {
     const s = statfsSync(d.dataDir);
