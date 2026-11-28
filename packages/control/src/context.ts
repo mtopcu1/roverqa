@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   type ControlConfig,
   ControlConfig as ControlConfigSchema,
@@ -11,6 +11,7 @@ import {
   type Logger,
   makeLogger,
 } from '@roverqa/shared';
+import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
 import { BlobStore } from './blobs.js';
 import { loadSecretKey, parseKey } from './credentials/crypto.js';
@@ -33,7 +34,7 @@ import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './he
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
-import { VERSION } from './http/handlers.js';
+import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
@@ -44,6 +45,7 @@ import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
+import { logLifecycle } from './util/lifecycle-log.js';
 import { PeriodicTasks } from './util/periodic.js';
 import { AgentHub } from './ws/hub.js';
 
@@ -107,6 +109,7 @@ export class Control {
   readonly githubTokens: GitHubTokenProvider;
   readonly reproPdf: ReproPdfService;
   private sweepTimer: NodeJS.Timeout | null = null;
+  private readonly dirLock: DataDirLock | null;
   readonly usage: Usage;
   readonly caps: UsageCapService;
   readonly runs: Runs;
@@ -132,6 +135,8 @@ export class Control {
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
     if (dbPath !== ':memory:') mkdirSync(dataDir, { recursive: true });
+    // One control process per data dir (two would both schedule, sweep and file issues), taken before anything is touched.
+    this.dirLock = dbPath !== ':memory:' ? lockDataDir(dataDir) : null;
     this.db = openDb(dbPath);
     migrate(this.db, undefined, this.log);
     this.embedder = opts.embedder ?? new E5Embedder(this.config.embedder.model, join(dataDir, 'models'));
@@ -230,6 +235,7 @@ export class Control {
       clock: this.clock,
       bus: this.bus,
       attempts: () => this.settings.get().findings.repro_attempts,
+      waitReason: (jobId) => this.runs.waitReason(jobId),
     });
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
@@ -292,6 +298,8 @@ export class Control {
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
+    // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
+    logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
     this.health = new HealthService(
       {
         db: this.db,
@@ -308,7 +316,7 @@ export class Control {
         visionActive: () => this.runs.visionLoad(),
         periodicFailures: () => this.periodic.failing(),
         dataDir,
-        version: VERSION,
+        version: controlVersion(),
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
         validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
         githubApi: opts.githubApi ?? 'https://api.github.com',
@@ -320,6 +328,7 @@ export class Control {
     );
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
+    this.dirLock?.ready();
   }
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
@@ -343,7 +352,58 @@ export class Control {
     this.hostHub.closeAll();
     this.hub.closeAll();
     this.db.close();
+    this.dirLock?.release();
   }
+}
+
+interface DataDirLock {
+  /** The control that took it started: a later open in this process is refused. */
+  ready(): void;
+  release(): void;
+}
+
+/** Locks held by this process, by data dir; `ready` false = the control that took it failed to start. */
+const heldLocks = new Map<string, { db: Database.Database; ready: boolean }>();
+
+/**
+ * Lock a data dir for this process: an exclusive SQLite lock on `<data_dir>/control.lock`, held while control runs.
+ * The OS drops it when the process ends, so a crash never blocks the next start; it holds across containers that share
+ * the volume. A second control on the dir throws "in use".
+ */
+export function lockDataDir(dir: string): DataDirLock {
+  const key = resolve(dir);
+  const file = join(dir, 'control.lock');
+  const stale = heldLocks.get(key);
+  if (stale && !stale.ready) {
+    stale.db.close();
+    heldLocks.delete(key);
+  }
+  const inUse = () => new Error(`data dir ${dir} is in use by another control process (lock ${file})`);
+  if (heldLocks.has(key)) throw inUse();
+  const db = new Database(file, { timeout: 0 });
+  try {
+    db.pragma('locking_mode = EXCLUSIVE');
+    db.exec('CREATE TABLE IF NOT EXISTS holder (pid INTEGER, at TEXT)');
+    db.exec('BEGIN EXCLUSIVE');
+    db.prepare('DELETE FROM holder').run();
+    db.prepare('INSERT INTO holder (pid, at) VALUES (?, ?)').run(process.pid, new Date().toISOString());
+    db.exec('COMMIT');
+  } catch (e) {
+    db.close();
+    if ((e as { code?: string }).code?.startsWith('SQLITE_BUSY') || (e as { code?: string }).code === 'SQLITE_LOCKED') throw inUse();
+    throw e;
+  }
+  const entry = { db, ready: false };
+  heldLocks.set(key, entry);
+  return {
+    ready: () => {
+      entry.ready = true;
+    },
+    release: () => {
+      if (heldLocks.get(key) === entry) heldLocks.delete(key);
+      db.close();
+    },
+  };
 }
 
 /** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */

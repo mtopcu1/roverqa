@@ -39,6 +39,8 @@ export interface Api {
     onResync?: () => void,
     /** `false` while the feed is down (the dashboard says so), `true` once control answers again. */
     onLive?: (live: boolean) => void,
+    /** The feed closed because the session ended (`401` from `/auth/me`): it is not reopened. */
+    onSignedOut?: () => void,
   ): Unsubscribe;
   /** Current time in ms. Real time against control; the replay clock in fixture mode. */
   now(): number;
@@ -57,8 +59,11 @@ export class ApiRequestError extends Error {
     message: string,
     /** Field-level errors from control; the message lists them too, so every form shows them. */
     readonly fields: FieldError[] = [],
+    /** Control's id for the request; a server error shows it as "(ref …)" so it can be found in control's logs. */
+    readonly requestId?: string,
   ) {
-    super(fields.length ? `${message}: ${fields.map((f) => (f.path ? `${f.path}: ${f.message}` : f.message)).join('; ')}` : message);
+    const text = fields.length ? `${message}: ${fields.map((f) => (f.path ? `${f.path}: ${f.message}` : f.message)).join('; ')}` : message;
+    super(requestId && status >= 500 ? `${text} (ref ${requestId})` : text);
     this.name = 'ApiRequestError';
   }
 }
@@ -142,8 +147,8 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       if (!res.ok) {
         const parsed = ApiError.safeParse(json);
         if (parsed.success) {
-          const { code, message, details } = parsed.data.error;
-          throw new ApiRequestError(res.status, code, message, fieldErrors(details));
+          const { code, message, details, request_id } = parsed.data.error;
+          throw new ApiRequestError(res.status, code, message, fieldErrors(details), request_id);
         }
         throw new ApiRequestError(res.status, res.status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${res.status}`);
       }
@@ -155,7 +160,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       return parsed.data as ApiResponse<typeof op>;
     },
     blobUrl: (sha256) => `${base}/api/v1/blobs/${sha256}`,
-    subscribe(projectId, onEvent, onResync, onLive) {
+    subscribe(projectId, onEvent, onResync, onLive, onSignedOut) {
       const url = base + buildPath(getRoute('streamEvents').path, { project_id: projectId });
       const make = () => (opts.eventSource ? opts.eventSource(url) : new EventSource(url, { withCredentials: true }));
       // Control sends `ready` on every connect. EventSource reconnects on its own after a drop; the first `ready` is
@@ -167,6 +172,14 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       const handler = (m: MessageEvent) => {
         const parsed = LiveEvent.safeParse(safeJson(m.data));
         if (parsed.success) onEvent(parsed.data);
+      };
+      // A 401 on reconnect closes the stream like a proxy's 502 does; only `/auth/me` tells them apart.
+      const signedOut = async () => {
+        try {
+          return (await doFetch(`${base}${getRoute('getMe').path}`, { credentials: 'same-origin' })).status === 401;
+        } catch {
+          return false; // control unreachable: retry like any other drop
+        }
       };
       const open = (): EventSource => {
         const s = make();
@@ -185,12 +198,19 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
           if (stopped || s.readyState !== 2) return;
           s.close();
           clearTimeout(timer);
-          timer = setTimeout(
-            () => {
-              if (!stopped) es = open();
-            },
-            Math.min(30_000, 1000 * 2 ** failures++),
-          );
+          void signedOut().then((out) => {
+            if (stopped) return;
+            if (out) {
+              stopped = true;
+              return onSignedOut?.();
+            }
+            timer = setTimeout(
+              () => {
+                if (!stopped) es = open();
+              },
+              Math.min(30_000, 1000 * 2 ** failures++),
+            );
+          });
         };
         return s;
       };

@@ -252,7 +252,7 @@ One line under every finding says where it is. The same text shows in **Findings
 
 | Where the finding is | Status line, for example |
 |---|---|
-| Waiting in the queue | `Queued · position 4` |
+| Waiting in the queue | `Queued · position 4`, plus why when something holds it back, for example `Queued · position 1 · every host slot is busy; it starts when a job ends` |
 | Waiting for an agent | `Repro · layer 1 · waiting for an agent` |
 | On an agent | `Repro · layer 1 · attempt 2/3 · running on agent-1` |
 | Brain picks causes | `Analysing · layer 2 · asking the brain` |
@@ -329,6 +329,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Many **Slow response** findings | The app is slow everywhere, or the limit is low for it. Raise `timeouts.slow_response_ms` ([settings](settings.md#set-the-grace-period-and-slow-response-limit)). |
 | A slow dialog was reported as "ignores the first click" | It opened after `grace_ms`. Raise `timeouts.grace_ms` above the slowest expected response. |
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
+| Confirmed finding says `Not filed: skipped: …` | Auto-filing was off for that run or project, or no repository is connected. The reason names which. Use **Create GitHub issue**, or turn on `auto_file` (above). |
 | `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
 | "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
 | `GitHub: the token for <OWNER>/<REPO> was rejected (401 …)` | The token expired or the app was removed. **Connect GitHub** again, or save a new token. |
@@ -336,7 +337,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: no access to <OWNER>/<REPO> (404 …)` | Wrong repo name, or the app isn't installed on it. Fix the repo in **Settings**, or add it to the installation. |
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
-| History says `issue filing failed (attempt N of 5): …` | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **File issue**. |
+| Confirmed finding says `Not filed: filing failed (attempt N of 5): …` (history: `issue filing failed …`) | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **File issue**. |
 | `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
 | Attempts are `inconclusive`: "a typed value did not stick" | A date or time field didn't take the value Rover typed. The message shows what it reads and what was expected. Often the app rewrites the field, or the recorded text isn't a date. |
 | Every attempt is `inconclusive` ("replay broke at step N") | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
@@ -350,11 +351,14 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Agents older than this release | They fail analysis jobs, so layers 2 and 3 are skipped. Update the agents. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). Findings on different screens or after different kinds of steps never merge. |
+| An older finding is missing from the list | **Findings** loads 500 at a time and **Runs** 200. The line under the list says **Showing N of M**: click **Load more**. A link to a finding opens it even when it isn't loaded. The group counts cover the loaded findings only. |
+| **Finding not found** or **Run not found** | The link points to an id that doesn't exist in this project. Click **All findings** or **All runs**, and check the link. |
 | Two different bugs merged | Open the merged finding and click **Unmerge**. It is verified on its own and never merged with that finding again. |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
+| Queued with `no agent is connected and no host is online (see Hosts)` | Start a host or an agent: [agent-hosts.md](agent-hosts.md). Other reasons name their page: **Settings → Limits** for a usage cap, **App instances** when every instance is in use, **Settings → Vision models** when every vision endpoint it may use is at **Max parallel**. |
 | `409` when moving a finding in **Queue** | Only queued findings move. It started meanwhile, or it isn't in the queue any more. |
 | A finding says **Direct path not computed yet** | The analysis hasn't finished, or never ran. Its status line says which; **Find shortest path** starts it. |
 | **Watch live** is missing on a running finding | Control works on it (no agent), or its agent hasn't started yet: the status line says `waiting for an agent`. |

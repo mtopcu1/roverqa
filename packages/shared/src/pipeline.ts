@@ -84,6 +84,21 @@ export type PipelineStage = z.infer<typeof PipelineStage>;
 export const PipelineState = named('PipelineState', z.enum(['running', 'waiting', 'queued', 'control']));
 export type PipelineState = z.infer<typeof PipelineState>;
 
+/**
+ * Why a queued job hasn't started (control's last queue pass, every 5 s). `no_agent`: no idle agent and no host could
+ * start one; `rejected`: every idle agent rejected it; `app_instance`: every app instance is in use;
+ * `vision_busy`: every vision endpoint the job may use is at its Max parallel;
+ * `verification_reserve`: the free slots left are kept for verification; `usage_cap`: a usage cap stops new jobs.
+ */
+export const WaitReason = named(
+  'WaitReason',
+  z.object({
+    code: z.enum(['no_agent', 'rejected', 'app_instance', 'vision_busy', 'verification_reserve', 'usage_cap']),
+    detail: z.string(),
+  }),
+);
+export type WaitReason = z.infer<typeof WaitReason>;
+
 /** One attempt of the current job as it lands. */
 export const PipelineAttempt = named(
   'PipelineAttempt',
@@ -114,6 +129,8 @@ export const PipelineFinding = named(
     state: PipelineState,
     /** 1-based place in the project's queue (all queued jobs, in the order agents take them); null unless queued. */
     position: z.number().int().positive().nullable(),
+    /** Why the queued job hasn't started; null or missing when it isn't queued or nothing holds it back. */
+    wait_reason: WaitReason.nullable().optional(),
     job_id: id('job').nullable(),
     agent_id: id('agent').nullable(),
     queued_at: Timestamp.nullable(),
@@ -136,6 +153,8 @@ export const PipelineJob = named(
     persona_id: id('persona'),
     state: PipelineState,
     position: z.number().int().positive().nullable(),
+    /** Why the queued job hasn't started; null or missing when it isn't queued or nothing holds it back. */
+    wait_reason: WaitReason.nullable().optional(),
     agent_id: id('agent').nullable(),
     created_at: Timestamp,
     started_at: Timestamp.nullable(),
@@ -195,11 +214,16 @@ export const STAGE_HEADLINE: Record<PipelineStage['kind'], string> = {
  * The status line every finding shows while it is in the pipeline: "Queued · position 4", "Analysing · layer 2",
  * "Repro · layer 1 · attempt 2/3 · running on agent-1". `agentName` maps an agent id to its display name.
  */
+/** "Queued · position 2", plus what it waits for when control said (PipelineFinding.wait_reason). */
+export function queuedLine(position: number | null, wait: WaitReason | null | undefined): string {
+  return `Queued · position ${position ?? '?'}${wait ? ` · ${wait.detail}` : ''}`;
+}
+
 export function statusLine(
-  f: Pick<PipelineFinding, 'stage' | 'state' | 'position' | 'agent_id'>,
+  f: Pick<PipelineFinding, 'stage' | 'state' | 'position' | 'agent_id' | 'wait_reason'>,
   agentName?: (id: string) => string,
 ): string {
-  if (f.state === 'queued') return `Queued · position ${f.position ?? '?'}`;
+  if (f.state === 'queued') return queuedLine(f.position, f.wait_reason);
   const s = f.stage;
   const parts = [STAGE_HEADLINE[s.kind]];
   const name = stageName(s.stage);

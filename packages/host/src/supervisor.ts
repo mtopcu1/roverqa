@@ -22,8 +22,10 @@ import {
   type HostDocker,
   HostJoinResponse,
   type HostMessage,
+  type HostPayload,
   type HostResources,
   type HostRuntimeConfig,
+  hostFrame,
   imageRepository,
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
@@ -502,19 +504,24 @@ export class Supervisor {
     }
   }
 
-  /** Hands a frame to the open socket. False when there is none (closed, or not open yet): the frame was not sent. */
-  private send(type: HostMessage['type'], payload: unknown): boolean {
+  /**
+   * Hands a frame to the open socket. False when there is none (closed, or not open yet): the frame was not sent. The
+   * frame is checked against the protocol first, so a bad one never reaches control.
+   */
+  private send<T extends HostMessage['type']>(type: T, payload: HostPayload<T>): boolean {
     const ws = this.live;
     if (!ws) return false;
-    ws.send(
-      JSON.stringify({
-        v: HOST_PROTOCOL_VERSION,
-        id: `${this.now().getTime()}-${++this.seq}`,
-        ts: this.now().toISOString(),
-        type,
-        payload,
-      }),
-    );
+    const now = this.now();
+    let frame: HostMessage;
+    try {
+      frame = hostFrame(type, payload, `${now.getTime()}-${++this.seq}`, now);
+    } catch (e) {
+      // A frame that breaks the protocol is a bug here: control would close the socket on it. Drop it (sending it
+      // again would not help) and say so locally; not through log(), which sends a frame itself.
+      this.o.log?.('error', `${type} frame not sent: it does not match the host protocol`, { error: String(e) });
+      return true;
+    }
+    ws.send(JSON.stringify(frame));
     return true;
   }
 

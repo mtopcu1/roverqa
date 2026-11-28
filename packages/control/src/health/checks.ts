@@ -73,7 +73,7 @@ export async function checkControl(d: CheckDeps): Promise<CheckResult> {
   }
   const page = (d.db.pragma('page_count', { simple: true }) as number) * (d.db.pragma('page_size', { simple: true }) as number);
   const blobs = one<{ n: number }>(d.db, 'SELECT COALESCE(SUM(bytes), 0) AS n FROM blobs')!.n;
-  const metric = `v${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}`;
+  const metric = `${/^\d/.test(d.version) ? 'v' : ''}${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}`;
   let free: number | null = null;
   try {
     const s = statfsSync(d.dataDir);
@@ -351,6 +351,16 @@ export function checkAgents(d: CheckDeps): CheckResult {
       metric,
       fix: agentLogsFix(stale[0]!),
     };
+  const stalled = stalledJobs(d, now);
+  if (stalled.length > 0) {
+    const s = stalled[0]!;
+    return {
+      status: 'warn',
+      detail: `${detail} · ${stalled.map((j) => `job ${j.id} on ${j.agent}: no step for ${j.minutes} min`).join(', ')}`,
+      metric,
+      fix: `The agent is connected but job ${s.id} makes no progress (a hung brain or browser). Open Live to see its last step, then Stop the job on the Queue page; its agent log says why.`,
+    };
+  }
   return { status: 'ok', detail, metric };
 }
 
@@ -383,6 +393,25 @@ export function checkHosts(d: CheckDeps): CheckResult {
     metric,
     fix: broken.map((h) => `${h.name}: ${h.problem?.fix ?? 'open the host menu on Hosts'}`).join(' · '),
   };
+}
+
+/** A running job with no step (and no start) for this long is reported as stalled on the Agents row. */
+export const STALL_WARN_MS = 10 * 60_000;
+
+/** Running exploration jobs whose last step (or start, before the first one) is older than STALL_WARN_MS. */
+function stalledJobs(d: CheckDeps, now: number): { id: string; agent: string; minutes: number }[] {
+  const rows = all<{ id: string; agent: string | null; started_at: string | null; last_step: string | null }>(
+    d.db,
+    `SELECT j.id, a.name AS agent, j.started_at, (SELECT MAX(s.ended_at) FROM steps s WHERE s.job_id = j.id) AS last_step
+       FROM jobs j LEFT JOIN agents a ON a.id = j.agent_id
+      WHERE j.status = 'running' AND j.kind != 'repro'`,
+  );
+  return rows.flatMap((r) => {
+    const since = r.last_step ?? r.started_at;
+    if (!since) return [];
+    const idle = now - Date.parse(since);
+    return idle > STALL_WARN_MS ? [{ id: r.id, agent: r.agent ?? 'an agent', minutes: Math.floor(idle / 60_000) }] : [];
+  });
 }
 
 // ------------------------------------------------------------------------------------------- brain

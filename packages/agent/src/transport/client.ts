@@ -6,6 +6,7 @@ import {
   type AgentConfig,
   type AgentMessage,
   AgentMessage as AgentMessageSchema,
+  buildInfo,
   ControlMessage,
   DURABLE_CONTROL_MESSAGES,
   errorMessage,
@@ -19,7 +20,8 @@ import WebSocket from 'ws';
 import { ulid } from '../util/ids.js';
 import type { DurableOutbox, DurableType, PayloadOf } from './outbox.js';
 
-export const AGENT_VERSION = '0.1.0';
+/** The version this agent was built with (`1.2.3 (abc1234)`, or `dev`): sent in hello, shown under Agents. */
+export const AGENT_VERSION = buildInfo(process.env).label;
 
 export type HeartbeatPayload = Extract<AgentMessage, { type: 'heartbeat' }>['payload'];
 type ControlFrame = ControlMessage;

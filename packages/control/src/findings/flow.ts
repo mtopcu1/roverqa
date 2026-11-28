@@ -105,7 +105,7 @@ export class FindingsPipeline implements FindingsFlow {
   readonly dedupe: Dedupe;
   readonly layers: ReproLayers;
   private subscribed = new Set<string>();
-  /** Serialises flow work per finding (events can arrive back to back). */
+  /** Serialises flow work per finding (events can arrive back to back); an entry lives while work is queued. */
   private chains = new Map<string, Promise<unknown>>();
 
   constructor(private readonly d: FlowDeps) {
@@ -137,10 +137,12 @@ export class FindingsPipeline implements FindingsFlow {
   private serial<T>(findingId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.chains.get(findingId) ?? Promise.resolve();
     const next = prev.then(fn, fn);
-    this.chains.set(
-      findingId,
-      next.catch(() => {}),
-    );
+    const tail = next.catch(() => {});
+    this.chains.set(findingId, tail);
+    // Forget the finding once its last queued work is done, so the map does not grow with every finding ever seen.
+    void tail.then(() => {
+      if (this.chains.get(findingId) === tail) this.chains.delete(findingId);
+    });
     return next;
   }
 
@@ -405,16 +407,19 @@ export class FindingsPipeline implements FindingsFlow {
    * File a confirmed finding automatically? The run it was found in decides (Launch sheet, `Run.file_issues`); without
    * a choice there (null, or a finding outside a run) the project's `github.auto_file`. Never without a repository.
    */
-  private autoFile(f: Finding): boolean {
+  private autoFile(f: Finding): { file: true } | { file: false; why: string } {
     const project = this.d.store.project(f.project_id);
-    if (!project.github) return false;
+    if (!project.github) return { file: false, why: 'no GitHub repository is connected (Settings → GitHub & issues)' };
     const run = one<{ file_issues: number | null }>(
       this.d.db,
       'SELECT r.file_issues FROM sessions s JOIN jobs j ON j.id = s.job_id JOIN runs r ON r.id = j.run_id WHERE s.id = ?',
       f.reported_session_id,
     );
-    if (run && run.file_issues !== null) return run.file_issues === 1;
-    return project.github.auto_file ?? false;
+    if (run && run.file_issues !== null)
+      return run.file_issues === 1 ? { file: true } : { file: false, why: 'the run was launched with "File issues" off' };
+    return project.github.auto_file
+      ? { file: true }
+      : { file: false, why: 'auto-file is off for this project (Settings → GitHub & issues)' };
   }
 
   /**
@@ -459,7 +464,7 @@ export class FindingsPipeline implements FindingsFlow {
       try {
         await this.serial(r.id, async () => {
           const f = this.f.get(r.id);
-          if (f.status !== 'confirmed' || f.issue || !this.autoFile(f)) return;
+          if (f.status !== 'confirmed' || f.issue || !this.autoFile(f).file) return;
           const last = [...f.history].reverse().find((h) => h.note?.startsWith('issue filing failed'));
           const m = last?.note?.match(/^issue filing failed \(attempt (\d+) of \d+\).*the sweep retries it/);
           if (!last || !m) return;
@@ -483,7 +488,9 @@ export class FindingsPipeline implements FindingsFlow {
       return;
     }
     this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
-    if (this.autoFile(f)) await this.autoFileAttempt(f.id, 1);
+    const auto = this.autoFile(f);
+    if (auto.file) await this.autoFileAttempt(f.id, 1);
+    else this.f.note(f.id, 'control', `auto-file skipped: ${auto.why}; use Create GitHub issue`);
     // The layers that verified it already found the shortest path; only a finding verified without them (an older
     // job in flight at an upgrade) is analysed now, after confirmation and filing.
     try {

@@ -6,6 +6,7 @@ import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint
 import { errorMessage } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
+import { maskOutcome, substituteCredentials } from '../masking/credentials.js';
 import { resolveSecretRef } from '../util/secrets.js';
 import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -293,16 +294,11 @@ export class BrowserHands implements Hands {
     }
     const mapped = mapExecutions(executions(), from, opts.credentials);
     applyNudges(mapped.substeps, this.nudges);
-    // Mask credential values in the summary/error too.
-    for (const c of opts.credentials) {
-      if (!c.value) continue;
-      if (summary) summary = summary.split(c.value).join(`{{cred:${c.name}}}`);
-      if (error) error = error.split(c.value).join(`{{cred:${c.name}}}`);
-    }
     if (status === 'failed' && mapped.substeps.some((s) => s.kind === 'action' && s.status === 'finished')) status = 'partial';
     const lastPlan = [...mapped.substeps].reverse().find((s) => s.kind === 'plan' && s.output);
     if (!summary && lastPlan?.output) summary = lastPlan.output;
-    return { status, summary, error, mapped, ms: Date.now() - t0 };
+    // What leaves these hands carries references, never values: summary, error and every sub-step string.
+    return maskOutcome({ status, summary, error, mapped, ms: Date.now() - t0 }, opts.credentials);
   }
 
   act(instruction: string, opts: ActOptions): Promise<ActOutcome> {
@@ -424,11 +420,7 @@ export async function replayEntry(
   e: Record<string, unknown>,
   credentials: { name: string; value: string }[] = [],
 ): Promise<void> {
-  const sub = (v: unknown): string =>
-    String(v ?? '').replace(
-      /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-      (m, n: string) => credentials.find((c) => c.name === n)?.value ?? m,
-    );
+  const sub = (v: unknown): string => substituteCredentials(String(v ?? ''), credentials);
   const target = (key: string): string | undefined => {
     const v = (typeof e[key] === 'string' && e[key]) || e.locate;
     return typeof v === 'string' && v ? v : undefined;

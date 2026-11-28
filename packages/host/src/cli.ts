@@ -1,7 +1,7 @@
 // roverqa-host: `run` (default; join on first start, then serve control) and `version`.
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { errorMessage, makeLogger } from '@roverqa/shared';
+import { buildInfo, errorMessage, makeLogger } from '@roverqa/shared';
 import { DEFAULT_DOCKER_SOCKET, Docker, unixTransport } from './docker.js';
 import { parseEnv } from './env.js';
 import { DEFAULT_STATE_DIR, Supervisor } from './supervisor.js';
@@ -24,6 +24,8 @@ environment:
   ROVERQA_SELF_CONTAINER     this supervisor's container id, if /proc/self/mountinfo doesn't show it (self-update)`;
 
 function version(): string {
+  // An image from the release workflow carries its version and commit; a source checkout falls back to package.json.
+  if (process.env.ROVERQA_VERSION || process.env.ROVERQA_GIT_SHA) return buildInfo(process.env).label;
   try {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
     return pkg.version;
