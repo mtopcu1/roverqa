@@ -8,6 +8,7 @@ import {
   appInstanceKey,
   appInstances,
   computeRunMetrics,
+  FINDING_USER_ACTION_FROM,
   type Finding,
   type FixtureBundle,
   type HealthCheck,
@@ -26,6 +27,7 @@ import {
   type Step,
   type UsageCapState,
   type UsageCapTrip,
+  userActionAllowed,
 } from '@roverqa/shared';
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
@@ -938,15 +940,17 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     findingAction: (a) => {
       const f = find(data.findings, a.params?.finding_id, 'finding');
-      if (a.body!.action === 'analyze_repro') {
-        if (f.status !== 'confirmed' && f.status !== 'filed')
-          throw new ApiRequestError(409, 'conflict', 'only confirmed or filed findings can be analysed');
-        return f;
-      }
       const action = a.body!.action;
+      // The same user-action table control enforces.
+      if (!userActionAllowed(action, f.status))
+        throw new ApiRequestError(
+          409,
+          'conflict',
+          `finding ${f.id} is ${f.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
+        );
+      if (action === 'analyze_repro') return f;
       if (action === 'unmerge') {
-        if (f.status !== 'duplicate' || !f.duplicate_of)
-          throw new ApiRequestError(409, 'conflict', 'only a merged finding can be unmerged');
+        if (!f.duplicate_of) throw new ApiRequestError(409, 'conflict', `finding ${f.id} is not merged into a cluster; nothing to unmerge`);
         const head = data.findings.find((x) => x.id === f.duplicate_of);
         if (head) {
           head.occurrences = Math.max(1, (head.occurrences ?? 1) - 1);
@@ -967,7 +971,6 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       )[action];
       const at = new Date(now()).toISOString();
       if (to === 'filed') {
-        if (f.status !== 'confirmed') throw new ApiRequestError(409, 'conflict', 'only confirmed findings can be filed');
         if (opts.fileIssueError) throw new ApiRequestError(503, 'unavailable', opts.fileIssueError);
         const repo = data.project.github?.repo ?? 'example-org/app';
         const number = Math.max(0, ...data.findings.map((x) => x.issue?.number ?? 0)) + 1;

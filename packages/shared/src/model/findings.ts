@@ -61,6 +61,42 @@ export function canTransition(from: FindingStatus, to: FindingStatus): boolean {
   return FINDING_TRANSITIONS[from].includes(to);
 }
 
+/** What a user can do to a finding (`POST /findings/{id}/actions`). */
+export const FINDING_USER_ACTIONS = ['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro', 'unmerge'] as const;
+export type FindingUserAction = (typeof FINDING_USER_ACTIONS)[number];
+
+/**
+ * The statuses each user action is allowed from. One table for control's guards, the dashboard's buttons and the
+ * fixture adapter. It is a subset of FINDING_TRANSITIONS: that table also holds control's own moves (an interrupted
+ * repro back to the queue, issue sync), which a user must not trigger: a "retry" while the repro runs would cancel it,
+ * and a filed finding becomes a known limit through its GitHub label.
+ */
+export const FINDING_USER_ACTION_FROM: Record<FindingUserAction, readonly FindingStatus[]> = {
+  /** Every settled status that can go back to the queue. Not a duplicate: that is `unmerge`. */
+  retry_repro: [
+    'suspect',
+    'inconclusive',
+    'unconfirmed',
+    'flaky',
+    'not_reproduced',
+    'dropped',
+    'rejected',
+    'known_limit',
+    'rejected_at_gate',
+  ],
+  reject: ['suspect', 'repro_queued', 'reproduced', 'inconclusive', 'unconfirmed', 'flaky', 'not_reproduced', 'rejected_at_gate'],
+  mark_known_limit: ['suspect'],
+  file_issue: ['confirmed'],
+  /** No status change: it runs the repro cause analysis again. */
+  analyze_repro: ['confirmed', 'filed'],
+  /** Only a finding merged into a cluster (it also needs `duplicate_of`). */
+  unmerge: ['duplicate'],
+};
+
+export function userActionAllowed(action: FindingUserAction, status: FindingStatus): boolean {
+  return FINDING_USER_ACTION_FROM[action].includes(status);
+}
+
 /**
  * Issue severity (docs/issue-format.md): S1 data loss, crash, security or a core flow impossible; S2 a feature broken
  * (workaround exists or not core); S3 wrong but usable (misleading UI, wrong counter, broken layout); S4 cosmetic or

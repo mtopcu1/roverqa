@@ -2,11 +2,14 @@
 // The repro → dedupe → issue flow lives in `flow.ts` and plugs in through `FindingsFlow`.
 import {
   canTransition,
+  FINDING_USER_ACTION_FROM,
   type Finding,
   type FindingStatus,
+  type FindingUserAction,
   type ReproAnalysisResult,
   type ReproAttempt as ReproAttemptSchema,
   type SuspectReport,
+  userActionAllowed,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 
@@ -208,31 +211,24 @@ export class Findings {
    * Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit, unmerge
    * (duplicate → repro_queued, out of its cluster).
    */
-  async action(
-    id: string,
-    action: 'retry_repro' | 'reject' | 'mark_known_limit' | 'file_issue' | 'analyze_repro' | 'unmerge',
-    note: string | null,
-  ): Promise<Finding> {
+  async action(id: string, action: FindingUserAction, note: string | null): Promise<Finding> {
+    const cur = this.get(id);
+    // The contract's user-action table decides; FINDING_TRANSITIONS also holds control's own moves.
+    if (!userActionAllowed(action, cur.status))
+      throw new ControlError(
+        'conflict',
+        `finding ${id} is ${cur.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
+      );
     if (action === 'unmerge') {
-      const cur = this.get(id);
-      if (cur.status !== 'duplicate' || !cur.duplicate_of)
-        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only a finding merged into a cluster can be unmerged`);
+      if (!cur.duplicate_of) throw new ControlError('conflict', `finding ${id} is not merged into a cluster; nothing to unmerge`);
       if (!this.flow.unmerge) throw new ControlError('conflict', 'unmerge is not available on this control');
       return this.flow.unmerge(cur, note);
     }
     if (action === 'analyze_repro') {
-      const cur = this.get(id);
-      if (cur.status !== 'confirmed' && cur.status !== 'filed')
-        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only confirmed or filed findings are analysed`);
       if (!this.flow.analyzeRepro) throw new ControlError('conflict', 'the repro cause analysis is not available on this control');
       return this.flow.analyzeRepro(cur);
     }
-    if (action === 'file_issue') {
-      const cur = this.get(id);
-      if (!canTransition(cur.status, 'filed'))
-        throw new ControlError('conflict', `finding ${id} is ${cur.status}; only confirmed findings can be filed`);
-      return this.flow.fileIssue(cur, note);
-    }
+    if (action === 'file_issue') return this.flow.fileIssue(cur, note);
     const to: FindingStatus = action === 'retry_repro' ? 'repro_queued' : action === 'reject' ? 'rejected' : 'known_limit';
     const f = this.transition(id, to, 'user', note);
     if (to === 'repro_queued') await this.flow.onReproRequested(f);
