@@ -12,7 +12,16 @@ export function useCurrentRun() {
   const sessions = detail.data?.sessions ?? [];
   const stepQueries = useManySessionSteps(sessions.map((s) => s.id));
   const steps = stepQueries.flatMap((q) => q.data ?? []);
-  return { runs: items, current, detail: detail.data ?? null, sessions, steps, loading: runs.isLoading || detail.isLoading };
+  return {
+    runs: items,
+    current,
+    detail: detail.data ?? null,
+    sessions,
+    steps,
+    loading: runs.isLoading || detail.isLoading,
+    /** The run list query, for its loading and error states. */
+    query: runs,
+  };
 }
 
 /** Agent name per finding (finding → reported step → job → agent). Cached per id, so lists stay cheap. */
