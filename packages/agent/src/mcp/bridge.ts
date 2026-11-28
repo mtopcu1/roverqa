@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MCP_TOOL_NAMES, type McpToolName } from '@roverqa/shared';
+import { errorMessage, MCP_TOOL_NAMES, type McpToolName } from '@roverqa/shared';
 import { ZodError } from 'zod';
 import type { SessionHost } from '../host/session.js';
 import { renderToolOutput } from './render.js';
@@ -48,12 +48,10 @@ export async function startToolBridge(
       // Masked last, over the whole reply: screen texts, route names, recalled memory, errors.
       return send(200, { text: host.maskText(renderToolOutput(name, out)), isError: false });
     } catch (e) {
-      log?.(`tool ${name} failed: ${(e as Error).message.slice(0, 300)}`);
+      log?.(`tool ${name} failed: ${errorMessage(e).slice(0, 300)}`);
       failures?.failed(name, e);
       const msg =
-        e instanceof ZodError
-          ? `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`
-          : (e as Error).message;
+        e instanceof ZodError ? `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}` : errorMessage(e);
       return send(200, { text: host.maskText(msg), isError: true });
     }
   });

@@ -1,7 +1,7 @@
 // Agent process config: an AgentConfig JSON file (--config) and/or ROVERQA_* environment variables.
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { AgentConfig, parseSecretRef, resolveSecretRef, VisionEndpoint } from '@roverqa/shared';
+import { AgentConfig, errorMessage, parseSecretRef, resolveSecretRef, VisionEndpoint } from '@roverqa/shared';
 import { ZodError } from 'zod';
 
 export interface AgentRuntimeConfig {
@@ -35,7 +35,7 @@ export function loadAgentConfig(file: string | null, env: NodeJS.ProcessEnv = pr
     try {
       fromFile = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     } catch (e) {
-      const why = e instanceof SyntaxError ? `not valid JSON (${e.message})` : (e as Error).message;
+      const why = e instanceof SyntaxError ? `not valid JSON (${e.message})` : errorMessage(e);
       throw new AgentConfigError(file, [{ path: '', message: why }]);
     }
     if (!fromFile || typeof fromFile !== 'object' || Array.isArray(fromFile))

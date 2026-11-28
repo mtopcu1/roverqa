@@ -11,7 +11,8 @@ afterEach(() => t.close());
 
 function setup(caps: Record<string, number | null>) {
   const clock = new ManualClock('2026-11-24T10:00:00.000Z');
-  t = testControl({ clock });
+  const logs: { level: string; msg: string }[] = [];
+  t = testControl({ clock, log: (level, msg) => logs.push({ level, msg }) });
   const ctl = t.ctl;
   appPerAgent(ctl);
   ctl.store.putProject({ ...ctl.store.project(P), reserve_verification_slots: 0 }); // caps only
@@ -69,7 +70,7 @@ function setup(caps: Record<string, number | null>) {
       five_hour_resets_at: null,
       seven_day_resets_at: null,
     });
-  return { ctl, clock, sent, events, agent, start, jobs, accept, vision, sample };
+  return { logs, ctl, clock, sent, events, agent, start, jobs, accept, vision, sample };
 }
 
 const capEvents = (events: LiveEvent[]) =>
@@ -139,6 +140,20 @@ describe('usage caps', () => {
     ctl.runs.tick();
     expect(capEvents(events).at(-1)).toEqual(['day_max_vision_calls', 'cleared', 'ok']);
     expect(ctl.store.job(b!.id)).toMatchObject({ status: 'assigned', agent_id: 'agt_cap1' });
+  });
+
+  it('logs a cap that is reached as a warning and a cap that clears as info', () => {
+    const { ctl, clock, logs, agent, start, jobs, accept, vision } = setup({ day_max_vision_calls: 1 });
+    agent('agt_cap1');
+    const [a] = jobs(start(1).id);
+    accept('agt_cap1', a!.id);
+    ctl.usage.ingest([vision(a!.id, 1)]);
+    clock.set('2026-11-25T00:00:01.000Z');
+    ctl.runs.tick();
+    expect(logs.filter((l) => l.msg.startsWith('usage cap'))).toEqual([
+      { level: 'warn', msg: expect.stringContaining('usage cap reached') },
+      { level: 'info', msg: 'usage cap cleared: day_max_vision_calls' },
+    ]);
   });
 
   it('holds new jobs above the 5-hour cap without stopping running ones', () => {
