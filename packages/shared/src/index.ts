@@ -25,3 +25,4 @@ export * from './pipeline.js';
 export * from './protocol.js';
 export * from './repro-analysis.js';
 export * from './response-time.js';
+export * from './unknown-keys.js';

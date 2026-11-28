@@ -17,6 +17,9 @@ export const VISION = VisionEndpoint.parse({
   family: 'qwen3-vl',
 });
 
+/** A closed local port: GitHub calls in tests fail fast instead of reaching api.github.com. */
+export const NO_GITHUB = 'http://127.0.0.1:9';
+
 function baseOpts(extra: ControlOptions = {}): ControlOptions & { dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'roverqa-control-'));
   return {
@@ -25,6 +28,9 @@ function baseOpts(extra: ControlOptions = {}): ControlOptions & { dir: string } 
     embedder: new HashEmbedder(),
     claudeBin: '/nonexistent/claude',
     log: () => {},
+    // Never the real GitHub: a closed local port, unless a test brings its own mock.
+    githubApiBase: NO_GITHUB,
+    githubApi: NO_GITHUB,
     ...extra,
     config: { data_dir: dir, vision_endpoints: [VISION], ...extra.config },
   };

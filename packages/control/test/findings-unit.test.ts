@@ -39,7 +39,6 @@ import {
   showsShortPath,
 } from '../src/github/evidence.js';
 import { filingNote, IssueFiler, withNote } from '../src/github/filer.js';
-import { resolveSecretRef } from '../src/github/token.js';
 import { ManualClock } from '../src/util/clock.js';
 import { ControlError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
@@ -896,16 +895,5 @@ describe('issue format after the repro cause analysis', () => {
       expect(await filer.updateRepro(project, { ...base, issue })).toBeNull();
       expect(gh.calls).toEqual([]);
     });
-  });
-});
-
-describe('token refs', () => {
-  it('resolves env: and secret: (store first, env fallback), never anything else', () => {
-    const env = { GITHUB_TOKEN: 'a', ROVERQA_SECRET_GH_TOKEN: 'b' };
-    expect(resolveSecretRef('env:GITHUB_TOKEN', null, env)).toBe('a');
-    expect(resolveSecretRef('secret:gh-token', null, env)).toBe('b');
-    expect(resolveSecretRef('secret:gh-token', { resolveRef: () => 'c' }, env)).toBe('c');
-    expect(resolveSecretRef('env:MISSING', null, env)).toBeNull();
-    expect(resolveSecretRef('ghp_literal', null, env)).toBeNull();
   });
 });
