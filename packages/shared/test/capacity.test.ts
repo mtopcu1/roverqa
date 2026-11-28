@@ -63,6 +63,12 @@ describe('reserve for verification', () => {
     // One slot in total: discovery must still run.
     expect(mayTakeSlot('discovery', 1, 1, 1)).toBe(true);
   });
+
+  it('gives no slot to anyone when none is free, verification included', () => {
+    expect(mayTakeSlot('repro', 0, 4, 1)).toBe(false);
+    expect(mayTakeSlot('repro', 0, 1, 0)).toBe(false);
+    expect(mayTakeSlot('repro', -1, 4, 1)).toBe(false);
+  });
 });
 
 describe('planLaunch', () => {
