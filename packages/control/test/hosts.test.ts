@@ -18,7 +18,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { HostLink } from '../src/hosts/hosts.js';
-import { START_TIMEOUT_MS } from '../src/hosts/hosts.js';
+import { DOCKER_DOWN_GRACE_MS, START_TIMEOUT_MS } from '../src/hosts/hosts.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeAgent } from './fake-agent.js';
 import { appPerAgent, serverControl, testControl } from './helpers/control.js';
@@ -67,9 +67,9 @@ afterEach(async () => {
 });
 
 /** `reserve`: the project's reserve_verification_slots. Placement tests use 0 (every slot); the reserve has its own. */
-function setup({ reserve = 0 }: { reserve?: number } = {}) {
+function setup({ reserve = 0, supervisorImage }: { reserve?: number; supervisorImage?: string } = {}) {
   const clock = new ManualClock();
-  const t = testControl({ clock });
+  const t = testControl({ clock, ...(supervisorImage ? { supervisorImage } : {}) });
   cleanup = t.close;
   appPerAgent(t.ctl);
   t.ctl.store.putProject({ ...t.ctl.store.project('prj_taskboard'), reserve_verification_slots: reserve });
@@ -490,6 +490,49 @@ describe('scheduling onto hosts', () => {
     expect(job(j3!).status).toBe('queued');
   });
 
+  it('while Docker on a host is unreachable, its jobs and containers are left alone; past the grace they fail with that reason', async () => {
+    const { t, link, clock, enroll, startRun, starts, job, now } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(2);
+    const [j1, j2] = starts().map((s) => s.payload.agents[0].job_id as string);
+    t.ctl.hosts.onAgentsStarted(hostId, [
+      { job_id: j1!, container_id: 'c1', error: null },
+      { job_id: j2!, container_id: 'c2', error: null },
+    ]);
+    const running = (j: string, c: string): AgentContainer => ({
+      container_id: c,
+      job_id: j,
+      image: IMAGE,
+      state: 'running',
+      exit_code: null,
+    });
+    const down: HostDocker = { reachable: false, version: null, image_present: false, error: 'connect ENOENT /var/run/docker.sock' };
+    const status = (docker: HostDocker, containers: AgentContainer[]) =>
+      t.ctl.hosts.onStatus(hostId, { resources: resources(now()), docker, containers });
+    status(dockerOk, [running(j1!, 'c1'), running(j2!, 'c2')]);
+
+    // Docker restarts (live-restore keeps the containers): the empty list means "unknown", not "all gone".
+    status(down, []);
+    clock.advance(60_000);
+    status(down, []);
+    expect(job(j1!).status).toBe('assigned');
+    expect(job(j2!).status).toBe('assigned');
+    expect(link.of('agents.stop')).toHaveLength(0);
+
+    // Back: the containers are there, nothing was lost, nothing is stopped as a stray.
+    status(dockerOk, [running(j1!, 'c1'), running(j2!, 'c2')]);
+    expect(job(j1!).status).toBe('assigned');
+    expect(link.of('agents.stop')).toHaveLength(0);
+
+    // Down for longer than the grace: the jobs fail and say why.
+    status(down, []);
+    clock.advance(DOCKER_DOWN_GRACE_MS + 1);
+    status(down, []);
+    expect(job(j1!).status).toBe('failed');
+    expect(job(j1!).outcome_summary).toContain('Docker on this host has been unreachable');
+    expect(job(j2!).status).toBe('failed');
+  });
+
   it('a running container whose agent never connects fails its job after the start timeout, then gets stopped', async () => {
     const { t, link, clock, enroll, startRun, starts, job, now } = setup();
     const hostId = await enroll('buildbox', 1);
@@ -591,6 +634,20 @@ describe('revoke and remove', () => {
       state: 'done',
       detail: `restarted, still ${before}`,
     });
+  });
+});
+
+describe('supervisor update target', () => {
+  it.each([
+    ['ghcr.io/o/roverqa/host:0.1.0', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['ghcr.io/o/roverqa/host@sha256:abc', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['ghcr.io/o/roverqa/host:0.1.0@sha256:abc', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['registry.example.com:5000/host', 'registry.example.com:5000/host:0.2.0'],
+  ])('%s → %s', async (supervisorImage, target) => {
+    const { t, link, enroll } = setup({ supervisorImage });
+    const hostId = await enroll('buildbox', 1);
+    await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: '0.2.0' });
+    expect(link.of('host.update').at(-1)!.payload.supervisor_image).toBe(target);
   });
 });
 
