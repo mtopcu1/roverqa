@@ -6,11 +6,13 @@ import { type ApiResponse, type Finding, FixtureBundle, FixtureFiles } from '@ro
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { ApiRequestError } from '../src/data/api.js';
+import { type Api, ApiRequestError } from '../src/data/api.js';
 import { fileIssueHelp, withFinding } from '../src/data/file-issue.js';
 import { createFixtureApi } from '../src/data/fixtures.js';
 import { ApiProvider, qk, useFileIssue } from '../src/data/hooks.js';
+import { FindingsPage } from '../src/pages/Findings.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,5 +112,93 @@ describe('useFileIssue', () => {
     expect(row.issue?.number).toBe(filed!.issue!.number);
     expect(qc.getQueryData(qk('getFinding', { params: { finding_id: 'fnd_tb0002' } }))).toEqual(filed);
     act(() => root.unmount());
+  });
+});
+
+/** Polls until `check` passes (React Query and the router settle over several ticks). */
+async function until(check: () => boolean, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+}
+
+describe('Create GitHub issue on the findings page', () => {
+  it('shows a spinner while filing, and Retry after a failure files the issue', async () => {
+    const fixtures = createFixtureApi(loadBundle(), { speed: 1 });
+    // file_issue waits for the test to settle it, so the busy states can be seen: the first attempt fails, the next
+    // goes to the sample dataset.
+    const pending: { settle: () => void }[] = [];
+    let attempts = 0;
+    const api: Api = {
+      ...fixtures,
+      call: ((op, args) => {
+        if (op !== 'findingAction') return fixtures.call(op, args);
+        const attempt = ++attempts;
+        return new Promise((resolve, reject) =>
+          pending.push({
+            settle: () =>
+              attempt === 1
+                ? reject(new ApiRequestError(503, 'unavailable', 'GitHub: no access to example-org/taskboard'))
+                : resolve(fixtures.call(op, args)),
+          }),
+        );
+      }) as Api['call'],
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={qc}>
+          <ApiProvider api={api}>
+            <MemoryRouter initialEntries={['/findings/fnd_tb0002']}>
+              <Routes>
+                <Route path="/findings/:findingId" element={<FindingsPage />} />
+              </Routes>
+            </MemoryRouter>
+          </ApiProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    await until(() => q('file-issue') !== null);
+    const button = q('file-issue')!;
+    expect(button.textContent).toBe('Create GitHub issue');
+
+    await act(async () => button.click());
+    await until(() => pending.length === 1 && q('file-issue')?.textContent?.trim() === 'Creating issue…');
+    const busy = q('file-issue') as HTMLButtonElement;
+    expect(busy.querySelector('.spinner')).not.toBeNull();
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+    expect(busy.disabled).toBe(true);
+    expect(q('file-issue-dialog')).toBeNull();
+
+    await act(async () => pending[0]!.settle());
+    await until(() => q('file-issue-dialog')?.dataset.outcome === 'failed');
+    expect(q('file-issue-error')?.textContent).toBe('GitHub: no access to example-org/taskboard');
+    const primary = () => q('file-issue-dialog')!.querySelector<HTMLButtonElement>('.modal-foot .btn.primary')!;
+    expect(primary().textContent).toBe('Retry');
+    expect(document.activeElement).toBe(primary());
+
+    await act(async () => primary().click());
+    await until(() => pending.length === 2 && primary().textContent?.trim() === 'Creating issue…');
+    expect(primary().querySelector('.spinner')).not.toBeNull();
+    expect(primary().disabled).toBe(true);
+
+    await act(async () => pending[1]!.settle());
+    await until(() => q('file-issue-dialog')?.dataset.outcome === 'created');
+    expect(q('file-issue-created')?.textContent).toBe('Issue #44 created in example-org/taskboard');
+    const open = q('file-issue-dialog')!.querySelector('a.btn.primary')!;
+    expect(open.textContent).toBe('Open issue');
+    expect(open.getAttribute('target')).toBe('_blank');
+    expect(document.activeElement).toBe(open);
+    expect(q('file-issue')).toBeNull();
+    expect(q('open-issue')?.textContent).toBe('Open issue #44');
+
+    act(() => root.unmount());
+    host.remove();
   });
 });
