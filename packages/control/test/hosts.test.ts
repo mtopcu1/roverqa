@@ -67,9 +67,9 @@ afterEach(async () => {
 });
 
 /** `reserve`: the project's reserve_verification_slots. Placement tests use 0 (every slot); the reserve has its own. */
-function setup({ reserve = 0 }: { reserve?: number } = {}) {
+function setup({ reserve = 0, supervisorImage }: { reserve?: number; supervisorImage?: string } = {}) {
   const clock = new ManualClock();
-  const t = testControl({ clock });
+  const t = testControl({ clock, ...(supervisorImage ? { supervisorImage } : {}) });
   cleanup = t.close;
   appPerAgent(t.ctl);
   t.ctl.store.putProject({ ...t.ctl.store.project('prj_taskboard'), reserve_verification_slots: reserve });
@@ -568,6 +568,20 @@ describe('revoke and remove', () => {
     expect(after.update).toMatchObject({ state: 'done', detail: 'now 0.2.0' });
     link.connected.delete(hostId);
     expect((await t.call('POST', `/api/v1/hosts/${hostId}/doctor`)).status).toBe(409);
+  });
+});
+
+describe('supervisor update target', () => {
+  it.each([
+    ['ghcr.io/o/roverqa/host:0.1.0', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['ghcr.io/o/roverqa/host@sha256:abc', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['ghcr.io/o/roverqa/host:0.1.0@sha256:abc', 'ghcr.io/o/roverqa/host:0.2.0'],
+    ['registry.example.com:5000/host', 'registry.example.com:5000/host:0.2.0'],
+  ])('%s → %s', async (supervisorImage, target) => {
+    const { t, link, enroll } = setup({ supervisorImage });
+    const hostId = await enroll('buildbox', 1);
+    await t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: '0.2.0' });
+    expect(link.of('host.update').at(-1)!.payload.supervisor_image).toBe(target);
   });
 });
 

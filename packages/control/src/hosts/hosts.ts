@@ -22,6 +22,7 @@ import {
   type HostMessage,
   type HostRuntimeConfig,
   type HostSlot,
+  imageRepository,
   JOIN_TOKEN_TTL_MS,
   type Job,
   MANUAL_HOST_ID,
@@ -459,7 +460,7 @@ export class Hosts {
     if (!this.connected(hostId)) throw conflict('the host is not connected');
     const request_id = ulid(this.ms());
     this.updateRequests.set(hostId, request_id);
-    const repo = (this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE).replace(/:[^:/]+$/, '');
+    const repo = imageRepository(this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE);
     const update = { requested_at: this.now(), requested_version: version, state: 'requested' as const, detail: null };
     this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(update), hostId);
     const queued = this.link!.send(hostId, 'host.update', {

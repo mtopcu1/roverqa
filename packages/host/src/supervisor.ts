@@ -23,11 +23,12 @@ import {
   type HostMessage,
   type HostResources,
   type HostRuntimeConfig,
+  imageRepository,
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
 import { CredentialStore, type StoredCredential } from './credential-store.js';
-import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
+import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';

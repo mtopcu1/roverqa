@@ -3,9 +3,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CloseCode, type HostResources, HOST_CONTAINER_LABELS as L } from '@roverqa/shared';
+import { CloseCode, type HostResources, imageRepository, HOST_CONTAINER_LABELS as L, splitImage } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Docker, demuxLogs, imageRepository, splitImage } from '../src/docker.js';
+import { Docker, demuxLogs } from '../src/docker.js';
 import { parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
 import { FakeDocker, FakeSocket, muxed } from './fakes.js';
