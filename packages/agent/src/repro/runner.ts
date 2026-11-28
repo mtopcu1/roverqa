@@ -19,6 +19,7 @@ import type { z } from 'zod';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { maskOutcome } from '../masking/credentials.js';
 import { isMaskedShot, maskedHands } from '../masking/index.js';
 import type { Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
@@ -292,10 +293,13 @@ export class ReproRunner {
         await h.scroll(a.scroll?.direction ?? 'down', a.scroll?.to_end ? 'to_end' : 'page');
         return null;
       case 'act': {
-        const out = await h.act(substituteCredentials(a.instruction, this.creds), {
-          timeoutMs: this.d.assignment.timeouts.act_ms,
-          credentials: this.creds,
-        });
+        const out = maskOutcome(
+          await h.act(substituteCredentials(a.instruction, this.creds), {
+            timeoutMs: this.d.assignment.timeouts.act_ms,
+            credentials: this.creds,
+          }),
+          this.creds,
+        );
         return out.status === 'failed' ? `setup step failed: ${out.error ?? 'unknown'}` : null;
       }
     }
@@ -393,10 +397,13 @@ export class ReproRunner {
       return { t0, target };
     }
     // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
-    const out = await h.act(substituteCredentials(s.instruction, this.creds), {
-      timeoutMs: this.d.assignment.timeouts.act_ms,
-      credentials: this.creds,
-    });
+    const out = maskOutcome(
+      await h.act(substituteCredentials(s.instruction, this.creds), {
+        timeoutMs: this.d.assignment.timeouts.act_ms,
+        credentials: this.creds,
+      }),
+      this.creds,
+    );
     if (out.status === 'failed') return `AI step failed: ${out.error ?? 'unknown'}`;
     return { t0: this.now() };
   }

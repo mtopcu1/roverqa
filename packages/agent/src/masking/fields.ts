@@ -6,12 +6,12 @@
 import type { Rect, SubStep } from '@roverqa/shared';
 import { decodePng, hammingDistance, perceptualHash } from '../image/png.js';
 import { blurRects } from './blur.js';
+import { credentialRefNames } from './credentials.js';
 
 /** A screenshot this far (Hamming, 64-bit dHash) from the one after typing counts as another screen. */
 export const MASK_RESET_PHASH_DISTANCE = 10;
 /** Screens with typed credential fields remembered per masker (oldest dropped first). */
 const MAX_REMEMBERED_SCREENS = 32;
-const CRED_REF = /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g;
 /** Fallback field size around a click point when Midscene gave no rect. */
 const FALLBACK_FIELD = { width: 320, height: 48 };
 
@@ -33,7 +33,7 @@ function maskableNames(credentials: MaskableCredential[]): Set<string> {
 
 /** Does `text` type one of `names` (as a `{{cred:name}}` reference)? */
 function typesCredential(text: string | null | undefined, names: Set<string>): boolean {
-  return !!text && [...text.matchAll(CRED_REF)].some((m) => names.has(m[1]!));
+  return credentialRefNames(text).some((n) => names.has(n));
 }
 
 /** The field's rect, else a field-sized box around the click point, else null. */
