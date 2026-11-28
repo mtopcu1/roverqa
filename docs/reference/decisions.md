@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## M1 hardening: job lifecycle
+
+| # | Decision | Reason |
+|---|---|---|
+| LC1 | **At startup every agent is `offline` until it reconnects**; one without a heartbeat gets "now". The lost-agent sweep also counts an agent with no heartbeat from its job's start. [`control/src/ws/hub.ts markAllOffline`, `control/src/runs/app-instances.ts sweep`] | After a crash the rows still said `busy`: jobs and runs of an agent that never came back stayed `running` forever. |
