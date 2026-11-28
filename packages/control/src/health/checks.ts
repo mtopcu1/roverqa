@@ -10,6 +10,7 @@ import type { GitHubAuth, GitHubTokenProvider } from '../github/token.js';
 import type { SettingsStore } from '../settings.js';
 import { all, one, type Row } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
+import { isDiskFull, type PeriodicFailure } from '../util/periodic.js';
 import { PROBE_BUTTON, PROBE_SIZE, probePng } from './png.js';
 
 export interface CheckResult {
@@ -33,6 +34,8 @@ export interface CheckDeps {
   isConnected: (agentId: string) => boolean;
   /** Agent hosts that are online and take jobs: free slots start agents on demand. */
   hostSlots?: () => { hosts: number; free: number };
+  /** Periodic tasks that are failing right now (util/periodic.ts). */
+  periodicFailures?: () => PeriodicFailure[];
   /** Active jobs per vision endpoint, counting jobs sent to a fallback (Runs.visionLoad). */
   visionActive?: () => Map<string, number>;
   dataDir: string;
@@ -74,6 +77,18 @@ export async function checkControl(d: CheckDeps): Promise<CheckResult> {
     free = s.bavail * s.bsize;
   } catch {
     // in-memory test database: no data dir
+  }
+  const failing = d.periodicFailures?.() ?? [];
+  if (failing.length > 0) {
+    const full = failing.some((f) => isDiskFull(f.code, f.error));
+    return {
+      status: 'fail',
+      detail: failing.map((f) => `${f.task} failing since ${f.since}: ${f.code ?? f.error}`).join(' · '),
+      metric,
+      fix: full
+        ? `du -sh ${d.dataDir}/*   # the data volume is full: free space or move the data dir to a bigger disk`
+        : 'docker compose logs control | grep "periodic task failed"   # the error and its cause',
+    };
   }
   if (free !== null && free < 1024 * MB)
     return {
