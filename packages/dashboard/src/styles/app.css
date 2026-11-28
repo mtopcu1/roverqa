@@ -33,12 +33,52 @@ textarea {
   color: inherit;
 }
 
+/* Agent-written titles, URLs and IDs can be one long word: break it inside its box instead of widening the page. */
+h1,
+h2,
+h3,
+p,
+dd,
+li,
+.card {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 .mono {
   font-family: var(--font-mono);
 }
 
 .muted {
   color: var(--text-muted);
+}
+
+/* Skip link: off screen until it gets keyboard focus, then top left above everything. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--accent-default);
+  color: var(--text-on-accent);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+
+/* The main area takes focus from the skip link: draw its outline inside, so the page edge doesn't clip it. */
+main:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Keyboard focus is always visible. :where() keeps this at zero specificity, so a component's own focus style wins. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
 }
 
 .secondary {
@@ -511,6 +551,13 @@ textarea {
   border-color: var(--border-strong);
 }
 
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 1px;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -642,6 +689,8 @@ textarea {
 
 .finding-item .title {
   font-size: var(--size-body);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------------------------------------------ live feed */
@@ -760,14 +809,28 @@ textarea {
 
 .step-row {
   padding: 10px 0 12px;
+}
+
+.step-head {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
   cursor: pointer;
+}
+
+.step-head .step-screen {
+  display: block;
+  margin-top: 2px;
 }
 
 .step-row + .step-row {
   border-top: 1px solid var(--border-default);
 }
 
-.step-row:hover .step-instr {
+.step-head:hover .step-instr {
   color: var(--text-strong);
 }
 
@@ -2730,6 +2793,13 @@ fieldset.seg {
     inset 0 0 0 1px var(--accent-default);
 }
 
+/* Muted text loses contrast on the accent tint: rows and cards on it use secondary text instead. */
+.finding-row.confirmed .meta,
+.finding-row.confirmed .muted,
+.type-card.selected .type-desc {
+  color: var(--text-secondary);
+}
+
 .finding-detail.confirmed {
   border-color: var(--accent-default);
   box-shadow: inset 0 3px 0 var(--accent-default);
@@ -3441,6 +3511,7 @@ fieldset.seg {
 
 .persona-tagline {
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .persona-habits {
@@ -3711,6 +3782,12 @@ fieldset.seg {
   .host-slot .mono {
     display: none;
   }
+}
+
+/* "Showing N of M" under a paged list. */
+.list-more {
+  justify-content: space-between;
+  padding: 10px 12px;
 }
 
 /* "Live updates paused" while the live feed reconnects: over the page, never moving it. */

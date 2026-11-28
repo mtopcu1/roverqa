@@ -7,7 +7,7 @@ import { FileIssueDialog, type FileIssueResult } from '../components/findings/Fi
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
-import { Badge, Card, Empty, ErrorNote, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, isNotFound, ListMore, NotFound, PageHead } from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
@@ -30,7 +30,7 @@ import {
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
-import { useApi, useFileIssue, useM, useNow, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { useApi, useFileIssue, useM, useNow, usePagedList, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { entryOfFinding, findingStatusLine } from '../data/pipeline-view.js';
 import { useFindingAgents } from '../data/useRun.js';
 
@@ -42,7 +42,7 @@ export function FindingsPage() {
   const now = useNow(10_000);
   const group = (params.get('group') ?? 'all') as FindingGroupKey;
   const repro = (params.get('repro') ?? null) as ReproFilterKey | null;
-  const list = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
+  const list = usePagedList('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 500 } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
   const all = list.data?.items ?? [];
   const counts = countByGroup(all);
@@ -61,7 +61,12 @@ export function FindingsPage() {
   const pipeline = usePipeline().data;
   const agents = useQ('listAgents', {});
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
-  const selected = all.find((f) => f.id === findingId) ?? shown[0] ?? null;
+  // A linked finding outside the loaded pages is read on its own.
+  const loaded = all.find((f) => f.id === findingId);
+  const linked = useQ('getFinding', findingId && list.data && !loaded ? { params: { finding_id: findingId } } : null);
+  // A link to a finding that doesn't exist says so instead of opening another one.
+  const missing = !!findingId && !loaded && isNotFound(linked.error);
+  const selected = missing ? null : (loaded ?? linked.data ?? shown[0] ?? null);
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? id;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
@@ -182,8 +187,20 @@ export function FindingsPage() {
             </div>
           ))}
           {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
+          <ListMore
+            shown={all.length}
+            total={list.data?.page.total}
+            hasMore={list.hasMore}
+            loading={list.loadingMore}
+            onMore={list.loadMore}
+            what="findings"
+          />
         </Card>
-        {selected ? (
+        {missing ? (
+          <Card className="finding-detail">
+            <NotFound what="Finding" to="/findings" back="All findings" />
+          </Card>
+        ) : selected ? (
           <FindingDetail
             key={selected.id}
             finding={selected}
@@ -230,6 +247,7 @@ function FindingDetail({
       onError: (error) => setFiled({ ok: false, error }),
     });
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
+  const runLabel = run && runs.data ? `run #${runNumber(run, runs.data.items, runs.data.page.total)}` : null;
   const allowed = findingActions(f.status);
   const reason = findingReason(f);
   const attempts = f.repro_attempts.length;
@@ -292,7 +310,7 @@ function FindingDetail({
         <span className="meta">
           Found by {agent ?? 'an agent'}
           {job.data ? ` · ${personaName(project_?.personas ?? [], job.data.persona_id)}` : ''}
-          {run && runs.data ? ` · run #${runNumber(run, runs.data.items)}` : ''} · {f.severity}
+          {runLabel ? ` · ${runLabel}` : ''} · {f.severity}
         </span>
       </div>
       <h2>{f.title}</h2>
@@ -490,7 +508,7 @@ function FindingDetail({
           cover={{
             area: screen?.identity_key.area ?? null,
             screen: screen?.name ?? null,
-            run: run && runs.data ? `run #${runNumber(run, runs.data.items)}` : null,
+            run: runLabel,
           }}
         />
         {allowed.unmerge && (
@@ -527,6 +545,11 @@ function FindingDetail({
           retrying={fileIssue.isPending}
           onRetry={file}
           onClose={() => setFiled(null)}
+          returnFocus={() =>
+            document.querySelector<HTMLElement>(
+              '[data-testid="finding-detail"] [data-testid="open-issue"], [data-testid="finding-detail"] [data-testid="file-issue"]',
+            )
+          }
         />
       )}
     </Card>
