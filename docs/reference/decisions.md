@@ -227,6 +227,14 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | LC4 | **Rejections are stored** (`job_rejections`, migration 0024). A rejected job is not offered to that agent again, also after a restart, and the queued job shows `rejected by N agents: <reason>`. Rejected by 3 different agents → `failed` (`rejected by every agent (3): <reason>`). `agent paused` doesn't count. [`control/src/runs/runs.ts onJobRejected`] | A job that every agent rejects was requeued forever with no reason shown; after a restart the cycle started again. |
 | LC5 | **Repro jobs have a deadline of 60 min** from their start. At the deadline control sends `job.stop`; the job ends with `repro timed out after 60 min (<agent detail>)`, and its layer counts it like a lost job (`inconclusive`, retried). An agent that doesn't stop is caught by LC3. [`control/src/runs/runs.ts deadline`] | A hung browser, brain or vision call held the finding in `repro_running` and the agent forever. |
 
+## M1 hardening: verdicts and job lifecycle
+
+| # | Decision | Reason |
+|---|---|---|
+| VL1 | **Only a clear "no" is not reproduced.** The symptom answer is normalised (case, quotes, trailing punctuation); anything else is `unclear` and the attempt is `inconclusive` ("vision answer unclear: …"). A reply cut off at the token limit, or one without a choice, is a vision error. [`agent/src/vision/checks.ts normalizeAnswer`, `agent/src/repro/runner.ts symptomOutcome`] | An empty, garbled or truncated reply used to count as "no", a wrong verdict. |
+| VL2 | **A brain-guided repro attempt counts only after `done(completed)`.** `gave_up`, `blocked`, a timeout or going idle end the attempt `inconclusive`. [`agent/src/repro/index.ts brainRepro`] | The screen a brain stopped on was judged even when it never reached the trigger. |
+| VL3 | **A Claude usage limit or bad token fails the job at once; a rate limit or overload is retried after a pause (15 s × failures in a row), then fails it.** Neither counts as an idle turn. [`agent/src/brain/runner.ts brainErrorKind`] | A job cut short by a quota ended `completed`, which reads as a clean run with no bugs. |
+
 ## Dashboard accessibility (M1 hardening)
 
 | # | Decision | Reason |
