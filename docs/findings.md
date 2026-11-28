@@ -32,7 +32,7 @@ flowchart LR
 | Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
 | Repro | Tries the shortest path first, then longer ones, then the full recorded path, 3 attempts each on a reset app ([below](#shortest-repro-path)). A static symptom counts when it shows at the end of the path, even if it was already there before the last step. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
-| Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. |
+| Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. To act now, use **Retry repro** or **Reject** on the finding. On the Map it is under **Not reproduced**. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
 <img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
