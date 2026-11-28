@@ -157,6 +157,14 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
 | DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
 
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI1 | **A failed request never renders as an empty state.** Pages wrap their data in `QueryState`: loading, then "Couldn't load `<what>`: `<message>`" with **Retry** (in place of the content when there is no data, above it when only a refresh failed), then the content. A failed project list shows above every page, and "No project yet" only appears once the list loaded empty. [`dashboard/src/components/ui.tsx QueryState`, `components/Layout.tsx ProjectsError`] | "No agents connected" or "No run yet" during a control outage sent users to fix things that were fine. |
+| UI2 | **Nothing renders blank while waiting.** Until control first answers, the window says "Connecting to control…" (`role="status"`), and after 10 s "Control is not answering" with **Retry** (which cancels the hung request first). Pages show "Loading …" with `aria-busy` until their first answer, and the shell waits for the project list before rendering a page. [`dashboard/src/pages/AuthGate.tsx CONNECT_TIMEOUT_MS`, `components/Layout.tsx ProjectsGate`] | A slow or hung control looked like a broken, white page, and pages flashed "No run yet" before their data came. |
+| UI3 | **A 401 from any request brings back the login form; a failed start says so.** The QueryClient's query and mutation caches re-ask `getMe` on any 401 (and never retry a 401), so AuthGate shows the login as soon as control confirms the session ended. A first `getMe` that fails for another reason shows "Cannot reach control." with the reason and **Retry** instead of rendering the app. [`dashboard/src/data/query-client.ts createQueryClient`, `pages/AuthGate.tsx Unreachable`] | An expired session left every page showing "Couldn't load … not signed in" with no way to sign in except a reload, and a failed start rendered the app with nothing in it. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
