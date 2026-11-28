@@ -24,6 +24,10 @@ const NAV = [
 export function Layout() {
   return (
     <div className="shell">
+      {/* First Tab stop: jumps past the sidebar. The browser moves focus to <main> (tabIndex -1). */}
+      <a href="#main" className="skip-link">
+        Skip to main content
+      </a>
       <aside className="sidebar">
         <Link to="/" className="brand" aria-label="Rover QA home">
           <BrandLockup size={17} />
@@ -42,7 +46,7 @@ export function Layout() {
           <SystemHealth />
         </div>
       </aside>
-      <main className="main">
+      <main className="main" id="main" tabIndex={-1}>
         <ProjectsGate>
           <Outlet />
         </ProjectsGate>
@@ -99,8 +103,16 @@ function LaunchSheetHost() {
 function ProjectSwitcher() {
   const { projectId, setProjectId } = useApiCtx();
   const projects = useQ('listProjects', {});
+  // A long name is cut off in the sidebar: the tooltip shows all of it.
+  const current = projects.data?.find((p) => p.id === projectId)?.name;
   return (
-    <select className="project-select" aria-label="Project" value={projectId ?? ''} onChange={(e) => setProjectId(e.target.value)}>
+    <select
+      className="project-select"
+      aria-label="Project"
+      title={current}
+      value={projectId ?? ''}
+      onChange={(e) => setProjectId(e.target.value)}
+    >
       {(projects.data ?? []).map((p) => (
         <option key={p.id} value={p.id}>
           {p.name}

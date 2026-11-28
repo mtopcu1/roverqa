@@ -196,9 +196,6 @@ importers:
 
   packages/agent:
     dependencies:
-      '@midscene/core':
-        specifier: 1.18.2
-        version: 1.18.2(@types/node@22.20.5)(supports-color@7.2.0)(ws@8.23.0)
       '@midscene/web':
         specifier: 1.18.2
         version: 1.18.2(@playwright/test@1.65.1)(@types/node@22.20.5)(bare-buffer@3.7.3)(debug@4.4.3(supports-color@7.2.0))(playwright@1.65.1)(supports-color@7.2.0)
