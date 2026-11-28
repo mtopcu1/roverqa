@@ -202,12 +202,13 @@ export class AppInstances {
     const minutes = Math.round((this.d.lostAfterMs ?? LOST_AGENT_MS) / 60_000);
     for (const j of all<Row>(
       this.d.db,
-      `SELECT j.id, j.agent_id, j.app_instance_json FROM jobs j JOIN agents a ON a.id = j.agent_id
-        WHERE j.status IN ${HOLDING_SQL} AND a.status = 'offline' AND a.last_heartbeat_at IS NOT NULL
+      // An offline agent that never sent a heartbeat counts from when its job started.
+      `SELECT j.id, j.agent_id, j.app_instance_json, COALESCE(a.last_heartbeat_at, j.started_at, j.created_at) AS since
+        FROM jobs j JOIN agents a ON a.id = j.agent_id
+        WHERE j.status IN ${HOLDING_SQL} AND a.status = 'offline'
         ORDER BY j.created_at, j.id`,
     )) {
-      const a = one<Row>(this.d.db, 'SELECT last_heartbeat_at FROM agents WHERE id = ?', j.agent_id)!;
-      if (Date.parse(a.last_heartbeat_at) > cutoff) continue;
+      if (Date.parse(j.since) > cutoff) continue;
       const instance = j.app_instance_json ? (JSON.parse(j.app_instance_json) as JobAppInstance) : null;
       this.d.onLost(
         { id: j.id, agent_id: j.agent_id },

@@ -223,6 +223,12 @@ export interface TableRows {
     enrolled_at: string | null;
     revoked_at: string | null;
   };
+  job_rejections: {
+    job_id: string;
+    agent_id: string;
+    reason: string;
+    at: string;
+  };
   jobs: {
     id: string;
     project_id: string;
@@ -239,6 +245,7 @@ export interface TableRows {
     outcome_summary: string | null;
     app_instance_json: string | null;
     priority: number;
+    stop_requested_at: string | null;
   };
   observation_hints: {
     observation_id: string;
@@ -351,6 +358,7 @@ export interface TableRows {
     end_reason: string | null;
     report_json: string | null;
     file_issues: number | null;
+    stop_reason: string | null;
   };
   schema_migrations: {
     name: string;
