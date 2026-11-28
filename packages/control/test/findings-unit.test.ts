@@ -171,6 +171,32 @@ describe('retry sweep', () => {
   });
 });
 
+describe('per-finding serialisation', () => {
+  it("runs a finding's flow work in order and forgets the finding once it is done", async () => {
+    const flow = t.ctl.findingsFlow as unknown as {
+      serial<T>(id: string, fn: () => Promise<T>): Promise<T>;
+      chains: Map<string, unknown>;
+    };
+    const order: string[] = [];
+    const first = flow.serial('fnd_chain0001', async () => {
+      await new Promise((r) => setImmediate(r));
+      order.push('first');
+      throw new Error('boom');
+    });
+    const second = flow.serial('fnd_chain0001', async () => order.push('second'));
+    expect(flow.chains.size).toBe(1);
+    await first.catch(() => {});
+    // A third call while the second is still queued keeps the entry.
+    const third = flow.serial('fnd_chain0001', async () => order.push('third'));
+    await second;
+    expect(flow.chains.size).toBe(1);
+    await third;
+    await new Promise((r) => setImmediate(r));
+    expect(order).toEqual(['first', 'second', 'third']);
+    expect(flow.chains.size).toBe(0);
+  });
+});
+
 describe('repro plan', () => {
   it('replays act steps with their exact actions and marks the last one as the trigger', () => {
     const path = buildReproPath(fixtureSteps.slice(0, 8), null);
