@@ -1,6 +1,8 @@
 // Small shared components: Badge, Card, PageHead, Kpi, BlobImg, states.
 import type { ImageRef } from '@roverqa/shared';
 import type { CSSProperties, ReactNode } from 'react';
+import { Link } from 'react-router';
+import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
 
@@ -93,6 +95,18 @@ export function Loading({ what = 'Loading' }: { what?: string }) {
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   return <div className="notice danger">{error instanceof Error ? error.message : String(error)}</div>;
+}
+
+/** True when control answered 404 for the thing asked for. */
+export const isNotFound = (error: unknown) => error instanceof ApiRequestError && error.status === 404;
+
+/** A link to something that doesn't exist: say so and offer the way back. */
+export function NotFound({ what, to, back }: { what: string; to: string; back: string }) {
+  return (
+    <div className="empty not-found" role="status" data-testid="not-found">
+      <strong>{what} not found.</strong> The link may be wrong, or it belongs to another project. <Link to={to}>{back}</Link>
+    </div>
+  );
 }
 
 export function Empty({ children }: { children: ReactNode }) {

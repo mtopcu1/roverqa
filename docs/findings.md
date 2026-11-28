@@ -348,6 +348,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). Findings on different screens or after different kinds of steps never merge. |
 | An older finding is missing from the list | **Findings** loads 500 at a time and **Runs** 200. The line under the list says **Showing N of M**: click **Load more**. A link to a finding opens it even when it isn't loaded. The group counts cover the loaded findings only. |
+| **Finding not found** or **Run not found** | The link points to an id that doesn't exist in this project. Click **All findings** or **All runs**, and check the link. |
 | Two different bugs merged | Open the merged finding and click **Unmerge**. It is verified on its own and never merged with that finding again. |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |

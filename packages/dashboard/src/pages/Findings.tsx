@@ -7,7 +7,7 @@ import { FileIssueDialog, type FileIssueResult } from '../components/findings/Fi
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
-import { Badge, Card, Empty, ErrorNote, ListMore, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, isNotFound, ListMore, NotFound, PageHead } from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
@@ -65,7 +65,9 @@ export function FindingsPage() {
   // A linked finding outside the loaded pages is read on its own.
   const loaded = all.find((f) => f.id === findingId);
   const linked = useQ('getFinding', findingId && list.data && !loaded ? { params: { finding_id: findingId } } : null);
-  const selected = loaded ?? linked.data ?? shown[0] ?? null;
+  // A link to a finding that doesn't exist says so instead of opening another one.
+  const missing = !!findingId && !loaded && isNotFound(linked.error);
+  const selected = missing ? null : (loaded ?? linked.data ?? shown[0] ?? null);
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? id;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
@@ -195,7 +197,11 @@ export function FindingsPage() {
             what="findings"
           />
         </Card>
-        {selected ? (
+        {missing ? (
+          <Card className="finding-detail">
+            <NotFound what="Finding" to="/findings" back="All findings" />
+          </Card>
+        ) : selected ? (
           <FindingDetail
             key={selected.id}
             finding={selected}

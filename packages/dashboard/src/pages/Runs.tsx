@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Badge, Card, Empty, ErrorNote, ListMore, PageHead } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, isNotFound, ListMore, NotFound, PageHead } from '../components/ui.js';
 import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
 import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
@@ -177,6 +177,16 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
   const title = run && runs.data ? `Run #${runNumber(run, runs.data.items, runs.data.page.total)}` : 'Session replay';
   // Why jobs failed (e.g. no Claude token): their outcome says what to do next, so show it, not only on hover.
   const failedJobs = (detail.data?.jobs ?? []).filter((j) => j.status === 'failed' && j.outcome_summary);
+
+  if (runId && isNotFound(detail.error))
+    return (
+      <>
+        <PageHead title="Run not found" />
+        <Card>
+          <NotFound what="Run" to="/runs" back="All runs" />
+        </Card>
+      </>
+    );
 
   return (
     <>
