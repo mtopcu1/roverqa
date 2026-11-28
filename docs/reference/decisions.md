@@ -136,6 +136,13 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
 
+## M1 hardening: verification recovery
+
+| # | Decision | Reason |
+|---|---|---|
+| VR1 | **A throw after "reproduced" never strands the finding.** The steps after it (dedupe, confirm, auto-file) run in a guard: a throw adds a history note ("confirmation step failed: …; the sweep retries it") and the finding stays `reproduced`; the sweep runs the steps again after 10 minutes. [`control/src/findings/flow.ts` `confirmReproduced`] | An embedder outage left a 3/3-reproduced finding in `reproduced` for good, with only a log line. `reproduced` → `inconclusive` is not a transition, and the verdict was right. |
+| VR2 | **The verification verdict is stored, and reconcile finishes half-done verifications.** The layers write the verdict to `findings.pending_verdict_json`; the flow moves the finding and clears it in one transaction. The sweep and control's start: handle layer jobs that ended unseen, apply stored verdicts, and end a verifying finding with no repro job and no verdict `inconclusive` ("verification lost: …") after 10 minutes. The scheduler runs only after the analysis pointing at a new job is saved, and a scheduler throw there is logged. [`flow.ts` `reconcile`, `repro-layers.ts` `pendingVerdict`, `place`] | The verdict was an in-memory handoff: a restart between the job's end and the status move left the finding verifying forever. Inconclusive keeps it retryable; it is never a wrong `not_reproduced`. |
+
 ## Agent image
 
 | # | Decision | Reason |
@@ -148,3 +155,10 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Host supervisor (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| H1 | **The host status is read only.** Building `host.status` lists and inspects containers and nothing else. Exits are kept by container id, sent once as `agent.exited` on an open socket, and the container is removed after that. One status runs at a time; requests while one runs share the next run. A container that can't be inspected or removed is listed or retried, never fatal to the status. [`host/src/supervisor.ts`] | One container Docker couldn't remove stopped every heartbeat, so the host went offline in a loop; a socket that closed mid-status lost the exit code, and overlapping heartbeats reported one exit twice. |
+| H2 | **Starts and stops are ordered per job, not on one queue.** A start gives up at 2.5 min (`START_DEADLINE_MS`, under control's 3-minute start timeout) without creating the container; the pull goes on. A stop is bounded by grace + 30 s, then `docker kill`. [`host/src/supervisor.ts`] | One slow pull held every other job's start; a start that finished after control's timeout ran a container with a revoked token; a hung `docker stop` stalled the whole host. |
