@@ -23,7 +23,7 @@ import type { Control } from '../context.js';
 import { APP_SECRETS, clearAppCredentials, readAppCredentials, redactPem, writeAppSecret } from '../github/app/credentials.js';
 import { appSettingsUrl, buildManifest, defaultAppName, installUrl, manifestActionUrl } from '../github/app/manifest.js';
 import { FlowStates, sessionBinding } from '../github/app/state.js';
-import { GitHubClient } from '../github/client.js';
+import { GitHubClient, githubFetch } from '../github/client.js';
 import { ControlError } from '../util/errors.js';
 import type { Handler, Req } from './app.js';
 
@@ -66,10 +66,7 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
     const { fetch, apiBase } = ctl.githubTokens.http();
     let res: Awaited<ReturnType<typeof fetch>>;
     try {
-      res = await fetch(`${apiBase}/app-manifests/${code}/conversions`, {
-        method: 'POST',
-        headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'roverqa' },
-      });
+      res = await githubFetch(fetch, `${apiBase}/app-manifests/${code}/conversions`, { method: 'POST', token: null });
     } catch (e) {
       ctl.log('warn', 'GitHub app manifest conversion failed', { error: String((e as Error)?.message ?? e) });
       return back(c, { github_error: 'Control could not reach GitHub to finish creating the app.' });
@@ -171,10 +168,7 @@ export const githubAppHandlers = {
       const auth = await ctl.githubTokens.getGitHubToken(project!);
       out.mode = auth.kind;
       const { fetch, apiBase } = ctl.githubTokens.http();
-      const r = await fetch(`${apiBase}/repos/${gh.repo}`, {
-        method: 'GET',
-        headers: { authorization: `Bearer ${auth.token}`, accept: 'application/vnd.github+json', 'user-agent': 'roverqa' },
-      });
+      const r = await githubFetch(fetch, `${apiBase}/repos/${gh.repo}`, { method: 'GET', token: auth.token });
       out.token = {
         ok: r.ok,
         kind: auth.kind,
