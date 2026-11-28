@@ -152,6 +152,13 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | W16 | **One reader for JSON in model answers.** The vision checks and the repro cause analysis both take the first balanced JSON value, with any text around it: a note after the JSON, a second object or a stray brace no longer turn a valid answer into `unclear` or "invalid JSON". The analysis also takes a bare array of candidates. An opening brace that never closes is a cut-off answer, not a search for an inner object. The analysis's one-shot `claude -p` gets SIGKILL 5 s after its SIGTERM, and a time-out reads "the brain did not answer within N s". [`agent/src/util/json.ts`, `agent/src/repro/analysis.ts` `askBrainOnce`] | The two readers took the first `{` to the last `}`, so text after the answer broke it. A CLI that ignored SIGTERM kept an analysis job running forever. |
 | W17 | **The agent backs off until frames move** (amends C9 on the agent side). The reconnect delay resets when an ack moves the outbox forward, or the welcome leaves nothing pending, not on every welcome. The agent never drops a durable frame on its own: control decides when a frame that keeps failing is given up. [`agent/src/transport/client.ts`] | When control closed with 4006 on the same resent frame each time, the reset on welcome made the agent reconnect and resend about once a second, with no heartbeat in between. A frame dropped by the agent after a short outage would be lost for good. |
 
+## Dashboard data layer (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| DD1 | **One table says which views a write makes stale.** `AFFECTS` maps every write route to the queries it changes; `useM(op)` and the hand-rolled mutations read it, and a write route without an entry is a type error and a failing test. [`dashboard/src/data/freshness.ts`] | Each page listed its own queries, so the same save refreshed different views on different pages, and a fix landed in one place only. |
+| DD2 | **The dashboard ships no dead code.** A test fails when an exported value is reached only by tests, when an export is used by no other file, or when a CSS class is used by no component (classes built from a template are listed). The old map layout and repro lane builders were removed; their tests moved to the ones the Map uses. [`dashboard/test/dead-code.test.ts`] | Tests kept unused code alive, so readers couldn't tell which lane builder was real, and it had different rules from the shipped one. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |

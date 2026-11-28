@@ -22,7 +22,7 @@ export function SecretsCard({ compact = false }: { compact?: boolean }) {
   const now = useNow(60_000);
   const [editing, setEditing] = useState<Editing>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const del = useM('deleteSecret', ['listSecrets', 'getHealthSummary', 'getHealthChecks']);
+  const del = useM('deleteSecret');
   const secrets = list.data ?? [];
   return (
     <Section
@@ -114,7 +114,7 @@ const KINDS = [
 
 function SecretForm({ editing, onDone }: { editing: NonNullable<Editing>; onDone: () => void }) {
   const old = editing.mode === 'replace' ? editing.secret : null;
-  const put = useM('putSecret', ['listSecrets', 'getHealthSummary', 'getHealthChecks']);
+  const put = useM('putSecret');
   const [name, setName] = useState(old?.name ?? '');
   const [kind, setKind] = useState<SecretMeta['kind']>(old?.kind ?? 'api_key');
   const [value, setValue] = useState('');

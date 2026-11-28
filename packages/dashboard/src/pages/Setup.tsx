@@ -11,6 +11,7 @@ import { type ReactNode, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Card, ErrorNote, PageHead } from '../components/ui.js';
 import { fmtDateTime, relTime } from '../data/format.js';
+import { invalidateAfter } from '../data/freshness.js';
 import { useApi, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 
 const STEPS = [
@@ -84,8 +85,8 @@ function ControlStep() {
   const health = useQ('getHealth', {});
   const tokens = useQ('listTokens', {});
   const agents = useQ('listAgents', {});
-  const create = useM('createToken', ['listTokens']);
-  const revoke = useM('revokeToken', ['listTokens']);
+  const create = useM('createToken');
+  const revoke = useM('revokeToken');
   const now = useNow(30_000);
   const [name, setName] = useState('agents');
   const url = window.location.origin;
@@ -191,7 +192,7 @@ function VisionStep() {
 
 function VisionForm({ initial }: { initial: VisionEndpoint }) {
   const [ep, setEp] = useState(initial);
-  const save = useM('updateSettings', ['getSettings', 'getVisionHealth']);
+  const save = useM('updateSettings');
   const [testing, setTesting] = useState(false);
   const health = useQ('getVisionHealth', testing ? { params: { endpoint_id: ep.id } } : null);
   const settings = useQ('getSettings', {});
@@ -304,7 +305,7 @@ function VisionForm({ initial }: { initial: VisionEndpoint }) {
 function BrainStep() {
   const api = useApi();
   const settings = useQ('getSettings', {});
-  const save = useM('updateSettings', ['getSettings']);
+  const save = useM('updateSettings');
   const brain = settings.data?.brain;
   const [model, setModel] = useState<string | null>(null);
   const [cutoff, setCutoff] = useState<number | null>(null);
@@ -399,8 +400,8 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
     known_limits: [],
   };
   const [d, setD] = useState<TargetDraft>(initial);
-  const update = useM('updateProject', ['getProject', 'listProjects']);
-  const create = useM('createProject', ['listProjects']);
+  const update = useM('updateProject');
+  const create = useM('createProject');
   const settings = useQ('getSettings', {});
   const t = d.target;
   const setT = (patch: Partial<TargetDraft['target']>) =>
@@ -524,8 +525,8 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
 
 export function Credentials({ projectId }: { projectId: string }) {
   const list = useQ('listCredentials', { params: { project_id: projectId } });
-  const put = useM('putCredential', ['listCredentials']);
-  const del = useM('deleteCredential', ['listCredentials']);
+  const put = useM('putCredential');
+  const del = useM('deleteCredential');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   return (
@@ -593,7 +594,7 @@ function DiscoveryStep() {
     setStartError(null);
     try {
       await api.call('startCodeDiscovery', { params: { project_id: projectId! }, body: { source, notes: null } });
-      await qc.invalidateQueries({ queryKey: ['getCodeDiscovery'] });
+      await invalidateAfter(qc, 'startCodeDiscovery');
     } catch (e) {
       setStartError(e);
     }
