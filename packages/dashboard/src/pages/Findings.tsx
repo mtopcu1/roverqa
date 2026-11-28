@@ -528,6 +528,11 @@ function FindingDetail({
           retrying={fileIssue.isPending}
           onRetry={file}
           onClose={() => setFiled(null)}
+          returnFocus={() =>
+            document.querySelector<HTMLElement>(
+              '[data-testid="finding-detail"] [data-testid="open-issue"], [data-testid="finding-detail"] [data-testid="file-issue"]',
+            )
+          }
         />
       )}
     </Card>
