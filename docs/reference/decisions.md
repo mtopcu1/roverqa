@@ -150,6 +150,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | W6 | **Control unreachable and control errors are told apart**: only an `OfflineError` is the offline degrade (P6). An error answer, or one outside the contract, is logged every time (`control error on <method>`), marks an unidentified screen `control_error` instead of `offline`, and tells the brain "control answered with an error". A `pick_target` whose claim got no answer is not granted. [`agent/src/host/session.ts controlFailed`, `shared ScreenAtCapture.method`] | A control bug looked exactly like a network blip, with nothing in the log; a failed pick reported the target as granted, so two agents could act on the same one. |
 | W7 | **"Host busy" is a field, not a reason text**: the agent sets `response.host_busy` on a reproduction it didn't count because the host was busy; control's round signals read it. Replays recorded before the field fall back to the reason. [`shared ReproResponse.host_busy`, `control/src/findings/timing.ts roundSignals`] | Control matched the agent's free-text reason with a regex: rewording it would have turned "retry later" into an escalation. |
 
+## Dashboard (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| UI10 | **The live feed reopens itself and says while it is down.** When the browser closes the event stream for good (a non-200 answer on reconnect), the dashboard opens a new one after 1, 2, 4 … 30 s. A **Live updates paused** note shows from the first error to the next `ready`, and a `ready` after a drop refetches every cached view (#280). [`dashboard/src/data/api.ts subscribe`, `hooks.tsx LiveBridge`] | Behind a proxy, a 502 while control restarts ended the live layer silently: the Live feed kept showing an old step list as if it were current. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |
