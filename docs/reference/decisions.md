@@ -76,6 +76,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | F23 | **A replay never rejects a static symptom as "already visible before the trigger"**: the repro asks the symptom question once, on the screen at the end of the path; `yes` = reproduced. The screen before the trigger is attached to the attempt as evidence (same region), with no vision call. Change symptoms keep their before/after question. Supersedes the repro half of F16. [`agent/src/repro/runner.ts`, `agent/src/repro/gate.ts`] | The gate already places the trigger (F19). In the repro the rule threw away replays that showed the bug: only the brain-guided fallback, which has no before screen, could confirm it. One vision call per attempt instead of two. |
 | F24 | **Date and time inputs are set by value and read back**: typing into a `date`, `time`, `datetime-local`, `month` or `week` input parses the text (numeric dates in the page locale's day/month/year order) and sets the input's value with Playwright `fill`, then compares `input.value` with it. Replay, AI steps (Midscene `Input`) and the brain all go through it. A mismatch is noted on the hands; an attempt that then did not see the symptom is `inconclusive`, never `not_reproduced`; in a live session the act fails with the message. [`agent/src/runtime/typed-value.ts`, `agent/src/repro/replay.ts`, `agent/src/runtime/browser.ts`, `agent/src/repro/runner.ts`] | Keyboard typing into a segmented date field put every digit into one segment and went unnoticed, which produced a wrong "not reproduced". |
 
+## M1 hardening: GitHub errors
+
+| # | Decision | Reason |
+|---|---|---|
+| GE1 | **"Can't reach GitHub" only for real network failures:** a connection, DNS, proxy or TLS error code, or a timeout. Any other error, such as a `TypeError` in control's own code, is a 500 with the error in control's log. A 2xx answer whose body isn't JSON is a `GitHubError` ("unexpected response"). [`control/src/github/errors.ts`, `control/src/github/client.ts`] | Before, every `TypeError` read as a network problem, and a non-JSON answer failed later as a `TypeError`. The user was told to check the network for a bug or a proxy page. |
+
 ## Runs, claims, defaults
 
 | # | Decision | Reason |

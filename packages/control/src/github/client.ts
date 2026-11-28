@@ -73,8 +73,11 @@ export class GitHubClient {
       const text = (await res.text().catch(() => '')).split(this.token).join('‹token›');
       throw new GitHubError(res.status, path, text.slice(0, 300));
     }
-    const data = res.status === 204 ? (null as T) : ((await res.json().catch(() => null)) as T);
-    return { status: res.status, data };
+    if (res.status === 204) return { status: res.status, data: null as T };
+    const data = (await res.json().catch(() => undefined)) as T | undefined;
+    // A 2xx that isn't JSON (a proxy's login page, a cut-off body) would only fail later as a TypeError on `data.x`.
+    if (data === undefined && res.ok) throw new GitHubError(res.status, path, 'unexpected response: the body is not JSON');
+    return { status: res.status, data: (data ?? null) as T };
   }
 
   private r(path: string): string {
