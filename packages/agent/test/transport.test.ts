@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -179,5 +179,43 @@ describe('blob uploader', () => {
     expect(up.pending).toBe(0);
     expect(up.refused).toBe(1);
     expect(logs.join('\n')).toMatch(/refused blob 0+ \(HTTP 400\): .*image too large/);
+  });
+
+  it('sets aside a blob control refuses with any 4xx, keeps going, and keeps the image type', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const bad = '1'.repeat(64);
+    const good = '2'.repeat(64);
+    const types: Record<string, string | null> = {};
+    const fake = (async (url: string, init: RequestInit) => {
+      if (url.endsWith(bad)) return new Response('{"error":{"code":"bad_request","message":"unsupported"}}', { status: 422 });
+      types[url.slice(-64)] = new Headers(init.headers).get('content-type');
+      return new Response(null, { status: 201 });
+    }) as unknown as typeof fetch;
+    const logs: string[] = [];
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake, (m) => logs.push(m));
+    up.put(bad, Buffer.from('bad'));
+    up.put(good, Buffer.from('jpeg-bytes'), 'image/jpeg');
+    await up.drain();
+    await up.drain();
+    expect(types).toEqual({ [good]: 'image/jpeg' });
+    expect(up.pending).toBe(0);
+    expect(up.refused).toBe(1);
+    expect(readdirSync(path.join(buffer, 'blobs-rejected'))).toEqual([`${bad}.png`]);
+    expect(logs.join('\n')).toMatch(/refused blob 1+ \(HTTP 422\)/);
+  });
+
+  it('keeps a blob for later when control is busy or the token is refused', async () => {
+    const buffer = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const sha = '3'.repeat(64);
+    let status = 429;
+    const fake = (async () => new Response(null, { status })) as unknown as typeof fetch;
+    const up = new BlobUploader(buffer, 'http://control', 'tok', fake);
+    up.put(sha, Buffer.from('x'));
+    await up.drain();
+    expect(up.pending).toBe(1);
+    status = 401;
+    await up.drain();
+    expect(up.pending).toBe(1);
+    expect(up.refused).toBe(0);
   });
 });

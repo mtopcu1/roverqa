@@ -34,6 +34,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | First sign-in fails with `first start: set the admin password from localhost` | Set `ROVERQA_ADMIN_PASSWORD`, or open the dashboard on `localhost` or `ROVERQA_PUBLIC_URL` for the first sign-in. |
 | `413` with `request body too large` | Control caps request bodies: 64 KB without credentials (sign-in, host join), 1 MB for other API calls, 64 MB for an agent's screenshot upload. A bigger body is a bug or an attack. Behind a proxy, check it doesn't merge requests. |
 | Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
+| Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
 
 ## No steps in the Live feed
 
