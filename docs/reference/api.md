@@ -11,6 +11,13 @@ Every route control serves, for contributors, coding agents and anyone scripting
 | agent token | `authorization: Bearer <AGENT_TOKEN>`: an agent-scope token, only for the agent transport |
 | host credential | The supervisor's credential from the host join, only for the supervisor WebSocket |
 
+## Request bodies
+
+> [!WARNING]
+> A request body or query with a key the route doesn't know is refused with `400 validation failed`. `details` names the key and the object that holds it, for example `{"path": "github", "message": "Unrecognized key: \"lables\""}`. Check the spelling against `openapi.json`.
+
+The agent and host transport routes accept unknown keys, so a newer agent or supervisor can talk to an older control.
+
 ## Routes
 
 From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shared/openapi.json` is built from. Request and response schemas are in `openapi.json`.

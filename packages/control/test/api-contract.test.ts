@@ -481,6 +481,26 @@ describe('API contract', () => {
     await op('hostWebSocket', '/api/v1/host/ws', { expect: 400 });
   });
 
+  it('request bodies and queries with unknown keys are 400s, not silent no-ops', async () => {
+    const before = await op('getProject', `/api/v1/projects/${P}`);
+    const typo = await op('updateProject', `/api/v1/projects/${P}`, {
+      method: 'PATCH',
+      body: { nmae: 'typo', github: { lables: ['x'] } },
+      expect: 400,
+    });
+    expect(typo.error.details).toEqual([
+      expect.objectContaining({ path: '', message: expect.stringContaining('nmae') }),
+      expect.objectContaining({ path: 'github', message: expect.stringContaining('lables') }),
+    ]);
+    expect(await op('getProject', `/api/v1/projects/${P}`)).toEqual(before);
+    // Inside arrays and unions too, and in queries that have a schema.
+    const settings = await op('getSettings', '/api/v1/settings');
+    const ep = { ...settings.vision_endpoints[0], api_key: 'x' };
+    const arr = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { vision_endpoints: [ep] }, expect: 400 });
+    expect(arr.error.details[0]).toMatchObject({ path: 'vision_endpoints.0', message: expect.stringContaining('api_key') });
+    await op('listRuns', `/api/v1/projects/${P}/runs?statsu=running`, { expect: 400 });
+  });
+
   it('unknown API paths are ApiError 404s', async () => {
     const r = await t.call('GET', '/api/v1/nope');
     expect(r.status).toBe(404);

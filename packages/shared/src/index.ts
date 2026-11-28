@@ -20,3 +20,4 @@ export * from './persona-presets.js';
 export * from './pipeline.js';
 export * from './protocol.js';
 export * from './repro-analysis.js';
+export * from './unknown-keys.js';
