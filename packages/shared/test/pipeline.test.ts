@@ -11,6 +11,7 @@ import {
   LiveEvent,
   Pipeline,
   type PipelineStage,
+  queuedLine,
   ReproAnalysis,
   ReproAttempt,
   stageText,
@@ -43,6 +44,16 @@ describe('pipeline: stage text', () => {
   it('status line: queued with position, analysing with layer, running on an agent', () => {
     const base = { position: null, agent_id: null };
     expect(statusLine({ ...base, stage: stage({}), state: 'queued', position: 4 })).toBe('Queued · position 4');
+    expect(
+      statusLine({
+        ...base,
+        stage: stage({}),
+        state: 'queued',
+        position: 2,
+        wait_reason: { code: 'usage_cap', detail: 'a usage cap is stopping new jobs (Settings → Limits)' },
+      }),
+    ).toBe('Queued · position 2 · a usage cap is stopping new jobs (Settings → Limits)');
+    expect(queuedLine(1, null)).toBe('Queued · position 1');
     expect(statusLine({ ...base, stage: stage({ kind: 'analysis', stage: 'recorded', action: 'ask_brain' }), state: 'control' })).toBe(
       'Analysing · layer 2 · asking the brain',
     );

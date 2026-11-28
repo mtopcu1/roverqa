@@ -90,6 +90,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
+          build-args: |
+            ROVERQA_VERSION=${{ steps.meta.outputs.version }}
+            ROVERQA_GIT_SHA=${{ github.sha }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=release-${{ matrix.image }}

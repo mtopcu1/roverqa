@@ -48,8 +48,11 @@ export class ApiRequestError extends Error {
     message: string,
     /** Field-level errors from control; the message lists them too, so every form shows them. */
     readonly fields: FieldError[] = [],
+    /** Control's id for the request; a server error shows it as "(ref …)" so it can be found in control's logs. */
+    readonly requestId?: string,
   ) {
-    super(fields.length ? `${message}: ${fields.map((f) => (f.path ? `${f.path}: ${f.message}` : f.message)).join('; ')}` : message);
+    const text = fields.length ? `${message}: ${fields.map((f) => (f.path ? `${f.path}: ${f.message}` : f.message)).join('; ')}` : message;
+    super(requestId && status >= 500 ? `${text} (ref ${requestId})` : text);
     this.name = 'ApiRequestError';
   }
 }
@@ -133,8 +136,8 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       if (!res.ok) {
         const parsed = ApiError.safeParse(json);
         if (parsed.success) {
-          const { code, message, details } = parsed.data.error;
-          throw new ApiRequestError(res.status, code, message, fieldErrors(details));
+          const { code, message, details, request_id } = parsed.data.error;
+          throw new ApiRequestError(res.status, code, message, fieldErrors(details), request_id);
         }
         throw new ApiRequestError(res.status, res.status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${res.status}`);
       }
