@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { DurableControlType } from '../src/runs/runs.js';
+import { type DurableControlType, REPRO_JOB_MAX_MINUTES } from '../src/runs/runs.js';
 import { ManualClock } from '../src/util/clock.js';
 import { appPerAgent, testControl } from './helpers/control.js';
 
@@ -187,5 +187,43 @@ describe('rejections', () => {
     s.ctl.db.prepare("UPDATE agents SET status = 'online' WHERE id = 'agt_a'").run();
     s.ctl.runs.tick();
     expect(s.ctl.store.job(j!.id)).toMatchObject({ status: 'queued', agent_id: null });
+  });
+});
+
+describe('repro job deadline', () => {
+  it('a repro job that runs past its deadline is stopped, and its end says it timed out', () => {
+    const { ctl, clock, sent, agent, start } = setup();
+    const run = start();
+    const [d] = ctl.store.jobsOfRun(run.id);
+    ctl.runs.stopRun(run.id, 'not this one');
+    const repro = {
+      ...d!,
+      id: 'job_repro00001',
+      kind: 'repro' as const,
+      run_id: null,
+      mode: null,
+      status: 'queued' as const,
+      ended_at: null,
+    };
+    ctl.store.putJob(repro);
+    agent('agt_a');
+    ctl.runs.tick();
+    expect(ctl.store.job(repro.id)).toMatchObject({ status: 'assigned', agent_id: 'agt_a' });
+    ctl.runs.onJobAccepted('agt_a', repro.id);
+    ctl.runs.onJobStatus('agt_a', repro.id, 'running', null);
+
+    clock.advance(REPRO_JOB_MAX_MINUTES * 60_000 - 1);
+    ctl.runs.tick();
+    expect(ctl.store.job(repro.id).status).toBe('running');
+
+    clock.advance(2);
+    ctl.runs.tick();
+    expect(ctl.store.job(repro.id).status).toBe('stopping');
+    expect(sent.filter((f) => f.type === 'job.stop').at(-1)!.payload).toMatchObject({ job_id: repro.id, reason: 'timeout' });
+    ctl.runs.onJobStatus('agt_a', repro.id, 'cancelled', 'stopped');
+    expect(ctl.store.job(repro.id)).toMatchObject({
+      status: 'cancelled',
+      outcome_summary: `repro timed out after ${REPRO_JOB_MAX_MINUTES} min (stopped)`,
+    });
   });
 });

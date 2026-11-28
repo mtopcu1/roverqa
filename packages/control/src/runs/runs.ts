@@ -63,6 +63,9 @@ const ACTIVE: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopp
 
 type StartRunBody = ApiBody<'startRun'>;
 type StopReason = 'timeout' | 'manual_stop' | 'usage_cap';
+/** A repro job (all its attempts) is stopped after this long; its layer counts it as inconclusive. */
+export const REPRO_JOB_MAX_MINUTES = 60;
+const REPRO_TIMEOUT_NOTE = 'repro timed out after';
 /** A job rejected by this many different agents fails. */
 export const REJECTIONS_TO_FAIL = 3;
 /** A job still `stopping` this long after stop_grace_ms fails. */
@@ -451,6 +454,9 @@ export class Runs {
   private deadline(job: Job): number | null {
     const mode = job.mode;
     const start = job.started_at ?? null;
+    // A repro job has no mode, but must end: a hung browser, brain or vision call would hold the finding in
+    // repro_running and the agent for good. Its layer counts the stopped job as inconclusive, never not reproduced.
+    if (job.kind === 'repro' && start) return Date.parse(start) + REPRO_JOB_MAX_MINUTES * 60_000;
     if (!mode || !start) return null;
     const minutes = mode.kind === 'mission' ? mode.timeout_minutes : mode.end.kind === 'manual' ? null : mode.end.minutes;
     return minutes == null ? null : Date.parse(start) + minutes * 60_000;
@@ -477,6 +483,10 @@ export class Runs {
       if (d !== null && now >= d) {
         if (job.run_id) this.setStopReason(job.run_id, 'timeout');
         this.stopJob(job, 'timeout');
+        if (job.kind === 'repro')
+          this.db
+            .prepare('UPDATE jobs SET outcome_summary = ? WHERE id = ?')
+            .run(`${REPRO_TIMEOUT_NOTE} ${REPRO_JOB_MAX_MINUTES} min`, job.id);
       }
     }
   }
@@ -536,7 +546,10 @@ export class Runs {
     const job = this.store.job(jobId);
     if (job.agent_id !== agentId || TERMINAL.includes(job.status)) return;
     if (TERMINAL.includes(status)) {
-      this.endJob(job, status as 'completed' | 'failed' | 'cancelled', detail);
+      // Keep control's own reason for a stop (a repro deadline) and add what the agent said.
+      const note = job.status === 'stopping' && job.outcome_summary?.startsWith(REPRO_TIMEOUT_NOTE) ? job.outcome_summary : null;
+      const summary = note ? `${note}${detail ? ` (${detail})` : ''}` : detail;
+      this.endJob(job, status as 'completed' | 'failed' | 'cancelled', summary);
       this.tick();
       return;
     }
