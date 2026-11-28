@@ -2,7 +2,16 @@
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
 import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
-import { errorMessage, type HealthStatus, type Host, MANUAL_HOST_ID, type ProjectConfig, type VisionEndpoint } from '@roverqa/shared';
+import {
+  errorMessage,
+  type HealthStatus,
+  type Host,
+  MANUAL_HOST_ID,
+  type ProjectConfig,
+  parseSecretRef,
+  type VisionEndpoint,
+} from '@roverqa/shared';
+import { secretName } from '../credentials/refs.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -453,13 +462,13 @@ export async function checkBrainToken(
   const ref = brain.oauth_token_ref;
   const token = d.secrets.resolve(ref);
   if (!token) {
-    const isSecret = ref.startsWith('secret:');
+    const isSecret = parseSecretRef(ref)?.source === 'secret';
     return {
       result: {
         status: 'warn',
         detail: isSecret
           ? `${ref} is not set; agents fall back to their own CLAUDE_CODE_OAUTH_TOKEN`
-          : `${ref.slice(4)} is resolved on each agent host; control can't check it`,
+          : `${parseSecretRef(ref)?.name ?? ref} is resolved on each agent host; control can't check it`,
         metric: null,
         fix: isSecret ? SETUP_TOKEN_FIX : 'Store the token as a control secret: ' + SETUP_TOKEN_FIX,
       },
@@ -621,7 +630,8 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
     const t = exp ? Date.parse(exp.replace(' UTC', 'Z').replace(' ', 'T')) : Number.NaN;
     if (Number.isFinite(t)) {
       days = Math.floor((t - d.clock.now().getTime()) / 86_400_000);
-      if (gh.token_ref.startsWith('secret:')) d.secrets.setExpiry(gh.token_ref.slice(7), new Date(t).toISOString());
+      const name = secretName(gh.token_ref);
+      if (name !== null) d.secrets.setExpiry(name, new Date(t).toISOString());
     }
     expiresIn = days !== null ? `expires in ${days} days` : 'no expiry';
   }

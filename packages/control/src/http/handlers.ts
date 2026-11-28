@@ -15,6 +15,7 @@ import {
   mergePatch,
   PROTOCOL_VERSION,
   ProjectConfig,
+  parseSecretRef,
   type Run,
   reproLogEntry,
   reproPdfFileName,
@@ -26,6 +27,7 @@ import { SESSION_COOKIE } from '../auth.js';
 import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
+import { secretName } from '../credentials/refs.js';
 import { noGitHubRepo } from '../github/errors.js';
 import { probeVisionModels } from '../health/checks.js';
 import { healthHandlers } from '../health/http.js';
@@ -211,9 +213,9 @@ async function checkBrain(ctl: Control): Promise<ApiResponse<'checkBrain'>> {
   const tokenPresent = !!ctl.secrets.resolve(ref);
   if (!tokenPresent)
     problems.push(
-      ref.startsWith('secret:')
-        ? `${ref.slice(7)} is not set in Settings → Secrets`
-        : `${ref.slice(ref.indexOf(':') + 1)} is not set on control`,
+      secretName(ref) !== null
+        ? `${secretName(ref)} is not set in Settings → Secrets`
+        : `${parseSecretRef(ref)?.name ?? ref} is not set on control`,
     );
   return {
     ok: tokenPresent,
