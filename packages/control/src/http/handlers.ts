@@ -9,6 +9,7 @@ import {
   appInstanceProblems,
   type LiveEvent,
   MIN_VISION_CONTEXT_TOKENS,
+  mergePatch,
   type OperationId,
   PROTOCOL_VERSION,
   ProjectConfig,
@@ -48,7 +49,6 @@ import {
 import { capHandlers } from '../usage/http.js';
 import { badRequest, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
-import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
 
@@ -319,7 +319,7 @@ export const handlers: Handlers = {
   updateProject: (ctl, { params, body }) => {
     const cur = ctl.store.project(params.project_id!);
     // A true partial update: objects deep-merge, arrays replace only when given, omitted fields stay as stored.
-    const p = ProjectConfig.parse({ ...deepMerge(cur, body), id: cur.id, created_at: cur.created_at });
+    const p = ProjectConfig.parse({ ...mergePatch(cur, body), id: cur.id, created_at: cur.created_at });
     checkInstances(p);
     ctl.store.putProject(p);
     return p;

@@ -132,4 +132,5 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 
 | # | Decision | Reason |
 |---|---|---|
-| W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
+| W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `mergePatch`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
+| W2 | **`PATCH /settings` is a true partial update too**, with the same `patchSchema` and `mergePatch` as W1: a nested field (`usage_caps.no_new_job_five_hour_pct`) keeps its siblings; `vision_endpoints` is replaced only when given. [`shared/src/api.ts UpdateSettingsRequest`, `control/src/settings.ts`] | The body was a shallow partial: each nested section was parsed with its own defaults and replaced the stored one, so an API client that sent one cap reset the others. |

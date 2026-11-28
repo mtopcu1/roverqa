@@ -169,6 +169,21 @@ describe('API contract', () => {
     expect(s.embedder.match_threshold).toBe(0.985);
     const u = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { pause_fleet_seven_day_pct: 50 } } });
     expect(u.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 80, run_max_agent_hours: null });
+    // PATCH is a deep partial: a second nested field keeps the first one, in every section.
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { no_new_job_five_hour_pct: 60 } } });
+    const timeouts = s.timeouts;
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { timeouts: { settle_ms: 700 } } });
+    const both = await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { brain: { model: 'opus' } } });
+    expect(both.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 60 });
+    expect(both.timeouts).toEqual({ ...timeouts, settle_ms: 700 });
+    expect(both.brain).toEqual({ ...s.brain, model: 'opus' });
+    // `null` clears a nullable field.
+    await op('updateSettings', '/api/v1/settings', { method: 'PATCH', body: { usage_caps: { run_max_agent_hours: 4 } } });
+    const cleared = await op('updateSettings', '/api/v1/settings', {
+      method: 'PATCH',
+      body: { usage_caps: { run_max_agent_hours: null } },
+    });
+    expect(cleared.usage_caps).toMatchObject({ pause_fleet_seven_day_pct: 50, no_new_job_five_hour_pct: 60, run_max_agent_hours: null });
     // The test endpoint points at a closed local port: unreachable, reported as a problem (no external network).
     const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_localgpu/health');
     expect(h.reachable).toBe(false);

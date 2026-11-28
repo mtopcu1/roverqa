@@ -87,7 +87,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/screens/{screen_id}` | session or API token | `getScreen` | Screen details with observations |
 | `GET` | `/api/v1/sessions/{session_id}/steps` | session or API token | `listSessionSteps` | Steps of a session in seq order (replay and live feed backfill) |
 | `GET` | `/api/v1/settings` | session or API token | `getSettings` | Global settings |
-| `PATCH` | `/api/v1/settings` | session or API token | `updateSettings` | Update global settings (partial) |
+| `PATCH` | `/api/v1/settings` | session or API token | `updateSettings` | Update global settings: a true partial update (objects deep-merged, arrays replaced only when given) |
 | `POST` | `/api/v1/settings/brain/check` | session or API token | `checkBrain` | Check the claude CLI and setup token on control (setup wizard) |
 | `GET` | `/api/v1/settings/secrets` | session or API token | `listSecrets` | List secrets with masked hints, usage and age (never values) |
 | `DELETE` | `/api/v1/settings/secrets/{name}` | session or API token | `deleteSecret` | Delete a secret. 409 while config still references it, unless force=true |
