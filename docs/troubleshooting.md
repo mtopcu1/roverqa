@@ -85,6 +85,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent containe
 | Symptom | Fix |
 |---|---|
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Secrets**, then press **Launch** in the sidebar. |
+| A job fails with `Claude CLI not found on this agent`, no steps; **Settings → Health → Agents** fails with the same reason | The agent image has no `claude`: Rover's agent image does not include it. [Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image), then rebuild the stack's agent image or the host's. |
 | `Claude token missing or invalid` or `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
 | A job `failed`: `Claude usage limit reached (resets …)` or `Claude rate limit or overload` | The Claude plan's limit was hit mid-job. The job stopped early and is not a full run. Start it again after the reset time. |
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
@@ -169,6 +170,7 @@ Same for all three modes:
 | Join token rejected or expired | Tokens work once, for 60 minutes ([agent-hosts.md](agent-hosts.md#troubleshooting)). |
 | Jobs fail with "never connected" | Agent containers can't reach control: `ROVERQA_AGENT_NETWORK` or `ROVERQA_AGENT_CONTROL_URL`. |
 | Host **degraded** | Docker socket not mounted, or the agent image isn't set or isn't on the host ([set it](agent-hosts.md#set-the-agent-image)). |
+| Host **degraded**: `Claude CLI installed: claude not found` | The host's agent image has no `claude`. Build one with it ([how](quickstart.md#add-the-claude-cli-to-the-agent-image)) and set it as the host's agent image. |
 
 ## Dashboard
 

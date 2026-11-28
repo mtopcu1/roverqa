@@ -26,6 +26,8 @@ A fleet of AI testers that explore a GUI app like people do: they look at the sc
 
 Rover's brain is the official Claude Code CLI (`claude`), run with a token **you** create with `claude setup-token` and store in **Settings → Secrets** ([settings.md](settings.md#steps)).
 
+Rover QA does not include or distribute the Claude CLI. You add it to your agent image yourself ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)) and use it under Anthropic's own terms, with your own account.
+
 > [!IMPORTANT]
 > You are responsible for using your Claude account within [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms) and usage policies. Rover doesn't share, pool or resell access: each install uses its owner's own token. If you're unsure whether automated use fits your plan, use an API-billed account instead.
 

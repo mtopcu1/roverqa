@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { errorMessage, makeLogger } from '@roverqa/shared';
+import { CLAUDE_CLI_DOC, errorMessage, makeLogger } from '@roverqa/shared';
 import { runAgent } from './agent.js';
 import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
@@ -92,7 +92,10 @@ async function main(argv: string[]): Promise<number> {
     try {
       claudeVersion = execFileSync(cfg.agent.claude_bin, ['--version'], { encoding: 'utf8', timeout: 20_000 }).trim();
     } catch {
-      log(`warning: ${cfg.agent.claude_bin} --version failed; run \`roverqa-agent doctor\``);
+      // The agent image does not include the Claude CLI: jobs fail at once until it is added (CLAUDE_CLI_DOC).
+      log(
+        `warning: ${cfg.agent.claude_bin} --version failed: jobs will fail until the Claude CLI is added (${CLAUDE_CLI_DOC}); run \`roverqa-agent doctor\``,
+      );
     }
     const result = await runAgent({
       agent: cfg.agent,

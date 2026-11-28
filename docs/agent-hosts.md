@@ -34,7 +34,7 @@ flowchart LR
 |---|---|
 | Docker 24 or newer on the host | `docker version` |
 | The host can reach control's URL | `curl <CONTROL_URL>/api/v1/health` |
-| An agent image the host can pull or already has ([which one](#set-the-agent-image)) | `docker image inspect <AGENT_IMAGE>` |
+| An agent image the host can pull or already has, with the Claude CLI added ([which one](#set-the-agent-image)) | `docker run --rm --entrypoint claude <AGENT_IMAGE> --version` |
 | The Claude token and vision key in **Settings → Secrets** ([settings.md](settings.md)) | **Settings → Health** |
 
 ## Steps
@@ -79,13 +79,13 @@ For a stack started from `deploy/app-inside-agent.yml` ([App inside the agent](a
    ```
    - `<PRIVATE_IP>`: the control machine's LAN or tailnet IP. Never `0.0.0.0` on a public server.
 
-2. **Put the agent image on the new machine** (bash, in a checkout of this repo, on the new machine). For the sample, build it there:
+2. **Put the agent image on the new machine** (bash, in a checkout of this repo, on the new machine). For the sample, build it there, on top of your image with the Claude CLI: first create `../roverqa-agent-claude/Dockerfile` as in [Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image) step 2, then:
 
    ```bash
-   docker build -f deploy/agent.Dockerfile -t roverqa/agent . && docker build -f deploy/agent-taskboard.Dockerfile -t roverqa/agent-taskboard:dev .
+   docker build -f deploy/agent.Dockerfile -t roverqa/agent . && docker build -t roverqa-agent-claude ../roverqa-agent-claude && docker build -f deploy/agent-taskboard.Dockerfile --build-arg BASE_IMAGE=roverqa-agent-claude -t roverqa/agent-taskboard:dev .
    ```
 
-   To skip building the base, add `--build-arg BASE_IMAGE=ghcr.io/mtopcu1/roverqa/agent:<VERSION>` to the second build and drop the first. For your own app, `docker pull` your image from your registry instead.
+   To skip building the base, write `FROM ghcr.io/mtopcu1/roverqa/agent:<VERSION>` in that Dockerfile and drop the first build. For your own app, `docker pull` your image from your registry instead.
 
 3. **Join** (bash, on the new machine). One command creates the host in control and starts its supervisor:
 
@@ -119,14 +119,14 @@ Each agent container gets **Ready when this URL answers** (**Settings → Target
 
 ### App at a URL
 
-- `<AGENT_IMAGE>`: Rover's agent image, `ghcr.io/mtopcu1/roverqa/agent:<VERSION>` (`<VERSION>`: the same release as control).
+- `<AGENT_IMAGE>`: your agent image with the Claude CLI, built `FROM ghcr.io/mtopcu1/roverqa/agent:<VERSION>` (`<VERSION>`: the same release as control). Rover's own image does not include the CLI: [add it](quickstart.md#add-the-claude-cli-to-the-agent-image).
 - **Ready when this URL answers**: the app's URL as this host's containers reach it. They run on Docker's default bridge, without `host.docker.internal` on Linux: use a LAN or tailnet name or IP.
 
 ### App next to Rover
 
 Works only for a host on the machine that runs the compose stack. Agent hosts on other machines can't reach the stack's services: publish the app's port and use **App at a URL** instead.
 
-- `<AGENT_IMAGE>`: Rover's agent image, as above.
+- `<AGENT_IMAGE>`: your agent image with the Claude CLI, as above.
 - Run the supervisor in step 3 on the stack's network instead (bash), so it and its agent containers reach `control` and `myapp` by name:
 
   ```bash
@@ -143,7 +143,7 @@ Works only for a host on the machine that runs the compose stack. Agent hosts on
 
 ### App inside the agent
 
-- `<AGENT_IMAGE>`: your image with the app in it ([add-your-app.md](add-your-app.md#app-inside-the-agent)), pushed to a registry this host can pull from.
+- `<AGENT_IMAGE>`: your image with the app in it ([add-your-app.md](add-your-app.md#app-inside-the-agent)), pushed to a registry this host can pull from. Build it on your image with the Claude CLI ([add it](quickstart.md#add-the-claude-cli-to-the-agent-image)).
 - **Ready when this URL answers**: `http://localhost:<APP_PORT>`.
 
 ## Check it works
@@ -227,6 +227,7 @@ flowchart LR
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
 | **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
+| **degraded**: "Claude CLI installed: claude not found" | The agent image has no `claude`: Rover's agent image does not include it. Build your image with it ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)), then [set it](#set-the-agent-image) as the agent image. |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | The supervisor exits at start with `bad environment: <VARIABLE>: …` | A variable has a value the supervisor can't use, such as `ROVERQA_AGENT_SHM_MB=2g`. Fix that variable (see the [supervisor environment](reference/hosts.md#supervisor-environment)) and start the container again. |
 | Jobs fail with "Docker on this host has been unreachable for N min" | Docker on the host stopped answering for more than 6 min. Check `systemctl status docker` on the host. Restart with `"live-restore": true` in `/etc/docker/daemon.json` to keep agent containers through a daemon restart. |

@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger } from '@roverqa/shared';
-import { errorMessage } from '@roverqa/shared';
+import { CLAUDE_CLI_DOC, CLAUDE_CLI_MISSING_PREFIX, errorMessage } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
 import { all } from '../store/rows.js';
@@ -31,6 +31,16 @@ const BRAIN_CACHE_PERIODIC_MS = 3600_000;
  */
 export const BRAIN_AUTH_FAILURE = /^Claude token missing or invalid\b/;
 
+/** An agent ended a job because it has no Claude CLI (agent `claudeCliMissingDetail`). */
+const CLAUDE_CLI_MISSING = new RegExp(`^${CLAUDE_CLI_MISSING_PREFIX}\\b`);
+const CLAUDE_CLI_FIX = `Add the Claude CLI to the agent image (${CLAUDE_CLI_DOC}), or set ROVERQA_CLAUDE_BIN on the agent to its path; then start the run again.`;
+
+interface CliMissing {
+  detail: string;
+  jobId: string;
+  at: string;
+}
+
 interface BrainFailure {
   detail: string;
   jobId: string;
@@ -57,6 +67,8 @@ export class HealthService {
   private timer: NodeJS.Timeout | null = null;
   private lastRunAt: string | null = null;
   private brainFailure: BrainFailure | null = null;
+  /** The last job that failed for want of the Claude CLI: shown on the Agents row until an agent makes a step. */
+  private cliMissing: CliMissing | null = null;
   /** Last status logged per check: the log gets a line when a row changes, not on every run. */
   private logged = new Map<string, HealthStatus>();
 
@@ -70,7 +82,12 @@ export class HealthService {
     bus.tap((_, e) => {
       if (e.type === 'job.updated' && e.job.status === 'failed' && BRAIN_AUTH_FAILURE.test(e.job.outcome_summary ?? ''))
         this.noteBrainFailure(e.job.outcome_summary!, e.job.id);
-      else if (e.type === 'step.created' && this.brainFailure) this.clearBrainFailure();
+      else if (e.type === 'job.updated' && e.job.status === 'failed' && CLAUDE_CLI_MISSING.test(e.job.outcome_summary ?? ''))
+        this.noteCliMissing(e.job.outcome_summary!, e.job.id);
+      else if (e.type === 'step.created') {
+        if (this.brainFailure) this.clearBrainFailure();
+        if (this.cliMissing) this.clearCliMissing();
+      }
     });
   }
 
@@ -96,6 +113,27 @@ export class HealthService {
     if (!def) return;
     this.record(def, this.brainFailureResult(this.brainFailure), 0);
     this.log('warn', 'Claude token: a job failed on the token; the Claude token health check now fails', { job_id: jobId });
+    this.publish();
+  }
+
+  private cliMissingResult(m: CliMissing): CheckResult {
+    return { status: 'fail', detail: `job ${m.jobId} failed at ${m.at}: ${m.detail}`, metric: 'reported by an agent', fix: CLAUDE_CLI_FIX };
+  }
+
+  /** A job failed because its agent has no Claude CLI: the Agents row fails until an agent makes a step. */
+  noteCliMissing(detail: string, jobId: string): void {
+    this.cliMissing = { detail: detail.slice(0, 400), jobId, at: this.d.clock.now().toISOString() };
+    const def = this.defs().find((x) => x.id === 'agents');
+    if (!def) return;
+    this.record(def, this.cliMissingResult(this.cliMissing), 0);
+    this.log('warn', 'Agents: a job failed because its agent has no Claude CLI; the Agents health check now fails', { job_id: jobId });
+    this.publish();
+  }
+
+  private clearCliMissing(): void {
+    this.cliMissing = null;
+    this.results.delete('agents');
+    this.log('info', 'Agents: an agent made a step; the Claude CLI failure is cleared');
     this.publish();
   }
 
@@ -131,7 +169,13 @@ export class HealthService {
           run: () => checkVision(this.d, ep, active(ep.id)),
         }),
       ),
-      { id: 'agents', kind: 'agents', name: 'Agents', run: () => checkAgents(this.d) },
+      {
+        id: 'agents',
+        kind: 'agents',
+        name: 'Agents',
+        // What a job saw wins: control can't look inside an agent image for the Claude CLI.
+        run: () => (this.cliMissing ? this.cliMissingResult(this.cliMissing) : checkAgents(this.d)),
+      },
       { id: 'hosts', kind: 'hosts', name: 'Hosts', run: () => checkHosts(this.d) },
       {
         id: 'brain',

@@ -1,7 +1,13 @@
 // `roverqa-agent doctor`: checks the machine can run a job and prints a table with a fix for each failed row.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { errorMessage, MIN_VISION_CONTEXT_TOKENS, RECOMMENDED_VISION_CONTEXT_TOKENS, type VisionEndpoint } from '@roverqa/shared';
+import {
+  CLAUDE_CLI_DOC,
+  errorMessage,
+  MIN_VISION_CONTEXT_TOKENS,
+  RECOMMENDED_VISION_CONTEXT_TOKENS,
+  type VisionEndpoint,
+} from '@roverqa/shared';
 import { solidPng } from './image/png.js';
 import { VisionClient } from './vision/client.js';
 
@@ -171,8 +177,9 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
     rows.push({
       check: 'Claude CLI installed',
       status: 'fail',
-      detail: ver.stderr.trim().slice(0, 160) || `${i.claudeBin} not found`,
-      fix: 'Install Claude Code (npm install -g @anthropic-ai/claude-code) or set ROVERQA_CLAUDE_BIN.',
+      // ENOENT: no such program, the usual case since the agent image does not include the CLI.
+      detail: /\bENOENT\b/.test(ver.stderr) ? `${i.claudeBin} not found` : ver.stderr.trim().slice(0, 160) || `${i.claudeBin} not found`,
+      fix: `The Rover agent image does not include the Claude CLI: add it to your agent image (${CLAUDE_CLI_DOC}) or set ROVERQA_CLAUDE_BIN to its path.`,
     });
   } else {
     rows.push({ check: 'Claude CLI installed', status: 'ok', detail: ver.stdout.trim(), fix: null });
