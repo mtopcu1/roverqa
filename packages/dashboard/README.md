@@ -38,6 +38,8 @@ pnpm install
    Open `http://localhost:5173`. The two running agents replay their steps live, 3× faster than recorded. Add `?speed=<SPEED>` to the URL to change that.
    - `<SPEED>`: replay speed, e.g. `1` for real time or `10` for fast.
 
+   Actions follow control's rules: a finding action control would refuse answers `409`, and saving a project merges like control does.
+
 2. Run it against a local control on port 8640 (the dev server proxies `/api`):
 
    ```bash

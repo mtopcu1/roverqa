@@ -32,7 +32,7 @@ flowchart LR
 | Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
 | Repro | Tries the shortest path first, then longer ones, then the full recorded path, 3 attempts each on a reset app ([below](#shortest-repro-path)). A static symptom counts when it shows at the end of the path, even if it was already there before the last step. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
-| Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. |
+| Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. To act now, use **Retry repro** or **Reject** on the finding. On the Map it is under **Not reproduced**. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
 <img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
@@ -133,11 +133,13 @@ flowchart LR
 | **No reaction** | The brain, when the element should do something | Nothing changes within `grace_ms`, and the element looked visible and enabled before the click, in at least 2 of 3 replays | `rover:no-reaction` |
 | **Ignores the first click** | The brain | The replay clicks once and waits `grace_ms`. When nothing changed, it finds the element again and clicks it a second time. Confirmed when the first click changed nothing and the second produced the expected result, in at least 2 of 3 replays | none extra |
 
+Times count from the click itself. When the agent's browser driver waits for the page after a click (navigation, network idle), that wait is part of the response time. A change Rover sees at its first look after the act is timed up to that look, but never raises a suspect on its own. The time is an upper bound: the change came somewhere before the look, for example while text was typed.
+
 The repro measures again. Each replay records its time, the second click's time, and the host load. The issue lists these times from discovery and from every replay, with the grace period and the limit.
 
 "No change" is also what a misclick looks like: dead space, the wrong screen, or a disabled element. So a measurement counts only when the replay proves it hit the right thing:
 
-- **Proof of the target**: the trigger's screen matched the recording before the click, and the element was found by its description. Without both, the replay is `inconclusive` ("misclick not ruled out") and never confirms.
+- **Proof of the target**: the trigger's screen matched the recording before the click, and the element was found by its description. Without both, the replay is `inconclusive` ("misclick not ruled out"): it neither confirms nor counts as `not_reproduced`. A trigger replayed as an AI step has no such proof. A replay with no screenshot before the trigger can't be measured and breaks there.
 - **Ignores the first click**: before the second click, the replay checks the element again. If it changed since the first click, there is no second click; the replay records "reacted after the grace period" (a slow response). A second click on a slow toggle would undo it, and a second submit would run twice. A vision check then compares the screen before the first click with the screen after the second: it must show the expected result.
 - **No reaction**: a vision check on the screen before the click asks if the element is visible and looks enabled.
 - **Disagreement**: when the measurement says "bug" and the vision check of the same replay says no, that replay is `inconclusive`. The verification stops there; more hypotheses would only repeat it. A replay where the element reacted normally is `not_reproduced`, and the layers go on.

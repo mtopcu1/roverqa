@@ -53,6 +53,7 @@ import { CredentialFieldMasker } from '../masking/index.js';
 import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { ActOutcome, Hands } from '../runtime/hands.js';
+import { inputMoment, watchForChange } from '../runtime/response-probe.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
@@ -498,25 +499,24 @@ export class SessionHost {
 
   /**
    * The grace period: check the screen every GRACE_CHECK_MS (local pixel diffs against `before`, no vision calls)
-   * until it changes or `grace_ms` after the act have passed. Returns the first changed frame with the time it was
-   * seen, and the last frame that still showed no change.
+   * until it changes or `grace_ms` after the act have passed. Returns the first changed frame with its time from the
+   * input (`zero`), and the last frame that still showed no change.
    */
   private async graceWait(
     before: Buffer,
+    zero: number,
     actEnd: number,
   ): Promise<{ changed: { png: Buffer; ref: ImageRef } | null; quiet: { png: Buffer; ref: ImageRef } | null; responseMs: number | null }> {
-    const grace = this.ctx.timeouts.grace_ms ?? 0;
-    let quiet: { png: Buffer; ref: ImageRef } | null = null;
-    for (;;) {
-      const elapsed = this.now() - actEnd;
-      if (elapsed >= grace) return { changed: null, quiet, responseMs: null };
-      await this.sleep(Math.min(GRACE_CHECK_MS, grace - elapsed));
-      const frame = await this.peek();
-      if (classifyChange(pixelDiff(before, frame.png)) !== 'none') {
-        return { changed: frame, quiet, responseMs: Math.max(0, Math.round(this.now() - actEnd)) };
-      }
-      quiet = frame;
-    }
+    return watchForChange({
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      frame: () => this.peek(),
+      changed: (f) => classifyChange(pixelDiff(before, f.png)) !== 'none',
+      zero,
+      windowStart: actEnd,
+      graceMs: this.ctx.timeouts.grace_ms ?? 0,
+      lookFirst: false,
+    });
   }
 
   /**
@@ -984,15 +984,23 @@ export class SessionHost {
     const text = this.substituteCredentials(instruction);
 
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
+    let actStart = this.now();
     let outcome = browser
       ? await this.browserAct(browser)
       : run.replay?.length
         ? await this.hands.replay(run.replay, actOpts)
         : await this.hands.act(text, actOpts);
     // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
-    if (run.replay?.length && outcome.status === 'failed') outcome = await this.hands.act(text, actOpts);
+    if (run.replay?.length && outcome.status === 'failed') {
+      actStart = this.now();
+      outcome = await this.hands.act(text, actOpts);
+    }
     // Whatever the hands adapter reports carries references, never values (errors and locate prompts included).
     outcome = maskOutcome(outcome, this.ctx.credentials);
+    // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
+    // idle after an action before it returns, and planShots below may call the vision model.
+    const actReturned = this.now();
+    const zero = inputMoment(outcome, actStart, actReturned);
     const substeps = [...outcome.mapped.substeps];
     this.masker.beginAct(outcome.mapped.substeps, before.png);
     let actMs = outcome.ms;
@@ -1003,6 +1011,7 @@ export class SessionHost {
     const actEnd = this.now();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
     let after: { png: Buffer; ref: ImageRef; ms: number } = await this.capture();
+    const firstLook = this.now();
     let diff: PixelDiff = pixelDiff(before.png, after.png);
     let change = classifyChange(diff);
     let retried = false;
@@ -1024,11 +1033,13 @@ export class SessionHost {
     // Last frame of the grace period that still showed no change (in memory; evidence for timing findings).
     let quiet: { png: Buffer; ref: ImageRef } | null = null;
     if (timed && change !== 'none') {
-      response = timing('immediate', Math.max(0, Math.round(this.now() - actEnd)), false);
+      // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
+      // own vision calls, not the app's time).
+      response = timing('immediate', Math.max(0, Math.round(actReturned - zero + (firstLook - actEnd))), false);
     } else if (timed && graceMs > 0) {
       // Grace period: a dialog or page that takes longer than settle_ms to render is not an ignored click.
       this.count('grace_used');
-      const g = await this.graceWait(before.png, actEnd);
+      const g = await this.graceWait(before.png, zero, actEnd);
       quiet = g.quiet ?? { png: after.png, ref: after.ref };
       if (g.changed) {
         // The first changed frame is the act's after-screenshot.
@@ -1187,6 +1198,8 @@ export class SessionHost {
       screenId: o?.location.screen_id ?? run.cheapCheck?.screenId ?? null,
     });
     this.renewClaim();
+    // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
+    // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
     if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
       this.raiseSlowResponse(draft.id, instruction, prevObs, response, before, quiet, after);
     }
@@ -1889,6 +1902,49 @@ export class SessionHost {
     };
   }
 
+  /**
+   * The gate's vision check failed (endpoint down): the report still goes to control, with no symptom check, so it is
+   * kept (as rejected at the gate, with Retry repro) instead of lost with a tool error.
+   */
+  private reportUngated(
+    a: McpToolInput<'report_suspect'>,
+    findingId: string,
+    shot: ImageRef,
+    error: string,
+  ): McpToolOutput<'report_suspect'> {
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
+    const act = this.lastActVerification;
+    this.link.sendDurable('finding.suspect', {
+      suspect: {
+        finding_id: findingId,
+        project_id: this.ctx.projectId,
+        job_id: this.ctx.jobId,
+        session_id: this.ctx.sessionId,
+        step_id: this.lastStepId!,
+        screen_id: this.lastObs?.location.screen_id ?? null,
+        title: mask(a.title),
+        severity: a.severity,
+        expected: mask(a.expected),
+        actual: mask(a.actual),
+        reported_steps: mask(a.steps),
+        symptom_check: mask(a.symptom_check),
+        symptom_kind: a.symptom_kind ?? 'static',
+        evidence: [
+          { kind: 'screenshot', image: shot, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+          { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
+        ],
+        reported_at: nowIso(),
+        gate: this.maskGate({ act: act ? { step_id: act.stepId, verification: act.verification } : null, symptom: null }),
+      },
+    });
+    return {
+      finding_id: findingId,
+      status: 'rejected_at_gate',
+      possible_duplicate: null,
+      message: `Kept for review, but not checked: the symptom check could not run (${this.maskText(error.slice(0, 200))}). Keep exploring.`,
+    };
+  }
+
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
@@ -1896,18 +1952,23 @@ export class SessionHost {
     const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
-    const g = await runSuspectGate({
-      vision: this.vision,
-      png: shot.png,
-      shot: shot.ref,
-      question: mask(a.symptom_check),
-      lastAct: this.lastActForGate(),
-      decisionOnFull: this.ctx.cost.symptom_decision_on_full,
-      visualChecks: this.ctx.cost.ask_clipping_contrast,
-      kind: a.symptom_kind ?? 'static',
-      history: this.stepHistory,
-      screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
-    });
+    let g: Awaited<ReturnType<typeof runSuspectGate>>;
+    try {
+      g = await runSuspectGate({
+        vision: this.vision,
+        png: shot.png,
+        shot: shot.ref,
+        question: mask(a.symptom_check),
+        lastAct: this.lastActForGate(),
+        decisionOnFull: this.ctx.cost.symptom_decision_on_full,
+        visualChecks: this.ctx.cost.ask_clipping_contrast,
+        kind: a.symptom_kind ?? 'static',
+        history: this.stepHistory,
+        screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
+      });
+    } catch (e) {
+      return this.reportUngated(a, findingId, shot.ref, (e as Error).message);
+    }
     // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
     const moved = g.triggerStepId && g.triggerStepId !== this.lastStepId ? g.triggerStepId : null;
     const stepId = moved ?? this.lastStepId!;
@@ -1991,7 +2052,10 @@ export class SessionHost {
         finding_id: findingId,
         status: 'rejected_at_gate',
         possible_duplicate: null,
-        message: `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
+        message:
+          g.gate.symptom?.answer === 'unclear'
+            ? `Not recorded as a suspect yet: the symptom check couldn't tell (${this.maskText(g.gate.symptom.explanation)}). It is kept for review. If you can make the symptom clearer on screen, report it again.`
+            : `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
       };
     return {
       finding_id: findingId,
