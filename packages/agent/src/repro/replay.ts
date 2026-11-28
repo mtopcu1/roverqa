@@ -2,6 +2,7 @@
 // Works on any Hands that can also `perform` a raw action; BrowserHands gets it through its Playwright page.
 import type { ReplayAction } from '@roverqa/shared';
 import type { Page } from 'playwright';
+import { substituteCredentials } from '../masking/credentials.js';
 import type { Hands, ScrollAmount, ScrollDirection } from '../runtime/hands.js';
 import { typeIntoDateLike } from '../runtime/typed-value.js';
 
@@ -10,13 +11,7 @@ export interface ReplayDriver extends Hands {
   perform(a: ReplayAction, credentials: { name: string; value: string }[]): Promise<void>;
 }
 
-/** {{cred:name}} → value at typing time (SPEC §10); unknown names stay as they are. */
-export function substituteCredentials(text: string, credentials: { name: string; value: string }[]): string {
-  return text.replace(
-    /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g,
-    (m, name: string) => credentials.find((c) => c.name === name)?.value ?? m,
-  );
-}
+export { substituteCredentials } from '../masking/credentials.js';
 
 /** `scroll <direction> <amount>` instructions recorded by the scroll tool. */
 export function parseScrollInstruction(s: string): { direction: ScrollDirection; amount: ScrollAmount } | null {

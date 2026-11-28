@@ -1,13 +1,17 @@
 // Which screenshot regions hold a typed credential. Midscene reports each atomic sub-step with coordinates; an Input
 // sub-step whose text contains `{{cred:name}}` (values are mapped back to refs in runtime/dump.ts) marks a credential
-// field. Every screenshot from that sub-step on gets the field blurred before upload or any vision call, until the
-// screen changes so much that the field is gone (navigation).
+// field. Every screenshot from that sub-step on gets the field blurred before upload or any vision call while the
+// screen looks like the one the field was typed on. Fields are remembered per screen: a dialog over the form or a
+// visit elsewhere doesn't clear them, so the form is still masked when it shows again.
 import type { Rect, SubStep } from '@roverqa/shared';
 import { decodePng, hammingDistance, perceptualHash } from '../image/png.js';
 import { blurRects } from './blur.js';
+import { credentialRefNames } from './credentials.js';
 
 /** A screenshot this far (Hamming, 64-bit dHash) from the one after typing counts as another screen. */
 export const MASK_RESET_PHASH_DISTANCE = 10;
+/** Screens with typed credential fields remembered per masker (oldest dropped first). */
+const MAX_REMEMBERED_SCREENS = 32;
 /** Fallback field size around a click point when Midscene gave no rect. */
 const FALLBACK_FIELD = { width: 320, height: 48 };
 
@@ -22,39 +26,49 @@ export interface MaskResult {
   masked: boolean;
 }
 
+/** Names of maskable credentials. */
+function maskableNames(credentials: MaskableCredential[]): Set<string> {
+  return new Set(credentials.filter((c) => c.mask_in_screenshots !== false).map((c) => c.name));
+}
+
+/** Does `text` type one of `names` (as a `{{cred:name}}` reference)? */
+function typesCredential(text: string | null | undefined, names: Set<string>): boolean {
+  return credentialRefNames(text).some((n) => names.has(n));
+}
+
+/** The field's rect, else a field-sized box around the click point, else null. */
+function fieldRect(rect: Rect | null | undefined, center: [number, number] | null | undefined): Rect | null {
+  if (rect) return rect;
+  if (!center) return null;
+  return {
+    left: Math.round(center[0] - FALLBACK_FIELD.width / 2),
+    top: Math.round(center[1] - FALLBACK_FIELD.height / 2),
+    ...FALLBACK_FIELD,
+  };
+}
+
 /** Rects of Input sub-steps that typed a maskable credential, with the sub-step index. */
 export function credentialInputs(substeps: SubStep[], credentials: MaskableCredential[]): { index: number; rect: Rect }[] {
-  const names = new Set(credentials.filter((c) => c.mask_in_screenshots !== false).map((c) => c.name));
+  const names = maskableNames(credentials);
   if (names.size === 0) return [];
   const out: { index: number; rect: Rect }[] = [];
   let lastLocate: SubStep | null = null;
   for (const s of substeps) {
     if (s.kind === 'locate') lastLocate = s;
-    if (s.kind !== 'action' || s.action_type !== 'Input' || !s.typed_text) continue;
-    const typed = [...s.typed_text.matchAll(/\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g)].map((m) => m[1]!);
-    if (!typed.some((n) => names.has(n))) continue;
-    const center = s.center ?? lastLocate?.center ?? null;
-    const rect =
-      s.rect ??
-      lastLocate?.rect ??
-      (center
-        ? {
-            left: Math.round(center[0] - FALLBACK_FIELD.width / 2),
-            top: Math.round(center[1] - FALLBACK_FIELD.height / 2),
-            ...FALLBACK_FIELD,
-          }
-        : null);
+    if (s.kind !== 'action' || s.action_type !== 'Input' || !typesCredential(s.typed_text, names)) continue;
+    const rect = fieldRect(s.rect ?? lastLocate?.rect, s.center ?? lastLocate?.center);
     if (rect) out.push({ index: s.index, rect });
   }
   return out;
 }
 
-/** Per-session masking state. One instance per SessionHost. */
+/** Per-browser masking state: one instance per SessionHost, and one per repro attempt (masking/hands.ts). */
 export class CredentialFieldMasker {
-  /** Fields typed earlier that are still on screen. */
-  private active: Rect[] = [];
-  /** dHash of the screen the active fields were typed on. */
-  private refHash: string | null = null;
+  /**
+   * Fields typed earlier, by the dHash of the screen they were typed on. A null hash is bound to the next screenshot
+   * (the screen right after the typing, when the typing screen itself wasn't captured).
+   */
+  private remembered: { hash: string | null; rects: Rect[] }[] = [];
   /** This act's credential inputs, for its plan screenshots. */
   private pending: { index: number; rect: Rect }[] = [];
   /** dHash of the screen the current act's fields were typed on: the last plan shot after them, else the before-shot. */
@@ -84,12 +98,25 @@ export class CredentialFieldMasker {
    * typed on. If the act navigated away (e.g. a login that lands on another page), the next shot clears them.
    */
   endAct(): void {
-    if (this.pending.length > 0) {
-      this.active.push(...this.pending.map((p) => p.rect));
-      this.refHash = this.typedHash;
-    }
+    if (this.pending.length > 0)
+      this.remember(
+        this.typedHash,
+        this.pending.map((p) => p.rect),
+      );
     this.pending = [];
     this.typedHash = null;
+  }
+
+  /**
+   * An input typed without a Midscene dump (a replayed recorded action): `text` went into the field at `rect` (or
+   * around `center`). Masked from the next screenshot on, on the screen that screenshot shows.
+   */
+  noteInput(text: string | null | undefined, rect: Rect | null | undefined, center: [number, number] | null | undefined): boolean {
+    if (!typesCredential(text, maskableNames(this.credentials))) return false;
+    const r = fieldRect(rect, center);
+    if (!r) return false;
+    this.remember(null, [r]);
+    return true;
   }
 
   /** Any other screenshot (before/after an act, look, scroll, evidence). */
@@ -97,16 +124,26 @@ export class CredentialFieldMasker {
     return this.apply(png, this.activeFor(png));
   }
 
+  private remember(hash: string | null, rects: Rect[]): void {
+    const same =
+      hash === null
+        ? undefined
+        : this.remembered.find((e) => e.hash !== null && hammingDistance(e.hash, hash) <= MASK_RESET_PHASH_DISTANCE);
+    if (same) same.rects.push(...rects);
+    else this.remembered.push({ hash, rects });
+    if (this.remembered.length > MAX_REMEMBERED_SCREENS) this.remembered.shift();
+  }
+
+  /** The remembered fields of the screen `png` shows (none on another screen; they come back with their screen). */
   private activeFor(png: Buffer): Rect[] {
-    if (this.active.length === 0) return [];
+    if (this.remembered.length === 0) return [];
     const h = perceptualHash(decodePng(png));
-    if (this.refHash === null) this.refHash = h;
-    else if (hammingDistance(h, this.refHash) > MASK_RESET_PHASH_DISTANCE) {
-      this.active = [];
-      this.refHash = null;
-      return [];
+    const out: Rect[] = [];
+    for (const e of this.remembered) {
+      e.hash ??= h;
+      if (hammingDistance(h, e.hash) <= MASK_RESET_PHASH_DISTANCE) out.push(...e.rects);
     }
-    return this.active;
+    return out;
   }
 
   private apply(png: Buffer, rects: Rect[]): MaskResult {
