@@ -114,7 +114,13 @@ describe('continuation loop (fake claude binary)', () => {
 
   function setup(
     plan: unknown[],
-    over: { cutoff?: number; deadline?: Date | null; maxIdle?: number; reset?: BrainRunnerOptions['contextReset'] } = {},
+    over: {
+      cutoff?: number;
+      deadline?: Date | null;
+      maxIdle?: number;
+      reset?: BrainRunnerOptions['contextReset'];
+      extra?: Partial<BrainRunnerOptions>;
+    } = {},
   ) {
     host = new SessionHost(
       sessionContext(),
@@ -148,6 +154,7 @@ describe('continuation loop (fake claude binary)', () => {
       isDone: () => h.doneResult !== null,
       isStopped: () => h.stopping,
       ...(over.reset ? { contextReset: over.reset } : {}),
+      ...over.extra,
       onEvent: (e) => {
         events.push(e);
         if (e.kind === 'text') h.setBrainThought(e.text);
@@ -245,6 +252,35 @@ describe('continuation loop (fake claude binary)', () => {
     const r = await runner.run();
     expect(r.endReason).toBe('timeout');
   });
+
+  it('kills a part that ignores SIGTERM at the deadline', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }], hang: true, ignoreTerm: true }], {
+      deadline: new Date(Date.now() + 1000),
+      extra: { killGraceMs: 300 },
+    });
+    const t0 = Date.now();
+    const r = await runner.run();
+    expect(r.endReason).toBe('timeout');
+    expect(Date.now() - t0).toBeLessThan(5000);
+  }, 10_000);
+
+  it('kills a part that ignores SIGTERM after a stop', async () => {
+    const { runner } = setup([{ tools: [{ name: 'look' }], hang: true, ignoreTerm: true }], { extra: { killGraceMs: 300 } });
+    const done = runner.run();
+    await new Promise((r) => setTimeout(r, 1000));
+    runner.kill();
+    const t0 = Date.now();
+    expect((await done).endReason).toBe('stopped');
+    expect(Date.now() - t0).toBeLessThan(3000);
+  }, 10_000);
+
+  it('stops a part that sends nothing for too long, and counts it as a failure', async () => {
+    const { runner } = setup([{ hang: true }], { extra: { idleTimeoutMs: 300 } });
+    const r = await runner.run();
+    expect(r.endReason).toBe('error');
+    expect(r.parts).toBe(3);
+    expect(r.error).toMatch(/claude sent nothing for 0\.3 s/);
+  }, 15_000);
 
   it('gives up after repeated failures to start', async () => {
     const { runner } = setup([{ exitCode: 1 }]);
