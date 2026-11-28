@@ -18,6 +18,7 @@ import {
   type McpToolOutput,
   type Rect,
   type ResponseTiming,
+  type RpcResult,
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
@@ -37,7 +38,6 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { RecentShots } from '../explore/reuse.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
-import { type ShortlistResult, Steering } from '../explore/steering.js';
 import {
   type Expectation,
   mayBeInvisible,
@@ -231,7 +231,6 @@ export class SessionHost {
   readonly actionCoverage = new ActionCoverage();
   /** Acts per screen key since its last action-coverage hint. */
   private readonly actsSinceHint = new Map<string, number>();
-  private readonly steering: Steering;
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
   /** The diversity brake from the latest shortlist: while the agent works in that area, every act says "move on". */
   private brake: { area: string; share: number } | null = null;
@@ -268,7 +267,6 @@ export class SessionHost {
     /** Clock for response times (tests pass a fake one that `sleep` advances). */
     private readonly now: () => number = Date.now,
   ) {
-    this.steering = new Steering(link);
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
   }
 
@@ -605,7 +603,7 @@ export class SessionHost {
   /** Map vocabulary for the describe prompt: the job's areas plus control's live areas/overlays (fetched once). */
   private async vocabulary(): Promise<DescribeVocabulary> {
     if (this.vocab) return this.vocab;
-    const v = await this.steering.vocabulary(this.ctx.jobId).catch(() => null);
+    const v = await this.link.rpc('memory.vocabulary', { job_id: this.ctx.jobId }).catch(() => null);
     this.vocab = {
       areas: [...new Set([...this.ctx.vocabulary, ...(v?.areas ?? [])])],
       overlays: v?.overlays ?? [],
@@ -1347,8 +1345,8 @@ export class SessionHost {
     this.unansweredShortlist = null;
     this.brakeRefusals = 0;
     const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
-    const pick = await this.steering
-      .pick({
+    const pick = await this.link
+      .rpc('steer.pick', {
         job_id: this.ctx.jobId,
         shortlist_id: this.shortlistState?.id ?? null,
         target_id: hit?.target_id ?? null,
@@ -1454,7 +1452,7 @@ export class SessionHost {
     if (!p?.claimId) return;
     if (++p.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
     p.stepsSinceRenew = 0;
-    void this.steering.renew(p.claimId).catch(() => undefined);
+    void this.link.rpc('claim.renew', { claim_id: p.claimId }).catch(() => undefined);
   }
 
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
@@ -1611,9 +1609,9 @@ export class SessionHost {
 
   /** Shortlist of scored targets from control (spec §21.2). Offline: an empty list and free exploration. */
   async shortlist(): Promise<McpToolOutput<'shortlist'>> {
-    let r: ShortlistResult;
+    let r: RpcResult<'steer.shortlist'>;
     try {
-      r = await this.steering.shortlist(this.ctx.jobId, this.currentScreenId());
+      r = await this.link.rpc('steer.shortlist', { job_id: this.ctx.jobId, screen_id: this.currentScreenId(), limit: 5 });
     } catch {
       this.shortlistState = null;
       return {
@@ -1641,8 +1639,8 @@ export class SessionHost {
       if (refusal) throw new Error(refusal);
     }
     const free = !!a.free && !target && !a.override;
-    const pick = await this.steering
-      .pick({
+    const pick = await this.link
+      .rpc('steer.pick', {
         job_id: this.ctx.jobId,
         shortlist_id: this.shortlistState?.id ?? null,
         target_id: target?.target_id ?? null,
