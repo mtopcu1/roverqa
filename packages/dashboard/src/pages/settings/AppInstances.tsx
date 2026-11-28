@@ -155,7 +155,7 @@ const CHECK_TONE = { ok: 'accent', warn: 'warn', fail: 'danger' } as const;
 /** Saved instances, the job holding each, and a Check (reset from control, then load the URL). */
 export function AppInstancesLive({ projectId }: { projectId: string }) {
   const q = useQ('listAppInstances', { params: { project_id: projectId } }, { refetchInterval: 5000 });
-  const check = useM('checkAppInstance', ['listAppInstances']);
+  const check = useM('checkAppInstance');
   const [results, setResults] = useState<Record<string, AppInstanceCheck>>({});
   const [pending, setPending] = useState<string | null>(null);
   const data = q.data;
