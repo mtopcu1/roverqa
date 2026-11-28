@@ -44,6 +44,7 @@ Check it works: the first line prints the grown size, for example `size: {"steps
 | `sseStalled` | Heap growth and subscribers left after 3 live-event clients stop reading while 30k events are published (run with `NODE_OPTIONS=--expose-gc` for stable numbers) |
 | `steering` | `steer.shortlist` for one agent (first call, then repeated) and the session brief, over the whole grown history |
 | `ingest` | 8 observations with full-HD screenshots: time per ingest and the longest event-loop stall meanwhile |
+| `tick` | With 1,000 queued jobs and no free slot: one dispatch pass, one usage-cap pass, and 1,000 usage reports in a row (total time and dispatch passes they caused) |
 | `statements` | Microseconds per call of a primary-key lookup and a small join through `one`/`all`, preparing included |
 
 ## Troubleshooting

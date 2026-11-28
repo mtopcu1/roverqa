@@ -34,7 +34,7 @@ import type { RawStore } from '../store/raw.js';
 import { all, findingFromRow, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
-import { Dedupe, type DedupeMatch } from './dedupe.js';
+import { DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
@@ -171,6 +171,13 @@ export class FindingsPipeline implements FindingsFlow {
     });
   }
 
+  onDismissed(finding: Finding): Promise<void> {
+    return this.serial(finding.id, async () => {
+      const f = this.f.get(finding.id);
+      this.layers.stopVerification(f.id, `verification stopped: the finding was set to ${f.status} by a user`);
+    });
+  }
+
   async onReproResult(finding: Finding, _attempt: ReproAttempt): Promise<void> {
     await this.serial(finding.id, async () => {
       const cur = this.f.get(finding.id);
@@ -290,6 +297,9 @@ export class FindingsPipeline implements FindingsFlow {
    * finding moves to repro_queued and layer 1 is queued (or, with the layers off, the full path).
    */
   private async startVerification(finding: Finding): Promise<void> {
+    // The verdict comes in through the project's job.updated events. A project created after control started (or a
+    // finding retried or unmerged before anything else of its project was triaged) has no subscription yet.
+    this.watch(finding.project_id);
     let f = finding;
     if (f.repro_path.length === 0) {
       let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory, phashLookup(this.d.db));
@@ -486,7 +496,8 @@ export class FindingsPipeline implements FindingsFlow {
     const f = this.f.get(id);
     const policy = this.d.policy();
     await this.dedupe.index(f);
-    const dup = await this.dedupe.find(f, policy.dedupe_threshold, (x) => this.f.get(x));
+    // A later report of the same bug may already be confirmed (or filed) when this earlier one reproduces.
+    const dup = await this.dedupe.find(f, policy.dedupe_threshold, (x) => this.f.get(x), DEDUPE_TARGET_STATUSES, ['confirmed', 'filed']);
     if (dup) {
       await this.markDuplicate(f.id, dup.original_id, `${dup.rule}, ${dup.score.toFixed(3)}`, dup);
       return;
@@ -527,21 +538,25 @@ export class FindingsPipeline implements FindingsFlow {
   private async markDuplicate(id: string, originalId: string, why: string, m: DedupeMatch | null = null): Promise<void> {
     const root = this.dedupe.root(originalId);
     this.f.patch(id, { duplicate_of: root });
-    const original = this.f.get(root);
-    const occurrences = (original.occurrences ?? 1) + 1;
-    const dup = this.f.get(id);
-    const sightings = original.sightings?.length ? [...original.sightings] : [sightingOf(original, 'first', null)];
-    if (!sightings.some((s) => s.finding_id === id)) sightings.push(sightingOf(dup, m?.rule ?? 'semantic', m?.score ?? null));
-    let issue = original.issue;
-    if (issue) {
-      try {
-        issue = await this.d.filer.seenAgain(this.d.store.project(original.project_id), original, dup, this.d.policy());
-      } catch (e) {
-        this.log('warn', 'seen-again comment failed', { finding_id: root, error: String(e) });
-        issue = { ...original.issue!, seen_again_count: original.issue!.seen_again_count + 1 };
+    // The head is read, commented on and written back on its own chain: two sightings arriving together would
+    // otherwise both read the same head, post two seen-again comments past the throttle, and lose one occurrence.
+    await this.serial(root, async () => {
+      const original = this.f.get(root);
+      const occurrences = (original.occurrences ?? 1) + 1;
+      const dup = this.f.get(id);
+      const sightings = original.sightings?.length ? [...original.sightings] : [sightingOf(original, 'first', null)];
+      if (!sightings.some((s) => s.finding_id === id)) sightings.push(sightingOf(dup, m?.rule ?? 'semantic', m?.score ?? null));
+      let issue = original.issue;
+      if (issue) {
+        try {
+          issue = await this.d.filer.seenAgain(this.d.store.project(original.project_id), original, dup, this.d.policy());
+        } catch (e) {
+          this.log('warn', 'seen-again comment failed', { finding_id: root, error: String(e) });
+          issue = { ...original.issue!, seen_again_count: original.issue!.seen_again_count + 1 };
+        }
       }
-    }
-    this.f.patch(root, { occurrences, sightings, ...(issue ? { issue } : {}) });
+      this.f.patch(root, { occurrences, sightings, ...(issue ? { issue } : {}) });
+    });
     this.f.transition(id, 'duplicate', 'control', `duplicate of ${root} (${why})`);
   }
 

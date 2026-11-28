@@ -42,6 +42,8 @@ export interface FindingsFlow {
   onReproAnalysis?(result: ReproAnalysisResult): void | Promise<void>;
   /** The user took a wrongly clustered finding out of its cluster: verify it on its own, never cluster the pair again. */
   unmerge?(finding: Finding, note: string | null): Finding | Promise<Finding>;
+  /** The user rejected a finding or marked it a known limit while it was being verified: stop that verification. */
+  onDismissed?(finding: Finding): void | Promise<void>;
 }
 
 export const noopFindingsFlow: FindingsFlow = {
@@ -240,8 +242,10 @@ export class Findings {
     }
     if (action === 'file_issue') return this.flow.fileIssue(cur, note);
     const to: FindingStatus = action === 'retry_repro' ? 'repro_queued' : action === 'reject' ? 'rejected' : 'known_limit';
+    const wasVerifying = VERIFYING.has(this.get(id).status);
     const f = this.transition(id, to, 'user', note);
     if (to === 'repro_queued') await this.flow.onReproRequested(f);
+    else if (wasVerifying) await this.flow.onDismissed?.(f);
     return this.get(id);
   }
 

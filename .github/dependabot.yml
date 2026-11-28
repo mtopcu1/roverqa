@@ -23,6 +23,10 @@ updates:
     groups:
       docker:
         patterns: ["*"]
+    ignore:
+      # Runtime is Node 22 (.nvmrc); stay on it until the runtime moves.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     labels: [dependencies]
 
   - package-ecosystem: github-actions
