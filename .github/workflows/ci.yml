@@ -40,6 +40,11 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
+      # The agent's real-browser tests (deterministic replay, route_to, drag, date inputs) need Playwright's Chromium.
+      # Without it they skip, and packages/agent/test/chromium.test.ts fails the run (CI is set). --with-deps uses
+      # sudo apt: self-hosted runners are expected to have the system libraries already, as for the e2e job.
+      - name: Install Chromium for the agent's browser tests
+        run: pnpm --filter @roverqa/agent exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
       - name: Test
         run: pnpm test
 
@@ -58,6 +63,9 @@ jobs:
   e2e:
     # The whole stack in Docker Compose: control + dashboard, the sample app, one agent with a fake brain and a mock
     # vision endpoint. No network calls to models, no Claude. See e2e/README.md.
+    # Runs in the merge queue only (Mergify's mergify/merge-queue/* PRs test main + up to 5 PRs at once), or on a PR
+    # with the `e2e` label (applies from the next push; labels don't trigger CI, so queue labels can't restart checks). e2e is serialized on one self-hosted runner, so running it on every push starved the queue.
+    if: startsWith(github.head_ref, 'mergify/merge-queue/') || contains(github.event.pull_request.labels.*.name, 'e2e')
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON_E2E || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:

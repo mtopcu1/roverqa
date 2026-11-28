@@ -48,6 +48,23 @@ describe('cross-site request guard', () => {
     expect(t.ctl.auth.isFirstStart()).toBe(true);
   });
 
+  it('refuses a non-JSON body with a content-length (as real requests through the node server carry)', async () => {
+    const send = (contentType: string, body = '{"password":"pwned"}') =>
+      t.app.request(`http://${HOST}/api/v1/auth/login`, {
+        method: 'POST',
+        body,
+        headers: { 'content-type': contentType, 'content-length': String(Buffer.byteLength(body)) },
+      });
+    expect((await send('text/plain')).status).toBe(415);
+    // A CORS-safelisted type that only mentions JSON in a parameter is still not JSON.
+    expect((await send('text/plain; charset=application/json')).status).toBe(415);
+    expect((await send('text/plain;application/json')).status).toBe(415);
+    expect(t.ctl.auth.isFirstStart()).toBe(true);
+    // An empty body needs no type; a JSON body with a length goes through.
+    expect((await send('text/plain', '')).status).not.toBe(415);
+    expect((await send('application/json; charset=utf-8', '{"password":"a-good-password"}')).status).toBe(200);
+  });
+
   it('refuses the first-start login from a DNS-rebinding origin', async () => {
     const res = await t.app.request('http://rebind.attacker.example:8640/api/v1/auth/login', {
       method: 'POST',
