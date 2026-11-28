@@ -59,19 +59,26 @@ function LaunchButton() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'l' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTyping(e.target)) return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (document.querySelector('[role="dialog"]') || !projectId) return;
       e.preventDefault();
       open();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, projectId]);
   return (
     <div className="launch-block">
-      <button type="button" className="launch-btn" disabled={!projectId} onClick={() => open()} data-testid="launch-button">
-        <span>▶ Launch</span>
-        <kbd aria-label="shortcut L">L</kbd>
-      </button>
+      {projectId ? (
+        <button type="button" className="launch-btn" onClick={() => open()} data-testid="launch-button">
+          <span>▶ Launch</span>
+          <kbd aria-label="shortcut L">L</kbd>
+        </button>
+      ) : (
+        // Nothing to launch without a project: the first step is to create one.
+        <Link to="/setup?step=target" className="launch-btn" data-testid="create-project">
+          <span>+ Create a project</span>
+        </Link>
+      )}
       <CapacityStrip />
     </div>
   );

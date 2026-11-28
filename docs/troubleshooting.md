@@ -122,6 +122,7 @@ Same for all three modes:
 | The login form comes back while you work | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
 | A red note under a button, e.g. `stopRun failed with HTTP 500` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. |
 | **Something went wrong** with an error message instead of a page | The page hit a bug while drawing. Press **Back to Overview** or **Reload**, and report the message shown. |
+| A button you expect is missing (**Stop run**, **Export**, **Run doctor**, …) | It shows only when it can work: a run is going, the map has screens, the host is connected. With no project, the sidebar shows **Create a project** instead of **Launch**. |
 
 ## Start over
 

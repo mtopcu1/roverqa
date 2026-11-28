@@ -46,19 +46,21 @@ export function LiveFeed() {
         title="Live feed"
         sub="What each agent sees, thinks and does — step by step"
         actions={
-          <>
-            <button
-              type="button"
-              className="btn"
-              disabled={!agent || command.isPending}
-              onClick={() => agent && send(agent, agent.status === 'paused' ? 'resume' : 'pause')}
-            >
-              {agent?.status === 'paused' ? 'Resume agent' : 'Pause agent'}
-            </button>
-            <button type="button" className="btn" disabled={!agent || command.isPending} onClick={() => agent && send(agent, 'stop')}>
-              Stop agent
-            </button>
-          </>
+          agent && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={command.isPending}
+                onClick={() => send(agent, agent.status === 'paused' ? 'resume' : 'pause')}
+              >
+                {agent.status === 'paused' ? 'Resume agent' : 'Pause agent'}
+              </button>
+              <button type="button" className="btn" disabled={command.isPending} onClick={() => send(agent, 'stop')}>
+                Stop agent
+              </button>
+            </>
+          )
         }
       />
       {command.error ? (

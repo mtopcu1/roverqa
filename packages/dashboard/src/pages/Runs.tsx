@@ -41,9 +41,11 @@ function RunList() {
         title="Runs"
         sub="Every fleet launch, with its report and a step-by-step replay"
         actions={
-          <button type="button" className="btn primary" onClick={() => openLaunch()}>
-            New run
-          </button>
+          projectId && (
+            <button type="button" className="btn primary" onClick={() => openLaunch()}>
+              New run
+            </button>
+          )
         }
       />
       <QueryState q={runs} what="runs">
@@ -110,10 +112,18 @@ function RunList() {
                 <tr>
                   <td colSpan={11}>
                     <div className="row empty-launch">
-                      <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
-                      <button type="button" className="btn primary sm" onClick={() => openLaunch()}>
-                        ▶ Launch
-                      </button>
+                      {projectId ? (
+                        <>
+                          <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
+                          <button type="button" className="btn primary sm" onClick={() => openLaunch()}>
+                            ▶ Launch
+                          </button>
+                        </>
+                      ) : (
+                        <span className="muted">
+                          No runs yet. <Link to="/setup?step=target">Create a project</Link> to launch the first one.
+                        </span>
+                      )}
                     </div>
                   </td>
                 </tr>

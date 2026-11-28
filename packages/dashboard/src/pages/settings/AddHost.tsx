@@ -168,9 +168,11 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn" onClick={cancel}>
             Cancel
           </button>
-          <button type="button" className="btn primary" disabled={!created} onClick={onClose}>
-            Done
-          </button>
+          {created && (
+            <button type="button" className="btn primary" onClick={onClose}>
+              Done
+            </button>
+          )}
         </footer>
       </div>
     </div>
