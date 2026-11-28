@@ -141,12 +141,14 @@ describe('a sheet whose data failed to load', () => {
   });
 });
 
+/** A page that throws while rendering. */
+function Boom(): never {
+  throw new Error('render exploded');
+}
+
 describe('a page that crashes', () => {
   it('shows an error page with a way back, not a blank window', async () => {
     const qc = new QueryClient();
-    const Boom = () => {
-      throw new Error('render exploded');
-    };
     const router = createMemoryRouter([{ ...routes[0], index: false, children: [{ path: 'boom', element: <Boom /> }] } as RouteObject], {
       initialEntries: ['/boom'],
     });
