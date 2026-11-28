@@ -224,6 +224,7 @@ flowchart LR
 | **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
+| Jobs fail with "image … still being pulled after 150 s" | The first pull of a large agent image takes longer than a start may wait. The pull goes on and the next start uses it. To avoid the wait, `docker pull <AGENT_IMAGE>` on the host first. |
 | Jobs fail with `control rejected the agent: protocol <N> is not supported` | The agent image doesn't match control's version. Rebuild your agent image `FROM` the `roverqa/agent` tag that matches control, then set it in the host menu. Control logs `agent rejected` with the reason. |
 | Jobs fail with `control rejected the agent: missing or invalid agent token` | The per-job token was refused. Check that the host's clock and control's clock agree (`date -u` on both), then start the job again. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |

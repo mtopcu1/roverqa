@@ -141,6 +141,13 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
 
+## Host supervisor (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| H1 | **The host status is read only.** Building `host.status` lists and inspects containers and nothing else. Exits are kept by container id, sent once as `agent.exited` on an open socket, and the container is removed after that. One status runs at a time; requests while one runs share the next run. A container that can't be inspected or removed is listed or retried, never fatal to the status. [`host/src/supervisor.ts`] | One container Docker couldn't remove stopped every heartbeat, so the host went offline in a loop; a socket that closed mid-status lost the exit code, and overlapping heartbeats reported one exit twice. |
+| H2 | **Starts and stops are ordered per job, not on one queue.** A start gives up at 2.5 min (`START_DEADLINE_MS`, under control's 3-minute start timeout) without creating the container; the pull goes on. A stop is bounded by grace + 30 s, then `docker kill`. [`host/src/supervisor.ts`] | One slow pull held every other job's start; a start that finished after control's timeout ran a container with a revoked token; a hung `docker stop` stalled the whole host. |
+
 ## Observability (M1 hardening), batch 2
 
 | # | Decision | Reason |
