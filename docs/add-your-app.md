@@ -220,7 +220,7 @@ Same for all three modes, except the reset URL in step 2.
 
    Bootstrap sets it from `ROVERQA_APP_RESET_URL` on every `up`.
 
-3. **Describe the app in the dashboard**, under **Settings → Target app**:
+3. **Describe the app in the dashboard**, under **Settings → Target app** (or the setup wizard's **Target app** step, which opens with the current project's values):
 
    | Field | Set it to |
    |---|---|
