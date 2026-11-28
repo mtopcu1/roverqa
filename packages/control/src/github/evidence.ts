@@ -50,8 +50,6 @@ export interface IssueContext {
   environment: SessionEnvironment | null;
   /** Screen names by id, for the evidence table and the sub-step results. */
   screen_names: ReadonlyMap<string, string>;
-  /** Closest other finding with an issue, if the dedupe looked at one. */
-  closest: { number: number; similarity: number } | null;
 }
 
 export const emptyContext = (): IssueContext => ({
@@ -62,7 +60,6 @@ export const emptyContext = (): IssueContext => ({
   job_id: null,
   environment: null,
   screen_names: new Map(),
-  closest: null,
 });
 
 type ImageRole = 'symptom' | 'symptom_before' | 'repro' | 'step' | 'timing';
@@ -594,9 +591,7 @@ export function issueBody(
       `- Vision check${check.before_image ? ' (before vs after)' : ''}: "${cell(mdEscape(check.question))}" → **${check.answer}**${attempts ? ` (${reproduced}/${attempts})` : ''}`,
     );
   out.push(`- ${actCheckLine(f)}`);
-  out.push(
-    `- Duplicates: ${ctx.closest ? `none (closest: #${ctx.closest.number}, similarity ${ctx.closest.similarity.toFixed(2)})` : 'none'}`,
-  );
+  out.push('- Duplicates: none');
   out.push('', '</details>', '');
 
   // For agents (collapsed)

@@ -170,7 +170,7 @@ function ControlStep() {
             </pre>
           </div>
         )}
-        <ErrorNote error={create.error ?? tokens.error} />
+        <ErrorNote error={create.error ?? revoke.error ?? tokens.error} />
       </Card>
     </>
   );
@@ -484,15 +484,17 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
               }
             />
           </label>
-          <label className="field">
-            Evidence branch
-            <input
-              className="input"
-              disabled={!d.github}
-              value={d.github?.evidence_branch ?? 'rover-evidence'}
-              onChange={(e) => d.github && setD({ ...d, github: { ...d.github, evidence_branch: e.target.value } })}
-            />
-          </label>
+          {/* Evidence goes to a branch of the issue repo: only asked for once there is one. */}
+          {d.github && (
+            <label className="field">
+              Evidence branch
+              <input
+                className="input"
+                value={d.github.evidence_branch}
+                onChange={(e) => d.github && setD({ ...d, github: { ...d.github, evidence_branch: e.target.value } })}
+              />
+            </label>
+          )}
           <label className="field">
             Frozen app clock (ISO, optional)
             <input
@@ -582,7 +584,7 @@ export function Credentials({ projectId }: { projectId: string }) {
         </button>
       </div>
       <div style={{ marginTop: 8 }}>
-        <ErrorNote error={put.error ?? list.error} />
+        <ErrorNote error={put.error ?? del.error ?? list.error} />
       </div>
     </Card>
   );
