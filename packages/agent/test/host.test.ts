@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost, StopRequested } from '../src/host/session.js';
 import { perceptualHash } from '../src/image/png.js';
 import type { MappedSubSteps } from '../src/runtime/dump.js';
+import { RpcFailure } from '../src/transport/client.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
@@ -309,5 +310,59 @@ describe('session host: automatic recording', () => {
     expect(host.doneResult).toEqual({ outcome: 'completed', summary: 'all good' });
     host.requestStop();
     await expect(host.call('look', {})).rejects.toBeInstanceOf(StopRequested);
+  });
+});
+
+describe('control failures', () => {
+  function failing(rpcs: ConstructorParameters<typeof FakeLink>[0]) {
+    const lines: string[] = [];
+    const link = new FakeLink(rpcs);
+    const host = new SessionHost(
+      sessionContext({ log: (m) => lines.push(m) }),
+      new FakeHands(SCREENS.list),
+      new VisionClient(visionEndpoint(vision.url)),
+      link,
+      async () => {},
+    );
+    return { host, link, lines };
+  }
+  const fail = (code: string, message: string) => () => {
+    throw new RpcFailure(code, message);
+  };
+
+  it('an error answer from control is not "offline": the step and the brain say so, and the agent log has it', async () => {
+    const { host, link, lines } = failing({
+      'screen.identify': fail('internal', 'identify broke'),
+      'memory.recall': fail('not_found', 'no such job'),
+    });
+    await host.call('look', {});
+    const step = Step.parse((link.of('step') as { step: unknown }[]).at(-1)!.step);
+    expect(step.screen_at_capture.method).toBe('control_error');
+    const recall = await host.call('recall', {});
+    expect(recall.suggestions.join(' ')).not.toMatch(/unreachable/);
+    expect(recall.suggestions.join(' ')).toMatch(/control answered with an error/i);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/screen\.identify.*identify broke/),
+        expect.stringMatching(/memory\.recall.*no such job/),
+      ]),
+    );
+    // Offline stays the designed degrade.
+    const offline = failing({});
+    await offline.host.call('look', {});
+    expect(Step.parse((offline.link.of('step') as { step: unknown }[]).at(-1)!.step).screen_at_capture.method).toBe('offline');
+  });
+
+  it('a pick whose claim failed is not granted', async () => {
+    const { host } = failing({
+      'screen.identify': memoryMatcher().identify,
+      'steer.pick': fail('internal', 'claims table locked'),
+    } as ConstructorParameters<typeof FakeLink>[0]);
+    await host.call('look', {});
+    const p = await host.call('pick_target', { override: { description: 'the settings page' }, why: 'not explored yet' });
+    expect(p.granted).toBe(false);
+    const offline = failing({ 'screen.identify': memoryMatcher().identify });
+    await offline.host.call('look', {});
+    expect((await offline.host.call('pick_target', { override: { description: 'the settings page' }, why: 'x' })).granted).toBe(false);
   });
 });
