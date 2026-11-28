@@ -244,7 +244,9 @@ describe('changed in this build', () => {
   it('a screen whose elements differ from earlier builds, or that is new in this build, is marked changed', () => {
     const screens = t.ctl.map.screens(project()).filter((x) => (steering().elements(project()).get(x.id) ?? []).length > 0);
     const [a, b] = [screens[0]!, screens[1]!];
+    // Observations are raw and never edited in place; a test that does so invalidates the map, as the seed does.
     t.ctl.db.prepare("UPDATE observations SET build_id = 'b1'").run();
+    t.ctl.map.invalidate(project());
     expect(steering().changedScreens(project(), 'b2').size).toBe(0);
     // Screen a is described again on build b2 with an extra element; b only with what it had.
     const obsOf = (sid: string) =>
@@ -258,6 +260,7 @@ describe('changed in this build', () => {
     da.elements = [...da.elements, { label: 'Export CSV', type: 'button', region: 'header', confidence: 'high', occluded: false }];
     t.ctl.db.prepare("UPDATE observations SET build_id = 'b2', description_json = ? WHERE id = ?").run(JSON.stringify(da), oa.id);
     t.ctl.db.prepare("UPDATE observations SET build_id = 'b2' WHERE id = ?").run(obsOf(b.id).id);
+    t.ctl.map.invalidate(project());
     const changed = steering().changedScreens(project(), 'b2');
     expect(changed.has(a.id)).toBe(true);
     expect(changed.has(b.id)).toBe(false);
