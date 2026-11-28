@@ -87,7 +87,7 @@ function PasswordCard() {
 }
 
 function SessionsCard() {
-  const out = useM('logoutAll', ['getMe']);
+  const out = useM('logoutAll');
   const [confirm, setConfirm] = useState(false);
   return (
     <Section title="Sessions" testId="sessions">

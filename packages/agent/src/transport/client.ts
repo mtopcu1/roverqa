@@ -202,9 +202,9 @@ export class ControlClient extends EventEmitter {
       case 'welcome': {
         this.welcomed = true;
         this.opts.outbox.setIdentity(frame.payload.agent_id, frame.payload.resume_token);
-        // Everything control already stored is acked; resend the rest in seq order.
+        // Everything control already stored is acked (and a wiped buffer renumbered after it); resend the rest.
         const acked = this.opts.outbox.snapshot.acked_seq;
-        this.opts.outbox.ack(frame.payload.last_agent_seq);
+        this.opts.outbox.resumeFrom(frame.payload.last_agent_seq);
         // A welcome alone is no progress: control can close again on the first resent frame (4006), and resetting
         // here made that a reconnect loop once a second. The backoff resets once frames move (here or on an ack).
         if (this.opts.outbox.pendingCount === 0 || this.opts.outbox.snapshot.acked_seq > acked) this.resetBackoff();
