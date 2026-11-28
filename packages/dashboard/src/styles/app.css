@@ -53,6 +53,28 @@ li,
   color: var(--text-muted);
 }
 
+/* Skip link: off screen until it gets keyboard focus, then top left above everything. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--accent-default);
+  color: var(--text-on-accent);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+
+/* The main area takes focus from the skip link: draw its outline inside, so the page edge doesn't clip it. */
+main:focus-visible {
+  outline-offset: -2px;
+}
+
 /* Keyboard focus is always visible. :where() keeps this at zero specificity, so a component's own focus style wins. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent-default);

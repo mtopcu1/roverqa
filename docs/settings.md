@@ -176,6 +176,7 @@ The dashboard follows these rules in every theme:
 |---|---|
 | Text contrast | All text, hints included, keeps 4.5:1 or more on its background (WCAG AA) |
 | Keyboard focus | Every field, button and link shows an accent outline when you reach it with Tab |
+| Skip link | The first Tab on any page shows **Skip to main content**; press Enter to jump past the sidebar |
 | Long text | Long titles, URLs and IDs wrap inside their card. Narrow cells (Runs › Build, the project picker) cut the value short; hover to see all of it |
 
 ## Check it works

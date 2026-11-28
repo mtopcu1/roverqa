@@ -23,6 +23,10 @@ const NAV = [
 export function Layout() {
   return (
     <div className="shell">
+      {/* First Tab stop: jumps past the sidebar. The browser moves focus to <main> (tabIndex -1). */}
+      <a href="#main" className="skip-link">
+        Skip to main content
+      </a>
       <aside className="sidebar">
         <Link to="/" className="brand" aria-label="Rover QA home">
           <BrandLockup size={17} />
@@ -41,7 +45,7 @@ export function Layout() {
           <SystemHealth />
         </div>
       </aside>
-      <main className="main">
+      <main className="main" id="main" tabIndex={-1}>
         <Outlet />
       </main>
       <LaunchSheetHost />
