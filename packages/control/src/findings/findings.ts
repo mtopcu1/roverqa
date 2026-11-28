@@ -204,6 +204,17 @@ export class Findings {
     return f;
   }
 
+  /** Record something that happened to a finding without changing its status (shown in its history). */
+  note(id: string, actor: Actor, note: string): Finding {
+    const cur = this.get(id);
+    this.db
+      .prepare('INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, this.now(), cur.status, cur.status, actor, note);
+    const f = this.get(id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    return f;
+  }
+
   /**
    * Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit, unmerge
    * (duplicate → repro_queued, out of its cluster).

@@ -140,3 +140,9 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | W1 | **`PATCH /projects/{id}` is a true partial update**: the body schema (`ProjectPatch`) has no defaults; control deep-merges objects, replaces arrays only when given, and `null` clears. [`shared/src/config.ts patchSchema`, `control/src/util/merge.ts`] | A partial body used to reset personas, the GitHub target and the reset URL to defaults (seen in a live test). |
 | W2 | **Credential values are masked in screen text, not only in typed text**: the agent replaces each value (4 characters or more) with `{{cred:name}}` in the vision description, step texts, gate explanations and tool replies before they leave `SessionHost`. [`agent/src/masking/credentials.ts`] | An app that shows a value back would otherwise send it to the brain, the map and issue text. Shorter values would match ordinary words. |
+
+## Observability (M1 hardening), batch 2
+
+| # | Decision | Reason |
+|---|---|---|
+| O7 | **A confirmed finding says why it wasn't filed, and a failed auto-file is retried.** When auto-filing is skipped (run or project setting, no repository) or fails, control adds a history note with the reason, without changing the status. The finding page shows it as `Not filed: …`. The 10-minute sweep retries a failed auto-file after 10, 20, 40 and 80 minutes; there are 5 attempts in all. [`control/src/findings/flow.ts retryAutoFile`, `findings.ts note`] | A GitHub error during auto-filing existed only as a control log line, and the finding stayed `confirmed` with no reason and no retry. |

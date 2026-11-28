@@ -186,7 +186,7 @@ export class PipelineView {
   private log(f: Finding): PipelineLogEntry[] {
     const out: PipelineLogEntry[] = f.history.map((h) => ({
       at: h.at,
-      text: `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
+      text: h.from === h.to && h.note ? h.note : `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
     }));
     for (const h of f.repro_analysis?.hypotheses ?? []) {
       const where = stageName(h.layer) ?? h.layer;

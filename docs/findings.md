@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-26
+reviewed: 2026-11-28
 ---
 
 # Findings and GitHub issues
@@ -329,6 +329,8 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Many **Slow response** findings | The app is slow everywhere, or the limit is low for it. Raise `timeouts.slow_response_ms` ([settings](settings.md#set-the-grace-period-and-slow-response-limit)). |
 | A slow dialog was reported as "ignores the first click" | It opened after `grace_ms`. Raise `timeouts.grace_ms` above the slowest expected response. |
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
+| Confirmed finding says `Not filed: skipped: …` | Auto-filing was off for that run or project, or no repository is connected. The reason names which. Use **Create GitHub issue**, or turn on `auto_file` (above). |
+| Confirmed finding says `Not filed: failed (attempt <N>/5): GitHub: …` | Fix the GitHub cause it names (rows below). Control retries after 10, 20, 40 and 80 minutes. After the 5th failure, use **Create GitHub issue**. |
 | `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
 | "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
 | `GitHub: the token for <OWNER>/<REPO> was rejected (401 …)` | The token expired or the app was removed. **Connect GitHub** again, or save a new token. |

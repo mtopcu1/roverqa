@@ -65,6 +65,10 @@ export interface FlowDeps {
 
 const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
+/** History note of a failed auto-file; the sweep retries after AUTO_FILE_BACKOFF_MS, doubling, AUTO_FILE_ATTEMPTS in all. */
+const AUTO_FILE_FAILED = 'auto-file failed';
+const AUTO_FILE_ATTEMPTS = 5;
+const AUTO_FILE_BACKOFF_MS = 10 * 60_000;
 /**
  * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
  * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
@@ -381,16 +385,54 @@ export class FindingsPipeline implements FindingsFlow {
    * File a confirmed finding automatically? The run it was found in decides (Launch sheet, `Run.file_issues`); without
    * a choice there (null, or a finding outside a run) the project's `github.auto_file`. Never without a repository.
    */
-  private autoFile(f: Finding): boolean {
+  private autoFile(f: Finding): { file: true } | { file: false; why: string } {
     const project = this.d.store.project(f.project_id);
-    if (!project.github) return false;
+    if (!project.github) return { file: false, why: 'no GitHub repository is connected (Settings → GitHub & issues)' };
     const run = one<{ file_issues: number | null }>(
       this.d.db,
       'SELECT r.file_issues FROM sessions s JOIN jobs j ON j.id = s.job_id JOIN runs r ON r.id = j.run_id WHERE s.id = ?',
       f.reported_session_id,
     );
-    if (run && run.file_issues !== null) return run.file_issues === 1;
-    return project.github.auto_file ?? false;
+    if (run && run.file_issues !== null)
+      return run.file_issues === 1 ? { file: true } : { file: false, why: 'the run was launched with "File issues" off' };
+    return project.github.auto_file
+      ? { file: true }
+      : { file: false, why: 'auto-file is off for this project (Settings → GitHub & issues)' };
+  }
+
+  /** File a confirmed finding; a failure is recorded on the finding (the sweep retries it, AUTO_FILE_BACKOFF_MS). */
+  private async autoFileNow(id: string, attempt: number): Promise<void> {
+    try {
+      await this.file(id, null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const last = attempt >= AUTO_FILE_ATTEMPTS;
+      this.f.note(
+        id,
+        'control',
+        `${AUTO_FILE_FAILED} (attempt ${attempt}/${AUTO_FILE_ATTEMPTS}): ${msg}`.slice(0, 480) +
+          (last ? '; no more retries: fix the cause, then use Create GitHub issue' : ''),
+      );
+      this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: id, attempt, error: msg });
+    }
+  }
+
+  /** Confirmed findings whose last auto-file attempt failed and whose backoff has passed. */
+  private async retryAutoFile(): Promise<void> {
+    const now = this.d.clock.now().getTime();
+    const rows = all<{ id: string }>(this.d.db, "SELECT id FROM findings WHERE status = 'confirmed' ORDER BY updated_at");
+    for (const r of rows) {
+      const f = this.f.get(r.id);
+      const since = f.history.findLastIndex((h) => h.to === 'confirmed' && h.from !== 'confirmed');
+      const failures = f.history.slice(since + 1).filter((h) => h.note?.startsWith(AUTO_FILE_FAILED));
+      const lastEvent = f.history.at(-1);
+      if (failures.length === 0 || failures.length >= AUTO_FILE_ATTEMPTS || lastEvent !== failures.at(-1)) continue;
+      if (now - Date.parse(lastEvent!.at) < AUTO_FILE_BACKOFF_MS * 2 ** (failures.length - 1)) continue;
+      if (!this.autoFile(f).file) continue;
+      await this.serial(f.id, async () => {
+        if (this.f.get(f.id).status === 'confirmed') await this.autoFileNow(f.id, failures.length + 1);
+      });
+    }
   }
 
   private async afterReproduced(id: string): Promise<void> {
@@ -403,13 +445,9 @@ export class FindingsPipeline implements FindingsFlow {
       return;
     }
     this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
-    if (this.autoFile(f)) {
-      try {
-        await this.file(f.id, null);
-      } catch (e) {
-        this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: f.id, error: String(e) });
-      }
-    }
+    const auto = this.autoFile(f);
+    if (auto.file) await this.autoFileNow(f.id, 1);
+    else this.f.note(f.id, 'control', `auto-file skipped: ${auto.why}; use Create GitHub issue`);
     // The layers that verified it already found the shortest path; only a finding verified without them (an older
     // job in flight at an upgrade) is analysed now, after confirmation and filing.
     try {
@@ -535,6 +573,7 @@ export class FindingsPipeline implements FindingsFlow {
 
   /** Retry policy (decision F3): retry flaky/not_reproduced after the wait, drop after the policy's rounds. */
   async sweep(): Promise<void> {
+    await this.retryAutoFile();
     const policy = this.d.policy();
     const cutoff = this.d.clock.now().getTime() - policy.retry_unconfirmed_after_hours * 3_600_000;
     const rows = all<Row>(

@@ -61,7 +61,10 @@ export function fixturePipeline(
       attempts: done
         .filter((x) => x.ended_at)
         .map((x, i) => ({ index: i + 1, outcome: x.outcome, reason: x.reason ?? x.note ?? null, ended_at: x.ended_at })),
-      log: f.history.slice(-20).map((h) => ({ at: h.at, text: `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}` })),
+      log: f.history.slice(-20).map((h) => ({
+        at: h.at,
+        text: h.from === h.to && h.note ? h.note : `${h.from ? `${h.from} → ` : ''}${h.to}${h.note ? `: ${h.note}` : ''}`,
+      })),
     };
   };
   const otherJobs = data.jobs.filter((j) => !j.finding_id && (j.status === 'queued' || ACTIVE.includes(j.status)));

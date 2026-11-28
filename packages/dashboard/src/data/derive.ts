@@ -289,6 +289,8 @@ export function findingReason(
       // No attempt reached the trigger: a warning, not a verdict. The reason says what got in the way.
       return `Inconclusive: ${f.inconclusive_reason?.trim() || note || 'no attempt reached the trigger'}`;
     case 'confirmed':
+      // Why it wasn't filed automatically (skipped, or the last auto-file attempt failed).
+      return note?.startsWith('auto-file ') ? `Not filed: ${note.replace(/^auto-file /, '')}` : null;
     case 'filed':
       return null;
     default:
