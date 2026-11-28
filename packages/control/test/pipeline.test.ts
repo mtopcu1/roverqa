@@ -220,6 +220,17 @@ describe('pipeline view', () => {
     expect(t.ctl.pipeline.build(P).findings[0]!.stage).toMatchObject({ kind: 'analysis', stage: 'inferred', action: 'replay' });
   });
 
+  it('a job whose finding is gone is left out instead of breaking the view and its live update', async () => {
+    const a = await finding('A');
+    reproJob(a);
+    const orphan = reproJob(a);
+    t.ctl.db.pragma('foreign_keys = OFF');
+    t.ctl.db.prepare("UPDATE jobs SET finding_id = 'fnd_gone0001' WHERE id = ?").run(orphan.id);
+    t.ctl.db.pragma('foreign_keys = ON');
+    expect(t.ctl.pipeline.build(P).findings.map((f) => f.finding_id)).toEqual([a]);
+    expect(() => t.ctl.pipeline.flush(P)).not.toThrow();
+  });
+
   it('the full-path replay (the safety net) is a repro, not an analysis', async () => {
     const a = await finding('Full path');
     const job = reproJob(a);

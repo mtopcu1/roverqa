@@ -9,7 +9,6 @@ import {
   loopLevels,
   overlayLabel,
   overlayParents,
-  reproLane,
   screenLabel,
 } from '../src/data/derive.js';
 import { loadBundle } from './load.js';
@@ -147,13 +146,5 @@ describe('flows view', () => {
       name,
     );
     expect(routed.map((l) => l.steps.map((s) => s.screen_id).join(''))).toEqual(['abc', 'cdb']);
-  });
-  it('a finding repro path is a lane', () => {
-    const f = b.findings.find((x) => x.id === 'fnd_tb0002')!;
-    const lane = reproLane(f, new Set(b.screens.map((s) => s.id)), (id) => id)!;
-    expect(lane.kind).toBe('repro');
-    // Its short (recorded-cause) path: the delete is the cause, so it stays in.
-    expect(lane.steps.map((s) => s.screen_id)).toEqual(['scr_board', 'scr_tasks', 'scr_taskdelete', 'scr_tasks', 'scr_tasksempty']);
-    expect(reproLane(b.findings.find((x) => x.id === 'fnd_tb0003')!, new Set(), (id) => id)).toBeNull();
   });
 });

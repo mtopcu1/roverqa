@@ -7,7 +7,7 @@ import { NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js'
 export function DataSection() {
   const health = useQ('getHealthChecks', {}, { refetchInterval: 60_000 });
   const settings = useQ('getSettings', {});
-  const save = useM('updateSettings', ['getSettings', 'getHealthChecks']);
+  const save = useM('updateSettings');
   const [e, setE, dirty] = useDraft<EmbedderConfig>(settings.data?.embedder);
   const control = health.data?.checks.find((c) => c.kind === 'control');
   const embedder = health.data?.checks.find((c) => c.kind === 'embedder');
