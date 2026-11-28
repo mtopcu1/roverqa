@@ -2,8 +2,8 @@
 // that keeps the query cache fresh.
 import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step } from '@roverqa/shared';
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
-import type { Api, CallArgs } from './api.js';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { Api, CallArgs, LiveStatus } from './api.js';
 import { withFinding } from './file-issue.js';
 import { invalidateAfter } from './freshness.js';
 
@@ -193,15 +193,38 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
   }
 }
 
-/** Subscribe to the project's live feed for the lifetime of the app. */
+const OPEN: LiveStatus = { state: 'open', retry_in_ms: null };
+const noStore = () => () => {};
+
+/** The live feed's state; always `open` for an Api without one (fixture mode). */
+export function useLiveStatus(): LiveStatus {
+  const { api } = useApiCtx();
+  const store = api.liveStatus;
+  return useSyncExternalStore(store?.subscribe ?? noStore, store ? store.get : () => OPEN);
+}
+
+/**
+ * Subscribe to the project's live feed for the lifetime of the app. While the feed is down a banner says so; when it
+ * closed because the session ended, the session is checked again so the sign-in form comes back.
+ */
 export function LiveBridge() {
   const { api, projectId } = useApiCtx();
   const qc = useQueryClient();
+  const live = useLiveStatus();
   useEffect(() => {
     if (!projectId) return;
     return api.subscribe(projectId, (e) => applyLiveEvent(qc, e));
   }, [api, projectId, qc]);
-  return null;
+  useEffect(() => {
+    if (live.state === 'signed_out') void qc.invalidateQueries({ queryKey: ['getMe'] });
+  }, [live.state, qc]);
+  if (live.state !== 'down') return null;
+  const secs = Math.max(1, Math.round((live.retry_in_ms ?? 0) / 1000));
+  return (
+    <div className="notice warn live-banner" role="status" data-testid="live-banner">
+      Live updates paused: the connection to control closed. Retrying in {secs} s. Pages still load; check that control is running.
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------ pipeline

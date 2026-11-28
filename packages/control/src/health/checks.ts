@@ -256,7 +256,36 @@ export function checkAgents(d: CheckDeps): CheckResult {
       metric,
       fix: `docker logs --tail 50 <AGENT_CONTAINER>   # agent ${stale[0]!.name} misses heartbeats`,
     };
+  const stalled = stalledJobs(d, now);
+  if (stalled.length > 0) {
+    const s = stalled[0]!;
+    return {
+      status: 'warn',
+      detail: `${detail} · ${stalled.map((j) => `job ${j.id} on ${j.agent}: no step for ${j.minutes} min`).join(', ')}`,
+      metric,
+      fix: `The agent is connected but job ${s.id} makes no progress (a hung brain or browser). Open Live to see its last step, then Stop the job on the Queue page; its agent log says why.`,
+    };
+  }
   return { status: 'ok', detail, metric };
+}
+
+/** A running job with no step (and no start) for this long is reported as stalled on the Agents row. */
+export const STALL_WARN_MS = 10 * 60_000;
+
+/** Running exploration jobs whose last step (or start, before the first one) is older than STALL_WARN_MS. */
+function stalledJobs(d: CheckDeps, now: number): { id: string; agent: string; minutes: number }[] {
+  const rows = all<{ id: string; agent: string | null; started_at: string | null; last_step: string | null }>(
+    d.db,
+    `SELECT j.id, a.name AS agent, j.started_at, (SELECT MAX(s.ended_at) FROM steps s WHERE s.job_id = j.id) AS last_step
+       FROM jobs j LEFT JOIN agents a ON a.id = j.agent_id
+      WHERE j.status = 'running' AND j.kind != 'repro'`,
+  );
+  return rows.flatMap((r) => {
+    const since = r.last_step ?? r.started_at;
+    if (!since) return [];
+    const idle = now - Date.parse(since);
+    return idle > STALL_WARN_MS ? [{ id: r.id, agent: r.agent ?? 'an agent', minutes: Math.floor(idle / 60_000) }] : [];
+  });
 }
 
 // ------------------------------------------------------------------------------------------- brain
