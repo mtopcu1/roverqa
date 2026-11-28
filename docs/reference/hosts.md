@@ -33,9 +33,9 @@ sequenceDiagram
 | Direction | Message | Meaning |
 |---|---|---|
 | supervisor → control | `host.hello` | Identity, version, Docker info, containers |
-| supervisor → control | `host.status` | Resources, slots, `draining`, full container list |
+| supervisor → control | `host.status` | Resources, Docker state, full container list. Slots and draining are control's; the supervisor doesn't enforce them |
 | supervisor → control | `agents.started`, `agent.exited` | Container lifecycle per job |
-| supervisor → control | `doctor.result`, `update.result`, `log` | Answers and logs |
+| supervisor → control | `doctor.result`, `update.result`, `log` | Answers. Every supervisor warning and error also goes to control's log as `log` (`host: <message>`, with the host id) |
 | control → supervisor | `host.welcome` / `host.reject` | Handshake (`bad_token`, `version_unsupported`, `revoked`, `protocol_error`) |
 | control → supervisor | `host.config` | Max agents, agent image, draining |
 | control → supervisor | `agents.start`, `agents.stop` | Start one container per job; stop with a grace period |

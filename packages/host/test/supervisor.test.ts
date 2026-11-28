@@ -530,6 +530,16 @@ describe('exit reporting', () => {
     expect(ws.of('agent.exited')).toHaveLength(1);
   });
 
+  it("warnings go to control as log frames too, so they show in control's log", async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
+    docker.removeFails.add(stuck.Id);
+    sup.heartbeat();
+    await sup.idle();
+    expect(ws.of('log').map((m) => m.payload)).toEqual([{ level: 'warn', message: expect.stringContaining('could not remove') }]);
+  });
+
   it('a socket that closes mid-status loses no exit: the container stays and the exit is reported after reconnect', async () => {
     const { docker, connect, sup } = setup();
     const first = await connect(undefined, [JOB_A]);

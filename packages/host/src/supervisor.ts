@@ -72,7 +72,10 @@ export interface HostSocket {
 export interface SupervisorOptions {
   /** Control's URL as this host reaches it. */
   controlUrl: string;
-  /** URL agent containers dial; default: the control_url control sends with each job. */
+  /**
+   * URL agent containers dial. Default: `controlUrl`, the URL this host reaches control at. The `control_url` in
+   * agents.start (control's public URL) is not used: from a host's network it is often not the right address.
+   */
   agentControlUrl?: string | null;
   /** Single-use join token; only needed until the credential is stored. */
   joinToken?: string | null;
@@ -180,6 +183,11 @@ export class Supervisor {
   }
   private log(level: Level, msg: string, extra?: Record<string, unknown>) {
     this.o.log?.(level, msg, extra);
+    // Warnings and errors also go to control (its log names the host), while the socket is open.
+    if (level === 'warn' || level === 'error') {
+      const detail = typeof extra?.error === 'string' ? `: ${extra.error}` : '';
+      this.send('log', { level, message: `${msg}${detail}`.slice(0, 2000) });
+    }
   }
   get hostId(): string | null {
     return this.cred?.host_id ?? null;
