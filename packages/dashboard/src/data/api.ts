@@ -60,7 +60,7 @@ function liveStatusStore(): LiveStatusStore & { set(s: LiveStatus): void } {
 }
 
 /** Reconnect delays after the feed closed for good: 1 s, doubling, at most 30 s. */
-export const LIVE_RETRY_MS = { first: 1000, max: 30_000 };
+const LIVE_RETRY_MS = { first: 1000, max: 30_000 };
 
 /** A field control rejected: its dotted path in the request body and why (`details` of a 400 "validation failed"). */
 export interface FieldError {

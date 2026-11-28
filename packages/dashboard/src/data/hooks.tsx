@@ -197,7 +197,7 @@ const OPEN: LiveStatus = { state: 'open', retry_in_ms: null };
 const noStore = () => () => {};
 
 /** The live feed's state; always `open` for an Api without one (fixture mode). */
-export function useLiveStatus(): LiveStatus {
+function useLiveStatus(): LiveStatus {
   const { api } = useApiCtx();
   const store = api.liveStatus;
   return useSyncExternalStore(store?.subscribe ?? noStore, store ? store.get : () => OPEN);
