@@ -48,8 +48,10 @@ jobs:
       # sudo apt: self-hosted runners are expected to have the system libraries already, as for the e2e job.
       - name: Install Chromium for the agent's browser tests
         run: pnpm --filter @roverqa/agent exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
+      # Four packages at once are too much for a 4-core hosted runner: the test processes get SIGKILLed (out of memory) and the
+      # dashboard's timing-sensitive tests fail. One package at a time there; self-hosted runners keep running them in parallel.
       - name: Test
-        run: pnpm test
+        run: pnpm -r --workspace-concurrency=${{ runner.environment == 'github-hosted' && '1' || '4' }} test
 
   links:
     # Relative links and #anchors in every Markdown file. Offline: no network calls, external URLs are skipped.
