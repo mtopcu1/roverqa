@@ -7,9 +7,8 @@
 //   a job container that exited → agent.exited, once per container id, then removed (only after the frame went out)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
-import { join } from 'node:path';
 import {
   type AgentContainer,
   type AgentLaunch,
@@ -27,6 +26,7 @@ import {
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
+import { CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError, imageRepository } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 
@@ -103,12 +103,7 @@ export interface SupervisorOptions {
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
 }
 
-interface Credential {
-  host_id: string;
-  host_name: string;
-  credential: string;
-  control_url: string;
-}
+type Credential = StoredCredential;
 
 /** Fatal: retrying won't help (revoked, bad credential, used join token). */
 export class FatalError extends Error {}
@@ -165,9 +160,11 @@ export class Supervisor {
   /** Set once self-update started a replacement: don't reconnect. */
   replaced = false;
   private readonly stateDir: string;
+  private readonly store: CredentialStore;
 
   constructor(private o: SupervisorOptions) {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
+    this.store = new CredentialStore(this.stateDir);
   }
 
   private lastHeard = 0;
@@ -186,25 +183,31 @@ export class Supervisor {
 
   // ------------------------------------------------------------------------------------------- enrollment
 
-  private credFile() {
-    return join(this.stateDir, 'credential.json');
-  }
-
-  /** The stored host credential, or a join (exchanging the join token) on first start. */
+  /**
+   * The stored host credential, or a join (exchanging the join token) on first start. A file that can't be read is
+   * set aside and treated as missing: the host joins again if it has a join token.
+   */
   async credential(): Promise<Credential> {
     if (this.cred) return this.cred;
-    if (existsSync(this.credFile())) {
-      const c = JSON.parse(readFileSync(this.credFile(), 'utf8')) as Credential;
+    const stored = this.store.read();
+    let unreadable: string | null = null;
+    if (stored.state === 'ok') {
+      const c = stored.credential;
       if (c.control_url === this.o.controlUrl) {
         this.cred = c;
         return c;
       }
       this.log('warn', 'stored credential is for another control URL; joining again', { stored: c.control_url });
+    } else if (stored.state === 'corrupt') {
+      unreadable = this.store.setAside();
+      this.log('warn', 'the stored host credential is unreadable; set aside, joining again', { error: stored.error, moved_to: unreadable });
     }
     const joinToken = this.joinToken();
     if (!joinToken) {
       throw new FatalError(
-        'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
+        unreadable
+          ? `the stored host credential was unreadable (moved to ${unreadable}) and no join token is set. Create a new join token in the dashboard (Hosts → Add host) or remove the host and add it again.`
+          : 'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
       );
     }
     const docker = await this.dockerState(null);
@@ -227,9 +230,7 @@ export class Supervisor {
     }
     const j = HostJoinResponse.parse(body);
     const c: Credential = { host_id: j.host_id, host_name: j.host_name, credential: j.credential, control_url: this.o.controlUrl };
-    mkdirSync(this.stateDir, { recursive: true });
-    writeFileSync(this.credFile(), JSON.stringify(c), { mode: 0o600 });
-    chmodSync(this.credFile(), 0o600);
+    this.store.write(c);
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
     this.cred = c;
     this.joinedNow = true;
@@ -251,7 +252,7 @@ export class Supervisor {
    */
   private forgetCredentialForRejoin(): boolean {
     if (this.joinedNow || !this.joinToken()) return false;
-    rmSync(this.credFile(), { force: true });
+    this.store.forget();
     this.cred = null;
     this.log('warn', 'control does not know the stored host credential; joining again with the join token');
     return true;

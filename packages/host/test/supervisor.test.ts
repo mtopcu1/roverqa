@@ -120,6 +120,23 @@ describe('enrollment', () => {
     expect(joins).toHaveLength(1);
   });
 
+  it('an unreadable stored credential is set aside and the host joins again with its join token', async () => {
+    const { make, joins, stateDir, logs } = setup();
+    writeFileSync(join(stateDir, 'credential.json'), '{"host_id":"hst_01JHOSTAAAA'); // a write cut short
+    const c = await make('rqj_jointoken').credential();
+    expect(c.host_id).toBe(HOST);
+    expect(joins).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(stateDir, 'credential.json'), 'utf8')).credential).toBe('rqh_secretcredential');
+    expect(logs.join('\n')).toContain('unreadable');
+  });
+
+  it('an unreadable stored credential without a join token is a clear fatal error', async () => {
+    const { make, stateDir } = setup();
+    writeFileSync(join(stateDir, 'credential.json'), 'not json');
+    await expect(make(null).credential()).rejects.toThrow(FatalError);
+    await expect(make(null).credential()).rejects.toThrow(/join token/);
+  });
+
   it('a used or expired join token is fatal (no retry loop)', async () => {
     const { sup } = setup({ joinStatus: 401 });
     await expect(sup.credential()).rejects.toThrow(FatalError);
