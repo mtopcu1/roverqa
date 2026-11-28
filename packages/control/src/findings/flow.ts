@@ -65,6 +65,8 @@ export interface FlowDeps {
 
 const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
+/** reconcile leaves a finding alone this long after its last change. */
+export const RECONCILE_GRACE_MS = 10 * 60_000;
 /**
  * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
  * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
@@ -341,7 +343,7 @@ export class FindingsPipeline implements FindingsFlow {
     if (f.status !== 'repro_running') return;
     if (v.status === 'reproduced') {
       this.f.transition(f.id, 'reproduced', 'control', v.summary);
-      await this.afterReproduced(f.id);
+      await this.confirmReproduced(f.id);
     } else if (v.status === 'inconclusive') {
       this.f.transition(f.id, 'inconclusive', 'control', v.summary, v.reason);
     } else {
@@ -371,7 +373,7 @@ export class FindingsPipeline implements FindingsFlow {
       this.f.transition(f.id, 'inconclusive', 'control', v.reason, v.reason);
     } else if (v.status === 'reproduced') {
       this.f.transition(f.id, 'reproduced', 'control', summary);
-      await this.afterReproduced(f.id);
+      await this.confirmReproduced(f.id);
     } else {
       this.f.transition(f.id, v.status === 'partial' ? 'flaky' : 'not_reproduced', 'control', summary);
     }
@@ -391,6 +393,20 @@ export class FindingsPipeline implements FindingsFlow {
     );
     if (run && run.file_issues !== null) return run.file_issues === 1;
     return project.github.auto_file ?? false;
+  }
+
+  /**
+   * The steps after "reproduced" (dedupe, confirm, auto-file). A throw there (an embedder outage) is recorded on the
+   * finding's history; it stays reproduced and the sweep runs the steps again (reconcile).
+   */
+  private async confirmReproduced(id: string): Promise<void> {
+    try {
+      await this.afterReproduced(id);
+    } catch (e) {
+      const note = `confirmation step failed: ${e instanceof Error ? e.message : String(e)}; the sweep retries it`;
+      this.log('warn', 'confirmation of a reproduced finding failed; the sweep retries it', { finding_id: id, error: String(e) });
+      this.f.note(id, 'control', note);
+    }
   }
 
   private async afterReproduced(id: string): Promise<void> {
@@ -533,8 +549,27 @@ export class FindingsPipeline implements FindingsFlow {
     }
   }
 
+  /**
+   * Finish what a throw left half-way (the sweep runs this): a finding left in `reproduced` (its confirmation step
+   * threw) runs that step again, RECONCILE_GRACE_MS after its last change. One finding's failure does not stop the rest.
+   */
+  async reconcile(): Promise<void> {
+    const cutoff = this.d.clock.now().getTime() - RECONCILE_GRACE_MS;
+    for (const r of all<Row>(this.d.db, "SELECT id, updated_at FROM findings WHERE status = 'reproduced'")) {
+      if (Date.parse(r.updated_at) > cutoff) continue;
+      try {
+        await this.serial(r.id, async () => {
+          if (this.f.get(r.id).status === 'reproduced') await this.confirmReproduced(r.id);
+        });
+      } catch (e) {
+        this.log('error', 'reconcile: confirming a reproduced finding failed', { finding_id: r.id, error: String(e) });
+      }
+    }
+  }
+
   /** Retry policy (decision F3): retry flaky/not_reproduced after the wait, drop after the policy's rounds. */
   async sweep(): Promise<void> {
+    await this.reconcile();
     const policy = this.d.policy();
     const cutoff = this.d.clock.now().getTime() - policy.retry_unconfirmed_after_hours * 3_600_000;
     const rows = all<Row>(

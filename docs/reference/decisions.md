@@ -128,6 +128,12 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | S6 | Picks are attributed findings by time: a finding belongs to its job's latest pick before it was reported. | R2 compares findings per override vs per shortlist pick without extra fields on findings. |
 | S7 | Discovery randomness default **20 %** (supersedes R3's 15 %), set in the contract with the steering RPC registration. Each shortlist slot is a score-weighted random draw with that probability. | Spec §21.9 ("~20 % of targets"). |
 
+## M1 hardening: verification recovery
+
+| # | Decision | Reason |
+|---|---|---|
+| VR1 | **A throw after "reproduced" never strands the finding.** The steps after it (dedupe, confirm, auto-file) run in a guard: a throw adds a history note ("confirmation step failed: …; the sweep retries it") and the finding stays `reproduced`; the sweep runs the steps again after 10 minutes. [`control/src/findings/flow.ts` `confirmReproduced`] | An embedder outage left a 3/3-reproduced finding in `reproduced` for good, with only a log line. `reproduced` → `inconclusive` is not a transition, and the verdict was right. |
+
 ## Agent image
 
 | # | Decision | Reason |

@@ -204,6 +204,18 @@ export class Findings {
     return f;
   }
 
+  /** A history entry without a status change (a step that failed and is retried). The same note twice is kept once. */
+  note(id: string, actor: Actor, note: string): Finding {
+    const cur = this.get(id);
+    if (cur.history.at(-1)?.note === note) return cur;
+    this.db
+      .prepare('INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, this.now(), cur.status, cur.status, actor, note);
+    const f = this.get(id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    return f;
+  }
+
   /**
    * Dashboard actions: retry_repro → repro_queued, reject → rejected, mark_known_limit → known_limit, unmerge
    * (duplicate → repro_queued, out of its cluster).
