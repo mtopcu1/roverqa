@@ -86,24 +86,31 @@ export class Dedupe {
 
   /**
    * Best earlier finding this one duplicates, or null. `targets` limits which statuses count as originals.
-   * Earlier = reported before (ties by id), so two concurrent reports never point at each other.
+   * Earlier = reported before (ties by id), so two concurrent reports never point at each other. `later` also lets
+   * later findings in those statuses count: an earlier report verified after a later one was already confirmed
+   * (frames buffered on a reconnecting agent) is a sighting of it, not a second bug.
    */
   async find(
     f: Finding,
     threshold: number,
     loadFinding: (id: string) => Finding,
     targets: readonly FindingStatus[] = DEDUPE_TARGET_STATUSES,
+    later: readonly FindingStatus[] = [],
   ): Promise<DedupeMatch | null> {
+    const marks = (xs: readonly FindingStatus[]) => xs.map(() => '?').join(',');
+    const earlier = '(reported_at < ? OR (reported_at = ? AND id < ?))';
     const cands = all<Row>(
       this.db,
-      `SELECT id FROM findings WHERE project_id = ? AND id != ? AND status IN (${targets.map(() => '?').join(',')})
-         AND (reported_at < ? OR (reported_at = ? AND id < ?)) ORDER BY reported_at, id`,
+      `SELECT id FROM findings WHERE project_id = ? AND id != ?
+         AND ((status IN (${marks(targets)}) AND ${earlier})${later.length ? ` OR (status IN (${marks(later)}) AND NOT ${earlier})` : ''})
+         ORDER BY reported_at, id`,
       f.project_id,
       f.id,
       ...targets,
       f.reported_at,
       f.reported_at,
       f.id,
+      ...(later.length ? [...later, f.reported_at, f.reported_at, f.id] : []),
     )
       .map((r) => loadFinding(r.id as string))
       // A slow response is never a duplicate of a bug on the same element, and vice versa.
