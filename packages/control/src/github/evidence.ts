@@ -20,13 +20,12 @@ import {
   REPRO_LAYER_UI,
   type ReproLayer,
   type ReproStep,
-  replayRound,
+  responseRows,
   SEVERITY_MEANING,
   type SessionEnvironment,
   type Severity,
 } from '@roverqa/shared';
 import { trimToStateChanges } from '../findings/repro-plan.js';
-import { seconds } from '../findings/timing.js';
 import type { EvidenceFile } from './client.js';
 
 /** Recorded step screenshots committed at most (the last ones, nearest the symptom). */
@@ -190,51 +189,20 @@ function afterSecondClick(f: Finding, s: ReproStep): boolean {
   return !!s.trigger && (r === 'second_click' || r === 'none');
 }
 
-/** " · load 0.42": the host load a measurement was taken at (1-minute load average per CPU); '' when not recorded. */
-function loadText(load: number | undefined): string {
-  return load === undefined ? '' : ` · load ${load.toFixed(2)}`;
-}
-
-/** A replay's measurement; a second-click replay also says what the second click did; the host load it was measured at. */
-function measuredText(
-  r: { response_ms: number | null; second_click_ms?: number | null; grace_ms: number; host_load?: number },
-  at: (ms: number | null) => string,
-): string {
-  const load = loadText(r.host_load);
-  // A first-click replay whose element changed only after the grace period: a slow response, no second click made.
-  if (r.second_click_ms === undefined && r.response_ms !== null && r.response_ms > r.grace_ms)
-    return `${at(r.response_ms)} (after the grace period; no second click)${load}`;
-  if (r.second_click_ms === undefined) return `${at(r.response_ms)}${load}`;
-  const second = r.second_click_ms === null ? 'no change either' : `first change after ${r.second_click_ms} ms`;
-  return `${at(r.response_ms)}; second click: ${second}${load}`;
-}
-
 /** "Response time" lines: what was measured at discovery and on each replay, against the grace period and the limit. */
 export function responseSection(f: Finding): string[] | null {
-  const t = f.timing;
-  if (!t) return null;
-  const d = t.discovery;
-  const kind = findingKind(f);
-  const at = (ms: number | null) => (ms == null ? `no change within ${seconds(d.grace_ms)}` : `first change after ${ms} ms`);
-  const discovery =
-    d.reaction === 'second_click'
-      ? `no change within ${seconds(d.grace_ms)}; a second click on the same element worked`
-      : d.reaction === 'none'
-        ? `no change within ${seconds(d.grace_ms)}, also not after a second click`
-        : at(d.response_ms);
-  const out = ['### Response time', '| Run | Measured |', '|---|---|', `| Discovery | ${discovery}${loadText(d.host_load)} |`];
+  const d = f.timing?.discovery;
+  if (!d) return null;
+  const cell = (t: string) => t.replaceAll('|', '/');
+  const out = ['### Response time', '| Run | Measured |', '|---|---|'];
   let group: string | null = null;
-  f.repro_attempts
-    .filter((a) => a.outcome !== null && a.outcome !== 'error')
-    .forEach((a, i) => {
-      // Replays grouped per repro round (layer and hypothesis), so "Replay 1" is never ambiguous.
-      const round = replayRound(f.repro_analysis, a.job_id);
-      if (round && round !== group) out.push(`| **${round.replaceAll('|', '/')}** | |`);
-      group = round;
-      const ms = a.response ? measuredText(a.response, at) : 'not measured';
-      out.push(`| Replay ${(a.index ?? i) + 1} | ${ms}${a.outcome === 'reproduced' ? ' (reproduced)' : ''} |`);
-    });
-  const limit = kind === 'slow_response' ? `; slow from ${d.slow_response_ms} ms` : '';
+  for (const r of responseRows(f)) {
+    // Replays grouped per repro round (layer and hypothesis), so "Replay 1" is never ambiguous.
+    if (r.group && r.group !== group) out.push(`| **${cell(r.group)}** | |`);
+    group = r.group;
+    out.push(`| ${r.run} | ${cell(r.measured)}${r.reproduced ? ' (reproduced)' : ''} |`);
+  }
+  const limit = findingKind(f) === 'slow_response' ? `; slow from ${d.slow_response_ms} ms` : '';
   out.push('', `_Grace period ${d.grace_ms} ms, checked every ${d.check_ms} ms${limit}._`);
   return out;
 }

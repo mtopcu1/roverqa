@@ -210,6 +210,23 @@ describe('enrollment', () => {
     await expect(done).resolves.toBe(1000);
   });
 
+  it('a frame that breaks the protocol is not sent: an error is logged and the socket stays open', async () => {
+    const { sup, sockets, logs } = setup();
+    // A measuring bug: a load share over 100 %. Control would close the socket on this hello.
+    const bad = { ...resources, cpu_load_pct: 150 };
+    (sup as unknown as { o: { resources: () => HostResources } }).o.resources = () => bad;
+    const done = sup.connect();
+    await until(() => sockets.length === 1);
+    const ws = sockets[0]!;
+    ws.open();
+    await sup.idle();
+    expect(ws.of('host.hello')).toEqual([]);
+    expect(ws.closed).toBeNull();
+    expect(logs.some((l) => l.startsWith('error host.hello frame not sent'))).toBe(true);
+    ws.serverClose(1000);
+    await expect(done).resolves.toBe(1000);
+  });
+
   it('revoked (4005) and bad credential (4001) stop the supervisor', async () => {
     const { sup, sockets } = setup();
     const done = sup.connect();
