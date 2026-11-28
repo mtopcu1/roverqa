@@ -192,5 +192,6 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | Job fails with `Claude token missing or invalid`, agent logs `claude` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
+| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run checks**. |
 
 More: [troubleshooting.md](troubleshooting.md).

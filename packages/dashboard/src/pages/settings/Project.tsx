@@ -17,7 +17,7 @@ function useProject() {
 export function TargetSection() {
   const project = useProject();
   const p = project.data;
-  const update = useM('updateProject', ['getProject', 'listProjects', 'getHealthChecks']);
+  const update = useM('updateProject');
   const [d, setD, dirty] = useDraft<Target>(
     p ? { name: p.name, target: p.target, pinning: p.pinning, known_limits: p.known_limits } : undefined,
   );

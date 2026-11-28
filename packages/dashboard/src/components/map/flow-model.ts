@@ -49,7 +49,7 @@ export interface Track {
 }
 
 /** A path of repro steps as a lane track (screens only; consecutive repeats collapse). */
-export function pathTrack(path: readonly ReproStep[], known: ReadonlySet<string>, nameOf: (id: string) => string): Track {
+function pathTrack(path: readonly ReproStep[], known: ReadonlySet<string>, nameOf: (id: string) => string): Track {
   const seq = path
     .filter((r) => r.expected_screen_id && known.has(r.expected_screen_id))
     .map((r) => ({ screen_id: r.expected_screen_id!, step_id: r.source_step_id ?? null }));
