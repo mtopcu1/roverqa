@@ -313,6 +313,9 @@ export class Control {
 
   /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
   startFindingsSweep(everyMs = 10 * 60_000): void {
+    // Once now: finish verifications a crash or a throw left half-way (stored verdicts, repro jobs that ended unseen).
+    if (!this.sweepTimer)
+      this.findingsFlow.reconcile().catch((e) => this.log('error', 'findings reconcile at start failed', { error: String(e) }));
     this.sweepTimer ??= setInterval(() => {
       this.findingsFlow.sweep().catch((e) => this.log('error', 'findings sweep failed', { error: String(e) }));
       // rover:intended / closed issues (docs/issue-format.md).
