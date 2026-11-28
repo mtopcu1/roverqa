@@ -143,6 +143,8 @@ curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_
 | Per run (agent-hours, Claude %, vision calls) | off | The run stops (`end_reason: usage_cap`) |
 | Per day (same three) | off | Fleet pauses until the next UTC day |
 
+A vision-call cap acts on the usage report that reaches it. The agent-hours caps are checked every 5 s. Jobs waiting for an agent can start up to 250 ms after a usage report, and caps are checked before every job starts.
+
 ## Set the grace period and slow-response limit
 
 After a click, Rover waits `settle_ms` and compares the screen with the one before. If nothing changed, it keeps checking for up to `grace_ms` before it clicks again. See [findings.md](findings.md#slow-response-and-no-reaction).
