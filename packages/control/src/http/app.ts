@@ -12,6 +12,7 @@ import type { Control } from '../context.js';
 import { GitHubError } from '../github/client.js';
 import { githubControlError } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
+import { BODY_LIMITS, readBody } from './body.js';
 import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
@@ -27,6 +28,11 @@ export interface Req {
 }
 
 export type Handler = (ctl: Control, req: Req) => unknown | Promise<unknown>;
+
+const BLOB_PATH = /^\/api\/v1\/agent\/blobs\/[^/]+$/;
+const PUBLIC_PATHS = new Set(
+  (API_ROUTES as readonly ApiRoute[]).filter((r) => 'public' in r && r.public).map((r) => `${r.method.toUpperCase()} ${r.path}`),
+);
 
 const honoPath = (p: string) => p.replace(/\{(\w+)\}/g, ':$1');
 
@@ -82,6 +88,19 @@ export function createApp(ctl: Control): Hono {
     c.header('referrer-policy', 'same-origin');
   });
   app.use('/api/*', csrfGuard(ctl));
+  // Every request body is bounded before anyone parses it. The blob upload has its own, larger limit, checked after
+  // the agent token so an anonymous client can't make control buffer 64 MB.
+  app.use('*', async (c, next) => {
+    if (!c.req.raw.body || (c.req.method === 'PUT' && BLOB_PATH.test(c.req.path))) return next();
+    const max = PUBLIC_PATHS.has(`${c.req.method} ${c.req.path}`) ? BODY_LIMITS.public : BODY_LIMITS.default;
+    try {
+      const data = await readBody(c, max);
+      c.req.raw = new Request(c.req.raw, { body: new Uint8Array(data) });
+    } catch (e) {
+      return errorResponse(c, e, ctl.log);
+    }
+    return next();
+  });
 
   for (const route of API_ROUTES as readonly ApiRoute[]) {
     if (route.operationId === 'agentWebSocket') continue;

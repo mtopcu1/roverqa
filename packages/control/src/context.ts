@@ -59,6 +59,12 @@ export interface ControlOptions {
    * one. Only an in-memory database (tests) gets a random throwaway key.
    */
   encryptionKey?: string;
+  /**
+   * Blob storage limits: total bytes of stored blobs, and free disk space to keep on the data volume. Defaults:
+   * ROVERQA_BLOB_QUOTA_GB (50) and ROVERQA_BLOB_MIN_FREE_GB (1). An upload past either is refused with 507.
+   */
+  blobQuotaBytes?: number;
+  blobMinFreeBytes?: number;
   /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
   supervisorImage?: string;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
@@ -142,7 +148,10 @@ export class Control {
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });
-    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock);
+    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, {
+      quotaBytes: opts.blobQuotaBytes ?? gbFromEnv('ROVERQA_BLOB_QUOTA_GB', process.env.ROVERQA_BLOB_QUOTA_GB, 50),
+      minFreeBytes: opts.blobMinFreeBytes ?? gbFromEnv('ROVERQA_BLOB_MIN_FREE_GB', process.env.ROVERQA_BLOB_MIN_FREE_GB, 1),
+    });
     this.map = new MapEngine({
       db: this.db,
       embedder: this.embedder,
@@ -320,4 +329,11 @@ function defaultLog(level: string, msg: string, extra?: Record<string, unknown>)
   const line = JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra });
   if (level === 'error' || level === 'warn') console.error(line);
   else if (level !== 'debug') console.log(line);
+}
+
+/** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */
+function gbFromEnv(name: string, raw: string | undefined, fallback: number): number {
+  const gb = raw === undefined || raw.trim() === '' ? fallback : Number(raw);
+  if (!Number.isFinite(gb) || gb < 0) throw new Error(`${name} must be a number of GB (0 = no limit), got "${raw}"`);
+  return Math.round(gb * 1024 ** 3);
 }

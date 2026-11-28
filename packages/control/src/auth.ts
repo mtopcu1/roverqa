@@ -30,6 +30,9 @@ const tokenView = (r: Row): ApiTokenView => ({
   revoked_at: r.revoked_at,
 });
 
+/** Longest admin password control hashes. */
+export const MAX_PASSWORD_LENGTH = 1024;
+
 export class Auth {
   constructor(
     private db: Db,
@@ -63,6 +66,9 @@ export class Auth {
 
   /** Login. On first start the given password becomes the admin password. */
   login(password: string): { session_id: string; expires_at: string } {
+    // scrypt runs on whatever arrives: bound it before hashing.
+    if (password.length > MAX_PASSWORD_LENGTH)
+      throw new ControlError('bad_request', `password too long (at most ${MAX_PASSWORD_LENGTH} characters)`);
     if (this.isFirstStart()) this.setPassword(password);
     else if (!this.checkPassword(password)) throw new ControlError('unauthorized', 'wrong password');
     const id = randomBytes(24).toString('base64url');
