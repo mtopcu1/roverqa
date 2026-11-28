@@ -24,6 +24,7 @@ import {
   type Transition,
   type UncertainPair,
   type UsageRecord,
+  userActionAllowed,
 } from '@roverqa/shared';
 import { capitalize, toMs } from './format.js';
 
@@ -244,7 +245,7 @@ export function hypothesisTone(status: string): Tone {
   return 'neutral';
 }
 
-/** Actions a user may take on a finding, from the contract's allowed transitions. */
+/** Actions a user may take on a finding: the contract's user-action table (the same one control enforces). */
 export function findingActions(status: FindingStatus): {
   retry: boolean;
   reject: boolean;
@@ -252,11 +253,13 @@ export function findingActions(status: FindingStatus): {
   file: boolean;
   unmerge: boolean;
 } {
-  const retry = ['suspect', 'unconfirmed', 'flaky', 'not_reproduced', 'dropped', 'rejected', 'known_limit', 'rejected_at_gate'].includes(
-    status,
-  );
-  const reject = ['suspect', 'repro_queued', 'unconfirmed', 'flaky', 'not_reproduced', 'reproduced', 'rejected_at_gate'].includes(status);
-  return { retry, reject, knownLimit: status === 'suspect', file: status === 'confirmed', unmerge: status === 'duplicate' };
+  return {
+    retry: userActionAllowed('retry_repro', status),
+    reject: userActionAllowed('reject', status),
+    knownLimit: userActionAllowed('mark_known_limit', status),
+    file: userActionAllowed('file_issue', status),
+    unmerge: userActionAllowed('unmerge', status),
+  };
 }
 
 /** Confirmed findings first (they need the user), then the rest in their given order. */

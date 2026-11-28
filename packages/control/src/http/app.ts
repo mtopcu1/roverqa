@@ -137,7 +137,7 @@ export function createApp(ctl: Control): Hono {
     });
   }
 
-  // Connect GitHub (manifest flow): outside the /api/v1 contract, see github-app.ts.
+  // Connect GitHub: the two browser redirects from github.com (the JSON routes are in the table above).
   mountGitHubApp(app, ctl);
 
   app.all(`${API_PREFIX}/*`, (c) => c.json({ error: { code: 'not_found', message: `no route ${c.req.method} ${c.req.path}` } }, 404));

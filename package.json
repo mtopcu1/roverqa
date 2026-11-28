@@ -32,6 +32,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@roverqa/control": "workspace:*",
+    "@roverqa/shared": "workspace:*",
     "@types/node": "^22.20.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

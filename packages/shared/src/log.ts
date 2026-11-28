@@ -2,7 +2,8 @@
 // {t, level, component, msg, ...extra}. warn and error go to stderr, the rest to stdout.
 // ROVERQA_LOG_LEVEL (debug | info | warn | error, default info) drops lower levels.
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+import type { LogLevel } from './common.js';
+
 export type Logger = (level: LogLevel, msg: string, extra?: Record<string, unknown>) => void;
 
 const LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];

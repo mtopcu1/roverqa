@@ -169,6 +169,12 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.8
         version: 2.6.8
+      '@roverqa/control':
+        specifier: workspace:*
+        version: link:packages/control
+      '@roverqa/shared':
+        specifier: workspace:*
+        version: link:packages/shared
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5

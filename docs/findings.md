@@ -92,9 +92,13 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 | `confirmed` | **Create GitHub issue** |
 | `filed` | **Open issue #…** (the issue link also sits next to the status) |
 | `suspect` | **Re-run repro**, **Known limit**, **Dismiss** |
-| `repro_queued` | **Dismiss** |
-| `flaky`, `not_reproduced`, `rejected_at_gate` | **Re-run repro**, **Dismiss** |
+| `repro_queued`, `reproduced` | **Dismiss** |
+| `repro_running` | None: wait for the repro to end |
+| `flaky`, `not_reproduced`, `inconclusive`, `unconfirmed`, `rejected_at_gate` | **Re-run repro**, **Dismiss** |
 | `rejected`, `dropped`, `known_limit` | **Re-run repro** |
+| `duplicate` | **Unmerge** |
+
+The API (`POST /findings/{id}/actions`) allows the same actions, from the same table. Any other action answers `409`, with the statuses it needs.
 
 **Download all as PDF** is always there. If filing fails, the message above the buttons says what GitHub refused and what to do.
 
@@ -337,7 +341,8 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
 | History says `issue filing failed (attempt N of 5): …` | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **File issue**. |
-| `409 … only confirmed findings can be filed` | Wait for the repro job, or use **Retry repro**. |
+| `409 … file_issue needs one of: confirmed` | Wait for the repro job, or use **Re-run repro**. |
+| `409 … retry_repro needs one of: …` on a running repro | A repro that is running can't be restarted. Wait for it to end, then **Re-run repro**. |
 | Attempts are `inconclusive`: "a typed value did not stick" | A date or time field didn't take the value Rover typed. The message shows what it reads and what was expected. Often the app rewrites the field, or the recorded text isn't a date. |
 | Every attempt is `inconclusive` ("replay broke at step N") | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
 | Finding stays `reproduced`, history says "confirmation step failed: …" | A step after the verification failed (often the embedder). Nothing is lost: the sweep runs it again every 10 minutes. Fix the cause the message names. |

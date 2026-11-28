@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import {
   type ApiResponse,
   appInstanceProblems,
+  LIVE_STREAM_READY,
   type LiveEvent,
+  type LiveStreamReady,
   MIN_VISION_CONTEXT_TOKENS,
   type OperationId,
   PROTOCOL_VERSION,
@@ -51,6 +53,7 @@ import { newId } from '../util/ids.js';
 import { deepMerge } from '../util/merge.js';
 import type { Handler, Req } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
+import { githubAppHandlers } from './github-app.js';
 
 export const VERSION = '0.1.0';
 const execFileP = promisify(execFile);
@@ -377,10 +380,11 @@ export const handlers: Handlers = {
     return { ok: true };
   },
   getSettings: (ctl) => ctl.settings.get(),
+  // Connect GitHub (/api/github/*): github-app.ts.
+  ...githubAppHandlers,
   updateSettings: (ctl, { body }) => ctl.settings.update(body),
   getVisionHealth: (ctl, { params }) => visionHealth(ctl, params.endpoint_id!),
   checkBrain: (ctl) => checkBrain(ctl),
-  // Settings backend (W2): implemented in the settings PR; until then these answer 503.
   ...secretHandlers,
   ...healthHandlers,
   getCodeDiscovery: (ctl, { params }) => ctl.codeDiscovery.status(params.project_id!),
@@ -586,7 +590,8 @@ export const handlers: Handlers = {
         unsubscribe();
         wake?.();
       });
-      await stream.writeSSE({ event: 'ready', data: JSON.stringify({ map_version: ctl.map.mapVersion(params.project_id!) }) });
+      const ready: LiveStreamReady = { map_version: ctl.map.mapVersion(params.project_id!) };
+      await stream.writeSSE({ event: LIVE_STREAM_READY, data: JSON.stringify(ready) });
       while (open) {
         if (!stillAllowed()) break;
         while (pending.length > 0) {

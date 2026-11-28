@@ -20,6 +20,7 @@ import type {
   ProjectConfig,
   ReproAnalysisRequest,
   ReproAnalysisResult,
+  ReproAttempt,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -39,7 +40,6 @@ import { backfillSelection, ReproLayers, replayVerdict, setupPath } from './repr
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 import { confirmNeed, responseCheck } from './timing.js';
 
-type ReproAttempt = Finding['repro_attempts'][number];
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 export interface IssueSyncResult {
   checked: number;
