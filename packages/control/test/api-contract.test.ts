@@ -526,6 +526,17 @@ describe('API contract', () => {
     await op('checkAppInstance', `/api/v1/projects/${created.id}/app-instances/nope/check`, { expect: 404 });
   });
 
+  it('Connect GitHub JSON routes are in the contract (the two redirects from github.com stay outside)', async () => {
+    const status = await op('getGitHubAppStatus', `/api/github/app/status?project_id=${P}`);
+    expect(status).toMatchObject({ mode: expect.any(String), project: { id: P } });
+    await op('getGitHubAppStatus', '/api/github/app/status?project_id=prj_nope', { expect: 404 });
+    const start = await op('startGitHubApp', '/api/github/app/manifest', { body: { origin: 'http://localhost:8080' } });
+    expect(start.action_url).toMatch(/^https:\/\/github\.com\/settings\/apps\/new\?state=/);
+    await op('startGitHubApp', '/api/github/app/manifest', { body: { origin: 'ftp://x' }, expect: 400 });
+    await op('fileGitHubTestIssue', '/api/github/test-issue', { body: { project_id: 'prj_nope' }, expect: 404 });
+    expect(await op('disconnectGitHubApp', '/api/github/app', { method: 'DELETE' })).toMatchObject({ ok: true });
+  });
+
   it('covers every route in API_ROUTES', () => {
     covered.add('agentWebSocket'); // agent-ws.test.ts
     const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));

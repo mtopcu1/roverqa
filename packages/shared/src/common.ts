@@ -60,9 +60,11 @@ export function id<K extends IdKind>(kind: K): z.ZodString {
 
 /** ISO-8601 UTC timestamp, e.g. `2026-11-24T13:43:00.000Z`. */
 export const Timestamp = named('Timestamp', z.iso.datetime({ offset: false }), 'ISO-8601 UTC timestamp');
+export type Timestamp = z.infer<typeof Timestamp>;
 
 /** Lowercase hex SHA-256 of a blob's bytes. Blobs (screenshots, crops, trace diffs) are content-addressed. */
 export const Sha256 = named('Sha256', z.string().regex(/^[0-9a-f]{64}$/), 'Lowercase hex SHA-256 of the blob bytes');
+export type Sha256 = z.infer<typeof Sha256>;
 
 export const Rect = named(
   'Rect',
@@ -77,6 +79,7 @@ export const Rect = named(
 export type Rect = z.infer<typeof Rect>;
 
 export const Point = named('Point', z.tuple([z.number().int(), z.number().int()]), '[x, y] in screenshot pixels');
+export type Point = z.infer<typeof Point>;
 
 /**
  * Reference to an image stored in control's blob store (`GET /api/v1/blobs/{sha256}`).
@@ -129,6 +132,7 @@ export type TokenUsage = z.infer<typeof TokenUsage>;
  */
 export const CRED_REF_PATTERN = /\{\{cred:([a-z0-9][a-z0-9_.-]{0,63})\}\}/g;
 export const CredentialName = named('CredentialName', z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,63}$/));
+export type CredentialName = z.infer<typeof CredentialName>;
 
 /**
  * Reference to a secret that lives outside config files. `env:NAME` reads an environment variable on the machine
@@ -139,9 +143,11 @@ export const SecretRef = named(
   z.string().regex(/^(env:[A-Z_][A-Z0-9_]*|secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/),
   'Pointer to a secret (env:NAME or secret:NAME). Secret values never appear in config.',
 );
+export type SecretRef = z.infer<typeof SecretRef>;
 
 /** Name of an entry in control's secret store, as used in `secret:NAME` refs (e.g. `GITHUB_TOKEN`, `vision-key`). */
 export const SecretName = named('SecretName', z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/));
+export type SecretName = z.infer<typeof SecretName>;
 
 export const Viewport = named(
   'Viewport',
@@ -156,11 +162,6 @@ export const Viewport = named(
 export type Viewport = z.infer<typeof Viewport>;
 export const DEFAULT_VIEWPORT: Viewport = { width: 1280, height: 720, device_scale_factor: 1 };
 
-/** Approximate vision image tokens for a viewport: (w/32)*(h/32). 1280x720 ≈ 900. */
-export function approxImageTokens(v: Pick<Viewport, 'width' | 'height'>): number {
-  return Math.round((v.width / 32) * (v.height / 32));
-}
-
 export const Pagination = named(
   'Pagination',
   z.object({
@@ -169,3 +170,12 @@ export const Pagination = named(
     total: z.number().int().nonnegative().optional(),
   }),
 );
+export type Pagination = z.infer<typeof Pagination>;
+
+/** Why control (or a host hub) refused a socket's handshake; the same codes on the agent and the host socket. */
+export const RejectCode = z.enum(['bad_token', 'version_unsupported', 'revoked', 'protocol_error']);
+export type RejectCode = z.infer<typeof RejectCode>;
+
+/** Log levels of the `log` frames agents and hosts send. */
+export const LogLevel = z.enum(['debug', 'info', 'warn', 'error']);
+export type LogLevel = z.infer<typeof LogLevel>;
