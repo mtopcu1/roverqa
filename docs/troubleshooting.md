@@ -35,6 +35,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | `413` with `request body too large` | Control caps request bodies: 64 KB without credentials (sign-in, host join), 1 MB for other API calls, 64 MB for an agent's screenshot upload. A bigger body is a bug or an attack. Behind a proxy, check it doesn't merge requests. |
 | Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
 | Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
+| Agent logs `blob upload: <N> waiting (upload of blob <SHA> timed out after 60 s)` | Control or the network to it is slow. Each upload gives up after 60 s, and the agent goes on with the next screenshot. It tries the rest again every 30 s. Screenshots still waiting when the agent stops are uploaded after its next start. |
 
 ## No steps in the Live feed
 

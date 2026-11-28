@@ -143,8 +143,8 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
           o.log(`job ${a.job.id} ${r.status}: ${r.detail ?? ''} (${r.steps} steps, ${r.sessions} session(s))`);
           job = null;
           hb = { sessionId: null, lastStepSeq: null, contextTokens: null };
-          await blobs.drain();
-          if (blobs.lastError) o.log(`blob upload: ${blobs.pending} waiting (${blobs.lastError})`);
+          if (!(await blobs.drainWithin(60_000)) || blobs.lastError)
+            o.log(`blob upload: ${blobs.pending} waiting (${blobs.lastError ?? 'still uploading'})`);
           if (o.once) resolveDone?.();
         });
         return;
@@ -186,7 +186,8 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   // Give control a moment to ack the last frames; they stay on disk otherwise and are resent next start.
   const t0 = Date.now();
   while (outbox.pendingCount > 0 && client.online && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 100));
-  await blobs.drain();
+  // Bounded: blobs that don't make it stay in the buffer and are uploaded after the next start.
+  if (!(await blobs.drainWithin(30_000))) o.log(`blob upload: ${blobs.pending} waiting at exit; uploaded after the next start`);
   await client.close();
   return lastResult;
 }
