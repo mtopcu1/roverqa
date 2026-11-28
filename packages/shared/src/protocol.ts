@@ -18,6 +18,7 @@
 import { z } from 'zod';
 import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
+import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
 import { ScreenObservation } from './model/map.js';
@@ -55,12 +56,9 @@ export const CloseCode = {
   protocolError: 4006,
 } as const;
 
-const base = { v: z.literal(PROTOCOL_VERSION), id: z.string().min(1), ts: Timestamp };
+const { base, message } = frameEnvelope(PROTOCOL_VERSION);
 const durable = { ...base, seq: z.number().int().positive() };
 
-function message<T extends string, P extends z.ZodType>(type: T, payload: P) {
-  return z.object({ ...base, type: z.literal(type), payload });
-}
 function durableMessage<T extends string, P extends z.ZodType>(type: T, payload: P) {
   return z.object({ ...durable, type: z.literal(type), payload });
 }

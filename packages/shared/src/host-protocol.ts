@@ -13,6 +13,7 @@
 // The Claude token never passes through the supervisor either: agents get it in memory with their job assignment.
 import { z } from 'zod';
 import { id, LogLevel, named, RejectCode, Timestamp } from './common.js';
+import { type FramePayload, frameEnvelope } from './envelope.js';
 import { HostDocker, HostDoctorReport, HostPlatform, HostResources, HostUpdateStep } from './model/hosts.js';
 
 export const HOST_PROTOCOL_VERSION = 1;
@@ -27,10 +28,7 @@ export const HOST_CONTAINER_LABELS = {
   kind: 'io.roverqa.kind',
 } as const;
 
-const base = { v: z.literal(HOST_PROTOCOL_VERSION), id: z.string().min(1), ts: Timestamp };
-function message<T extends string, P extends z.ZodType>(type: T, payload: P) {
-  return z.object({ ...base, type: z.literal(type), payload });
-}
+const { message } = frameEnvelope(HOST_PROTOCOL_VERSION);
 
 export const HostJoinRequest = named(
   'HostJoinRequest',
@@ -148,6 +146,16 @@ export const HostMessage = named(
   'Any frame a supervisor sends to control.',
 );
 export type HostMessage = z.infer<typeof HostMessage>;
+/** The payload of the supervisor frame type `T`. */
+export type HostPayload<T extends HostMessage['type']> = FramePayload<HostMessage, T>;
+
+/**
+ * A supervisor frame, checked against `HostMessage` before it is sent: a bad frame throws here, at the sender, instead
+ * of reaching control and closing the socket with `protocol_error`.
+ */
+export function hostFrame<T extends HostMessage['type']>(type: T, payload: HostPayload<T>, id: string, now: Date): HostMessage {
+  return HostMessage.parse({ v: HOST_PROTOCOL_VERSION, id, ts: now.toISOString(), type, payload });
+}
 
 export const HostControlMessage = named(
   'HostControlMessage',
