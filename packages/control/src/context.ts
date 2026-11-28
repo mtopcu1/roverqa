@@ -284,6 +284,7 @@ export class Control {
       supervisorImage: opts.supervisorImage ?? process.env.ROVERQA_HOST_IMAGE,
       bus: this.bus,
       log: this.log,
+      redact: (text) => this.redactor.string(text),
     });
     this.hosts.agents = this.hub;
     this.runs.placer = this.hosts;
