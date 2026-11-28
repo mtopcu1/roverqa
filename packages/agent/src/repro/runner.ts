@@ -147,6 +147,19 @@ type Break = { at: number; why: string; wrongScreen?: boolean };
 type StepRun = { ok: true; diverged: { at: number; why: string } | null } | ({ ok: false } & Break);
 type Verdict = Pick<Attempt, 'outcome' | 'vision_check' | 'response' | 'reason'>;
 
+/** Reason of an attempt whose symptom question got no clear yes or no. */
+export const UNCLEAR_ANSWER = 'vision answer unclear';
+
+/**
+ * The symptom question's answer as an attempt outcome. Only a clear "no" is `not_reproduced`; an unclear answer
+ * (empty, garbled, neither yes nor no) says nothing about the bug, so it is `inconclusive` with the model's words.
+ */
+export function symptomOutcome(vc: Attempt['vision_check']): Pick<Attempt, 'outcome' | 'reason'> {
+  if (vc?.answer === 'yes') return { outcome: 'reproduced' };
+  if (vc?.answer === 'no') return { outcome: 'not_reproduced' };
+  return { outcome: 'inconclusive', reason: `${UNCLEAR_ANSWER}: ${vc?.explanation ?? 'no answer'}`.slice(0, 300) };
+}
+
 export class ReproRunner {
   /** Screenshot right before the trigger step of the current attempt (before/after symptom check). */
   private beforeTrigger: Buffer | null = null;
@@ -522,7 +535,7 @@ export class ReproRunner {
     if (this.plan.symptom_kind === 'change' && !(this.captured ?? this.beforeTrigger))
       return { outcome: 'inconclusive', reason: 'no before image for the change symptom', vision_check: null };
     const vc = await this.check(h);
-    return { outcome: vc?.answer === 'yes' ? 'reproduced' : 'not_reproduced', vision_check: vc, ...(m ? { response: m } : {}) };
+    return { ...symptomOutcome(vc), vision_check: vc, ...(m ? { response: m } : {}) };
   }
 
   /**
@@ -680,7 +693,7 @@ export class ReproRunner {
         typed(h, {
           ...brain,
           note: `replay and AI steps broke at step ${brk.at + 1}; brain-guided`,
-          outcome: vc?.answer === 'yes' ? ('reproduced' as const) : ('not_reproduced' as const),
+          ...symptomOutcome(vc),
           failed_at_step: null,
           vision_check: vc,
         }),
@@ -693,8 +706,9 @@ export class ReproRunner {
         const r = await this.drive(h, mode === 'ai_steps' ? aiFrom : null);
         if (r.ok) {
           const v = await this.verdict(h);
-          if (v.outcome === 'not_reproduced' && r.diverged && (mode === 'replay' || this.brain)) {
-            // Not seen, and the path went off the recording: treat it as a break and fall back.
+          const notSeen = v.outcome === 'not_reproduced' || (v.outcome === 'inconclusive' && v.reason?.startsWith(UNCLEAR_ANSWER));
+          if (notSeen && r.diverged && (mode === 'replay' || this.brain)) {
+            // Not seen (or not judged), and the path went off the recording: treat it as a break and fall back.
             lastBreak = r.diverged;
             this.log(`${mode} diverged at step ${r.diverged.at + 1} and the symptom wasn't seen: ${r.diverged.why}`);
             if (mode === 'replay') {
