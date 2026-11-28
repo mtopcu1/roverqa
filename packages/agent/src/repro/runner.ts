@@ -21,7 +21,7 @@ import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import { maskOutcome } from '../masking/credentials.js';
 import { isMaskedShot, maskedHands } from '../masking/index.js';
-import type { Hands } from '../runtime/hands.js';
+import { closeWithin, type Hands } from '../runtime/hands.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -707,7 +707,7 @@ export class ReproRunner {
               mode = 'ai_steps';
               continue;
             }
-            await h.close().catch(() => {});
+            await closeWithin(h, undefined, (m) => this.log(m));
             h = await this.fresh();
             return await viaBrain(h, r.diverged);
           }
@@ -728,7 +728,7 @@ export class ReproRunner {
           continue;
         }
         if (this.brain) {
-          await h.close().catch(() => {});
+          await closeWithin(h, undefined, (m) => this.log(m));
           h = await this.fresh();
           return await viaBrain(h, r);
         }
@@ -736,7 +736,7 @@ export class ReproRunner {
       } catch (e) {
         return done({ mode, note: (e as Error).message.slice(0, 500), outcome: 'error', failed_at_step: null, vision_check: null });
       } finally {
-        await h?.close().catch(() => {});
+        if (h) await closeWithin(h, undefined, (m) => this.log(m));
       }
     }
   }
