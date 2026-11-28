@@ -163,6 +163,16 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 |---|---|---|
 | UI10 | **The live feed reopens itself and says while it is down.** When the browser closes the event stream for good (a non-200 answer on reconnect), the dashboard opens a new one after 1, 2, 4 … 30 s. A **Live updates paused** note shows from the first error to the next `ready`, and a `ready` after a drop refetches every cached view (#280). [`dashboard/src/data/api.ts subscribe`, `hooks.tsx LiveBridge`] | Behind a proxy, a 502 while control restarts ended the live layer silently: the Live feed kept showing an old step list as if it were current. |
 
+## Dashboard accessibility (M1 hardening)
+
+| # | Decision | Reason |
+|---|---|---|
+| A1 | **`--text-muted` keeps 4.5:1 on app, surface and raised backgrounds in every theme**; text on the accent tint uses `--text-secondary`. `test/tokens.test.ts` enforces both. [`dashboard/src/styles/tokens.css`] | Muted text is body-size text (meta lines, timestamps, hints), so WCAG AA asks 4.5:1, not the 3:1 for large text. |
+| A2 | **Keyboard focus is always visible**: inputs, selects and textareas get a 2 px accent outline on `:focus-visible`, and a zero-specificity `:where(…):focus-visible` rule covers every other control. `test/focus.test.ts` fails any rule that switches the outline off without a `:focus-visible` outline. | The fields set `outline: none` and only changed the border shade, so keyboard users could not see where they were. |
+| A3 | **Long words wrap, single-line cells truncate with a tooltip**: headings, paragraphs, list items, `dd` and cards use `overflow-wrap: anywhere`; the Runs Build column is capped at 18ch with an ellipsis and `title`; the project picker has a `title`. `e2e/long-text.spec.ts` checks it. | Titles and texts come from the agent and the vision model, URLs and build IDs from users: one long value used to widen the whole page. |
+| A4 | **A skip link is the first tab stop**: `Skip to main content` links to `<main id="main" tabIndex={-1}>`, hidden until focused. `e2e/skip-link.spec.ts` checks it. | The sidebar put 13 tab stops before the page content on every page. |
+| A5 | **Card titles are `h2` by default** (`Card as="h3"` for a card inside a titled section); action columns have screen-reader-only header text; a step row's header is its one button, with the sub-step buttons beside it, not inside it. `test/structure.test.tsx` checks all three. | Card titles were `h3` straight under the page `h1`, four tables had empty header cells, and the selected step row was a button containing buttons. |
+
 ## Host supervisor (M1 hardening)
 
 | # | Decision | Reason |

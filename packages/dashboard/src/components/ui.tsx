@@ -15,6 +15,7 @@ export function Card({
   className = '',
   style,
   testId,
+  as: Heading = 'h2',
 }: {
   title?: ReactNode;
   right?: ReactNode;
@@ -22,15 +23,17 @@ export function Card({
   className?: string;
   style?: CSSProperties;
   testId?: string;
+  /** Heading level of the title: h2 under the page's h1, h3 for a card inside a titled section. */
+  as?: 'h2' | 'h3';
 }) {
   return (
     <section className={`card ${className}`} style={style} data-testid={testId}>
       {(title || right) && (
-        <h3 className="card-title">
+        <Heading className="card-title">
           {title}
           <span className="spacer" />
           {right}
-        </h3>
+        </Heading>
       )}
       {children}
     </section>
