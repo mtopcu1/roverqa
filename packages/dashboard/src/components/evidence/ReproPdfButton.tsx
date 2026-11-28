@@ -8,13 +8,13 @@ import type { Api } from '../../data/api.js';
 import { DownloadIcon } from '../viewer/icons.js';
 
 /** URL of the repro PDF route, next to the blob route the API already knows. */
-export function reproPdfRoute(api: Api, findingId: string): string {
+function reproPdfRoute(api: Api, findingId: string): string {
   const base = api.blobUrl('x').replace(/\/api\/v1\/blobs\/x$/, '');
   return `${base}/api/v1/findings/${encodeURIComponent(findingId)}/repro.pdf`;
 }
 
 /** Fixture mode: build the PDF in the browser from the steps it already shows. */
-export async function buildFixturePdf(
+async function buildFixturePdf(
   api: Api,
   f: Finding,
   steps: readonly EvidenceStep[],
