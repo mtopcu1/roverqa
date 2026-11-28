@@ -173,6 +173,7 @@ export class Control {
       bus: this.bus,
       embedderConfig: () => this.settings.get().embedder,
       readImage: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+      log: (msg) => this.log('warn', msg),
     });
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
@@ -344,6 +345,7 @@ export class Control {
   close(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.pipeline.close();
+    this.map.close();
     this.hostHub.closeAll();
     this.hub.closeAll();
     this.db.close();
