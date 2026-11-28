@@ -5,6 +5,7 @@ import { id, named, SecretName, SecretRef, Timestamp } from '../common.js';
 // ------------------------------------------------------------------ secrets
 
 export const SecretKind = named('SecretKind', z.enum(['api_key', 'token', 'login', 'other']));
+export type SecretKind = z.infer<typeof SecretKind>;
 
 /** Where a secret is referenced from, e.g. `{ ref: 'secret:GITHUB_TOKEN', where: 'GitHub · project TaskBoard' }`. */
 export const SecretUse = named(
@@ -17,6 +18,7 @@ export const SecretUse = named(
     label: z.string(),
   }),
 );
+export type SecretUse = z.infer<typeof SecretUse>;
 
 export const SecretMeta = named(
   'SecretMeta',
@@ -51,6 +53,7 @@ export const PutSecretRequest = named(
     mask_in_screenshots: z.boolean().default(true),
   }),
 );
+export type PutSecretRequest = z.infer<typeof PutSecretRequest>;
 
 // ------------------------------------------------------------------ health
 
@@ -61,6 +64,7 @@ export const HealthCheckKind = named(
   'HealthCheckKind',
   z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder']),
 );
+export type HealthCheckKind = z.infer<typeof HealthCheckKind>;
 
 export const HealthCheck = named(
   'HealthCheck',
@@ -127,6 +131,7 @@ export const UsageCapName = named(
     'no_new_job_five_hour_pct',
   ]),
 );
+export type UsageCapName = z.infer<typeof UsageCapName>;
 
 /** One cap that was reached, with what control did about it. */
 export const UsageCapTrip = named(

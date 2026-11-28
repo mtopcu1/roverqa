@@ -149,4 +149,3 @@ export function presetPersonas(): Persona[] {
 }
 
 /** Persona ids the preset cast uses. */
-export const PRESET_PERSONA_IDS: readonly string[] = PRESETS.map((p) => p.id);

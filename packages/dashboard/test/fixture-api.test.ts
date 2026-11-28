@@ -29,6 +29,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listAppInstances: { params: { project_id: P } },
   listPersonaStats: { params: { project_id: P } },
   getSettings: {},
+  getGitHubAppStatus: { query: { project_id: 'prj_taskboard' } },
   getVisionHealth: { params: { endpoint_id: 'vep_localgpu' } },
   getCodeDiscovery: { params: { project_id: P } },
   listRuns: { params: { project_id: P } },

@@ -19,6 +19,7 @@ export const Location = named(
     expected_screen: z.object({ screen_id: id('screen'), name: z.string() }).nullable(),
   }),
 );
+export type Location = z.infer<typeof Location>;
 
 /** Text the brain gets about the screen. Same fields as the stored description; no pixels. */
 export const BrainScreenView = named(
@@ -31,6 +32,7 @@ export const BrainScreenView = named(
     step_seq: z.number().int().positive(),
   }),
 );
+export type BrainScreenView = z.infer<typeof BrainScreenView>;
 
 const ScreenSummary = z.object({
   screen_id: id('screen'),

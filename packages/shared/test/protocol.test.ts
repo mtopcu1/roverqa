@@ -5,7 +5,6 @@ import {
   DURABLE_AGENT_MESSAGES,
   DURABLE_CONTROL_MESSAGES,
   PROTOCOL_VERSION,
-  parseRpcParams,
   RPC_METHODS,
 } from '../src/index.js';
 
@@ -83,7 +82,7 @@ describe('agent ↔ control protocol', () => {
       payload: { request_id: 'r1', method: 'claim.acquire', params: { job_id: 'job_abc123', area: 'tasks' } },
     });
     if (req.type !== 'rpc.request') throw new Error('type');
-    expect(parseRpcParams(req.payload.method, req.payload.params)).toEqual({ job_id: 'job_abc123', area: 'tasks' });
+    expect(RPC_METHODS[req.payload.method].params.parse(req.payload.params)).toEqual({ job_id: 'job_abc123', area: 'tasks' });
     expect(Object.keys(RPC_METHODS)).toContain('screen.identify');
     const res = ControlMessage.parse({
       v: 1,
