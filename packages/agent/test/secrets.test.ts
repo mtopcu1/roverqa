@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { clearJobSecrets, holdJobSecrets, resolveSecretRef } from '../src/util/secrets.js';
+import { holdJobSecrets, resolveSecretRef } from '../src/util/secrets.js';
 
 const VISION = 'secret:ROVERQA_VISION_API_KEY';
 
 describe('job secrets', () => {
-  afterEach(() => clearJobSecrets());
+  afterEach(() => {
+    holdJobSecrets([]);
+  });
 
   it('a nested job (the brain attempt of a repro job) puts the outer job secrets back when it ends', () => {
     const releaseOuter = holdJobSecrets([{ ref: VISION, value: 'outer-key' }]);
