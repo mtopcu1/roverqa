@@ -187,6 +187,11 @@ export const ReproResponse = named(
     proof: z.object({ screen: z.boolean(), located: z.boolean() }).optional(),
     /** Host load while measuring: the 1-minute load average per CPU (the higher of before and after). */
     host_load: z.number().nonnegative().optional(),
+    /**
+     * The replay reproduced on a host busier than `max_host_load`, so the agent didn't count it (the attempt is
+     * inconclusive, retried later). Missing on replays recorded before this field: control falls back to the reason.
+     */
+    host_busy: z.boolean().optional(),
     /** The measurement and the vision check of the same replay disagreed: why (the attempt is inconclusive). */
     conflict: z.string().optional(),
   }),
