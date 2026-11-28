@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import {
   type ApiResponse,
   appInstanceProblems,
+  LIVE_STREAM_READY,
   type LiveEvent,
+  type LiveStreamReady,
   MIN_VISION_CONTEXT_TOKENS,
   type OperationId,
   PROTOCOL_VERSION,
@@ -589,7 +591,8 @@ export const handlers: Handlers = {
         unsubscribe();
         wake?.();
       });
-      await stream.writeSSE({ event: 'ready', data: JSON.stringify({ map_version: ctl.map.mapVersion(params.project_id!) }) });
+      const ready: LiveStreamReady = { map_version: ctl.map.mapVersion(params.project_id!) };
+      await stream.writeSSE({ event: LIVE_STREAM_READY, data: JSON.stringify(ready) });
       while (open) {
         if (!stillAllowed()) break;
         while (pending.length > 0) {

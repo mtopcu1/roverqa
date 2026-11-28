@@ -233,6 +233,18 @@ export const LiveEvent = named(
   'Server-sent event payload on the live feed (event name = type).',
 );
 export type LiveEvent = z.infer<typeof LiveEvent>;
+export type LiveEventType = LiveEvent['type'];
+
+/** Every live-feed event name, from the union itself: a new event is listened to with no list to edit. */
+export const LIVE_EVENT_TYPES: readonly LiveEventType[] = LiveEvent.options.map((o) => o.shape.type.value);
+
+/**
+ * The first frame on the live feed, before any LiveEvent: tells the client the stream is open and which map version
+ * it starts from. It is not a LiveEvent (the client doesn't apply it); its SSE event name is `ready`.
+ */
+export const LIVE_STREAM_READY = 'ready';
+export const LiveStreamReady = named('LiveStreamReady', z.object({ map_version: z.number().int() }));
+export type LiveStreamReady = z.infer<typeof LiveStreamReady>;
 
 /** A project's app instances and which job holds each (docs/app-modes.md#one-app-per-agent). */
 export const AppInstanceList = named(

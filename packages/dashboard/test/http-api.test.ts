@@ -1,5 +1,6 @@
+import { LIVE_EVENT_TYPES, LiveEvent } from '@roverqa/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiRequestError, buildPath, buildQuery, createHttpApi, LIVE_EVENT_TYPES } from '../src/data/api.js';
+import { ApiRequestError, buildPath, buildQuery, createHttpApi } from '../src/data/api.js';
 import { loadBundle } from './load.js';
 
 const bundle = loadBundle();
@@ -89,10 +90,18 @@ describe('HTTP client', () => {
     const api = createHttpApi({ eventSource: () => es as never });
     const got: unknown[] = [];
     const stop = api.subscribe('prj_taskboard', (e) => got.push(e));
-    expect([...listeners.keys()].sort()).toEqual([...LIVE_EVENT_TYPES].sort());
+    // Every option of the contract's LiveEvent union, with no list to keep by hand.
+    const contractTypes = LiveEvent.options.map((o) => o.shape.type.value);
+    expect([...LIVE_EVENT_TYPES].sort()).toEqual([...contractTypes].sort());
+    expect([...listeners.keys()].sort()).toEqual([...contractTypes].sort());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     listeners.get('step.created')!({ data: JSON.stringify({ type: 'step.created', step: bundle.steps[0] }) } as MessageEvent);
     listeners.get('map.updated')!({ data: JSON.stringify({ type: 'map.updated', map_version: 'bad' }) } as MessageEvent);
     expect(got).toHaveLength(1);
+    // A bad event is dropped, but not silently.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/map\.updated.*does not match the contract/);
+    warn.mockRestore();
     stop();
     expect(es.close).toHaveBeenCalled();
   });
