@@ -87,12 +87,13 @@ export type PipelineState = z.infer<typeof PipelineState>;
 /**
  * Why a queued job hasn't started (control's last queue pass, every 5 s). `no_agent`: no idle agent and no host could
  * start one; `rejected`: every idle agent rejected it; `app_instance`: every app instance is in use;
+ * `vision_busy`: every vision endpoint the job may use is at its Max parallel;
  * `verification_reserve`: the free slots left are kept for verification; `usage_cap`: a usage cap stops new jobs.
  */
 export const WaitReason = named(
   'WaitReason',
   z.object({
-    code: z.enum(['no_agent', 'rejected', 'app_instance', 'verification_reserve', 'usage_cap']),
+    code: z.enum(['no_agent', 'rejected', 'app_instance', 'vision_busy', 'verification_reserve', 'usage_cap']),
     detail: z.string(),
   }),
 );

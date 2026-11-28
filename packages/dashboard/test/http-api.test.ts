@@ -102,7 +102,7 @@ describe('HTTP client', () => {
     const api = createHttpApi({ eventSource: () => es as never });
     const got: unknown[] = [];
     const stop = api.subscribe('prj_taskboard', (e) => got.push(e));
-    expect([...listeners.keys()].sort()).toEqual([...LIVE_EVENT_TYPES].sort());
+    expect([...listeners.keys()].sort()).toEqual([...LIVE_EVENT_TYPES, 'ready'].sort());
     listeners.get('step.created')!({ data: JSON.stringify({ type: 'step.created', step: bundle.steps[0] }) } as MessageEvent);
     listeners.get('map.updated')!({ data: JSON.stringify({ type: 'map.updated', map_version: 'bad' }) } as MessageEvent);
     expect(got).toHaveLength(1);

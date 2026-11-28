@@ -262,6 +262,8 @@ describe('dispatch: verification first, and slots reserved for it', () => {
   beforeEach(() => {
     // Only this test's agents count as capacity.
     t.ctl.db.prepare("UPDATE agents SET status = 'offline'").run();
+    // Slot reserves, not the vision endpoint's Max parallel (hosts.test.ts › vision endpoint limits).
+    t.ctl.settings.update({ vision_endpoints: t.ctl.settings.get().vision_endpoints.map((e) => ({ ...e, max_concurrent_agents: 50 })) });
   });
 
   it('hands queued verification out before queued discovery, whatever was queued first', async () => {

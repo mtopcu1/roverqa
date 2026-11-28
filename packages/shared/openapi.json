@@ -9044,6 +9044,7 @@
           "control",
           "vision",
           "agents",
+          "hosts",
           "brain",
           "target",
           "github",
@@ -19015,6 +19016,7 @@
               "no_agent",
               "rejected",
               "app_instance",
+              "vision_busy",
               "verification_reserve",
               "usage_cap"
             ]

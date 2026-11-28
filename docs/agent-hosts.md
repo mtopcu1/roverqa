@@ -154,6 +154,8 @@ docker logs roverqa-host 2>&1 | grep -E '"(joined control|connected to control)"
 
 You should see `joined control` (first start only) and `connected to control`. While a run is going, `docker ps --filter label=io.roverqa.kind=agent` lists one container per job.
 
+**Settings → Health → Hosts** turns `ok` once every host you added is **online**. It names each host that isn't, with the reason and the fix from the host menu.
+
 ## Day-to-day
 
 Each host row in **Settings → Agents & hosts** has a menu:
@@ -231,6 +233,8 @@ flowchart LR
 | Jobs fail with `control rejected the agent: protocol <N> is not supported` | The agent image doesn't match control's version. Rebuild your agent image `FROM` the `roverqa/agent` tag that matches control, then set it in the host menu. Control logs `agent rejected` with the reason. |
 | Jobs fail with `control rejected the agent: missing or invalid agent token` | The per-job token was refused. Check that the host's clock and control's clock agree (`date -u` on both), then start the job again. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
+| Health: Hosts `fail` or `warn`: `<HOST>: the supervisor is not connected` | The host can't reach control or its container stopped. On that machine: `docker ps` and `docker logs roverqa-host`. The Agents row then points at the same host. |
+| Health: Agents `warn`, late heartbeat, fix `docker logs … roverqa-agent-<JOB_ID>` | Run that command on the agent's host: the agent container is named after its job. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
 | `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |
 | Version column says `Update failed: …` | The supervisor couldn't pull or restart. The reason follows the colon; fix it (often `docker login <REGISTRY>` on the host), then run **Update** again. |

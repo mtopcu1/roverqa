@@ -10,6 +10,7 @@ import {
   checkControl,
   checkEmbedder,
   checkGitHub,
+  checkHosts,
   checkTarget,
   checkVision,
   VISION_CALL_MAX_TOKENS,
@@ -65,6 +66,8 @@ function vllm(over: { maxLen?: number | null; reasoning?: string; models?: strin
 }
 
 let t: ReturnType<typeof testControl>;
+/** What control logged in the current test (setup() captures it). */
+let logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
 afterEach(() => t?.close());
 
 function setup(
@@ -76,8 +79,10 @@ function setup(
   const f = fakeFetch(routes);
   const validations: string[] = [];
   if (app) app.now = () => clock.now().getTime();
+  logs = [];
   t = testControl({
     clock,
+    log: (level, msg, extra) => logs.push({ level, msg, ...(extra ? { extra } : {}) }),
     fetch: f,
     ...(app ? { githubFetch: app.fetch } : {}),
     githubApi: 'https://gh.test',
@@ -150,6 +155,15 @@ describe('vision check', () => {
     expect(refusedKey.fix).toContain('ROVERQA_TEST_VISION_KEY');
   });
 
+  it('warns when more jobs use the endpoint than its Max parallel (lowered while jobs ran)', async () => {
+    const { deps } = setup(vllm());
+    const r = await checkVision(deps, VisionEndpoint.parse({ ...VISION, max_concurrent_agents: 1 }), 3);
+    expect(r.status).toBe('warn');
+    expect(r.detail).toContain('3 jobs use it, Max parallel is 1');
+    expect(r.metric).toContain('3/1 slots');
+    expect(r.fix).toContain('Max parallel');
+  });
+
   it('fails when the account cannot cover a real call (402 on the locate probe, which asks for the real max_tokens)', async () => {
     const routes = vllm();
     const chat = routes[`${BASE}/chat/completions`]!;
@@ -164,6 +178,66 @@ describe('vision check', () => {
     expect(r.status).toBe('fail');
     expect(r.detail).toContain('locate call failed: 402');
     expect(r.fix).toMatch(/^Top up the vision provider account/);
+  });
+
+  describe('provider errors on the chat call keep the provider message and get a fix', () => {
+    const failingChat = (status: number, body: unknown) => {
+      const routes = vllm({ maxLen: null });
+      routes[`${BASE}/chat/completions`] = () => (typeof body === 'string' ? new Response(body, { status }) : json(body, status));
+      return routes;
+    };
+    it.each([
+      [
+        429,
+        { error: { message: 'Rate limit exceeded: free-models-per-day. Add 10 credits to unlock' } },
+        'Rate limit exceeded: free-models-per-day',
+        /rate-limits|fallback/,
+      ],
+      [402, { error: { message: 'Insufficient credits' } }, 'Insufficient credits', /Top up/],
+      [404, { error: { message: 'No endpoints found for test-vl' } }, 'No endpoints found for test-vl', /model/i],
+      [503, '<html>upstream connect error</html>', 'upstream connect error', /status page|retry/i],
+    ])('%i', async (status, body, message, fix) => {
+      const r = await checkVision(setup(failingChat(status, body)).deps, VISION, 0);
+      expect(r.status).toBe('fail');
+      expect(r.detail).toContain(`chat call failed: ${status}`);
+      expect(r.detail).toContain(message);
+      expect(r.fix).toMatch(fix);
+      // Context not reported is not the problem here: no Ollama hint.
+      expect(r.fix).not.toContain('OLLAMA_CONTEXT_LENGTH');
+    });
+
+    it('every failing result has a fix (/models errors and timeouts too)', async () => {
+      const timeout = () => {
+        throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      };
+      const scenarios: Record<string, Route>[] = [
+        {},
+        { [`${BASE}/models`]: () => json({ error: { message: 'internal' } }, 500) },
+        { [`${BASE}/models`]: () => json({}, 403) },
+        { [`${BASE}/models`]: timeout },
+        { ...vllm(), [`${BASE}/chat/completions`]: timeout },
+        { ...vllm(), [`${BASE}/chat/completions`]: () => json({ error: 'bad image' }, 400) },
+        vllm({ models: ['other'] }),
+        vllm({ reasoning: 'hmm' }),
+        vllm({ maxLen: 1000 }),
+      ];
+      for (const [i, routes] of scenarios.entries()) {
+        const r = await checkVision(setup(routes).deps, VISION, 0);
+        expect(r.status, `scenario ${i}`).toBe('fail');
+        expect(r.fix, `scenario ${i}: ${r.detail}`).toBeTruthy();
+        t.close();
+      }
+      const models500 = await checkVision(setup(scenarios[1]!).deps, VISION, 0);
+      expect(models500.detail).toBe('GET /models failed: 500 internal');
+    });
+
+    it('redacts secrets echoed by the provider', async () => {
+      const { deps, put } = setup(failingChat(401, { error: { message: 'bad key vision-key-abcdef123456' } }));
+      put('VLLM_API_KEY', 'vision-key-abcdef123456');
+      const r = await checkVision(deps, VisionEndpoint.parse({ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' }), 0);
+      expect(r.status).toBe('fail');
+      expect(JSON.stringify(r)).not.toContain('vision-key-abcdef123456');
+    });
   });
 });
 
@@ -203,6 +277,82 @@ describe('agents check', () => {
   });
 });
 
+describe('hosts check', () => {
+  /** A host created in the dashboard; `join` runs its join command but the supervisor stays disconnected. */
+  const addHost = async (name: string, join: boolean) => {
+    const created = await t.call('POST', '/api/v1/hosts', {
+      name,
+      platform: 'docker',
+      max_agents: 2,
+      agent_image: 'registry.example.com/app-rover:1',
+    });
+    expect(created.status).toBe(201);
+    if (join)
+      t.ctl.hosts.join({
+        join_token: created.body.join_token.secret,
+        hostname: `${name}.local`,
+        platform: 'docker',
+        supervisor_version: '0.1.0',
+      });
+    return created.body.host.id as string;
+  };
+  const hostsDeps = () => (t.ctl.health as unknown as { d: CheckDeps }).d;
+
+  it('is ok without hosts, and fails naming each host that is offline or never joined, with its fix', async () => {
+    setup({});
+    expect(checkHosts(hostsDeps())).toMatchObject({ status: 'ok', detail: 'no hosts added' });
+    await addHost('box1', true);
+    await addHost('box2', false);
+    const r = checkHosts(hostsDeps());
+    expect(r.status).toBe('fail');
+    expect(r.detail).toContain('box1: the supervisor is not connected');
+    expect(r.detail).toContain('box2: waiting for the host to connect with its join token');
+    expect(r.fix).toContain('docker logs roverqa-host');
+    expect(r.metric).toBe('0/2 online');
+  });
+
+  it('the Agents row points at the offline host instead of saying "add a host"', async () => {
+    setup({});
+    await addHost('box1', true);
+    const r = checkAgents(hostsDeps());
+    expect(r.status).toBe('warn');
+    expect(r.detail).toBe('no agent connected · host box1: the supervisor is not connected (see Hosts)');
+    expect(r.fix).not.toContain('add a host');
+    expect(r.fix).toContain('docker logs roverqa-host');
+  });
+
+  it("names the late agent's container when a host started it", () => {
+    const { deps } = setup({});
+    t.ctl.db
+      .prepare(
+        "INSERT INTO agents (id, name, platform, version, status, current_job_id, host_id, last_heartbeat_at, created_at) VALUES ('agt_late01', 'agent-late', 'linux-container', '0.1.0', 'busy', 'job_abc123', 'hst_box1', ?, ?)",
+      )
+      .run('2026-11-24T11:50:00.000Z', '2026-11-24T11:50:00.000Z');
+    const r = checkAgents({ ...deps, isConnected: () => true });
+    expect(r.status).toBe('warn');
+    expect(r.fix).toBe("docker logs --tail 50 roverqa-agent-job_abc123   # agent agent-late misses heartbeats; run it on the agent's host");
+  });
+});
+
+describe('health log', () => {
+  it('logs a row when its status changes, with detail and fix, not every run', async () => {
+    const routes: Record<string, Route> = {};
+    setup(routes);
+    const rows = () => logs.filter((l) => l.msg === 'health check changed' && l.extra?.check_id === 'vision:vep_localgpu');
+    await t.ctl.health.run(null, false);
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ level: 'warn', extra: { status: 'fail' } });
+    expect(rows()[0]!.extra!.detail).toBeTruthy();
+    expect(rows()[0]!.extra!.fix).toBeTruthy();
+    expect(logs.some((l) => l.msg.startsWith('health: '))).toBe(false);
+    Object.assign(routes, vllm());
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1]).toMatchObject({ level: 'info', extra: { status: 'ok', previous: 'fail' } });
+  });
+});
+
 describe('Claude token check', () => {
   it('warns when the secret is missing, validates once and caches by token', async () => {
     const { deps, put, validations, clock } = setup({});
@@ -233,6 +383,55 @@ describe('Claude token check', () => {
     expect(r.result).toMatchObject({ status: 'fail', detail: 'token rejected: OAuth token has expired' });
     const u = await checkBrainToken({ ...deps, validateClaudeToken: async () => ({ ok: null, detail: 'not validated' }) }, null, 0);
     expect(u.result.status).toBe('unknown');
+  });
+});
+
+describe('Claude token row fed by jobs', () => {
+  const AUTH_FAIL =
+    'Claude token missing or invalid (claude said: "Invalid API key · Please run /login"). Create one with `claude setup-token`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.';
+  const failedJob = (outcome: string) => ({ ...fixtures().jobs[0]!, status: 'failed' as const, outcome_summary: outcome });
+  const brainRow = () => t.ctl.health.report().checks.find((c) => c.id === 'brain')!;
+
+  it('turns the row red with the agent message and the setup-token fix after a job fails on auth', async () => {
+    // The shipped control image has no claude CLI: the validator can't decide.
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated (no claude CLI on control)' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('unknown');
+    expect(brainRow().fix).toContain('claude setup-token');
+
+    const events: LiveEvent[] = [];
+    t.ctl.bus.subscribe('prj_taskboard', (e) => events.push(e));
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob('the brain made no move (claude said: "overloaded")') });
+    expect(brainRow().status).toBe('unknown');
+
+    const job = failedJob(AUTH_FAIL);
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job });
+    const row = brainRow();
+    expect(row.status).toBe('fail');
+    expect(row.detail).toContain('Invalid API key');
+    expect(row.detail).toContain(job.id);
+    expect(row.fix).toContain('claude setup-token');
+    expect(t.ctl.health.summary().status).toBe('fail');
+    expect(events.some((e) => e.type === 'health.updated')).toBe(true);
+
+    // The periodic check can't validate the token: it doesn't hide what a job saw.
+    await t.ctl.health.run(null, false);
+    expect(brainRow().status).toBe('fail');
+
+    // A step accepted from a job means the brain works again.
+    t.ctl.bus.publish('prj_taskboard', { type: 'step.created', step: fixtures().steps[0]! });
+    expect(brainRow().status).toBe('unknown');
+  });
+
+  it('clears when the token secret changes', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-old-1234');
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(AUTH_FAIL) });
+    expect(brainRow().status).toBe('fail');
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-new-5678');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('unknown');
   });
 });
 
@@ -385,13 +584,14 @@ describe('health service and API', () => {
       ['control', 'ok'],
       ['vision:vep_localgpu', 'ok'],
       ['agents', 'warn'],
+      ['hosts', 'ok'],
       ['brain', 'ok'],
       ['target:prj_taskboard', 'ok'],
       ['github:prj_taskboard', 'fail'],
       ['embedder', 'ok'],
     ]);
     for (const c of report.checks) if (c.status !== 'ok') expect(c.fix, c.id).toBeTruthy();
-    expect(report.summary).toMatchObject({ status: 'fail', ok: 5, warn: 1, fail: 1 });
+    expect(report.summary).toMatchObject({ status: 'fail', ok: 6, warn: 1, fail: 1 });
     expect(report.summary.problems.map((p) => p.check_id)).toEqual(['github:prj_taskboard', 'agents']);
     expect(events.filter((e) => e.type === 'health.updated')).toHaveLength(1);
 

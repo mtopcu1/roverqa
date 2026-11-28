@@ -58,19 +58,20 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_DOCTOR_PER_JOB` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `ROVERQA_EMBEDDER` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_ENCRYPTION_KEY` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |
-| `ROVERQA_GIT_SHA` | host | [host/src/cli.ts](../../packages/host/src/cli.ts) |
+| `ROVERQA_GIT_SHA` | host, shared (logger) | [host/src/cli.ts](../../packages/host/src/cli.ts)<br>[shared/src/build-info.ts](../../packages/shared/src/build-info.ts) |
 | `ROVERQA_HEADFUL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_HOST` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_HOST_IMAGE` | control | [control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_JOIN_TOKEN` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_JOIN_TOKEN_FILE` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
+| `ROVERQA_LOG_LEVEL` | shared (logger) | [shared/src/log.ts](../../packages/shared/src/log.ts) |
 | `ROVERQA_PLATFORM` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_PORT` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_PUBLIC_URL` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_SECRET_<NAME>` | control | [control/src/github/token.ts](../../packages/control/src/github/token.ts) |
 | `ROVERQA_SELF_CONTAINER` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_STATE_DIR` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
-| `ROVERQA_VERSION` | host | [host/src/cli.ts](../../packages/host/src/cli.ts) |
+| `ROVERQA_VERSION` | host, shared (logger) | [host/src/cli.ts](../../packages/host/src/cli.ts)<br>[shared/src/build-info.ts](../../packages/shared/src/build-info.ts) |
 | `ROVERQA_VISION_API_KEY` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_VISION_BASE_URL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_VISION_CONTEXT` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
