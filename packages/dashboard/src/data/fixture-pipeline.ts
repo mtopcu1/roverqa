@@ -6,7 +6,7 @@ const ACTIVE: Job['status'][] = ['assigned', 'starting', 'running', 'paused', 's
 const IN_PIPELINE: Finding['status'][] = ['repro_queued', 'repro_running', 'reproduced'];
 
 /** The stage a fixture finding is in, from its analysis (layered repro) or its last attempt. */
-export function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: ReproProgress | null = null): PipelineStage {
+function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: ReproProgress | null = null): PipelineStage {
   const a = f.repro_analysis;
   const stage = a?.status === 'running' ? a.stage : 'direct';
   const kind = stage === 'recorded' || stage === 'inferred' ? 'analysis' : 'repro';
@@ -110,7 +110,7 @@ export function applyFixturePriority(findings: Finding[], findingId: string, pos
 // ------------------------------------------------------------------------------------------------ queue demo
 
 /** Live progress of the fixture's running repro job (what an agent's `repro.progress` would say). */
-export const FIXTURE_PROGRESS = new Map<string, ReproProgress>();
+const FIXTURE_PROGRESS = new Map<string, ReproProgress>();
 
 export const QUEUE_DEMO = {
   agent: 'agt_repro1',

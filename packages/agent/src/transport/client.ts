@@ -199,8 +199,8 @@ export class ControlClient extends EventEmitter {
         this.welcomed = true;
         this.backoff = this.opts.reconnect?.initialMs ?? 1000;
         this.opts.outbox.setIdentity(frame.payload.agent_id, frame.payload.resume_token);
-        // Everything control already stored is acked; resend the rest in seq order.
-        this.opts.outbox.ack(frame.payload.last_agent_seq);
+        // Everything control already stored is acked (and a wiped buffer renumbered after it); resend the rest.
+        this.opts.outbox.resumeFrom(frame.payload.last_agent_seq);
         for (const f of this.opts.outbox.pending(frame.payload.last_agent_seq)) this.sendRaw(f);
         this.startHeartbeat(frame.payload.heartbeat_interval_ms);
         this.emit('welcome', frame.payload);
