@@ -181,6 +181,33 @@ const sections: Record<string, Section> = {
     run_metrics_compute: await time(() => b.ctl.runMetrics.compute(RUN, false)),
     run_report: await time(() => b.ctl.runs.report(RUN)),
   }),
+  /** 3 live-event clients that never read while 30k job events are published: heap growth and subscribers left. */
+  sseStalled: async (b) => {
+    const project = loadFixtureBundle().project.id;
+    const job = b.ctl.store.job((b.db.prepare('SELECT id FROM jobs LIMIT 1').get() as { id: string }).id);
+    const readers = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await app.request(`/api/v1/projects/${project}/events`, { headers: { authorization: `Bearer ${token}` } });
+      const reader = res.body!.getReader();
+      await reader.read();
+      readers.push(reader);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    globalThis.gc?.();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 30_000; i++) {
+      b.ctl.bus.publish(project, { type: 'job.updated', job: { ...job, outcome_summary: `${'x'.repeat(500)} ${i}` } } as Parameters<
+        typeof b.ctl.bus.publish
+      >[1]);
+      if (i % 1000 === 0) await new Promise((r) => setImmediate(r));
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    globalThis.gc?.();
+    const grown = process.memoryUsage().heapUsed - before;
+    const subscribers = (b.ctl.bus as unknown as { listeners: Map<string, Set<unknown>> }).listeners.get(project)?.size ?? 0;
+    for (const r of readers) await r.cancel().catch(() => {});
+    return { heap_growth_mb: +(grown / 2 ** 20).toFixed(1), subscribers_left: subscribers };
+  },
   /** Cost per call of a primary-key lookup and of a small join through `one`/`all` (prepare included). */
   statements: async (b) => {
     const calls = 20_000;

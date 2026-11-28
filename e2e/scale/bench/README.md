@@ -41,6 +41,7 @@ Check it works: the first line prints the grown size, for example `size: {"steps
 |---|---|
 | `getRun` | `GET /runs/{id}` of the run with the most jobs: with the clock moved past every cache (`uncached`) and back to back |
 | `history` | Run metrics computed from raw rows, and the run report written when a run ends |
+| `sseStalled` | Heap growth and subscribers left after 3 live-event clients stop reading while 30k events are published (run with `NODE_OPTIONS=--expose-gc` for stable numbers) |
 | `statements` | Microseconds per call of a primary-key lookup and a small join through `one`/`all`, preparing included |
 
 ## Troubleshooting
