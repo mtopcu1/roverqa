@@ -75,6 +75,12 @@ export class SetupChain {
         // Changed again before looking anywhere else: the chain was not followed. Keep following the first change.
         return `You changed the ${toggled} again before checking other screens. Visit ${SETUP_CHAIN_SCREENS} other screens with the new ${toggled} first and look for parts that ignore it.`;
       }
+      if (back) {
+        // Changed back after a few screens: that ends this chain early; it doesn't start a new one.
+        const n = this.pending!.seen.size;
+        this.pending = null;
+        return `Setup chain ended after ${n} of ${SETUP_CHAIN_SCREENS} screens: the ${toggled} was changed again. Next time, check ${SETUP_CHAIN_SCREENS} screens before changing it back.`;
+      }
       this.pending = { kind: toggled, at: screenKey, seen: new Set() };
       return `The ${toggled} is changed. Now visit ${SETUP_CHAIN_SCREENS} other screens and look for parts that ignore it (unchanged text, colours, layout, formats) before changing it back.`;
     }
