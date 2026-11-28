@@ -1,5 +1,10 @@
 // Repro cause analysis on the agent: setup steps in a replay (wait, reload, scroll, act), no brain fallback for
 // `shorten` jobs, and analysis jobs (one brain call → repro.analysis) with a scripted brain.
+
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   AnalysisStep,
   JobAssignment,
@@ -11,8 +16,16 @@ import type {
 } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
+import { claudeEnv } from '../src/brain/runner.js';
 import type { JobRunnerDeps } from '../src/job.js';
-import { analysisPrompt, askOnceArgs, type BrainAnswer, parseAnalysisAnswer, runReproAnalysisJob } from '../src/repro/analysis.js';
+import {
+  analysisPrompt,
+  askBrainOnce,
+  askOnceArgs,
+  type BrainAnswer,
+  parseAnalysisAnswer,
+  runReproAnalysisJob,
+} from '../src/repro/analysis.js';
 import { runReproJob } from '../src/repro/index.js';
 import type { ReplayDriver } from '../src/repro/replay.js';
 import { type BrainRepro, ReproRunner } from '../src/repro/runner.js';
@@ -337,6 +350,14 @@ describe('analysis prompt and answer', () => {
     ]);
   });
 
+  it('reads an answer with a note after the JSON, and a bare array of candidates', () => {
+    const one = { summary: 'search then delete', causes: [{ step_id: 'stp_step0002', reason: 'sets the search' }] };
+    const want = [{ ...one, setup: [] }];
+    const noted = parseAnalysisAnswer(`${JSON.stringify({ candidates: [one] })}\nNote: the {search} step matters most.`, request());
+    expect(noted).toEqual({ candidates: want, error: null });
+    expect(parseAnalysisAnswer(`Here: ${JSON.stringify([one])}`, request())).toEqual({ candidates: want, error: null });
+  });
+
   it('reports what went wrong with an answer', () => {
     expect(parseAnalysisAnswer(null, request()).error).toBe('the brain answered nothing');
     expect(parseAnalysisAnswer('no idea', request()).error).toBe('the brain answered no JSON');
@@ -381,6 +402,38 @@ const answerWith = (text: string | null, error: string | null = null): BrainAnsw
       text,
     },
   ],
+});
+
+describe('one question to the brain', () => {
+  const FAKE_CLAUDE = fileURLToPath(new URL('./helpers/fake-claude.mjs', import.meta.url));
+  const ask = (plan: unknown[], extra: { timeoutMs?: number; killGraceMs?: number } = {}) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ask-once-'));
+    return askBrainOnce({
+      claudeBin: FAKE_CLAUDE,
+      model: 'm',
+      systemPrompt: 'sys',
+      prompt: 'which steps matter?',
+      env: claudeEnv(process.env, { FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) }),
+      cwd: dir,
+      timeoutMs: extra.timeoutMs ?? 20_000,
+      killGraceMs: extra.killGraceMs,
+    });
+  };
+
+  it('returns the answer text of a real CLI run', async () => {
+    const a = await ask([{ text: '{"candidates": []}' }]);
+    expect(a.error).toBeNull();
+    expect(a.text).toBe('{"candidates": []}');
+    expect(a.results).toHaveLength(1);
+  }, 20_000);
+
+  it('kills a CLI that ignores SIGTERM after the time limit, and says it timed out', async () => {
+    const t0 = Date.now();
+    const a = await ask([{ hang: true, ignoreTerm: true }], { timeoutMs: 300, killGraceMs: 300 });
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(a.text).toBeNull();
+    expect(a.error).toMatch(/did not answer within 0\.3 s/);
+  }, 20_000);
 });
 
 describe('analysis jobs', () => {
