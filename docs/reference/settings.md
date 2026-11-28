@@ -60,13 +60,13 @@ An act, route hop or repro step that would type a `{{cred:name}}` first checks t
 
 ## Credential masking in screenshots
 
-Test credentials (`{{cred:name}}`) are blurred in every screenshot the agent stores, before upload and before any describe call.
+Test credentials (`{{cred:name}}`) are blurred in every screenshot the agent stores, before upload and before any vision call. This covers discovery and mission sessions and every repro attempt (replayed steps, AI steps and the brain-guided fallback).
 
 | Step | What happens |
 |---|---|
-| 1 | Midscene reports each atomic sub-step with coordinates. An `Input` whose text was a `{{cred:…}}` value marks a credential field (rect of the located element). |
+| 1 | Midscene reports each atomic sub-step with coordinates. An `Input` whose text was a `{{cred:…}}` value marks a credential field (rect of the located element). A replayed recorded `Input` marks the field where it types. |
 | 2 | Plan screenshots taken after that sub-step get the field blurred. |
-| 3 | Later screenshots keep it blurred until the screen changes a lot (navigation, dHash distance > 10). |
+| 3 | Later screenshots keep it blurred while they show the screen it was typed on (dHash distance ≤ 10). Another screen isn't blurred; the field is blurred again when its screen comes back (a dialog closed). |
 | 4 | Masked images carry `ImageRef.masked: true`. |
 
 Turn masking off per credential with `mask_in_screenshots: false` (not recommended).
