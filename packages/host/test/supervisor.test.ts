@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { CloseCode, type HostResources, imageRepository, HOST_CONTAINER_LABELS as L, splitImage } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Docker, demuxLogs } from '../src/docker.js';
-import { parseDoctorTable } from '../src/doctor.js';
+import { parseDoctorJson, parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
 import { FakeDocker, FakeSocket, muxed } from './fakes.js';
 
@@ -759,6 +759,46 @@ describe('doctor', () => {
     expect(add.mock.calls.map(([c]) => c.Env).find((e) => e?.includes('ROVERQA_AGENT_TOKEN=doctor-only'))).toContain(
       'ROVERQA_DOCTOR_PER_JOB=1',
     );
+  });
+
+  it('reads the agent doctor JSON line whole: long details, skips, lines around it', () => {
+    const long = `vision endpoint answered 503 ${'x'.repeat(200)}`;
+    const out = [
+      'some warning on stderr',
+      JSON.stringify({
+        roverqa_doctor: 1,
+        checks: [
+          { check: 'Vision endpoint', status: 'fail', detail: long, fix: 'Check the endpoint.' },
+          { check: 'Claude token', status: 'skip', detail: 'control hands it out with each job', fix: null },
+        ],
+      }),
+      '',
+    ].join('\n');
+    expect(parseDoctorJson(out)).toEqual([
+      { check: 'Vision endpoint', status: 'fail', detail: long, fix: 'Check the endpoint.' },
+      { check: 'Claude token', status: 'ok', detail: 'skipped: control hands it out with each job', fix: null },
+    ]);
+    expect(parseDoctorJson(DOCTOR_TABLE)).toBeNull(); // an older agent image: the table parser takes over
+  });
+
+  it('asks the agent for JSON and runs the doctor container like a job container (Init, /dev/shm)', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    const long = 'y'.repeat(150);
+    docker.doctorOutput = JSON.stringify({ roverqa_doctor: 1, checks: [{ check: 'Browser', status: 'ok', detail: long, fix: null }] });
+    const add = vi.spyOn(docker, 'add');
+    const { ws } = await connect();
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    expect(ws.of('doctor.result')[0]!.payload.report.checks.at(-1)).toEqual({
+      check: 'agent: Browser',
+      status: 'ok',
+      detail: long,
+      fix: null,
+    });
+    const spec = add.mock.calls.map(([c]) => c).find((c) => c.Labels?.[L.kind] === 'doctor')!;
+    expect(spec.Env).toContain('ROVERQA_DOCTOR_JSON=1');
+    expect(spec.HostConfig).toMatchObject({ Init: true, ShmSize: 1024 * 1048576, NetworkMode: 'roverqa' });
   });
 
   it('docker unreachable and a missing image come back as failing checks with fixes', async () => {

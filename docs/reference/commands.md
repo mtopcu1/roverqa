@@ -14,7 +14,7 @@ From the help text each command prints. `control …` runs as `pnpm --filter @ro
 | `control rebuild-map` | `--project` `--data-dir` `--embedder` `--no-merge` `--force` | `control rebuild-map [--project ID] [--data-dir DIR] [--embedder e5\|hash] [--no-merge] [--force]` | [control/src/cli/rebuild-map.ts](../../packages/control/src/cli/rebuild-map.ts) |
 | `control seed` | `--dataset` `--data-dir` `--embedder` `--password` | `control seed [--dataset taskboard] [--data-dir DIR] [--embedder e5\|hash] [--password PW]` | [control/src/cli/seed.ts](../../packages/control/src/cli/seed.ts) |
 | `control start` | `--config` `--data-dir` `--dashboard-dir` `--port` `--embedder` | `control start [--config FILE] [--data-dir DIR] [--dashboard-dir DIR] [--port N] [--embedder e5\|hash]` | [control/src/cli/start.ts](../../packages/control/src/cli/start.ts) |
-| `roverqa-agent doctor` | `--config` | `roverqa-agent doctor [--config <file>]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
+| `roverqa-agent doctor` | `--config` `--json` | `roverqa-agent doctor [--config <file>] [--json]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `roverqa-agent mcp` | — | `roverqa-agent mcp` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `roverqa-agent run` | `--config` `--once` `--max-minutes` | `roverqa-agent run [--config <file>] [--once] [--max-minutes <n>]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `roverqa-host version` | — | `roverqa-host version` | [host/src/cli.ts](../../packages/host/src/cli.ts) |
@@ -54,6 +54,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_DASHBOARD_DIR` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_DATA_DIR` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_DOCKER_SOCKET` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
+| `ROVERQA_DOCTOR_JSON` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `ROVERQA_DOCTOR_PER_JOB` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `ROVERQA_EMBEDDER` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_ENCRYPTION_KEY` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |

@@ -756,9 +756,4 @@ export class Hosts {
       else if (age > 2 * grace) this.finalize(s);
     }
   }
-
-  /** For doctor checks shown in tests and the dev seed. */
-  static worst(checks: DoctorCheck[]): HostDoctorReport['status'] {
-    return checks.some((c) => c.status === 'fail') ? 'fail' : checks.some((c) => c.status === 'warn') ? 'warn' : 'ok';
-  }
 }

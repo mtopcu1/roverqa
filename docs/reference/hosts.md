@@ -107,6 +107,12 @@ The supervisor talks to the Docker Engine API directly and negotiates the API ve
 
 **Doctor** runs host checks plus `roverqa-agent doctor` in a throwaway container of the agent image with `ROVERQA_DOCTOR_PER_JOB=1`. That skips what control hands out per job (vision endpoint, Claude token) and checks control on the same URL the agents use.
 
+| Detail | Behaviour |
+|---|---|
+| Output | The supervisor sets `ROVERQA_DOCTOR_JSON=1` and reads the agent's JSON line (`roverqa-agent doctor --json` prints the same), so every detail arrives whole. An agent image older than that prints only the table; the supervisor reads the table then, with details cut at 60 characters |
+| Skipped checks | Shown as ok with a detail that starts with `skipped:` |
+| Container | Same `HostConfig` as a job container (`Init`, `/dev/shm` size, network), so the browser check sees what a job sees |
+
 ## Platforms
 
 | Platform | State |
