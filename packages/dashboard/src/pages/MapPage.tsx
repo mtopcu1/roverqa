@@ -529,6 +529,7 @@ function PairRow({ pair, screens, onOpen }: { pair: UncertainPair; screens: Scre
           Different
         </button>
       </div>
+      <ErrorNote error={resolve.error} />
     </div>
   );
 }

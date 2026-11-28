@@ -1,7 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router';
+import { createBrowserRouter, Navigate, type RouteObject, RouterProvider } from 'react-router';
 import { FirstRun, Layout } from './components/Layout.js';
+import { RouteError } from './components/RouteError.js';
 import type { Api } from './data/api.js';
 import { ApiProvider, LiveBridge } from './data/hooks.js';
 import { createQueryClient } from './data/query-client.js';
@@ -17,10 +18,12 @@ import { Setup } from './pages/Setup.js';
 import { SettingsRoute } from './pages/settings/index.js';
 import { Usage } from './pages/Usage.js';
 
-const router = createBrowserRouter([
+/** The app's routes. A page that throws while rendering shows `RouteError` instead of a blank window. */
+export const routes: RouteObject[] = [
   {
     path: '/',
     element: <Layout />,
+    errorElement: <RouteError />,
     children: [
       {
         index: true,
@@ -44,7 +47,9 @@ const router = createBrowserRouter([
       { path: 'settings/:section', element: <SettingsRoute /> },
     ],
   },
-]);
+];
+
+const router = createBrowserRouter(routes);
 
 export function App({ api }: { api: Api }) {
   const [qc] = useState(() => createQueryClient(api));

@@ -1,7 +1,7 @@
 import type { Finding } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Badge, Card, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
 import {
   agentBadge,
   coverageByArea,
@@ -84,6 +84,7 @@ export function Overview() {
           </button>
         }
       />
+      <ErrorNote error={stopRun.error} />
 
       <QueryState q={[runsQ, agentsQ, findings, map, project]} what="the overview">
         <div className="kpis">

@@ -120,6 +120,8 @@ Same for all three modes:
 | A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
 | The window says **Cannot reach control.** with **Retry** | Control's first answer was an error, not a login prompt: control is down, restarting, or a proxy in front of it fails. Check `docker compose -f deploy/docker-compose.yml logs control`, then press **Retry**. |
 | The login form comes back while you work | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
+| A red note under a button, e.g. `stopRun failed with HTTP 500` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. |
+| **Something went wrong** with an error message instead of a page | The page hit a bug while drawing. Press **Back to Overview** or **Reload**, and report the message shown. |
 
 ## Start over
 

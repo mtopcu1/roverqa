@@ -26,7 +26,7 @@ import {
   toFleet,
   type WhatMode,
 } from '../../data/launch.js';
-import { Badge, ErrorNote } from '../ui.js';
+import { Badge, ErrorNote, LoadError } from '../ui.js';
 import { SlotLegend, Squares, useCapacity } from './Capacity.js';
 import type { LaunchRequest } from './open.js';
 
@@ -175,7 +175,11 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
 
         <div className="sheet-body">
           {!draft ? (
-            <p className="muted">Loading…</p>
+            project.error ? (
+              <LoadError what="the project" errors={[project.error]} onRetry={() => project.refetch()} />
+            ) : (
+              <p className="muted">Loading…</p>
+            )
           ) : (
             <>
               <WhatSection key={requestKey} draft={draft} set={set} textRef={textRef} />

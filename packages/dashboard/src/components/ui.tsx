@@ -4,7 +4,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { Tone } from '../data/derive.js';
 import { useApi } from '../data/hooks.js';
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;

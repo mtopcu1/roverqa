@@ -157,7 +157,7 @@ function ControlStep() {
             </pre>
           </div>
         )}
-        <ErrorNote error={create.error ?? tokens.error} />
+        <ErrorNote error={create.error ?? revoke.error ?? tokens.error} />
       </Card>
     </>
   );
@@ -569,7 +569,7 @@ export function Credentials({ projectId }: { projectId: string }) {
         </button>
       </div>
       <div style={{ marginTop: 8 }}>
-        <ErrorNote error={put.error ?? list.error} />
+        <ErrorNote error={put.error ?? del.error ?? list.error} />
       </div>
     </Card>
   );

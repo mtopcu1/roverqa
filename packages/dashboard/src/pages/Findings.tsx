@@ -7,7 +7,7 @@ import { FileIssueDialog, type FileIssueResult } from '../components/findings/Fi
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
-import { Badge, Card, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, Empty, ErrorNote, errorText, PageHead, QueryState } from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
@@ -139,7 +139,7 @@ export function FindingsPage() {
             </button>
           ))}
         </div>
-        <ErrorNote error={backfill.error} />
+        <ErrorNote error={backfill.error ?? (sync.error ? new Error(`Couldn't sync filed issues: ${errorText(sync.error)}`) : null)} />
         {backfill.data && (
           <div className="notice info" data-testid="repro-backfill-note">
             {backfill.data.started.length

@@ -35,8 +35,8 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
 
   const cancel = () => {
     // A host that never joined is just clutter: remove it again. Joined hosts stay.
-    if (live && live.status === 'pending') remove.mutate({ params: { host_id: live.id } });
-    onClose();
+    if (live && live.status === 'pending') remove.mutate({ params: { host_id: live.id } }, { onSuccess: onClose });
+    else onClose();
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && cancel();
@@ -146,7 +146,7 @@ export function AddHostDialog({ onClose }: { onClose: () => void }) {
             <span className="meta">The command appears here with the token filled in.</span>
           </div>
         )}
-        <ErrorNote error={create.error ?? token.error} />
+        <ErrorNote error={create.error ?? token.error ?? remove.error} />
 
         <div className="step-label">4 Connection</div>
         <div className="checklist" data-testid="host-checklist" aria-live="polite">
