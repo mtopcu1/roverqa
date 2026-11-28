@@ -500,6 +500,8 @@ describe('repro: timing findings are measured again', () => {
     expect(busy.attempts().map((x) => [x.outcome, x.reason, x.response?.host_load])).toEqual(
       Array(3).fill(['inconclusive', hostBusy(2.5), 2.5]),
     );
+    // Control reads the flag, not the reason text.
+    expect(busy.attempts().map((x) => x.response?.host_busy)).toEqual([true, true, true]);
     const calm = repro('slow_response', [1500, 1500, 1500], undefined, { load: 0.4, maxLoad: 1 });
     expect((await calm.runner.run()).detail).toBe('3/3 attempts reproduced');
   });

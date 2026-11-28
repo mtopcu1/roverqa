@@ -14032,6 +14032,9 @@
             "type": "number",
             "minimum": 0
           },
+          "host_busy": {
+            "type": "boolean"
+          },
           "conflict": {
             "type": "string"
           }
