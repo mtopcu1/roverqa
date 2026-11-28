@@ -17,11 +17,12 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
-      - check-success=e2e
     merge_conditions:
       - check-success=check
       - check-success=e2e
     merge_method: squash
+    # e2e runs only in the queue and waits for the one e2e runner; don't dequeue while it waits.
+    checks_timeout: 90 min
 
   - name: default
     queue_conditions:
@@ -31,11 +32,12 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
-      - check-success=e2e
     merge_conditions:
       - check-success=check
       - check-success=e2e
     merge_method: squash
+    # e2e runs only in the queue and waits for the one e2e runner; don't dequeue while it waits.
+    checks_timeout: 90 min
     # Fix waves open many small PRs: test up to 5 together on top of main; a red batch is split to find the culprit.
     batch_size: 5
     batch_max_wait_time: 5 min
