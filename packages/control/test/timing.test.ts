@@ -200,6 +200,16 @@ describe('filing', () => {
     expect(none).not.toContain('slow from');
   });
 
+  it('words each measurement as the finding page does', () => {
+    const f = finding('no_reaction', timing({ reaction: 'second_click', response_ms: null }), {
+      repro_attempts: [attempt(0, null, 'reproduced')],
+    });
+    expect(responseSection(f)!.slice(3, 5)).toEqual([
+      '| Discovery | no change within 3.0 s; a second click worked |',
+      '| Replay 1 | no change within 3.0 s (reproduced) |',
+    ]);
+  });
+
   it('groups the replays of a layered repro per round, so "Replay 1" is never ambiguous', () => {
     const job = filed.repro_attempts[0]?.job_id ?? 'job_timing00001';
     const f = finding('no_reaction', timing({ reaction: 'none', response_ms: null }), {
