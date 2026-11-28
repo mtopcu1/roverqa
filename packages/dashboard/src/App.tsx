@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router';
 import { FirstRun, Layout } from './components/Layout.js';
 import type { Api } from './data/api.js';
 import { ApiProvider, LiveBridge } from './data/hooks.js';
+import { createQueryClient } from './data/query-client.js';
 import { AuthGate } from './pages/AuthGate.js';
 import { FindingsPage } from './pages/Findings.js';
 import { LiveFeed } from './pages/LiveFeed.js';
@@ -46,12 +47,7 @@ const router = createBrowserRouter([
 ]);
 
 export function App({ api }: { api: Api }) {
-  const [qc] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: { queries: { staleTime: 10_000, retry: api.mode === 'api' ? 1 : false, refetchOnWindowFocus: false } },
-      }),
-  );
+  const [qc] = useState(() => createQueryClient(api));
   return (
     <QueryClientProvider client={qc}>
       <AuthGate api={api}>
