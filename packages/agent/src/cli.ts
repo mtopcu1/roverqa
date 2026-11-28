@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { runAgent } from './agent.js';
-import { loadAgentConfig, visionFromEnv } from './config.js';
+import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorTable, runDoctor } from './doctor.js';
 import { bridgeHandler } from './mcp/bridge.js';
 import { createMcpServer } from './mcp/server.js';
@@ -54,8 +54,9 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const cfg = loadAgentConfigSafe(values.config ?? null);
+  const { cfg, error } = loadConfig(values.config ?? null);
   if (cmd === 'doctor') {
+    if (error) log(`doctor: ${error}; checking without it`);
     const rows = await runDoctor({
       vision: visionFromEnv(),
       claudeBin: cfg?.agent.claude_bin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude',
@@ -67,6 +68,10 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'run') {
+    if (error) {
+      log(`run: ${error}`);
+      return 1;
+    }
     if (!cfg) {
       log('run: set ROVERQA_CONTROL_URL (or pass --config with control_url).');
       return 2;
@@ -104,11 +109,16 @@ async function main(argv: string[]): Promise<number> {
   return 2;
 }
 
-function loadAgentConfigSafe(file: string | null) {
+/**
+ * The config, or why it can't be used. Without a file, a missing control URL is the usual first-start case and gets
+ * the short hint in `run`; every other problem (a file that is missing, not JSON, or has a wrong value) is explained.
+ */
+function loadConfig(file: string | null): { cfg: ReturnType<typeof loadAgentConfig> | null; error: string | null } {
   try {
-    return loadAgentConfig(file);
-  } catch {
-    return null;
+    return { cfg: loadAgentConfig(file), error: null };
+  } catch (e) {
+    if (e instanceof AgentConfigError && !file && e.onlyMissing('control_url')) return { cfg: null, error: null };
+    return { cfg: null, error: (e as Error).message };
   }
 }
 

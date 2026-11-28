@@ -111,10 +111,15 @@ export class BrowserHands implements Hands {
   private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
   /** Date / time inputs that didn't take the intended value, until the repro runner takes them. */
   private typedMismatches: string[] = [];
-  readonly viewport: { width: number; height: number };
+  /** The window size. Readers keep a reference to this object, so a resize updates it in place. */
+  private readonly size: { width: number; height: number };
 
   constructor(private readonly opts: BrowserHandsOptions) {
-    this.viewport = { width: opts.persona.viewport.width, height: opts.persona.viewport.height };
+    this.size = { width: opts.persona.viewport.width, height: opts.persona.viewport.height };
+  }
+
+  get viewport(): Readonly<{ width: number; height: number }> {
+    return this.size;
   }
 
   private log(msg: string): void {
@@ -368,9 +373,8 @@ export class BrowserHands implements Hands {
     const v = this.opts.persona.viewport;
     const size = action === 'resize_narrow' ? BrowserHands.NARROW : { width: v.width, height: v.height };
     await this.page.setViewportSize(size);
-    // Readers keep a reference to this object: update it in place.
-    (this.viewport as { width: number; height: number }).width = size.width;
-    (this.viewport as { width: number; height: number }).height = size.height;
+    this.size.width = size.width;
+    this.size.height = size.height;
     await settle();
     return { ok: true, detail: `window resized to ${size.width}×${size.height}` };
   }
