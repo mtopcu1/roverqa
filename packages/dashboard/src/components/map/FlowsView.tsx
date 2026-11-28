@@ -320,7 +320,7 @@ function FindingLaneView({
 }) {
   const f = lane.finding;
   const [open, setOpen] = useState(true);
-  const action = useM('findingAction', ['listFindings', 'getFinding']);
+  const action = useM('findingAction');
   const badge = reproBadge(f);
   const offerAnalyze = badge?.state === 'not_analysed';
   const bodyId = `lane-body-${lane.id.replace(/[^a-z0-9]/gi, '-')}`;

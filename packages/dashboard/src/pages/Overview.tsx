@@ -41,7 +41,7 @@ export function Overview() {
   const [showOffline, setShowOffline] = useState(false);
   const { shown, offline } = splitAgents(agents, now);
   const listed = showOffline ? [...shown, ...offline] : shown;
-  const stopRun = useM('stopRun', ['listRuns', 'getRun']);
+  const stopRun = useM('stopRun');
 
   const personas = project.data?.personas ?? [];
   const screens = map.data?.screens ?? [];

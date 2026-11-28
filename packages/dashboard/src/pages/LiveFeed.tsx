@@ -18,7 +18,7 @@ export function LiveFeed() {
   const agent = agents.find((a) => a.id === agentId);
   const steps = useSessionSteps(ctx?.session?.id).data ?? [];
   const [pick, setPick] = useState<{ stepId: string; sub: number | null } | null>(null);
-  const command = useM('commandAgent', ['listAgents']);
+  const command = useM('commandAgent');
   /** What the last Pause/Resume/Stop did, for the agent it was sent to. */
   const [outcome, setOutcome] = useState<{ agentId: string; text: string } | null>(null);
   const send = (a: Agent, cmd: AgentCommand) => {

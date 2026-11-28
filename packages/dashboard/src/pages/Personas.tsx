@@ -211,8 +211,8 @@ function PersonaSheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [screen, setScreen] = useState<ScreenKey>(screenOf(persona.viewport));
   const [habit, setHabit] = useState('');
-  const save = useM('putPersona', ['getProject', 'listProjects', 'listPersonaStats']);
-  const del = useM('deletePersona', ['getProject', 'listProjects', 'listPersonaStats']);
+  const save = useM('putPersona');
+  const del = useM('deletePersona');
   const set = <K extends keyof Persona>(k: K, v: Persona[K]) => setP((cur) => ({ ...cur, [k]: v }));
   const presets = isNew ? missingPresets(personas) : [];
   const st = statusLine(stats, now);
