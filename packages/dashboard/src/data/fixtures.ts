@@ -7,6 +7,7 @@ import {
   type ApiResponse,
   appInstanceKey,
   appInstances,
+  canTransition,
   computeRunMetrics,
   FINDING_USER_ACTION_FROM,
   type Finding,
@@ -33,6 +34,7 @@ import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
+import { deepMerge } from './merge.js';
 
 export interface FixtureOptions {
   /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
@@ -499,7 +501,8 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     createProject: (a) => ({ ...(a.body as never as typeof data.project), id: data.project.id, created_at: data.project.created_at }),
     getProject: (a) => (a.params?.project_id === data.project.id ? data.project : notFound('project')),
     updateProject: (a) => {
-      Object.assign(data.project, a.body);
+      // Merge like control (decision W1), keeping the object's identity: other fixtures hold references to it.
+      Object.assign(data.project, deepMerge(data.project, a.body));
       return data.project;
     },
     putPersona: (a) => {
@@ -981,6 +984,9 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
           unmerge: 'repro_queued',
         } as const
       )[action];
+      // The same check control makes (FINDING_TRANSITIONS); unmerge already checked its own precondition above.
+      if (action !== 'unmerge' && !canTransition(f.status, to))
+        throw new ApiRequestError(409, 'conflict', `finding ${f.id} is ${f.status}; it can't go to ${to}`);
       const at = new Date(now()).toISOString();
       if (to === 'filed') {
         if (opts.fileIssueError) throw new ApiRequestError(503, 'unavailable', opts.fileIssueError);
