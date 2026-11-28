@@ -20,6 +20,10 @@
         "scale/**/*.{ts,mjs,js}"
       ]
     },
+    "packages/control": {
+      // The visual worker is started by file URL (new Worker), not imported.
+      "entry": ["src/map/visual-worker.ts"]
+    },
     "packages/dashboard": {
       // Its fonts are reached through the `@geist-fonts` alias in vite.config.ts, not an import.
       "ignoreDependencies": ["geist"]
