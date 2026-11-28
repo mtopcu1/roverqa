@@ -199,7 +199,7 @@ export function MapPage() {
         </Card>
         <div className="map-side">
           {selected ? (
-            <ScreenPanel screen={selected} screens={screens} />
+            <ScreenPanel key={selected.id} screen={selected} screens={screens} />
           ) : (
             <Card title="Screen">Select a screen on the map to see its details.</Card>
           )}
