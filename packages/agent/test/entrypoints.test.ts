@@ -27,8 +27,9 @@ beforeEach(() => {
     'if [ $# -eq 1 ]; then echo "$FAKE_UID"; exit 0; fi\ncase "$2" in app) echo 1001;; node) echo 1000;; root) echo 0;; *) exit 1;; esac',
   );
   stub('getent', 'echo "$2:x:1001:1001::/home/$2:/usr/sbin/nologin"');
-  // Records its arguments, then runs the command after `--`.
-  stub('setpriv', `echo "$*" >> "${dir}/setpriv.log"\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"`);
+  // Records its arguments, then runs the command after `--`. It writes its log a little late, as on a busy runner: the
+  // app entrypoint starts the app in the background, so a test reads the log only after the app has run.
+  stub('setpriv', `sleep 0.1; echo "$*" >> "${dir}/setpriv.log"\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"`);
   stub('node', 'exit 0'); // readiness check: the app answers at once
   stub('chown', `echo "$*" >> "${dir}/chown.log"`);
   stub('chmod', `echo "$*" >> "${dir}/chmod.log"`);
@@ -56,8 +57,8 @@ describe('roverqa-app-entrypoint', () => {
   it('as root: runs the app as `app` without the secrets, then hands over to the agent entrypoint', () => {
     const r = run('app-entrypoint.sh', 0, appStart());
     expect(r.code).toBe(0);
-    expect(read('setpriv.log')).toMatch(/^--reuid=app --regid=app --init-groups --no-new-privs --bounding-set=-all -- sh -c /m);
     const env = appEnv();
+    expect(read('setpriv.log')).toMatch(/^--reuid=app --regid=app --init-groups --no-new-privs --bounding-set=-all -- sh -c /m);
     for (const v of Object.values(SECRETS)) expect(env).not.toContain(v);
     expect(env).toMatch(/^HOME=\/home\/app$/m);
     expect(env).toMatch(/^USER=app$/m);
