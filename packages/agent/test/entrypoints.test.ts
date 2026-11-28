@@ -56,8 +56,9 @@ describe('roverqa-app-entrypoint', () => {
   it('as root: runs the app as `app` without the secrets, then hands over to the agent entrypoint', () => {
     const r = run('app-entrypoint.sh', 0, appStart());
     expect(r.code).toBe(0);
-    expect(read('setpriv.log')).toMatch(/^--reuid=app --regid=app --init-groups --no-new-privs --bounding-set=-all -- sh -c /m);
+    // The app (and the setpriv stub that logs, then starts it) runs in the background: wait for it before reading the log.
     const env = appEnv();
+    expect(read('setpriv.log')).toMatch(/^--reuid=app --regid=app --init-groups --no-new-privs --bounding-set=-all -- sh -c /m);
     for (const v of Object.values(SECRETS)) expect(env).not.toContain(v);
     expect(env).toMatch(/^HOME=\/home\/app$/m);
     expect(env).toMatch(/^USER=app$/m);
