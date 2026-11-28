@@ -18,6 +18,7 @@ import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
+import { VisionOutageGuard } from './vision/outage.js';
 
 export interface JobRunnerDeps {
   assignment: JobAssignment;
@@ -84,10 +85,24 @@ export class JobRunner {
   private host: SessionHost | null = null;
   private brain: BrainRunner | null = null;
   private stopped = false;
+  /** The brain runners of a repro job's attempts: a stop reaches them too. */
+  private readonly inner = new Set<JobRunner>();
+  /** Resolves with the grace (ms) once a stop's grace period is over. */
+  private graceOver: (graceMs: number) => void = () => {};
+  private readonly afterGrace = new Promise<number>((r) => {
+    this.graceOver = r;
+  });
   private contextTokens: number | null = null;
   readonly jobId: string;
 
+  /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
+  private readonly vision: VisionOutageGuard;
+
   constructor(private readonly d: JobRunnerDeps) {
+    this.vision = new VisionOutageGuard(d.vision, (reason) => {
+      this.log(`job ends: ${reason}`);
+      this.stop(d.assignment.timeouts.stop_grace_ms);
+    });
     this.jobId = d.assignment.job.id;
   }
 
@@ -103,8 +118,18 @@ export class JobRunner {
   stop(graceMs: number): void {
     this.stopped = true;
     this.host?.requestStop();
-    const t = setTimeout(() => this.brain?.kill(), graceMs);
+    for (const r of this.inner) r.stop(graceMs);
+    const t = setTimeout(() => {
+      this.brain?.kill();
+      this.graceOver(graceMs);
+    }, graceMs);
     t.unref?.();
+  }
+
+  /** A repro attempt's brain runner: stopped with this job, and forgotten when it ends. */
+  private adopt(r: JobRunner): () => void {
+    this.inner.add(r);
+    return () => this.inner.delete(r);
   }
 
   async run(): Promise<JobResult> {
@@ -116,7 +141,20 @@ export class JobRunner {
     const releaseSecrets = holdJobSecrets(a.secrets);
     if (a.job.kind === 'repro' || a.repro) {
       try {
-        return await runReproJob(this.d, () => this.stopped);
+        // A hung browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
+        const hard = this.afterGrace.then((graceMs): JobResult => {
+          const detail = `stopped, but the repro did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
+          link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+          return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+        });
+        return await Promise.race([
+          runReproJob(
+            this.d,
+            () => this.stopped,
+            (r) => this.adopt(r),
+          ),
+          hard,
+        ]);
       } finally {
         releaseSecrets();
       }
@@ -168,7 +206,10 @@ export class JobRunner {
         handover = r.brain.lastText;
       }
       const end = brainResult?.endReason;
-      if (this.stopped || end === 'stopped') {
+      if (this.vision.down) {
+        status = 'failed';
+        detail = this.vision.down;
+      } else if (this.stopped || end === 'stopped') {
         status = 'cancelled';
         detail = 'stopped';
       } else if (end === 'error') {
@@ -297,7 +338,7 @@ export class JobRunner {
         log: (m) => this.log(m),
       },
       hands,
-      this.d.vision,
+      this.vision,
       link,
     );
     if (this.stopped) this.host.requestStop();

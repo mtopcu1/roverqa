@@ -1890,6 +1890,49 @@ export class SessionHost {
     };
   }
 
+  /**
+   * The gate's vision check failed (endpoint down): the report still goes to control, with no symptom check, so it is
+   * kept (as rejected at the gate, with Retry repro) instead of lost with a tool error.
+   */
+  private reportUngated(
+    a: McpToolInput<'report_suspect'>,
+    findingId: string,
+    shot: ImageRef,
+    error: string,
+  ): McpToolOutput<'report_suspect'> {
+    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
+    const act = this.lastActVerification;
+    this.link.sendDurable('finding.suspect', {
+      suspect: {
+        finding_id: findingId,
+        project_id: this.ctx.projectId,
+        job_id: this.ctx.jobId,
+        session_id: this.ctx.sessionId,
+        step_id: this.lastStepId!,
+        screen_id: this.lastObs?.location.screen_id ?? null,
+        title: mask(a.title),
+        severity: a.severity,
+        expected: mask(a.expected),
+        actual: mask(a.actual),
+        reported_steps: mask(a.steps),
+        symptom_check: mask(a.symptom_check),
+        symptom_kind: a.symptom_kind ?? 'static',
+        evidence: [
+          { kind: 'screenshot', image: shot, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+          { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
+        ],
+        reported_at: nowIso(),
+        gate: this.maskGate({ act: act ? { step_id: act.stepId, verification: act.verification } : null, symptom: null }),
+      },
+    });
+    return {
+      finding_id: findingId,
+      status: 'rejected_at_gate',
+      possible_duplicate: null,
+      message: `Kept for review, but not checked: the symptom check could not run (${this.maskText(error.slice(0, 200))}). Keep exploring.`,
+    };
+  }
+
   async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
@@ -1897,18 +1940,23 @@ export class SessionHost {
     const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
-    const g = await runSuspectGate({
-      vision: this.vision,
-      png: shot.png,
-      shot: shot.ref,
-      question: mask(a.symptom_check),
-      lastAct: this.lastActForGate(),
-      decisionOnFull: this.ctx.cost.symptom_decision_on_full,
-      visualChecks: this.ctx.cost.ask_clipping_contrast,
-      kind: a.symptom_kind ?? 'static',
-      history: this.stepHistory,
-      screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
-    });
+    let g: Awaited<ReturnType<typeof runSuspectGate>>;
+    try {
+      g = await runSuspectGate({
+        vision: this.vision,
+        png: shot.png,
+        shot: shot.ref,
+        question: mask(a.symptom_check),
+        lastAct: this.lastActForGate(),
+        decisionOnFull: this.ctx.cost.symptom_decision_on_full,
+        visualChecks: this.ctx.cost.ask_clipping_contrast,
+        kind: a.symptom_kind ?? 'static',
+        history: this.stepHistory,
+        screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
+      });
+    } catch (e) {
+      return this.reportUngated(a, findingId, shot.ref, (e as Error).message);
+    }
     // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
     const moved = g.triggerStepId && g.triggerStepId !== this.lastStepId ? g.triggerStepId : null;
     const stepId = moved ?? this.lastStepId!;
@@ -1992,7 +2040,10 @@ export class SessionHost {
         finding_id: findingId,
         status: 'rejected_at_gate',
         possible_duplicate: null,
-        message: `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
+        message:
+          g.gate.symptom?.answer === 'unclear'
+            ? `Not recorded as a suspect yet: the symptom check couldn't tell (${this.maskText(g.gate.symptom.explanation)}). It is kept for review. If you can make the symptom clearer on screen, report it again.`
+            : `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
       };
     return {
       finding_id: findingId,
