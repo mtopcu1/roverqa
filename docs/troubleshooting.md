@@ -43,6 +43,7 @@ Every health row has a copyable fix. Most problems show up there first.
 | `Claude token missing or invalid` or `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
 | Live feed says "No steps yet" | No run is going. Press **Launch** in the sidebar (or `L`). |
+| **Live updates paused: reconnecting to control…** at the top | The live feed lost control (restart, network drop, laptop sleep). The dashboard reconnects by itself, waiting up to 30 s between tries, then reloads what it shows. If it stays, check that control is running. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
 
