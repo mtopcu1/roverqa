@@ -7,7 +7,7 @@ import { type Finding, reproLayerState } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR, migrate, openDb } from '../src/db/migrate.js';
 import { backfillSelection } from '../src/findings/repro-layers.js';
-import { findingFromRow, json, one, type Row } from '../src/store/rows.js';
+import { findingFromRow, json, one, type RowOf } from '../src/store/rows.js';
 import { fixtures } from './helpers/env.js';
 
 describe('migration 0008 keeps old findings valid', () => {
@@ -56,7 +56,7 @@ describe('migration 0008 keeps old findings valid', () => {
 
       // Upgrade: 0008 applies on top of the old rows.
       expect(migrate(db)).toContain('0008_repro_layers.sql');
-      const row = one<Row>(db, 'SELECT * FROM findings WHERE id = ?', f.id)!;
+      const row = one<RowOf<'findings'>>(db, 'SELECT rowid, * FROM findings WHERE id = ?', f.id)!;
       expect(row.repro_analysis_json).toBeNull();
       const old = findingFromRow(db, row);
       expect(old.repro_analysis ?? null).toBeNull();

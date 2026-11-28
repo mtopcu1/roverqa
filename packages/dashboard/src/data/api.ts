@@ -3,8 +3,9 @@
 import {
   type ApiBody,
   ApiError,
+  type ApiParams,
+  type ApiQuery,
   type ApiResponse,
-  type ApiRoute,
   getRoute,
   LIVE_EVENT_TYPES,
   LiveEvent,
@@ -12,9 +13,7 @@ import {
 } from '@roverqa/shared';
 import type { z } from 'zod';
 
-type RouteOf<O extends OperationId> = Extract<ApiRoute, { operationId: O }>;
-export type ApiParams<O extends OperationId> = RouteOf<O> extends { params: infer P extends z.ZodType } ? z.input<P> : never;
-export type ApiQuery<O extends OperationId> = RouteOf<O> extends { query: infer Q extends z.ZodType } ? Partial<z.output<Q>> : never;
+export type { ApiParams, ApiQuery } from '@roverqa/shared';
 
 export interface CallArgs<O extends OperationId> {
   params?: ApiParams<O>;
