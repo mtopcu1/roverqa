@@ -40,6 +40,11 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
+      # The agent's real-browser tests (deterministic replay, route_to, drag, date inputs) need Playwright's Chromium.
+      # Without it they skip, and packages/agent/test/chromium.test.ts fails the run (CI is set). --with-deps uses
+      # sudo apt: self-hosted runners are expected to have the system libraries already, as for the e2e job.
+      - name: Install Chromium for the agent's browser tests
+        run: pnpm --filter @roverqa/agent exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
       - name: Test
         run: pnpm test
 

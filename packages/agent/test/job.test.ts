@@ -240,9 +240,14 @@ describe('job runner against a mock control', () => {
       env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
     });
     const done = runner.run();
+    // The fake CLI writes its rate-limit line after both assistant messages, right before it hangs. Stream lines are
+    // handled in order, so once its account_limits frame is out, the runner has counted both messages' usage.
+    // Stopping earlier (e.g. on the act's step) raced the second message under load.
     const t0 = Date.now();
-    while (!sent.some((f) => f.type === 'step' && (f.payload as { step: { seq: number } }).step.seq === 2) && Date.now() - t0 < 10_000)
-      await new Promise((r) => setTimeout(r, 50));
+    while (!sent.some((f) => f.type === 'account_limits')) {
+      if (Date.now() - t0 > 15_000) throw new Error('the fake CLI never reached its hang (no account_limits frame)');
+      await new Promise((r) => setTimeout(r, 20));
+    }
     runner.stop(100);
     await done;
     const brain = sent
@@ -264,7 +269,7 @@ describe('job runner against a mock control', () => {
         cache_write_tokens: 200,
         cost_usd: null,
       });
-  }, 20_000);
+  }, 30_000);
 });
 
 describe('brainErrorDetail', () => {
