@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { makeLogger } from '@roverqa/shared';
+import { errorMessage, makeLogger } from '@roverqa/shared';
 import { runAgent } from './agent.js';
 import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
@@ -123,7 +123,7 @@ function loadConfig(file: string | null): { cfg: ReturnType<typeof loadAgentConf
     return { cfg: loadAgentConfig(file), error: null };
   } catch (e) {
     if (e instanceof AgentConfigError && !file && e.onlyMissing('control_url')) return { cfg: null, error: null };
-    return { cfg: null, error: (e as Error).message };
+    return { cfg: null, error: errorMessage(e) };
   }
 }
 
