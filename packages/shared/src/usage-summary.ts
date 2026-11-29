@@ -12,13 +12,20 @@ const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
 /** Statuses that count as a confirmed finding for tokens per finding (a duplicate was confirmed before it merged). */
 const CONFIRMED: ReadonlySet<Finding['status']> = new Set(['confirmed', 'filed', 'duplicate']);
 
+/** The fields the summary sums. A row can also stand for several records of one bucket, source and persona, summed. */
+export type UsageSummaryRecord = Pick<
+  UsageRecord,
+  'at' | 'source' | 'persona_id' | 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cost_usd'
+>;
+
 export interface UsageSummaryInput {
   /** Records, steps, samples and findings may cover more than [from, to): only those inside count. */
-  records: readonly UsageRecord[];
+  records: readonly UsageSummaryRecord[];
   limits: readonly AccountLimitSample[];
-  /** `started_at` of each step. */
-  stepsAt: readonly string[];
-  findings: readonly Pick<Finding, 'status' | 'reported_at'>[];
+  /** `started_at` of each step, or `{ at, n }` for n steps that started in `at`'s bucket. */
+  stepsAt: readonly (string | { at: string; n: number })[];
+  /** `n`: this many findings with this status, reported in `reported_at`'s bucket (default 1). */
+  findings: readonly (Pick<Finding, 'status' | 'reported_at'> & { n?: number })[];
   /** Names for the per-persona chart; an unknown id shows as itself. */
   personas: readonly { id: string; name: string }[];
   from: string;
@@ -76,13 +83,14 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
     perPersona.set(r.persona_id, p);
   }
   for (const s of input.stepsAt) {
-    const b = inside(s) ? bucketOf(s) : undefined;
-    if (b) b.steps++;
+    const [at, n] = typeof s === 'string' ? [s, 1] : [s.at, s.n];
+    const b = inside(at) ? bucketOf(at) : undefined;
+    if (b) b.steps += n;
   }
 
   const account = input.limits.filter((l) => inside(l.at)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const names = new Map(input.personas.map((p) => [p.id, p.name]));
-  const confirmed = input.findings.filter((f) => CONFIRMED.has(f.status) && inside(f.reported_at)).length;
+  const confirmed = input.findings.reduce((c, f) => c + (CONFIRMED.has(f.status) && inside(f.reported_at) ? (f.n ?? 1) : 0), 0);
   return {
     from: input.from,
     to: input.to,

@@ -448,9 +448,16 @@ Off. Label and state sync polls every 10 minutes ([reference/findings.md](findin
 | `GET` | `/api/v1/health/checks` | Latest result of every check |
 | `POST` | `/api/v1/health/run` | Run all checks now, or one (`{"check_id": …}`) |
 | `GET` | `/api/v1/health/summary` | Worst status and problem rows (sidebar) |
+| `GET` | `/api/v1/metrics` | One JSON snapshot for monitoring: queue by wait reason, jobs active and ended in the last hour and day, every health check's status, database and blob sizes, agents and hosts by status |
 | `GET` | `/api/v1/settings/secrets` | List: name, kind, hint, age, expiry, `used_by` |
 | `PUT` | `/api/v1/settings/secrets/{name}` | Set or replace (`value`, `kind`, `description`, `label`, `expires_at`) |
 | `DELETE` | `/api/v1/settings/secrets/{name}` | Delete; `409` while config uses it, unless `?force=true` |
 | `GET/PUT/DELETE` | `/api/v1/projects/{project_id}/credentials[/{name}]` | Project test credentials (`{{cred:name}}`) |
+
+To poll control from a monitoring system without shell access, read `/api/v1/metrics` with an API token:
+
+```bash
+curl -s -H "Authorization: Bearer <API_TOKEN>" https://<CONTROL_HOST>/api/v1/metrics | jq '.queue, .health.summary'
+```
 
 The full route table is in [api.md](api.md), generated from `API_ROUTES` in `packages/shared/src/api.ts` (also published as `packages/shared/openapi.json`).

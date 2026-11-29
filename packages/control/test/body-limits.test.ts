@@ -160,6 +160,21 @@ describe('blob quota', () => {
     expect(t.ctl.blobs.totalBytes).toBe(2000);
   });
 
+  it('logs a refused agent upload (4xx) at warn, with the status', async () => {
+    const lines: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    t = testControl({ log: (level, msg, extra) => lines.push({ level, msg, extra }) });
+    const res = await t.app.request(`/api/v1/agent/blobs/${'a'.repeat(64)}`, {
+      method: 'PUT',
+      body: new Uint8Array(Buffer.from('not the hash')),
+      headers: { authorization: `Bearer ${t.agentToken}`, 'content-type': 'application/octet-stream' },
+    });
+    expect(res.status).toBe(400);
+    expect(lines.find((l) => l.msg === 'request failed')).toMatchObject({
+      level: 'warn',
+      extra: { status: 400, caller: expect.stringMatching(/^agent:/) },
+    });
+  });
+
   it('keeps a free-space floor on the data disk', async () => {
     t = testControl({ blobMinFreeBytes: Number.MAX_SAFE_INTEGER });
     const res = await put(Buffer.from('x'));
@@ -202,5 +217,20 @@ describe('blob quota', () => {
     expect((await put(Buffer.alloc(100, 99))).status).toBe(507);
     expect(failed()).toHaveLength(2);
     expect(failed()[1]!.extra).toMatchObject({ status: 507, repeats: 20 });
+  });
+});
+
+describe('request log', () => {
+  it('a refused request names the client address', async () => {
+    const lines: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    const srv = await serverControl({ log: (level, msg, extra) => lines.push({ level, msg, extra }) });
+    try {
+      const res = await fetch(`${srv.url}/api/v1/settings`, { headers: { authorization: 'Bearer nope' } });
+      expect(res.status).toBe(401);
+      const line = lines.find((l) => l.msg === 'request failed');
+      expect(line?.extra?.client).toMatch(/127\.0\.0\.1/);
+    } finally {
+      await srv.cleanup();
+    }
   });
 });

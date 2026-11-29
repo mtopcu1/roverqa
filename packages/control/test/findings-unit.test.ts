@@ -633,6 +633,36 @@ describe('evidence and issue formatting', () => {
   it('issue body matches the approved format (snapshot)', async () => {
     await expect(body).toMatchFileSnapshot('__snapshots__/issue-body.md');
   });
+  it('a backslash before a pipe in app text cannot split a table cell (CodeQL js/incomplete-sanitization)', () => {
+    // Pipes that end a cell, the way GitHub reads a table row: a `\` escapes the next character, `\\` is one backslash.
+    const cellBreaks = (row: string) => (row.match(/\\.|\|/g) ?? []).filter((t) => t === '|').length;
+    const hostile = {
+      ...ctxNames,
+      screen: 'Orders \\| Archive',
+      screen_names: new Map([
+        ['scr_tasks', 'Tasks \\|'],
+        ['scr_newtask', 'a\\\\|b'],
+      ]),
+    };
+    const sampleHostile: Finding = {
+      ...sample,
+      repro_path: sample.repro_path.map((s) => ({
+        ...s,
+        actions: (s.actions ?? []).map((a) =>
+          a.locate_prompt ? { ...a, locate_prompt: `${a.locate_prompt} \\| x` } : { ...a, text: 'p\\|q' },
+        ),
+      })),
+    };
+    const out = issueBody(sampleHostile, hostile, buildEvidence(sampleHostile, () => Buffer.from('png'), hostile).images, (p) => p);
+    const rows = out.split('\n').filter((l) => l.startsWith('| '));
+    const screen = rows.find((r) => r.startsWith('| Screen |'));
+    expect(screen && cellBreaks(screen)).toBe(3);
+    const subSteps = rows.filter((r) => /^\| \d+\.\d+ \|/.test(r));
+    expect(subSteps.length).toBeGreaterThan(0);
+    for (const r of subSteps) expect(cellBreaks(r), r).toBe(6);
+    // Text that was already table-safe keeps its look.
+    expect(body).toContain('| Screen | Tasks › New task |');
+  });
   it('attention order: summary, facts, steps, expected, actual, one screenshot, then collapsed sections', () => {
     const at = (s: string) => body.indexOf(s);
     expect(body.startsWith('**')).toBe(true);
@@ -903,6 +933,27 @@ describe('issue format after the repro cause analysis', () => {
     const body = issueBody(issueView(base), emptyContext(), [], (p) => p);
     expect(filingNote(body)).toBeNull();
     expect(filingNote(withNote(body, 'Seen on staging too.\nAsk the web team.'))).toBe('Seen on staging too.\nAsk the web team.');
+  });
+
+  it('reads the filing note the way it is written: a quote block after a blank line, at the end', () => {
+    expect(filingNote('Intro\n\n> one\n> two\n\n<details>x')).toBe('one\ntwo');
+    expect(filingNote('Intro\n\n> one\n>  two  \n  \n\n<details>x')).toBe('one\n two');
+    expect(filingNote('Intro\n\n> a\n\n> b\n<details>')).toBe('b');
+    expect(filingNote('\n\n> only\n<details>')).toBe('only');
+    // Not a note: no blank line before the quote, quote not at the end, or `>` without a space.
+    expect(filingNote('Intro\n> one\n<details>')).toBeNull();
+    expect(filingNote('\n> one\n<details>')).toBeNull();
+    expect(filingNote('Intro\n\n> one\nafter\n<details>')).toBeNull();
+    expect(filingNote('Intro\n\n>one\n<details>')).toBeNull();
+    expect(filingNote('no details at all\n\n> note')).toBe('note');
+  });
+
+  it('reading the filing note stays linear on a hostile issue body (CodeQL js/redos)', () => {
+    // An issue body is anyone's text: a long run of "> " that doesn't end the head used to backtrack exponentially.
+    const body = `x\n\n> ${'> '.repeat(50_000)}\u0000y\nmore\n<details>`;
+    const t0 = performance.now();
+    expect(filingNote(body)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(200);
   });
 
   describe('updating a filed issue', () => {

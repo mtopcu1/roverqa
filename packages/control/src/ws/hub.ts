@@ -557,8 +557,14 @@ export class AgentHub implements AgentLink {
 
   private async onRpc(c: Conn, requestId: string, method: RpcMethod, rawParams: unknown): Promise<void> {
     const spec = RPC_METHODS[method];
-    const reply = (error: { code: RpcErrorCode; message: string }) =>
+    const jobId = typeof rawParams === 'object' && rawParams && 'job_id' in rawParams ? rawParams.job_id : null;
+    const ids = { method, agent_id: c.agentId, job_id: typeof jobId === 'string' ? jobId : null };
+    // Every error reply is logged: the agent goes on without the answer, so this line is often the only trace.
+    const reply = (error: { code: RpcErrorCode; message: string }) => {
+      const internal = error.code === 'internal';
+      this.log(internal ? 'error' : 'warn', internal ? 'rpc failed' : 'rpc refused', { ...ids, code: error.code, error: error.message });
       this.send(c, 'rpc.response', { request_id: requestId, ok: false, error });
+    };
     // The agent's params: a contract failure here is the agent's mistake.
     const params = spec.params.safeParse(rawParams);
     if (!params.success) return reply({ code: 'invalid_params', message: zodMessage(params.error) });
@@ -566,20 +572,18 @@ export class AgentHub implements AgentLink {
     try {
       raw = await this.call(c.agentId!, method, params.data as RpcParams<typeof method>);
     } catch (e) {
-      if (e instanceof ControlError) {
-        const code = rpcCode(e.code);
-        if (code === 'internal') this.log('error', 'rpc failed', { method, error: e.message });
-        return reply({ code, message: e.message });
-      }
-      const message = errorMessage(e);
-      this.log('error', 'rpc failed', { method, error: message });
-      return reply({ code: 'internal', message });
+      if (e instanceof ControlError) return reply({ code: rpcCode(e.code), message: e.message });
+      return reply({ code: 'internal', message: errorMessage(e) });
     }
     // Control's result: a contract failure here is control's bug, not the agent's.
     const result = spec.result.safeParse(raw);
     if (!result.success) {
-      this.log('error', 'rpc result failed its contract schema', { method, error: zodMessage(result.error) });
-      return reply({ code: 'internal', message: `control returned an invalid ${method} result` });
+      this.log('error', 'rpc result failed its contract schema', { ...ids, error: zodMessage(result.error) });
+      return this.send(c, 'rpc.response', {
+        request_id: requestId,
+        ok: false,
+        error: { code: 'internal', message: `control returned an invalid ${method} result` },
+      });
     }
     this.send(c, 'rpc.response', { request_id: requestId, ok: true, result: result.data });
   }
