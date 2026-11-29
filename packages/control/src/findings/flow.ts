@@ -39,7 +39,8 @@ import { DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
-import { backfillSelection, ReproLayers, replayVerdict, setupPath } from './repro-layers.js';
+import { replayVerdict } from './replay-verdict.js';
+import { backfillSelection, ReproLayers, setupPath } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 import { confirmNeed, responseCheck } from './timing.js';
 
