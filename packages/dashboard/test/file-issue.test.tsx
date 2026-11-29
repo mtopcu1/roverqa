@@ -135,6 +135,8 @@ describe('Create GitHub issue on the findings page', () => {
     const api: Api = {
       ...fixtures,
       call: ((op, args) => {
+        // The project loads last, as it can on a busy machine: the button is there but disabled until it does.
+        if (op === 'getProject') return new Promise((r) => setTimeout(r, 150)).then(() => fixtures.call(op, args));
         if (op !== 'findingAction') return fixtures.call(op, args);
         const attempt = ++attempts;
         return new Promise((resolve, reject) =>
@@ -165,7 +167,8 @@ describe('Create GitHub issue on the findings page', () => {
       ),
     );
     const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-    await until(() => q('file-issue') !== null);
+    // The button shows before the project has loaded, disabled until it has; a click before then does nothing.
+    await until(() => (q('file-issue') as HTMLButtonElement | null)?.disabled === false);
     const button = q('file-issue')!;
     expect(button.textContent).toBe('Create GitHub issue');
 

@@ -538,6 +538,58 @@ describe('Claude token row fed by jobs', () => {
   });
 });
 
+describe('Claude token row: usage limit and overload reported by jobs', () => {
+  const failedJob = (outcome: string) => ({ ...fixtures().jobs[0]!, status: 'failed' as const, outcome_summary: outcome });
+  const brainRow = () => t.ctl.health.report().checks.find((c) => c.id === 'brain')!;
+  const LIMIT =
+    'Claude usage limit reached (resets 2026-11-25T14:00:00.000Z): the job stopped early, so it is not a full run. Start it again after the reset.';
+  const OVERLOAD =
+    'Claude rate limit or overload: the job stopped early, so it is not a full run (claude said: "529 overloaded"). Start it again later.';
+
+  it('a usage limit turns the row warn with the reset time until the reset', async () => {
+    const { clock, put } = setup({}, async () => ({ ok: true, detail: 'token valid' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(LIMIT) });
+    const row = brainRow();
+    expect(row.status).toBe('warn');
+    expect(row.detail).toContain('usage limit reached');
+    expect(row.detail).toContain('resets 2026-11-25T14:00:00.000Z');
+    expect(row.fix).toContain('Limits & usage caps');
+
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('warn');
+    clock.set('2026-11-25T14:00:01.000Z');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('ok');
+  });
+
+  it('an overload turns the row warn for 15 minutes, and a step clears it sooner', async () => {
+    const { clock, put } = setup({}, async () => ({ ok: true, detail: 'token valid' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(OVERLOAD) });
+    expect(brainRow().status).toBe('warn');
+    expect(brainRow().detail).toContain('rate limit or overload');
+    clock.advance(16 * 60_000);
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('ok');
+
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(OVERLOAD) });
+    expect(brainRow().status).toBe('warn');
+    t.ctl.bus.publish('prj_taskboard', { type: 'step.created', step: fixtures().steps[0]! });
+    expect(brainRow().status).not.toBe('warn');
+  });
+
+  it('does not hide a token failure', async () => {
+    setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    t.ctl.bus.publish('prj_taskboard', {
+      type: 'job.updated',
+      job: failedJob('Claude token missing or invalid (claude said: "Invalid API key").'),
+    });
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(LIMIT) });
+    expect(brainRow().status).toBe('fail');
+  });
+});
+
 describe('Agents row: Claude CLI missing on an agent', () => {
   const failedJob = (outcome: string) => ({ ...fixtures().jobs[0]!, status: 'failed' as const, outcome_summary: outcome });
   const agentsRow = () => t.ctl.health.report().checks.find((c) => c.id === 'agents')!;

@@ -33,6 +33,14 @@ const BRAIN_CACHE_PERIODIC_MS = 3600_000;
  * validate the token itself in the shipped image (no claude CLI), so a job failing this way is the signal.
  */
 export const BRAIN_AUTH_FAILURE = /^Claude token missing or invalid\b/;
+/** How an agent words a job stopped by the plan's usage limit or by a rate limit / overload (agent `brainErrorDetail`). */
+const BRAIN_USAGE_LIMIT = /^Claude usage limit reached\b/;
+const BRAIN_RATE_LIMIT = /^Claude rate limit or overload\b/;
+/** A usage limit without a reset time, and a rate limit or overload, show on the row this long. */
+const BRAIN_LIMIT_SHOW_MS = 60 * 60_000;
+const BRAIN_OVERLOAD_SHOW_MS = 15 * 60_000;
+const BRAIN_LIMIT_FIX =
+  'Start the run again after the reset. To stop new jobs before the limit, lower the caps in Settings → Limits & usage caps.';
 
 /** An agent ended a job because it has no Claude CLI (agent `claudeCliMissingDetail` in brain/find-cli.ts). */
 const CLAUDE_CLI_MISSING = /^Claude CLI not found\b/;
@@ -51,6 +59,9 @@ interface BrainFailure {
   at: string;
   /** sha256 of the token control resolved when the job failed (null: none set). Replacing the token clears it. */
   tokenHash: string | null;
+  /** auth: the row fails until a step or a new token. limit: it warns until `until`, a step or a new token. */
+  kind: 'auth' | 'limit';
+  until: number | null;
 }
 const BRAIN_CACHE_ON_DEMAND_MS = 10 * 60_000;
 /**
@@ -93,8 +104,10 @@ export class HealthService {
   ) {
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
-      if (e.type === 'job.updated' && e.job.status === 'failed' && BRAIN_AUTH_FAILURE.test(e.job.outcome_summary ?? ''))
-        this.noteBrainFailure(e.job.outcome_summary!, e.job.id);
+      const outcome = e.type === 'job.updated' && e.job.status === 'failed' ? (e.job.outcome_summary ?? '') : '';
+      if (e.type === 'job.updated' && BRAIN_AUTH_FAILURE.test(outcome)) this.noteBrainFailure(outcome, e.job.id);
+      else if (e.type === 'job.updated' && (BRAIN_USAGE_LIMIT.test(outcome) || BRAIN_RATE_LIMIT.test(outcome)))
+        this.noteBrainLimit(outcome, e.job.id);
       else if (e.type === 'job.updated' && e.job.status === 'failed' && CLAUDE_CLI_MISSING.test(e.job.outcome_summary ?? ''))
         this.noteCliMissing(e.job.outcome_summary!, e.job.id);
       else if (e.type === 'step.created') {
@@ -110,6 +123,13 @@ export class HealthService {
   }
 
   private brainFailureResult(f: BrainFailure): CheckResult {
+    if (f.kind === 'limit')
+      return {
+        status: 'warn',
+        detail: `job ${f.jobId} failed at ${f.at}: ${f.detail}`,
+        metric: 'reported by an agent',
+        fix: BRAIN_LIMIT_FIX,
+      };
     return {
       status: 'fail',
       detail: `job ${f.jobId} failed at ${f.at}: ${f.detail}`,
@@ -120,12 +140,43 @@ export class HealthService {
 
   /** A job failed because claude refused the token: show it on the Claude token row until a step or a new token. */
   noteBrainFailure(detail: string, jobId: string): void {
-    this.brainFailure = { detail: detail.slice(0, 400), jobId, at: this.d.clock.now().toISOString(), tokenHash: this.tokenHash() };
+    this.setBrainFailure({
+      detail: detail.slice(0, 400),
+      jobId,
+      at: this.d.clock.now().toISOString(),
+      tokenHash: this.tokenHash(),
+      kind: 'auth',
+      until: null,
+    });
     this.brainCache = null;
+    this.log('warn', 'Claude token: a job failed on the token; the Claude token health check now fails', { job_id: jobId });
+  }
+
+  /** A job stopped on the plan's usage limit or an overload: the row warns until the reset (or a while), a step or a new token. */
+  private noteBrainLimit(detail: string, jobId: string): void {
+    if (this.brainFailure?.kind === 'auth') return; // a token failure says more
+    const now = this.d.clock.now().getTime();
+    const reset = BRAIN_USAGE_LIMIT.test(detail) ? Date.parse(/\(resets ([^)]+)\)/.exec(detail)?.[1] ?? '') : Number.NaN;
+    const until = Number.isFinite(reset) ? reset : now + (BRAIN_USAGE_LIMIT.test(detail) ? BRAIN_LIMIT_SHOW_MS : BRAIN_OVERLOAD_SHOW_MS);
+    this.setBrainFailure({
+      detail: detail.slice(0, 400),
+      jobId,
+      at: new Date(now).toISOString(),
+      tokenHash: this.tokenHash(),
+      kind: 'limit',
+      until,
+    });
+    this.log('warn', 'Claude token: a job stopped on a Claude usage limit or overload; the Claude token health check now warns', {
+      job_id: jobId,
+      until: new Date(until).toISOString(),
+    });
+  }
+
+  private setBrainFailure(f: BrainFailure): void {
+    this.brainFailure = f;
     const def = this.defs().find((x) => x.id === 'brain');
     if (!def) return;
-    this.record(def, this.brainFailureResult(this.brainFailure), 0);
-    this.log('warn', 'Claude token: a job failed on the token; the Claude token health check now fails', { job_id: jobId });
+    this.record(def, this.brainFailureResult(f), 0);
     this.publish();
   }
 
@@ -196,7 +247,8 @@ export class HealthService {
         run: async (onDemand) => {
           const f = this.brainFailure;
           // What a job saw wins until the token changes: control often can't validate it itself.
-          if (f && f.tokenHash === this.tokenHash()) return this.brainFailureResult(f);
+          if (f && f.tokenHash === this.tokenHash() && (f.until === null || this.d.clock.now().getTime() < f.until))
+            return this.brainFailureResult(f);
           this.brainFailure = null;
           const r = await checkBrainToken(this.d, this.brainCache, onDemand ? BRAIN_CACHE_ON_DEMAND_MS : BRAIN_CACHE_PERIODIC_MS);
           this.brainCache = r.cache;
