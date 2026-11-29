@@ -2,7 +2,6 @@
 // The stage and status texts themselves come from @roverqa/shared (stageText, statusLine), so the Queue view, the
 // finding list, the finding page and the Live feed header say the same thing.
 import {
-  type Finding,
   type FindingPriorityRequest,
   type FindingSummary,
   type Pipeline,
