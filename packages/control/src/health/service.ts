@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
+import { secretName } from '../credentials/refs.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
 import { one } from '../store/rows.js';
@@ -24,6 +25,14 @@ import {
   type VisionFacts,
   type VisionPaidProbe,
 } from './checks.js';
+
+/**
+ * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
+ * derived from it; a write to the referenced secret drops the cached probe instead (HealthService.secretWritten).
+ */
+export function visionProbeKey(ep: VisionEndpoint): string {
+  return JSON.stringify([ep.base_url, ep.model, ep.api_key_ref]);
+}
 
 export const HEALTH_INTERVAL_MS = 60_000;
 /** Periodic runs validate the Claude token at most this often; an on-demand run at most every 10 minutes. */
@@ -94,7 +103,7 @@ export class HealthService {
   /** What the last vision check of each endpoint measured (Settings → Vision **Test**). */
   private visionFacts = new Map<string, { facts: VisionFacts; active: number }>();
   /** The last paid vision probe per endpoint, with the endpoint config it ran against. */
-  private visionPaid = new Map<string, { config: string; probe: VisionPaidProbe }>();
+  private visionPaid = new Map<string, { config: string; keyRef: string; probe: VisionPaidProbe }>();
 
   constructor(
     private d: CheckDeps,
@@ -102,6 +111,7 @@ export class HealthService {
     private bus: EventBus,
     private log: Logger = () => {},
   ) {
+    d.secrets.onWrite = (name) => this.secretWritten(name);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
       const outcome = e.type === 'job.updated' && e.job.status === 'failed' ? (e.job.outcome_summary ?? '') : '';
@@ -223,10 +233,10 @@ export class HealthService {
           name: `Vision · ${ep.name}`,
           run: async (onDemand) => {
             const n = active(ep.id);
-            const config = this.visionConfig(ep);
+            const config = visionProbeKey(ep);
             const r = await checkVision(this.d, ep, n, onDemand ? null : this.reusablePaidProbe(ep.id, config));
             this.visionFacts.set(ep.id, { facts: r.facts, active: n });
-            if (r.paid) this.visionPaid.set(ep.id, { config, probe: r.paid });
+            if (r.paid) this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
             const { facts: _, paid: __, ...result } = r;
             return result;
           },
@@ -265,12 +275,9 @@ export class HealthService {
     ];
   }
 
-  /** What the paid vision calls depend on: a change runs them again. */
-  private visionConfig(ep: VisionEndpoint): string {
-    const key = this.d.secrets.resolve(ep.api_key_ref) ?? '';
-    return createHash('sha256')
-      .update(JSON.stringify([ep.base_url, ep.model, ep.api_key_ref, key]))
-      .digest('hex');
+  /** A write to a global secret: paid vision probes that ran with it are stale, so the next run pays for new ones. */
+  secretWritten(name: string): void {
+    for (const [endpointId, last] of this.visionPaid) if (secretName(last.keyRef) === name) this.visionPaid.delete(endpointId);
   }
 
   /** The last paid vision probe, if a periodic run may show it instead of paying for new calls. */

@@ -14,6 +14,7 @@ import {
   checkVision,
   VISION_CALL_MAX_TOKENS,
 } from '../src/health/checks.js';
+import { visionProbeKey } from '../src/health/service.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl, VISION } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -407,6 +408,34 @@ describe('vision check cost', () => {
     clock.advance(60_000);
     await t.ctl.health.run(null, false);
     expect(counts(f).images).toBe(2);
+  });
+
+  it('any write to the endpoint key runs the paid calls again on the next periodic run; other secrets do not', async () => {
+    const { f, clock, put } = setup(vllm());
+    put('VLLM_API_KEY', 'first-key-0001');
+    t.ctl.settings.update({ vision_endpoints: [{ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' }] });
+    const tick = async () => {
+      clock.advance(60_000);
+      await t.ctl.health.run(null, false);
+    };
+    await t.ctl.health.run(null, false);
+    expect(counts(f).images).toBe(1);
+    put('OTHER_KEY', 'unrelated');
+    await tick();
+    expect(counts(f).images).toBe(1);
+    put('VLLM_API_KEY', 'second-key-0002');
+    await tick();
+    expect(counts(f).images).toBe(2);
+    expect(f.calls.at(-1)!.auth).toBe('Bearer second-key-0002');
+    // The same value written again still counts as a change: the cache never compares key values.
+    put('VLLM_API_KEY', 'second-key-0002');
+    await tick();
+    expect(counts(f).images).toBe(3);
+  });
+
+  it('the paid probe cache key is the endpoint, model and key reference only: nothing derived from the key', () => {
+    const ep = VisionEndpoint.parse({ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' });
+    expect(JSON.parse(visionProbeKey(ep))).toEqual([ep.base_url, ep.model, 'secret:VLLM_API_KEY']);
   });
 
   it('a failed answer is retried after 10 min, not every minute', async () => {
