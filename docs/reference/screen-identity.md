@@ -39,6 +39,9 @@ flowchart TD
 
 - Scores are always against each screen's **canonical observations**, never single-link over all members.
 - The full replay (`rebuild`) and the incremental path make the same decisions: same inputs, arrival order.
+- The vision check is asked about exactly the grey-zone candidates the matcher weighed (`MatchState.greyZoneCandidates`), scored against the current screens. A screen that a merge gave a second canonical is offered too, and a screen whose screenshot is clearly another page is not.
+- The agent's vision answer applies at once to that one observation. Observations or corrections stored after it were matched before the answer, so one rebuild of the project follows 5 minutes later, however many answers arrive in between. An observation that anchors its screen is replayed at once.
+- Rebuild requests for a project coalesce: one runs, and every request made meanwhile joins the single one queued behind it.
 
 ## Normalised names
 

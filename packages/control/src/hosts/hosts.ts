@@ -37,6 +37,7 @@ import type { EventBus } from '../events.js';
 import type { Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
+import { lastLine, outputTail } from '../util/agent-output.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
@@ -615,6 +616,8 @@ export class Hosts {
     // The container is removed after this: its last lines are the only record of why the agent ended (OBS-01).
     if (out && s.state !== 'stopping')
       this.log('warn', 'agent container output', { host_id: hostId, job_id: jobId, exit_code: exitCode, output: out });
+    // Kept on the job too: control's log may be out of reach or rotated (OBS-R05).
+    if (out) this.d.store.setJobOutputTail(jobId, outputTail(this.d.redact ? this.d.redact(out) : out));
     this.containerGone(s, exitCode, detail, out);
     // A slot is free now: start the next queued job at once, not on the next periodic tick.
     this.d.runs.tick();
@@ -709,7 +712,7 @@ export class Hosts {
     if (s.state !== 'stopping') {
       let why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
       const last = output ? lastLine(this.d.redact ? this.d.redact(output) : output) : null;
-      if (last) why += `; last output: ${last} (the agent's last lines are in control's log: agent container output)`;
+      if (last) why += `; last output: ${last} (the agent's last lines are in the job's output_tail)`;
       this.failSlotJob(s, why);
     }
     this.finalize(s);
@@ -866,15 +869,3 @@ export class Hosts {
     }
   }
 }
-
-/** The last non-empty line of an agent's output, cut to LAST_LINE_MAX characters (the job outcome is one line). */
-function lastLine(output: string): string | null {
-  const line = output
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .at(-1);
-  if (!line) return null;
-  return line.length > LAST_LINE_MAX ? `${line.slice(0, LAST_LINE_MAX - 1)}…` : line;
-}
-const LAST_LINE_MAX = 300;
