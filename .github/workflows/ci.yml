@@ -26,31 +26,48 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its first parent (the base branch): scripts/ci/docs-only.sh compares them.
+          fetch-depth: 2
+      # Docs-only pull requests skip the work below but still finish green (a required check must not stay
+      # pending). The merge queue always runs everything. See scripts/ci/docs-only.sh.
+      - name: Docs-only change?
+        id: scope
+        run: bash scripts/ci/docs-only.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.scope.outputs.skip != 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.skip != 'true'
         with:
           node-version-file: .nvmrc
           # Self-hosted runners keep their pnpm store on disk; uploading it to the Actions cache only costs time there.
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Self-hosted runner guard
+        if: steps.scope.outputs.skip != 'true'
         run: node scripts/ci/check-runs-on.mjs
       - name: Install
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm install --frozen-lockfile
       - name: Typecheck
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm typecheck
       - name: Lint
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm lint
       # Unused files and dependencies, and undeclared imports (knip.jsonc).
       - name: Unused files and dependencies
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm knip
       # The agent's real-browser tests (deterministic replay, route_to, drag, date inputs) need Playwright's Chromium.
       # Without it they skip, and packages/agent/test/chromium.test.ts fails the run (CI is set). --with-deps uses
       # sudo apt: self-hosted runners are expected to have the system libraries already, as for the e2e job.
       - name: Install Chromium for the agent's browser tests
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm --filter @roverqa/agent exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
       # Four packages at once are too much for a 4-core hosted runner: the test processes get SIGKILLed (out of memory) and the
       # dashboard's timing-sensitive tests fail. One package at a time there; self-hosted runners keep running them in parallel.
       - name: Test
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm -r --workspace-concurrency=${{ runner.environment == 'github-hosted' && '1' || '4' }} test
 
   gates:
@@ -65,24 +82,37 @@ jobs:
           persist-credentials: false
           # The merge commit and its first parent (the base branch): the escape gate points at the files the PR changed.
           fetch-depth: 2
+      # Docs-only pull requests skip the work below but still finish green (a required check must not stay
+      # pending). The merge queue always runs everything. See scripts/ci/docs-only.sh.
+      - name: Docs-only change?
+        id: scope
+        run: bash scripts/ci/docs-only.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.scope.outputs.skip != 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.skip != 'true'
         with:
           node-version-file: .nvmrc
           # Self-hosted runners keep their pnpm store on disk; uploading it to the Actions cache only costs time there.
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       # The workspace links let dependency-cruiser resolve @roverqa/shared. No install scripts: nothing here builds.
       - name: Install
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Gate scripts' own tests
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:test
       - name: Import cycles and package boundaries
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:deps
       - name: Duplication
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:dup
       - name: File and function size
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:size
       - name: Type escapes
+        if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:escapes
 
   links:
@@ -131,11 +161,8 @@ jobs:
         run: bash scripts/ci/bg.sh start chromium pnpm --filter @roverqa/e2e exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
       # GitHub-hosted runners start empty, so the layer cache lives in the Actions cache. A self-hosted runner keeps
       # its Docker daemon's own layer cache between runs, which is faster than a round trip to the Actions cache.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: runner.environment == 'github-hosted'
-        with:
-          # The runner is thrown away after the job: removing the builder only cost about 20 s.
-          cleanup: false
+      # Docker's own builder reads it directly: the runners' Docker uses the containerd image store. A separate
+      # buildx builder (docker/setup-buildx-action) cost about 70 s: booting it, then exporting each image as a tarball.
       # Exposes the Actions cache to `docker compose build` (cache_from type=gha; only main writes it, e2e-cache.yml).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
         if: runner.environment == 'github-hosted'
