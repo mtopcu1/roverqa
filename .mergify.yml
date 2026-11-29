@@ -1,7 +1,7 @@
 # Mergify merge queue for Rover QA.
 # The `queue` label is the deliberate "merge this once it's green" signal: a session adds it when its PR is complete,
 # the maintainer or Boss adds it otherwise. Nothing is queued without it. Mergify then queues the PR itself as soon
-# as every condition below holds (autoqueue), tests it on top of the latest main plus the PRs ahead of it, and merges
+# as every condition below holds (the `queue` action in pull_request_rules), tests it on top of the latest main plus the PRs ahead of it, and merges
 # it. Only people with write access can set labels, so outside contributors can't queue their own PRs. Contract PRs
 # (label `contract`) change packages/shared and go first, so parallel sessions can pick them up quickly.
 
@@ -28,8 +28,6 @@ queue_rules:
       - check-success=check
       - check-success=e2e
     merge_method: squash
-    # Queue as soon as the conditions hold; no `@mergifyio queue` comment needed.
-    autoqueue: true
     # e2e runs only in the queue and waits for the one e2e runner; don't dequeue while it waits.
     checks_timeout: 90 min
 
@@ -50,8 +48,6 @@ queue_rules:
       - check-success=check
       - check-success=e2e
     merge_method: squash
-    # Queue as soon as the conditions hold; no `@mergifyio queue` comment needed.
-    autoqueue: true
     # e2e runs only in the queue and waits for the one e2e runner; don't dequeue while it waits.
     checks_timeout: 90 min
     # Fix waves open many small PRs: test up to 5 together on top of main; a red batch is split to find the culprit.
@@ -60,6 +56,14 @@ queue_rules:
     batch_max_wait_time: 1 min
 
 pull_request_rules:
+  # The deliberate signal: a labelled pull request enters the queue as soon as its queue rule's conditions hold.
+  # No `@mergifyio queue` comment needed; it also comes back on its own after an update.
+  - name: queue labelled pull requests
+    conditions:
+      - label=queue
+    actions:
+      queue:
+
   - name: never queue held PRs
     conditions:
       - label=hold
