@@ -51,10 +51,10 @@ An agent's own output is gone once its container is removed, so the lines that e
 docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 ```
 
-On a host, the supervisor also reads the last 40 lines an agent container printed before it removes the container. When the job fails, its outcome ends with `last output: <the agent's last line>`, and control logs all 40 lines as `agent container output` with the host and job ids. Stored credential values are replaced in both.
+On a host, the supervisor also reads the last 40 lines an agent container printed before it removes the container. When the job fails, its outcome ends with `last output: <the agent's last line>`. Control keeps the lines on the job as `output_tail` (at most 4 KB) and logs them as `agent container output` with the host and job ids. Stored credential values are replaced everywhere. To read them without access to control's log:
 
 ```bash
-docker compose -f deploy/docker-compose.yml logs control | grep '"agent container output"'
+curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKEN>' | jq -r .output_tail
 ```
 
 ## Starting the stack
@@ -181,7 +181,7 @@ Same for all three modes:
 | The window says **Connecting to control…**, then **Control is not answering** | The browser reaches the dashboard but not control's API, or control hangs. Check `docker compose -f deploy/docker-compose.yml ps` and control's log, then press **Retry**. Behind a reverse proxy, check that it forwards `/api`. |
 | A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
 | The window says **Cannot reach control.** with **Retry** | Control's first answer was an error, not a login prompt: control is down, restarting, or a proxy in front of it fails. Check `docker compose -f deploy/docker-compose.yml logs control`, then press **Retry**. |
-| The login form comes back while you work | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
+| The login form comes back while you work, on any page | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
 | A red note under a button, e.g. `stopRun failed with HTTP 500` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. |
 | **Something went wrong** with an error message instead of a page | The page hit a bug while drawing. Press **Back to Overview** or **Reload**, and report the message shown. |
 | A button you expect is missing (**Stop run**, **Export**, **Run doctor**, …) | It shows only when it can work: a run is going, the map has screens, the host is connected. With no project, the sidebar shows **Create a project** instead of **Launch**. |

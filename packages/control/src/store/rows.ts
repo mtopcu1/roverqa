@@ -37,7 +37,7 @@ export function all<T>(db: Db, sql: string, ...params: unknown[]): T[] {
 }
 
 /** Primary key columns of tables written through `upsert` (default: id). */
-const KEYS: Record<string, string[]> = {
+const KEYS: Partial<Record<keyof TableRows, string[]>> = {
   settings: ['key'],
   screen_members: ['observation_id'],
   screen_canonicals: ['observation_id'],
@@ -51,7 +51,7 @@ const KEYS: Record<string, string[]> = {
  * Insert or update by primary key. A real UPSERT (never INSERT OR REPLACE: REPLACE deletes the row first, which
  * cascades to child rows through ON DELETE CASCADE foreign keys). `IGNORE` keeps the existing row.
  */
-export function upsert(db: Db, table: string, row: Record<string, unknown>, mode: 'UPDATE' | 'IGNORE' = 'UPDATE'): void {
+export function upsert<T extends keyof TableRows>(db: Db, table: T, row: RowWrite<T>, mode: 'UPDATE' | 'IGNORE' = 'UPDATE'): void {
   const cols = Object.keys(row);
   const key = KEYS[table] ?? ['id'];
   const set = cols.filter((c) => !key.includes(c));
