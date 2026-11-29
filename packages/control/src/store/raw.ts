@@ -1,6 +1,6 @@
 // Raw-layer reads and writes shared by the API, the agent hub and the seed. Writes are idempotent upserts by id
 // (decision D7: agent-generated ids make re-delivery after a reconnect harmless).
-import type { Agent, AgentSession, Job, JobStatus, ProjectConfig, Run, Step, UsageRecord } from '@roverqa/shared';
+import type { Agent, AgentSession, Job, ProjectConfig, Run, Step, UsageRecord } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { notFound } from '../util/errors.js';
 import { readProject, readProjects, writeProject } from './projects.js';
@@ -74,15 +74,6 @@ export class RawStore {
     const r = one<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE id = ?', id);
     if (!r) throw notFound('job', id);
     return jobFromRow(r);
-  }
-  /** Jobs per project whose status is one of `statuses`. */
-  jobCountsByProject(statuses: readonly JobStatus[]): Map<string, number> {
-    const rows = all<{ project_id: string; n: number }>(
-      this.db,
-      `SELECT project_id, COUNT(*) AS n FROM jobs WHERE status IN (${statuses.map(() => '?').join(', ')}) GROUP BY project_id`,
-      ...statuses,
-    );
-    return new Map(rows.map((r) => [r.project_id, r.n]));
   }
   jobsOfRun(runId: string): Job[] {
     return all<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);

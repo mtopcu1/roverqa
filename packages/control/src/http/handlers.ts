@@ -14,11 +14,9 @@ import {
   findingSummary,
   LIVE_STREAM_READY,
   type LiveStreamReady,
-  MIN_VISION_CONTEXT_TOKENS,
   mergePatch,
   PROTOCOL_VERSION,
   ProjectConfig,
-  parseSecretRef,
   type Run,
   reproLogEntry,
   reproPdfFileName,
@@ -31,10 +29,8 @@ import { SESSION_COOKIE } from '../auth.js';
 import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
-import { secretName } from '../credentials/refs.js';
 import { LiveQueue } from '../events.js';
 import { noGitHubRepo } from '../github/errors.js';
-import { probeVisionModels } from '../health/checks.js';
 import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
@@ -48,7 +44,6 @@ import {
   observationFromRow,
   one,
   pairFromRow,
-  type Row,
   type RowOf,
   runFromRow,
   screenFromRow,
@@ -167,42 +162,25 @@ function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
 async function visionHealth(ctl: Control, endpointId: string): Promise<ApiResponse<'getVisionHealth'>> {
   const ep = ctl.settings.get().vision_endpoints.find((e) => e.id === endpointId);
   if (!ep) throw notFound('vision endpoint', endpointId);
-  const problems: string[] = [];
-  // The same /models probe as the vision health check, with the key from the secret store (env: or secret:).
-  const probe = await probeVisionModels((url, init) => fetch(url, init), ep, ctl.secrets.resolve(ep.api_key_ref));
-  const reachable = probe.ok;
-  const latency = probe.latency_ms;
-  const context = probe.ok ? probe.context : null;
-  if (!probe.ok) problems.push(probe.detail);
-  const effective = context ?? ep.max_context_tokens;
-  if (effective < MIN_VISION_CONTEXT_TOKENS) problems.push(`context ${effective} is below the ${MIN_VISION_CONTEXT_TOKENS} minimum`);
-  const active = all<Row>(
-    ctl.db,
-    "SELECT j.project_id FROM agents a JOIN jobs j ON j.id = a.current_job_id WHERE a.status = 'busy'",
-  ).filter((r) => {
-    try {
-      return ctl.store.project(r.project_id).vision_roles.insight_endpoint_id === ep.id;
-    } catch {
-      return false;
-    }
-  }).length;
+  // Settings → Vision "Test" is the endpoint's Health check, run now: one verdict, one threshold, one transport.
+  const { check, facts, active } = await ctl.health.testVision(ep.id);
   return {
     endpoint_id: ep.id,
-    reachable,
+    reachable: facts.reachable,
     busy: active >= ep.max_concurrent_agents,
-    latency_ms: latency,
-    context_tokens: context,
-    thinking_detected: null,
+    latency_ms: facts.latency_ms,
+    context_tokens: facts.context_tokens,
+    thinking_detected: facts.thinking_detected,
     active_agents: active,
-    checked_at: ctl.clock.now().toISOString(),
-    problems,
+    checked_at: check.checked_at,
+    problems: facts.problems,
   };
 }
 
 /**
- * Brain check (setup wizard, Settings → Brain): does the token ref resolve (a control secret, or an env var on
- * control)? The brain runs on the agents, so a missing claude CLI on control is reported but doesn't fail the check.
- * Never returns the token.
+ * Brain check (setup wizard, Settings → Brain): the Health "Claude token" check, run now (it also says when a job
+ * saw the token rejected). The brain runs on the agents, so a missing claude CLI on control is reported but doesn't
+ * fail the check. Never returns the token.
  */
 async function checkBrain(ctl: Control): Promise<ApiResponse<'checkBrain'>> {
   const brain = ctl.settings.get().brain;
@@ -214,23 +192,18 @@ async function checkBrain(ctl: Control): Promise<ApiResponse<'checkBrain'>> {
   } catch {
     problems.push(`claude CLI not on control (${ctl.claudeBin}): fine, agents run the brain and check the token at job start`);
   }
-  const ref = brain.oauth_token_ref;
-  const tokenPresent = !!ctl.secrets.resolve(ref);
-  if (!tokenPresent)
-    problems.push(
-      secretName(ref) !== null
-        ? `${secretName(ref)} is not set in Settings → Secrets`
-        : `${parseSecretRef(ref)?.name ?? ref} is not set on control`,
-    );
+  const report = await ctl.health.run('brain');
+  const row = report.checks.find((c) => c.id === 'brain')!;
+  if (row.status !== 'ok') problems.push(row.fix ? `${row.detail} · ${row.fix}` : row.detail);
   return {
-    ok: tokenPresent,
+    // The Health verdict: only a failing token fails the check ("not set" is a warning: agents use their own).
+    ok: row.status !== 'fail',
     cli_found: version !== null,
     cli_version: version,
-    token_present: tokenPresent,
-    // A live one-turn call is the agent's `doctor` job; control does not spend tokens here.
-    auth_ok: null,
+    token_present: !!ctl.secrets.resolve(brain.oauth_token_ref),
+    auth_ok: row.status === 'ok' ? true : row.status === 'fail' ? false : null,
     model: brain.model,
-    checked_at: ctl.clock.now().toISOString(),
+    checked_at: row.checked_at,
     problems,
   };
 }
