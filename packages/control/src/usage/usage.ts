@@ -51,7 +51,7 @@ export class Usage {
     const records = all<UsageSummaryRecord>(
       this.db,
       `SELECT MIN(at) AS at, source, persona_id, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
-         SUM(cache_read_tokens) AS cache_read_tokens, SUM(cost_usd) AS cost_usd
+         SUM(cache_read_tokens) AS cache_read_tokens, SUM(cost_usd) AS cost_usd, SUM(purpose = 'health_check') AS health_calls
        FROM usage_records WHERE ${hour('at')} GROUP BY substr(at, 1, 13), source, persona_id`,
       ...window,
     );
