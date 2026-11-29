@@ -1,10 +1,17 @@
 // Usage ingest (UsageRecord, AccountLimitSample) and the four-chart summary (spec §11). Caps: caps.ts.
-import { type AccountLimitSample, type ApiResponse, type Finding, summarizeUsage, type UsageRecord } from '@roverqa/shared';
+import {
+  type AccountLimitSample,
+  type ApiResponse,
+  type Finding,
+  summarizeUsage,
+  type UsageRecord,
+  type UsageSummaryRecord,
+} from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
-import { all, type RowOf, upsert, usageFromRow } from '../store/rows.js';
+import { all, type RowOf, upsert } from '../store/rows.js';
 
 type Summary = ApiResponse<'getUsageSummary'>;
 
@@ -36,19 +43,27 @@ export class Usage {
   summary(q: { from: string; to: string; bucket: 'hour' | 'day'; project_id?: string | undefined }): Summary {
     const proj = q.project_id ? ' AND project_id = ?' : '';
     const args = (...xs: unknown[]) => (q.project_id ? [...xs, q.project_id] : xs);
-    const records = all<RowOf<'usage_records'>>(
+    // SQL groups usage rows and steps by UTC hour (summarizeUsage folds hours into days), walking indexes in hour
+    // order, so a busy week reads as many rows as a quiet one. Each group's earliest time stands for its hour.
+    const hour = (col: string) =>
+      `substr(${col}, 1, 13) >= substr(?, 1, 13) AND substr(${col}, 1, 13) <= substr(?, 1, 13) AND ${col} >= ? AND ${col} < ?${proj}`;
+    const window = args(q.from, q.to, q.from, q.to);
+    const records = all<UsageSummaryRecord>(
       this.db,
-      `SELECT * FROM usage_records WHERE at >= ? AND at < ?${proj}`,
-      ...args(q.from, q.to),
+      `SELECT MIN(at) AS at, source, persona_id, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+         SUM(cache_read_tokens) AS cache_read_tokens, SUM(cost_usd) AS cost_usd
+       FROM usage_records WHERE ${hour('at')} GROUP BY substr(at, 1, 13), source, persona_id`,
+      ...window,
     );
-    const stepsAt = all<Pick<RowOf<'steps'>, 'started_at'>>(
+    const stepsAt = all<{ at: string; n: number }>(
       this.db,
-      `SELECT started_at FROM steps WHERE started_at >= ? AND started_at < ?${proj}`,
-      ...args(q.from, q.to),
-    ).map((s) => s.started_at);
-    const findings = all<Pick<Finding, 'status' | 'reported_at'>>(
+      `SELECT MIN(started_at) AS at, COUNT(*) AS n FROM steps WHERE ${hour('started_at')} GROUP BY substr(started_at, 1, 13)`,
+      ...window,
+    );
+    const findings = all<Pick<Finding, 'status' | 'reported_at'> & { n: number }>(
       this.db,
-      `SELECT status, reported_at FROM findings WHERE reported_at >= ? AND reported_at < ?${proj}`,
+      `SELECT status, MIN(reported_at) AS reported_at, COUNT(*) AS n FROM findings
+       WHERE reported_at >= ? AND reported_at < ?${proj} GROUP BY status`,
       ...args(q.from, q.to),
     );
     const limits = all<RowOf<'account_limit_samples'>>(
@@ -69,7 +84,7 @@ export class Usage {
     );
     // The window's edges and the maths are summarizeUsage's (shared), so the dashboard's demo data sums the same way.
     return summarizeUsage({
-      records: records.map(usageFromRow),
+      records,
       limits,
       stepsAt,
       findings,
