@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Agent hosts
@@ -70,6 +70,9 @@ flowchart LR
 ## Add another machine in one command
 
 For a stack started from `deploy/app-inside-agent.yml` ([App inside the agent](app-modes.md#how-app-inside-the-agent-scales)): this machine already runs a supervisor, so a second machine adds slots. It takes waiting jobs as soon as it's online.
+
+> [!IMPORTANT]
+> **More slots only help up to the vision endpoint's Max parallel.** Each vision endpoint runs at most **Max parallel** jobs at once (default **2**), whatever the hosts' free slots. With the default, ten hosts still run two agents. Raise it in **Settings → Vision models** (with compose: `ROVER_VISION_MAX_PARALLEL` in `deploy/.env`), or add a fallback endpoint. Keep it at what a self-hosted server can serve ([Max parallel](vision-model-setup.md#max-parallel-and-a-fallback-endpoint)).
 
 1. **Let the new machine reach control.** On the control machine, set these in `deploy/.env` and run the stack's `up -d` again:
 
@@ -242,6 +245,7 @@ flowchart LR
 | `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |
 | Version column says `Update failed: …` | The supervisor couldn't pull or restart. The reason follows the colon; fix it (often `docker login <REGISTRY>` on the host), then run **Update** again. |
 | Version shows `dev` | The image was built locally, without a version. Release images show `<VERSION> (<COMMIT>)`. |
+| Jobs stay queued while hosts show free slots: "every vision endpoint it may use is at its Max parallel" | Raise **Max parallel** in **Settings → Vision models**, or set a fallback endpoint ([Max parallel](vision-model-setup.md#max-parallel-and-a-fallback-endpoint)). Free host slots don't help past it. |
 | Agent steps fail with vision `401` | The vision key isn't a secret yet. Store it in **Settings → Secrets** and pick it in **Settings → Vision models** ([settings.md](settings.md)). |
 
 New join token for an existing host (bash), or remove the host and add it again:
