@@ -119,7 +119,8 @@ export class JobRunner {
   private readonly vision: VisionOutageGuard;
 
   constructor(private readonly d: JobRunnerDeps) {
-    this.vision = new VisionOutageGuard(d.vision, (reason) => {
+    // A repro's brain attempt is handed the repro job's guard: it counts on, and an outage stops the outer job.
+    this.vision = VisionOutageGuard.once(d.vision, (reason) => {
       this.failure ??= reason;
       this.log(`job ends: ${reason}`);
       this.stop(d.assignment.timeouts.stop_grace_ms);
@@ -178,7 +179,7 @@ export class JobRunner {
       const fence = fencedLink(link, (m) => this.log(m));
       let finished = false;
       const repro = runReproJob(
-        { ...this.d, link: fence.link },
+        { ...this.d, vision: this.vision, link: fence.link },
         () => this.stopped,
         (r) => this.adopt(r),
       ).finally(() => {
