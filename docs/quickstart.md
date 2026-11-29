@@ -104,11 +104,11 @@ flowchart LR
    Bootstrap saves it as the secret `CLAUDE_CODE_OAUTH_TOKEN` in control. Later starts don't need it: run `docker compose -f deploy/docker-compose.yml up -d`. The first build takes a few minutes. Later starts take seconds.
 
    > [!TIP]
-   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start a run with **Launch** ([start a run](#start-a-run)).
+   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → + Add secret**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start a run with **Launch** ([start a run](#start-a-run)).
 
 7. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
 
-   Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and **Settings → Health → Brain** warns.
+   Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Agents & hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and **Settings → Health → Claude token** warns.
 
 > [!WARNING]
 > Never put the Claude token in `deploy/.env`, a compose file or an image. It belongs in **Settings → Secrets** only. `deploy/.env` still holds the admin password and encryption key: it is git-ignored, so never commit it.
@@ -311,14 +311,14 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` (or `401 … wrong password`) | The password was changed in the dashboard after control started. Run `docker compose -f deploy/docker-compose.yml up -d --force-recreate control`: control applies the `deploy/.env` value at start, then run `up -d` again. |
 | Build fails with `self-signed certificate in certificate chain` or apt can't reach its mirrors | Your network re-signs or filters HTTPS (corporate proxy). Build on a network without it, or skip the heaviest build: in [Add the Claude CLI](#add-the-claude-cli-to-the-agent-image), skip step 1 and write `FROM ghcr.io/mtopcu1/roverqa/agent:<VERSION>` in step 2. |
 | **Settings → Health**, embedder row: `ENOTFOUND huggingface.co` or `fetch failed` | Control downloads the embedder from `huggingface.co` on first start. Allow that host, then restart control. |
-| `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
+| `required variable ROVER_VISION_BASE_URL is missing` (or `ROVER_VISION_MODEL`) | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
 | Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 6 again. |
 | Job fails with `Claude CLI not found on this agent`, no steps; **Settings → Health → Agents** fails with the same reason | The agent image has no `claude`. [Add the Claude CLI to the agent image](#add-the-claude-cli-to-the-agent-image), then run `up -d --build` again. |
 | `pull access denied` for `roverqa-agent-claude` during `up --build` | Your Docker builder can't see local images (a `docker-container` builder). Run `docker buildx use default`, then build again. |
-| Job fails with `Claude token missing or invalid` (or Live feed: `claude exited with code 1`), no steps | The Claude token is missing or expired (**Settings → Health → Brain** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
+| Job fails with `Claude token missing or invalid` (or Live feed: `claude exited with code 1`), no steps | The Claude token is missing or expired (**Settings → Health → Claude token** says which). Run `claude setup-token` again and replace the secret in **Settings → Secrets → CLAUDE_CODE_OAUTH_TOKEN**. The next job picks it up. |
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add the token in **Settings → Secrets**, then press **Launch** in the sidebar (or repeat step 6). |
-| **Settings → Health**, vision row: `context <N> < 24000` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts overflow otherwise. |
+| **Settings → Health**, vision row: `context <N> < 24576` | Raise the server's context (vLLM `--max-model-len 32768`). Long planning prompts overflow otherwise. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (log line `embedder ready` not there yet). It is cached in the `control-data` volume afterwards. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish. Check `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
