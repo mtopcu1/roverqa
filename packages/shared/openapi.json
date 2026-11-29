@@ -1323,14 +1323,14 @@
     "/api/v1/metrics": {
       "get": {
         "operationId": "getMetrics",
-        "summary": "Control metrics",
+        "summary": "One JSON snapshot for monitoring: queue by wait reason, jobs, health check statuses, storage, agents and hosts",
         "tags": [
           "settings"
         ],
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Control metrics",
+            "description": "One JSON snapshot for monitoring: queue by wait reason, jobs, health check statuses, storage, agents and hosts",
             "content": {
               "application/json": {
                 "schema": {

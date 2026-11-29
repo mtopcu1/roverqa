@@ -1,8 +1,21 @@
 // GET /api/v1/metrics: one snapshot of control for monitoring without shell access. Counts only: no names, URLs,
 // output or secrets, so it is safe to scrape.
-import { type ControlMetrics, MANUAL_HOST_ID } from '@roverqa/shared';
-import type { Control } from '../context.js';
+import { type ControlMetrics, type HealthReport, MANUAL_HOST_ID } from '@roverqa/shared';
+import type { BlobRoom } from '../blobs.js';
+import type { Db } from '../db/migrate.js';
 import { all, one } from '../store/rows.js';
+import type { Clock } from '../util/clock.js';
+
+/** The parts of Control the snapshot reads (Control satisfies it; kept narrow so this module does not import context). */
+export interface MetricsSources {
+  readonly db: Db;
+  readonly clock: Clock;
+  readonly health: { report(): HealthReport };
+  readonly blobs: { room(): BlobRoom };
+  readonly hosts: { list(): readonly { id: string; status: string }[] };
+  readonly store: { agents(): readonly { status: string }[] };
+  readonly runs: { waitReason(jobId: string): { code: string } | null };
+}
 
 const HOUR_MS = 60 * 60_000;
 const ENDED = "('completed', 'failed', 'cancelled')";
@@ -14,7 +27,7 @@ const tally = (keys: readonly string[]): Counts => {
   return out;
 };
 
-export function controlMetrics(ctl: Control): ControlMetrics {
+export function controlMetrics(ctl: MetricsSources): ControlMetrics {
   const now = ctl.clock.now();
   const grouped = (sql: string, ...params: unknown[]): Counts =>
     Object.fromEntries(all<{ k: string; n: number }>(ctl.db, sql, ...params).map((r) => [r.k, r.n]));

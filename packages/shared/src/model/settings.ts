@@ -203,3 +203,38 @@ export const UsageCapState = named(
   }),
 );
 export type UsageCapState = z.infer<typeof UsageCapState>;
+
+export const VisionHealth = named(
+  'VisionHealth',
+  z.object({
+    endpoint_id: id('visionEndpoint'),
+    reachable: z.boolean(),
+    busy: z.boolean(),
+    latency_ms: z.number().int().nullable(),
+    context_tokens: z.number().int().nullable(),
+    thinking_detected: z.boolean().nullable(),
+    active_agents: z.number().int().nonnegative(),
+    checked_at: Timestamp,
+    problems: z.array(z.string()),
+  }),
+);
+export type VisionHealth = z.infer<typeof VisionHealth>;
+
+/** Result of checking the brain on control: the claude CLI and the user's setup token (spec §5.1, §13 setup). */
+export const BrainCheck = named(
+  'BrainCheck',
+  z.object({
+    ok: z.boolean(),
+    /** `claude` CLI found on control's PATH (or the configured path). */
+    cli_found: z.boolean(),
+    cli_version: z.string().nullable(),
+    /** The oauth_token_ref resolves to a value. The value itself is never returned. */
+    token_present: z.boolean(),
+    /** A one-turn headless call succeeded with the configured model. */
+    auth_ok: z.boolean().nullable(),
+    model: z.string(),
+    checked_at: Timestamp,
+    problems: z.array(z.string()),
+  }),
+);
+export type BrainCheck = z.infer<typeof BrainCheck>;
