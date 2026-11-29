@@ -905,6 +905,27 @@ describe('issue format after the repro cause analysis', () => {
     expect(filingNote(withNote(body, 'Seen on staging too.\nAsk the web team.'))).toBe('Seen on staging too.\nAsk the web team.');
   });
 
+  it('reads the filing note the way it is written: a quote block after a blank line, at the end', () => {
+    expect(filingNote('Intro\n\n> one\n> two\n\n<details>x')).toBe('one\ntwo');
+    expect(filingNote('Intro\n\n> one\n>  two  \n  \n\n<details>x')).toBe('one\n two');
+    expect(filingNote('Intro\n\n> a\n\n> b\n<details>')).toBe('b');
+    expect(filingNote('\n\n> only\n<details>')).toBe('only');
+    // Not a note: no blank line before the quote, quote not at the end, or `>` without a space.
+    expect(filingNote('Intro\n> one\n<details>')).toBeNull();
+    expect(filingNote('\n> one\n<details>')).toBeNull();
+    expect(filingNote('Intro\n\n> one\nafter\n<details>')).toBeNull();
+    expect(filingNote('Intro\n\n>one\n<details>')).toBeNull();
+    expect(filingNote('no details at all\n\n> note')).toBe('note');
+  });
+
+  it('reading the filing note stays linear on a hostile issue body (CodeQL js/redos)', () => {
+    // An issue body is anyone's text: a long run of "> " that doesn't end the head used to backtrack exponentially.
+    const body = `x\n\n> ${'> '.repeat(50_000)}\u0000y\nmore\n<details>`;
+    const t0 = performance.now();
+    expect(filingNote(body)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
   describe('updating a filed issue', () => {
     const project = { ...b.project, github: { ...b.project.github!, token_ref: 'env:T', labels: ['rover'] } };
     const setup = (body: string, labels: string[]) => {
