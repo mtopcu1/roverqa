@@ -1,6 +1,6 @@
 // Screen identity rules shared by the agent and control (decision M2): content, theme words and plurals stay out.
 import { describe, expect, it } from 'vitest';
-import { areaBucket, canonicalText, identityKey, normaliseOverlay, normaliseTitle, overlaysMatch } from '../src/index.js';
+import { areaBucket, canonicalText, identityKey, keyBucket, normaliseOverlay, normaliseTitle, overlaysMatch } from '../src/index.js';
 import type { ScreenDescription } from '../src/model/map.js';
 
 const d = (patch: Partial<ScreenDescription>): ScreenDescription => ({
@@ -51,5 +51,20 @@ describe('screen identity', () => {
     expect(canonicalText(d({}))).toBe(
       'area: tasks; kind: list; title: all tasks (#); nav: tasks; overlay: none; regions: header, main list',
     );
+  });
+});
+
+describe('keyBucket: one string per screen, by the map rule', () => {
+  const key = (area: string, kind: ScreenDescription['screen_kind'], overlay: string | null = null) => ({ area, kind, overlay });
+  it('folds plurals and synonyms of the area', () => {
+    expect(keyBucket(key('tasks', 'list'))).toBe(keyBucket(key('task', 'list')));
+    expect(keyBucket(key('login', 'form'))).toBe(keyBucket(key('sign in', 'form')));
+  });
+  it('keeps the kind for pages and drops it under an overlay', () => {
+    expect(keyBucket(key('task', 'list'))).not.toBe(keyBucket(key('task', 'detail')));
+    expect(keyBucket(key('task', 'list', 'new task'))).toBe(keyBucket(key('task', 'detail', 'create task dialog')));
+  });
+  it('keeps a page and its overlay apart', () => {
+    expect(keyBucket(key('task', 'list'))).not.toBe(keyBucket(key('task', 'list', 'edit')));
   });
 });
