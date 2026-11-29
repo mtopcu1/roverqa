@@ -375,6 +375,23 @@ describe('API contract', () => {
     const suspect = page.items.find((f: { status: string }) => f.status === 'suspect');
     expect((await op('listFindings', `/api/v1/projects/${P}/findings?status=suspect`)).items).toHaveLength(1);
     expect((await op('getFinding', `/api/v1/findings/${suspect.id}`)).id).toBe(suspect.id);
+    // The list is a summary: no repro paths or hypothesis log (they are most of a finding's size); getFinding has them.
+    const analysed = page.items.find((f: { repro_analysis?: unknown }) => f.repro_analysis);
+    expect(analysed).not.toHaveProperty('repro_path');
+    expect(analysed.repro_analysis).not.toHaveProperty('full_path');
+    expect(analysed.repro_analysis).not.toHaveProperty('short_path');
+    expect(analysed.repro_analysis).not.toHaveProperty('hypotheses');
+    const full = await op('getFinding', `/api/v1/findings/${analysed.id}`);
+    expect(analysed.repro_steps).toBe(full.repro_path.length);
+    expect(full.repro_analysis.full_path.length).toBeGreaterThan(0);
+    expect(JSON.stringify(analysed).length).toBeLessThan(JSON.stringify(full).length / 4);
+    // The Flows view reads the paths on their own: the direct path and the full path, in the list's order.
+    const paths = await op('listFindingPaths', `/api/v1/projects/${P}/findings/paths`);
+    expect(paths.items.map((p: { id: string }) => p.id)).toEqual(page.items.map((f: { id: string }) => f.id));
+    const own = paths.items.find((p: { id: string }) => p.id === analysed.id);
+    expect(own.full).toEqual(full.repro_analysis.full_path.length ? full.repro_analysis.full_path : full.repro_path);
+    expect(paths.items.some((p: { short: unknown[] | null }) => p.short?.length)).toBe(true);
+    await op('listFindingPaths', '/api/v1/projects/prj_nothere/findings/paths', { expect: 404 });
     const rejected = await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, {
       body: { action: 'reject', note: 'false positive' },
     });

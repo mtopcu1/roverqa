@@ -26,7 +26,7 @@ import {
   VisionEndpoint,
 } from './config.js';
 import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
-import { Finding, FindingStatus, Severity } from './model/findings.js';
+import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
@@ -1016,11 +1016,21 @@ export const API_ROUTES = [
     method: 'get',
     path: v1('/projects/{project_id}/findings'),
     operationId: 'listFindings',
-    summary: 'Findings, newest first',
+    summary: 'Findings, newest first, without their repro paths (getFinding has them)',
     tag: 'findings',
     params: P.project,
     query: PageQuery.extend({ status: FindingStatus.optional(), severity: Severity.optional() }),
-    response: page('FindingPage', Finding),
+    response: page('FindingPage', FindingSummary),
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/findings/paths'),
+    operationId: 'listFindingPaths',
+    summary: "Each finding's direct and full repro path, in the order and with the filters of the findings list (the map's Flows view)",
+    tag: 'findings',
+    params: P.project,
+    query: PageQuery.extend({ status: FindingStatus.optional(), severity: Severity.optional() }),
+    response: page('FindingPathsPage', FindingPaths),
   },
   {
     method: 'get',

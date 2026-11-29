@@ -2708,7 +2708,7 @@
     "/api/v1/projects/{project_id}/findings": {
       "get": {
         "operationId": "listFindings",
-        "summary": "Findings, newest first",
+        "summary": "Findings, newest first, without their repro paths (getFinding has them)",
         "tags": [
           "findings"
         ],
@@ -2784,11 +2784,112 @@
         ],
         "responses": {
           "200": {
-            "description": "Findings, newest first",
+            "description": "Findings, newest first, without their repro paths (getFinding has them)",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FindingPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/findings/paths": {
+      "get": {
+        "operationId": "listFindingPaths",
+        "summary": "Each finding's direct and full repro path, in the order and with the filters of the findings list (the map's Flows view)",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "suspect",
+                "repro_queued",
+                "repro_running",
+                "reproduced",
+                "confirmed",
+                "filed",
+                "unconfirmed",
+                "dropped",
+                "rejected",
+                "duplicate",
+                "known_limit",
+                "rejected_at_gate",
+                "flaky",
+                "not_reproduced",
+                "finished",
+                "inconclusive"
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "S1",
+                "S2",
+                "S3",
+                "S4"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Each finding's direct and full repro path, in the order and with the filters of the findings list (the map's Flows view)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingPathsPage"
                 }
               }
             }
@@ -8915,7 +9016,60 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Finding"
+              "$ref": "#/components/schemas/FindingSummary"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "additionalProperties": false
+      },
+      "FindingPaths": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "short": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReproStep"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "full": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "short",
+          "full"
+        ],
+        "additionalProperties": false
+      },
+      "FindingPathsPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingPaths"
             }
           },
           "page": {
@@ -9103,6 +9257,226 @@
           "finished",
           "inconclusive"
         ]
+      },
+      "FindingSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FindingStatus"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FindingKind"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "type": "string"
+          },
+          "actual": {
+            "type": "string"
+          },
+          "reported_steps": {
+            "type": "string"
+          },
+          "symptom_check": {
+            "type": "string"
+          },
+          "symptom_kind": {
+            "$ref": "#/components/schemas/SymptomKind"
+          },
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reported_step_id": {
+            "type": "string",
+            "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+          },
+          "reported_session_id": {
+            "type": "string",
+            "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+          },
+          "reported_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "dedupe_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          },
+          "dedupe_embedding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmbeddingRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "occurrences": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "sightings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingSighting"
+            }
+          },
+          "path_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unmerged_from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItem"
+            }
+          },
+          "repro_attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproAttempt"
+            }
+          },
+          "inconclusive_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingEvent"
+            }
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "repro_steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "repro_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproAnalysisSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "status",
+          "title",
+          "severity",
+          "expected",
+          "actual",
+          "reported_steps",
+          "symptom_check",
+          "screen_id",
+          "reported_step_id",
+          "reported_session_id",
+          "reported_at",
+          "dedupe_key",
+          "dedupe_embedding",
+          "duplicate_of",
+          "evidence",
+          "repro_attempts",
+          "issue",
+          "history",
+          "updated_at",
+          "repro_steps"
+        ],
+        "additionalProperties": false
       },
       "FindingTiming": {
         "type": "object",
@@ -14605,6 +14979,110 @@
           "done",
           "error"
         ]
+      },
+      "ReproAnalysisSummary": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/ReproAnalysisStatus"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReproLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "flaky": {
+            "type": "boolean"
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "replays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "analyses": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steps_before": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steps_after": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "replays",
+              "analyses",
+              "steps_before",
+              "steps_after"
+            ],
+            "additionalProperties": false
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "stage",
+          "layer",
+          "verified",
+          "flaky",
+          "cause",
+          "metrics",
+          "note",
+          "started_at",
+          "ended_at"
+        ],
+        "additionalProperties": false
       },
       "ReproAttempt": {
         "type": "object",

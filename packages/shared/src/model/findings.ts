@@ -784,6 +784,45 @@ export const Finding = named(
 );
 export type Finding = z.infer<typeof Finding>;
 
+/** The analysis as the findings list carries it: everything but the paths and the hypothesis log. */
+export const ReproAnalysisSummary = named(
+  'ReproAnalysisSummary',
+  ReproAnalysis.omit({ short_path: true, full_path: true, hypotheses: true }),
+);
+export type ReproAnalysisSummary = z.infer<typeof ReproAnalysisSummary>;
+
+/**
+ * A findings list item: the finding without its repro paths and hypothesis log, which are most of its size (tens of
+ * KB each). `repro_steps` is the length of `repro_path`. `GET /findings/{finding_id}` returns the whole finding.
+ */
+export const FindingSummary = named(
+  'FindingSummary',
+  Finding.omit({ repro_path: true, repro_analysis: true }).extend({
+    repro_steps: z.number().int().nonnegative(),
+    repro_analysis: ReproAnalysisSummary.nullable().optional(),
+  }),
+);
+export type FindingSummary = z.infer<typeof FindingSummary>;
+
+/**
+ * A finding's two paths, as the map's Flows view draws them: `short` is the direct path (null while none is computed
+ * and for "cause not found"), `full` everything Rover did up to the trigger (`directPath` / `fullPath`).
+ */
+export const FindingPaths = named(
+  'FindingPaths',
+  z.object({ id: id('finding'), short: z.array(ReproStep).nullable(), full: z.array(ReproStep) }),
+);
+export type FindingPaths = z.infer<typeof FindingPaths>;
+
+/** A finding as the list shows it (`FindingSummary`); a summary passed in is returned as it is. */
+export function findingSummary(f: Finding | FindingSummary): FindingSummary {
+  if (!('repro_path' in f)) return f;
+  const { repro_path, repro_analysis, ...rest } = f;
+  if (!repro_analysis) return { ...rest, repro_steps: repro_path.length, ...(repro_analysis === null ? { repro_analysis: null } : {}) };
+  const { short_path: _s, full_path: _f, hypotheses: _h, ...analysis } = repro_analysis;
+  return { ...rest, repro_steps: repro_path.length, repro_analysis: analysis };
+}
+
 /**
  * Where a finding stands in the repro cause analysis, for badges and filters: the winning layer when done,
  * `analysing` while queued or running, `not_analysed` for a confirmed or filed finding without an analysis (or whose
@@ -794,7 +833,7 @@ export const REPRO_STATE_UI: Record<'analysing' | 'not_analysed', { label: strin
   analysing: { label: 'Finding the shortest path' },
   not_analysed: { label: 'Not analysed yet' },
 };
-export function reproLayerState(f: Pick<Finding, 'status' | 'repro_analysis'>): ReproLayerState | null {
+export function reproLayerState(f: Pick<FindingSummary, 'status' | 'repro_analysis'>): ReproLayerState | null {
   const a = f.repro_analysis;
   if (a?.status === 'done' && a.layer) return a.layer;
   if (a && (a.status === 'queued' || a.status === 'running')) return 'analysing';
