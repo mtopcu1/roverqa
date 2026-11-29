@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import {
   errorMessage,
+  freeSlots,
   type HealthStatus,
   type Host,
   MANUAL_HOST_ID,
@@ -484,7 +485,7 @@ export function checkHosts(d: CheckDeps): CheckResult {
   if (hosts.length === 0) return { status: 'ok', detail: 'no hosts added', metric: null };
   const online = hosts.filter((h) => h.status === 'online');
   const broken = hosts.filter((h) => h.status !== 'online');
-  const free = online.filter((h) => !h.draining).reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0);
+  const free = online.filter((h) => !h.draining).reduce((n, h) => n + freeSlots(h), 0);
   const metric = `${online.length}/${hosts.length} online${online.length ? ` · ${free} free slot${free === 1 ? '' : 's'}` : ''}`;
   if (broken.length === 0) return { status: 'ok', detail: hosts.map((h) => h.name).join(', '), metric };
   return {

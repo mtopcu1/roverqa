@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import {
   type ControlConfig,
   ControlConfig as ControlConfigSchema,
+  freeSlots,
   HELLO_TIMEOUT_MS,
   type JobAssignment,
   type Logger,
@@ -322,7 +323,7 @@ export class Control {
       isConnected: (id) => this.hub.isConnected(id),
       hostSlots: () => {
         const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
-        return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
+        return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };
       },
       hosts: () => this.hosts.list(),
       blobRoom: () => this.blobs.room(),
