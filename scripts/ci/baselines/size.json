@@ -6,7 +6,7 @@
   "files": {
     "packages/agent/src/host/session.ts": 1491,
     "packages/control/src/findings/repro-layers.ts": 1271,
-    "packages/control/src/hosts/hosts.ts": 880,
+    "packages/control/src/hosts/hosts.ts": 871,
     "packages/control/src/map/engine.ts": 1524,
     "packages/control/src/runs/runs.ts": 876,
     "packages/dashboard/src/data/derive.ts": 908,
