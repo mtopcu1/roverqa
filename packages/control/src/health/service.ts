@@ -153,11 +153,11 @@ export class HealthService {
     const s = this.d.settings.get();
     const projects = this.store.projects();
     // Without Runs.visionLoad (tests): the active jobs of the projects whose insight role uses the endpoint.
-    const jobs = this.d.visionActive ? null : this.store.jobCountsByProject(ACTIVE_JOB_STATUSES);
-    const active = (endpointId: string) =>
-      this.d.visionActive
-        ? (this.d.visionActive().get(endpointId) ?? 0)
-        : projects.filter((p) => p.vision_roles.insight_endpoint_id === endpointId).reduce((n, p) => n + (jobs?.get(p.id) ?? 0), 0);
+    const active = (endpointId: string) => {
+      if (this.d.visionActive) return this.d.visionActive().get(endpointId) ?? 0;
+      const jobs = this.store.jobCountsByProject(ACTIVE_JOB_STATUSES);
+      return projects.filter((p) => p.vision_roles.insight_endpoint_id === endpointId).reduce((n, p) => n + (jobs.get(p.id) ?? 0), 0);
+    };
     return [
       { id: 'control', kind: 'control', name: 'Control', run: () => checkControl(this.d) },
       ...s.vision_endpoints.map(
