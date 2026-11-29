@@ -325,6 +325,7 @@ export class Control {
         return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
       },
       hosts: () => this.hosts.list(),
+      blobRoom: () => this.blobs.room(),
       visionActive: () => this.runs.visionLoad(),
       periodicFailures: () => this.periodic.failing(),
       dataDir,
