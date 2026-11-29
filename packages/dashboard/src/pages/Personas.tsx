@@ -116,7 +116,7 @@ export function Personas() {
                 {p.hints.length > 0 && (
                   <ul className="persona-habits">
                     {p.hints.slice(0, 4).map((h) => (
-                      <li key={h} className="chip static persona-habit" title={h}>
+                      <li key={h} className="chip static persona-habit" title={h} data-testid="persona-habit">
                         <span className="persona-habit-text">{h}</span>
                       </li>
                     ))}

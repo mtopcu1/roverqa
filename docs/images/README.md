@@ -6,28 +6,56 @@ Deeper: [brand.md](../brand.md#demo-images-and-clips) (where they're used, size 
 
 ## The assets
 
-All of them come from a real run of an agent on the TaskBoard sample app, with the Mission theme. Clips have no audio.
+All of them come from a real run on the TaskBoard sample app, with the Mission theme. Clips have no audio. The README and the docs show the stills; each clip is uploaded to GitHub and linked where a `<!-- clip:<NAME> -->` marker sits (next section).
 
 ### Stills (PNG, 1600×900)
 
 | File | Shows | Scene |
 |---|---|---|
+| `launch.png` | The Launch sheet: what, who (two personas), where (hosts and their slot squares) | `launch` |
+| `agent-view.png` | Live feed of one agent: the app inside the agent, the click, the thinking, the steps | `agent` |
 | [`live-feed.png`](live-feed.png) | Live feed: an agent's step, its screenshot and its reasoning | `live` |
 | [`map.png`](map.png) | Map: the screens the agents found and the transitions between them | `stills` |
+| `queue.png` | Queue: what runs now, what is queued, explore and discovery jobs | `queue` |
+| `finding-repro.png` | A confirmed finding: layer badge, status line, the direct path first | `repro` |
+| [`findings.png`](findings.png) | Findings: a filed finding with its lifecycle and issue | `stills` |
 | [`issue.png`](issue.png) | A filed GitHub issue with the evidence screenshots | `issue` |
-| [`findings.png`](findings.png) | Findings: a confirmed finding with its repro attempts and issue | `stills` |
+| `personas.png` | Personas: cards with avatars, habit chips and counts | `personas` |
 | [`settings-health.png`](settings-health.png) | Settings › Health with every check | `stills` |
-| [`appearance-themes.png`](appearance-themes.png) | The four themes side by side: Mission, Mars, Signal, Terrain | `stills` |
+| [`appearance-themes.png`](appearance-themes.png) | The four themes side by side: Mission, Mars, Signal, Terrain | `themes` |
+| `usage.png` | Usage: account limits, Rover's share with its list price, the burn-rate forecast | `usage` |
 
 ### Clips (MP4 1600×900 at 30 fps, GIF 960 px wide at 12 fps)
 
-| File | Shows | Scene |
+Every clip is `demo-<NAME>.mp4` plus `demo-<NAME>.gif`. Its marker in the README and the docs is `<!-- clip:<NAME> -->`.
+
+| `<NAME>` | Shows | Scene |
 |---|---|---|
-| [`demo-live-feed.mp4`](demo-live-feed.mp4) / [`.gif`](demo-live-feed.gif) | The live feed while an agent explores (each new step held briefly) | `live` |
-| [`demo-map-grows.mp4`](demo-map-grows.mp4) / [`.gif`](demo-map-grows.gif) | The map building up during a run (time-lapse) | `live` |
-| [`demo-finding-to-issue.mp4`](demo-finding-to-issue.mp4) / [`.gif`](demo-finding-to-issue.gif) | A finding confirmed after 3 repros, then its GitHub issue | `finding` |
-| [`demo-settings.mp4`](demo-settings.mp4) / [`.gif`](demo-settings.gif) | Health checks, then Add host and copying the join command | `settings` |
-| [`demo-themes.mp4`](demo-themes.mp4) / [`.gif`](demo-themes.gif) | Settings › Appearance: Mission → Mars → Signal → Terrain | `themes` |
+| `live-feed` | The live feed while an agent explores (each new step held briefly). Its GIF tops the README | `live` |
+| `map-grows` | The map building up during a run (time-lapse) | `live` |
+| `launch` | Launch button → the Launch sheet → a second persona → Launch → the new run on Runs | `launch` |
+| `agent` | One agent watched live, Action and After views, an older step, Follow live | `agent` |
+| `queue` | The queue row by row, then Watch live on the running finding | `queue` |
+| `repro` | A confirmed finding: layer badge, direct path, then the full path opened | `repro` |
+| `finding-to-issue` | A filed finding, then its GitHub issue | `finding` |
+| `personas` | Persona cards, a habit chip, one persona's edit sheet (closed without saving) | `personas` |
+| `settings` | Health checks, then Add host and copying the join command | `settings` |
+| `themes` | Settings › Appearance: Mission → Mars → Signal → Terrain, then the Overview | `themes` |
+| `usage` | Usage: the list price, the forecast, 7 days → 30 days, usage per persona | `usage` |
+
+### Clip markers
+
+GitHub shows no player for a video committed to the repo, so clips go up as attachments:
+
+1. Drag `docs/images/demo-<NAME>.mp4` into a GitHub comment box (any issue or PR); don't post the comment.
+2. Copy the `https://github.com/user-attachments/assets/…` URL it inserts.
+3. Replace the line `<!-- clip:<NAME> -->` with that URL, alone on its line. GitHub turns it into a player.
+
+The markers sit in `README.md` and in `docs/quickstart.md`, `docs/findings.md`, `docs/personas.md` and `docs/settings.md`. List them (bash, repo root):
+
+```bash
+grep -rn -- '<!-- clip:' README.md docs
+```
 
 ## How they're made
 
@@ -47,7 +75,7 @@ flowchart LR
 
 ## Regenerate them
 
-1. Start the stack with the sample app and connect it to a scratch GitHub repo ([quickstart](../quickstart.md), [findings](../findings.md#steps)). Start a discovery run of 30 minutes or more on the **Runs** page.
+1. Start the stack with the sample app in **App inside the agent** mode (`deploy/app-inside-agent.yml`). The `agent` scene then shows the app running inside the agent. Connect it to a scratch GitHub repo ([quickstart](../quickstart.md), [findings](../findings.md#steps)). Start a discovery run of 30 minutes or more with **Launch**. The `repro` and `finding` scenes need a confirmed and a filed finding, the `queue` scene a finding in its repro.
 
 2. Record and encode everything (bash, repo root, while the run explores):
 
@@ -59,17 +87,22 @@ flowchart LR
    - `<ADMIN_PASSWORD>`: `ROVERQA_ADMIN_PASSWORD` from `deploy/.env`.
    - `<ISSUE_URL>`: an issue Rover filed, e.g. `https://github.com/<OWNER>/<REPO>/issues/<N>`.
 
-3. To redo one part only, name its scenes: `live`, `stills`, `settings`, `themes`, `finding`, `issue`.
+3. To redo one part only, name its scenes: `live`, `stills`, `launch`, `agent`, `personas`, `queue`, `repro`, `usage`, `settings`, `themes`, `finding`, `issue`. The `launch` scene really starts a run with the personas it ticks.
 
    ```bash
    ROVERQA_URL=<CONTROL_URL> ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> bash scripts/make-demos.sh themes settings
    ```
 
-4. Look at every still and at a contact sheet of every clip before you commit (next section).
+4. Look at every still and at a contact sheet of every clip before you commit (next section), then upload the clips and replace the markers ([clip markers](#clip-markers)).
 
 | Variable | Default | What |
 |---|---|---|
 | `DEMO_LIVE_MINUTES` | `8` | How long the `live` scene watches the run (frames and map) |
+| `DEMO_AGENT` | the first agent that isn't on a repro | Agent name the `agent` scene watches |
+| `DEMO_AGENT_SECONDS` | `12` | How long the `agent` scene watches before it clicks around |
+| `DEMO_MISSION` | `Create a task, then find it again with search` | The mission the `launch` scene types |
+| `DEMO_FIXTURES` | empty | `1`: dry run on the dashboard's sample data, no stack needed ([dry run](#dry-run-on-the-sample-data)) |
+| `OUT` | `docs/images` | Where the encoded files go |
 | `MAP_SPEED` | `1` | Extra speed-up for the map time-lapse |
 | `LIVE_FROM`, `LIVE_TO` | the last 20 frames | Which live-feed frames make the clip; the last one is also `live-feed.png`. Pick a stretch where the agent hits a bug |
 | `ENCODE_ONLY` | empty | `1`: encode the frames already in `WORK` again without recording |
@@ -79,6 +112,24 @@ flowchart LR
 
 > [!WARNING]
 > Every frame ends up in a public repo. Use test data only, and check that no host names, IPs, emails of real people or tokens are visible.
+
+## Dry run on the sample data
+
+Checks that every scene still finds its buttons after a UI change, without a stack. It records against the dashboard's sample-data build, renders a built-in sample issue and writes to a scratch folder, so `docs/images` stays untouched. Don't commit its output.
+
+1. Build and serve the sample-data dashboard (bash, repo root):
+
+   ```bash
+   pnpm --filter @roverqa/dashboard build:fixtures && pnpm --filter @roverqa/dashboard preview:fixtures
+   ```
+
+2. In a second shell, record and encode every scene (bash, repo root):
+
+   ```bash
+   DEMO_FIXTURES=1 DEMO_LIVE_MINUTES=1 WORK=/tmp/roverqa-demos-dry OUT=/tmp/roverqa-demos-dry/out bash scripts/make-demos.sh
+   ```
+
+Each clip scene prints `<frames> frames, <seconds> s`, and every file of the tables above lands in `/tmp/roverqa-demos-dry/out`. A scene whose button moved fails with the locator it waited for.
 
 ## Check it works
 
@@ -97,6 +148,8 @@ Open `/tmp/sheet.png`. Each GIF must stay under 2 MB, all assets together under 
 | `set ROVERQA_ADMIN_PASSWORD` | Export the admin password from `deploy/.env` in the same command. |
 | `no findings yet` | The `finding` scene needs a confirmed finding with an issue. Let the run go on, or start a longer one. |
 | `set DEMO_ISSUE_URL …` | The `finding` and `issue` scenes need the URL of a filed issue. |
+| `no confirmed finding yet` | The `repro` scene needs a confirmed finding. Let the run go on. |
+| `locator.waitFor: Timeout 15000ms exceeded` | The UI changed under that scene: look for the `data-testid` it names in `packages/dashboard/src`. |
 | `gh: … HTTP 404` | Your `gh` login can't read that repo. Run `gh auth login` with an account that can. |
 | A GIF is over 2 MB | Lower `GIF_WIDTH` (e.g. `800`) or shorten the scene. |
 | `Executable doesn't exist at …chromium…` | `pnpm --filter @roverqa/dashboard exec playwright install chromium`, or set `CHROMIUM_PATH`. |
