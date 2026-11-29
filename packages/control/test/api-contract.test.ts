@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { API_ROUTES, ApiError, type ApiRoute, LiveEvent, type OperationId } from '@roverqa/shared';
+import { API_ROUTES, ApiError, type ApiRoute, LiveEvent, type OperationId, summarizeUsage } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { sharedFixturesDir } from '../src/fixtures.js';
@@ -472,6 +472,22 @@ describe('API contract', () => {
     expect(sum.per_persona.length).toBeGreaterThan(0);
     expect(sum.account.length).toBeGreaterThan(0);
     expect(sum.tokens_per_confirmed_finding).toBeGreaterThan(0);
+    // Control serves the shared summary of what it stores, the same function the dashboard's demo data uses.
+    const f = fixtures();
+    const settings = await op('getSettings', '/api/v1/settings');
+    expect(sum).toEqual(
+      summarizeUsage({
+        records: f.usage_records.filter((r) => r.project_id === P),
+        limits: f.account_limits,
+        stepsAt: f.steps.map((s) => s.started_at),
+        findings: f.findings,
+        personas: f.project.personas,
+        from: sum.from,
+        to: sum.to,
+        bucket: 'day',
+        capPct: settings.usage_caps.pause_fleet_seven_day_pct,
+      }),
+    );
     await op('getUsageSummary', '/api/v1/usage/summary?from=2026-11-25T00:00:00.000Z&to=2026-11-20T00:00:00.000Z', { expect: 400 });
     await op('getUsageSummary', '/api/v1/usage/summary', { expect: 400 });
   });

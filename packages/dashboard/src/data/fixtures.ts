@@ -22,7 +22,7 @@ import {
   type LiveEvent,
   type MapCorrection,
   mergePatch,
-  type OperationId,
+  ProjectConfig,
   type ReproAnalysis,
   reproLayerState,
   reproLogEntry,
@@ -33,11 +33,10 @@ import {
   type UsageCapTrip,
   userActionAllowed,
 } from '@roverqa/shared';
-import type { Api, CallArgs } from './api.js';
-import { ApiRequestError } from './api.js';
+import { type Api, ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
-import { deepMerge } from './merge.js';
+import { type FixtureHandlers, serve } from './fixture-serve.js';
 
 export interface FixtureOptions {
   /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
@@ -482,7 +481,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     }
     return v;
   }
-  const handlers: { [O in OperationId]?: (a: CallArgs<O>) => ApiResponse<O> } = {
+  const handlers: FixtureHandlers = {
     getHealth: () => ({ ok: true, version: 'fixtures', protocol_version: 1 }),
     login: () => ({ ok: true, expires_at: new Date(now() + 86_400_000).toISOString() }),
     logout: () => ({ ok: true }),
@@ -508,11 +507,11 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return { ok: true };
     },
     listProjects: () => [data.project],
-    createProject: (a) => ({ ...(a.body as never as typeof data.project), id: data.project.id, created_at: data.project.created_at }),
+    createProject: (a) => ({ ...a.body, id: data.project.id, created_at: data.project.created_at }),
     getProject: (a) => (a.params?.project_id === data.project.id ? data.project : notFound('project')),
     updateProject: (a) => {
-      // Merge like control (decision W1), keeping the object's identity: other fixtures hold references to it.
-      Object.assign(data.project, deepMerge(data.project, a.body));
+      // Merge and check like control (decision W1), keeping the object's identity: other fixtures hold references to it.
+      Object.assign(data.project, ProjectConfig.parse(mergePatch(data.project, a.body)));
       return data.project;
     },
     putPersona: (a) => {
@@ -728,19 +727,19 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         id: nextId('run'),
         project_id: data.project.id,
         status: 'queued' as const,
-        fleet: (a.body!.fleet as never[]).map((f) => f),
-        build_id: a.body!.build_id ?? null,
-        changelog: a.body!.changelog ?? null,
-        file_issues: a.body!.file_issues ?? null,
+        fleet: a.body.fleet,
+        build_id: a.body.build_id,
+        changelog: a.body.changelog,
+        file_issues: a.body.file_issues,
         created_at: t,
         started_at: null,
         ended_at: null,
         end_reason: null,
         report: null,
       };
-      data.runs.push(run as never);
-      emit({ type: 'run.updated', run: run as never });
-      return run as never;
+      data.runs.push(run);
+      emit({ type: 'run.updated', run });
+      return run;
     },
     splitChangelog: (a) => ({
       missions: a
@@ -1047,10 +1046,10 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     mode: 'fixtures',
     data,
     async call(op, args = {}) {
-      const h = handlers[op] as ((a: typeof args) => ApiResponse<typeof op>) | undefined;
+      const h = handlers[op] as ((a: unknown) => unknown) | undefined;
       if (!h) throw new ApiRequestError(501, 'unavailable', `${op} is not available in fixture mode`);
       if (opts.latencyMs) await new Promise((r) => setTimeout(r, opts.latencyMs));
-      return clone(h(args));
+      return clone(serve(op, h, args) as ApiResponse<typeof op>);
     },
     blobUrl: opts.blobUrl ?? ((sha) => `/fixtures/blobs/${sha}.png`),
     subscribe(_projectId, onEvent) {
