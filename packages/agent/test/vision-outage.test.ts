@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
 import { JobRunner } from '../src/job.js';
 import type { VisionCaller, VisionCallResult } from '../src/vision/client.js';
-import { VISION_OUTAGE_LIMIT } from '../src/vision/outage.js';
+import { VISION_OUTAGE_LIMIT, VisionOutageGuard } from '../src/vision/outage.js';
 import { assignment, FakeHands, SCREENS } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
 import { defaultResponder } from './helpers/mock-vision.js';
@@ -95,4 +95,29 @@ describe('vision outage', () => {
     expect(s?.title).toBe('Broken');
     expect(s?.gate.symptom).toBeNull();
   }, 30_000);
+});
+
+describe('VisionOutageGuard', () => {
+  it('starts counting again after a vision call that answers', async () => {
+    let fail = true;
+    const inner = vision(() => fail);
+    const reasons: string[] = [];
+    const guard = new VisionOutageGuard(inner, (r) => reasons.push(r), 3);
+    const png = Buffer.from('png');
+    const failOnce = () => expect(guard.call(png, 'describe')).rejects.toThrow(/500/);
+
+    await failOnce();
+    await failOnce();
+    fail = false;
+    await expect(guard.call(png, 'describe')).resolves.toMatchObject({ model: 'm' });
+    fail = true;
+    await failOnce();
+    await failOnce();
+    expect(guard.down).toBeNull();
+    expect(reasons).toEqual([]);
+
+    await failOnce();
+    expect(guard.down).toMatch(/failing: 500 upstream down \(3 calls in a row\)/);
+    expect(reasons).toEqual([guard.down]);
+  });
 });
