@@ -25,6 +25,7 @@ import usage_cap_events from '@roverqa/shared/fixtures/taskboard/usage_cap_event
 import usage_caps from '@roverqa/shared/fixtures/taskboard/usage_caps.json';
 import usage_records from '@roverqa/shared/fixtures/taskboard/usage_records.json';
 import type { Api } from './api.js';
+import type { FixtureGitHubMode } from './fixture-github.js';
 import { createFixtureApi, type FixtureOptions } from './fixtures.js';
 
 const blobs = import.meta.glob<string>('../../../shared/fixtures/blobs/*.png', { eager: true, query: '?url', import: 'default' });
@@ -62,6 +63,12 @@ export function loadFixtureApi(opts: FixtureOptions = {}): Api {
     hosts: HostFixtureFiles.hosts.parse(hosts),
     settings,
     controlUrl: window.location.origin,
+    github: githubMode(new URLSearchParams(window.location.search).get('gh')),
     ...opts,
   });
+}
+
+/** `?gh=app|pat|none` picks the GitHub connection state the settings page starts in. */
+function githubMode(q: string | null): FixtureGitHubMode {
+  return q === 'app' || q === 'none' ? q : 'pat';
 }
