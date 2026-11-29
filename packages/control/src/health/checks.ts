@@ -595,13 +595,23 @@ function stalledJobs(d: CheckDeps, now: number): { id: string; agent: string; mi
 
 // ------------------------------------------------------------------------------------------- brain
 
+/**
+ * The last Claude token validation, keyed on the token's secret reference: nothing derived from the token is kept.
+ * A write to that secret drops it (HealthService.secretWritten), so a new token is validated at once.
+ */
+export interface BrainTokenCache {
+  ref: string;
+  at: number;
+  result: CheckResult;
+}
+
 export const SETUP_TOKEN_FIX = 'claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN';
 
 export async function checkBrainToken(
   d: CheckDeps,
-  cached: { hash: string; at: number; result: CheckResult } | null,
+  cached: BrainTokenCache | null,
   maxAgeMs: number,
-): Promise<{ result: CheckResult; cache: { hash: string; at: number; result: CheckResult } | null }> {
+): Promise<{ result: CheckResult; cache: BrainTokenCache | null }> {
   const brain = d.settings.get().brain;
   const ref = brain.oauth_token_ref;
   const token = d.secrets.resolve(ref);
@@ -619,10 +629,8 @@ export async function checkBrainToken(
       cache: null,
     };
   }
-  const { createHash } = await import('node:crypto');
-  const hash = createHash('sha256').update(token).digest('hex');
   const now = d.clock.now().getTime();
-  if (cached && cached.hash === hash && now - cached.at < maxAgeMs) return { result: cached.result, cache: cached };
+  if (cached && cached.ref === ref && now - cached.at < maxAgeMs) return { result: cached.result, cache: cached };
   const v = await d.validateClaudeToken(token, brain.model);
   const result: CheckResult =
     v.ok === true
@@ -635,7 +643,7 @@ export async function checkBrainToken(
             metric: null,
             fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
           };
-  return { result, cache: { hash, at: now, result } };
+  return { result, cache: { ref, at: now, result } };
 }
 
 // ------------------------------------------------------------------------------------------- target app
