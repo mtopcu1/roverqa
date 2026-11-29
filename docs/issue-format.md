@@ -214,7 +214,7 @@ The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as 
 | Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
 | One per step | Step text above its screenshot; the symptom page shows expected, actual, and before / after side by side |
 
-Built by `packages/control/src/github/repro-pdf.ts`. If it can't be built, the issue is filed without the link.
+Built by `packages/shared/src/repro-pdf.ts` (control runs it; the dashboard runs the same builder in fixture mode). If it can't be built, the issue is filed without the link.
 
 ## Replay YAML
 

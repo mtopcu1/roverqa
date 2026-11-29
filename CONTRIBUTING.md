@@ -199,7 +199,9 @@ Stryker changes the code of the decision modules one small edit (a *mutant*) at 
 | Run | When | What | Fails |
 |---|---|---|---|
 | `gate` | A pull request changes one of the modules | Only the changed lines, incremental per branch | When a target's score is under its threshold: 90 for the finding gate and timing rules, 70 for the rest |
+| `gate` | A pull request changes a target package's tests | The whole target, re-running only the mutants whose tests changed since the nightly | When a file's score drops (see `ratchet`) |
 | `nightly` | Every night, or by hand from the Actions tab | Every mutant, one job per target | Never; the HTML report is an artifact |
+| `ratchet` | After `nightly` | Each file's score | When a file is under its floor (`stryker/floors.json`, else its target's threshold) or dropped more than 2 points since the last passing night |
 
 1. Run the gate on your branch before you push (bash, repo root):
 
@@ -231,6 +233,8 @@ Add a test for each surviving mutant that changes an outcome. When a mutant can'
 | `There were failed tests in the initial test run` | The package's tests fail without any mutant. Run `pnpm --filter <PACKAGE> test` and fix them first. |
 | Files changed after a stopped run | Check `git diff`, then `git restore <FILE>` for each file Stryker left changed. The originals are also in `.stryker-tmp/<TARGET>/`. |
 | `no changed line, skipped` for every target | Your branch doesn't change a module, or `origin/main` is stale: `git fetch origin main`. |
+| `ratchet`: `<FILE>: <SCORE> dropped …` or `is under the floor` | A test that killed mutants was removed or weakened. Open the target's report, add tests for the new survivors and re-run the nightly. Never lower a floor to get green. |
+| `tests changed, but there are no nightly results` | No nightly has passed yet, so the gate can't compare; the next nightly checks it. |
 
 ## Pull requests
 
