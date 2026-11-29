@@ -1,9 +1,9 @@
 // The usage summary reads a bounded number of rows: SQL groups usage rows, steps and findings by bucket before
 // they reach JS, through indexes, so a busy week costs the same rows as a quiet one. The numbers stay those of the
 // shared summarizeUsage over the raw rows.
-import { type Finding, summarizeUsage, type UsageRecord } from '@roverqa/shared';
+import { type Finding, summarizeUsage, type UsageRecord, type UsageSummaryRecord } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { all, type RowOf, usageFromRow } from '../src/store/rows.js';
+import { all, type RowOf, upsert } from '../src/store/rows.js';
 import { testControl } from './helpers/control.js';
 import { countSql } from './helpers/sql-count.js';
 
@@ -48,6 +48,9 @@ function seed(n: number) {
       cost_usd: i % 2 ? null : 0.0013 * (i % 9),
     });
   ctl.usage.ingest(records);
+  // Paid health-check calls: no project, counted per bucket.
+  for (let i = 0; i < n / 20; i++)
+    upsert(ctl.db, 'usage_records', { ...records[i * 20]!, id: `usg_hc${i}`, project_id: null, purpose: 'health_check', persona_id: null });
   const step = ctl.db.prepare(
     `INSERT INTO steps (id, project_id, job_id, session_id, seq, tool, started_at, ended_at, timings_json, substeps_json,
        screenshot_after_json, observation_ids_json, screen_at_capture_json, result_status, result_json, vision_tokens_json)
@@ -87,7 +90,18 @@ function reference(ctl: ReturnType<typeof seed>, q: { bucket: 'hour' | 'day'; pr
   const proj = q.project_id ? ' AND project_id = ?' : '';
   const args = q.project_id ? [FROM, TO, q.project_id] : [FROM, TO];
   return summarizeUsage({
-    records: all<RowOf<'usage_records'>>(ctl.db, `SELECT * FROM usage_records WHERE at >= ? AND at < ?${proj}`, ...args).map(usageFromRow),
+    records: all<RowOf<'usage_records'>>(ctl.db, `SELECT * FROM usage_records WHERE at >= ? AND at < ?${proj}`, ...args).map(
+      (r): UsageSummaryRecord => ({
+        at: r.at,
+        source: r.source as UsageRecord['source'],
+        persona_id: r.persona_id,
+        input_tokens: r.input_tokens,
+        output_tokens: r.output_tokens,
+        cache_read_tokens: r.cache_read_tokens,
+        cost_usd: r.cost_usd,
+        health_calls: r.purpose === 'health_check' ? 1 : 0,
+      }),
+    ),
     stepsAt: all<{ started_at: string }>(
       ctl.db,
       `SELECT started_at FROM steps WHERE started_at >= ? AND started_at < ?${proj}`,
@@ -118,6 +132,8 @@ describe('usage summary at scale', () => {
       const got = ctl.usage.summary({ from: FROM, to: TO, ...q });
       expect(got).toEqual(reference(ctl, q));
       expect(got.buckets.some((b) => b.steps > 0 && b.cost_usd > 0 && b.brain_cache_read_tokens > 0)).toBe(true);
+      // Health calls belong to no project.
+      expect(got.buckets.some((b) => b.health_calls > 0)).toBe(!q.project_id);
     }
   });
 
