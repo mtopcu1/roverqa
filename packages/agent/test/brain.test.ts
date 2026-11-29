@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrainConfig, presetPersonas } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { claudeArgs, claudeEnv } from '../src/brain/claude.js';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from '../src/brain/reset.js';
-import { BrainRunner, type BrainRunnerOptions, claudeArgs, claudeEnv } from '../src/brain/runner.js';
+import { BrainRunner, type BrainRunnerOptions } from '../src/brain/runner.js';
 import { type StreamEvent, StreamParser } from '../src/brain/stream.js';
 import { SessionHost } from '../src/host/session.js';
 import { startToolBridge, type ToolBridge } from '../src/mcp/bridge.js';
@@ -64,10 +65,13 @@ describe('stream-json parser', () => {
 
 describe('claude invocation', () => {
   it('runs headless with only Rover tools, strict MCP config and memory off', () => {
-    const args = claudeArgs(
-      { model: 'sonnet', mcpConfigPath: '/tmp/mcp.json', allowedTools: ['mcp__rover__look'], systemPrompt: 'P' },
-      'abc',
-    );
+    const args = claudeArgs({
+      model: 'sonnet',
+      mcpConfigPath: '/tmp/mcp.json',
+      allowedTools: ['mcp__rover__look'],
+      systemPrompt: 'P',
+      resumeId: 'abc',
+    });
     expect(args.slice(0, 1)).toEqual(['-p']);
     expect(args).toEqual(expect.arrayContaining(['--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--resume', 'abc']));
     expect(args[args.indexOf('--tools') + 1]).toBe('');
