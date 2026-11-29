@@ -25,18 +25,23 @@ export function useCurrentRun() {
   };
 }
 
-/** Agent name per finding (finding → reported step → job → agent). Cached per id, so lists stay cheap. */
+/**
+ * Agent name per finding (finding → reported step → job → agent). Cached per id, so lists stay cheap. One query per
+ * distinct step: findings reported on the same step (a duplicate cluster) share it.
+ */
 export function useFindingAgents(findings: readonly Pick<Finding, 'id' | 'reported_step_id'>[]): Map<string, string> {
   const api = useApi();
   const agents = useQ('listAgents', {});
+  const stepIds = [...new Set(findings.map((f) => f.reported_step_id))];
   const steps = useQueries({
-    queries: findings.map((f) => ({
-      queryKey: ['getStep', { params: { step_id: f.reported_step_id } }],
-      queryFn: () => api.call('getStep', { params: { step_id: f.reported_step_id } }),
+    queries: stepIds.map((id) => ({
+      queryKey: ['getStep', { params: { step_id: id } }],
+      queryFn: () => api.call('getStep', { params: { step_id: id } }),
       staleTime: Number.POSITIVE_INFINITY,
     })),
   });
-  const jobIds = [...new Set(steps.map((s) => s.data?.job_id).filter((x): x is string => !!x))];
+  const jobOfStep = new Map(steps.map((s, i) => [stepIds[i], s.data?.job_id]));
+  const jobIds = [...new Set([...jobOfStep.values()].filter((x): x is string => !!x))];
   const jobs = useQueries({
     queries: jobIds.map((id) => ({
       queryKey: ['getJob', { params: { job_id: id } }],
@@ -45,11 +50,11 @@ export function useFindingAgents(findings: readonly Pick<Finding, 'id' | 'report
     })),
   });
   const out = new Map<string, string>();
-  findings.forEach((f, i) => {
-    const jobId = steps[i]?.data?.job_id;
+  for (const f of findings) {
+    const jobId = jobOfStep.get(f.reported_step_id);
     const job = jobs.find((j) => j.data?.id === jobId)?.data;
     const agent = agents.data?.find((a) => a.id === job?.agent_id);
     if (agent) out.set(f.id, agent.name);
-  });
+  }
   return out;
 }
