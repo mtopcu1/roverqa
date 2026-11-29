@@ -43,7 +43,6 @@ import {
   observationFromRow,
   one,
   pairFromRow,
-  type Row,
   type RowOf,
   runFromRow,
   screenFromRow,
@@ -171,7 +170,7 @@ async function visionHealth(ctl: Control, endpointId: string): Promise<ApiRespon
   if (!probe.ok) problems.push(probe.detail);
   const effective = context ?? ep.max_context_tokens;
   if (effective < MIN_VISION_CONTEXT_TOKENS) problems.push(`context ${effective} is below the ${MIN_VISION_CONTEXT_TOKENS} minimum`);
-  const active = all<Row>(
+  const active = all<Pick<RowOf<'jobs'>, 'project_id'>>(
     ctl.db,
     "SELECT j.project_id FROM agents a JOIN jobs j ON j.id = a.current_job_id WHERE a.status = 'busy'",
   ).filter((r) => {

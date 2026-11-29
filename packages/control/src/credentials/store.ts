@@ -4,13 +4,15 @@
 // Values leave this class only through resolve()/credentialValues(), at the point of use; never through the API.
 import { type ApiBody, type CredentialMeta, type JobAssignment, parseSecretRef, type SecretMeta } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { conflict, notFound } from '../util/errors.js';
 import { decrypt, encrypt, keyFingerprint, maskedHint, SecretKeyError } from './crypto.js';
 import type { Redactor } from './redact.js';
 import { type SecretUse, secretName } from './refs.js';
 
+/** write() is the only writer and always sets updated_at (the column is nullable only in the first migration). */
+type SecretRow = RowOf<'secrets'> & { updated_at: string };
 type PutSecret = Required<Omit<ApiBody<'putSecret'>, 'value'>> & { value: string };
 type Scope = { project: string | null; kind: 'secret' | 'credential' };
 
@@ -30,7 +32,7 @@ export class SecretStore {
   ) {
     this.checkKey();
     // Every stored value is known to the log redactor from the start.
-    for (const r of all<Row>(this.db, 'SELECT * FROM secrets WHERE ciphertext IS NOT NULL')) {
+    for (const r of all<SecretRow>(this.db, 'SELECT * FROM secrets WHERE ciphertext IS NOT NULL')) {
       const v = this.open(r);
       if (v !== null) this.redactor.add(v);
     }
@@ -56,18 +58,18 @@ export class SecretStore {
     return `${r.project_id ?? ''}:${r.kind}:${r.name}`;
   }
 
-  private open(r: Row): string | null {
+  private open(r: SecretRow): string | null {
     if (!r.ciphertext) return null;
     try {
-      return decrypt(this.key, r.ciphertext as Buffer, this.aad(r as { project_id: string | null; kind: string; name: string }));
+      return decrypt(this.key, r.ciphertext, this.aad(r));
     } catch {
       this.warn(`secret ${r.kind}:${r.name} can't be decrypted (written with another key or format); set it again`);
       return null;
     }
   }
 
-  private row(s: Scope, name: string): Row | undefined {
-    return one<Row>(
+  private row(s: Scope, name: string): SecretRow | undefined {
+    return one<SecretRow>(
       this.db,
       'SELECT * FROM secrets WHERE COALESCE(project_id, ?) = ? AND kind = ? AND name = ?',
       '',
@@ -115,10 +117,10 @@ export class SecretStore {
 
   // ------------------------------------------------------------------------------------------- global secrets
 
-  private secretMeta(r: Row, uses: SecretUse[]): SecretMeta {
+  private secretMeta(r: SecretRow, uses: SecretUse[]): SecretMeta {
     return {
       name: r.name,
-      kind: r.secret_kind,
+      kind: r.secret_kind as SecretMeta['kind'],
       description: r.description,
       label: r.label ?? null,
       hint: r.hint,
@@ -132,7 +134,7 @@ export class SecretStore {
 
   listSecrets(): SecretMeta[] {
     const uses = this.uses();
-    return all<Row>(this.db, "SELECT * FROM secrets WHERE project_id IS NULL AND kind = 'secret' ORDER BY name").map((r) =>
+    return all<SecretRow>(this.db, "SELECT * FROM secrets WHERE project_id IS NULL AND kind = 'secret' ORDER BY name").map((r) =>
       this.secretMeta(r, uses),
     );
   }
@@ -204,7 +206,7 @@ export class SecretStore {
 
   // ------------------------------------------------------------------------------------------- project credentials
 
-  private credMeta(r: Row): CredentialMeta {
+  private credMeta(r: SecretRow): CredentialMeta {
     return {
       name: r.name,
       description: r.description,
@@ -216,7 +218,7 @@ export class SecretStore {
 
   /** Project credentials ({{cred:name}}): names and metadata only. */
   list(projectId: string): CredentialMeta[] {
-    return all<Row>(this.db, "SELECT * FROM secrets WHERE project_id = ? AND kind = 'credential' ORDER BY name", projectId).map((r) =>
+    return all<SecretRow>(this.db, "SELECT * FROM secrets WHERE project_id = ? AND kind = 'credential' ORDER BY name", projectId).map((r) =>
       this.credMeta(r),
     );
   }
@@ -246,13 +248,13 @@ export class SecretStore {
 
   /** Decrypted credential values for job.assign only (in memory, never logged). */
   values(projectId: string): JobAssignment['credentials'] {
-    return all<Row>(
+    return all<SecretRow>(
       this.db,
       "SELECT * FROM secrets WHERE project_id = ? AND kind = 'credential' AND ciphertext IS NOT NULL ORDER BY name",
       projectId,
     ).flatMap((r) => {
       const value = this.open(r);
-      return value === null ? [] : [{ name: r.name as string, value, mask_in_screenshots: r.mask_in_screenshots === 1 }];
+      return value === null ? [] : [{ name: r.name, value, mask_in_screenshots: r.mask_in_screenshots === 1 }];
     });
   }
 }

@@ -1,11 +1,11 @@
 // Live memory queries for the agent's MCP tools (RPCs): recall, find_screen, route, claims.
-import type { RpcParams, RpcResult, Screen } from '@roverqa/shared';
+import type { FindingStatus, RpcParams, RpcResult, Screen } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { cosine, type Embedder } from '../embedder/index.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
 import { Steering } from '../steering/steering.js';
-import { all, claimFromRow, json, one, type Row, type RowOf, screenFromRow, transitionFromRow } from '../store/rows.js';
+import { all, claimFromRow, json, one, type RowOf, screenFromRow, transitionFromRow } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -119,7 +119,7 @@ export class Memory {
       .sort((a, b) => a.visit_count - b.visit_count || a.name.localeCompare(b.name))
       .map((s) => this.summary(s, otherAreas));
     const names = new Map(all_.map((s) => [s.id, s.name]));
-    const flows = all<Row>(
+    const flows = all<Pick<RowOf<'flows'>, 'intent' | 'times_covered' | 'screen_ids_json'>>(
       this.db,
       'SELECT intent, times_covered, screen_ids_json FROM flows WHERE project_id = ? ORDER BY times_covered DESC, intent',
       projectId,
@@ -128,7 +128,7 @@ export class Memory {
         (f) => !area || (JSON.parse(f.screen_ids_json) as string[]).some((id) => all_.find((s) => s.id === id)?.identity_key.area === area),
       )
       .map((f) => ({ intent: f.intent as string, times_covered: f.times_covered as number }));
-    const findings = all<Row>(
+    const findings = all<Pick<RowOf<'findings'>, 'id' | 'title' | 'status' | 'screen_id'>>(
       this.db,
       `SELECT id, title, status, screen_id FROM findings WHERE project_id = ? AND status IN (${OPEN_FINDING_STATUSES.map(() => '?').join(',')}) ORDER BY reported_at DESC`,
       projectId,
@@ -136,7 +136,7 @@ export class Memory {
     ).map((f) => ({
       finding_id: f.id,
       title: f.title,
-      status: f.status,
+      status: f.status as FindingStatus,
       screen_name: f.screen_id ? (names.get(f.screen_id) ?? null) : null,
     }));
     const vocabulary = [...new Set(all_.map((s) => s.identity_key.area))].sort();
@@ -198,7 +198,7 @@ export class Memory {
    * they are used only when no other path exists.
    */
   route(p: RpcParams<'memory.route'>, opts: RouteOptions = {}): RpcResult<'memory.route'> {
-    const target = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', p.to_screen_id);
+    const target = one<RowOf<'screens'>>(this.db, 'SELECT * FROM screens WHERE id = ?', p.to_screen_id);
     if (!target) throw notFound('screen', p.to_screen_id);
     const projectId = target.project_id as string;
     const all_ = all<RowOf<'transitions'>>(this.db, 'SELECT * FROM transitions WHERE project_id = ?', projectId)

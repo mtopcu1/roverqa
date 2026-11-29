@@ -36,7 +36,7 @@ import type { MapEngine } from '../map/engine.js';
 import type { Memory } from '../memory/memory.js';
 import type { AgentLink, DurableControlType, DurablePayload, Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, one, type Row, type RowOf } from '../store/rows.js';
+import { agentFromRow, all, one, type RowOf } from '../store/rows.js';
 import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
@@ -279,14 +279,14 @@ export class AgentHub implements AgentLink {
     // An agent started by a host supervisor has no id yet; control pre-registered one for its per-job token.
     let agentId =
       h.agent_id ?? one<{ id: string }>(db, 'SELECT id FROM agents WHERE token_id = ? AND host_id IS NOT NULL', c.tokenId)?.id ?? null;
-    const existing = agentId ? one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId) : undefined;
+    const existing = agentId ? one<RowOf<'agents'>>(db, 'SELECT * FROM agents WHERE id = ?', agentId) : undefined;
     if (existing?.token_id && existing.token_id !== c.tokenId) {
       this.reject(c, 'bad_token', `agent ${agentId} belongs to another token`, CloseCode.badToken);
       return;
     }
     // Agents can share one token (compose), so the token alone doesn't prove which agent is talking: claiming an
     // existing id also needs the resume token control gave that agent in its last welcome.
-    if (h.agent_id && existing?.resume_token && !resumeTokenMatches(existing.resume_token as string, h.resume.resume_token)) {
+    if (h.agent_id && existing?.resume_token && !resumeTokenMatches(existing.resume_token, h.resume.resume_token)) {
       this.log('warn', 'agent claimed an existing agent id without its resume token: rejected', { agent_id: agentId });
       this.reject(
         c,
@@ -317,7 +317,7 @@ export class AgentHub implements AgentLink {
     }
     c.agentId = agentId;
     this.conns.set(agentId, c);
-    const row = one<Row>(db, 'SELECT * FROM agents WHERE id = ?', agentId)!;
+    const row = one<RowOf<'agents'>>(db, 'SELECT * FROM agents WHERE id = ?', agentId)!;
     this.log('info', 'agent connected', {
       agent_id: agentId,
       agent_name: row.name,
@@ -336,7 +336,7 @@ export class AgentHub implements AgentLink {
     });
     // Resume: everything the agent hasn't processed yet, in order.
     this.markAcked(agentId, h.resume.last_control_seq);
-    for (const m of all<Row>(
+    for (const m of all<RowOf<'agent_outbox'>>(
       db,
       'SELECT * FROM agent_outbox WHERE agent_id = ? AND acked_at IS NULL AND seq > ? ORDER BY seq',
       agentId,
@@ -608,7 +608,11 @@ export class AgentHub implements AgentLink {
 
   /** For the dev seed / tests: the frames the agent has not acked yet (acked ones are deleted). */
   outbox(agentId: string): { seq: number; type: string; acked: boolean }[] {
-    return all<Row>(this.d.db, 'SELECT seq, type, acked_at FROM agent_outbox WHERE agent_id = ? ORDER BY seq', agentId).map((r) => ({
+    return all<Pick<RowOf<'agent_outbox'>, 'seq' | 'type' | 'acked_at'>>(
+      this.d.db,
+      'SELECT seq, type, acked_at FROM agent_outbox WHERE agent_id = ? ORDER BY seq',
+      agentId,
+    ).map((r) => ({
       seq: r.seq,
       type: r.type,
       acked: r.acked_at !== null,

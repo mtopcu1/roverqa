@@ -17,7 +17,7 @@ import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
 import type { GitHubAuth, GitHubTokenProvider } from '../github/token.js';
 import type { SettingsStore } from '../settings.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { isDiskFull, type PeriodicFailure } from '../util/periodic.js';
 import { PROBE_BUTTON, PROBE_SIZE, probePng } from './png.js';
@@ -341,7 +341,10 @@ export const VISION_MODELS_TIMEOUT_MS = 5000;
 export function checkAgents(d: CheckDeps): CheckResult {
   const hbMs = d.settings.get().timeouts.heartbeat_ms;
   const now = d.clock.now().getTime();
-  const rows = all<Row>(d.db, "SELECT id, name, status, current_job_id, host_id, last_heartbeat_at FROM agents WHERE status != 'offline'");
+  const rows = all<Pick<RowOf<'agents'>, 'id' | 'name' | 'status' | 'current_job_id' | 'host_id' | 'last_heartbeat_at'>>(
+    d.db,
+    "SELECT id, name, status, current_job_id, host_id, last_heartbeat_at FROM agents WHERE status != 'offline'",
+  );
   const connected = rows.filter((r) => d.isConnected(r.id));
   const hosts = d.hostSlots?.() ?? { hosts: 0, free: 0 };
   if (connected.length === 0 && hosts.free > 0)
@@ -402,7 +405,7 @@ export function checkAgents(d: CheckDeps): CheckResult {
 /** A host's supervisor names each agent container after its job (host AGENT_CONTAINER_PREFIX). */
 const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
 
-function agentLogsFix(r: Row): string {
+function agentLogsFix(r: Pick<RowOf<'agents'>, 'name' | 'current_job_id' | 'host_id'>): string {
   const why = `# agent ${r.name} misses heartbeats`;
   if (r.host_id && r.host_id !== MANUAL_HOST_ID && r.current_job_id)
     return `docker logs --tail 50 ${AGENT_CONTAINER_PREFIX}${r.current_job_id}   ${why}; run it on the agent's host`;

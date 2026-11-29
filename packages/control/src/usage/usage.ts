@@ -4,7 +4,7 @@ import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
-import { all, type Row, upsert } from '../store/rows.js';
+import { all, type RowOf, upsert } from '../store/rows.js';
 
 type Summary = ApiResponse<'getUsageSummary'>;
 
@@ -42,8 +42,12 @@ export class Usage {
     const startOf = (t: number) => Math.floor(t / size) * size;
     const proj = q.project_id ? ' AND project_id = ?' : '';
     const args = (...xs: unknown[]) => (q.project_id ? [...xs, q.project_id] : xs);
-    const recs = all<Row>(this.db, `SELECT * FROM usage_records WHERE at >= ? AND at < ?${proj}`, ...args(q.from, q.to));
-    const steps = all<Row>(this.db, `SELECT started_at FROM steps WHERE started_at >= ? AND started_at < ?${proj}`, ...args(q.from, q.to));
+    const recs = all<RowOf<'usage_records'>>(this.db, `SELECT * FROM usage_records WHERE at >= ? AND at < ?${proj}`, ...args(q.from, q.to));
+    const steps = all<Pick<RowOf<'steps'>, 'started_at'>>(
+      this.db,
+      `SELECT started_at FROM steps WHERE started_at >= ? AND started_at < ?${proj}`,
+      ...args(q.from, q.to),
+    );
 
     const buckets = new Map<number, Summary['buckets'][number]>();
     const bucket = (t: number) => {
@@ -79,17 +83,22 @@ export class Usage {
     }
     for (const s of steps) bucket(Date.parse(s.started_at)).steps++;
 
-    const account = all<Row>(this.db, 'SELECT * FROM account_limit_samples WHERE at >= ? AND at < ? ORDER BY at', q.from, q.to).map(
-      (r) => ({
+    const account = all<RowOf<'account_limit_samples'>>(
+      this.db,
+      'SELECT * FROM account_limit_samples WHERE at >= ? AND at < ? ORDER BY at',
+      q.from,
+      q.to,
+    ).map(
+      (r): AccountLimitSample => ({
         id: r.id,
         at: r.at,
-        source: r.source,
+        source: r.source as AccountLimitSample['source'],
         five_hour_pct: r.five_hour_pct,
         seven_day_pct: r.seven_day_pct,
         five_hour_resets_at: r.five_hour_resets_at,
         seven_day_resets_at: r.seven_day_resets_at,
       }),
-    ) as AccountLimitSample[];
+    );
 
     const personaNames = new Map<string, string>();
     for (const p of this.store.projects()) for (const per of p.personas) personaNames.set(per.id, per.name);

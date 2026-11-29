@@ -3,7 +3,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { MIN_ADMIN_PASSWORD_LENGTH } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
-import { all, one, type Row } from './store/rows.js';
+import { all, one, type RowOf } from './store/rows.js';
 import type { Clock } from './util/clock.js';
 import { ControlError } from './util/errors.js';
 import { newId, sha256Hex } from './util/ids.js';
@@ -22,10 +22,10 @@ export interface ApiTokenView {
 
 export type Caller = { via: 'session' } | { via: 'token'; token_id: string; name: string };
 
-const tokenView = (r: Row): ApiTokenView => ({
+const tokenView = (r: RowOf<'api_tokens'>): ApiTokenView => ({
   id: r.id,
   name: r.name,
-  scope: r.scope,
+  scope: r.scope as ApiTokenView['scope'],
   created_at: r.created_at,
   last_used_at: r.last_used_at,
   revoked_at: r.revoked_at,
@@ -131,12 +131,12 @@ export class Auth {
   }
 
   token(id: string): ApiTokenView | null {
-    const r = one<Row>(this.db, 'SELECT * FROM api_tokens WHERE id = ?', id);
+    const r = one<RowOf<'api_tokens'>>(this.db, 'SELECT * FROM api_tokens WHERE id = ?', id);
     return r ? tokenView(r) : null;
   }
 
   tokens(): ApiTokenView[] {
-    return all<Row>(this.db, 'SELECT * FROM api_tokens ORDER BY created_at, id').map(tokenView);
+    return all<RowOf<'api_tokens'>>(this.db, 'SELECT * FROM api_tokens ORDER BY created_at, id').map(tokenView);
   }
 
   revoke(id: string): void {
@@ -149,7 +149,7 @@ export class Auth {
     secret: string,
     scope: 'api' | 'agent',
   ): { status: 'ok'; token: ApiTokenView } | { status: 'unknown' | 'revoked' | 'wrong_scope' } {
-    const r = one<Row>(this.db, 'SELECT * FROM api_tokens WHERE token_hash = ?', sha256Hex(secret));
+    const r = one<RowOf<'api_tokens'>>(this.db, 'SELECT * FROM api_tokens WHERE token_hash = ?', sha256Hex(secret));
     if (!r) return { status: 'unknown' };
     if (r.revoked_at) return { status: 'revoked' };
     if (r.scope !== scope) return { status: 'wrong_scope' };

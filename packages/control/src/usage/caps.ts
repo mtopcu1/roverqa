@@ -10,7 +10,7 @@ import type { Job, Logger, UsageCapState, UsageCapTrip } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { SettingsStore } from '../settings.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ulid } from '../util/ids.js';
 import { wired } from '../util/wired.js';
@@ -43,15 +43,15 @@ const UNIT: Record<CapName, (v: number) => string> = {
   no_new_job_five_hour_pct: (v) => `Claude 5-hour usage at ${v}%`,
 };
 
-function fromRow(r: Row): Trip {
+function fromRow(r: RowOf<'usage_cap_events'>): Trip {
   return {
     id: r.id,
-    cap: r.cap,
-    scope: r.scope,
+    cap: r.cap as Trip['cap'],
+    scope: r.scope as Trip['scope'],
     run_id: r.run_id ?? null,
     value: r.value,
     limit: r.limit_value,
-    action: r.action,
+    action: r.action as Trip['action'],
     reason: r.reason,
     at: r.at,
     cleared_at: r.cleared_at ?? null,
@@ -72,7 +72,7 @@ export class UsageCapService {
   // ------------------------------------------------------------------------------------------- measures
 
   /** Agent-hours of jobs overlapping [from, to). */
-  private agentHours(jobs: Row[], from: number, to: number): number {
+  private agentHours(jobs: Pick<RowOf<'jobs'>, 'started_at' | 'ended_at'>[], from: number, to: number): number {
     let ms = 0;
     for (const j of jobs) {
       if (!j.started_at) continue;
@@ -85,12 +85,12 @@ export class UsageCapService {
 
   /** Points of the 7-day percent consumed since `from`: positive steps between samples (drops are window resets). */
   private claudePct(from: number): number | null {
-    const base = one<Row>(
+    const base = one<Pick<RowOf<'account_limit_samples'>, 'seven_day_pct'>>(
       this.db,
       'SELECT seven_day_pct FROM account_limit_samples WHERE at < ? AND seven_day_pct IS NOT NULL ORDER BY at DESC LIMIT 1',
       new Date(from).toISOString(),
     );
-    const inWindow = all<Row>(
+    const inWindow = all<Pick<RowOf<'account_limit_samples'>, 'seven_day_pct'>>(
       this.db,
       'SELECT seven_day_pct FROM account_limit_samples WHERE at >= ? AND seven_day_pct IS NOT NULL ORDER BY at',
       new Date(from).toISOString(),
@@ -115,7 +115,7 @@ export class UsageCapService {
       const top = one<{ r: number | null }>(this.db, 'SELECT MAX(rowid) AS r FROM usage_records')!.r ?? 0;
       v = this.vision = { rowid: top, day: '', dayCalls: 0, runs: new Map() };
     } else {
-      for (const r of all<Row>(
+      for (const r of all<{ rowid: number; at: string; n: number; run_id: string | null }>(
         this.db,
         `SELECT u.rowid AS rowid, u.at, MAX(u.image_count, 1) AS n, j.run_id FROM usage_records u LEFT JOIN jobs j ON j.id = u.job_id
          WHERE u.rowid > ? AND +u.source = 'vision' ORDER BY u.rowid`,
@@ -160,18 +160,25 @@ export class UsageCapService {
     const now = this.clock.now().getTime();
     const dayStart = Math.floor(now / DAY) * DAY;
     const dayIso = new Date(dayStart).toISOString();
-    const dayJobs = all<Row>(
+    const dayJobs = all<Pick<RowOf<'jobs'>, 'started_at' | 'ended_at'>>(
       this.db,
       'SELECT started_at, ended_at FROM jobs WHERE started_at IS NOT NULL AND (ended_at IS NULL OR ended_at > ?)',
       dayIso,
     );
-    const active = all<Row>(this.db, `SELECT id, started_at, created_at FROM runs WHERE status IN ${ACTIVE_RUN} ORDER BY created_at, id`);
+    const active = all<Pick<RowOf<'runs'>, 'id' | 'started_at' | 'created_at'>>(
+      this.db,
+      `SELECT id, started_at, created_at FROM runs WHERE status IN ${ACTIVE_RUN} ORDER BY created_at, id`,
+    );
     const vision = this.visionCounts(
       dayIso,
       active.map((r) => r.id as string),
     );
     const runs = active.map((r) => {
-      const jobs = all<Row>(this.db, 'SELECT started_at, ended_at FROM jobs WHERE run_id = ?', r.id);
+      const jobs = all<Pick<RowOf<'jobs'>, 'started_at' | 'ended_at'>>(
+        this.db,
+        'SELECT started_at, ended_at FROM jobs WHERE run_id = ?',
+        r.id,
+      );
       const since = Date.parse(r.started_at ?? r.created_at);
       return {
         run_id: r.id as string,
@@ -180,7 +187,7 @@ export class UsageCapService {
         claude_pct: this.claudePct(since),
       };
     });
-    const last = one<Row>(this.db, 'SELECT * FROM account_limit_samples ORDER BY at DESC LIMIT 1');
+    const last = one<RowOf<'account_limit_samples'>>(this.db, 'SELECT * FROM account_limit_samples ORDER BY at DESC LIMIT 1');
     return {
       day: {
         start: dayIso,
@@ -232,7 +239,9 @@ export class UsageCapService {
   private active: Trip[] | null = null;
 
   private activeRows(): Trip[] {
-    this.active ??= all<Row>(this.db, 'SELECT * FROM usage_cap_events WHERE cleared_at IS NULL ORDER BY at, id').map(fromRow);
+    this.active ??= all<RowOf<'usage_cap_events'>>(this.db, 'SELECT * FROM usage_cap_events WHERE cleared_at IS NULL ORDER BY at, id').map(
+      fromRow,
+    );
     return this.active;
   }
 
@@ -298,7 +307,7 @@ export class UsageCapService {
     if (c.run_max_vision_calls === null && c.day_max_vision_calls === null) return;
     const now = this.clock.now().getTime();
     const dayIso = new Date(Math.floor(now / DAY) * DAY).toISOString();
-    const runIds = all<Row>(this.db, `SELECT id FROM runs WHERE status IN ${ACTIVE_RUN}`).map((r) => r.id as string);
+    const runIds = all<Pick<RowOf<'runs'>, 'id'>>(this.db, `SELECT id FROM runs WHERE status IN ${ACTIVE_RUN}`).map((r) => r.id as string);
     const v = this.visionCounts(dayIso, runIds);
     const active = new Set(this.activeRows().map((t) => `${t.cap}|${t.run_id ?? ''}`));
     const reached =
@@ -325,9 +334,12 @@ export class UsageCapService {
   /** Recorded caps, newest first. */
   events(limit: number, offset: number): { items: Trip[]; total: number } {
     const total = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM usage_cap_events')!.n;
-    const items = all<Row>(this.db, 'SELECT * FROM usage_cap_events ORDER BY at DESC, id DESC LIMIT ? OFFSET ?', limit, offset).map(
-      fromRow,
-    );
+    const items = all<RowOf<'usage_cap_events'>>(
+      this.db,
+      'SELECT * FROM usage_cap_events ORDER BY at DESC, id DESC LIMIT ? OFFSET ?',
+      limit,
+      offset,
+    ).map(fromRow);
     return { items, total };
   }
 }

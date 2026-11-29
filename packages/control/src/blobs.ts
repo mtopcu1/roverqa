@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, renameSync, statfsSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import type { ImageRef } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
-import { one, type Row } from './store/rows.js';
+import { one, type RowOf } from './store/rows.js';
 import type { Clock } from './util/clock.js';
 import { badRequest, ControlError } from './util/errors.js';
 import { sha256Hex } from './util/ids.js';
@@ -90,7 +90,7 @@ export class BlobStore {
   }
 
   meta(sha: string): { mime: string; bytes: number } | null {
-    const r = one<Row>(this.db, 'SELECT mime, bytes FROM blobs WHERE sha256 = ?', sha);
+    const r = one<Pick<RowOf<'blobs'>, 'mime' | 'bytes'>>(this.db, 'SELECT mime, bytes FROM blobs WHERE sha256 = ?', sha);
     return r && existsSync(this.path(sha)) ? { mime: r.mime, bytes: r.bytes } : null;
   }
 
