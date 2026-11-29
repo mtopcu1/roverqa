@@ -2,11 +2,11 @@
 // the agent sends the description as described (control re-derives from the stored text). Decision M2, identity v3.
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { canonicalText, identityKey, parseDescription } from '../src/vision/describe.js';
+import { canonicalText, identityKey, parseDescription, projectKeyContext } from '../src/vision/describe.js';
 
 /** Control's identity functions. Loaded by path: the agent package does not depend on control. */
 interface ControlIdentity {
-  deriveIdentityKey(d: ScreenDescription): IdentityKey;
+  deriveIdentityKey(d: ScreenDescription, ctx: { appNames: readonly string[] }): IdentityKey;
   deriveCanonicalText(d: ScreenDescription, key: IdentityKey): string;
 }
 const control = (await import(new URL('../../control/src/memory/identity.ts', import.meta.url).href)) as ControlIdentity;
@@ -45,14 +45,20 @@ const CASES: [string, Partial<ScreenDescription>][] = [
   ['overlay after a separator', { overlay: 'Edit task: Write launch copy' }],
   ['overlay with a theme word', { overlay: 'Settings menu (light theme)' }],
   ['overlay made only of content', { overlay: '#42' }],
+  ['the app name as the area', { app_area: 'Acme', title: 'Acme', nav_selected: 'Settings' }],
+  ['the app name inside a longer area', { app_area: 'Sign in to Acme', nav_selected: null }],
 ];
+
+/** Control's map keys a project's observations with the project's name (map/engine.ts). */
+const PROJECT_NAME = 'Acme';
 
 describe('screen identity: agent and control agree', () => {
   it.each(CASES)('%s', (_name, patch) => {
     const d = raw(patch);
-    const key = control.deriveIdentityKey(d);
-    expect(identityKey(d)).toEqual(key);
-    expect(canonicalText(d)).toBe(control.deriveCanonicalText(d, key));
+    const key = control.deriveIdentityKey(d, { appNames: [PROJECT_NAME] });
+    const agentKey = identityKey(d, projectKeyContext(PROJECT_NAME));
+    expect(agentKey).toEqual(key);
+    expect(canonicalText(d, agentKey)).toBe(control.deriveCanonicalText(d, key));
   });
 
   it('keeps the overlay as described, so control can re-derive it later', () => {
