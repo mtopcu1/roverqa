@@ -29,7 +29,11 @@
     "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint",
     "docs:gen": "tsx --conditions=@roverqa/source scripts/docs/gen.ts",
     "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check",
-    "docs:review-dates": "node scripts/docs/review-dates.mjs"
+    "docs:review-dates": "node scripts/docs/review-dates.mjs",
+    "gate:deps": "pnpm dlx --package dependency-cruiser@18.7.2 --package typescript@5.9.3 depcruise packages e2e --config .dependency-cruiser.cjs --ignore-known scripts/ci/baselines/depcruise-known.json",
+    "gate:deps:baseline": "pnpm dlx --package dependency-cruiser@18.7.2 --package typescript@5.9.3 depcruise-baseline packages e2e --config .dependency-cruiser.cjs --output-to scripts/ci/baselines/depcruise-known.json",
+    "gate:dup": "node scripts/ci/duplication.mjs",
+    "gate:test": "node --test 'scripts/ci/test/*.test.mjs'"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

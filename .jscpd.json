@@ -1,0 +1,8 @@
+{
+  "path": ["packages/agent/src", "packages/control/src", "packages/dashboard/src", "packages/host/src", "packages/shared/src"],
+  "ignore": ["**/*.test.*", "**/test/**", "**/node_modules/**", "**/dist/**", "packages/dashboard/src/data/fixtures.ts"],
+  "minLines": 12,
+  "minTokens": 90,
+  "absolute": true,
+  "gitignore": true
+}
