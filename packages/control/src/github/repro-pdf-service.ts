@@ -4,10 +4,10 @@
 // the facts from the issue context on the cover. Cached in memory by evidence hash: the same evidence gives the same bytes.
 import { createHash } from 'node:crypto';
 import { directPath, evidenceSteps, type Finding, fullPathAppendix, type ImageRef, type ProjectConfig } from '@roverqa/shared';
+import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from '@roverqa/shared/repro-pdf';
 import type { Db } from '../db/migrate.js';
 import { issueContext } from '../findings/issue-context.js';
 import { all, one, type RowOf } from '../store/rows.js';
-import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from './repro-pdf.js';
 
 /** PDFs kept in memory (the newest; each is a few hundred KB to a few MB). */
 export const PDF_CACHE_SIZE = 16;

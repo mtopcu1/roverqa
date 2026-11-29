@@ -1,20 +1,6 @@
 [
   {
     "type": "dependency",
-    "from": "packages/dashboard/src/components/evidence/ReproPdfButton.tsx",
-    "to": "packages/control/src/github/repro-pdf.ts",
-    "unresolvedTo": "../../../../control/src/github/repro-pdf.js",
-    "dependencyTypes": [
-      "local",
-      "dynamic-import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "dashboard-imports-backend"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "e2e/scale/bench/bench.ts",
     "to": "packages/control/src/context.ts",
     "unresolvedTo": "../../../packages/control/src/context.js",
@@ -828,33 +814,5 @@
         ]
       }
     ]
-  },
-  {
-    "type": "dependency",
-    "from": "packages/dashboard/src/components/evidence/ReproPdfButton.tsx",
-    "to": "packages/control/src/github/repro-pdf.ts",
-    "unresolvedTo": "../../../../control/src/github/repro-pdf.js",
-    "dependencyTypes": [
-      "local",
-      "dynamic-import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-relative-cross-package"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "packages/dashboard/src/components/evidence/ReproPdfButton.tsx",
-    "to": "packages/control/src/github/repro-pdf.ts",
-    "unresolvedTo": "../../../../control/src/github/repro-pdf.js",
-    "dependencyTypes": [
-      "local",
-      "dynamic-import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "only-shared-is-shared"
-    }
   }
 ]
