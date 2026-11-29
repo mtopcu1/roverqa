@@ -381,7 +381,6 @@ p {
   background: var(--surface-2);
 }
 
-/* biome-ignore lint/style/noDescendingSpecificity: base form control styles, refined by component classes */
 input,
 select,
 textarea {
@@ -1116,7 +1115,6 @@ mark {
   margin: 0;
 }
 
-/* biome-ignore lint/style/noDescendingSpecificity: the shortcuts table is not a data table */
 .shortcuts td {
   padding: 6px 12px 6px 0;
 }

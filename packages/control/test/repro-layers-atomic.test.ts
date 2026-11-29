@@ -113,6 +113,7 @@ describe('repro layers: every write is all or nothing', () => {
     ).id;
     const job = t.ctl.store.job(jobId);
     t.ctl.store.putJob({ ...job, status: 'running', agent_id: null, started_at: clock.now().toISOString() });
+    // biome-ignore lint/complexity/useLiteralKeys: reads the private pipeline deps for the policy; bracket access is allowed for private members.
     for (let i = 0; i < t.ctl.findingsFlow['d'].policy().repro_attempts; i++)
       await t.ctl.findings.storeReproResult(f.id, {
         id: `rep_${jobId.slice(-8)}${i}`,
