@@ -8,7 +8,7 @@ area: dashboard-m1-hardening
 
 ## Decision
 
-**The fixture adapter applies control's rules, not copies of them.** Finding actions are gated by `canTransition` (a refused one answers 409), and `updateProject` deep-merges like control (W1); a test checks the merge against control's own `deepMerge`. The usage summary is still computed twice (dashboard `summarizeUsage`, control's SQL layer): one shared function needs a `packages/shared` change in its own PR. [`dashboard/src/data/fixtures.ts`, `data/merge.ts`]
+**The fixture adapter applies control's rules, not copies of them.** Finding actions are gated by `canTransition` (a refused one answers 409), and `updateProject` deep-merges like control (W1); a test checks the merge against control's own `deepMerge`. The usage summary is the shared `summarizeUsage` that control serves, so the demo's forecast and totals match control's. [`dashboard/src/data/fixtures.ts`, `data/merge.ts`]
 
 ## Reason
 
