@@ -75,6 +75,17 @@ describe('decision files', () => {
     expect(page).toContain('| X1 | Uses `a \\|\\| b`. *Superseded by X2.* | Because. |');
   });
 
+  it('links in a file are relative to decisions/ and lose one ../ on the page', () => {
+    const one = d({ decision: 'See [ids](../screen-identity.md), [ci](../../../CONTRIBUTING.md#ci) and [x](https://x.test/a).' });
+    expect(decisionProblems([{ file: 'X1.md', decision: one }])).toEqual([]);
+    expect(renderDecisions([one])).toContain(
+      '| X1 | See [ids](screen-identity.md), [ci](../../CONTRIBUTING.md#ci) and [x](https://x.test/a). |',
+    );
+    expect(decisionProblems([entry({ decision: 'See [ids](screen-identity.md).' })]).join('\n')).toMatch(
+      /link screen-identity\.md must be relative to docs\/reference\/decisions\//,
+    );
+  });
+
   it('rejects a malformed file', () => {
     expect(() => parseDecision('X1.md', 'no front matter')).toThrow(/X1\.md: missing front matter/);
     expect(() => parseDecision('X1.md', '---\nid: X1\n---\n\n## Decision\n\nA\n')).toThrow(/## Reason/);

@@ -194,6 +194,8 @@ export function decisionProblems(entries: { file: string; decision: Decision }[]
     if (d.status !== 'active' && d.status !== 'superseded') out.push(`${file}: status must be active or superseded, not "${d.status}"`);
     if (d.status === 'superseded' && !d.superseded_by) out.push(`${file}: superseded but superseded_by is empty`);
     if (d.status === 'active' && d.superseded_by) out.push(`${file}: superseded_by is set but status is active`);
+    for (const target of relativeLinks(`${d.decision} ${d.reason}`))
+      if (!target.startsWith('../')) out.push(`${file}: link ${target} must be relative to docs/reference/decisions/ (start with ../)`);
   }
   for (const { file, decision: d } of entries) {
     if (!d.superseded_by) continue;
@@ -205,7 +207,18 @@ export function decisionProblems(entries: { file: string; decision: Decision }[]
 
 // ------------------------------------------------------------------------------------------ page
 
-const cell = (s: string) => s.replaceAll('|', '\\|');
+/** Markdown link targets that are paths in the repo (not URLs, not anchors on the same page). */
+function relativeLinks(text: string): string[] {
+  return [...text.matchAll(LINK)].map((m) => m[2]!).filter((t) => !/^([a-z][a-z0-9+.-]*:|#)/i.test(t));
+}
+const LINK = /(\]\()([^)\s]+)(\))/g;
+
+/** A decision file sits one directory below decisions.md: its relative links lose one `../` on the page. */
+const fromDecisionsDir = (s: string) =>
+  s.replace(LINK, (all, open: string, target: string, close: string) =>
+    target.startsWith('../') ? `${open}${target.slice(3)}${close}` : all,
+  );
+const cell = (s: string) => fromDecisionsDir(s).replaceAll('|', '\\|');
 
 /** The whole of docs/reference/decisions.md. */
 export function renderDecisions(decisions: Decision[]): string {
