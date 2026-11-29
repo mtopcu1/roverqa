@@ -39,7 +39,14 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(script: string, uid: number, env: Record<string, string> = {}) {
   const r = spawnSync('sh', [join(DEPLOY, script), 'run', '--once'], {
-    env: { PATH: `${dir}:/usr/bin:/bin`, FAKE_UID: String(uid), HOME: '/root', ...SECRETS, ...env },
+    env: {
+      PATH: `${dir}:/usr/bin:/bin`,
+      FAKE_UID: String(uid),
+      HOME: '/root',
+      ROVERQA_MIDSCENE_DIR: `${dir}/midscene`,
+      ...SECRETS,
+      ...env,
+    },
     encoding: 'utf8',
   });
   return { code: r.status, out: r.stdout + r.stderr };
@@ -121,12 +128,15 @@ describe('roverqa-agent-entrypoint', () => {
     expect(read('agent.args').trim()).toBe('run --once');
   });
 
-  it('as root: makes the buffer directory private to node', () => {
+  it('as root: makes the buffer and Midscene directories private to node', () => {
     const buffer = join(dir, 'buffer');
     execFileSync('mkdir', ['-m', '0755', buffer]);
     run('agent-entrypoint.sh', 0, { ROVERQA_BUFFER_DIR: buffer });
-    expect(read('chown.log').trim()).toBe(`node:node ${buffer}`);
-    expect(read('chmod.log').trim()).toBe(`0700 ${buffer}`);
+    const midscene = join(dir, 'midscene');
+    expect(read('chown.log').trim().split('\n')).toEqual([`node:node ${buffer}`, `node:node ${midscene}`]);
+    expect(read('chmod.log').trim().split('\n')).toEqual([`0700 ${buffer}`, `0700 ${midscene}`]);
+    expect(existsSync(midscene)).toBe(true);
+    expect(read('agent.env')).toContain(`ROVERQA_MIDSCENE_DIR=${midscene}`);
   });
 
   it('as node: runs the agent directly', () => {
