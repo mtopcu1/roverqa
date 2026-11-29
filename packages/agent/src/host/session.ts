@@ -38,7 +38,7 @@ import type { Hands } from '../runtime/hands.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import type { VisionCaller } from '../vision/client.js';
-import { identityKey } from '../vision/describe.js';
+import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
 import type { ControlLink } from './link.js';
@@ -92,6 +92,8 @@ export class StopRequested extends Error {
 
 export interface SessionContext {
   projectId: string;
+  /** The project's name: screen keys leave the app's own name out, as control's map does (`projectKeyContext`). */
+  projectName: string;
   runId: string | null;
   jobId: string;
   sessionId: string;
@@ -575,7 +577,12 @@ export class SessionHost {
   /** Ledger key of a screen: its map id, else its identity key in the map's bucket form ("Task" = "Tasks"). */
   private screenKey(o: { location: Location; description: ScreenDescription } | null): string {
     if (!o) return 'unknown';
-    return o.location.screen_id || keyBucket(identityKey(o.description));
+    return o.location.screen_id || this.bucketOf(o.description);
+  }
+
+  /** A description's identity key in bucket form, with the project's key context (the map's rule). */
+  private bucketOf(d: ScreenDescription): string {
+    return keyBucket(identityKey(d, projectKeyContext(this.ctx.projectName)));
   }
 
   /**
@@ -633,8 +640,8 @@ export class SessionHost {
       r.change,
       prevObs && o
         ? {
-            beforeKey: keyBucket(identityKey(prevObs.description)),
-            afterKey: keyBucket(identityKey(o.observation.description)),
+            beforeKey: this.bucketOf(prevObs.description),
+            afterKey: this.bucketOf(o.observation.description),
             beforeScreen: prevObs.location.screen_id,
             afterScreen: o.location.screen_id,
           }
