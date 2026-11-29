@@ -13,6 +13,7 @@ import {
   parseSecretRef,
   type VisionEndpoint,
 } from '@roverqa/shared';
+import { type BlobRoom, fmtBytes } from '../blobs.js';
 import { secretName } from '../credentials/refs.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
@@ -48,6 +49,8 @@ export interface CheckDeps {
   hostSlots?: () => { hosts: number; free: number };
   /** Every host as the Hosts page shows it (status and problem), the manual pseudo-host included. */
   hosts?: () => Host[];
+  /** Blob storage use, quota and the last refused upload (BlobStore.room). */
+  blobRoom?: () => BlobRoom;
   /** Periodic tasks that are failing right now (util/periodic.ts). */
   periodicFailures?: () => PeriodicFailure[];
   /** Active jobs per vision endpoint, counting jobs sent to a fallback (Runs.visionLoad). */
@@ -61,7 +64,6 @@ export interface CheckDeps {
 }
 
 const MB = 1024 * 1024;
-const fmtBytes = (n: number) => (n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : `${Math.round(n / MB)} MB`);
 const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 /** An error as check text: "timed out" for a timeout, a network error's code (ECONNREFUSED), else its message. */
 const errText = (e: unknown) => {
@@ -78,8 +80,10 @@ export async function checkControl(d: CheckDeps): Promise<CheckResult> {
     return { status: 'fail', detail: `database error: ${errText(e)}`, fix: 'docker compose restart control' };
   }
   const page = (d.db.pragma('page_count', { simple: true }) as number) * (d.db.pragma('page_size', { simple: true }) as number);
-  const blobs = one<{ n: number }>(d.db, 'SELECT COALESCE(SUM(bytes), 0) AS n FROM blobs')!.n;
-  const metric = `${/^\d/.test(d.version) ? 'v' : ''}${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}`;
+  const room = d.blobRoom?.() ?? null;
+  const blobs = room?.usedBytes ?? one<{ n: number }>(d.db, 'SELECT COALESCE(SUM(bytes), 0) AS n FROM blobs')!.n;
+  const quota = room && room.quotaBytes > 0 ? ` of ${fmtBytes(room.quotaBytes)}` : '';
+  const metric = `${/^\d/.test(d.version) ? 'v' : ''}${d.version} · DB ${fmtBytes(page)} · blobs ${fmtBytes(blobs)}${quota}`;
   let free: number | null = null;
   try {
     const s = statfsSync(d.dataDir);
@@ -99,14 +103,46 @@ export async function checkControl(d: CheckDeps): Promise<CheckResult> {
         : 'docker compose logs control | grep "periodic task failed"   # the error and its cause',
     };
   }
-  if (free !== null && free < 1024 * MB)
+  return (
+    blobRoomProblem(d, room, metric) ?? diskProblem(d, free, metric) ?? { status: 'ok', detail: 'API, database, blob storage', metric }
+  );
+}
+
+/** Agents retry a refused upload, so a refusal older than this with none since means the agents gave up or room came back. */
+const BLOB_REFUSAL_FRESH_MS = 10 * 60_000;
+/** The Control row warns from this share of ROVERQA_BLOB_QUOTA_GB. */
+const BLOB_QUOTA_WARN = 0.9;
+const BLOB_QUOTA_FIX = 'set ROVERQA_BLOB_QUOTA_GB higher in deploy/.env, then: docker compose -f deploy/docker-compose.yml up -d';
+const BLOB_FREE_FIX = 'free disk space on the data volume, or lower ROVERQA_BLOB_MIN_FREE_GB in deploy/.env';
+
+function blobRoomProblem(d: CheckDeps, room: BlobRoom | null, metric: string): CheckResult | null {
+  if (!room) return null;
+  const r = room.refused;
+  if (r && d.clock.now().getTime() - Date.parse(r.at) < BLOB_REFUSAL_FRESH_MS)
     return {
-      status: free < 200 * MB ? 'fail' : 'warn',
-      detail: `only ${fmtBytes(free)} free in the data dir`,
+      status: 'fail',
+      detail: `uploads refused: ${r.message} (last ${r.at})`,
       metric,
-      fix: `du -sh ${d.dataDir}/*   # then free space or move the data dir to a bigger disk`,
+      fix: r.message.includes('ROVERQA_BLOB_MIN_FREE_GB') ? `du -sh ${d.dataDir}/*   # ${BLOB_FREE_FIX}` : BLOB_QUOTA_FIX,
     };
-  return { status: 'ok', detail: 'API, database, blob storage', metric };
+  if (room.quotaBytes > 0 && room.usedBytes >= room.quotaBytes * BLOB_QUOTA_WARN)
+    return {
+      status: 'warn',
+      detail: `blob storage ${Math.round((room.usedBytes / room.quotaBytes) * 100)} % full: uploads are refused at the quota`,
+      metric,
+      fix: BLOB_QUOTA_FIX,
+    };
+  return null;
+}
+
+function diskProblem(d: CheckDeps, free: number | null, metric: string): CheckResult | null {
+  if (free === null || free >= 1024 * MB) return null;
+  return {
+    status: free < 200 * MB ? 'fail' : 'warn',
+    detail: `only ${fmtBytes(free)} free in the data dir`,
+    metric,
+    fix: `du -sh ${d.dataDir}/*   # then free space or move the data dir to a bigger disk`,
+  };
 }
 
 // ------------------------------------------------------------------------------------------- vision

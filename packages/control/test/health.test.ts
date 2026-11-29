@@ -103,7 +103,7 @@ describe('control check', () => {
     const { deps } = setup({});
     const r = await checkControl(deps);
     expect(r.status).toBe('ok');
-    expect(r.metric).toMatch(/^dev · DB \d+ MB · blobs \d+ MB$/);
+    expect(r.metric).toMatch(/^dev · DB [\d.]+ [KM]B · blobs \d+ MB of 50\.0 GB$/);
     const { deps: built } = setup({});
     expect((await checkControl({ ...built, version: '1.2.3 (abc1234)' })).metric).toMatch(/^v1\.2\.3 \(abc1234\) · DB /);
   });
