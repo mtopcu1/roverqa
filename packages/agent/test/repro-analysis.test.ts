@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { claudeArgs, claudeEnv } from '../src/brain/claude.js';
 import { claudeCliMissingDetail } from '../src/brain/find-cli.js';
-import { JobRunner, type JobRunnerDeps } from '../src/job.js';
+import { JobRunner } from '../src/job.js';
 import { analysisPrompt, askBrainOnce, type BrainAnswer, parseAnalysisAnswer, runReproAnalysisJob } from '../src/repro/analysis.js';
 import { type ReproJobDeps, runReproJob } from '../src/repro/index.js';
 import type { ReplayDriver } from '../src/repro/replay.js';

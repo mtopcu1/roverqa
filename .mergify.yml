@@ -40,7 +40,8 @@ queue_rules:
     checks_timeout: 90 min
     # Fix waves open many small PRs: test up to 5 together on top of main; a red batch is split to find the culprit.
     batch_size: 5
-    batch_max_wait_time: 5 min
+    # Hosted runners have no shared e2e queue; waiting for a full batch only adds latency.
+    batch_max_wait_time: 1 min
 
 pull_request_rules:
   - name: never queue held PRs

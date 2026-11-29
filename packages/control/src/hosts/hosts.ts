@@ -11,7 +11,6 @@ import { randomBytes } from 'node:crypto';
 import {
   type AgentContainer,
   type CreateHostRequest,
-  type DoctorCheck,
   freeSlots,
   type Host,
   type HostControlMessage,
