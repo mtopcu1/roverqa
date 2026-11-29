@@ -64,7 +64,12 @@ export function servesJob(i: AppInstance, kind: Job['kind']): boolean {
 }
 
 export class AppInstances {
-  constructor(private readonly d: AppInstancesDeps) {}
+  /** When this control started: agents get lostAfterMs from here to reconnect after a restart, as hosts do. */
+  private readonly startedAt: number;
+
+  constructor(private readonly d: AppInstancesDeps) {
+    this.startedAt = d.clock.now().getTime();
+  }
 
   /** Active jobs holding an instance, by instance key (URL). */
   holders(): Map<string, Holder> {
@@ -194,7 +199,8 @@ export class AppInstances {
   /**
    * Fail the active jobs of lost agents (offline longer than lostAfterMs), so their instance (if they hold one) is
    * freed and their run can end. Jobs without an instance (App inside the agent, a job without a browser) count too:
-   * nothing else ends them. Agents on hosts are also caught by the host's reconcile; this covers the rest.
+   * nothing else ends them. Agents on hosts are also caught by the host's reconcile; this covers the rest. Offline
+   * time counts from no earlier than control's start: time control itself was down is not the agent's fault.
    */
   sweep(): void {
     if (!this.d.onLost) return;
@@ -208,7 +214,7 @@ export class AppInstances {
         WHERE j.status IN ${HOLDING_SQL} AND a.status = 'offline'
         ORDER BY j.created_at, j.id`,
     )) {
-      if (Date.parse(j.since) > cutoff) continue;
+      if (Math.max(Date.parse(j.since), this.startedAt) > cutoff) continue;
       const instance = j.app_instance_json ? (JSON.parse(j.app_instance_json) as JobAppInstance) : null;
       this.d.onLost(
         { id: j.id, agent_id: j.agent_id },
