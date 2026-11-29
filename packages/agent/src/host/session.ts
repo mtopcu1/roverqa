@@ -18,11 +18,9 @@ import {
   type McpToolName,
   type McpToolOutput,
   type ResponseTiming,
-  type RpcResult,
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
-  type ShortlistTarget,
   Step,
   type SubStep,
   type SuspectReport,
@@ -62,6 +60,7 @@ import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import type { ControlLink } from './link.js';
+import { type Here, SteeringLoop } from './steering.js';
 import { type ActRecord, type StepAt, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectReporter } from './suspects.js';
 
@@ -93,23 +92,8 @@ export const NAVIGATION_PHASH_DISTANCE = 10;
 
 /** Hover pre-checks per screen arrival (each costs one locate call). */
 export const HOVER_PROBES_PER_SCREEN = 3;
-/** Push the shortlist into the act result after this many acts without a pick (the brain rarely asks itself). */
-export const PUSH_SHORTLIST_EVERY_ACTS = 6;
 /** Default personas get the action-coverage hint again after this many acts on the same screen. */
 export const HINT_EVERY_ACTS = 3;
-/** Renew the claim on the picked target every this many steps. */
-export const CLAIM_RENEW_EVERY_STEPS = 3;
-/** Acts the diversity brake refuses in a row before it lets one through (a dialog may need closing first). */
-export const MAX_BRAKE_REFUSALS = 2;
-
-/** The refusal the brain gets for an act inside the braked area that isn't a shortlist target. */
-export function brakeHint(brake: { area: string; share: number }, elsewhere: ShortlistTarget[]): string {
-  const ids = elsewhere
-    .slice(0, 3)
-    .map((t) => `${t.target_id} (${t.screen_name})`)
-    .join(', ');
-  return `Refused by the diversity brake: ${brake.area} has ${Math.round(brake.share * 100)}% of your steps (limit 25%), so acts in ${brake.area} that aren't a shortlist target are refused. Call pick_target with one of the targets elsewhere (${ids}); Rover routes you there. Not an app bug.`;
-}
 
 /** Options for one act() run. */
 export interface ActRunOptions {
@@ -119,14 +103,6 @@ export interface ActRunOptions {
   replay?: Record<string, unknown>[] | null;
   /** Intermediate route stop: confirm the predicted screen with one yes/no vision question instead of describe. */
   cheapCheck?: { screenId: string; name: string } | null;
-}
-
-interface Picked {
-  targetId: string | null;
-  screenId: string | null;
-  element: string | null;
-  claimId: string | null;
-  stepsSinceRenew: number;
 }
 
 export class StopRequested extends Error {
@@ -204,20 +180,11 @@ export class SessionHost {
   readonly actionCoverage = new ActionCoverage();
   /** Acts per screen key since its last action-coverage hint. */
   private readonly actsSinceHint = new Map<string, number>();
-  private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
-  /** The diversity brake from the latest shortlist: while the agent works in that area, every act says "move on". */
-  private brake: { area: string; share: number } | null = null;
-  private picked: Picked | null = null;
   /** Expectation for the next act (set by a pick whose element outcome is known). */
   private nextExpect: Expectation | null = null;
   private vocab: DescribeVocabulary | null = null;
   /** Screens the brain already got an arrival checklist for in this session. */
   private readonly arrivals = new Set<string>();
-  private actsSincePick = 0;
-  /** A shortlist the brain was shown (asked for or pushed) and hasn't answered with pick_target() yet. */
-  private unansweredShortlist: ShortlistTarget[] | null = null;
-  /** Acts refused in a row by the diversity brake (see brakeRefusal()). */
-  private brakeRefusals = 0;
   /** Agent counters not yet attached to a step (see count()). */
   private readonly pendingCounters = new Map<string, number>();
   /** Recently described screenshots for describe reuse (vision_cost.identical_match: pixels). */
@@ -242,11 +209,15 @@ export class SessionHost {
   ) {
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
     this.suspects = new SuspectReporter(ctx, link);
+    this.steering = new SteeringLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
     this.hands = credentialHands(hands, ctx.credentials);
   }
 
   /** Sends `finding.suspect` frames with ids filled in and every text masked. */
   private readonly suspects: SuspectReporter;
+
+  /** Shortlist, picked target and claim, and the diversity brake (spec §21.2). */
+  private readonly steering: SteeringLoop;
 
   /**
    * The browser behind the credential seam (spec §10): instructions go in with `{{cred:name}}` references, outcomes
@@ -918,10 +889,10 @@ export class SessionHost {
       const g = checkSingleGoal(instruction);
       if (!g.ok) return this.rejectAct(g.hint!);
     }
-    if (tool === 'act' && this.unansweredShortlist) {
-      const refusal = this.brakeRefusal(instruction);
+    if (tool === 'act' && this.steering.awaitingPick) {
+      const refusal = this.steering.refusal(instruction, this.here());
       if (refusal) return this.rejectAct(refusal);
-      await this.implicitPick(instruction);
+      await this.steering.implicitPick(instruction, this.here());
     }
     // A credential is typed only into the sign-in form: checked before anything is typed (SPEC §10).
     let loginCheck: { tokens: { input: number; output: number }; ms: number } | null = null;
@@ -1151,7 +1122,7 @@ export class SessionHost {
       },
       o?.location.screen_id ?? run.cheapCheck?.screenId ?? null,
     );
-    this.renewClaim();
+    this.steering.renewClaim();
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
     // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
     if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
@@ -1195,18 +1166,11 @@ export class SessionHost {
     // hasn't picked a target for a while or this screen's checklist is exhausted.
     let shortlist: McpToolOutput<'shortlist'> | null = null;
     if (tool === 'act') {
-      this.actsSincePick++;
       const here = this.lastObs;
       const screenDone =
         !!here &&
         this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
-      if (this.actsSincePick >= PUSH_SHORTLIST_EVERY_ACTS || screenDone || this.inBrakedArea()) {
-        const s = await this.shortlist();
-        if (s.targets.length) {
-          shortlist = s;
-          this.actsSincePick = 0;
-        }
-      }
+      shortlist = await this.steering.offerAfterAct(screenDone, this.here());
     }
     const hint = tool === 'act' ? this.actionHint(!!checklist) : null;
     if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
@@ -1334,66 +1298,6 @@ export class SessionHost {
     return hint;
   }
 
-  /**
-   * The brain acted after seeing a shortlist without calling pick_target(): record its choice anyway, so steering
-   * can compare shortlist picks with overrides (spec §21.2). An act naming a target's element, screen or area counts
-   * as that shortlist pick; anything else is an override with the instruction as its reason.
-   */
-  private async implicitPick(instruction: string): Promise<void> {
-    const hit = this.shortlistHit(instruction);
-    this.unansweredShortlist = null;
-    this.brakeRefusals = 0;
-    const why = `(implicit, from the act) ${instruction}`.slice(0, 300);
-    const pick = await this.link
-      .rpc('steer.pick', {
-        job_id: this.ctx.jobId,
-        shortlist_id: this.shortlistState?.id ?? null,
-        target_id: hit?.target_id ?? null,
-        override: hit ? null : { screen_id: this.currentScreenId(), element_label: null, description: instruction.slice(0, 300) },
-        free: false,
-        why,
-      })
-      .catch((e: unknown) => {
-        this.controlFailed('steer.pick', e);
-        return null;
-      });
-    this.actsSincePick = 0;
-    this.picked = {
-      targetId: hit?.target_id ?? null,
-      screenId: hit?.screen_id ?? this.currentScreenId(),
-      element: hit?.element?.label ?? null,
-      claimId: pick?.claim_id ?? null,
-      stepsSinceRenew: 0,
-    };
-  }
-
-  /** The unanswered shortlist's target an act names (its element, or another screen's area or screen name). */
-  private shortlistHit(instruction: string): ShortlistTarget | undefined {
-    const targets = this.unansweredShortlist ?? [];
-    const text = instruction.toLowerCase();
-    const has = (v: string | null | undefined) => !!v && v.length > 1 && text.includes(v.toLowerCase());
-    return (
-      targets.find((t) => has(t.element?.label)) ??
-      targets.find((t) => t.screen_id !== this.currentScreenId() && (has(t.area) || has(t.screen_name.split(' › ')[0])))
-    );
-  }
-
-  /**
-   * The diversity brake is a hard limit (spec §21.2): inside the braked area, an act that isn't one of the shortlist's
-   * targets elsewhere is refused with a hint. R2: the brain overrode 15 of 28 pushed shortlists back into the braked
-   * area. At most MAX_BRAKE_REFUSALS in a row, so an open dialog or a half-filled form can still be finished.
-   */
-  private brakeRefusal(instruction: string): string | null {
-    if (!this.brake || !this.inBrakedArea() || this.shortlistHit(instruction)) return null;
-    // Escape and Back are how an agent leaves a dialog or a record: never refused.
-    if (/^\s*(press (the )?(escape|esc)\b|go back\b|navigate back\b|press back\b)/i.test(instruction)) return null;
-    const norm = (v: string) => v.trim().toLowerCase().replace(/s$/, '');
-    const elsewhere = (this.unansweredShortlist ?? []).filter((t) => norm(t.area) !== norm(this.brake!.area));
-    if (elsewhere.length === 0 || this.brakeRefusals >= MAX_BRAKE_REFUSALS) return null;
-    this.brakeRefusals++;
-    return brakeHint(this.brake, elsewhere);
-  }
-
   /** Report the element an act tried and what it did (spec §21.3). Never a suspect: findings checks decide. */
   private reportElementOutcome(
     stepId: string,
@@ -1413,12 +1317,13 @@ export class SessionHost {
       }));
     this.ledger.noteInstruction(key, instruction, typed);
     const prompts = substeps.filter((s) => s.kind === 'action' || s.kind === 'locate').map((s) => s.locate_prompt);
+    const picked = this.steering.pickedElement;
     const el: ScreenElement | null =
-      (this.picked?.element && prev.description.elements.find((e) => e.label.toLowerCase() === this.picked!.element!.toLowerCase())) ||
+      (picked && prev.description.elements.find((e) => e.label.toLowerCase() === picked.toLowerCase())) ||
       matchElement(prev.description, instruction, ...prompts);
     if (!el) return;
     this.ledger.markTried(key, el.label);
-    if (this.picked?.element && el.label.toLowerCase() === this.picked.element.toLowerCase()) this.picked.element = null;
+    this.steering.tried(el.label);
     const confidence = this.ledger.of(key).confidence.get(el.label.toLowerCase()) ?? el.confidence;
     // A confident-looking control that does nothing, even after the deep-locate retry, is a dead-control candidate.
     const kind: ElementOutcome['outcome'] =
@@ -1446,16 +1351,6 @@ export class SessionHost {
         at: nowIso(),
         ...p,
       },
-    });
-  }
-
-  private renewClaim(): void {
-    const p = this.picked;
-    if (!p?.claimId) return;
-    if (++p.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
-    p.stepsSinceRenew = 0;
-    void this.link.rpc('claim.renew', { claim_id: p.claimId }).catch((e: unknown) => {
-      this.controlFailed('claim.renew', e);
     });
   }
 
@@ -1593,11 +1488,9 @@ export class SessionHost {
   }
 
   /** Spec §21.8 "move on": the current screen is in the area the last shortlist braked. */
-  private inBrakedArea(): boolean {
-    const name = this.lastObs?.location.name;
-    if (!this.brake || !name) return false;
-    const norm = (v: string) => v.trim().toLowerCase().replace(/s$/, '');
-    return norm(name.split(' › ')[0]!) === norm(this.brake.area);
+  /** Where the agent is, for the steering loop. */
+  private here(): Here {
+    return { screenId: this.currentScreenId(), screenName: this.lastObs?.location.name ?? null };
   }
 
   private currentScreenId(): string | null {
@@ -1608,22 +1501,7 @@ export class SessionHost {
 
   /** Shortlist of scored targets from control (spec §21.2). Offline: an empty list and free exploration. */
   async shortlist(): Promise<McpToolOutput<'shortlist'>> {
-    let r: RpcResult<'steer.shortlist'>;
-    try {
-      r = await this.link.rpc('steer.shortlist', { job_id: this.ctx.jobId, screen_id: this.currentScreenId(), limit: 5 });
-    } catch (e) {
-      this.controlFailed('steer.shortlist', e);
-      this.shortlistState = null;
-      return {
-        targets: [],
-        brake: null,
-        free_exploration: { offered: true, reason: 'Memory has no shortlist right now: work through checklist() on this screen.' },
-      };
-    }
-    this.shortlistState = { id: r.shortlist_id, targets: r.targets };
-    this.brake = r.brake;
-    this.unansweredShortlist = r.targets.length ? r.targets : null;
-    return { targets: r.targets, brake: r.brake, free_exploration: r.free_exploration };
+    return this.steering.shortlist(this.currentScreenId());
   }
 
   /**
@@ -1631,36 +1509,7 @@ export class SessionHost {
    * run the hover pre-check and return the arrival checklist.
    */
   async pickTarget(a: McpToolInput<'pick_target'>): Promise<McpToolOutput<'pick_target'>> {
-    const target = a.target_id ? (this.shortlistState?.targets.find((t) => t.target_id === a.target_id) ?? null) : null;
-    if (a.target_id && !target && !a.override)
-      throw new Error(`Unknown target_id "${a.target_id}". Call shortlist() and use one of its ids, or override.`);
-    if (a.override && !target && (!a.override.screen_id || a.override.screen_id === this.currentScreenId())) {
-      const refusal = this.unansweredShortlist ? this.brakeRefusal(`${a.override.element ?? ''} ${a.override.description}`) : null;
-      if (refusal) throw new Error(refusal);
-    }
-    const free = !!a.free && !target && !a.override;
-    const pick = await this.link
-      .rpc('steer.pick', {
-        job_id: this.ctx.jobId,
-        shortlist_id: this.shortlistState?.id ?? null,
-        target_id: target?.target_id ?? null,
-        override: a.override
-          ? { screen_id: a.override.screen_id ?? null, element_label: a.override.element ?? null, description: a.override.description }
-          : null,
-        free,
-        why: a.why,
-      })
-      .catch((e: unknown) => {
-        this.controlFailed('steer.pick', e);
-        return null;
-      });
-    const kind = pick?.kind ?? (target ? (target.random ? 'random' : 'shortlist') : a.override ? 'override' : 'free');
-    const screenId = target?.screen_id ?? a.override?.screen_id ?? null;
-    const element = target?.element?.label ?? a.override?.element ?? null;
-    this.actsSincePick = 0;
-    this.unansweredShortlist = null;
-    this.brakeRefusals = 0;
-    this.picked = { targetId: target?.target_id ?? null, screenId, element, claimId: pick?.claim_id ?? null, stepsSinceRenew: 0 };
+    const { kind, granted, heldByOther, screenId, element } = await this.steering.pick(a, this.here());
 
     let route: McpToolOutput<'pick_target'>['route'] = null;
     let screen: ScreenView;
@@ -1675,9 +1524,8 @@ export class SessionHost {
     const checklist = await this.checklist();
     return {
       kind,
-      // No answer from control, no claim: not granted (another agent may be on the same target).
-      granted: pick?.granted ?? false,
-      held_by_other: pick?.held_by_other ?? false,
+      granted,
+      held_by_other: heldByOther,
       element,
       route,
       screen,
