@@ -81,6 +81,7 @@ export function assignment(visionUrl: string, over: { minutes?: number; mission?
 export function sessionContext(over: Partial<SessionContext> = {}): SessionContext {
   return {
     projectId: PROJECT_ID,
+    projectName: 'Sample project',
     runId: 'run_test0001',
     jobId: 'job_test0001',
     sessionId: 'ses_test0001',
