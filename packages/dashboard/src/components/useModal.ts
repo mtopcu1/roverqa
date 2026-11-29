@@ -16,9 +16,12 @@ export type ModalOptions = {
 
 const stack: object[] = [];
 
-/** Focusable elements inside `root`, in tab order, skipping hidden parts. */
+/** Whether `el` is rendered: a control hidden with CSS (`display: none` on it or a parent) can't take focus. */
+const shown = (el: HTMLElement) => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);
+
+/** Focusable elements inside `root`, in tab order, skipping hidden parts (`aria-hidden`, `inert`, or not rendered). */
 export function focusables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[aria-hidden="true"], [inert]'));
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[aria-hidden="true"], [inert]') && shown(el));
 }
 
 /** Keep Tab inside `root`: wrap at both ends, and pull focus back in when it is outside. */

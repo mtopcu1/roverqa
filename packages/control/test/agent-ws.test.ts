@@ -351,6 +351,9 @@ describe('agent WebSocket: RPC methods', () => {
     const { seedFixtures } = await import('../src/seed.js');
     const { RPC_METHODS } = await import('@roverqa/shared');
     await seedFixtures(srv.control, fixtures());
+    // The seeded run is still running on agents that aren't connected; they'd get 10 min from control's start to
+    // come back. End their jobs now so the fleet is free for this test's runs.
+    for (const j of fixtures().jobs.filter((x) => x.status === 'running')) srv.control.runs.failJob(j.id, 'test: seeded agent gone');
     appPerAgent(srv.control);
     // Both discovery jobs run at once: no slot kept for verification here.
     const project = srv.control.store.project('prj_taskboard');
