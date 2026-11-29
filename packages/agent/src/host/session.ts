@@ -31,7 +31,7 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
-import { maskCredentials, maskNullable } from '../masking/credentials.js';
+import { maskAgentText, maskAppText, maskNullable } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
 import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
@@ -352,7 +352,7 @@ export class SessionHost {
       this.offlineLogged = true;
       return 'offline';
     }
-    const msg = maskCredentials(errorMessage(e), this.ctx.credentials);
+    const msg = maskAppText(errorMessage(e), this.ctx.credentials);
     this.ctx.log?.(`control error on ${method}: ${msg}`.slice(0, 500));
     return 'error';
   }
@@ -441,7 +441,7 @@ export class SessionHost {
 
   /** Mask credential values in text for the brain (every tool reply goes through this). */
   maskText(text: string): string {
-    return maskCredentials(text, this.ctx.credentials);
+    return maskAppText(text, this.ctx.credentials);
   }
 
   private finishStep(
@@ -465,8 +465,8 @@ export class SessionHost {
       session_id: this.ctx.sessionId,
       seq: draft.seq,
       tool,
-      instruction: maskNullable(instruction, this.ctx.credentials),
-      brain_thought: maskNullable(this.brainThought, this.ctx.credentials),
+      instruction: maskNullable(instruction, this.ctx.credentials, maskAgentText),
+      brain_thought: maskNullable(this.brainThought, this.ctx.credentials, maskAgentText),
       started_at: draft.startedAt.toISOString(),
       ended_at: ended.toISOString(),
       timings: {
