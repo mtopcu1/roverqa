@@ -1,17 +1,15 @@
 // Raw-layer reads and writes shared by the API, the agent hub and the seed. Writes are idempotent upserts by id
 // (decision D7: agent-generated ids make re-delivery after a reconnect harmless).
-import type { Agent, AgentSession, Job, ProjectConfig, Run, Step, UsageRecord } from '@roverqa/shared';
-import { ProjectConfig as ProjectConfigSchema } from '@roverqa/shared';
+import type { Agent, AgentSession, Job, JobStatus, ProjectConfig, Run, Step, UsageRecord } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { notFound } from '../util/errors.js';
+import { readProject, readProjects, writeProject } from './projects.js';
 import {
   agentFromRow,
   all,
   jobFromRow,
   jobToRow,
-  json,
   one,
-  type Row,
   type RowOf,
   runFromRow,
   runToRow,
@@ -29,18 +27,17 @@ export class RawStore {
   // -------------------------------------------------------------- projects
 
   putProject(p: ProjectConfig): void {
-    const { id, name, created_at, ...config } = p;
-    upsert(this.db, 'projects', { id, name, config_json: json(config), created_at });
+    writeProject(this.db, p);
   }
 
   project(id: string): ProjectConfig {
-    const r = one<Row>(this.db, 'SELECT * FROM projects WHERE id = ?', id);
-    if (!r) throw notFound('project', id);
-    return ProjectConfigSchema.parse({ id: r.id, name: r.name, created_at: r.created_at, ...JSON.parse(r.config_json) });
+    const p = readProject(this.db, id);
+    if (!p) throw notFound('project', id);
+    return p;
   }
 
   projects(): ProjectConfig[] {
-    return all<{ id: string }>(this.db, 'SELECT id FROM projects ORDER BY created_at, id').map((r) => this.project(r.id));
+    return readProjects(this.db);
   }
 
   // -------------------------------------------------------------- agents
@@ -77,6 +74,15 @@ export class RawStore {
     const r = one<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE id = ?', id);
     if (!r) throw notFound('job', id);
     return jobFromRow(r);
+  }
+  /** Jobs per project whose status is one of `statuses`. */
+  jobCountsByProject(statuses: readonly JobStatus[]): Map<string, number> {
+    const rows = all<{ project_id: string; n: number }>(
+      this.db,
+      `SELECT project_id, COUNT(*) AS n FROM jobs WHERE status IN (${statuses.map(() => '?').join(', ')}) GROUP BY project_id`,
+      ...statuses,
+    );
+    return new Map(rows.map((r) => [r.project_id, r.n]));
   }
   jobsOfRun(runId: string): Job[] {
     return all<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);

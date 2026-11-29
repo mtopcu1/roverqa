@@ -2,11 +2,10 @@
 // result per check and publishes `health.updated` to the live feed.
 
 import { createHash } from 'node:crypto';
-import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger } from '@roverqa/shared';
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, JobStatus, Logger } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
-import { all } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
 import {
   type CheckDeps,
@@ -58,6 +57,9 @@ interface CheckDef {
   name: string;
   run: (onDemand: boolean) => Promise<CheckResult> | CheckResult;
 }
+
+/** Jobs that hold a vision endpoint slot. */
+const ACTIVE_JOB_STATUSES: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
 
 const RANK: Record<HealthStatus, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
 
@@ -150,16 +152,12 @@ export class HealthService {
   defs(): CheckDef[] {
     const s = this.d.settings.get();
     const projects = this.store.projects();
-    const active = (endpointId: string) =>
-      this.d.visionActive
-        ? (this.d.visionActive().get(endpointId) ?? 0)
-        : all<{ n: number }>(
-            this.d.db,
-            `SELECT COUNT(*) AS n FROM jobs j JOIN projects p ON p.id = j.project_id
-          WHERE j.status IN ('assigned', 'starting', 'running', 'paused', 'stopping')
-            AND json_extract(p.config_json, '$.vision_roles.insight_endpoint_id') = ?`,
-            endpointId,
-          )[0]!.n;
+    // Without Runs.visionLoad (tests): the active jobs of the projects whose insight role uses the endpoint.
+    const active = (endpointId: string) => {
+      if (this.d.visionActive) return this.d.visionActive().get(endpointId) ?? 0;
+      const jobs = this.store.jobCountsByProject(ACTIVE_JOB_STATUSES);
+      return projects.filter((p) => p.vision_roles.insight_endpoint_id === endpointId).reduce((n, p) => n + (jobs.get(p.id) ?? 0), 0);
+    };
     return [
       { id: 'control', kind: 'control', name: 'Control', run: () => checkControl(this.d) },
       ...s.vision_endpoints.map(
