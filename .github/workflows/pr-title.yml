@@ -1,0 +1,61 @@
+name: PR title
+
+# The PR title becomes the squash commit's subject, and release-please builds the version and CHANGELOG.md from
+# those subjects, so every PR title must be a Conventional Commit: `type(scope): plain-words summary`.
+# See CONTRIBUTING.md#pr-titles-and-releases. Mergify queues a PR only when this check passed (.mergify.yml).
+# `pull_request` with a read-only token is enough: the action only reads the PR, and fork PRs run it as they are.
+
+on:
+  pull_request:
+    # `edited`: a fixed title re-runs the check. `labeled`/`unlabeled`: the release PR's label skips it (below).
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    # Mergify's own queue PRs (mergify/merge-queue/*) have generated titles and are never squash-merged.
+    if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            refactor
+            test
+            docs
+            ci
+            build
+            chore
+            revert
+          # The scope is optional; when given it must be one of these.
+          scopes: |
+            control
+            agent
+            host
+            dashboard
+            shared
+            deploy
+            docs
+            ci
+            e2e
+            deps
+            release
+          # No subjectPattern: summaries are plain sentences, so any case is fine (the action has no case rule
+          # of its own).
+          # release-please's own PR (`chore(main): release 0.x.y`, label `autorelease: pending`) keeps its title.
+          ignoreLabels: |
+            autorelease: pending

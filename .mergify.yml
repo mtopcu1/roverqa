@@ -17,6 +17,7 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
+      - check-success=pr-title
     merge_conditions:
       - check-success=check
       - check-success=e2e
@@ -32,6 +33,7 @@ queue_rules:
       - -draft
       - check-success=check
       - check-success=private-terms
+      - check-success=pr-title
     merge_conditions:
       - check-success=check
       - check-success=e2e
