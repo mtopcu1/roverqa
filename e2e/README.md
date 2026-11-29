@@ -57,7 +57,7 @@ flowchart LR
 
 ## In CI
 
-The `e2e` job runs in the merge queue and on pull requests with the `e2e` label. On GitHub-hosted runners it takes about 3 minutes: images from the layer cache, then the stack, then the tests. Why: [D12](../docs/reference/decisions/D12.md).
+The `e2e` job runs in the merge queue and on pull requests with the `e2e` label. On GitHub-hosted runners it takes 3 to 4 minutes: images from the layer cache, then the stack, then the tests. Why: [D12](../docs/reference/decisions/D12.md).
 
 ```mermaid
 flowchart LR
@@ -69,7 +69,7 @@ flowchart LR
 
 | Workflow | When | Layer cache | Typical time |
 |---|---|---|---|
-| `ci.yml`, job `e2e` | merge queue, `e2e` label | reads | about 3 min |
+| `ci.yml`, job `e2e` | merge queue, `e2e` label | reads | 3 to 4 min |
 | `e2e-cache.yml` | push to main, by hand | writes | under 1 min warm, about 4 min cold |
 | `e2e-nightly.yml` | daily, by hand | none (`E2E_FRESH=1`) | about 7 min |
 
