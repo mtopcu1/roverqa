@@ -14,6 +14,7 @@ queue_rules:
       - label=queue
       - label=contract
       - -label=hold
+      - -label=release
       - -draft
       - check-success=check
       - check-success=private-terms
@@ -30,6 +31,7 @@ queue_rules:
       - base=main
       - label=queue
       - -label=hold
+      - -label=release
       - -draft
       - check-success=check
       - check-success=private-terms
@@ -52,3 +54,11 @@ pull_request_rules:
     actions:
       comment:
         message: "On hold: not queued."
+
+  # release-please's PR (`chore(main): release 0.x.y`): the maintainer merges releases by hand (release-please.yml).
+  - name: never queue release PRs
+    conditions:
+      - label=release
+    actions:
+      comment:
+        message: "Release PR: not queued. The maintainer merges it."
