@@ -148,8 +148,10 @@ Without it, every job fails at once with `Claude CLI not found on this agent`, a
 
    ```dockerfile
    FROM roverqa/agent
-   RUN npm install -g @anthropic-ai/claude-code
+   RUN npm install -g @anthropic-ai/claude-code@2.1.332
    ```
+
+   Use an exact version, so every build installs the same CLI. `npm view @anthropic-ai/claude-code version` shows the latest one; change the number when you want to update.
 
 3. **Build your image** (bash, in the repo):
 
