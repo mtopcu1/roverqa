@@ -21,6 +21,12 @@ queue_rules:
       - check-success=check
       - check-success=e2e
     merge_method: squash
+    # Squash commit = `<PR title> (#<number>)`, a blank line, the PR body; no Co-authored-by or other trailers.
+    # release-please reads the subject (and a `BREAKING CHANGE:` footer in the body): CONTRIBUTING.md#pr-titles-and-releases.
+    commit_message_format:
+      title: pr-title
+      body: pr-body
+      trailers: []
     # e2e runs only in the queue and waits for the one e2e runner; don't dequeue while it waits.
     checks_timeout: 90 min
 
@@ -36,6 +42,12 @@ queue_rules:
       - check-success=check
       - check-success=e2e
     merge_method: squash
+    # Squash commit = `<PR title> (#<number>)`, a blank line, the PR body; no Co-authored-by or other trailers.
+    # release-please reads the subject (and a `BREAKING CHANGE:` footer in the body): CONTRIBUTING.md#pr-titles-and-releases.
+    commit_message_format:
+      title: pr-title
+      body: pr-body
+      trailers: []
     # e2e runs only in the queue and waits for the one e2e runner; don't dequeue while it waits.
     checks_timeout: 90 min
     # Fix waves open many small PRs: test up to 5 together on top of main; a red batch is split to find the culprit.

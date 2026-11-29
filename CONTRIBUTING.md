@@ -240,10 +240,61 @@ Add a test for each surviving mutant that changes an outcome. When a mutant can'
 ## Pull requests
 
 - Target `main`. Keep a PR to one topic; small PRs get reviewed and merged faster.
-- Write the title as `area: what changes`, e.g. `agent: retry a busy vision endpoint`.
+- Write the title as a Conventional Commit, e.g. `fix(agent): a busy vision endpoint is retried` ([PR titles and releases](#pr-titles-and-releases)).
 - Add or update tests with behaviour changes, and docs with user-facing changes (docs follow [docs/STYLE.md](docs/STYLE.md)).
 - Add a builder decision as one new file, `docs/reference/decisions/<ID>.md`, numbered after the highest id of its group. Then run `pnpm docs:gen`: it rewrites `docs/reference/decisions.md`, which you never edit by hand ([how](docs/STYLE.md#builder-decisions)).
 - A maintainer merges through the merge queue; please don't merge yourself. Weekly docs-review PRs (label `docs-review`) are merged only after the maintainer has read them.
+
+### PR titles and releases
+
+The PR title becomes the squash commit on `main`, and [release-please](https://github.com/googleapis/release-please) builds the version and `CHANGELOG.md` from those commits. So the title is a [Conventional Commit](https://www.conventionalcommits.org), written for a user reading the changelog: what changes for them, not how.
+
+```text
+type(scope): plain-words summary
+```
+
+| Type | Use it for | In the changelog |
+|---|---|---|
+| `feat` | A new capability users can see | Features |
+| `fix` | A bug fix, security fixes included | Bug fixes |
+| `perf` | Faster or lighter, same behaviour | Performance |
+| `docs` | Documentation only | Documentation |
+| `revert` | Undoing an earlier change | Reverts |
+| `refactor`, `test`, `ci`, `build`, `chore` | Everything else | Hidden (stays in git) |
+
+- **Scope** (optional): `control`, `agent`, `host`, `dashboard`, `shared`, `deploy`, `docs`, `ci`, `e2e`, `deps`, `release`.
+- **Breaking change:** add `!` (`feat(control)!: …`) or a `BREAKING CHANGE: <what to do>` line at the end of the PR body.
+- **Body:** the first section of the PR body ("What and why") is 1-3 sentences for users. Mergify puts the title, `(#<number>)` and the body into the squash commit.
+- The `pr-title` check fails on any other title. Fix the title and the check re-runs; nothing to push.
+
+Examples:
+
+```text
+feat(dashboard): findings can be filtered by persona
+fix(agent): a slow vision endpoint no longer ends the session early
+docs: the quickstart covers Docker Desktop on Windows
+```
+
+How a release happens:
+
+```mermaid
+flowchart LR
+  PR["PR merged to main<br/>(Conventional title)"] --> RP["release-please<br/>updates the release PR"]
+  RP --> M["Maintainer merges<br/>chore(main): release 0.x.y"]
+  M --> T["Tag v0.x.y + GitHub Release"]
+  T --> I["Images on GHCR"]
+```
+
+1. Each push to `main` runs `.github/workflows/release-please.yml`. It opens or updates the release PR `chore(main): release 0.x.y` (label `release`) with the next version in every `package.json` and the new CHANGELOG entry.
+2. Before 1.0, `feat` and breaking changes bump the minor version (0.1.0 → 0.2.0), anything else visible bumps the patch.
+3. The maintainer merges the release PR by hand; Mergify never queues it.
+4. The same workflow then tags `v0.x.y`, creates the GitHub Release with that CHANGELOG section, and builds and pushes the images (`release.yml`).
+
+| Error | Fix |
+|---|---|
+| `No release type found in pull request title` | Start the title with a type from the table, then a colon and a space. |
+| `Unknown scope "<SCOPE>"` | Use a scope from the list, or none. |
+| `pr-title` didn't run on the release PR | Expected: PRs opened by release-please's token don't start workflows. Close and reopen the release PR to run the checks. |
 
 ### Contract changes go first, on their own
 

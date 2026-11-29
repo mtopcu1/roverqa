@@ -1,6 +1,8 @@
+<!-- Title: `type(scope): plain-words summary`, e.g. `fix(dashboard): demo usage charts use the shared summary`. It becomes the squash commit and the CHANGELOG line (CONTRIBUTING.md#pr-titles-and-releases). -->
+
 ## What and why
 
-<!-- One or two sentences. Link the issue if there is one: Fixes #123 -->
+<!-- 1-3 sentences a user reading the changelog understands: what changes for them. This section becomes the commit body. Link the issue if there is one: Fixes #123 -->
 
 ## How it was tested
 
