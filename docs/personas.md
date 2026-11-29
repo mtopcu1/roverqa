@@ -27,7 +27,7 @@ Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses
 - The full prompts are in `packages/shared/src/persona-presets.ts`.
 
 > [!NOTE]
-> The cast is seeded only when a new project is created **without** personas. Existing projects keep theirs. To add a preset back, press **New persona** and pick it under **Start from a preset**.
+> The cast is seeded only when a new project is created **without** personas. Existing projects keep theirs. To add a preset back, press **New persona** and pick it under **Preset cast of 10**.
 
 ## What a persona has
 
@@ -88,8 +88,9 @@ You should see one entry per persona: its runs, confirmed bugs and whether it ru
 
 | Problem | Fix |
 |---|---|
-| A new project has only one persona | The request sent `personas`; the cast is seeded only when none are given. Add presets with **New persona → Start from a preset**. |
-| An existing project still has the old personas | Expected: existing projects are not changed. Add presets with **New persona → Start from a preset**. |
+| A new project has only one persona | The request sent `personas`; the cast is seeded only when none are given. Add presets with **New persona → Preset cast of 10**. |
+| An existing project still has the old personas | Expected: existing projects are not changed. Add presets with **New persona → Preset cast of 10**. |
 | The agent ignores the habits | Habits are hints, not rules. Put must-do behaviour in the prompt itself. |
 | The phone persona doesn't get the mobile site | The app picks it by user agent or touch support, which the agent doesn't fake. See the warning above. |
 | `400` with `avatar` in the message | Use one of the ten keys in the table above, or `null`. |
+| `400` with `name` or `timezone` in the message | The name can't be blank, and the time zone must be an IANA zone such as `Europe/Berlin`. |

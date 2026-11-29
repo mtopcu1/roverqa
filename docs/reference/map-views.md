@@ -25,7 +25,7 @@ The tab, the selected screen and the Flows filters live in the URL, so every vie
 flowchart LR
   M["getMap<br/>screens + transitions"] --> D["derive.ts"]
   S["session steps<br/>(Flows only)"] --> D
-  F["findings<br/>(repro paths)"] --> D
+  F["findings + findings/paths<br/>(Flows only)"] --> FV
   D --> SV["ScreensView<br/>layoutScreens"]
   D --> FV["FlowsView<br/>flow-model.ts, journeyLanes"]
   SV --> C["ScreenCard"]
@@ -71,14 +71,14 @@ The tab has two sections, findings first:
 
 ### Finding lanes
 
-A finding's lane shows the path of its repro layer ([findings.md](../findings.md#shortest-repro-path)), with the layer badge in its head. `findingLane` in `components/map/flow-model.ts` picks it from `reproPaths`:
+A finding's lane shows the path of its repro layer ([findings.md](../findings.md#shortest-repro-path)), with the layer badge in its head. `findingLane` in `components/map/flow-model.ts` builds it from the finding's `short` and `full` paths, which the Flows tab reads from `listFindingPaths` (the findings list carries no paths):
 
 | Analysis | Lane shows | Behind it |
 |---|---|---|
 | Done: Direct, Recorded or Inferred cause | The short path | The full journey, faded. Steps on the short path stay bright; hover or focus brightens the rest |
-| Done: Cause not found | The full path | Nothing: it is already the full path |
-| Not analysed yet, or still running | The finding's `repro_path` | Nothing |
-| No path yet (suspect) | "No repro path recorded yet." | Nothing |
+| Done: Cause not found | "Cause not found" | The full path |
+| Not analysed yet, or still running | The status line ("direct path not computed yet") | The recorded repro path |
+| No path yet (suspect) | The status line and "no repro path recorded yet" | Nothing |
 
 **Analyse** in the head of a lane not analysed yet runs the `analyze_repro` finding action. **Open** goes to the finding.
 

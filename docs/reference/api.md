@@ -18,6 +18,8 @@ Every route control serves, for contributors, coding agents and anyone scripting
 
 The agent and host transport routes accept unknown keys, so a newer agent or supervisor can talk to an older control.
 
+Bodies have a size cap: 64 KB on the routes without auth, 1 MB on every other route, 64 MB for `PUT /api/v1/agent/blobs/{sha256}`. A bigger body gets `413 request body too large` (decision C16 in [decisions.md](decisions.md)).
+
 ## Routes
 
 From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shared/openapi.json` is built from. Request and response schemas are in `openapi.json`. A request body with defaults points at a `<Name>Input` schema: fields with a default are optional there.

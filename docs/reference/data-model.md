@@ -33,6 +33,7 @@ erDiagram
 | Screen, transition, flow | `Screen`, `Transition`, `Flow` | `model/map.ts` | derived (recomputable) |
 | Map correction, uncertain pair | `MapCorrection`, `UncertainPair` | `model/map.ts` | raw / derived |
 | Finding, finding event, repro attempt | `Finding`, `FindingEvent`, `ReproAttempt` | `model/findings.ts` | raw |
+| Finding list item, a finding's repro paths | `FindingSummary`, `FindingPaths` | `model/findings.ts` | API views of a finding (`listFindings`, `listFindingPaths`) |
 | Host | `Host` | `model/hosts.ts` | raw |
 | Secret (metadata only) | `SecretMeta` | `model/settings.ts` | raw (value encrypted) |
 | Usage record, account-limit sample, claim | `UsageRecord`, `AccountLimitSample`, `Claim` | `model/usage.ts` | raw |

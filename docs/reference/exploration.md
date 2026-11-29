@@ -225,7 +225,7 @@ The checklist, action-type coverage, the setup-chain hint and the act-outcome ch
 | Control answered `screen.identify` | Per-screen key |
 |---|---|
 | Yes | The map's screen id |
-| No (offline, grey zone, new) | The identity key from the description, in the map's bucket form: area, kind, overlay |
+| No (offline, grey zone, new) | The identity key from the description, in the map's bucket form: area, overlay, and the kind only without an overlay |
 
 The identity key comes from `@roverqa/shared` (`identity.ts`), the same rules control applies, so the agent and the map agree on what is one screen. Theme words, ids, quoted titles, text after `:` or ` - `, and kind words in the area ("Tasks List") stay out of the key. Details: [screen-identity.md](screen-identity.md#normalised-names).
 
