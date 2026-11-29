@@ -81,6 +81,46 @@ Change a baseline on purpose, for example after fixing a cycle, splitting a big 
 | `escapes: control: cast 209, baseline 208` | The log lists the casts in the files your branch changed. Type it instead: a type guard, a zod parse, a narrower type. |
 | A gate passes locally but fails in CI | Merge `origin/main` first: the baseline is compared with your branch merged into `main`. |
 
+#### Dependency gates
+
+These run in the `Supply chain` workflow when a pull request changes dependencies, and nightly. They check against an allowlist or a severity rule, not a baseline.
+
+| Gate | Command (bash, repo root) | Fails when | Allowlist or exceptions |
+|---|---|---|---|
+| Licences | `pnpm gate:licences` | A production dependency (transitively, from `pnpm-lock.yaml`) has a licence that isn't permissive, LGPL or MPL: GPL-only, third-party AGPL, SSPL, BUSL, or none or unknown | `scripts/ci/licence-policy.json` |
+| Vulnerabilities | `pnpm gate:osv` (needs [`osv-scanner`](https://google.github.io/osv-scanner/) on the `PATH`) | `pnpm-lock.yaml` has a high or critical vulnerability (CVSS 7.0 or more, or the advisory says so) with a fixed version. The nightly run reports every one and never fails | `osv-scanner.toml` |
+
+Change an allowlist or add an exception:
+
+1. Licences: if a package's `license` field is missing or wrong but its licence file is allowed, add it to `reviewed` in `scripts/ci/licence-policy.json`, pinned to its version:
+
+   ```json
+   "reviewed": {
+     "<PACKAGE>@<VERSION>": { "licence": "<SPDX_ID>", "note": "<WHAT_YOU_READ_AND_WHERE_IT_COMES_FROM>" }
+   }
+   ```
+
+   - `<PACKAGE>@<VERSION>`: as the gate printed it.
+   - `<SPDX_ID>`: the licence in its `LICENSE` file, as an [SPDX id](https://spdx.org/licenses/).
+
+2. Vulnerabilities: update the dependency first (bash, repo root):
+
+   ```bash
+   pnpm update --recursive <PACKAGE>
+   ```
+
+   - `<PACKAGE>`: the package the gate named. A transitive one may need an `overrides` entry in `pnpm-workspace.yaml`.
+
+   Only if it can't affect Rover QA, ignore it in `osv-scanner.toml` with a `reason` and an `ignoreUntil` date (the file shows the format).
+
+3. Check it works: `pnpm gate:licences` or `pnpm gate:osv` passes.
+
+| Problem | Fix |
+|---|---|
+| `licences: pnpm listed no production dependencies` | Run `pnpm install` first: pnpm reads the licences from the installed packages. |
+| `licences: ... reviews <PACKAGE>@<VERSION>, which is no longer installed` | The version moved on: read the new version's licence file, then update or remove the `reviewed` entry. |
+| `osv-scanner: command not found` | Install it from its [releases page](https://github.com/google/osv-scanner/releases), or let CI run it. |
+
 #### Nightly scans
 
 These report instead of failing: findings go to code scanning for triage.
