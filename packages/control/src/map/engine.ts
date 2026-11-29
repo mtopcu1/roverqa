@@ -26,6 +26,7 @@ import { all, derivationFromRow, json, observationToRow, one, type RowOf, screen
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
+import { regroupFlows } from './flows.js';
 import { type Decision, type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
 import { VisualPool } from './visual-pool.js';
@@ -61,6 +62,8 @@ export class MapEngine {
   private states = new Map<string, MatchState>();
   /** Bumped when memberships are rewritten (`membershipEpoch`). */
   private epoch = 0;
+  /** Per project: screen sequences (JSON) whose step edges changed since flows were last regrouped. */
+  private flowPaths = new Map<string, Set<string>>();
   private readonly pool: VisualPool;
 
   constructor(private d: MapEngineDeps) {
@@ -1228,6 +1231,8 @@ export class MapEngine {
     for (const sid of stepIds) {
       const old = one<RowOf<'step_edges'>>(this.db, 'SELECT * FROM step_edges WHERE step_id = ?', sid);
       if (old) {
+        const oldPath: { screens: string[] } = JSON.parse(old.path_json);
+        this.markFlowPath(old.project_id, oldPath.screens);
         mark(old.project_id, old.from_screen_id, old.action);
         this.db.prepare('DELETE FROM step_edges WHERE step_id = ?').run(sid);
       }
@@ -1262,6 +1267,7 @@ export class MapEngine {
         path_json: json({ screens: path, kinds }),
         derivation_id: drvId,
       });
+      this.markFlowPath(r.project_id, path);
       mark(r.project_id, from, action);
     }
     for (const t of touched.values()) this.refreshTransitions(t.project_id, t.from, t.action, drvId);
@@ -1304,29 +1310,6 @@ export class MapEngine {
 
   // ------------------------------------------------------------------------------------------- flows
 
-  private flowCandidates(
-    projectId: string,
-  ): { step_id: string; session_id: string; started_at: string; intent: string; screens: string[]; kinds: string[] }[] {
-    return all<Pick<RowOf<'step_edges'>, 'step_id' | 'session_id' | 'started_at' | 'action' | 'path_json'>>(
-      this.db,
-      `SELECT e.step_id, e.session_id, e.started_at, e.action, e.path_json FROM step_edges e JOIN steps s ON s.id = e.step_id
-        WHERE e.project_id = ? ORDER BY s.rowid`,
-      projectId,
-    )
-      .map((r) => {
-        const p = JSON.parse(r.path_json) as { screens: string[]; kinds: string[] };
-        return {
-          step_id: r.step_id,
-          session_id: r.session_id,
-          started_at: r.started_at,
-          intent: r.action,
-          screens: p.screens,
-          kinds: p.kinds,
-        };
-      })
-      .filter((c) => new Set(c.screens).size >= 2 && c.kinds.length >= 2);
-  }
-
   /** Make sure intent texts (normalised act instructions) have cached vectors. Default: every act in the project. */
   private async ensureIntentVecs(projectId: string, texts?: string[]): Promise<void> {
     const intents = [
@@ -1350,100 +1333,30 @@ export class MapEngine {
     })();
   }
 
+  /** A flow crosses at least two screens: only such sequences can hold one. */
+  private markFlowPath(projectId: string, screens: string[]): void {
+    if (new Set(screens).size < 2) return;
+    const set = this.flowPaths.get(projectId) ?? new Set<string>();
+    set.add(json(screens));
+    this.flowPaths.set(projectId, set);
+  }
+
+  /** Regroup the flows of the screen sequences whose edges changed (`markFlowPath`). */
   private async refreshFlowsAsync(projectId: string, texts: string[]): Promise<void> {
     await this.ensureIntentVecs(projectId, texts);
     this.db.transaction(() => {
+      const paths = this.flowPaths.get(projectId);
       const drv = this.currentDerivation(projectId);
-      if (drv) this.recomputeFlows(projectId, drv.id);
+      if (!paths || paths.size === 0 || !drv) return;
+      this.recomputeFlows(projectId, drv.id, [...paths]);
+      this.flowPaths.delete(projectId);
     })();
   }
 
-  /**
-   * Flows = multi-action acts that cross at least two screens, grouped by screen sequence plus intent similarity
-   * (decision M9). Recomputed per project from the step edges (cheap: only multi-screen acts qualify).
-   */
-  private recomputeFlows(projectId: string, drvId: string): void {
-    const model = this.d.embedder.model;
+  private recomputeFlows(projectId: string, drvId: string, paths?: string[]): void {
+    if (!paths) this.flowPaths.delete(projectId);
     const threshold = this.d.embedderConfig().flow_intent_threshold;
-    const vec = (t: string) => {
-      const r = one<{ embedding: Buffer }>(this.db, 'SELECT embedding FROM text_embeddings WHERE model = ? AND text = ?', model, t);
-      return r ? blobToVec(r.embedding) : null;
-    };
-    interface F {
-      id: string;
-      intent: string;
-      vec: Float32Array;
-      screens: string[];
-      kinds: string[];
-      times: number;
-      last: string;
-      sessions: string[];
-    }
-    const flows: F[] = [];
-    for (const c of this.flowCandidates(projectId)) {
-      const v = vec(c.intent);
-      if (!v) continue;
-      const sig = c.screens.join('>');
-      const hit = flows.find((f) => f.screens.join('>') === sig && cos(f.vec, v) >= threshold);
-      if (hit) {
-        hit.times++;
-        if (c.started_at > hit.last) hit.last = c.started_at;
-        if (!hit.sessions.includes(c.session_id)) hit.sessions.push(c.session_id);
-      } else {
-        flows.push({
-          id: hashId('flow', projectId, c.step_id),
-          intent: c.intent,
-          vec: v,
-          screens: c.screens,
-          kinds: c.kinds,
-          times: 1,
-          last: c.started_at,
-          sessions: [c.session_id],
-        });
-      }
-    }
-    const existing = new Map(
-      all<RowOf<'flows'>>(this.db, 'SELECT rowid, * FROM flows WHERE project_id = ?', projectId).map((r) => [r.id, r]),
-    );
-    const keep = new Set(flows.map((f) => f.id));
-    for (const [id, r] of existing) {
-      if (keep.has(id)) continue;
-      this.db.prepare('DELETE FROM vec_flow_intents WHERE rowid = ?').run(BigInt(r.rowid));
-      this.db.prepare('DELETE FROM flows WHERE id = ?').run(id);
-    }
-    for (const f of flows) {
-      const prev = existing.get(f.id);
-      const row = {
-        project_id: projectId,
-        intent: f.intent,
-        screen_ids_json: json(f.screens),
-        action_kinds_json: json(f.kinds),
-        times_covered: f.times,
-        last_covered_at: f.last,
-        session_ids_json: json(f.sessions),
-      };
-      if (prev) {
-        const changed = Object.entries(row).some(([k, v]) => prev[k as keyof typeof row] !== v);
-        if (changed) {
-          this.db
-            .prepare(
-              `UPDATE flows SET intent=@intent, screen_ids_json=@screen_ids_json, action_kinds_json=@action_kinds_json, times_covered=@times_covered,
-                 last_covered_at=@last_covered_at, session_ids_json=@session_ids_json, derivation_id=@derivation_id WHERE id=@id`,
-            )
-            .run({ ...row, id: f.id, derivation_id: drvId });
-        }
-      } else {
-        const res = this.db
-          .prepare(
-            `INSERT INTO flows (id, project_id, intent, screen_ids_json, action_kinds_json, times_covered, last_covered_at, session_ids_json, derivation_id)
-             VALUES (@id, @project_id, @intent, @screen_ids_json, @action_kinds_json, @times_covered, @last_covered_at, @session_ids_json, @derivation_id)`,
-          )
-          .run({ ...row, id: f.id, derivation_id: drvId });
-        this.db
-          .prepare('INSERT INTO vec_flow_intents (rowid, project_id, embedding) VALUES (?, ?, ?)')
-          .run(BigInt(res.lastInsertRowid), projectId, f.vec);
-      }
-    }
+    regroupFlows(this.db, { projectId, drvId, model: this.d.embedder.model, threshold, paths });
   }
 
   // ------------------------------------------------------------------------------------------- reads
@@ -1465,12 +1378,6 @@ export class MapEngine {
       );
     return out;
   }
-}
-
-function cos(a: Float32Array, b: Float32Array): number {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += a[i]! * b[i]!;
-  return s;
 }
 
 export function normaliseAction(instruction: string | null): string {
