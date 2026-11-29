@@ -1,10 +1,10 @@
 ---
-reviewed: 2026-11-27
+reviewed: 2026-11-29
 ---
 
 # Add your own app
 
-Point Rover at your own web app instead of the TaskBoard sample: where the app runs, how it resets, which test accounts Rover types, and who the agents pretend to be. For anyone who finished the [quickstart](quickstart.md).
+Point Rover at your own web app instead of the TaskBoard sample. This page covers where the app runs, how it resets, which test accounts Rover types, and who the agents pretend to be. For anyone who finished the [quickstart](quickstart.md).
 
 Deeper: [reference/findings.md](reference/findings.md) (why the reset and pinning matter for repro) and [reference/exploration.md](reference/exploration.md).
 
@@ -307,13 +307,13 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 | All | Many `flaky` or `not_reproduced` findings | The app doesn't start from the same state. Set a reset URL, and pin the clock and data seed. |
 | All | Job fails: `app reset failed (…); the session did not start` | The reset URL or command failed or didn't answer in 2 minutes. Press **Check** on the instance under **Settings → Target app**, and call the reset URL from inside an agent container. |
 | All | Jobs stay queued; **App instances** shows "waiting for a free instance" | Every instance is in use. Add instances, or wait. With one app URL, jobs run one at a time. |
-| All | Repro jobs wait while discovery runs | No instance serves verification. Add one with **Verification** (or **All jobs**). |
+| All | Repro jobs wait while discovery runs | Every instance that serves verification is held by a discovery job. Give one instance **Verification** so it stays free for repro jobs. (**Save** refuses a list with no instance for verification: `no app instance serves verification (repro) jobs`.) |
 | All | Save fails: `app instances "…" and "…" are the same app` | Two instances have the same scheme, host and port. Give each its own app. |
 | All | Every repro attempt is `inconclusive` ("replay broke at step N") | The reset didn't work: call `<RESET_URL>` from inside an agent container and check the app is back to its seed. |
 | All | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project. Check `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
 | All | The same by-design behaviour keeps coming back | Add it to **Known limits**, or label the issue `rover:intended` ([findings.md](findings.md)). |
 | App at a URL | Reachability check prints `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` with the `extra_hosts` line, make the app listen on `0.0.0.0`, and allow its port in the machine's firewall. |
-| App at a URL | Health: target `not reachable from control` | Expected when only the agents' network reaches the app. Agents open it at job start. |
+| App at a URL | Health: target `health URL not reachable from control … agents may still reach it` | Expected when only the agents' network reaches the app. Agents open it at job start. |
 | App next to Rover | `ENOTFOUND myapp` | The service isn't in the stack. Pass both `-f` files, and check `docker compose … ps myapp`. |
 | App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
 | App inside the agent | Every job tests TaskBoard, not your app | The override isn't applied. Pass both `-f` files on every compose command, then check **Settings → Agents & hosts**: the host's agent image is `my-app-agent:dev`. |

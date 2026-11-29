@@ -2,7 +2,7 @@
 
 How control decides which screen an observation belongs to, and which pairs it asks you to review. For contributors and coding agents changing the matcher. The map pages that draw the result are in [map-views.md](map-views.md); the records are in [data-model.md](data-model.md).
 
-The code: `shared/src/identity.ts` (keys and names, used by the agent and control), `control/src/memory/identity.ts` (the layout key), `control/src/map/state.ts` (the decision), `control/src/map/visual.ts` (the screenshot signal), `control/src/map/engine.ts` (storage, replay, review queue).
+The code: `shared/src/identity.ts` (keys and names, used by the agent and control), `control/src/memory/identity.ts` (the layout key), `control/src/map/state.ts` (the decision), `control/src/map/visual.ts` (the screenshot signal), `control/src/map/engine.ts` (storage, replay, review queue), `control/src/map/rebuild-queue.ts` (when rebuilds run).
 
 ## Signals
 
@@ -22,24 +22,25 @@ flowchart TD
   O[observation] --> R{route prediction fits?}
   R -- yes --> M[matched]
   R -- no --> C["candidates: screens with an overlay iff this one has one<br/>(overlays: same overlay name too)"]
-  C --> OV{"overlay: same area + name,<br/>page beneath alike?"}
-  OV -- yes --> M
-  OV -- no --> K{"same key and text ≥ match threshold?"}
+  C --> K{"same key and text ≥ match threshold?"}
   K -- yes --> M
-  K -- no --> L{"same layout key?"}
+  K -- no --> OV{"overlay: same area + name,<br/>page beneath alike?"}
+  OV -- yes --> M
+  OV -- no --> L{"same key and same layout key?"}
   L -- yes --> M
   L -- no --> V{"same area and layout ≥ visual_match_threshold?<br/>(another area: text after penalty ≥ floor)"}
   V -- yes --> M
   V -- no --> E{"same area, text ≥ match threshold,<br/>layout not clearly different?"}
   E -- yes --> M
   E -- no --> G{"same key, text ≥ grey-zone floor,<br/>layout not clearly different?"}
-  G -- yes --> GZ["grey zone: vision check"]
+  G -- yes --> GZ["grey zone: vision check<br/>(best grey_zone_candidates)"]
   G -- no --> N[new screen]
 ```
 
 - Scores are always against each screen's **canonical observations**, never single-link over all members.
 - The full replay (`rebuild`) and the incremental path make the same decisions: same inputs, arrival order.
-- The vision check is asked about exactly the grey-zone candidates the matcher weighed (`MatchState.greyZoneCandidates`), scored against the current screens. A screen that a merge gave a second canonical is offered too, and a screen whose screenshot is clearly another page is not.
+- The route prediction needs the same area and overlay as the predicted screen and the text at the grey-zone floor; the describer's kind may differ (list vs dashboard after a scroll).
+- The vision check is asked about exactly the grey-zone candidates the matcher weighed (`MatchState.greyZoneCandidates`, at most `grey_zone_candidates`, best first), scored against the current screens. A screen that a merge gave a second canonical is offered too, and a screen whose screenshot is clearly another page is not.
 - The agent's vision answer applies at once to that one observation. Observations or corrections stored after it were matched before the answer, so one rebuild of the project follows 5 minutes later, however many answers arrive in between. An observation that anchors its screen is replayed at once.
 - Rebuild requests for a project coalesce: one runs, and every request made meanwhile joins the single one queued behind it.
 
@@ -162,6 +163,7 @@ All under `embedder` in the settings ([settings reference](settings.md)).
 |---|---|---|
 | `match_threshold` | 0.985 | Text similarity for a match within the same key |
 | `grey_zone_floor` | 0.97 | Below: no grey zone, a new screen |
+| `grey_zone_candidates` | 4 | Most candidates one vision check offers |
 | `visual_match_threshold` | 0.7 | Layout similarity for "same page, other data"; `1` turns the layout signal off |
 | `visual_doubt_floor` | 0.5 | Below: clearly different pages (no text-only match across kinds, no doubt) |
 | `cross_area_penalty` | 0.005 | Taken off the text similarity of a screen in another area; `1` = areas never mix |

@@ -122,14 +122,14 @@ curl -s <BASE_URL>/models -H "authorization: Bearer <KEY>" | head -c 400
 You should see your model's id in the list. Then open **Settings → Health** in the dashboard: the vision row shows `ok` (model served, no thinking output, context, a locate probe). The **System** card at the bottom of the sidebar summarises it.
 
 > [!NOTE]
-> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Run all checks** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour, or not at all while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`). Each answered probe call is recorded as usage with no project: `GET /api/v1/usage/summary` without a project counts them in `health_calls` and adds their tokens to the vision columns.
+> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Run all checks** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour. It skips them while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`). Each answered probe call is recorded as usage with no project: `GET /api/v1/usage/summary` without a project counts them in `health_calls` and adds their tokens to the vision columns.
 
 ## Troubleshooting
 
 | Error | Fix |
 |---|---|
 | Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name. Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
-| Health: `context <N> < 24000` | Raise the server's context (vLLM `--max-model-len 32768`, Ollama `OLLAMA_CONTEXT_LENGTH=32768`). |
+| Health: `context <N> < 24576` | Raise the server's context (vLLM `--max-model-len 32768`, Ollama `OLLAMA_CONTEXT_LENGTH=32768`). |
 | Health: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
 | Health: `context length not reported` | Ollama doesn't report it. Set `OLLAMA_CONTEXT_LENGTH=32768`; the row stays `warn` (can't verify). |
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
@@ -137,7 +137,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK), or set a **Fallback endpoint**. |
 | Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |
-| Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. A repro job fails the same way, instead of ending with every attempt inconclusive. Fix the cause in the status (the rows above), check **Settings → Health → Vision**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |
+| Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. A repro job fails the same way, instead of ending with every attempt inconclusive. Fix the cause in the status (the rows above), check the `Vision · <NAME>` row in **Settings → Health**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |
 | Jobs stay queued while hosts have free slots | Every job's vision endpoint is at **Max parallel**. Raise it, or set a **Fallback endpoint**. |
 | Many missed clicks (`act_failed`) | Check locate accuracy with `roverqa-agent doctor`; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
 

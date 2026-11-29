@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-29
 ---
 
 # Costs
@@ -52,12 +52,12 @@ curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/run-metrics" -H "authorizati
 ```
 - `<CONTROL_URL>`, `<API_TOKEN>`, `<PROJECT_ID>`: see [Get an API token](settings.md#get-an-api-token).
 
-You should see each recent run's steps per hour, vision calls and token counts. The dashboard shows the same under **Usage → Usage per run**.
+You should see each recent run's steps per hour, vision calls and token counts. In the dashboard, **Runs → Run metrics** shows steps per hour and vision calls per run; **Usage → Usage per run** charts the tokens. **Usage** also counts the vision health check's paid probes: one chat and one locate call per endpoint. They run at most once an hour, and not at all while jobs use the endpoint ([details](vision-model-setup.md#check-it-works)).
 
 ## Keep costs down
 
 | Lever | Effect |
 |---|---|
-| Usage caps per run and per day | Hard stop at a number of agent-hours or vision calls ([settings.md](settings.md#set-usage-caps)) |
+| Usage caps per run and per day | Hard stop at a number of agent-hours, Claude 7-day points (%) or vision calls ([settings.md](settings.md#set-usage-caps)) |
 | Self-hosted vision | No per-call cost; vLLM serves several agents at once |
 | Fewer agents, longer runs | The map is shared: later runs explore less known ground |

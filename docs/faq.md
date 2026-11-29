@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-29
 ---
 
 # FAQ
@@ -58,7 +58,7 @@ It explores where the map is thin and what its personas would try. A short run c
 
 ## Why is a finding "flaky" or "not reproduced"?
 
-Rover replays the steps 3 times and resets the app before each attempt. If the app doesn't start from the same state each time, the replay diverges. Set a reset URL and pin the clock and data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). With **App at a URL** and **App next to Rover**, other agents share the app; **App inside the agent** gives each job its own copy ([app modes](app-modes.md)).
+Rover replays the steps 3 times and resets the app before each attempt. If the app doesn't start from the same state each time, the replay diverges. Set a reset URL and pin the clock and data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). Each job gets an app instance of its own. With only one app URL, jobs take turns on the same app. Instances that share a database or backend still see each other's data. Give each instance its own data, or use **App inside the agent**, which gives each job its own copy ([app modes](app-modes.md)).
 
 ## It reported something that is by design
 

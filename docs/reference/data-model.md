@@ -36,17 +36,23 @@ erDiagram
 | Host | `Host` | `model/hosts.ts` | raw |
 | Secret (metadata only) | `SecretMeta` | `model/settings.ts` | raw (value encrypted) |
 | Usage record, account-limit sample, claim | `UsageRecord`, `AccountLimitSample`, `Claim` | `model/usage.ts` | raw |
+| Job rejection, executor loss (control only, no API schema) | tables `job_rejections`, `job_executor_losses` | `control/migrations/0024_job_rejections.sql`, `0028_job_executor_losses.sql` | raw |
 | Run metrics | `RunMetrics` | `model/runs.ts` | derived (written every 3 min) |
 
 Raw records are append-only; derived ones are rebuilt by a map recompute ([architecture.md](architecture.md#memory-layers)). SQLite schema: `packages/control/migrations/`. Each table's row type is generated from it into `packages/control/src/store/row-types.gen.ts`. After adding a migration, run `pnpm --filter @roverqa/control gen:rows`; a control test fails until the file matches the schema. Number a new migration after the highest one on `main`: control refuses to start if a pending migration sorts before one the database already applied, unless its first lines include `-- order-independent: <why>` (only for a migration that touches no table a later one changes).
+
+> [!NOTE]
+> The `usage_records` table also holds control's own paid health-check calls (purpose `health_check`, `project_id` null; migration `0032_usage_health_calls.sql`). They are not `UsageRecord`s: `GET /projects/{project_id}/usage/records` leaves them out. `GET /usage/summary` adds their tokens and cost to its buckets and counts them as `health_calls` (not when it is filtered by `project_id`).
 
 ## Statuses
 
 | Record | Statuses |
 |---|---|
 | Run (`RunStatus`) | `queued`, `running`, `paused`, `stopping`, `completed`, `failed`, `cancelled` |
+| Run end (`Run.end_reason`) | `done`, `timeout`, `manual_stop`, `usage_cap`, `error` |
 | Job (`JobStatus`) | `queued`, `assigned`, `starting`, `running`, `paused`, `stopping`, `completed`, `failed`, `cancelled` |
 | Job kind (`JobKind`) | `mission`, `discovery`, `repro` |
+| Agent session end (`AgentSession.end_reason`) | `context_cutoff`, `job_end`, `stopped`, `crashed`, `disconnected` |
 | Finding (`FindingStatus`) | See the state machine in [findings.md](findings.md#state-machine) (`FINDING_TRANSITIONS`) |
 | Host (`HostStatus`) | `pending`, `online`, `degraded`, `offline`, `revoked` ([hosts.md](hosts.md#host-status)) |
 | Pick (`PickKind`) | `shortlist`, `random`, `override`, `free` ([steering.md](steering.md#picks)) |
