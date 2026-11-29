@@ -29,6 +29,7 @@ import { inputMoment, watchForChange } from '../runtime/response-probe.js';
 import { APP_RESET_TIMEOUT_MS } from '../timeouts.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
+import { jobUsageScope, usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
@@ -499,27 +500,16 @@ export class ReproRunner {
 
   private usage(purpose: UsageRecord['purpose'], u: { input: number; output: number }, ms: number): UsageRecord {
     const a = this.d.assignment;
-    return {
-      id: newId('usage'),
-      project_id: a.job.project_id,
-      at: nowIso(),
+    return usageRecord(jobUsageScope(a, this.d.agentId), {
       source: 'vision',
       purpose,
       model: a.vision.insight.model,
-      agent_id: this.d.agentId,
-      job_id: a.job.id,
-      session_id: null,
-      persona_id: a.persona.id,
-      step_id: null,
-      vision_endpoint_id: a.vision.insight.id,
-      input_tokens: u.input,
-      output_tokens: u.output,
-      cache_read_tokens: 0,
-      cache_write_tokens: 0,
-      image_count: 1,
-      duration_ms: Math.max(0, Math.round(ms)),
-      cost_usd: null,
-    };
+      input: u.input,
+      output: u.output,
+      images: 1,
+      ms,
+      visionEndpointId: a.vision.insight.id,
+    });
   }
 
   /**
