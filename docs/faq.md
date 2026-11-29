@@ -66,13 +66,17 @@ Label the issue `rover:intended`. Rover stores it as a known limit and stops rep
 
 ## Can I use the dashboard with only a keyboard?
 
-Yes. Dialogs and side sheets (Launch, Edit persona, Add host, the issue result) work like this:
+Yes, at any window width or zoom level. Dialogs, side sheets and the image viewer (Launch, Edit persona, Add host, the issue result, screenshots) work like this:
 
 | Key | What happens |
 |---|---|
 | Opening | Focus moves into the dialog |
 | Tab, Shift+Tab | Stay inside the dialog until it closes |
 | Esc | Closes it; focus goes back to the button that opened it |
+
+## How fresh is the dashboard during a run?
+
+Views refresh at most about once a second while a run streams events; the usage summary refreshes every 30 seconds. A browser tab in the background sends no requests and catches up when you switch back to it. Several open tabs therefore cost control little.
 
 ## Where do I start?
 

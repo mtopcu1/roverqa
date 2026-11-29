@@ -3062,7 +3062,6 @@ fieldset.seg {
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid currentColor;
-  opacity: 0.7;
 }
 
 .capacity-strip {
@@ -3372,10 +3371,6 @@ fieldset.seg {
   border-top: 1px solid var(--border-default);
 }
 
-.host-row.off {
-  opacity: 0.5;
-}
-
 .host-row-name {
   display: flex;
   flex-direction: column;
@@ -3385,6 +3380,16 @@ fieldset.seg {
 
 .host-row-max {
   text-align: right;
+}
+
+/* A host that adds no agents to this launch: its name steps down to secondary text and its slots fade. Text keeps its
+   contrast (no opacity on the row); only the squares, a graphic, are dimmed. */
+.host-row.off .host-row-name {
+  color: var(--text-secondary);
+}
+
+.host-row.off .slot-squares {
+  opacity: 0.5;
 }
 
 .sheet-more {
@@ -3676,6 +3681,11 @@ fieldset.seg {
 .persona-style.on {
   border-color: var(--accent-default);
   background: var(--accent-subtle);
+}
+
+/* Muted text is proven on the plain backgrounds only; on the selected tints the meta line uses secondary text. */
+.persona-style.on .meta {
+  color: var(--text-secondary);
 }
 
 .persona-style.adversarial.on {

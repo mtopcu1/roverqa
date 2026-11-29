@@ -39,6 +39,8 @@ flowchart TD
 
 - Scores are always against each screen's **canonical observations**, never single-link over all members.
 - The full replay (`rebuild`) and the incremental path make the same decisions: same inputs, arrival order.
+- The agent's vision answer applies at once to that one observation. Observations or corrections stored after it were matched before the answer, so one rebuild of the project follows 5 minutes later, however many answers arrive in between. An observation that anchors its screen is replayed at once.
+- Rebuild requests for a project coalesce: one runs, and every request made meanwhile joins the single one queued behind it.
 
 ## Normalised names
 
@@ -48,8 +50,11 @@ The describer's words are kept for display. Matching compares a normalised form.
 |---|---|---|
 | Area | Lowercase, every word singular, one name per synonym group | "Tasks" = "Task"; "Login" = "Sign In" = "authentication"; "Search Results" = "Search" |
 | Area | The app's name inside a longer area is dropped | "Sign in to Acme" → "sign in" |
+| Area | The app's own name as the whole area falls back to the selected nav item, then the title | "Acme" with "Settings" selected → "settings" |
 | Overlay | Singular, synonyms, one verb per meaning, noise words dropped | "Profile menu" = "user menu"; "Create task" = "New task"; "Remove member confirmation" = "delete member" |
 | Overlay | One name's words all inside the other's | "menu" = "profile menu" |
+
+The app's name is the project's name. Control's map and the agent build the same key context from it (`projectKeyContext`), so the agent's own screen keys (ledger, coverage, `exit`/`local`) agree with the map.
 
 > [!NOTE]
 > The area is a **hint**, not a filter. A screen in another area can still match: same layout, and the text at the grey-zone floor after `cross_area_penalty`.

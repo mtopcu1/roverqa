@@ -1,65 +1,6 @@
-import type { IdentityKey, ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/migrate.js';
-import { normalise, TableEmbedder } from '../src/embedder/index.js';
-import { MapEngine } from '../src/map/engine.js';
-import { deriveCanonicalText, deriveIdentityKey } from '../src/memory/identity.js';
-import { fixtures, mapEnv, seedParents } from './helpers/env.js';
-
-const DIMS = 384;
-/** Unit vector with cosine `c` to e0, the rest along axis `axis`. */
-function vec(c: number, axis = 1): Float32Array {
-  const v = new Float32Array(DIMS);
-  v[0] = c;
-  v[axis] = Math.sqrt(1 - c * c);
-  return normalise(v);
-}
-
-const K1: IdentityKey = { area: 'tasks', kind: 'list', overlay: null };
-const K2: IdentityKey = { area: 'tasks', kind: 'dialog', overlay: 'new task' };
-
-function setup() {
-  const env = mapEnv();
-  seedParents(env);
-  const table = new Map<string, Float32Array>();
-  const engine = new MapEngine({
-    db: env.db,
-    embedder: new TableEmbedder(table),
-    clock: env.clock,
-    bus: env.bus,
-    embedderConfig: () => env.cfg,
-  });
-  const base = fixtures().observations[0]!;
-  let n = 0;
-  const obs = (key: IdentityKey, v: Float32Array): ScreenObservation => {
-    n++;
-    // Control derives key and canonical text from the description, so the description carries the key and a
-    // title unique to this observation (letters only: digits are normalised away).
-    const description = {
-      ...base.description,
-      app_area: key.area,
-      screen_kind: key.kind,
-      overlay: key.overlay,
-      title: `obs ${String.fromCharCode(96 + (n % 26 || 26))}${String.fromCharCode(96 + Math.ceil(n / 26))}`,
-      // No control labels: no layout key, so these tests exercise the embedding path (layout: identity.test.ts).
-      primary_controls: [],
-      elements: [],
-    };
-    const text = deriveCanonicalText(description, deriveIdentityKey(description));
-    table.set(text, v);
-    return {
-      ...base,
-      id: `obs_m${n}`,
-      session_id: 'ses_run1a1',
-      step_id: `stp_m${n}`,
-      captured_at: `2026-11-24T10:00:${String(n).padStart(2, '0')}.000Z`,
-      description,
-      identity_key: key,
-      canonical_text: text,
-    };
-  };
-  return { env, engine, obs };
-}
+import { K1, K2, matchSetup as setup, vec } from './helpers/match-env.js';
 
 function derived(db: Db) {
   const q = (sql: string) => db.prepare(sql).all() as Record<string, unknown>[];

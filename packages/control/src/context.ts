@@ -13,7 +13,7 @@ import {
 } from '@roverqa/shared';
 import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
-import { BlobStore } from './blobs.js';
+import { type BlobLimits, BlobStore } from './blobs.js';
 import { loadSecretKey, parseKey } from './credentials/crypto.js';
 import { hydrateAssignmentSecrets, stripAssignmentSecrets } from './credentials/outbox.js';
 import { Redactor, redactingLog } from './credentials/redact.js';
@@ -172,10 +172,7 @@ export class Control {
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });
-    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, {
-      quotaBytes: opts.blobQuotaBytes ?? gbFromEnv('ROVERQA_BLOB_QUOTA_GB', process.env.ROVERQA_BLOB_QUOTA_GB, 50),
-      minFreeBytes: opts.blobMinFreeBytes ?? gbFromEnv('ROVERQA_BLOB_MIN_FREE_GB', process.env.ROVERQA_BLOB_MIN_FREE_GB, 1),
-    });
+    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts));
     this.map = new MapEngine({
       db: this.db,
       embedder: this.embedder,
@@ -327,6 +324,7 @@ export class Control {
         return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
       },
       hosts: () => this.hosts.list(),
+      blobRoom: () => this.blobs.room(),
       visionActive: () => this.runs.visionLoad(),
       periodicFailures: () => this.periodic.failing(),
       dataDir,
@@ -484,6 +482,13 @@ export function lockDataDir(dir: string): DataDirLock {
 }
 
 /** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */
+function blobLimits(opts: ControlOptions): BlobLimits {
+  return {
+    quotaBytes: opts.blobQuotaBytes ?? gbFromEnv('ROVERQA_BLOB_QUOTA_GB', process.env.ROVERQA_BLOB_QUOTA_GB, 50),
+    minFreeBytes: opts.blobMinFreeBytes ?? gbFromEnv('ROVERQA_BLOB_MIN_FREE_GB', process.env.ROVERQA_BLOB_MIN_FREE_GB, 1),
+  };
+}
+
 function gbFromEnv(name: string, raw: string | undefined, fallback: number): number {
   const gb = raw === undefined || raw.trim() === '' ? fallback : Number(raw);
   if (!Number.isFinite(gb) || gb < 0) throw new Error(`${name} must be a number of GB (0 = no limit), got "${raw}"`);

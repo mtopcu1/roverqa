@@ -12,7 +12,7 @@ import { BrainRunner, type BrainRunResult, brainErrorKind } from './brain/runner
 import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
 import { type ControlLink, fencedLink } from './host/link.js';
-import { brainSwitches, SessionHost } from './host/session.js';
+import { brainSwitches, type SessionContext, SessionHost } from './host/session.js';
 import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
@@ -367,25 +367,7 @@ export class JobRunner {
     link.sendDurable('session.started', { session });
 
     this.host = new SessionHost(
-      {
-        projectId: a.job.project_id,
-        runId: a.job.run_id,
-        jobId: a.job.id,
-        sessionId,
-        agentId: this.d.agentId,
-        personaId: a.persona.id,
-        buildId: a.pinning.build_id,
-        visionEndpointId: a.vision.insight.id,
-        visionModel: a.vision.insight.model,
-        credentials: a.credentials,
-        vocabulary: a.briefing.vocabulary,
-        mode: a.briefing.mode,
-        cost: a.vision.cost,
-        timeouts: a.timeouts,
-        brain: a.brain,
-        persona: { name: a.persona.name, system_prompt: a.persona.system_prompt, hints: a.persona.hints },
-        log: (m) => this.log(m),
-      },
+      sessionContextOf(a, sessionId, this.d.agentId, (m) => this.log(m)),
       hands,
       this.vision,
       link,
@@ -534,4 +516,28 @@ export function continuePrompt(fresh: boolean): string {
   return fresh
     ? 'Continue from where the previous session stopped. This session starts on a fresh app in a new browser: the app was reset to its starting data and you are signed out. Sign in again if needed, go back to the areas still open, and keep exploring. Start with look().'
     : 'Continue exploring from where the previous session stopped. Start with look().';
+}
+
+/** The session host's view of the job: ids, the project's name (screen keys), credentials and switches. */
+function sessionContextOf(a: JobAssignment, sessionId: string, agentId: string | null, log: (m: string) => void): SessionContext {
+  return {
+    projectId: a.job.project_id,
+    projectName: a.briefing.project_name,
+    runId: a.job.run_id,
+    jobId: a.job.id,
+    sessionId,
+    agentId,
+    personaId: a.persona.id,
+    buildId: a.pinning.build_id,
+    visionEndpointId: a.vision.insight.id,
+    visionModel: a.vision.insight.model,
+    credentials: a.credentials,
+    vocabulary: a.briefing.vocabulary,
+    mode: a.briefing.mode,
+    cost: a.vision.cost,
+    timeouts: a.timeouts,
+    brain: a.brain,
+    persona: { name: a.persona.name, system_prompt: a.persona.system_prompt, hints: a.persona.hints },
+    log,
+  };
 }

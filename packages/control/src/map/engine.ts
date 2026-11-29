@@ -11,6 +11,7 @@ import {
   type IdentityKey,
   identityKey,
   type MapCorrection,
+  projectKeyContext,
   type RpcResult,
   type Screen,
   type ScreenObservation,
@@ -25,7 +26,9 @@ import { all, derivationFromRow, json, observationToRow, one, type RowOf, screen
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
-import { type Decision, type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
+import { RebuildQueue } from './rebuild-queue.js';
+import { embedStale, replayProject, withScrollPrediction } from './replay.js';
+import { type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
 import { VisualPool } from './visual-pool.js';
 
@@ -40,6 +43,8 @@ export interface MapEngineDeps {
   /** Where screenshots are decoded (default: a pool of worker threads, `VisualPool`). */
   visualPool?: VisualPool;
   log?: (msg: string) => void;
+  /** Delay of the rebuild that follows grey-zone answers applied in place (default `DEFERRED_REBUILD_MS`, rebuild-queue.ts). */
+  deferredRebuildMs?: number;
 }
 
 type IdentifyResult = RpcResult<'screen.identify'>;
@@ -61,14 +66,17 @@ export class MapEngine {
   /** Bumped when memberships are rewritten (`membershipEpoch`). */
   private epoch = 0;
   private readonly pool: VisualPool;
+  private readonly rebuilds: RebuildQueue;
 
   constructor(private d: MapEngineDeps) {
     this.pool = d.visualPool ?? new VisualPool({ log: d.log });
+    this.rebuilds = new RebuildQueue({ delayMs: d.deferredRebuildMs, log: d.log });
   }
 
   /** Stop the screenshot decoding workers. */
   close(): void {
     this.pool.close();
+    this.rebuilds.close();
   }
 
   private get db() {
@@ -386,14 +394,13 @@ export class MapEngine {
 
   // ------------------------------------------------------------------------------------------- identity (§22)
 
-  private appNames(projectId: string): string[] {
-    const p = one<{ name: string }>(this.db, 'SELECT name FROM projects WHERE id = ?', projectId);
-    return p ? [p.name] : [];
+  private keyContext(projectId: string) {
+    return projectKeyContext(one<{ name: string }>(this.db, 'SELECT name FROM projects WHERE id = ?', projectId)?.name);
   }
 
   /** Control derives the identity key and canonical text from the description; the agent's copies are hints. */
   withDerivedIdentity(obs: ScreenObservation): ScreenObservation {
-    const identity_key = identityKey(obs.description, { appNames: this.appNames(obs.project_id) });
+    const identity_key = identityKey(obs.description, this.keyContext(obs.project_id));
     return { ...obs, identity_key, canonical_text: canonicalText(obs.description, identity_key) };
   }
 
@@ -411,7 +418,7 @@ export class MapEngine {
       projectId,
       IDENTITY_VERSION,
     );
-    const ctx = { appNames: this.appNames(projectId) };
+    const ctx = this.keyContext(projectId);
     let changed = 0;
     this.db.transaction(() => {
       for (const r of rows) {
@@ -746,13 +753,75 @@ export class MapEngine {
         if (pair) this.writePair(st, observationId, drv.id);
         this.published(drv);
       })();
-    } else {
-      // A different answer changes what later observations matched against: replay from raw.
+    } else if (!this.reassign(st, observationId, hint)) {
+      // The observation anchors its screen, so other observations matched against it: replay from raw.
       await this.rebuild(obs.project_id, 'incremental');
     }
     const after = this.state(obs.project_id);
     const s = after.screenOf(observationId)!;
     return { screen_id: s.id, name: s.name, is_new: s.canonicals[0] === observationId };
+  }
+
+  /**
+   * Apply a grey-zone answer to one observation in place: decide it again with the answer and write what changed (its
+   * membership, pair, the two screens' stats, its edges). Observations stored after it, and corrections, were matched
+   * before the answer; a replay could place them differently, so a deferred rebuild follows (`rebuildLater`).
+   * Returns false, writing nothing, when the observation anchors its screen: the caller replays at once.
+   */
+  private reassign(st: MatchState, obsId: string, hint: Hint): boolean {
+    const old = st.screenOf(obsId);
+    const r = one<Pick<RowOf<'observations'>, 'rowid' | 'session_id' | 'step_id' | 'scroll_json' | 'description_json'>>(
+      this.db,
+      'SELECT rowid, session_id, step_id, scroll_json, description_json FROM observations WHERE id = ?',
+      obsId,
+    );
+    const vec = st.vecs.get(obsId) ?? this.vecOf(obsId);
+    if (!old || old.canonicals.includes(obsId) || !r || !vec) return false;
+    const key = st.keys.get(obsId) ?? this.keyOf(obsId);
+    const input = {
+      id: obsId,
+      project_id: st.projectId,
+      key,
+      vec,
+      layout: deriveLayoutKey(JSON.parse(r.description_json), key),
+      visual: st.visuals.get(obsId) ?? this.visualOf(obsId),
+    };
+    const prev = one<{ id: string }>(
+      this.db,
+      'SELECT id FROM observations WHERE session_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT 1',
+      r.session_id,
+      r.rowid,
+    );
+    this.guard(st.projectId, () => {
+      st.pairs.delete(obsId);
+      const decision = st.decide(input, withScrollPrediction(hint, JSON.parse(r.scroll_json), prev?.id ?? null), this.d.embedderConfig());
+      const { screen_id, created } = st.applyDecision(input, decision, hint);
+      const drv = this.newDerivation(st.projectId, 'incremental');
+      const fresh = created ? st.screens.get(screen_id) : undefined;
+      if (fresh) this.writeScreen(st, fresh, drv.id);
+      this.writeMember(obsId, st, drv.id);
+      if (st.pairs.has(obsId)) this.writePair(st, obsId, drv.id);
+      else this.db.prepare('DELETE FROM uncertain_pairs WHERE observation_id = ?').run(obsId);
+      this.refreshScreenStats([old.id, screen_id], drv.id);
+      this.afterObservationAssigned(r, drv.id);
+      this.epoch++;
+      this.published(drv);
+    });
+    const later =
+      one(this.db, 'SELECT 1 FROM observations WHERE rowid > ? AND project_id = ? LIMIT 1', r.rowid, st.projectId) ??
+      one(
+        this.db,
+        'SELECT 1 FROM corrections WHERE project_id = ? AND undone_at IS NULL AND after_observation_rowid >= ? LIMIT 1',
+        st.projectId,
+        r.rowid,
+      );
+    if (later) this.rebuilds.later(st.projectId, (reason) => this.runRebuild(st.projectId, reason));
+    return true;
+  }
+
+  /** Whether a deferred rebuild is waiting for this project. */
+  rebuildPending(projectId: string): boolean {
+    return this.rebuilds.pending(projectId);
   }
 
   // ------------------------------------------------------------------------------------------- steps
@@ -775,7 +844,7 @@ export class MapEngine {
     if (step.tool === 'act') await this.refreshFlowsAsync(step.project_id, [normaliseAction(step.instruction)]);
   }
 
-  private afterObservationAssigned(obs: ScreenObservation, drvId: string): void {
+  private afterObservationAssigned(obs: Pick<ScreenObservation, 'step_id'>, drvId: string): void {
     const step = one<{ id: string; session_id: string; seq: number }>(
       this.db,
       'SELECT id, session_id, seq FROM steps WHERE id = ?',
@@ -943,109 +1012,46 @@ export class MapEngine {
   // ------------------------------------------------------------------------------------------- rebuild
 
   /** Delete the derived layer and replay all raw data. Embeds anything not yet embedded with the current model. */
-  async rebuild(projectId: string, reason: Derivation['reason'] = 'manual'): Promise<Derivation> {
+  /** Replay the project's observations from raw. Requests coalesce (`RebuildQueue`). */
+  rebuild(projectId: string, reason: Derivation['reason'] = 'manual'): Promise<Derivation> {
+    return this.rebuilds.run(projectId, reason, (r) => this.runRebuild(projectId, r));
+  }
+
+  private async runRebuild(projectId: string, reason: Derivation['reason']): Promise<Derivation> {
     this.rekey(projectId);
-    const model = this.d.embedder.model;
-    const stale = all<Pick<RowOf<'observations'>, 'rowid' | 'id' | 'canonical_text'>>(
-      this.db,
-      'SELECT o.rowid, o.id, o.canonical_text FROM observations o LEFT JOIN vec_observations v ON v.rowid = o.rowid WHERE o.project_id = ? AND (o.embedding_model IS NOT ? OR v.rowid IS NULL)',
-      projectId,
-      model,
-    );
-    if (stale.length > 0) {
-      const vecs = await this.d.embedder.embed(stale.map((r) => r.canonical_text));
-      this.db.transaction(() => {
-        stale.forEach((r, i) => {
-          this.db.prepare('DELETE FROM vec_observations WHERE rowid = ?').run(BigInt(r.rowid));
-          this.db
-            .prepare('INSERT INTO vec_observations (rowid, project_id, embedding) VALUES (?, ?, ?)')
-            .run(BigInt(r.rowid), projectId, vecs[i]!);
-          this.db.prepare('UPDATE observations SET embedding_model = ? WHERE rowid = ?').run(model, r.rowid);
-        });
-      })();
-    }
+    await embedStale(this.db, this.d.embedder, projectId);
     await this.ensureIntentVecs(projectId);
     await this.ensureVisuals(projectId);
-
     let drv!: Derivation;
     this.db.transaction(() => {
       drv = this.newDerivation(projectId, reason);
-      const cfg = this.d.embedderConfig();
-      const st = new MatchState(projectId);
-      const obsRows = all<
-        Pick<
-          RowOf<'observations'>,
-          'rowid' | 'id' | 'session_id' | 'scroll_json' | 'description_json' | 'key_area' | 'key_kind' | 'key_overlay'
-        > &
-          Pick<RowOf<'observation_hints'>, 'grey_choice'> & {
-            embedding: Buffer;
-            predicted_anchor_observation_id: string | null;
-            grey_choice_anchor_observation_id: string | null;
-            visual: Buffer | null;
-          }
-      >(
-        this.db,
-        `SELECT o.rowid AS rowid, o.id, o.session_id, o.scroll_json, o.description_json, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
-                h.grey_choice, h.grey_choice_anchor_observation_id, ov.signature AS visual
-           FROM observations o JOIN vec_observations v ON v.rowid = o.rowid
-           LEFT JOIN observation_hints h ON h.observation_id = o.id
-           LEFT JOIN observation_visuals ov ON ov.observation_id = o.id AND ov.version = ${VISUAL_VERSION}
-          WHERE o.project_id = ? ORDER BY o.rowid`,
-        projectId,
-      );
-      const corrections = all<RowOf<'corrections'>>(
-        this.db,
-        'SELECT * FROM corrections WHERE project_id = ? AND undone_at IS NULL ORDER BY after_observation_rowid, created_at, id',
-        projectId,
-      ).map((r) => ({ after: r.after_observation_rowid as number, c: { ...r, change: JSON.parse(r.change_json) } as MapCorrection }));
-      let ci = 0;
-      const lastObsOfSession = new Map<string, string>();
-      for (const r of obsRows) {
-        while (ci < corrections.length && corrections[ci]!.after < r.rowid) st.applyCorrection(corrections[ci++]!.c);
-        const key: IdentityKey = { area: r.key_area, kind: r.key_kind as IdentityKey['kind'], overlay: r.key_overlay };
-        const input = {
-          id: r.id,
-          project_id: projectId,
-          key,
-          vec: blobToVec(r.embedding),
-          layout: deriveLayoutKey(JSON.parse(r.description_json), key),
-          visual: r.visual ? new Uint8Array(r.visual as Buffer) : null,
-        };
-        const hint: Hint | null =
-          r.predicted_anchor_observation_id || r.grey_choice
-            ? {
-                predicted_anchor_observation_id: r.predicted_anchor_observation_id,
-                grey_choice: r.grey_choice as Hint['grey_choice'],
-                grey_choice_anchor_observation_id: r.grey_choice_anchor_observation_id,
-              }
-            : null;
-        const prev = lastObsOfSession.get(r.session_id) ?? null;
-        lastObsOfSession.set(r.session_id, r.id);
-        const decision: Decision = st.decide(input, withScrollPrediction(hint, JSON.parse(r.scroll_json), prev), cfg);
-        st.applyDecision(input, decision, hint);
-      }
-      while (ci < corrections.length) st.applyCorrection(corrections[ci++]!.c);
-
+      const st = replayProject(this.db, projectId, this.d.embedderConfig());
       this.clearDerived(projectId);
       this.epoch++;
-      for (const s of st.screens.values()) this.writeScreen(st, s, drv.id);
-      for (const obsId of st.members.keys()) this.writeMember(obsId, st, drv.id);
-      // Resolved pairs first: an open pair for a pair of screens the user already decided is not asked again.
-      const resolved = new Set(
-        all<{ observation_id: string }>(this.db, 'SELECT observation_id FROM pair_resolutions WHERE project_id = ?', projectId).map(
-          (r) => r.observation_id,
-        ),
-      );
-      const pairIds = [...st.pairs.keys()];
-      for (const obsId of pairIds.filter((o) => resolved.has(o))) this.writePair(st, obsId, drv.id);
-      for (const obsId of pairIds.filter((o) => !resolved.has(o))) this.writePair(st, obsId, drv.id);
-      this.refreshScreenStats([...st.screens.keys()], drv.id);
-      const steps = all<{ id: string }>(this.db, 'SELECT id FROM steps WHERE project_id = ? ORDER BY rowid', projectId).map((r) => r.id);
-      this.refreshEdges(steps, drv.id);
-      this.recomputeFlows(projectId, drv.id);
+      this.writeAll(st, drv.id);
       this.states.set(projectId, st);
     })();
     return this.published(drv);
+  }
+
+  /** Write a replayed state: screens, members, pairs, stats, edges and flows. */
+  private writeAll(st: MatchState, drvId: string): void {
+    const projectId = st.projectId;
+    for (const s of st.screens.values()) this.writeScreen(st, s, drvId);
+    for (const obsId of st.members.keys()) this.writeMember(obsId, st, drvId);
+    // Resolved pairs first: an open pair for a pair of screens the user already decided is not asked again.
+    const resolved = new Set(
+      all<{ observation_id: string }>(this.db, 'SELECT observation_id FROM pair_resolutions WHERE project_id = ?', projectId).map(
+        (r) => r.observation_id,
+      ),
+    );
+    const pairIds = [...st.pairs.keys()];
+    for (const obsId of pairIds.filter((o) => resolved.has(o))) this.writePair(st, obsId, drvId);
+    for (const obsId of pairIds.filter((o) => !resolved.has(o))) this.writePair(st, obsId, drvId);
+    this.refreshScreenStats([...st.screens.keys()], drvId);
+    const steps = all<{ id: string }>(this.db, 'SELECT id FROM steps WHERE project_id = ? ORDER BY rowid', projectId).map((r) => r.id);
+    this.refreshEdges(steps, drvId);
+    this.recomputeFlows(projectId, drvId);
   }
 
   private clearDerived(projectId: string): void {
@@ -1514,21 +1520,5 @@ function pairFromRowStrict(r: RowOf<'uncertain_pairs'>): UncertainPair {
     resolution_correction_id: r.resolution_correction_id,
     created_at: r.created_at,
     derivation_id: r.derivation_id,
-  };
-}
-
-/**
- * A scrolled view stays the screen it was scrolled on (decision M6, spec §22): an observation captured scrolled
- * gets the session's previous observation as its route prediction, unless the agent predicted something. Derived
- * from raw data on every replay (not stored), so old data gets it on rebuild too. `decide` accepts it only when
- * area and overlay agree.
- */
-function withScrollPrediction(hint: Hint | null, scroll: ScreenObservation['scroll'], prevObservationId: string | null): Hint | null {
-  const scrolled = (scroll.vertical ?? 0) > 0 || (scroll.horizontal ?? 0) > 0;
-  if (!scrolled || !prevObservationId || hint?.predicted_anchor_observation_id) return hint;
-  return {
-    predicted_anchor_observation_id: prevObservationId,
-    grey_choice: hint?.grey_choice ?? null,
-    grey_choice_anchor_observation_id: hint?.grey_choice_anchor_observation_id ?? null,
   };
 }

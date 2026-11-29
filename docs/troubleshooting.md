@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Troubleshooting
@@ -76,7 +76,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent containe
 | Control exits with `the disk holding … is full` | Free space on the data volume, or move the data dir to a bigger disk. |
 | Health: Control `fail` with `<TASK> failing since …` | A periodic task (queue tick, heartbeats, findings sweep) keeps failing; control stays up and retries. `SQLITE_FULL`: free disk space. Otherwise: `docker compose -f deploy/docker-compose.yml logs control \| grep "periodic task failed"`. |
 | Too few or too many lines in `docker compose logs control`, `docker compose logs agent` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` only when their status changes. |
-| Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
+| Health: Control `fail` with `uploads refused: blob storage is full` or `disk almost full`; agent logs the same; screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent retries the upload; screenshots still waiting when its job container ends are lost. Control logs one `request failed` line with status `507` a minute, with `repeats`. The row warns from 90 % of the quota. |
 | Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
 | Agent logs `blob upload: <N> waiting (upload of blob <SHA> timed out after 60 s)` | Control or the network to it is slow. Each upload gives up after 60 s, and the agent goes on with the next screenshot. It tries the rest again every 30 s. Screenshots still waiting when the agent stops are uploaded after its next start. |
 
@@ -96,6 +96,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent containe
 | Health → Agents: "job `<JOB_ID>` on `<AGENT>`: no step for N min" | The agent is connected, but the job made no step for over 10 minutes (a hung brain or browser). Open Live to see the last step. Then stop the job on the Queue page, and read the agent log: `docker logs --tail 100 <AGENT_CONTAINER>`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
+| An agent container exits with code 2; its log says `control rejected this agent (close <CODE>): <REASON>; exiting` | Control closed the agent's socket with a code reconnecting can't fix: `4001` bad token, `4002` unsupported version, `4005` token revoked. Give the agent a valid token (or update its image for `4002`), then start it again. |
 
 ## Vision model
 
@@ -120,7 +121,7 @@ Same for all three modes:
 | Job fails: `cannot assign: …` and the run ends `failed` | The job couldn't be handed to an agent: its persona was removed, or the vision endpoint isn't configured. Fix the setting named in the message, then start the run again. |
 | Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Timeouts**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
 | Job waits with `rejected by N agents: …`, or fails with `rejected by every agent (3): …` | Agents refuse the job, and the message says why. A job that 3 different agents refuse fails. Fix what the reason names (for example the agent version, or a missing plan), then start it again. |
-| Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed`) | The agent went away mid-job. The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
+| Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed`) | The agent went away mid-job and didn't reconnect within 10 minutes (after a control restart, 10 minutes from the restart). The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
 | A job goes back to the queue: `lost its agent N time(s): host <NAME> offline for more than 3 min` | Its host went offline mid-job. The job starts again on another host. Check that host with `docker logs roverqa-host`. |
 | Job fails: `lost its agent 3 times: …` | The job's agent was lost 3 times: its host went offline, its container did not start or never appeared, or the agent restarted without it. The reason after the colon is the last loss. Fix that host or agent (`docker logs roverqa-host`), then start the run again. These losses do not count as rejections. |
 | Agent log: `control error on <METHOD>: …`, and steps show screen method `control_error` | Control answered a memory call (identify, recall, route, steering) with an error. The agent keeps going without that answer, and an unidentified screen is matched when its step arrives. Check control's log at the same time: it is a bug to report, not a network problem. |
