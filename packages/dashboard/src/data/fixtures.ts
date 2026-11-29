@@ -36,7 +36,7 @@ import {
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
-import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
+import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { deepMerge } from './merge.js';
 
 export interface FixtureOptions {
@@ -938,7 +938,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     listFindings: (a) => {
       const page = paginate(listedFindings(a.query), a.query);
-      return { ...page, items: page.items.map((f) => findingSummary(f)) };
+      return { ...page, items: page.items.map((f) => findingSummary(f, fixtureReporter(data, f))) };
     },
     listFindingPaths: (a) => {
       const page = paginate(listedFindings(a.query), a.query);
