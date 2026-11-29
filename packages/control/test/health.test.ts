@@ -1,5 +1,7 @@
 // Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
 // embedder. No network.
+
+import { createHash } from 'node:crypto';
 import { HealthReport, HealthSummary, type Host, type LiveEvent, MIN_VISION_CONTEXT_TOKENS, VisionEndpoint } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAppSecret } from '../src/github/app/credentials.js';
@@ -66,6 +68,8 @@ function vllm(over: { maxLen?: number | null; reasoning?: string; models?: strin
     },
   };
 }
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 let t: ReturnType<typeof testControl>;
 /** What control logged in the current test (setup() captures it). */
@@ -598,7 +602,7 @@ describe('health log', () => {
 });
 
 describe('Claude token check', () => {
-  it('warns when the secret is missing, validates once and caches by token', async () => {
+  it('warns when the secret is missing, validates once and caches by the secret reference', async () => {
     const { deps, put, validations, clock } = setup({});
     const missing = await checkBrainToken(deps, null, 60_000);
     expect(missing.result.status).toBe('warn');
@@ -613,11 +617,29 @@ describe('Claude token check', () => {
     clock.advance(61_000);
     await checkBrainToken(deps, first.cache, 60_000);
     expect(validations).toHaveLength(2);
-    // A new token is validated right away.
-    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
-    await checkBrainToken(deps, first.cache, 60_000);
-    expect(validations).toHaveLength(3);
+    // The cache holds the reference, nothing derived from the token (a write to the secret drops it: HealthService).
+    expect(Object.keys(first.cache!).sort()).toEqual(['at', 'ref', 'result']);
+    expect(first.cache!.ref).toBe('secret:CLAUDE_CODE_OAUTH_TOKEN');
     expect(JSON.stringify(first)).not.toContain('tokenvalue');
+    expect(JSON.stringify(first)).not.toContain(sha256('sk-ant-oat01-tokenvalue-xyz'));
+  });
+
+  it('a write to the token secret validates again at once, even with the same value', async () => {
+    const { put, validations } = setup({});
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    await t.ctl.health.run('brain');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(1);
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(2);
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(3);
+    // A write to another secret keeps the cache.
+    put('OTHER_SECRET', 'other-value');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(3);
   });
 
   it('fails a rejected token and shows unknown when it cannot validate', async () => {
@@ -676,6 +698,34 @@ describe('Claude token row fed by jobs', () => {
     put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-new-5678');
     await t.ctl.health.run('brain');
     expect(brainRow().status).toBe('unknown');
+  });
+
+  it('clears on any write to the token secret, and keeps nothing derived from the token', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    const token = 'sk-ant-oat01-old-1234';
+    put('CLAUDE_CODE_OAUTH_TOKEN', token);
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(AUTH_FAIL) });
+    const state = JSON.stringify((t.ctl.health as unknown as { brainFailure: unknown }).brainFailure);
+    expect(state).toContain('secret:CLAUDE_CODE_OAUTH_TOKEN');
+    expect(state).not.toContain(sha256(token));
+    expect(JSON.stringify(logs)).not.toContain(sha256(token));
+    // Writing a secret nothing else uses keeps the failure; writing the token again (same value) clears it.
+    put('OTHER_SECRET', 'other-value');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('fail');
+    put('CLAUDE_CODE_OAUTH_TOKEN', token);
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('unknown');
+  });
+
+  it('clears when the token secret is deleted', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-old-1234');
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(AUTH_FAIL) });
+    expect(brainRow().status).toBe('fail');
+    t.ctl.secrets.deleteSecret('CLAUDE_CODE_OAUTH_TOKEN', true);
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('warn');
   });
 });
 
