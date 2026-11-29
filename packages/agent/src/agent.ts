@@ -7,7 +7,7 @@ import type { ControlLink } from './host/link.js';
 import { type JobResult, JobRunner } from './job.js';
 import { BrowserHands } from './runtime/browser.js';
 import { BlobUploader } from './transport/blobs.js';
-import { ControlClient, type DurableControlFrame, type HeartbeatPayload } from './transport/client.js';
+import { ControlClient, type DurableControlFrame, type HeartbeatPayload, OfflineError } from './transport/client.js';
 import { DurableOutbox } from './transport/outbox.js';
 import { JobSecrets } from './util/secrets.js';
 import { VisionClient } from './vision/client.js';
@@ -85,6 +85,51 @@ export async function letGoWithin(abandoned: Promise<void>, ms: number): Promise
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Control closed the socket with a code reconnecting can't fix (bad or revoked token, unsupported version). */
+export class AgentRejectedError extends Error {
+  constructor(
+    readonly code: number,
+    readonly reason: string,
+  ) {
+    super(`control rejected this agent (close ${code}): ${reason}`);
+    this.name = 'AgentRejectedError';
+  }
+}
+
+/**
+ * A fatal close ends the process (non-zero): a container that idles with a dead token looks healthy forever. `end`
+ * stops the job and lets runAgent return; `error` is then set. A `reject` frame comes before its close, so a failed
+ * first connect is logged as "retrying" only for a plain disconnect: the close decides.
+ */
+function watchFatalClose(client: ControlClient, log: Logger, end: () => void): { readonly error: AgentRejectedError | null } {
+  const state: { error: AgentRejectedError | null } = { error: null };
+  client.on('fatal', (f: { code: number; reason: string }) => {
+    state.error = new AgentRejectedError(f.code, f.reason);
+    log('error', `${state.error.message}; exiting`);
+    end();
+  });
+  return state;
+}
+
+/** At exit: give control a moment to ack and blobs to upload (both bounded; what's left is resent next start). */
+async function flushAndClose(
+  client: ControlClient,
+  outbox: DurableOutbox,
+  blobs: BlobUploader,
+  log: Logger,
+  fatal: AgentRejectedError | null,
+): Promise<void> {
+  if (fatal) {
+    // Nothing more reaches control with this token: the buffer stays on disk for an agent that is let in again.
+    await client.close();
+    throw fatal;
+  }
+  const t0 = Date.now();
+  while (outbox.pendingCount > 0 && client.online && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 100));
+  if (!(await blobs.drainWithin(30_000))) log('warn', `blob upload: ${blobs.pending} waiting at exit; uploaded after the next start`);
+  await client.close();
 }
 
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
@@ -256,15 +301,15 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   process.once('SIGINT', stopAll);
   process.once('SIGTERM', stopAll);
 
+  const fatal = watchFatalClose(client, o.log, () => {
+    job?.stop(0);
+    resolveDone?.();
+  });
   await client.connect().catch((e) => {
-    o.log('warn', `first connect failed: ${errorMessage(e)}; retrying in the background`);
+    if (!fatal.error)
+      o.log('warn', `first connect failed: ${errorMessage(e)}${e instanceof OfflineError ? '; retrying in the background' : ''}`);
   });
   await finished;
-  // Give control a moment to ack the last frames; they stay on disk otherwise and are resent next start.
-  const t0 = Date.now();
-  while (outbox.pendingCount > 0 && client.online && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 100));
-  // Bounded: blobs that don't make it stay in the buffer and are uploaded after the next start.
-  if (!(await blobs.drainWithin(30_000))) o.log('warn', `blob upload: ${blobs.pending} waiting at exit; uploaded after the next start`);
-  await client.close();
+  await flushAndClose(client, outbox, blobs, o.log, fatal.error);
   return lastResult;
 }
