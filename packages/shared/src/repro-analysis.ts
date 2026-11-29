@@ -15,6 +15,7 @@ import {
   CandidateLayer,
   type Finding,
   FindingStatus,
+  type FindingSummary,
   HypothesisStatus,
   ReproHypothesis,
   ReproLayer,
@@ -190,4 +191,21 @@ export function reproLogEntry(f: Finding): ReproLogEntry | null {
     metrics: a.metrics,
     hypotheses: a.hypotheses,
   };
+}
+
+/**
+ * Where a finding stands in the repro cause analysis, for badges and filters: the winning layer when done,
+ * `analysing` while queued or running, `not_analysed` for a confirmed or filed finding without an analysis (or whose
+ * analysis gave up with an error), null for findings the analysis doesn't apply to (not confirmed yet, rejected, ...).
+ */
+export type ReproLayerState = ReproLayer | 'analysing' | 'not_analysed';
+export const REPRO_STATE_UI: Record<'analysing' | 'not_analysed', { label: string }> = {
+  analysing: { label: 'Finding the shortest path' },
+  not_analysed: { label: 'Not analysed yet' },
+};
+export function reproLayerState(f: Pick<FindingSummary, 'status' | 'repro_analysis'>): ReproLayerState | null {
+  const a = f.repro_analysis;
+  if (a?.status === 'done' && a.layer) return a.layer;
+  if (a && (a.status === 'queued' || a.status === 'running')) return 'analysing';
+  return f.status === 'confirmed' || f.status === 'filed' ? 'not_analysed' : null;
 }
