@@ -12228,6 +12228,12 @@
                 "type": "null"
               }
             ]
+          },
+          "output_tail": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
