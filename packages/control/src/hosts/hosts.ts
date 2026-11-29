@@ -12,6 +12,7 @@ import {
   type AgentContainer,
   type CreateHostRequest,
   type DoctorCheck,
+  freeSlots,
   type Host,
   type HostControlMessage,
   type HostDocker,
@@ -744,16 +745,13 @@ export class Hosts {
 
   /** Hosts that take jobs (online, not draining), with their slots and how many are free. */
   private schedulable(): { id: string; max: number; free: number }[] {
-    return (
-      all<RowOf<'hosts'>>(
-        this.d.db,
-        "SELECT * FROM hosts WHERE platform = 'docker' AND revoked_at IS NULL AND draining = 0 ORDER BY created_at, id",
-      )
-        .map((r) => ({ r, h: this.view(r) }))
-        .filter(({ h }) => h.status === 'online')
-        // Containers of finished jobs still count until they are gone: never more than max_agents containers.
-        .map(({ r, h }) => ({ id: r.id as string, max: h.max_agents, free: Math.max(0, h.max_agents - this.slots(r.id).length) }))
-    );
+    return all<RowOf<'hosts'>>(
+      this.d.db,
+      "SELECT * FROM hosts WHERE platform = 'docker' AND revoked_at IS NULL AND draining = 0 ORDER BY created_at, id",
+    )
+      .map((r) => ({ r, h: this.view(r) }))
+      .filter(({ h }) => h.status === 'online')
+      .map(({ r, h }) => ({ id: r.id as string, max: h.max_agents, free: freeSlots(h) }));
   }
 
   /** Hosts that can take a job now, most free slots first. */
