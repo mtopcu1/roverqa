@@ -21427,6 +21427,11 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "health_calls": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -21437,7 +21442,8 @@
                 "vision_input_tokens",
                 "vision_output_tokens",
                 "cost_usd",
-                "steps"
+                "steps",
+                "health_calls"
               ],
               "additionalProperties": false
             }
