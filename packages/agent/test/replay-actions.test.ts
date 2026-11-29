@@ -57,8 +57,8 @@ describe.skipIf(!hasChromium)('replay on a real page', () => {
     await page.close();
   });
 
-  const events = () => page.evaluate(() => (window as unknown as { events: string[] }).events);
-  const scroll = () => page.evaluate(() => [window.scrollX, window.scrollY]);
+  const events = () => page.evaluate('window.events') as Promise<string[]>;
+  const scroll = () => page.evaluate('[window.scrollX, window.scrollY]') as Promise<number[]>;
   const field = () => page.inputValue('#field');
 
   it('Tap is one left click, not a double click', async () => {
