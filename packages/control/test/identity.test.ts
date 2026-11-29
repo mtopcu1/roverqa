@@ -1,10 +1,13 @@
 // Spec §22 map fixes: identity keys exclude theme, scroll position and content values, and old data re-derives.
-import type { ScreenObservation } from '@roverqa/shared';
+import { projectKeyContext, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/migrate.js';
 import { sameKey } from '../src/map/state.js';
 import { deriveIdentityKey, normaliseArea, normaliseOverlay, stripContent } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
+
+/** No project name: nothing in the area is the app's own name. */
+const NO_APP = projectKeyContext(null);
 
 function derivedSnapshot(db: Db) {
   const q = (sql: string) => db.prepare(sql).all() as Record<string, unknown>[];
@@ -68,20 +71,22 @@ describe('identity keys v2 (spec §22)', () => {
     const d = { app_area: 'Sample App', nav_selected: 'Members', title: 'Members' };
     expect(normaliseArea(d, { appNames: ['Sample App'] })).toBe('members');
     expect(normaliseArea({ ...d, nav_selected: null }, { appNames: ['sample app'] })).toBe('members');
-    expect(normaliseArea({ app_area: 'App', nav_selected: null, title: null })).toBe('app');
+    expect(normaliseArea({ app_area: 'App', nav_selected: null, title: null }, NO_APP)).toBe('app');
     // The app's brand without the project name's suffix still counts as the app name.
     expect(normaliseArea({ app_area: 'Sample', nav_selected: 'Board', title: null }, { appNames: ['Sample App staging'] })).toBe('board');
     expect(normaliseArea({ app_area: 'Board', nav_selected: null, title: null }, { appNames: ['Sample App staging'] })).toBe('board');
     expect(normaliseArea({ app_area: 'Sample App', nav_selected: 'Board', title: null }, { appNames: ['SampleApp demo'] })).toBe('board');
-    expect(normaliseArea({ app_area: 'Auth Screen', nav_selected: null, title: null })).toBe('auth');
-    expect(normaliseArea({ app_area: 'Members Section', nav_selected: null, title: null })).toBe('members');
-    expect(normaliseArea({ app_area: 'Tasks List', nav_selected: null, title: null })).toBe('tasks');
-    expect(normaliseArea({ app_area: 'Dashboard', nav_selected: null, title: null })).toBe('dashboard');
+    expect(normaliseArea({ app_area: 'Auth Screen', nav_selected: null, title: null }, NO_APP)).toBe('auth');
+    expect(normaliseArea({ app_area: 'Members Section', nav_selected: null, title: null }, NO_APP)).toBe('members');
+    expect(normaliseArea({ app_area: 'Tasks List', nav_selected: null, title: null }, NO_APP)).toBe('tasks');
+    expect(normaliseArea({ app_area: 'Dashboard', nav_selected: null, title: null }, NO_APP)).toBe('dashboard');
   });
 
   it('scroll position is not part of the key', () => {
     const o = fixtures().observations[0]!;
-    expect(deriveIdentityKey(o.description)).toEqual(deriveIdentityKey({ ...o.description, more_content: { below: false, right: false } }));
+    expect(deriveIdentityKey(o.description, NO_APP)).toEqual(
+      deriveIdentityKey({ ...o.description, more_content: { below: false, right: false } }, NO_APP),
+    );
   });
 
   it('dirty descriptions ingest to the same map as clean ones', async () => {
@@ -146,6 +151,6 @@ describe('stored descriptions from older agents', () => {
     'Rename label “Bug” – confirm',
   ])('%s', (raw) => {
     const desc = (overlay: string) => ({ ...fixtures().observations[0]!.description, overlay });
-    expect(sameKey(deriveIdentityKey(desc(oldAgentOverlay(raw))), deriveIdentityKey(desc(raw)))).toBe(true);
+    expect(sameKey(deriveIdentityKey(desc(oldAgentOverlay(raw)), NO_APP), deriveIdentityKey(desc(raw), NO_APP))).toBe(true);
   });
 });

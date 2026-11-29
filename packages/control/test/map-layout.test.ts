@@ -1,13 +1,16 @@
 // Regression: the board filtered to another project (reached via Projects › Detail) is the same screen as the board,
 // not "Board › Dashboard (2)". Its heading is the project's name, which pulls the embedding below the grey-zone floor;
 // the layout key (structure without title or content) keeps it on the board. Plus the one-time merge for old maps.
-import type { ScreenDescription, ScreenObservation } from '@roverqa/shared';
+import { projectKeyContext, type ScreenDescription, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { normalise, TableEmbedder } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
 import { MatchState } from '../src/map/state.js';
 import { deriveCanonicalText, deriveIdentityKey, deriveLayoutKey, layoutVariant } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
+
+/** No project name: nothing in the area is the app's own name. */
+const NO_APP = projectKeyContext(null);
 
 const DIMS = 384;
 function vec(c: number, axis = 1): Float32Array {
@@ -63,7 +66,7 @@ function setup() {
   let n = 0;
   const obs = (description: ScreenDescription, v: Float32Array): ScreenObservation => {
     n++;
-    const key = deriveIdentityKey(description);
+    const key = deriveIdentityKey(description, NO_APP);
     const text = deriveCanonicalText(description, key);
     table.set(text, v);
     return {
@@ -85,15 +88,15 @@ describe('layout key: filtered and query variants are one screen', () => {
   it('layout key ignores the title and content, and refuses titles that name a tab', () => {
     const a = board('Website redesign');
     const b = board('Mobile app');
-    const key = deriveIdentityKey(a);
+    const key = deriveIdentityKey(a, NO_APP);
     expect(deriveLayoutKey(a, key)).not.toBeNull();
-    expect(deriveLayoutKey(a, key)).toBe(deriveLayoutKey({ ...b, counters: ['12 tasks'] }, deriveIdentityKey(b)));
+    expect(deriveLayoutKey(a, key)).toBe(deriveLayoutKey({ ...b, counters: ['12 tasks'] }, deriveIdentityKey(b, NO_APP)));
     // The nav item as title ("Board" on the board) is the area, still a layout.
     expect(deriveLayoutKey(board('Board'), key)).toBe(deriveLayoutKey(a, key));
     // Another region set is another layout.
     expect(deriveLayoutKey({ ...a, regions: ['header', 'left sidebar', 'main list'] }, key)).not.toBe(deriveLayoutKey(a, key));
     // Title = a tab label: the title names the screen, no layout key.
-    expect(deriveLayoutKey(settings('Profile'), deriveIdentityKey(settings('Profile')))).toBeNull();
+    expect(deriveLayoutKey(settings('Profile'), deriveIdentityKey(settings('Profile'), NO_APP))).toBeNull();
     // Too thin to vouch for identity.
     expect(deriveLayoutKey({ ...a, primary_controls: [], elements: [] }, key)).toBeNull();
     expect(layoutVariant(a, board('Board'))).toBe('Website redesign');
