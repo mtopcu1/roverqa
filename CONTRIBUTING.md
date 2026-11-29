@@ -49,6 +49,34 @@ CI runs these on every pull request. Run them locally before you push.
 
 `pnpm lint:fix` fixes most lint and format issues.
 
+### Quality gates
+
+The `gates` job keeps code quality from drifting back. Each gate is a **ratchet**: today's numbers are a baseline committed under `scripts/ci/baselines/`, and the job fails only when a pull request makes one worse. Getting better never fails; lower the baseline in the same pull request to keep the gain.
+
+| Gate | Command (bash, repo root) | Fails when | Baseline |
+|---|---|---|---|
+| Import cycles and package boundaries | `pnpm gate:deps` | A new import cycle, or a package imports another package's code: the dashboard imports control, agent or host; agent or host imports control; any package imports a package other than `@roverqa/shared`; or a file reaches into another package by relative path. Rules in `.dependency-cruiser.cjs` | `depcruise-known.json` (the violations that existed when the gate was added) |
+| Duplication | `pnpm gate:dup` | More clones, or more duplicated lines, than the baseline: jscpd over `packages/*/src`, at least 12 lines and 90 tokens, tests and `dashboard/src/data/fixtures.ts` left out (`.jscpd.json`) | `duplication.json` |
+
+Change a baseline on purpose, for example after fixing a cycle or when a copy must stay:
+
+1. Regenerate the baseline (bash, repo root):
+
+   ```bash
+   pnpm gate:<GATE>:baseline
+   ```
+
+   - `<GATE>`: `deps`. For duplication, run `node scripts/ci/duplication.mjs --update`.
+
+2. Check it works: `pnpm gate:<GATE>` passes. Commit the changed file under `scripts/ci/baselines/` and say in the pull request why the number went up.
+
+| Problem | Fix |
+|---|---|
+| `error no-circular: a.ts → b.ts → a.ts` | Move what both files need into a third module that imports neither. |
+| `error only-shared-is-shared` or `no-relative-cross-package` | Move the code both packages need into `packages/shared` (a contract change: its own PR first) and import it as `@roverqa/shared`. |
+| `duplication: clones: 2 (baseline 1)` | The log lists each clone as `file:lines = file:lines`. Factor the repeated code into one function. |
+| A gate passes locally but fails in CI | Merge `origin/main` first: the baseline is compared with your branch merged into `main`. |
+
 ### Where CI runs
 
 By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back. They apply only to pull requests from branches of this repository: a pull request from a fork always runs on GitHub-hosted runners.
@@ -62,7 +90,7 @@ By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository varia
 
 | Variable | Jobs | Example value |
 |---|---|---|
-| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `links`, `private-terms`, `gitleaks`, the docs jobs and the mutation `gate` | `["self-hosted","<LABEL>"]` |
+| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `gates`, `links`, `private-terms`, `gitleaks`, the docs jobs and the mutation `gate` | `["self-hosted","<LABEL>"]` |
 | `RQ_RUNS_ON_E2E` | `e2e` only | `["self-hosted","<E2E_LABEL>"]` |
 
 - `<LABEL>`: a label every runner in the pool has.

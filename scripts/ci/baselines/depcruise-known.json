@@ -1,0 +1,860 @@
+[
+  {
+    "type": "dependency",
+    "from": "packages/dashboard/src/components/evidence/ReproPdfButton.tsx",
+    "to": "packages/control/src/github/repro-pdf.ts",
+    "unresolvedTo": "../../../../control/src/github/repro-pdf.js",
+    "dependencyTypes": [
+      "local",
+      "dynamic-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "dashboard-imports-backend"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/context.ts",
+    "unresolvedTo": "../../../packages/control/src/context.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/db/migrate.ts",
+    "unresolvedTo": "../../../packages/control/src/db/migrate.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/embedder/index.ts",
+    "unresolvedTo": "../../../packages/control/src/embedder/index.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/fixtures.ts",
+    "unresolvedTo": "../../../packages/control/src/fixtures.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/http/app.ts",
+    "unresolvedTo": "../../../packages/control/src/http/app.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/seed.ts",
+    "unresolvedTo": "../../../packages/control/src/seed.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/store/rows.ts",
+    "unresolvedTo": "../../../packages/control/src/store/rows.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "e2e/scale/bench/bench.ts",
+    "to": "packages/control/src/util/clock.ts",
+    "unresolvedTo": "../../../packages/control/src/util/clock.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "e2e-relative-package"
+    }
+  },
+  {
+    "type": "cycle",
+    "from": "packages/agent/src/job.ts",
+    "to": "packages/agent/src/repro/index.ts",
+    "unresolvedTo": "./repro/index.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/agent/src/repro/index.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/agent/src/job.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/context.ts",
+    "to": "packages/control/src/http/handlers.ts",
+    "unresolvedTo": "./http/handlers.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/credentials/http.ts",
+    "to": "packages/control/src/http/app.ts",
+    "unresolvedTo": "../http/app.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/credentials/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/health/http.ts",
+    "to": "packages/control/src/http/app.ts",
+    "unresolvedTo": "../http/app.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/health/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/hosts/handlers.ts",
+    "to": "packages/control/src/http/app.ts",
+    "unresolvedTo": "../http/app.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/hosts/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/app.ts",
+    "to": "packages/control/src/context.ts",
+    "unresolvedTo": "../context.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/app.ts",
+    "to": "packages/control/src/http/csrf.ts",
+    "unresolvedTo": "./csrf.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/csrf.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/app.ts",
+    "to": "packages/control/src/http/github-app.ts",
+    "unresolvedTo": "./github-app.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/github-app.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/app.ts",
+    "to": "packages/control/src/http/handlers.ts",
+    "unresolvedTo": "./handlers.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/csrf.ts",
+    "to": "packages/control/src/context.ts",
+    "unresolvedTo": "../context.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/credentials/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/csrf.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/github-app.ts",
+    "to": "packages/control/src/context.ts",
+    "unresolvedTo": "../context.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/github-app.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/handlers.ts",
+    "to": "packages/control/src/credentials/http.ts",
+    "unresolvedTo": "../credentials/http.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/credentials/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/handlers.ts",
+    "to": "packages/control/src/health/http.ts",
+    "unresolvedTo": "../health/http.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/health/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/handlers.ts",
+    "to": "packages/control/src/hosts/handlers.ts",
+    "unresolvedTo": "../hosts/handlers.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/hosts/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/http/handlers.ts",
+    "to": "packages/control/src/usage/http.ts",
+    "unresolvedTo": "../usage/http.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/usage/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/usage/http.ts",
+    "to": "packages/control/src/http/app.ts",
+    "unresolvedTo": "../http/app.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/http/app.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/context.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/http/handlers.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/usage/http.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/control/src/ws/hub.ts",
+    "to": "packages/control/src/ws/rpc.ts",
+    "unresolvedTo": "./rpc.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/control/src/ws/rpc.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/control/src/ws/hub.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "packages/dashboard/src/components/RunMetrics.tsx",
+    "to": "packages/dashboard/src/pages/Usage.tsx",
+    "unresolvedTo": "../pages/Usage.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "packages/dashboard/src/pages/Usage.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "packages/dashboard/src/components/RunMetrics.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "dependency",
+    "from": "packages/dashboard/src/components/evidence/ReproPdfButton.tsx",
+    "to": "packages/control/src/github/repro-pdf.ts",
+    "unresolvedTo": "../../../../control/src/github/repro-pdf.js",
+    "dependencyTypes": [
+      "local",
+      "dynamic-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-relative-cross-package"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "packages/dashboard/src/components/evidence/ReproPdfButton.tsx",
+    "to": "packages/control/src/github/repro-pdf.ts",
+    "unresolvedTo": "../../../../control/src/github/repro-pdf.js",
+    "dependencyTypes": [
+      "local",
+      "dynamic-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "only-shared-is-shared"
+    }
+  }
+]

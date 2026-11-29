@@ -55,6 +55,7 @@ export const AREAS = [
   'Control scale (M1 hardening)',
   'Control migrations (M1 hardening)',
   'Control persistence (M1 hardening)',
+  'Quality gates (M1)',
 ] as const;
 
 export const INTRO = [

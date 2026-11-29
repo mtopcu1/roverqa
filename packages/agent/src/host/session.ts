@@ -5,12 +5,8 @@ import {
   type ActVerification,
   type ArrivalChecklist,
   BrainConfig,
-  DEFAULT_TIMEOUTS,
   type ElementOutcome,
   errorMessage,
-  type FindingKind,
-  type FindingTiming,
-  GRACE_CHECK_MS,
   type ImageRef,
   type InteractivityConfidence,
   keyBucket,
@@ -18,52 +14,39 @@ import {
   type McpToolInput,
   type McpToolName,
   type McpToolOutput,
-  type ResponseTiming,
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
   Step,
   type SubStep,
-  type SuspectReport,
-  type Timeouts,
   type UsageRecord,
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import type { SessionJournal } from '../brain/reset.js';
 import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, personaStyle } from '../explore/actions.js';
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
-import { actionOutcome, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
+import { actionOutcome, classifyChange, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
 import { RecentShots } from '../explore/reuse.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
-import {
-  type Expectation,
-  mayBeInvisible,
-  noReactionNote,
-  responseNote,
-  secondClickNote,
-  secondClickTarget,
-  verifyAct,
-} from '../explore/verify.js';
+import type { Expectation } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import { maskCredentials, maskDescription, maskNullable } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
-import { runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
-import type { ActOutcome, Hands } from '../runtime/hands.js';
-import { inputMoment, watchForChange } from '../runtime/response-probe.js';
+import type { Hands } from '../runtime/hands.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
-import { hostLoad } from '../util/load.js';
-import { checkSymptom, pickGreyZone } from '../vision/checks.js';
+import { pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
+import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
 import type { ControlLink } from './link.js';
 import { type Here, SteeringLoop } from './steering.js';
-import { type ActRecord, type StepAt, type StepDraft, StepRecorder } from './steps.js';
-import { SuspectReporter } from './suspects.js';
+import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
+import { SuspectFlow, SuspectReporter } from './suspects.js';
 
 type Location = McpToolOutput<'look'>['location'];
 type ScreenView = McpToolOutput<'look'>;
@@ -127,7 +110,7 @@ export interface SessionContext {
   mode: 'mission' | 'discovery' | 'repro';
   cost: VisionCostPolicy;
   /** `grace_ms` missing = no grace period (the second click follows the first after-screenshot at once). */
-  timeouts: Pick<Timeouts, 'act_ms' | 'settle_ms'> & Partial<Pick<Timeouts, 'grace_ms' | 'slow_response_ms'>>;
+  timeouts: ActTimeouts;
   /** Brain switches the session host acts on (Round A). Absent: the schema defaults. */
   brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
   /** The persona's prompt and habits, for persona-aware steering hints. */
@@ -150,6 +133,11 @@ interface LastObservation {
   location: Location;
   atCapture: AtCapture;
 }
+
+/** Where an act landed: a route stop the yes/no check confirmed, or a fully observed screen. */
+type Landing =
+  | { kind: 'confirmed'; screen: { screenId: string; name: string }; cheap: CheapCheck; atCapture: AtCapture }
+  | { kind: 'observed'; o: ObserveResult; cheap: CheapCheck | null; atCapture: AtCapture };
 
 interface ObserveResult {
   observation: ScreenObservation;
@@ -174,8 +162,6 @@ export class SessionHost {
   private busy: Promise<unknown> = Promise.resolve();
   /** Screen confirmed by a cheap route check (no description yet). */
   private currentScreen: { id: string; name: string } | null = null;
-  /** Slow-response findings raised in this session (screen + instruction), so a slow element is reported once. */
-  private readonly slowRaised = new Set<string>();
   readonly ledger = new ExplorationLedger();
   /** Kinds of actions tried per screen (Round A, `brain.action_coverage_hints`). */
   readonly actionCoverage = new ActionCoverage();
@@ -196,7 +182,6 @@ export class SessionHost {
   /** What happened so far, for the compact brief of an opt-in brain context reset. */
   private readonly journalAreas = new Map<string, number>();
   private readonly journalScreens = new Set<string>();
-  private readonly journalSuspects: string[] = [];
   private readonly journalRecent: string[] = [];
 
   constructor(
@@ -209,13 +194,47 @@ export class SessionHost {
     private readonly now: () => number = Date.now,
   ) {
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
-    this.suspects = new SuspectReporter(ctx, link);
+    this.suspects = new SuspectFlow({
+      vision,
+      cost: ctx.cost,
+      steps: this.steps,
+      reporter: new SuspectReporter(ctx, link),
+      link,
+      count: (name, n) => this.count(name, n),
+      store: (shot) => this.store(shot),
+      look: () => this.look(),
+      screenId: () => this.lastObs?.location.screen_id ?? null,
+      gateScreenId: () => this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
+      maskText: (text) => this.maskText(text),
+      dedupeHint: async (findingId) =>
+        (
+          await this.offlineSafe('finding.dedupe_hint', () => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
+            possible_duplicate: null,
+          })
+        ).possible_duplicate,
+    });
     this.steering = new SteeringLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
     this.hands = credentialHands(hands, ctx.credentials);
+    this.actPipeline = new ActPipeline({
+      hands: this.hands,
+      vision,
+      timeouts: ctx.timeouts,
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      capture: () => this.capture(),
+      peek: () => this.peek(),
+      store: (shot) => this.store(shot),
+      usage: (draft, purpose, tokens, ms, calls) => this.usage(draft, purpose, tokens, ms, calls),
+      count: (name) => this.count(name),
+      planShots: (draft, mapped, refHash, offset) => this.planShots(draft, mapped, refHash, offset),
+    });
   }
 
-  /** Sends `finding.suspect` frames with ids filled in and every text masked. */
-  private readonly suspects: SuspectReporter;
+  /** Performs an act, times the app's response, retries an act that changed nothing, and checks the outcome. */
+  private readonly actPipeline: ActPipeline;
+
+  /** The brain's suspect reports through the gate, and the slow responses Rover raises itself. */
+  private readonly suspects: SuspectFlow;
 
   /** Shortlist, picked target and claim, and the diversity brake (spec §21.2). */
   private readonly steering: SteeringLoop;
@@ -297,7 +316,7 @@ export class SessionHost {
         return this.offlineSafe('memory.find_screen', () => this.link.rpc('memory.find_screen', a), { matches: [] });
       }
       case 'report_suspect':
-        return this.reportSuspect(args as McpToolInput<'report_suspect'>);
+        return this.suspects.report(args as McpToolInput<'report_suspect'>);
       case 'claim':
         return this.offlineSafe(
           'claim.acquire',
@@ -432,28 +451,6 @@ export class SessionHost {
 
   private store(shot: { png: Buffer; ref: ImageRef }): void {
     this.link.putBlob(shot.ref.sha256, shot.png, shot.ref.mime);
-  }
-
-  /**
-   * The grace period: check the screen every GRACE_CHECK_MS (local pixel diffs against `before`, no vision calls)
-   * until it changes or `grace_ms` after the act have passed. Returns the first changed frame with its time from the
-   * input (`zero`), and the last frame that still showed no change.
-   */
-  private async graceWait(
-    before: Buffer,
-    zero: number,
-    actEnd: number,
-  ): Promise<{ changed: { png: Buffer; ref: ImageRef } | null; quiet: { png: Buffer; ref: ImageRef } | null; responseMs: number | null }> {
-    return watchForChange({
-      now: () => this.now(),
-      sleep: (ms) => this.sleep(ms),
-      frame: () => this.peek(),
-      changed: (f) => classifyChange(pixelDiff(before, f.png)) !== 'none',
-      zero,
-      windowStart: actEnd,
-      graceMs: this.ctx.timeouts.grace_ms ?? 0,
-      lookFirst: false,
-    });
   }
 
   /**
@@ -764,7 +761,7 @@ export class SessionHost {
       area: this.lastObs?.description.app_area ?? null,
       areas: [...this.journalAreas],
       screens: [...this.journalScreens],
-      suspects: [...this.journalSuspects],
+      suspects: [...this.suspects.titles],
       recent: [...this.journalRecent],
     };
   }
@@ -879,165 +876,21 @@ export class SessionHost {
     predictedScreenId: string | null = null,
     run: ActRunOptions = {},
   ): Promise<McpToolOutput<'act'>> {
-    if (tool === 'act') {
-      const g = checkSingleGoal(instruction);
-      if (!g.ok) return this.rejectAct(g.hint!);
-    }
-    if (tool === 'act' && this.steering.awaitingPick) {
-      const refusal = this.steering.refusal(instruction, this.here());
-      if (refusal) return this.rejectAct(refusal);
-      await this.steering.implicitPick(instruction, this.here());
-    }
-    // A credential is typed only into the sign-in form: checked before anything is typed (SPEC §10).
-    let loginCheck: { tokens: { input: number; output: number }; ms: number } | null = null;
-    if (carriesCredential(instruction) || replayTypesCredential(run.replay)) {
-      const gate = await this.credentialGate();
-      if (gate.refusal) {
-        this.nextExpect = null;
-        return this.rejectAct(gate.refusal);
-      }
-      loginCheck = gate.check;
-    }
+    const admitted = await this.admitAct(instruction, tool, run.replay);
+    if (admitted.refusal !== null) return this.rejectAct(admitted.refusal);
     const expect = run.expect !== undefined ? run.expect : this.nextExpect;
     this.nextExpect = null;
     const prevObs = this.lastObs;
     const draft = this.beginStep();
-    if (loginCheck) this.usage(draft, 'symptom_check', loginCheck.tokens, loginCheck.ms);
+    if (admitted.loginCheck) this.usage(draft, 'symptom_check', admitted.loginCheck.tokens, admitted.loginCheck.ms);
     const before = await this.capture();
-    const beforeHash = perceptualHash(before.png);
-    const actOpts = { timeoutMs: this.ctx.timeouts.act_ms };
-
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
-    let actStart = this.now();
-    let outcome = browser
-      ? await this.browserAct(browser)
-      : run.replay?.length
-        ? await this.hands.replay(run.replay, actOpts)
-        : await this.hands.act(instruction, actOpts);
-    // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
-    if (run.replay?.length && outcome.status === 'failed') {
-      actStart = this.now();
-      outcome = await this.hands.act(instruction, actOpts);
-    }
-    // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
-    // idle after an action before it returns, and planShots below may call the vision model.
-    const actReturned = this.now();
-    const zero = inputMoment(outcome, actStart, actReturned);
-    const substeps = [...outcome.mapped.substeps];
-    let actMs = outcome.ms;
-    if (outcome.mapped.tokens.calls) this.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
-    let { passed: passedThrough, refHash } = await this.planShots(draft, outcome.mapped, beforeHash, 0);
-    const actEnd = this.now();
-    if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
-    let after: { png: Buffer; ref: ImageRef; ms: number } = await this.capture();
-    const firstLook = this.now();
-    let diff: PixelDiff = pixelDiff(before.png, after.png);
-    let change = classifyChange(diff);
-    let retried = false;
-    // Acts whose effect must show: not a hover, Escape or wait (may be invisible) and not a browser action (Back,
-    // resize: retrying one through Midscene would do something else). Only these are timed and retried.
-    const timed = !mayBeInvisible(instruction) && !browser;
-    const graceMs = this.ctx.timeouts.grace_ms ?? 0;
-    const slowMs = this.ctx.timeouts.slow_response_ms ?? DEFAULT_TIMEOUTS.slow_response_ms;
-    const timing = (reaction: ResponseTiming['reaction'], responseMs: number | null, graceUsed: boolean): ResponseTiming => ({
-      reaction,
-      response_ms: responseMs,
-      grace_used: graceUsed,
-      grace_ms: graceMs,
-      check_ms: GRACE_CHECK_MS,
-      slow_response_ms: slowMs,
-      host_load: hostLoad(),
-    });
-    let response: ResponseTiming | null = null;
-    // Last frame of the grace period that still showed no change (in memory; evidence for timing findings).
-    let quiet: { png: Buffer; ref: ImageRef } | null = null;
-    if (timed && change !== 'none') {
-      // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
-      // own vision calls, not the app's time).
-      response = timing('immediate', Math.max(0, Math.round(actReturned - zero + (firstLook - actEnd))), false);
-    } else if (timed && graceMs > 0) {
-      // Grace period: a dialog or page that takes longer than settle_ms to render is not an ignored click.
-      this.count('grace_used');
-      const g = await this.graceWait(before.png, zero, actEnd);
-      quiet = g.quiet ?? { png: after.png, ref: after.ref };
-      if (g.changed) {
-        // The first changed frame is the act's after-screenshot.
-        this.store(g.changed);
-        after = { ...g.changed, ms: after.ms };
-        diff = pixelDiff(before.png, after.png);
-        change = classifyChange(diff);
-        response = timing('within_grace', g.responseMs, true);
-        this.count('grace_changed');
-      }
-    }
-    // Second click (the retry hit the same element): keeps the screen at the end of the grace period after the
-    // first try, which is what such a symptom shows, and how many sub-steps the first try had (for the repro).
-    let firstTry: { png: Buffer; ref: ImageRef; substeps: number } | null = null;
-    // Act-outcome check, part 1 (spec §22): nothing visible changed within the grace period, whatever Midscene said.
-    // Retry once with deep-locate (crop + re-locate every target): R1's false positives were clicks that missed
-    // small row links.
-    if (change === 'none' && timed) {
-      retried = true;
-      const firstAfter = quiet ?? { png: after.png, ref: after.ref };
-      const second = await this.hands.act(instruction, { ...actOpts, deepLocate: true });
-      const offset = substeps.length;
-      for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
-      actMs += second.ms;
-      if (second.mapped.tokens.calls) this.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
-      const shifted = { ...second.mapped, substeps: substeps.slice(offset) };
-      const more = await this.planShots(draft, shifted, refHash, offset);
-      passedThrough = [...passedThrough, ...more.passed];
-      refHash = more.refHash;
-      outcome = { ...second, mapped: { ...second.mapped, substeps } };
-      if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
-      after = await this.capture();
-      diff = pixelDiff(before.png, after.png);
-      change = classifyChange(diff);
-      // Same element both times: the app ignored the first click for the whole grace period (second_click), or
-      // didn't react at all (none). A retry elsewhere corrected a missed first click: not an app bug.
-      const same = secondClickTarget(substeps.slice(0, offset), substeps.slice(offset));
-      response = timing(!same ? 'retry_elsewhere' : change !== 'none' ? 'second_click' : 'none', null, graceMs > 0);
-      if (same) firstTry = { png: firstAfter.png, ref: firstAfter.ref, substeps: offset };
-    }
-    this.steps.saw(after);
-
-    // Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1).
-    let o: ObserveResult | null = null;
-    let cheap: { ok: boolean; note: string; target: { screenId: string; name: string } } | null = null;
-    const target = run.cheapCheck;
-    if (target && change !== 'none') {
-      const a = await checkSymptom(this.vision, after.png, `Is this the "${target.name}" screen of the app?`);
-      this.usage(draft, 'symptom_check', a.usage, a.ms);
-      cheap = { ok: a.answer === 'yes', note: a.explanation, target };
-    }
-    // The route stop the yes/no check confirmed; without it, `o` (a full observe) says where the act landed.
-    const reached = cheap?.ok ? cheap.target : null;
-    const landedOn = (): { screenId: string; name: string } => {
-      if (!reached) throw new Error('internal: an act with neither an observation nor a confirmed route stop');
-      return reached;
-    };
-    let atCapture: AtCapture;
-    if (reached) {
-      atCapture = {
-        screen_id: reached.screenId,
-        name: reached.name,
-        is_new: false,
-        method: 'route_prediction',
-        similarity: null,
-      };
-    } else {
-      o = await this.observe(draft, after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
-      atCapture = o.atCapture;
-    }
-    if (reached) {
-      // The screen is known; the next observe must describe it again (no reuse of the old screen's description).
-      this.lastObs = null;
-      this.currentScreen = { id: reached.screenId, name: reached.name };
-    }
-
-    const afterScreenId = o ? o.location.screen_id : landedOn().screenId;
+    const r = await this.actPipeline.run(draft, { instruction, browser, replay: run.replay ?? null }, before);
+    this.steps.saw(r.after);
+    const landing = await this.land(draft, r, tool, predictedScreenId, run.cheapCheck ?? null);
+    const o = landing.kind === 'observed' ? landing.o : null;
     const outcomeClass = actionOutcome(
-      change,
+      r.change,
       prevObs && o
         ? {
             beforeKey: keyBucket(identityKey(prevObs.description)),
@@ -1047,106 +900,180 @@ export class SessionHost {
           }
         : null,
     );
-    const v = cheap
-      ? {
-          verification: {
-            outcome: outcomeClass,
-            verified: cheap.ok,
-            method: 'vision' as const,
-            retried,
-            note: cheap.ok ? `reached ${cheap.target.name}` : `expected ${cheap.target.name}: ${cheap.note}`,
-          },
-          vision: null,
-        }
-      : await verifyAct(this.vision, {
-          instruction,
-          outcome: outcomeClass,
-          retried,
-          expect,
-          afterScreenId,
-          afterPng: after.png,
-          changedBox: diff.box ? padRect(diff.box, 24, this.hands.viewport) : null,
-        });
-    if (v.vision) this.usage(draft, 'symptom_check', v.vision.usage, v.vision.ms);
-    let verification: ActVerification = response ? { ...v.verification, response } : v.verification;
-    if (firstTry && response?.reaction === 'second_click') {
-      const n = secondClickNote(graceMs);
-      verification = {
-        ...verification,
-        note: v.verification.note ? `${n} ${v.verification.note}` : n,
-        first_try_substeps: firstTry.substeps,
-      };
-    } else if (firstTry && response?.reaction === 'none') {
-      verification = { ...verification, note: noReactionNote(graceMs), first_try_substeps: firstTry.substeps };
-    } else if (response?.reaction === 'within_grace') {
-      const n = responseNote(response);
-      verification = { ...verification, note: v.verification.note ? `${n} ${v.verification.note}` : n };
-    }
-
+    const verification = await this.actPipeline.check(draft, r, {
+      instruction,
+      outcome: outcomeClass,
+      expect,
+      afterScreenId: landing.kind === 'observed' ? landing.o.location.screen_id : landing.screen.screenId,
+      cheap: landing.cheap,
+    });
     // Classification by trying (spec §21.3): report what the element did.
-    if (prevObs && tool === 'act') this.reportElementOutcome(draft.id, prevObs, instruction, substeps, outcomeClass, verification, o);
     if (prevObs && tool === 'act') {
-      for (const k of actionKindsOf(instruction, substeps, browser)) this.count(`action_kind.${k}`);
-      this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, substeps, browser));
+      this.reportElementOutcome(draft.id, prevObs, instruction, r.substeps, outcomeClass, verification, o);
+      for (const k of actionKindsOf(instruction, r.substeps, browser)) this.count(`action_kind.${k}`);
+      this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, r.substeps, browser));
     }
-
+    const { outcome, substeps } = r;
     const result: Step['result'] = { status: outcome.status, summary: outcome.summary, error: outcome.error, verification };
     this.finishStep(
       draft,
       tool,
       instruction,
-      { actMs, screenshotMs: before.ms + after.ms, describeMs: o?.describeMs ?? null, identifyMs: o?.identifyMs ?? null },
+      { actMs: r.actMs, screenshotMs: before.ms + r.after.ms, describeMs: o?.describeMs ?? null, identifyMs: o?.identifyMs ?? null },
       substeps,
       before.ref,
-      after.ref,
-      atCapture,
+      r.after.ref,
+      landing.atCapture,
       result,
     );
-    const pointer = [...substeps].reverse().find((s) => s.kind === 'action' && s.rect);
-    this.steps.recordAct(
-      {
-        stepId: draft.id,
-        verification,
-        targetRect: pointer?.rect ?? null,
-        before: { png: before.png, ref: before.ref },
-        ...(firstTry ? { firstTry: { png: firstTry.png, ref: firstTry.ref } } : {}),
-        after: { png: after.png, ref: after.ref },
-        instruction,
-        screenName: prevObs?.location.name ?? null,
-      },
-      o?.location.screen_id ?? run.cheapCheck?.screenId ?? null,
-    );
+    this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
     this.steering.renewClaim();
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
     // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
-    if (response?.reaction === 'within_grace' && (response.response_ms ?? 0) > slowMs) {
-      this.raiseSlowResponse(draft.id, verification, instruction, prevObs, response, before, quiet, after);
+    if (r.response?.reaction === 'within_grace' && (r.response.response_ms ?? 0) > r.slowMs) {
+      this.suspects.raiseSlowResponse({
+        stepId: draft.id,
+        verification,
+        instruction,
+        screen: { key: this.screenKey(prevObs), id: prevObs?.location.screen_id ?? null, name: prevObs?.location.name ?? null },
+        response: r.response,
+        before,
+        quiet: r.quiet,
+        changed: r.after,
+      });
     }
+    const { screen, passed } = this.actScreen(draft.seq, landing, prevObs, r, before);
+    const out = await this.actReply(tool, instruction, r, screen, passed, outcomeClass, verification, o);
+    return out.shortlist && tool === 'act' ? this.autopilot(out, out.shortlist) : out;
+  }
 
-    const screen: ScreenView = o
-      ? this.view(o, draft.seq)
-      : {
-          location: { screen_id: landedOn().screenId, name: landedOn().name, status: 'known', visits: 0, expected_screen: null },
-          description: prevObs?.description ?? emptyDescription(),
-          unchanged: false,
-          step_seq: draft.seq,
-        };
-    let passed = passedThrough;
-    if (o) {
-      // The final screen is reported separately; don't list it as passed through too.
-      passed = passedThrough.filter(
-        (l, i) => i < passedThrough.length - 1 || l.screen_id !== o!.location.screen_id || l.name !== o!.location.name,
-      );
-      // The after-shot usually equals this act's last plan screenshot, so observe() reused that description. For the
-      // brain, "unchanged" means unchanged since the step began, and a screen first seen inside this act is still new.
-      if (o.unchanged && hammingDistance(beforeHash, perceptualHash(after.png)) > this.ctx.cost.identical_phash_distance) {
-        screen.unchanged = false;
-        const lastPassed = passedThrough[passedThrough.length - 1];
-        if (lastPassed?.status === 'new' && lastPassed.screen_id === o.location.screen_id)
-          screen.location = { ...screen.location, status: 'new' };
-      }
-      if (change === 'none') screen.unchanged = true;
+  /**
+   * May this act run? A brain act must ask for one interaction, the steering loop may refuse it, and a credential is
+   * typed only into the sign-in form (SPEC §10), checked before anything is typed.
+   */
+  private async admitAct(
+    instruction: string,
+    tool: Step['tool'],
+    replay: ActRunOptions['replay'],
+  ): Promise<{ refusal: string | null; loginCheck: { tokens: { input: number; output: number }; ms: number } | null }> {
+    if (tool === 'act') {
+      const g = checkSingleGoal(instruction);
+      if (!g.ok) return { refusal: g.hint ?? 'Rejected: act() performs one interaction.', loginCheck: null };
     }
+    if (tool === 'act' && this.steering.awaitingPick) {
+      const refusal = this.steering.refusal(instruction, this.here());
+      if (refusal) return { refusal, loginCheck: null };
+      await this.steering.implicitPick(instruction, this.here());
+    }
+    if (!carriesCredential(instruction) && !replayTypesCredential(replay)) return { refusal: null, loginCheck: null };
+    const gate = await this.credentialGate();
+    if (gate.refusal) {
+      this.nextExpect = null;
+      return { refusal: gate.refusal, loginCheck: null };
+    }
+    return { refusal: null, loginCheck: gate.check };
+  }
+
+  /**
+   * Where the act landed: an intermediate route stop the yes/no check confirmed (the screen is known; the next observe
+   * must describe it again, with no reuse of the old screen's description), or else a full observe.
+   */
+  private async land(
+    draft: StepDraft,
+    r: ActRun,
+    tool: Step['tool'],
+    predictedScreenId: string | null,
+    target: { screenId: string; name: string } | null,
+  ): Promise<Landing> {
+    const cheap = target && r.change !== 'none' ? await this.actPipeline.cheapCheck(draft, r.after, target) : null;
+    if (cheap?.ok) {
+      const reached = cheap.target;
+      this.lastObs = null;
+      this.currentScreen = { id: reached.screenId, name: reached.name };
+      return {
+        kind: 'confirmed',
+        screen: reached,
+        cheap,
+        atCapture: { screen_id: reached.screenId, name: reached.name, is_new: false, method: 'route_prediction', similarity: null },
+      };
+    }
+    const o = await this.observe(draft, r.after, tool === 'route_to' ? 'route_check' : 'after_act', null, undefined, predictedScreenId);
+    return { kind: 'observed', o, cheap, atCapture: o.atCapture };
+  }
+
+  /** Keep the act for the findings gate, the timing reports and the walk-back. */
+  private recordAct(
+    stepId: string,
+    instruction: string,
+    r: ActRun,
+    before: Shot,
+    verification: ActVerification,
+    prevObs: LastObservation | null,
+    screenId: string | null,
+  ): void {
+    const pointer = [...r.substeps].reverse().find((s) => s.kind === 'action' && s.rect);
+    this.steps.recordAct(
+      {
+        stepId,
+        verification,
+        targetRect: pointer?.rect ?? null,
+        before: { png: before.png, ref: before.ref },
+        ...(r.firstTry ? { firstTry: { png: r.firstTry.png, ref: r.firstTry.ref } } : {}),
+        after: { png: r.after.png, ref: r.after.ref },
+        instruction,
+        screenName: prevObs?.location.name ?? null,
+      },
+      screenId,
+    );
+  }
+
+  /** The screen the brain is shown after an act, and the screens it passed through on the way. */
+  private actScreen(
+    seq: number,
+    landing: Landing,
+    prevObs: LastObservation | null,
+    r: ActRun,
+    before: Shot,
+  ): { screen: ScreenView; passed: Location[] } {
+    const passedThrough = r.passedThrough;
+    if (landing.kind === 'confirmed') {
+      const screen: ScreenView = {
+        location: { screen_id: landing.screen.screenId, name: landing.screen.name, status: 'known', visits: 0, expected_screen: null },
+        description: prevObs?.description ?? emptyDescription(),
+        unchanged: false,
+        step_seq: seq,
+      };
+      return { screen, passed: passedThrough };
+    }
+    const o = landing.o;
+    const screen = this.view(o, seq);
+    // The final screen is reported separately; don't list it as passed through too.
+    const passed = passedThrough.filter(
+      (l, i) => i < passedThrough.length - 1 || l.screen_id !== o.location.screen_id || l.name !== o.location.name,
+    );
+    // The after-shot usually equals this act's last plan screenshot, so observe() reused that description. For the
+    // brain, "unchanged" means unchanged since the step began, and a screen first seen inside this act is still new.
+    if (o.unchanged && hammingDistance(perceptualHash(before.png), perceptualHash(r.after.png)) > this.ctx.cost.identical_phash_distance) {
+      screen.unchanged = false;
+      const lastPassed = passedThrough[passedThrough.length - 1];
+      if (lastPassed?.status === 'new' && lastPassed.screen_id === o.location.screen_id)
+        screen.location = { ...screen.location, status: 'new' };
+    }
+    if (r.change === 'none') screen.unchanged = true;
+    return { screen, passed };
+  }
+
+  /** The act's answer to the brain, with the arrival checklist, the pushed shortlist and the steering hints. */
+  private async actReply(
+    tool: Step['tool'],
+    instruction: string,
+    r: ActRun,
+    screen: ScreenView,
+    passed: Location[],
+    outcomeClass: ActVerification['outcome'],
+    verification: ActVerification,
+    o: ObserveResult | null,
+  ): Promise<McpToolOutput<'act'> & { shortlist: McpToolOutput<'shortlist'> | null }> {
     // Arrival checklist (spec §21.6) on the first arrival at a screen, so depth doesn't depend on the brain asking.
     let checklist: ArrivalChecklist | null = null;
     if (o && tool === 'act' && outcomeClass === 'exit' && this.lastObs) {
@@ -1170,7 +1097,7 @@ export class SessionHost {
     if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
     const hints: string[] = hint ? [hint] : [];
     if (tool === 'act' && brainSwitches(this.ctx).setup_chain_hints && this.lastObs) {
-      const toggled = outcome.status === 'ok' ? preferenceToggleOf(instruction) : null;
+      const toggled = r.outcome.status === 'ok' ? preferenceToggleOf(instruction) : null;
       if (toggled) this.count('preference_toggles');
       const chainHint = this.setupChain.step(this.screenKey(this.lastObs), this.lastObs.description, toggled);
       if (chainHint) {
@@ -1178,11 +1105,11 @@ export class SessionHost {
         this.count('setup_chain_hints');
       }
     }
-    const out: McpToolOutput<'act'> = {
-      status: outcome.status,
-      summary: outcome.summary,
-      error: outcome.error,
-      actions: describeActions(substeps),
+    return {
+      status: r.outcome.status,
+      summary: r.outcome.summary,
+      error: r.outcome.error,
+      actions: describeActions(r.substeps),
       passed_through: passed,
       screen,
       verification,
@@ -1191,7 +1118,6 @@ export class SessionHost {
       shortlist,
       ...(hints.length ? { hints } : {}),
     };
-    return shortlist && tool === 'act' ? this.autopilot(out, shortlist) : out;
   }
 
   /**
@@ -1234,41 +1160,6 @@ export class SessionHost {
   private browserActionFor(instruction: string): BrowserAction | null {
     if (!brainSwitches(this.ctx).action_coverage_hints || !this.hands.browserAction) return null;
     return browserActionOf(instruction);
-  }
-
-  /** Run a browser action as one recorded sub-step. */
-  private async browserAct(a: BrowserAction): Promise<ActOutcome> {
-    const t0 = Date.now();
-    const r = await this.hands.browserAction!(a).catch((e: Error) => ({ ok: false, detail: e.message.slice(0, 300) }));
-    const ms = Date.now() - t0;
-    const sub: SubStep = {
-      index: 0,
-      kind: 'action',
-      status: r.ok ? 'finished' : 'failed',
-      started_at: new Date(t0).toISOString(),
-      duration_ms: ms,
-      thought: null,
-      output: r.detail,
-      yaml_flow: null,
-      screenshot: null,
-      observation_id: null,
-      locate_prompt: null,
-      center: null,
-      rect: null,
-      action_type: a === 'back' ? 'GoBack' : 'Resize',
-      typed_text: null,
-      key_name: null,
-      scroll: null,
-      tokens: null,
-      error: r.ok ? null : r.detail,
-    };
-    return {
-      status: r.ok ? 'ok' : 'failed',
-      summary: r.ok ? r.detail : null,
-      error: r.ok ? null : r.detail,
-      mapped: { substeps: [sub], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
-      ms,
-    };
   }
 
   /**
@@ -1596,236 +1487,5 @@ export class SessionHost {
       { ...empty, suggestions: ['Control is unreachable right now; memory is unavailable. Keep exploring and try again later.'] },
       { ...empty, suggestions: ['Control answered with an error; memory is unavailable for this call. Keep exploring.'] },
     );
-  }
-
-  /**
-   * The last act and its verification for the suspect gate (`lastActVerification` is set by act()); `targetRect`
-   * (the acted-on element) is used to crop the symptom check.
-   */
-  private lastActForGate(): Parameters<typeof runSuspectGate>[0]['lastAct'] {
-    const v = this.steps.lastAct;
-    return v
-      ? {
-          stepId: v.stepId,
-          verification: v.verification,
-          targetRect: v.targetRect,
-          before: v.before,
-          ...(v.firstTry ? { firstTry: v.firstTry } : {}),
-        }
-      : null;
-  }
-
-  /**
-   * A first visible change later than `slow_response_ms` (docs/findings.md#slow-response): Rover raises the
-   * suspect itself, confirmed by measurement (no vision check), once per element and screen in a session. The repro
-   * measures it again on a fresh app before anything is filed.
-   */
-  private raiseSlowResponse(
-    stepId: string,
-    verification: ActVerification,
-    instruction: string,
-    prevObs: LastObservation | null,
-    response: ResponseTiming,
-    before: { png: Buffer; ref: ImageRef },
-    quiet: { png: Buffer; ref: ImageRef } | null,
-    changed: { png: Buffer; ref: ImageRef },
-  ): void {
-    const key = `${this.screenKey(prevObs)}|${instruction.trim().toLowerCase()}`;
-    if (this.slowRaised.has(key)) return;
-    this.slowRaised.add(key);
-    this.count('slow_response_suspects');
-    const what = this.suspects.mask(instruction);
-    const ms = response.response_ms ?? 0;
-    const screen = prevObs?.location.name ?? null;
-    const secs = (n: number) => `${(n / 1000).toFixed(1)} s`;
-    const question = `Did the screen take longer than ${response.slow_response_ms} ms to react to "${what}"?`;
-    const image = quiet ?? before;
-    for (const shot of [before, image, changed]) this.store(shot);
-    const timing: FindingTiming = { element: what, screen_name: screen, discovery: response };
-    this.journalSuspects.push(`Slow response: ${what}`.slice(0, 120));
-    this.suspects.send({
-      step_id: stepId,
-      screen_id: prevObs?.location.screen_id ?? null,
-      kind: 'slow_response',
-      title: `Slow response: "${what.slice(0, 60)}" took ${secs(ms)}${screen ? ` on ${screen}` : ''}`,
-      severity: 'S4',
-      timing,
-      expected: `The screen reacts within ${secs(response.slow_response_ms)} of "${what}".`,
-      actual: `The first visible change came ${ms} ms after the action (checked every ${response.check_ms} ms).`,
-      reported_steps: what,
-      symptom_check: question,
-      evidence: [
-        { kind: 'screenshot', image: before.ref, step_id: stepId, caption: 'Before the click' },
-        ...(quiet ? [{ kind: 'screenshot' as const, image: quiet.ref, step_id: stepId, caption: 'After the click: no change yet' }] : []),
-        { kind: 'screenshot', image: changed.ref, step_id: stepId, caption: `First change after ${ms} ms` },
-        { kind: 'step', step_id: stepId, caption: 'Step that led here' },
-      ],
-      gate: {
-        act: { step_id: stepId, verification },
-        // Confirmed by measurement, not by vision: the answer comes from the pixel checks.
-        symptom: {
-          question,
-          answer: 'yes',
-          explanation: `Measured: the first visible change came ${ms} ms after the action (threshold ${response.slow_response_ms} ms, checked every ${response.check_ms} ms). No vision check: slow responses are confirmed by measuring again.`,
-          image: image.ref,
-        },
-      },
-    });
-  }
-
-  /**
-   * The gate's vision check failed (endpoint down): the report still goes to control, with no symptom check, so it is
-   * kept (as rejected at the gate, with Retry repro) instead of lost with a tool error.
-   */
-  private reportUngated(a: McpToolInput<'report_suspect'>, findingId: string, at: StepAt, error: string): McpToolOutput<'report_suspect'> {
-    const act = this.steps.lastAct;
-    const shot = at.shot.ref;
-    this.suspects.send({
-      finding_id: findingId,
-      step_id: at.stepId,
-      screen_id: this.lastObs?.location.screen_id ?? null,
-      title: a.title,
-      severity: a.severity,
-      expected: a.expected,
-      actual: a.actual,
-      reported_steps: a.steps,
-      symptom_check: a.symptom_check,
-      symptom_kind: a.symptom_kind ?? 'static',
-      evidence: [
-        { kind: 'screenshot', image: shot, step_id: at.stepId, caption: 'Screen when the suspect was reported' },
-        { kind: 'step', step_id: at.stepId, caption: 'Step that led here' },
-      ],
-      gate: { act: act ? { step_id: act.stepId, verification: act.verification } : null, symptom: null },
-    });
-    return {
-      finding_id: findingId,
-      status: 'rejected_at_gate',
-      possible_duplicate: null,
-      message: `Kept for review, but not checked: the symptom check could not run (${this.maskText(error.slice(0, 200))}). Keep exploring.`,
-    };
-  }
-
-  /** The step and screen a report is about: the latest step, or a fresh look when nothing has been seen yet. */
-  private async reportedAt(): Promise<StepAt> {
-    const seen = this.steps.latest();
-    if (seen) return seen;
-    await this.look();
-    const looked = this.steps.latest();
-    if (!looked) throw new Error('look() finished without recording a step');
-    return looked;
-  }
-
-  async reportSuspect(a: McpToolInput<'report_suspect'>): Promise<McpToolOutput<'report_suspect'>> {
-    const at = await this.reportedAt();
-    const { shot, stepId: lastStepId } = at;
-    const findingId = newId('finding');
-    const mask = (s: string) => this.suspects.mask(s);
-    this.journalSuspects.push(mask(a.title).slice(0, 120));
-    // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
-    let g: Awaited<ReturnType<typeof runSuspectGate>>;
-    try {
-      g = await runSuspectGate({
-        vision: this.vision,
-        png: shot.png,
-        shot: shot.ref,
-        question: mask(a.symptom_check),
-        lastAct: this.lastActForGate(),
-        decisionOnFull: this.ctx.cost.symptom_decision_on_full,
-        visualChecks: this.ctx.cost.ask_clipping_contrast,
-        kind: a.symptom_kind ?? 'static',
-        history: this.steps.history,
-        screenId: this.lastObs?.location.screen_id ?? this.currentScreen?.id ?? null,
-      });
-    } catch (e) {
-      return this.reportUngated(a, findingId, at, errorMessage(e));
-    }
-    // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
-    const moved = g.triggerStepId && g.triggerStepId !== lastStepId ? g.triggerStepId : null;
-    const stepId = moved ?? lastStepId;
-    this.count('check_calls', g.symptom.calls.length);
-    this.count(
-      'check_input_tokens',
-      g.symptom.calls.reduce((n, c) => n + c.usage.input, 0),
-    );
-    this.count('check_crops', g.symptom.crops);
-    this.count('check_crop_fallbacks', g.symptom.cropFallbacks);
-    for (const c of g.symptom.calls) {
-      if (c.visual?.clipping) this.count('check_clipping');
-      if (c.visual?.low_contrast) this.count('check_low_contrast');
-    }
-    if (g.symptom.check.image.sha256 !== shot.ref.sha256)
-      this.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);
-    const beforeRef = g.symptom.check.before_image;
-    if (beforeRef && g.symptom.beforePng) this.link.putBlob(beforeRef.sha256, g.symptom.beforePng, beforeRef.mime);
-    // A report right after an ignored first click or an element that didn't react: its evidence explains itself
-    // with three frames, and a "no reaction" is its own kind (docs/findings.md#no-reaction).
-    const timed = moved ? null : this.steps.timedAct(lastStepId);
-    const reaction = timed?.response.reaction;
-    const kind: FindingKind = reaction === 'none' ? 'no_reaction' : 'bug';
-    let evidence: SuspectReport['evidence'] = moved
-      ? [
-          { kind: 'screenshot', image: g.symptom.check.image, step_id: stepId, caption: 'Screen right after the step that caused it' },
-          { kind: 'screenshot', image: shot.ref, step_id: lastStepId, caption: 'Screen when the suspect was reported' },
-          { kind: 'step', step_id: stepId, caption: 'Step that led here' },
-        ]
-      : [
-          { kind: 'screenshot', image: shot.ref, step_id: lastStepId, caption: 'Screen when the suspect was reported' },
-          { kind: 'step', step_id: lastStepId, caption: 'Step that led here' },
-        ];
-    let timing: FindingTiming | null = null;
-    if (timed) {
-      const r = timed.response;
-      const waited = r.grace_ms > 0 ? `After the click, waited ${r.grace_ms} ms: no change` : 'After the click: no change';
-      for (const x of [timed.act.before, timed.firstTry, timed.act.after]) this.store(x);
-      evidence = [
-        { kind: 'screenshot', image: timed.act.before.ref, step_id: lastStepId, caption: 'Before the click' },
-        { kind: 'screenshot', image: timed.firstTry.ref, step_id: lastStepId, caption: waited },
-        {
-          kind: 'screenshot',
-          image: timed.act.after.ref,
-          step_id: lastStepId,
-          caption: reaction === 'none' ? 'After the second click: still no change' : 'After the second click',
-        },
-        { kind: 'step', step_id: lastStepId, caption: 'Step that led here (its screenshot is after the second click)' },
-      ];
-      timing = { element: mask(timed.act.instruction), screen_name: timed.act.screenName, discovery: r };
-    }
-    this.suspects.send({
-      finding_id: findingId,
-      step_id: stepId,
-      screen_id: this.lastObs?.location.screen_id ?? null,
-      ...(kind !== 'bug' ? { kind } : {}),
-      title: a.title,
-      severity: a.severity,
-      ...(timing ? { timing } : {}),
-      expected: a.expected,
-      actual: a.actual,
-      reported_steps: a.steps,
-      symptom_check: a.symptom_check,
-      symptom_kind: a.symptom_kind ?? 'static',
-      evidence,
-      gate: g.gate,
-    });
-    const hint = await this.offlineSafe('finding.dedupe_hint', () => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
-      possible_duplicate: null,
-    });
-    if (g.gate.symptom?.answer !== 'yes')
-      return {
-        finding_id: findingId,
-        status: 'rejected_at_gate',
-        possible_duplicate: null,
-        message:
-          g.gate.symptom?.answer === 'unclear'
-            ? `Not recorded as a suspect yet: the symptom check couldn't tell (${this.maskText(g.gate.symptom.explanation)}). It is kept for review. If you can make the symptom clearer on screen, report it again.`
-            : `Not recorded as a suspect: the screen doesn't show the symptom (${this.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
-      };
-    return {
-      finding_id: findingId,
-      status: 'suspect',
-      possible_duplicate: hint.possible_duplicate,
-      message: hint.possible_duplicate
-        ? `Recorded. It may duplicate "${hint.possible_duplicate.title}". Rover re-checks it on a fresh app. Keep exploring.`
-        : 'Recorded with evidence. Rover re-checks it on a fresh app before anything is filed. Keep exploring.',
-    };
   }
 }
