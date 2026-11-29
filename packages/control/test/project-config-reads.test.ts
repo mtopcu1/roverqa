@@ -46,7 +46,7 @@ describe('project config reads', () => {
       vi.mocked(checkVision).mockImplementation(async (_d, _ep, n) => {
         seen.push(n);
         const facts = { reachable: true, latency_ms: null, context_tokens: null, thinking_detected: null, problems: [] };
-        return { status: 'ok', detail: '', fix: null, facts };
+        return { status: 'ok', detail: '', fix: null, facts, paid: null };
       });
       // The count comes from Runs.visionLoad, the same one dispatch uses.
       await t.ctl.health.run(`vision:${fx.project.vision_roles.insight_endpoint_id}`);
