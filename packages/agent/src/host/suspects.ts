@@ -13,7 +13,7 @@ import {
   type SuspectReport,
   type VisionCostPolicy,
 } from '@roverqa/shared';
-import { maskCredentials, maskNullable, type NamedValue } from '../masking/credentials.js';
+import { maskAgentText, maskAppText, maskNullable, type NamedValue } from '../masking/credentials.js';
 import { runSuspectGate } from '../repro/gate.js';
 import { newId, nowIso } from '../util/ids.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -41,7 +41,7 @@ export class SuspectReporter {
 
   /** Mask credential values at any length (what the brain wrote may quote one). */
   mask(text: string): string {
-    return maskCredentials(text, this.ctx.credentials, 1);
+    return maskAgentText(text, this.ctx.credentials);
   }
 
   /** Send one suspect; returns its finding id. */
@@ -71,7 +71,7 @@ export class SuspectReporter {
     const creds = this.ctx.credentials;
     return {
       ...gate,
-      symptom: gate.symptom ? { ...gate.symptom, explanation: maskCredentials(gate.symptom.explanation, creds) } : gate.symptom,
+      symptom: gate.symptom ? { ...gate.symptom, explanation: maskAppText(gate.symptom.explanation, creds) } : gate.symptom,
       act: gate.act
         ? { ...gate.act, verification: { ...gate.act.verification, note: maskNullable(gate.act.verification.note, creds) } }
         : gate.act,
