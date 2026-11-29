@@ -2,9 +2,9 @@
 // Claude usage chart (Usage page).
 import type { Run, RunMetrics } from '@roverqa/shared';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { runNumber } from '../data/derive.js';
 import { fmtTokens, fmtUsd } from '../data/format.js';
 import { useQ } from '../data/hooks.js';
+import { runTag } from '../data/run-number.js';
 import { AXIS, LEGEND, TIP } from '../pages/Usage.js';
 import { Card, Empty, ErrorNote } from './ui.js';
 
@@ -60,7 +60,7 @@ export function RunMetricsTable({
 function MetricsRow({ m, runs, runsTotal }: { m: RunMetrics; runs: readonly Run[]; runsTotal: number | undefined }) {
   const f = m.findings;
   const top = m.area_shares[0];
-  const n = runs.some((r) => r.id === m.run_id) ? `#${runNumber({ id: m.run_id }, runs, runsTotal)}` : m.run_id;
+  const n = runTag({ id: m.run_id }, runs, runsTotal) || m.run_id;
   return (
     <tr>
       <td>
@@ -99,7 +99,7 @@ export function RunUsageChart({
 }) {
   const q = useRunMetrics(projectId);
   const data = [...(q.data?.items ?? [])].reverse().map((m) => ({
-    name: runs.some((r) => r.id === m.run_id) ? `#${runNumber({ id: m.run_id }, runs, runsTotal)}` : m.run_id,
+    name: runTag({ id: m.run_id }, runs, runsTotal) || m.run_id,
     brain: m.brain.input_tokens + m.brain.output_tokens,
     vision: m.vision.input_tokens + m.vision.output_tokens,
   }));
