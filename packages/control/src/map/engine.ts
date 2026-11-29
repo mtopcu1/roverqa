@@ -25,6 +25,7 @@ import { all, derivationFromRow, json, observationToRow, one, type RowOf, screen
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
+import { foldScreenStats, refreshScreenStats } from './screen-stats.js';
 import { type Decision, type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
 import { VisualPool } from './visual-pool.js';
@@ -370,7 +371,7 @@ export class MapEngine {
         this.writeMember(obs.id, st, drv.id);
         const pair = st.pairs.get(obs.id);
         if (pair) this.writePair(st, obs.id, drv.id);
-        this.refreshScreenStats([screen_id], drv.id);
+        foldScreenStats(this.db, screen_id, obs.id, created, drv.id);
         this.afterObservationAssigned(obs, drv.id);
         this.published(drv);
       });
@@ -1039,7 +1040,7 @@ export class MapEngine {
       const pairIds = [...st.pairs.keys()];
       for (const obsId of pairIds.filter((o) => resolved.has(o))) this.writePair(st, obsId, drv.id);
       for (const obsId of pairIds.filter((o) => !resolved.has(o))) this.writePair(st, obsId, drv.id);
-      this.refreshScreenStats([...st.screens.keys()], drv.id);
+      refreshScreenStats(this.db, [...st.screens.keys()], drv.id);
       const steps = all<{ id: string }>(this.db, 'SELECT id FROM steps WHERE project_id = ? ORDER BY rowid', projectId).map((r) => r.id);
       this.refreshEdges(steps, drv.id);
       this.recomputeFlows(projectId, drv.id);
@@ -1170,40 +1171,6 @@ export class MapEngine {
       derivation_id: drvId,
     });
     return true;
-  }
-
-  /** Recompute counts, first/last seen and scroll coverage of screens from their members. */
-  private refreshScreenStats(screenIds: string[], drvId: string): void {
-    const q = this.db.prepare(
-      `SELECT o.step_id, o.captured_at, o.scroll_json, o.description_json FROM screen_members m
-         JOIN observations o ON o.id = m.observation_id WHERE m.screen_id = ?`,
-    );
-    const upd = this.db.prepare(
-      `UPDATE screens SET visit_count=?, observation_count=?, first_seen_at=?, last_seen_at=?, regions_seen_json=?,
-         has_unseen_scroll=?, derivation_id=? WHERE id=?`,
-    );
-    for (const id of new Set(screenIds)) {
-      const rows = q.all(id) as Pick<RowOf<'observations'>, 'step_id' | 'captured_at' | 'scroll_json' | 'description_json'>[];
-      const stepIds = new Set<string>();
-      const bands = new Set<number>();
-      let first: string | null = null;
-      let last: string | null = null;
-      let scrollable = false;
-      let bottomSeen = false;
-      for (const r of rows) {
-        stepIds.add(r.step_id);
-        if (!first || r.captured_at < first) first = r.captured_at;
-        if (!last || r.captured_at > last) last = r.captured_at;
-        const d = JSON.parse(r.description_json);
-        const sc = JSON.parse(r.scroll_json);
-        if (d.scrollable?.vertical) {
-          scrollable = true;
-          bands.add(Math.min(9, Math.floor((sc.vertical ?? 0) * 10)));
-          if (d.more_content?.below === false) bottomSeen = true;
-        }
-      }
-      upd.run(stepIds.size, rows.length, first, last, json([...bands].sort((a, b) => a - b)), scrollable && !bottomSeen ? 1 : 0, drvId, id);
-    }
   }
 
   // ------------------------------------------------------------------------------------------- edges, transitions
