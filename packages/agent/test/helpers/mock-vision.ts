@@ -26,6 +26,16 @@ export const CANNED_DESCRIPTION = {
   more_content: { below: true, right: false },
 };
 
+/**
+ * A distinct area name per number, in letters: identity keys treat digits as content, so "Area 1" and "Area 2"
+ * would be one screen.
+ */
+export function areaName(n: number): string {
+  let s = '';
+  for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(65 + ((k - 1) % 26)) + s;
+  return `Area ${s || 'Zero'}`;
+}
+
 export function defaultResponder(req: VisionRequest): string {
   if (req.prompt.includes('STRUCTURE of an app screen')) return JSON.stringify(CANNED_DESCRIPTION);
   if (req.prompt.includes('yes/no question')) return '{"answer":"yes","explanation":"An error banner is visible."}';
