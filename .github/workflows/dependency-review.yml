@@ -1,0 +1,51 @@
+name: Dependency review
+
+# Pull requests: fails when the change adds a dependency with a known high or critical vulnerability, or one under a
+# licence that isn't on scripts/ci/licence-policy.json's allowlist (the list the licence gate in supply-chain.yml
+# reads; there is no second list). Packages under `reviewed` there and our own workspace packages skip the licence
+# check. GitHub's dependency graph supplies the advisories and licences (free for public repositories).
+# Scopes: runtime, plus unknown (when GitHub can't tell runtime from development, it checks rather than skips).
+# No secrets and a read-only token, so fork pull requests run it as they are.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Allowlist from scripts/ci/licence-policy.json
+        id: policy
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+            const policy = JSON.parse(readFileSync("scripts/ci/licence-policy.json", "utf8"));
+            const purl = (name, version) => `pkg:npm/${name}${version ? `@${version}` : ""}`;
+            const reviewed = Object.keys(policy.reviewed).map((k) => {
+              const at = k.lastIndexOf("@");
+              return purl(k.slice(0, at), k.slice(at + 1));
+            });
+            const own = readdirSync("packages")
+              .map((d) => `packages/${d}/package.json`)
+              .filter((f) => existsSync(f))
+              .map((f) => JSON.parse(readFileSync(f, "utf8")).name)
+              .filter((n) => policy.own.some((o) => n.startsWith(o)))
+              .map((n) => purl(n));
+            appendFileSync(process.env.GITHUB_OUTPUT, `allow=${policy.allow.join(",")}\nskip=${[...reviewed, ...own].join(",")}\n`);
+          '
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, unknown
+          allow-licenses: ${{ steps.policy.outputs.allow }}
+          allow-dependencies-licenses: ${{ steps.policy.outputs.skip }}
