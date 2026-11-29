@@ -554,10 +554,10 @@ describe('API contract', () => {
     await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { expect: 404 });
     // The Settings vision Test ran the Health check, so its row is on the Health page too.
     const rows = (await op('getHealthChecks', '/api/v1/health/checks')).checks;
-    expect(rows.find((c) => c.id === 'vision:vep_localgpu')?.status).toBe('fail');
+    expect(rows.find((c: { id: string }) => c.id === 'vision:vep_localgpu')?.status).toBe('fail');
     // One check only: the others would reach out (fetch is real here; health.test.ts mocks it).
     const ran = await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } });
-    expect(ran.checks.find((c) => c.id === 'embedder')?.status).toBe('ok');
+    expect(ran.checks.find((c: { id: string }) => c.id === 'embedder')?.status).toBe('ok');
     await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
     expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBeGreaterThanOrEqual(1);
     expect((await op('getUsageCaps', '/api/v1/usage/caps')).state).toBe('ok');
