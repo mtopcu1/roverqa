@@ -779,6 +779,62 @@ describe('frame ordering', () => {
   });
 });
 
+describe('host work outlives the socket', () => {
+  const SLOW = 'registry.example.com/slow-app-rover:3.0.0';
+  /** run() with a doctor.run whose image pull never ends (a registry that keeps sending progress). */
+  const hungDoctor = async (o: { serve?: boolean } = {}) => {
+    const t = setup();
+    t.docker.slowImages.set(IMAGE, new Promise<void>(() => {}));
+    const running = o.serve ? t.sup.serve() : t.sup.run({ status: false });
+    await until(() => t.sockets.length === 1);
+    const ws = t.sockets[0]!;
+    ws.open();
+    ws.deliver('host.welcome', { protocol_version: 1, host_id: HOST, config, keep_job_ids: [], server_time: NOW.toISOString() });
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await until(() => t.docker.calls.some((c) => c.startsWith('POST /images/create')));
+    return { ...t, ws, running };
+  };
+
+  it('a close during a doctor pull reconnects at once; the pull goes on', async () => {
+    const { sockets, ws, sup } = await hungDoctor();
+    ws.serverClose(1006);
+    await until(() => sockets.length === 2);
+    sup.stop();
+  });
+
+  it('stop() during a doctor pull ends serve() with 0', async () => {
+    const { sup, running } = await hungDoctor({ serve: true });
+    sup.stop();
+    await expect(running).resolves.toBe(0);
+  });
+
+  it('host.config during a doctor pull applies at once', async () => {
+    const { sup, ws } = await hungDoctor();
+    ws.deliver('host.config', { config: { ...config, max_agents: 7 } });
+    await until(() => sup.config?.max_agents === 7);
+    sup.stop();
+  });
+
+  it('a doctor or update pull past the deadline is reported as still being pulled; the pull goes on', async () => {
+    const { docker, connect, sup } = setup({ startDeadlineMs: 20 });
+    let release!: () => void;
+    docker.slowImages.set(SLOW, new Promise<void>((r) => (release = r)));
+    const { ws } = await connect();
+    ws.deliver('doctor.run', { request_id: 'd1', image: SLOW });
+    ws.deliver('host.update', { request_id: 'u1', agent_image: SLOW, supervisor_image: null });
+    await sup.idle(); // host work is tracked: idle() waits for both to give up on the pull
+    expect(ws.of('doctor.result')[0]!.payload.report.checks.find((c) => c.check === 'agent image')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('still being pulled'),
+    });
+    expect(ws.of('update.result')[1]!.payload).toMatchObject({ state: 'failed', detail: expect.stringContaining('still being pulled') });
+    expect(docker.calls.filter((c) => c.startsWith('POST /images/create'))).toHaveLength(1); // one pull, shared
+    release();
+    await until(() => docker.images.has(SLOW));
+    await sup.idle();
+  });
+});
+
 describe('control socket liveness', () => {
   it('pings control with every heartbeat and drops a connection that stays silent for 3 intervals', async () => {
     const { connect, sup, clock } = setup();

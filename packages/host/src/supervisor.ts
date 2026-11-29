@@ -104,7 +104,7 @@ export interface SupervisorOptions {
   fetch?: typeof fetch;
   openSocket?: (url: string, headers: Record<string, string>) => HostSocket;
   resources?: () => HostResources;
-  /** How long an agents.start may take before it is reported as failed (default START_DEADLINE_MS). */
+  /** How long an agents.start, or a doctor or update pull, may take before it is reported as failed (START_DEADLINE_MS). */
   startDeadlineMs?: number;
   /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
   stopSlackMs?: number;
@@ -281,7 +281,7 @@ export class Supervisor {
   // ------------------------------------------------------------------------------------------- connection
 
   /**
-   * Connect once and serve until the socket closes. Resolves with the close code.
+   * Connect once and serve until the socket closes. Resolves on close: running handlers (a pull, a stop) outlive the socket.
    * Throws FatalError for close codes that mean "stop" (revoked, bad credential).
    */
   async connect(): Promise<number> {
@@ -313,7 +313,6 @@ export class Supervisor {
     });
     this.live = null;
     this.socket = null;
-    await this.idle();
     if (code === CloseCode.revoked)
       throw new FatalError('this host was revoked in the dashboard. Remove the container; add the host again to re-enroll.');
     if (code === CloseCode.badToken && this.forgetCredentialForRejoin()) return code;
@@ -421,13 +420,14 @@ export class Supervisor {
 
   private forJobs(jobIds: string[], fn: () => Promise<void>): void {
     const before = [this.welcomed, ...jobIds.map((j) => this.jobChains.get(j))];
+    const keys = jobIds.length ? jobIds : [`host-work-${++this.seq}`]; // doctor, update: tracked for idle() too
     const p: Promise<void> = Promise.all(before)
       .then(fn)
       .catch((e) => this.log('error', 'handler failed', { error: errorMessage(e) }))
       .finally(() => {
-        for (const j of jobIds) if (this.jobChains.get(j) === p) this.jobChains.delete(j);
+        for (const j of keys) if (this.jobChains.get(j) === p) this.jobChains.delete(j);
       });
-    for (const j of jobIds) this.jobChains.set(j, p);
+    for (const j of keys) this.jobChains.set(j, p);
   }
 
   /**
@@ -470,6 +470,10 @@ export class Supervisor {
       case 'host.welcome':
         this.welcomed = this.enqueue(() => this.onFrame(msg));
         return;
+      case 'doctor.run':
+      case 'host.update': // host work: a pull must not hold the welcome or a config change
+        this.forJobs([], () => this.onFrame(msg));
+        return;
       default:
         this.enqueue(() => this.onFrame(msg));
     }
@@ -496,7 +500,7 @@ export class Supervisor {
     void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: errorMessage(e) }));
   }
 
-  /** Wait until every queued frame handler and status send finished (tests, and before a reconnect). */
+  /** Wait until every queued frame handler, job or host work and status send finished (tests). */
   async idle(): Promise<void> {
     for (;;) {
       const q = this.queue;
@@ -746,16 +750,17 @@ export class Supervisor {
 
   private pulling = new Map<string, Promise<void>>();
 
-  /** Pull the image if it isn't here (one pull per image at a time). */
-  async ensureImage(image: string): Promise<void> {
-    if (await this.o.docker.imageExists(image)) return;
+  /** Pull an image (`missingOnly`: if it isn't here), one at a time. Past the deadline it rejects; the pull goes on. */
+  private async pull(image: string, missingOnly: boolean, deadlineMs = this.o.startDeadlineMs ?? START_DEADLINE_MS) {
+    if (missingOnly && (await this.o.docker.imageExists(image))) return;
     let p = this.pulling.get(image);
     if (!p) {
       this.log('info', 'pulling image', { image });
       p = this.o.docker.pull(image).finally(() => this.pulling.delete(image));
       this.pulling.set(image, p);
     }
-    await p;
+    const s = Math.round((this.o.startDeadlineMs ?? START_DEADLINE_MS) / 1000);
+    await withDeadline(p, deadlineMs, `still being pulled after ${s} s; the pull goes on, and the next try uses it`);
   }
 
   private network: Promise<string | null> | null = null;
@@ -812,13 +817,8 @@ export class Supervisor {
     const results: { job_id: string; container_id: string | null; error: string | null }[] = [];
     let imageError: string | null = null;
     let network: string | null = null;
-    const deadline = this.o.startDeadlineMs ?? START_DEADLINE_MS;
     try {
-      await withDeadline(
-        this.ensureImage(p.image),
-        deadline - (Date.now() - received),
-        `still being pulled after ${Math.round(deadline / 1000)} s; the pull goes on, and the next start uses it`,
-      );
+      await this.pull(p.image, true, (this.o.startDeadlineMs ?? START_DEADLINE_MS) - (Date.now() - received));
     } catch (e) {
       imageError = `image ${p.image}: ${errorMessage(e)}`;
     }
@@ -922,7 +922,7 @@ export class Supervisor {
         hostConfig: this.agentHostConfig(network),
         diskFreeMb: () => this.resources().disk_free_mb,
         now: () => this.now(),
-        ensureImage: (image) => this.ensureImage(image),
+        ensureImage: (image) => this.pull(image, true),
       },
       p.image,
     );
@@ -935,7 +935,7 @@ export class Supervisor {
       this.send('update.result', { request_id: p.request_id, state, detail });
     try {
       result('pulling', null);
-      if (p.agent_image) await this.o.docker.pull(p.agent_image);
+      if (p.agent_image) await this.pull(p.agent_image, false);
       if (!p.supervisor_image) {
         result('done', p.agent_image ? `pulled ${p.agent_image}` : null);
         await this.sendStatus();
@@ -966,7 +966,7 @@ export class Supervisor {
       throw new Error(
         `refusing to replace the supervisor with ${image}: only ${own ?? 'its own image'} tags are allowed; update it by hand`,
       );
-    await this.o.docker.pull(image);
+    await this.pull(image, false);
     const name = this.selfName(self.Name);
     const old = `${name}-old-${this.now().getTime()}`;
     await this.o.docker.rename(self.Id, old);
