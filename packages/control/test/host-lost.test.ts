@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { HOST_PROTOCOL_VERSION, type HostControlMessage, type HostResources } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HOST_LOST_MS, type HostLink } from '../src/hosts/hosts.js';
+import { EXECUTOR_LOSSES_TO_FAIL } from '../src/runs/runs.js';
 import { ManualClock } from '../src/util/clock.js';
 import { appPerAgent, testControl } from './helpers/control.js';
 
@@ -179,5 +180,48 @@ describe('a crashed host', () => {
       close = null;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('a lost host is not an agent rejection: the job fails only after its own loss limit, and says why', async () => {
+    expect(EXECUTOR_LOSSES_TO_FAIL).toBe(3);
+    const { t, clock, link, enroll, runOn, crash } = setup();
+    let host = await enroll('box-0', 1);
+    const { jobId } = await runOn(host);
+    for (let i = 1; i <= EXECUTOR_LOSSES_TO_FAIL; i++) {
+      crash(host);
+      const next = await enroll(`box-${i}`, 1);
+      clock.advance(HOST_LOST_MS + 10_000);
+      t.ctl.hosts.tick();
+      const job = t.ctl.store.job(jobId);
+      if (i < EXECUTOR_LOSSES_TO_FAIL) {
+        expect(job.status).not.toBe('failed');
+        expect(job.outcome_summary).toMatch(new RegExp(`^lost its agent ${i} time`));
+        // Placed on the next host: the job runs there.
+        expect(link.starts(next).at(-1)).toBe(jobId);
+        t.ctl.hosts.onAgentsStarted(next, [{ job_id: jobId, container_id: `c_${jobId}_${i}`, error: null }]);
+        const agentId = t.ctl.store.job(jobId).agent_id!;
+        t.ctl.runs.onJobAccepted(agentId, jobId);
+        t.ctl.runs.onJobStatus(agentId, jobId, 'running', null);
+      } else {
+        expect(job.status).toBe('failed');
+        expect(job.outcome_summary).toMatch(/^lost its agent 3 times: host box-\d offline for more than 3 min/);
+        expect(job.outcome_summary).not.toMatch(/rejected/);
+      }
+      host = next;
+    }
+    const rejections = t.ctl.db.prepare('SELECT COUNT(*) AS n FROM job_rejections WHERE job_id = ?').get(jobId) as { n: number };
+    expect(rejections.n).toBe(0);
+  });
+
+  it('a job that fails on its first rejection is requeued when its host is lost', async () => {
+    const { t, clock, enroll, runOn, crash } = setup();
+    // As for a repro cause analysis job: any rejection by an agent fails it at once.
+    t.ctl.runs.failOnReject = () => true;
+    const a = await enroll('box-a', 1);
+    const { jobId } = await runOn(a);
+    crash(a);
+    clock.advance(HOST_LOST_MS + 10_000);
+    t.ctl.hosts.tick();
+    expect(t.ctl.store.job(jobId)).toMatchObject({ status: 'queued', agent_id: null });
   });
 });
