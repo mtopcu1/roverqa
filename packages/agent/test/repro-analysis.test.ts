@@ -20,7 +20,7 @@ import { claudeArgs, claudeEnv } from '../src/brain/claude.js';
 import { claudeCliMissingDetail } from '../src/brain/find-cli.js';
 import { JobRunner, type JobRunnerDeps } from '../src/job.js';
 import { analysisPrompt, askBrainOnce, type BrainAnswer, parseAnalysisAnswer, runReproAnalysisJob } from '../src/repro/analysis.js';
-import { runReproJob } from '../src/repro/index.js';
+import { type ReproJobDeps, runReproJob } from '../src/repro/index.js';
 import type { ReplayDriver } from '../src/repro/replay.js';
 import { type BrainRepro, ReproRunner } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
@@ -504,7 +504,7 @@ describe('analysis jobs', () => {
           browsers++;
           throw new Error('no browser for analysis jobs');
         },
-      } as unknown as JobRunnerDeps,
+      } as unknown as ReproJobDeps,
       () => false,
     );
     expect(browsers).toBe(0);
