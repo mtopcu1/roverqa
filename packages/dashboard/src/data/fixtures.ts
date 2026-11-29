@@ -36,6 +36,7 @@ import {
 import type { Api, CallArgs } from './api.js';
 import { ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
+import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
 import { deepMerge } from './merge.js';
 
@@ -54,6 +55,8 @@ export interface FixtureOptions {
   hosts?: Host[];
   /** Settings-section samples (secrets, health, usage caps). Default: empty. */
   settings?: SettingsFixtures;
+  /** The GitHub connection state Settings › GitHub starts in (`?gh=` in the URL). Default `pat`. */
+  github?: FixtureGitHubMode;
   /** Control URL used in the Add host command. */
   controlUrl?: string;
   /** URL for a blob hash. */
@@ -601,18 +604,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return { ok: true };
     },
     getSettings: () => settings,
-    // The Settings → GitHub page has its own sample client (`?gh=`); this answers API callers in fixture mode.
-    getGitHubAppStatus: () => ({
-      mode: 'pat',
-      app: null,
-      project: {
-        id: data.project.id,
-        name: data.project.name,
-        repo: data.project.github?.repo ?? null,
-        token_ref: data.project.github?.token_ref ?? null,
-      },
-      token: { ok: true, kind: 'pat', expires_at: null, detail: 'token valid', note: null },
-    }),
+    ...fixtureGitHub(() => data.project, opts.github),
     updateSettings: (a) => {
       settings = Settings.parse(mergePatch(settings, a.body));
       return settings;

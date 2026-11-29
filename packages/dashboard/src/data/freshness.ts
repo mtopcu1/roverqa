@@ -33,8 +33,9 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
 
   // Settings drive the vision and brain checks, the usage caps and which secrets are referenced.
   updateSettings: ['getSettings', 'getVisionHealth', 'getUsageCaps', 'listSecrets', ...HEALTH],
-  putSecret: ['listSecrets', ...HEALTH],
-  deleteSecret: ['listSecrets', ...HEALTH],
+  // A secret can be the GitHub token the connection status checks.
+  putSecret: ['listSecrets', 'getGitHubAppStatus', ...HEALTH],
+  deleteSecret: ['listSecrets', 'getGitHubAppStatus', ...HEALTH],
   runHealthChecks: HEALTH,
   checkBrain: [],
   // The GitHub App connection: the setup page reads its status; the app's token is what health checks test.
