@@ -12,7 +12,8 @@ export interface SqlCount<T> {
 
 const METHODS = ['get', 'all', 'run', 'iterate'] as const;
 
-export function countSql<T>(db: Db, fn: () => T): SqlCount<T> {
+/** Starts counting statements on `db`; `stop()` restores the prototype and returns what ran. */
+function startCount(db: Db): { statements: string[]; rows: () => number; stop: () => void } {
   const proto = Object.getPrototypeOf(db.prepare('SELECT 1')) as Record<string, (...a: unknown[]) => unknown>;
   const saved = METHODS.map((m) => [m, proto[m]!] as const);
   const statements: string[] = [];
@@ -36,16 +37,44 @@ export function countSql<T>(db: Db, fn: () => T): SqlCount<T> {
       return out;
     };
   }
+  return {
+    statements,
+    rows: () => rows,
+    stop: () => {
+      for (const [m, orig] of saved) proto[m] = orig;
+    },
+  };
+}
+
+export function countSql<T>(db: Db, fn: () => T): SqlCount<T> {
+  const c = startCount(db);
   try {
     const result = fn();
     return {
       result,
-      statements,
+      statements: c.statements,
       get rows() {
-        return rows;
+        return c.rows();
       },
     };
   } finally {
-    for (const [m, orig] of saved) proto[m] = orig;
+    c.stop();
+  }
+}
+
+/** `countSql` for an async `fn`: counts every statement on `db` until its promise settles. */
+export async function countSqlAsync<T>(db: Db, fn: () => Promise<T>): Promise<SqlCount<T>> {
+  const c = startCount(db);
+  try {
+    const result = await fn();
+    return {
+      result,
+      statements: c.statements,
+      get rows() {
+        return c.rows();
+      },
+    };
+  } finally {
+    c.stop();
   }
 }
