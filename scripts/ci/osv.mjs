@@ -3,7 +3,9 @@
 //
 //   node scripts/ci/osv.mjs <REPORT.json>            pull requests: fail on a high or critical vulnerability that has
 //                                                    a fixed version (one we can act on); list the rest
-//   node scripts/ci/osv.mjs <REPORT.json> --report   nightly: a Markdown table of every vulnerability, never fails
+//   node scripts/ci/osv.mjs <REPORT.json> --report   nightly: a Markdown table of every vulnerability first, then
+//                                                    the same check, so a new advisory against an unchanged lockfile
+//                                                    turns the nightly red
 //
 // High or critical: a CVSS score of 7.0 or more (the scanner's max_severity for the group), or a GitHub advisory
 // severity of HIGH or CRITICAL. Vulnerabilities ignored in osv-scanner.toml never reach the report.
@@ -89,9 +91,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`## OSV-Scanner: ${all.length} vulnerabilities in pnpm-lock.yaml\n`);
     if (all.length) {
       console.log('| Package | Version | Severity | Fixed in | IDs | Summary |\n|---|---|---|---|---|---|');
-      for (const f of all.sort((a, b) => order(a) - order(b) || a.package.localeCompare(b.package))) console.log(row(f));
+      for (const f of [...all].sort((a, b) => order(a) - order(b) || a.package.localeCompare(b.package))) console.log(row(f));
     }
-    process.exit(0);
+    console.log('');
   }
   const bad = blocking(all);
   for (const f of bad) {

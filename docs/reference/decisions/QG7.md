@@ -1,8 +1,8 @@
 ---
 id: QG7
 title: "OSV-Scanner checks `pnpm-lock.yaml`"
-status: active
-superseded_by:
+status: superseded
+superseded_by: QG12
 area: quality-gates-m1
 ---
 

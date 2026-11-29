@@ -7,8 +7,9 @@ import { errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
-import { one } from '../store/rows.js';
+import { one, upsert } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
+import { newId } from '../util/ids.js';
 import {
   type CheckDeps,
   type CheckResult,
@@ -234,9 +235,13 @@ export class HealthService {
           run: async (onDemand) => {
             const n = active(ep.id);
             const config = visionProbeKey(ep);
-            const r = await checkVision(this.d, ep, n, onDemand ? null : this.reusablePaidProbe(ep.id, config));
+            const reuse = onDemand ? null : this.reusablePaidProbe(ep.id, config);
+            const r = await checkVision(this.d, ep, n, reuse);
             this.visionFacts.set(ep.id, { facts: r.facts, active: n });
-            if (r.paid) this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
+            if (r.paid && r.paid !== reuse) {
+              this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
+              this.recordPaidCalls(ep, r.paid);
+            }
             const { facts: _, paid: __, ...result } = r;
             return result;
           },
@@ -275,6 +280,32 @@ export class HealthService {
     ];
   }
 
+  /** The paid calls of a fresh probe are usage: no project, purpose `health_check` (Usage counts them per bucket). */
+  private recordPaidCalls(ep: VisionEndpoint, probe: VisionPaidProbe): void {
+    for (const c of probe.calls)
+      upsert(this.d.db, 'usage_records', {
+        id: newId('usage', Date.parse(probe.at)),
+        project_id: null,
+        at: probe.at,
+        source: 'vision',
+        purpose: 'health_check',
+        model: ep.model,
+        agent_id: null,
+        job_id: null,
+        session_id: null,
+        persona_id: null,
+        step_id: null,
+        vision_endpoint_id: ep.id,
+        input_tokens: c.input_tokens,
+        output_tokens: c.output_tokens,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        image_count: c.image_count,
+        duration_ms: c.duration_ms,
+        cost_usd: null,
+      });
+  }
+
   /** A write to a global secret: paid vision probes that ran with it are stale, so the next run pays for new ones. */
   secretWritten(name: string): void {
     for (const [endpointId, last] of this.visionPaid) if (secretName(last.keyRef) === name) this.visionPaid.delete(endpointId);
@@ -295,7 +326,7 @@ export class HealthService {
   private visionUsedSince(endpointId: string, since: number): boolean {
     return !!one(
       this.d.db,
-      "SELECT 1 AS used FROM usage_records WHERE source = 'vision' AND vision_endpoint_id = ? AND at >= ? LIMIT 1",
+      "SELECT 1 AS used FROM usage_records WHERE source = 'vision' AND vision_endpoint_id = ? AND at >= ? AND purpose != 'health_check' LIMIT 1",
       endpointId,
       new Date(since).toISOString(),
     );
