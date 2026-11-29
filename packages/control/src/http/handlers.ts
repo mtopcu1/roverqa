@@ -418,7 +418,7 @@ export const handlers: Handlers = {
     sessions: ctl.store.sessionsOfRun(params.run_id),
   }),
   stopRun: (ctl, { params, body }) => ctl.runs.stopRun(params.run_id, body.reason),
-  getJob: (ctl, { params }) => ctl.store.job(params.job_id),
+  getJob: (ctl, { params }) => ({ ...ctl.store.job(params.job_id), output_tail: ctl.store.jobOutputTail(params.job_id) }),
   listJobSessions: (ctl, { params }) => {
     ctl.store.job(params.job_id);
     return all<RowOf<'sessions'>>(ctl.db, 'SELECT * FROM sessions WHERE job_id = ? ORDER BY idx', params.job_id).map(sessionFromRow);

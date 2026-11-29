@@ -253,6 +253,7 @@ export interface TableRows {
     app_instance_json: string | null;
     priority: number;
     stop_requested_at: string | null;
+    output_tail: string | null;
   };
   observation_hints: {
     observation_id: string;
