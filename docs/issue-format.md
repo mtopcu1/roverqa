@@ -207,12 +207,7 @@ Labels people added stay. An older `rover:repro-*` label is replaced.
 
 ## Repro PDF
 
-The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as **Download all as PDF** on the finding in the dashboard ([findings.md](findings.md#download-the-repro-as-pdf)).
-
-| Page | Content |
-|---|---|
-| Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
-| One per step | Step text above its screenshot; the symptom page shows expected, actual, and before / after side by side |
+The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as **Download all as PDF** on the finding in the dashboard. Its pages: [findings.md](findings.md#download-the-repro-as-pdf).
 
 Built by `packages/control/src/github/repro-pdf.ts`. If it can't be built, the issue is filed without the link.
 

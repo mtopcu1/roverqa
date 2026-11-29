@@ -107,7 +107,7 @@ When an app is connected, Rover uses the app. The token is the fallback, e.g. wh
 > [!WARNING]
 > Disconnect only forgets the app on control's side. Until you uninstall or delete it on GitHub, the app (and anyone with its key) still has access to the repos it's installed on.
 
-To rotate the key without changing anything else: **Reconnect** creates a new app. Then delete the old one on GitHub.
+To rotate the key without changing anything else: **Reconnect**, then **Create a new app on GitHub**, creates a new app. Then delete the old one on GitHub.
 
 ## Troubleshooting
 
