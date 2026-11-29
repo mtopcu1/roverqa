@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Troubleshooting
@@ -35,7 +35,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep <RUN_ID>
 
 ### Match a dashboard error to the log
 
-A server error in the dashboard ends with `(ref <REQUEST_ID>)`. Search control's log for that id: the `unhandled error` line has the cause, and the `request failed` line has the route, status and caller. Refused requests (`401`, `403`), such as a wrong password or a bad API token, also log `request failed`, without the password or token.
+A server error in the dashboard ends with `(ref <REQUEST_ID>)`. Search control's log for that id: the `unhandled error` line has the cause, and the `request failed` line has the route, status and caller. Refused requests (`401`, `403`), such as a wrong password or a bad API token, also log `request failed`, without the password or token. The `client` field is the address that connected: behind a reverse proxy, that is the proxy.
 
 ```bash
 docker compose -f deploy/docker-compose.yml logs control | grep <REQUEST_ID>
@@ -75,7 +75,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent containe
 | Control exits with `migration <FILE> failed on <DB>: it sorts before <APPLIED>, which this database already applied` | The image has a migration numbered below one the database already ran, so it would run out of order. Nothing was changed. Go back to the previous control image and report the line; the migration needs a higher number. |
 | Control exits with `the disk holding … is full` | Free space on the data volume, or move the data dir to a bigger disk. |
 | Health: Control `fail` with `<TASK> failing since …` | A periodic task (queue tick, heartbeats, findings sweep) keeps failing; control stays up and retries. `SQLITE_FULL`: free disk space. Otherwise: `docker compose -f deploy/docker-compose.yml logs control \| grep "periodic task failed"`. |
-| Too few or too many lines in `docker compose logs control`, `docker compose logs agent` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` only when their status changes. |
+| Too few or too many lines in `docker compose logs control`, `docker compose logs agent` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` when their status changes (`previous` is `unknown` on the first run), and a `warn` or `fail` row again when its detail changes (with `previous_detail`). The agent's startup errors are JSON lines too. |
 | Agent logs `blob storage is full` or `disk almost full`, screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent keeps the screenshots and uploads them once there is room. |
 | Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
 | Agent logs `blob upload: <N> waiting (upload of blob <SHA> timed out after 60 s)` | Control or the network to it is slow. Each upload gives up after 60 s, and the agent goes on with the next screenshot. It tries the rest again every 30 s. Screenshots still waiting when the agent stops are uploaded after its next start. |

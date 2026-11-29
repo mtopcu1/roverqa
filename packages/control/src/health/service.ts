@@ -70,8 +70,8 @@ export class HealthService {
   private brainFailure: BrainFailure | null = null;
   /** The last job that failed for want of the Claude CLI: shown on the Agents row until an agent makes a step. */
   private cliMissing: CliMissing | null = null;
-  /** Last status logged per check: the log gets a line when a row changes, not on every run. */
-  private logged = new Map<string, HealthStatus>();
+  /** Last status and detail logged per check: the log gets a line when a row changes, not on every run. */
+  private logged = new Map<string, { status: HealthStatus; detail: string }>();
   /** What the last vision check of each endpoint measured (Settings → Vision **Test**). */
   private visionFacts = new Map<string, { facts: VisionFacts; active: number }>();
 
@@ -270,16 +270,20 @@ export class HealthService {
   private logChanges(checks: HealthCheck[]): void {
     for (const c of checks) {
       if (!this.results.has(c.id)) continue;
-      const previous = this.logged.get(c.id) ?? 'ok';
-      this.logged.set(c.id, c.status);
-      if (c.status === previous) continue;
+      const before = this.logged.get(c.id);
+      const previous = before?.status ?? 'unknown';
+      this.logged.set(c.id, { status: c.status, detail: c.detail });
       const bad = c.status === 'warn' || c.status === 'fail';
+      // A failing row whose cause changed (a 429 that became a 401) is news too; an ok row's detail is not.
+      const newCause = bad && c.status === previous && before?.detail !== c.detail;
+      if (c.status === previous && !newCause) continue;
       this.log(bad ? 'warn' : 'info', 'health check changed', {
         check_id: c.id,
         name: c.name,
         status: c.status,
         previous,
         detail: c.detail,
+        ...(newCause ? { previous_detail: before?.detail ?? null } : {}),
         ...(c.fix ? { fix: c.fix } : {}),
       });
     }
