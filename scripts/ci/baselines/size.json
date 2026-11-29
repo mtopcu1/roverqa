@@ -32,7 +32,6 @@
     "packages/control/src/seed.ts :: seedFixtures": 252,
     "packages/control/src/seed.ts :: seedFixtures > db.transaction(…) #2": 134,
     "packages/control/src/steering/steering.ts :: Steering.computeRunMetrics": 101,
-    "packages/control/src/usage/usage.ts :: Usage.summary": 106,
     "packages/dashboard/src/components/launch/LaunchSheet.tsx :: LaunchSheet": 220,
     "packages/dashboard/src/components/launch/LaunchSheet.tsx :: WhatSection": 143,
     "packages/dashboard/src/components/map/FlowsView.tsx :: AgentJourneys": 139,
