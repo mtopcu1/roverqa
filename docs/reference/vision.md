@@ -35,7 +35,7 @@ Reference for people self-hosting the vision model on a Windows PC with an NVIDI
    ```bash
    vllm serve Qwen/Qwen3-VL-8B-Instruct-FP8 \
      --host 0.0.0.0 --port 8000 \
-     --max-model-len 24000 \
+     --max-model-len 24576 \
      --gpu-memory-utilization 0.90 \
      --kv-cache-memory=2716763341 \
      --kv-cache-dtype fp8 \

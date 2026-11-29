@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Settings and secrets
@@ -17,20 +17,26 @@ Everything is in the dashboard under **Settings**:
 | **Health** | Nothing: a live check of every dependency, each with a copyable fix |
 | **Secrets** | Claude token, vision API key, GitHub token or GitHub App key. Write-only: a value is never shown again |
 | **Vision models** | Vision endpoints: base URL, model, family, API key (a secret), max parallel, context. See [vision-model-setup.md](vision-model-setup.md) |
-| **Brain (Claude)** | Claude model and the token's secret |
+| **Brain (Claude)** | Claude model (`claude --model`), the setup token's secret, when a session hands over (tokens) and how headless sessions keep going. **Check Claude CLI** tests the CLI and the token. The agent image has no Claude CLI: [add it](quickstart.md#add-the-claude-cli-to-the-agent-image) |
 | **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
-| **Target app** | The app under test: ready URL, reset command, clock and seed, known limits. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
-| **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, repo, labels, **Send test issue**. See [github.md](github.md) |
+| **Target app** | The app under test: platform, start command, ready check, reset command, clock and seed, known limits, app instances. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
+| **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, **Send test issue**; the **Issues · …** card (followed by the project name) (repo, evidence branch, labels); the findings policy. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
-| **Data & retention** | How long raw data is kept |
-| **Account** | The admin password and **Sign out all sessions**. See [change the admin password](#change-the-admin-password) |
-| **Appearance** | The dashboard's colour theme, in this browser only |
+| **Data & retention** | Control's storage use and the screen embedder's thresholds. Retention is not configurable yet: control keeps every run, screenshot and finding until you delete the run |
+| **Account** | **Admin password** (**Change password**) and **Sessions** (**Sign out all sessions…**). See [change the admin password](#change-the-admin-password) |
+| **Appearance** | The dashboard's colour theme (Mission, Mars, Signal or Terrain), in this browser only |
 
 <img src="images/settings-health.png" width="800" alt="Settings › Health: every check green, from control and the vision model to the target app and GitHub">
 
-The four themes (clip: [Settings › Appearance](images/demo-themes.mp4)):
+Health, then **Add host** on Agents & hosts:
+
+<!-- clip:settings -->
+
+The four themes in **Appearance**:
 
 <img src="images/appearance-themes.png" width="800" alt="The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain">
+
+<!-- clip:themes -->
 
 ```mermaid
 flowchart LR
@@ -121,7 +127,7 @@ Change it after it leaks, or when someone who knew it leaves. Every other browse
 
 ### Sign out every session
 
-**Settings → Account → Sign out all sessions** signs out every browser, yours included. Open live feeds close within 15 seconds. API and agent tokens keep working: revoke them with `DELETE /api/v1/tokens/<TOKEN_ID>`.
+**Settings → Account → Sessions → Sign out all sessions…**, then **Sign out everywhere**, signs out every browser, yours included. Open live feeds close within 15 seconds. API and agent tokens keep working: revoke them with `DELETE /api/v1/tokens/<TOKEN_ID>`.
 
 Do this after a cookie may have leaked, e.g. a shared or lost computer. Changing the password does it too.
 
@@ -143,7 +149,7 @@ curl -s -X PATCH "<CONTROL_URL>/api/v1/settings" -H "authorization: Bearer <API_
 | Per run (agent-hours, Claude %, vision calls) | off | The run stops (`end_reason: usage_cap`) |
 | Per day (same three) | off | Fleet pauses until the next UTC day |
 
-A vision-call cap acts on the usage report that reaches it. The agent-hours caps are checked every 5 s. Jobs waiting for an agent can start up to 250 ms after a usage report, and caps are checked before every job starts.
+A vision-call cap acts on the usage report that reaches it. The day cap also counts the paid vision calls of control's health check. The agent-hours caps are checked every 5 s. Jobs waiting for an agent can start up to 250 ms after a usage report, and caps are checked before every job starts.
 
 ## Set the grace period and slow-response limit
 
@@ -206,6 +212,8 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | Job fails with `Claude token missing or invalid`, control's log has `agent: claude: …` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
-| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run checks**. |
+| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run all checks**. |
+| Job fails at once with `Claude CLI not found on this agent …`; **Settings → Health → Agents** fails with the same reason | The Rover agent image does not include the Claude CLI. [Add it to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image), or set `ROVERQA_CLAUDE_BIN` on the agent to its path, then start the run again. |
+| Health: Claude token `warn`: `Claude usage limit reached …` or `Claude rate limit or overload …` | A job stopped on the Claude plan's limit or an overload. The row warns until the reset (1 h when no reset time is given, 15 min for an overload). Start the run again after that; lower the caps to stop new jobs before the limit. |
 
 More: [troubleshooting.md](troubleshooting.md).

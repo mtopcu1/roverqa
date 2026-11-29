@@ -77,7 +77,7 @@ flowchart LR
 
 | Mode | How it works |
 |---|---|
-| App at a URL | List several URLs as app instances. With one URL, jobs run one at a time and the run start screen says so. |
+| App at a URL | List several URLs as app instances. With one URL, jobs run one at a time and the Launch sheet says so. |
 | App next to Rover | Start one app container per agent, plus one for verification, and list each as an instance. |
 | App inside the agent | Every agent has its own app already. Control hands out no instances; the agent resets its own app. |
 

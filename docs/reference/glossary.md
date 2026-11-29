@@ -11,7 +11,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Agent** | One tester process: a browser, the Midscene executor and a brain. Runs one job at a time (`@roverqa/agent`). | worker, bot |
 | **Agent host** | A machine that starts agent containers for control. Runs the supervisor. | node, runner |
 | **Supervisor** | The `roverqa-host` process on an agent host (`@roverqa/host`). Never sees secrets. | host agent |
-| **Brain** | Claude Code (`claude` CLI) driving one agent through MCP tools. Sees text only. | LLM, planner |
+| **Brain** | Claude Code (`claude` CLI) driving one agent through MCP tools. Sees text only. The Rover agent image does not include the CLI: you add it ([quickstart](../quickstart.md#add-the-claude-cli-to-the-agent-image)). | LLM, planner |
 | **Vision model** | The model that reads screenshots: describes screens, locates elements, checks symptoms. | VLM (in user docs) |
 | **Vision endpoint** | An OpenAI-compatible URL + model + key ref that serves the vision model (`vep_…`). | vision server, provider |
 | **Embedder** | The small text model in control that turns screen descriptions into vectors (e5). | |
@@ -33,6 +33,8 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Discovery** | A mode that explores freely until a duration, a cron window or a manual stop. |
 | **Job** | One unit of work for one agent: `mission`, `discovery` or `repro` (`job_…`). |
 | **Agent session** | One agent working one job, from start to end, with its start state. |
+| **Rejection** | An agent refuses a job it was offered. The job waits for another agent and fails once 3 agents rejected it (a repro analysis job at the first). |
+| **Executor loss** | The agent running a job disappears without refusing it (host offline, container gone, agent restarted). The job is requeued and fails after 3 losses. Not a rejection. |
 | **Step** | One brain tool call (`look`, `act`, `route_to`, `scroll`, `verify`) and its result. |
 | **Sub-step** | One atomic action Midscene performed inside a step (locate, click, type). |
 | **Act** | A step that changes the app: one interaction and its immediate follow-up. |
@@ -59,7 +61,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 |---|---|
 | **Shortlist** | About 5 scored targets control offers the brain, each with a reason. |
 | **Pick** | What the brain chose: `shortlist`, `random`, `override` or `free`. |
-| **Claim** | A lease on a target, so two agents don't work the same spot. |
+| **Claim** | A soft lease on an area, so parallel agents spread out. Others may still enter it; steering ranks it lower. Leases expire unless renewed. |
 | **Diversity brake** | Leaves an area out of the shortlist once it holds too much of an agent's steps. |
 | **Route** | Replaying a known path from memory to reach a screen. |
 
@@ -74,10 +76,11 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Repro** | Verifying a suspect on a fresh app: the layers (shortest path first), then the full recorded path, 3 attempts each by default. [findings.md](findings.md#repro) |
 | **Inconclusive** | A repro round where no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in, no route). Says nothing about the bug; retried. |
 | **Repro layer** | What a bug needs, the path that verified the bug: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained` (only the full recorded path). [findings.md](findings.md#layers) |
-| **Short path / full path** | The shortest path that reproduced on every replay / everything the agent did up to the trigger. |
+| **Short path / full path** | The shortest path that confirmed the bug (at least 2 of 3 replays by default) / everything the agent did up to the trigger. |
 | **Direct path** | The short path of the winning layer, shown first in every view. None while not computed, and none for **cause not found**. |
 | **Status line** | One line saying where a finding is: in the pipeline (`Queued · position 4`, `Repro · layer 1 · attempt 2/3 · running on agent-1`), else its status and direct path. [findings.md](../findings.md#the-status-line) |
 | **Queue** | Findings waiting for an agent, in the order agents take them. Reorder with **↑** / **↓** / **Run next**. [findings.md](../findings.md#reorder-the-queue) |
+| **Watch live** | Opens the **Live feed** on the agent running a job, with the finding's stage, layer, hypothesis and attempt above the screenshots. [findings.md](../findings.md#watch-a-repro-live) |
 | **Hypothesis log** | Every candidate path the repro cause analysis tried, with its replay result. |
 | **Finding** | A suspect and its whole history: gate, repro, dedupe, issue (`fnd_…`). Statuses: [findings.md](findings.md#state-machine). |
 | **Duplicate** | A finding on the same screen with the same symptom as an earlier one. |

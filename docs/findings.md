@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Findings and GitHub issues
@@ -21,7 +21,7 @@ flowchart LR
   R -- "fewer" --> F["flaky"]
   R -- "reached, not seen" --> N["not_reproduced"]
   R -- "never reached the bug" --> U["inconclusive<br/>(retried)"]
-  C -- "File issue" --> I["GitHub issue<br/>+ evidence branch"]
+  C -- "Create GitHub issue" --> I["GitHub issue<br/>+ evidence branch"]
   I -- "label rover:intended" --> K["known limit"]
   I -- "closed" --> D["finished"]
 ```
@@ -32,12 +32,14 @@ flowchart LR
 | Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
 | Repro | Tries the shortest path first, then longer ones, then the full recorded path, 3 attempts each on a reset app ([below](#shortest-repro-path)). A static symptom counts when it shows at the end of the path, even if it was already there before the last step. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
-| Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. To act now, use **Retry repro** or **Reject** on the finding. On the Map it is under **Not reproduced**. |
+| Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. To act now, use **Re-run repro** or **Dismiss** on the finding. On the Map it is under **Not reproduced**. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
 <img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
 
-Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
+Open a filed finding, follow it to its GitHub issue:
+
+<!-- clip:finding-to-issue -->
 
 ## How each repro attempt starts
 
@@ -64,18 +66,20 @@ Set the reset URL: [add-your-app.md](add-your-app.md#set-up-the-project).
 
 ## Steps
 
-1. **Connect the repo.** In **Settings → GitHub & issues → Issues**, turn it on, then set:
+1. **Connect the repo.** In **Settings → GitHub & issues**, the card **Issues · …** (followed by the project name), click **Connect a repo**, set the fields, then **Save**:
 
    | Field | Value |
    |---|---|
-   | Repo | `<OWNER>/<REPO>`: where issues and the evidence branch go |
-   | Personal token | the secret `GITHUB_TOKEN` (prefilled). Used only when no GitHub App is connected |
-   | Labels | Added to every issue, plus `severity:S1`…`S4` and `area:<area>`. The form prefills `rover-qa`; the API default is `rover` |
-   | Evidence branch | `rover-evidence` (created on first use, as an orphan branch). In an empty repo it becomes the first branch, with one `rover/README.md` commit |
+   | Repository (owner/name) | `<OWNER>/<REPO>`: where issues and the evidence branch go |
+   | Personal token (used when no GitHub App is connected) | the secret `GITHUB_TOKEN` (prefilled) |
+   | Evidence branch | `rover-evidence` (prefilled; created on first use, as an orphan branch). In an empty repo it becomes the first branch, with one `rover/README.md` commit |
+   | Labels (comma separated) | Added to every issue, plus `severity:S1`…`S4` and `area:<area>`. The form prefills `rover-qa`; the API default is `rover` |
+
+   **Turn filing off** in the same card turns filing off again: confirmed findings then stay in the dashboard.
 
 2. **Give Rover access.** On the same page, click **Connect GitHub** and install the app on the repo ([github.md](github.md#steps)), or save a personal token under **Use a personal access token instead**. Then click **Send test issue**.
 
-3. **File findings.** Open **Findings**, pick a `confirmed` one, **File issue**. To file every confirmed finding automatically, set `auto_file` (bash):
+3. **File findings.** Open **Findings**, pick a `confirmed` one, **Create GitHub issue**. To file every confirmed finding automatically, set `auto_file` (bash):
 
    ```bash
    curl -s -X PATCH "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>" -H "authorization: Bearer <API_TOKEN>" -H 'content-type: application/json' -d '{"github": {"auto_file": true}}' | jq .github
@@ -89,8 +93,8 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 
 | Status | Actions |
 |---|---|
-| `confirmed` | **Create GitHub issue** |
-| `filed` | **Open issue #…** (the issue link also sits next to the status) |
+| `confirmed` | **Create GitHub issue**, **Find shortest path** (**Analyse again** once analysed) |
+| `filed` | **Open issue #…** (the issue link also sits next to the status), **Find shortest path** / **Analyse again** |
 | `suspect` | **Re-run repro**, **Known limit**, **Dismiss** |
 | `repro_queued`, `reproduced` | **Dismiss** |
 | `repro_running` | None: wait for the repro to end |
@@ -179,13 +183,17 @@ flowchart LR
   L1 & L2 & L3 & U -- "≥ 2 of 3" --> W["confirmed<br/>with this path"]
 ```
 
-Rover tries the cheapest layer first and stops at the first one that confirms.
+Rover tries the cheapest layer first and stops at the first one that confirms. The finding shows the winning layer as a badge, the short path, and the full recorded path below it:
+
+<img src="images/finding-repro.png" width="800" alt="A confirmed finding: its repro layer badge, the short repro path and the full recorded path below it">
+
+<!-- clip:repro -->
 
 | Badge | Layer | What the short path is |
 |---|---|---|
 | **Direct** | 1 | Sign-in, the map's route to the screen, the trigger. The bug needs no history. |
 | **Recorded cause** | 2 | Up to 2 candidates: the recorded steps the brain picks as causes, map routes between them, the trigger. |
-| **Inferred cause** | 3 | A hypothesis with setup steps (a wait, a reload, a scroll) and its cause in one line, e.g. "needed: 60 s wait before the click". At most 5 hypotheses, never a time limit. |
+| **Inferred cause** | 3 | A hypothesis with setup steps (a wait, a reload, a scroll) and its cause in one line, e.g. "needed: 60 s wait before the click". At most 3 hypotheses (`max_hypotheses`), never a time limit. |
 | **Cause not found: full path shown** | none | Only the full recorded path reproduced it. |
 | **Not analysed yet** | none | Confirmed before this feature existed, or the analysis stopped with an error. |
 
@@ -247,6 +255,10 @@ Control builds the PDF on request and keeps the newest 16 in memory, keyed by a 
 
 Every finding goes through the same pipeline: triage, repro, the shortest-path layers, filing. **Queue** shows what runs now and what comes next; **Watch live** shows one repro as it happens.
 
+<img src="images/queue.png" width="800" alt="Queue page: running and queued repro jobs with their stage, layer and attempt">
+
+<!-- clip:queue -->
+
 ```mermaid
 flowchart LR
   Q["Queued<br/>position 1…n"] -- "free agent" --> R["Running<br/>repro · layer · attempt"]
@@ -265,14 +277,14 @@ One line under every finding says where it is. The same text shows in **Findings
 | Waiting for an agent | `Repro · layer 1 · waiting for an agent` |
 | On an agent | `Repro · layer 1 · attempt 2/3 · running on agent-1` |
 | Brain picks causes | `Analysing · layer 2 · asking the brain` |
-| Replaying a hypothesis | `Analysing · layer 3 · hypothesis 2/5 · attempt 1/3 · running on agent-1` |
+| Replaying a hypothesis | `Analysing · layer 3 · hypothesis 2/3 · attempt 1/3 · running on agent-1` |
 | Control decides | `Checking duplicates`, `Filing` |
 | Out of the pipeline | `Confirmed · direct path · layer 2, recorded cause`, `Filed · issue #12 · cause not found`, `Confirmed · direct path not computed yet` |
 | No attempt reached the trigger | `Inconclusive: couldn't get past sign-in`. A warning, not a verdict: the finding is retried later. |
 
 ### Reorder the queue
 
-1. **Open Queue** in the sidebar. **Running** lists findings an agent works on now; **Queued** lists the rest in the order agents take them; explore and discovery jobs are listed apart.
+1. **Open Queue** in the sidebar. **Running (N)** lists findings an agent works on now; **Queued (N)** lists the rest in the order agents take them; **Explore and discovery (N)** lists those jobs apart.
 2. **Move a finding.** Use **↑** / **↓** to swap it with its neighbour, or **Run next** to put it first. The move shows at once; if control refuses it, the order goes back and the reason shows above the list.
 
    The same with the API (bash):
@@ -290,14 +302,16 @@ The finding keeps its priority: its later jobs (the next layer, a retry) queue a
 
 ### Watch a repro live
 
-1. **Open Queue** and click **Watch live** on a running finding. The **Live feed** opens on its agent.
+1. **Open Queue** and click **Watch live** on a running finding (running explore and discovery jobs have it too). The **Live feed** opens on its agent.
 2. **Read the header** above the screenshots:
 
    | Row | Shows |
    |---|---|
-   | Title | The finding, linked to its page |
-   | Stage | `repro: layer 1 attempt 2/3`, `analysis: layer 3 hypothesis 2/5` |
+   | Title | The finding, linked to its page, and its status line |
+   | Stage | `repro: layer 1 attempt 2/3`, `analysis: layer 3 hypothesis 2/3` |
+   | Layer | The layer this job tries |
    | Hypothesis | Layer 2 and 3: which candidate, and what it claims |
+   | Attempt | The attempt running now, of how many |
    | Replay | `step 2 of 3, expects "Tasks › List"` and what the agent does: resetting, signing in, replaying, checking |
    | Attempts | How each attempt of this job ended, and why |
    | Pipeline log | Control's steps for this finding: layer chosen, hypotheses made, verdicts |
@@ -337,7 +351,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 |---|---|
 | Many **Slow response** findings | The app is slow everywhere, or the limit is low for it. Raise `timeouts.slow_response_ms` ([settings](settings.md#set-the-grace-period-and-slow-response-limit)). |
 | A slow dialog was reported as "ignores the first click" | It opened after `grace_ms`. Raise `timeouts.grace_ms` above the slowest expected response. |
-| Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Retry repro** overrides the gate. |
+| Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Re-run repro** overrides the gate. |
 | Confirmed finding says `Not filed: skipped: …` | Auto-filing was off for that run or project, or no repository is connected. The reason names which. Use **Create GitHub issue**, or turn on `auto_file` (above). |
 | `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
 | "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
@@ -346,13 +360,13 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `GitHub: no access to <OWNER>/<REPO> (404 …)` | Wrong repo name, or the app isn't installed on it. Fix the repo in **Settings**, or add it to the installation. |
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
 | `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
-| Confirmed finding says `Not filed: filing failed (attempt N of 5): …` (history: `issue filing failed …`) | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **File issue**. |
+| Confirmed finding says `Not filed: filing failed (attempt N of 5): …` (history: `issue filing failed …`) | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **Create GitHub issue**. |
 | `409 … file_issue needs one of: confirmed` | Wait for the repro job, or use **Re-run repro**. |
 | `409 … retry_repro needs one of: …` on a running repro | A repro that is running can't be restarted. Wait for it to end, then **Re-run repro**. |
 | Attempts are `inconclusive`: "a typed value did not stick" | A date or time field didn't take the value Rover typed. The message shows what it reads and what was expected. Often the app rewrites the field, or the recorded text isn't a date. |
 | Every attempt is `inconclusive` ("replay broke at step N") | The app didn't start from the same state. Set a reset ([add-your-app.md](add-your-app.md#set-up-the-project)) and pin clock and seed. |
 | Finding stays `reproduced`, history says "confirmation step failed: …" | A step after the verification failed (often the embedder). Nothing is lost: the sweep runs it again every 10 minutes. Fix the cause the message names. |
-| Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Retry repro** now. |
+| Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Re-run repro** now. |
 | Finding is `inconclusive`: "verification failed: handling the end of repro job … failed: …" | Control hit an error while handling the job's result; the error is in the note and in control's log. It is retried like any `inconclusive` finding. If it repeats, report it with that log line. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
@@ -370,7 +384,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
-| Queued with `no agent is connected and no host is online (see Hosts)` | Start a host or an agent: [agent-hosts.md](agent-hosts.md). Other reasons name their page: **Settings → Limits** for a usage cap, **App instances** when every instance is in use, **Settings → Vision models** when every vision endpoint it may use is at **Max parallel**. |
+| Queued with `no agent is connected and no host is online (see Hosts)` | Start a host or an agent: [agent-hosts.md](agent-hosts.md). Other reasons name their page. A usage cap: **Settings → Limits & usage caps**. Every instance in use: **App instances**. Every vision endpoint it may use at **Max parallel**: **Settings → Vision models**. |
 | `409` when moving a finding in **Queue** | Only queued findings move. It started meanwhile, or it isn't in the queue any more. |
 | A finding says **Direct path not computed yet** | The analysis hasn't finished, or never ran. Its status line says which; **Find shortest path** starts it. |
 | **Watch live** is missing on a running finding | Control works on it (no agent), or its agent hasn't started yet: the status line says `waiting for an agent`. |

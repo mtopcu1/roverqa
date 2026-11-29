@@ -45,7 +45,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep <REQUEST_ID>
 
 ### What an agent sends to control's log
 
-An agent's own output is gone once its container is removed, so the lines that explain a failure also go to control, tagged with the job id: `agent: tool … failed`, `agent: claude: …` (the brain's error output) and `agent: warning: …`. At most 20 a minute per job.
+An agent's own output is gone once its container is removed, so the lines that explain a failure also go to control, tagged with the job id. They read `agent: tool … failed`, `agent: claude: …` (the brain's error output) and `agent: warning: …`. At most 20 a minute per job.
 
 ```bash
 docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
@@ -62,7 +62,7 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | Symptom | Fix |
 |---|---|
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | Create `deploy/.env` from `deploy/.env.example` ([quickstart](quickstart.md) step 3). |
-| `bootstrap` exits 1 with `set ROVER_VISION_BASE_URL` | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL`. |
+| `required variable ROVER_VISION_BASE_URL is missing a value` (or `ROVER_VISION_MODEL`) | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL` in `deploy/.env`. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
 | Agent exits with `run: agent config (<FILE>): <FIELD>: <PROBLEM>` | The `--config` file is missing, isn't valid JSON, or has a wrong value. Fix the field it names. Without `--config`, the same message names the `ROVERQA_*` variables instead. |
@@ -106,8 +106,8 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
-| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check **Settings → Health → Vision**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)), then start a new run. Suspects reported during the outage are under `rejected_at_gate`: **Retry repro** verifies them. |
-| Health: thinking output, or context too small | Serve an instruct model with ≥ 24k context. |
+| Job fails: `vision endpoint <NAME> failing: …` | Vision failed 5 times in a row, so the job stopped early. Check the `Vision · <NAME>` row in **Settings → Health**, or set a fallback endpoint ([vision-model-setup.md](vision-model-setup.md#troubleshooting)), then start a new run. Suspects reported during the outage are under `rejected_at_gate`: **Re-run repro** verifies them. |
+| Health: thinking output, or context too small | Serve an instruct model with a context of at least 24 576 tokens (32 768 recommended). |
 
 ## Your app
 
@@ -119,9 +119,9 @@ Same for all three modes:
 | Job fails: `app reset failed (…); the session did not start` | The app's reset URL or command failed or didn't answer in 2 minutes, so Rover didn't test on a dirty app. Press **Check** on the instance under **Settings → Target app → App instances** ([fresh start](app-modes.md#fresh-start)). |
 | Jobs stay queued while agents are idle | Every app instance is in use: one job per instance at a time. Add instances ([how](add-your-app.md#give-rover-several-app-instances)); with one app URL, jobs run one at a time. |
 | Job fails: `cannot assign: …` and the run ends `failed` | The job couldn't be handed to an agent: its persona was removed, or the vision endpoint isn't configured. Fix the setting named in the message, then start the run again. |
-| Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Timeouts**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
+| Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Limits & usage caps → Timeouts → Graceful stop**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
 | Job waits with `rejected by N agents: …`, or fails with `rejected by every agent (3): …` | Agents refuse the job, and the message says why. A job that 3 different agents refuse fails. Fix what the reason names (for example the agent version, or a missing plan), then start it again. |
-| Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed`) | The agent went away mid-job and didn't reconnect within 10 minutes (after a control restart, 10 minutes from the restart). The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
+| Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed for other jobs`) | The agent went away mid-job and didn't reconnect within 10 minutes (after a control restart, 10 minutes from the restart). The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
 | A job goes back to the queue: `lost its agent N time(s): host <NAME> offline for more than 3 min` | Its host went offline mid-job. The job starts again on another host. Check that host with `docker logs roverqa-host`. |
 | Job fails: `lost its agent 3 times: …` | The job's agent was lost 3 times: its host went offline, its container did not start or never appeared, or the agent restarted without it. The reason after the colon is the last loss. Fix that host or agent (`docker logs roverqa-host`), then start the run again. These losses do not count as rejections. |
 | Agent log: `control error on <METHOD>: …`, and steps show screen method `control_error` | Control answered a memory call (identify, recall, route, steering) with an error. The agent keeps going without that answer, and an unidentified screen is matched when its step arrives. Control logs the same refusal as `rpc refused` (or `rpc failed`) with `method`, `code`, `agent_id` and `job_id`: `docker compose -f deploy/docker-compose.yml logs control \| grep '"rpc '`. It is a bug to report, not a network problem. |
@@ -158,7 +158,7 @@ Same for all three modes:
 | Symptom | Fix |
 |---|---|
 | Many `act_failed` (missed clicks) | Check locate accuracy with `roverqa-agent doctor` ([reference/exploration.md](reference/exploration.md#troubleshooting)). |
-| Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Retry repro** overrides ([findings.md](findings.md#troubleshooting)). |
+| Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Re-run repro** overrides ([findings.md](findings.md#troubleshooting)). |
 | Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
 | Repro job fails: `stopped, but the repro did not stop within N s` | The repro was stopped (deadline or a manual stop) while a browser or brain call hung. The finding is retried later. The agent shows `stopping` and takes no job until the hung call returns; after 2 minutes it restarts. If it keeps happening, check the app for a dialog that blocks the page, and the vision endpoint's response times. |
@@ -192,4 +192,4 @@ Same for all three modes:
 docker compose -f deploy/docker-compose.yml down -v
 ```
 
-This removes all volumes: map, steps, findings, secrets and the agent token. Then follow the [quickstart](quickstart.md) from step 5.
+This removes all volumes: map, steps, findings, secrets and the agent token. Then follow the [quickstart](quickstart.md) from step 6: the Claude token secret is gone too, so hand it to bootstrap again.

@@ -19,7 +19,7 @@ flowchart LR
   V -- "never reached the trigger" --> I["inconclusive<br/>+ reason, retried"]
   D2 -- yes --> Dup
   D2 -- no --> C[confirmed]
-  C -- "File issue / auto-file" --> Filed["filed:<br/>evidence branch + issue"]
+  C -- "Create GitHub issue / auto-file" --> Filed["filed:<br/>evidence branch + issue"]
   Filed -- "label rover:intended" --> K
   Filed -- "closed without the label" --> Fin[finished]
 ```
@@ -31,7 +31,7 @@ The allowed transitions are `FINDING_TRANSITIONS` in `packages/shared/src/model/
 | From | To |
 |---|---|
 | `suspect` | `repro_queued`, `known_limit`, `rejected`, `duplicate` |
-| `rejected_at_gate` | `repro_queued` (**Retry repro** overrides the gate), `rejected` |
+| `rejected_at_gate` | `repro_queued` (**Re-run repro** overrides the gate), `rejected` |
 | `repro_queued` | `repro_running`, `rejected` |
 | `repro_running` | `reproduced`, `flaky`, `not_reproduced`, `inconclusive`, `unconfirmed`, `repro_queued` |
 | `reproduced` | `confirmed`, `duplicate`, `rejected` |
@@ -109,6 +109,7 @@ flowchart LR
 | Counting | Only attempts that reached the trigger count (`reproduced`, `not_reproduced`). `error`, `path_failed` and `inconclusive` say nothing about the bug. |
 | Verdict | ≥ `repro_confirm_min` (2) reproduced → `reproduced`; fewer → the next layer; after the full path: some reproduced → `flaky`, reached but never seen → `not_reproduced`, never reached → `inconclusive` with the most common reason |
 | Lost jobs | A crashed or stopped job is `inconclusive` ("no attempt finished (the repro jobs were lost)"), never `not_reproduced` |
+| Lost agent, rejection | Two different cases (`control/src/runs/runs.ts`). An agent that disappears while it holds the job (host offline, container gone, agent restarted) is an executor loss: the job is requeued ("lost its agent N times: …; waiting to start again") and fails after 3 losses (`EXECUTOR_LOSSES_TO_FAIL`). An agent that refuses the job is a rejection: the job waits for another agent ("rejected by N agents: …; waiting for another agent") and fails once 3 different agents rejected it (`REJECTIONS_TO_FAIL`). An analysis job fails at the first rejection |
 | Deadline | A repro job is stopped 60 min after it started (`repro timed out after 60 min`). Its layer counts it like a lost job: `inconclusive`, retried later |
 | Recovery | The verdict is stored on the finding (`pending_verdict_json`) until the status move applies it. The 10-minute sweep and control's start finish what a throw or crash left: a repro job that ended unseen is handled, a stored verdict is applied, a finding left `reproduced` (its dedupe or confirm step threw; the history says so) runs that step again, and a verifying finding with no repro job and no verdict for 10 minutes ends `inconclusive` ("verification lost: …", or "verification failed: …" with the error when handling its job's end kept failing) and its analysis is closed. Handling a job's end is one transaction: a throw leaves the job unhandled for the next sweep |
 | Retries | `inconclusive` is retried like `flaky` (24 h, `drop_after_unconfirmed_attempts`). Each retry builds the paths from the next sighting's recording (`path_source`). |
@@ -153,7 +154,7 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 | Duplicates | A candidate path equal to one already tried is `skipped` |
 | Attempts | While verifying: stored with `purpose = 'confirm'`, so they are `Finding.repro_attempts`. Backfill and re-runs: `purpose = 'shorten'`, the verification's attempts stay. |
 | Re-run | `analyze_repro` cancels the open jobs, replaces the log and starts again; late results are ignored |
-| Agents | Layers 2 and 3 are repro jobs with `repro: null` and a `repro_analysis` request. The agent asks its brain once (no tools, 10 min) and answers with `repro.analysis`. An agent that rejects the job fails it, and the layer counts as not reproduced. |
+| Agents | Layers 2 and 3 are repro jobs with `repro: null` and a `repro_analysis` request. The agent asks its brain once (no tools, 10 min) and answers with `repro.analysis`. An agent that rejects the job fails it at once. The layer then gives nothing (note `<LAYER>: the analysis job failed without an answer`) and the analysis goes on to the next layer. |
 | Setup steps | The agent performs them (`wait` in 1 s slices, `reload`, `scroll`, `act` through the vision agent); exact replay for every other step |
 | Chains | Layers 2 and 3 add the links of a chain of state changes the brain left out: the fields typed earlier on the same screen visit (the form a submit sends), and the step that typed a name a needed step acts on, through the step that left that screen (the Save that created it). Added steps are `cause` steps with `relevance: likely` and the reason ("creates "buy milk", which "delete the task" uses"). Layer 1 adds only the trigger's own typed fields. Code: `chainSteps` |
 | Multi-screen change symptoms | A change symptom shown on another screen than the trigger's (delete in the list, the count on the dashboard): the path visits that screen after the preamble, before anything changes, and marks the step that got there `capture_before`. The full path marks the last visit of that screen before the trigger. No route there: the before image is the screen before the trigger, and the hypothesis says so. Code: `symptomScreen` |

@@ -30,7 +30,7 @@ Headless brains rarely ask for the shortlist or the checklist themselves, so the
 | Pushed into the `act()` result | When |
 |---|---|
 | Arrival checklist | First arrival at a screen in this session |
-| Shortlist ("Memory suggests where to go next") | After 6 acts without a pick, or when the current screen's checklist is done |
+| Shortlist ("Memory suggests where to go next") | After 6 acts without a pick, when the current screen's checklist is done, or while the agent is in the area the diversity brake named. Only a shortlist with targets is pushed. |
 
 If the brain acts after seeing a shortlist without calling `pick_target()`, the agent records an **implicit pick**: the shortlist target its instruction names, or an override with the instruction as the reason.
 
@@ -40,9 +40,12 @@ Midscene's own "ok" is never trusted alone. After every act the agent compares t
 
 | Pixel diff | Outcome | Brain is told |
 |---|---|---|
-| Nothing changed (fewer than 24 pixels, or a ≤ 3 px line such as a caret) | the act is retried once with deep-locate (crop + re-locate every target) | still nothing: `act_failed`, "not an app bug by itself" |
+| Nothing changed (fewer than 24 pixels, or a change box ≤ 3 px thin such as a caret), also not within the grace period (`timeouts.grace_ms`) | the act is retried once with deep-locate (crop + re-locate every target) | still nothing: `act_failed`, "This is NOT an app bug by itself" |
+| Nothing changed after an act that may change nothing visible (`press Escape`, `Tab` or `Shift`, `hover`, `wait`, `scroll`) | not retried, `verified: null` | "nothing visible changed (may be expected for this action)" |
 | Changed in place | `local` | "changed this screen in place" |
 | Another screen or overlay | `exit` | "went to another screen" |
+
+The agent identifies the after-screen when it can: a different screen (or a new overlay) is `exit` even when few pixels changed, and the same screen with a big repaint (a re-sorted table) stays `local`. Browser actions (`go back`, resize) are neither timed nor retried. How the grace period, a second click on the same element and slow responses become findings: [findings.md](findings.md#gate).
 
 When the expected screen or state is known (a route edge, or an element whose outcome memory knows), one yes/no vision question settles a disagreement. For an expected screen the question runs on the after-shot; for an expected change in place it runs on a crop around the changed area.
 
@@ -84,12 +87,12 @@ Questions are rejected the same way: `act()` does things, `look()` finds things 
 
 `route_to(screen)` and every `pick_target` on another screen replay the known shortest path from control's memory:
 
-1. Each hop replays its recorded Midscene flow: one locate per action, no planning call.
+1. Each hop replays its recorded Midscene flow: one locate per action, no planning call. A recorded flow that no longer runs falls back to planning the hop's action once.
 2. Intermediate stops are confirmed with one yes/no vision question instead of a full describe.
 3. The final stop is described and identified as usual.
 4. A hop that lands elsewhere is sent as `route.edge_broken` and the replay stops there.
 
-The replay only starts from the current screen. A path that starts on another screen, or one control can only offer from app start (the sign-in screen), returns `no_path` without acting.
+The replay only starts from the current screen. A path that starts on another screen, or one control can only offer from app start (the sign-in screen), returns `no_path` without acting. So does a `memory.route` call control can't answer.
 
 ## Describe reuse
 
@@ -147,7 +150,7 @@ flowchart LR
 
 | Detected | How |
 |---|---|
-| Preference controls | Element and primary-control labels: theme / dark mode / appearance, language / locale, density / compact, font or text size, units / currency / date format, time zone. A bare `Dark` counts only on a toggle-like element. |
+| Preference controls | Element and primary-control labels: theme / dark mode / appearance, language / locale, density / compact, font or text size / zoom, units / currency / date format, time zone / UTC. A bare `Dark`, `Units`, `UTC`, `GMT` or `Zoom` counts only on a toggle-like element (toggle, checkbox, select, tab, button, menu item), never as a primary control. |
 | A change | The act instruction has a change verb (switch, set, select, toggle, ...) and names a preference kind, and the act succeeded. |
 
 | Counter | Meaning |
@@ -202,16 +205,16 @@ The checklist asks *which controls* were tried; action-type coverage asks *which
 | `escape` | Escape key pressed | every screen |
 | `odd_chars` | typed text with a plus, ampersand, angle bracket, quote or backtick | screens with a text field |
 | `long_text` | typed text of 120+ characters | screens with a text field |
-| `empty_submit` | submit/save/search with empty or cleared fields | fields plus a button |
+| `empty_submit` | submit/save/search with empty or cleared fields | fields plus a button (keyboard-only: fields alone) |
 | `double_click` | a double click | screens with buttons (not for keyboard-only personas) |
 | `resize` | act "resize the window to mobile width" (390×844); "restore the window size" undoes it | every screen |
 | `theme_toggle` | toggling theme / dark mode | screens with such a control |
 
 | Persona | When the hint comes | Order |
 |---|---|---|
-| Chaos monkey (prompt mentions chaos / absurd input) | after every act | odd characters, long text, empty submit first |
-| Keyboard-only (prompt mentions keyboard only / no mouse) | after every act | Escape, Back, empty submit first; never double-click |
-| Others | on arrival, with `checklist()` / `pick_target`, then every 3rd act on the screen | Back, Escape, odd characters first |
+| Chaos (name, prompt or habits mention chaos, "break the app" or absurd input) | after every act | odd characters, long text, empty submit first |
+| Keyboard-only (name, prompt or habits mention keyboard only, only the keyboard or no mouse) | after every act | Escape, Back, empty submit first; never double-click |
+| Others | on arrival, with `checklist()` / `pick_target`, then after every 3 acts on the screen without one | Back, Escape, odd characters first |
 
 Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the browser Back and resize actions (Midscene then gets those instructions as before). Counters: `action_kind.<kind>` per act, `action_hints` per hint shown ([settings.md](settings.md#agent-counters)).
 
@@ -233,15 +236,14 @@ The agent compares keys in the bucket form the map matches with (`keyBucket`): s
 
 The agent sends the description as the describer gave it (the overlay too), so control can re-derive the key from the stored text when the rules improve.
 
-> [!NOTE]
-> Without the project name, an agent that is offline keys a screen whose area is the app's own name by that name. Control, which knows the project name, falls back to the selected nav item.
+The project's name comes with every job (the session briefing's `project_name`), so the agent leaves the app's own name out of its keys the way control does, even while control is unreachable (`projectKeyContext`).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | `action_kind.back` stays 0 | The brain ignores the hint: check `action_hints` > 0, and that the act was exactly "go back" |
-| Many `act_failed` on small links | Check the vision model's locate accuracy (`roverqa-agent doctor`); keep `crop_when_region_known` on so deep-locate runs. |
+| Many `act_failed` on small links | Keep `vision_cost.crop_when_region_known` on: deep-locate runs only with it. Check the vision model is served and is an instruct model without thinking (`roverqa-agent doctor`). |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
 | `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
 | `describe_reused` stays near 0 | Animated or blinking content (a caret, a spinner, a clock) changes pixels every shot; raise `identical_max_changed_pixels` a little (e.g. `50`) and compare. |
