@@ -1,8 +1,7 @@
 // The four usage charts (`GET /usage/summary`) computed from raw records, the one implementation control serves and
 // the dashboard's fixture data uses, so the demo shows the numbers control would show.
-import type { UsageSummary } from './api.js';
 import type { Finding } from './model/findings.js';
-import type { AccountLimitSample, UsageRecord } from './model/usage.js';
+import type { AccountLimitSample, UsageRecord, UsageSummary } from './model/usage.js';
 
 const HOUR = 3_600_000;
 
@@ -12,11 +11,14 @@ const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
 /** Statuses that count as a confirmed finding for tokens per finding (a duplicate was confirmed before it merged). */
 const CONFIRMED: ReadonlySet<Finding['status']> = new Set(['confirmed', 'filed', 'duplicate']);
 
-/** The fields the summary sums. A row can also stand for several records of one bucket, source and persona, summed. */
+/**
+ * The fields the summary sums. A row can also stand for several records of one bucket, source and persona, summed.
+ * `health_calls`: how many of them are paid calls control's health checks made (none when left out).
+ */
 export type UsageSummaryRecord = Pick<
   UsageRecord,
   'at' | 'source' | 'persona_id' | 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cost_usd'
->;
+> & { health_calls?: number };
 
 export interface UsageSummaryInput {
   /** Records, steps, samples and findings may cover more than [from, to): only those inside count. */
@@ -55,6 +57,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
       vision_output_tokens: 0,
       cost_usd: 0,
       steps: 0,
+      health_calls: 0,
     });
   const bucketOf = (iso: string) => buckets[Math.floor((Date.parse(iso) - start0) / size)] ?? buckets[0];
 
@@ -74,6 +77,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
       b.vision_output_tokens += r.output_tokens;
     }
     b.cost_usd += r.cost_usd ?? 0;
+    b.health_calls += r.health_calls ?? 0;
     if (r.source !== 'embedder') tokens += n;
     if (!r.persona_id) continue;
     const p = perPersona.get(r.persona_id) ?? { brain: 0, vision: 0, cost: 0 };
