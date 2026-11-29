@@ -107,13 +107,19 @@ export class Dedupe {
   ): Promise<DedupeMatch | null> {
     const marks = (xs: readonly FindingStatus[]) => xs.map(() => '?').join(',');
     const earlier = '(reported_at < ? OR (reported_at = ? AND id < ?))';
+    // Only findings that can pass the rules below are loaded: the same kind and, for a bug, the same trigger screen
+    // (screen id or identity key); for the other kinds the same dedupe_key.
+    const scope = this.scope(f);
+    if (!scope) return null;
     const cands = all<Pick<RowOf<'findings'>, 'id'>>(
       this.db,
-      `SELECT id FROM findings WHERE project_id = ? AND id != ?
+      `SELECT id FROM findings WHERE project_id = ? AND id != ? AND kind = ? AND ${scope.sql}
          AND ((status IN (${marks(targets)}) AND ${earlier})${later.length ? ` OR (status IN (${marks(later)}) AND NOT ${earlier})` : ''})
          ORDER BY reported_at, id`,
       f.project_id,
       f.id,
+      findingKind(f),
+      ...scope.args,
       ...targets,
       f.reported_at,
       f.reported_at,
@@ -156,6 +162,23 @@ export class Dedupe {
       if (score >= threshold && (!best || score > best.score)) best = { original_id: this.root(c.id), rule: 'same_screen_symptom', score };
     }
     return best;
+  }
+
+  /** The SQL condition for findings `f` can cluster with, as `find`'s rules filter them; null = none can. */
+  private scope(f: Finding): { sql: string; args: (string | null)[] } | null {
+    if (findingKind(f) !== 'bug') return { sql: 'dedupe_key IS ?', args: [f.dedupe_key] };
+    if (!f.screen_id) return null;
+    const s = one<Pick<RowOf<'screens'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
+      this.db,
+      'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?',
+      f.screen_id,
+    );
+    if (!s) return { sql: 'screen_id = ?', args: [f.screen_id] };
+    return {
+      sql: `(screen_id = ? OR screen_id IN (SELECT id FROM screens WHERE project_id = ? AND key_area = ? AND key_kind = ?
+              AND IFNULL(key_overlay, '') = ?))`,
+      args: [f.screen_id, f.project_id, s.key_area, s.key_kind, s.key_overlay ?? ''],
+    };
   }
 
   /** The reported step's type and the element it acted on (the trigger: the gate moves the report onto it). */
