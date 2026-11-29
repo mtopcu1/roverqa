@@ -18,6 +18,7 @@ import {
   type RpcResult,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
+import { boundedMs, HEARTBEAT_MAX_MS, HEARTBEAT_MIN_MS } from '../timeouts.js';
 import { ulid } from '../util/ids.js';
 import type { DurableOutbox, DurableType, PayloadOf } from './outbox.js';
 
@@ -276,7 +277,7 @@ export class ControlClient extends EventEmitter {
 
   private startHeartbeat(ms: number): void {
     this.stopHeartbeat();
-    this.hbTimer = setInterval(() => this.sendHeartbeat(), ms);
+    this.hbTimer = setInterval(() => this.sendHeartbeat(), boundedMs(ms, HEARTBEAT_MIN_MS, HEARTBEAT_MAX_MS));
     this.hbTimer.unref?.();
   }
 

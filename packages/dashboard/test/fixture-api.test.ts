@@ -9,8 +9,17 @@ import { loadBundle, loadHosts } from './load.js';
 
 const bundle = loadBundle();
 const hosts = loadHosts();
-// Binary and streaming routes: not answered through `call` (the repro PDF is downloaded by its URL).
-const NOT_SERVED: OperationId[] = ['getBlob', 'getFindingReproPdf', 'streamEvents', 'agentPutBlob', 'agentWebSocket', 'hostWebSocket'];
+// Binary and streaming routes: not answered through `call` (the repro PDF is downloaded by its URL). getMetrics is
+// for outside monitoring and no page calls it.
+const NOT_SERVED: OperationId[] = [
+  'getBlob',
+  'getFindingReproPdf',
+  'streamEvents',
+  'agentPutBlob',
+  'agentWebSocket',
+  'hostWebSocket',
+  'getMetrics',
+];
 
 function make(start = 0) {
   let t = start;
