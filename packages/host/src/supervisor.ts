@@ -37,6 +37,7 @@ import { CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 import { type Exit, ExitLedger } from './exits.js';
+import { boundedMs, MAX_STOP_GRACE_MS, withBoundedHeartbeat } from './timer-bounds.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
@@ -49,26 +50,6 @@ export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
  */
 export const START_DEADLINE_MS = 150_000;
 const STOP_SLACK_MS = 30_000;
-/** Bounds for durations from control: heartbeat interval (default 15 s) and stop grace (default 60 s). */
-export const HEARTBEAT_MIN_MS = 1_000;
-export const HEARTBEAT_MAX_MS = 300_000;
-export const MAX_STOP_GRACE_MS = 600_000;
-
-/**
- * A duration from control, kept within [min, max] before it reaches a timer. A delay over 2^31 - 1 ms fires after
- * 1 ms in Node, and a tiny interval floods control. NaN takes the minimum.
- */
-function boundedMs(ms: number, min: number, max: number): number {
-  if (!(ms >= min)) return min;
-  if (ms > max) return max;
-  return ms;
-}
-
-const withBoundedHeartbeat = (c: HostRuntimeConfig): HostRuntimeConfig => ({
-  ...c,
-  heartbeat_interval_ms: boundedMs(c.heartbeat_interval_ms, HEARTBEAT_MIN_MS, HEARTBEAT_MAX_MS),
-});
-
 /** Rejects with `message` after `ms`; `p` goes on (and its rejection stays handled). */
 function withDeadline<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;

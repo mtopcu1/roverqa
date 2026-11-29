@@ -17,7 +17,7 @@ import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
 import { closeWithin, type Hands } from './runtime/hands.js';
-import { boundedMs, MAX_STOP_GRACE_MS } from './timeouts.js';
+import { boundedMs, graceElapsed, MAX_STOP_GRACE_MS } from './timeouts.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
@@ -273,10 +273,7 @@ export class JobRunner {
     } finally {
       // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.
       this.host?.requestStop();
-      await Promise.race([
-        this.host?.idle(),
-        new Promise((r) => setTimeout(r, boundedMs(a.timeouts.stop_grace_ms, 0, MAX_STOP_GRACE_MS)).unref()),
-      ]);
+      await Promise.race([this.host?.idle(), graceElapsed(a.timeouts.stop_grace_ms)]);
       if (hands) this.log(`vision stats: ${JSON.stringify(hands.stats())}`);
       if (hands) await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
       await bridge.close();

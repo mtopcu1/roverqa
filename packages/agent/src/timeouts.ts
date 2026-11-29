@@ -18,3 +18,6 @@ export function boundedMs(ms: number, min: number, max: number): number {
   if (ms > max) return max;
   return ms;
 }
+
+/** Resolves after a stop grace from control, bounded like every other duration from control. */
+export const graceElapsed = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, boundedMs(ms, 0, MAX_STOP_GRACE_MS)).unref());
