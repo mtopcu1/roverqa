@@ -41,7 +41,7 @@ import {
   UsageCapTrip,
   VisionHealth,
 } from './model/settings.js';
-import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
+import { AccountLimitSample, Claim, UsageRecord, UsageSummary } from './model/usage.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';
@@ -168,47 +168,6 @@ export type ScreenDetail = z.infer<typeof ScreenDetail>;
 
 export const CorrectionRequest = named('CorrectionRequest', MapCorrection.shape.change);
 export type CorrectionRequest = z.infer<typeof CorrectionRequest>;
-
-export const UsageSummary = named(
-  'UsageSummary',
-  z.object({
-    from: Timestamp,
-    to: Timestamp,
-    bucket: z.enum(['hour', 'day']),
-    buckets: z.array(
-      z.object({
-        start: Timestamp,
-        brain_input_tokens: z.number().int().nonnegative(),
-        brain_output_tokens: z.number().int().nonnegative(),
-        brain_cache_read_tokens: z.number().int().nonnegative(),
-        vision_input_tokens: z.number().int().nonnegative(),
-        vision_output_tokens: z.number().int().nonnegative(),
-        cost_usd: z.number().nonnegative(),
-        steps: z.number().int().nonnegative(),
-      }),
-    ),
-    /** Chart 1: account usage samples (includes the user's other Claude use). */
-    account: z.array(AccountLimitSample),
-    /** Chart 2: burn rate and forecast. */
-    forecast: z.object({
-      seven_day_pct_per_hour: z.number().nullable(),
-      seven_day_cap_reached_at: Timestamp.nullable(),
-    }),
-    /** Chart 3: per persona. */
-    per_persona: z.array(
-      z.object({
-        persona_id: id('persona'),
-        name: z.string(),
-        brain_tokens: z.number().int(),
-        vision_tokens: z.number().int(),
-        cost_usd: z.number(),
-      }),
-    ),
-    /** Chart 4. null when no finding is confirmed yet. */
-    tokens_per_confirmed_finding: z.number().nullable(),
-  }),
-);
-export type UsageSummary = z.infer<typeof UsageSummary>;
 
 export const LiveEvent = named(
   'LiveEvent',
