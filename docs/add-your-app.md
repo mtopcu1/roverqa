@@ -8,7 +8,7 @@ Point Rover at your own web app instead of the TaskBoard sample: where the app r
 
 Deeper: [reference/findings.md](reference/findings.md) (why the reset and pinning matter for repro) and [reference/exploration.md](reference/exploration.md).
 
-Pick a mode first: **App at a URL**, **App next to Rover** or **App inside the agent** ([app modes](app-modes.md)). Rover itself (control and the agents) runs in Docker today. Your app doesn't have to. A native Windows agent for desktop apps is planned.
+Pick a mode first: **App at a URL**, **App next to Rover** or **App inside the agent** ([app modes](app-modes.md)).
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ Same for all three modes:
 > Never give Rover real accounts or real customer data. Evidence goes into GitHub issues.
 
 > [!NOTE]
-> **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the preset cast of ten personas), the test credentials and the agent's token. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
+> **What is bootstrap?** A one-shot helper in the compose stack. It runs after control is healthy, on every `docker compose up`, and then exits. Through control's API it stores your keys as secrets and sets the vision endpoint. It creates the project (control seeds the preset cast of ten personas), the test credentials and the agent's token. In the App inside the agent stack it creates the host's join token instead of the agent's. With `ROVERQA_START_RUN_MINUTES` set, it also starts a first run. Running it again updates what exists instead of creating duplicates. Everything it does can also be done in the dashboard.
 
 ## Steps
 
@@ -181,13 +181,13 @@ Worked example: `deploy/agent-taskboard.Dockerfile` (TaskBoard). Template: `depl
        environment:
          ROVERQA_HOST_AGENT_IMAGE: my-app-agent:dev
          ROVERQA_APP_URL: http://localhost:<APP_PORT>
-         ROVERQA_APP_RESET_URL: http://localhost:<APP_PORT><RESET_PATH>
+         ROVERQA_APP_RESET_URL: http://localhost:<APP_PORT>/<RESET_PATH>
          ROVERQA_PROJECT_NAME: <PROJECT_NAME>
          ROVERQA_CRED_EMAIL: <TEST_EMAIL>
          ROVERQA_CRED_PASSWORD: <TEST_PASSWORD>
    ```
    - `<APP_DIR>`: absolute path to your app's folder (the one with `rover-agent.Dockerfile`).
-   - `<RESET_PATH>`: the path of your app's reset URL, e.g. `/__reset`. The agent calls it on `localhost` before every session and every repro attempt.
+   - `<RESET_PATH>`: your app's reset route, e.g. `__reset`. The agent calls it on `localhost` before every session and every repro attempt.
    - `<PROJECT_NAME>`, `<TEST_EMAIL>`, `<TEST_PASSWORD>`: the project and a test account, as in [Set up the project](#set-up-the-project).
 
    `FROM roverqa/agent` resolves to `ROVERQA_AGENT_BASE` from `deploy/.env`: your agent image with the Claude CLI added ([how](quickstart.md#add-the-claude-cli-to-the-agent-image)). Unset, it is the stack's own agent base image, which has no Claude CLI.
@@ -214,7 +214,7 @@ Same for all three modes, except the reset URL in step 2.
    |---|---|
    | App at a URL | `<APP_URL>/<RESET_PATH>` |
    | App next to Rover | `http://myapp:<APP_PORT>/<RESET_PATH>` |
-   | App inside the agent | `http://localhost:<APP_PORT>/<RESET_PATH>`. On agent hosts each job also starts a fresh container. |
+   | App inside the agent | `http://localhost:<APP_PORT>/<RESET_PATH>`. Each job also starts in a fresh container. |
 
    - `<RESET_PATH>`: your app's reset route. The TaskBoard sample uses `__reset` (with `RESET_ENABLED=1`).
 
@@ -294,7 +294,7 @@ You should see `created project prj_… (<PROJECT_NAME>)` and one `credential {{
 | Mode | App line |
 |---|---|
 | App at a URL | `app instances: …`, or `one app at …: one job at a time` |
-| App next to Rover | `app instances: …` |
+| App next to Rover | `app instances: …`, or `one app at …: one job at a time` |
 | App inside the agent | `app inside the agent at http://localhost:<APP_PORT>: every job gets its own fresh copy` |
 
 In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "not reachable from control" when only agents reach the app (always so for **App inside the agent**).
@@ -307,7 +307,7 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 | All | Many `flaky` or `not_reproduced` findings | The app doesn't start from the same state. Set a reset URL, and pin the clock and data seed. |
 | All | Job fails: `app reset failed (…); the session did not start` | The reset URL or command failed or didn't answer in 2 minutes. Press **Check** on the instance under **Settings → Target app**, and call the reset URL from inside an agent container. |
 | All | Jobs stay queued; **App instances** shows "waiting for a free instance" | Every instance is in use. Add instances, or wait. With one app URL, jobs run one at a time. |
-| All | Repro jobs wait while discovery runs | No instance serves verification. Add one with **Verification** (or **All jobs**). |
+| All | Repro jobs wait while discovery runs | Discovery jobs hold every instance that serves verification (**All jobs** instances count). Add one with **Verification** only. |
 | All | Save fails: `app instances "…" and "…" are the same app` | Two instances have the same scheme, host and port. Give each its own app. |
 | All | Every repro attempt is `inconclusive` ("replay broke at step N") | The reset didn't work: call `<RESET_URL>` from inside an agent container and check the app is back to its seed. |
 | All | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project. Check `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
@@ -315,7 +315,7 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 | App at a URL | Reachability check prints `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` with the `extra_hosts` line, make the app listen on `0.0.0.0`, and allow its port in the machine's firewall. |
 | App at a URL | Health: target `not reachable from control` | Expected when only the agents' network reaches the app. Agents open it at job start. |
 | App next to Rover | `ENOTFOUND myapp` | The service isn't in the stack. Pass both `-f` files, and check `docker compose … ps myapp`. |
-| App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
+| App inside the agent | Jobs on the host fail with `agent container exited with code 3` | The app didn't answer, so the agent didn't start. The job's outcome ends with the container's last output line; control's log has its last lines (`agent container output`). On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
 | App inside the agent | Every job tests TaskBoard, not your app | The override isn't applied. Pass both `-f` files on every compose command, then check **Settings → Agents & hosts**: the host's agent image is `my-app-agent:dev`. |
 | App inside the agent | Log: `roverqa-app: WARNING: started as uid …, not root` | Your Dockerfile has a `USER` line, so the app can read the agent's tokens. Remove it and rebuild. |
 | App inside the agent | Exits with `ROVERQA_APP_USER=… must be an existing user other than root and node` | Unset `ROVERQA_APP_USER` to use `app`, or create that user in your Dockerfile. |

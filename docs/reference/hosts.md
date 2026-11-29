@@ -68,8 +68,8 @@ stateDiagram-v2
 | Env | `ROVERQA_CONTROL_URL` (the supervisor's URL, or `ROVERQA_AGENT_CONTROL_URL`), `ROVERQA_AGENT_TOKEN` (per job), `ROVERQA_AGENT_NAME`, `ROVERQA_APP_URL` (the project's ready URL) |
 | `/dev/shm` | `ROVERQA_AGENT_SHM_MB`, default 1024 MB |
 | Network | `ROVERQA_AGENT_NETWORK`, default Docker's bridge |
-| Start timeout | 3 min (`START_TIMEOUT_MS`): a container that never appears, or whose agent never says hello, fails its job and is stopped |
-| Start deadline | 2.5 min on the host (`START_DEADLINE_MS`): a start still waiting for its image pull is reported as failed and its container is never created. The pull goes on, so the next start uses the image |
+| Start timeout | 3 min (`START_TIMEOUT_MS`): a container that never appears sends its job back to the queue as a lost agent ([3 losses fail it](../agent-hosts.md#slots-in-the-launch-sheet)). One whose agent never says hello fails its job and is stopped |
+| Start deadline | 2.5 min on the host (`START_DEADLINE_MS`): a start still waiting for its image pull is reported as failed and its container is never created; its job goes back to the queue. The pull goes on, so the next start uses the image |
 | Order | Starts and stops are ordered per job. Different jobs run side by side: a slow pull or stop of one job doesn't hold another. A stop for a job that is already stopping joins it |
 | Stop | `docker stop` with the grace control sends. If it fails or hasn't returned after grace + 30 s, the supervisor runs `docker kill` |
 

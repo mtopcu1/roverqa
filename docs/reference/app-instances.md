@@ -19,7 +19,7 @@ An **app instance** is one copy of the app, configured on the project's target (
 | `at_url` (default), `next_to_rover` | `target.instances`; when empty, one implicit instance `default` from `ready.url` with the project's `reset_url` / `reset_command` |
 | `inside_agent` | None. Every agent has its own app on `localhost` |
 
-Config validation refuses duplicate ids, two instances with the same key (scheme, host and port, lower case), and a list where no instance serves discovery.
+Config validation refuses duplicate ids, two instances with the same key (scheme, host and port, lower case), and a list where no instance serves discovery or none serves verification.
 
 ## Allocation
 

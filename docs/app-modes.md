@@ -44,7 +44,7 @@ flowchart LR
 | What it needs | A URL the agent containers reach; one URL per agent to run agents in parallel | A container image of your app; one container per agent | An agent image built `FROM roverqa/agent` with your app in it; `deploy/app-inside-agent.yml` runs it, [agent hosts](agent-hosts.md) add machines |
 | How reset works | The agent calls the instance's reset URL before every session and every repro attempt | Same: the agent calls the instance's reset URL, e.g. `http://<SERVICE>:<APP_PORT>/__reset` | Each job starts a fresh container; the agent also calls a reset URL on `localhost` before every session and every repro attempt |
 | Who shares the app | Nobody while a job runs: one job per URL at a time | Nobody: one job per container at a time | Nobody: one copy per agent container |
-| Jobs at once | One per app URL you list | One per app container you list | Max agents per host (`ROVERQA_MAX_AGENTS`, default 3), on every host |
+| Jobs at once | One per app URL you list | One per app container you list | The max agents of every host, added up (this machine: `ROVERQA_MAX_AGENTS`, default 3) |
 | Setup | [Steps](add-your-app.md#app-at-a-url) | [Steps](add-your-app.md#app-next-to-rover) | [Steps](add-your-app.md#app-inside-the-agent) |
 
 For the sample app, start with **App inside the agent**: one command runs it with parallel agents ([quickstart](quickstart.md#recommended-a-fresh-app-for-every-job)). For your own app, start with **App at a URL**, and move to **App next to Rover** or **App inside the agent** when you want several agents at once.

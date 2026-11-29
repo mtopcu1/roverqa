@@ -62,6 +62,7 @@ flowchart LR
 
    - `<CONTROL_URL>`: control's URL as this host reaches it, e.g. `http://control.example.internal:8640`.
    - `<JOIN_TOKEN>`: the `rqj_…` token from step 2. On first start the supervisor swaps it for its own credential, kept in the `roverqa-host` volume.
+   - The last line is the supervisor image control names (`ROVERQA_HOST_IMAGE`). Both compose stacks set it to `ghcr.io/mtopcu1/roverqa/host:<ROVERQA_VERSION>`, which is published only for release tags. With the default `dev`, use `roverqa/host` from step 1 instead.
 
 4. **Set the agent image** ([below](#set-the-agent-image)). Until then the host shows **degraded**: "no agent image is set".
 
@@ -228,11 +229,11 @@ flowchart LR
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
 | **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
-| **degraded**: "Claude CLI installed: claude not found" | The agent image has no `claude`: Rover's agent image does not include it. Build your image with it ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)), then [set it](#set-the-agent-image) as the agent image. |
+| **degraded**: "agent: Claude CLI installed: claude not found" | The agent image has no `claude`: Rover's agent image does not include it. Build your image with it ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)), then [set it](#set-the-agent-image) as the agent image. |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | The supervisor exits at start with `bad environment: <VARIABLE>: …` | A variable has a value the supervisor can't use, such as `ROVERQA_AGENT_SHM_MB=2g`. Fix that variable (see the [supervisor environment](reference/hosts.md#supervisor-environment)) and start the container again. |
 | Jobs fail with "Docker on this host has been unreachable for N min" | Docker on the host stopped answering for more than 6 min. Check `systemctl status docker` on the host. Restart with `"live-restore": true` in `/etc/docker/daemon.json` to keep agent containers through a daemon restart. |
-| Jobs fail with "image … still being pulled after 150 s" | The first pull of a large agent image takes longer than a start may wait. The pull goes on and the next start uses it. To avoid the wait, `docker pull <AGENT_IMAGE>` on the host first. |
+| Jobs go back to the queue with `agent container did not start: image … still being pulled after 150 s` | The first pull of a large agent image takes longer than a start may wait. The pull goes on and the next start uses it. A job fails only after 3 such losses. To avoid the wait, `docker pull <AGENT_IMAGE>` on the host first. |
 | Jobs fail with `control rejected the agent: protocol <N> is not supported` | The agent image doesn't match control's version. Rebuild your agent image `FROM` the `roverqa/agent` tag that matches control, then set it in the host menu. Control logs `agent rejected` with the reason. |
 | Jobs fail with `control rejected the agent: missing or invalid agent token` | The per-job token was refused. Check that the host's clock and control's clock agree (`date -u` on both), then start the job again. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
