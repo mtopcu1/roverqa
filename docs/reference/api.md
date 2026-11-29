@@ -76,9 +76,10 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `DELETE` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `deleteCredential` | Delete a credential |
 | `PUT` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `putCredential` | Set a test credential value (write-only) |
 | `GET` | `/api/v1/projects/{project_id}/events` | session or API token | `streamEvents` | Live feed (Server-Sent Events). Each event data is a LiveEvent. |
-| `GET` | `/api/v1/projects/{project_id}/findings` | session or API token | `listFindings` | Findings, newest first |
+| `GET` | `/api/v1/projects/{project_id}/findings` | session or API token | `listFindings` | Findings, newest first, without their repro paths (getFinding has them) |
 | `POST` | `/api/v1/projects/{project_id}/findings/{finding_id}/priority` | session or API token | `setFindingPriority` | Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow |
 | `POST` | `/api/v1/projects/{project_id}/findings/analyze-repro` | session or API token | `backfillReproAnalysis` | Start the repro cause analysis for every confirmed or filed finding that has none yet (after an upgrade). Runs in the background with the same replay jobs and usage caps as new findings; 409 when the analysis is off. |
+| `GET` | `/api/v1/projects/{project_id}/findings/paths` | session or API token | `listFindingPaths` | Each finding's direct and full repro path, in the order and with the filters of the findings list (the map's Flows view) |
 | `GET` | `/api/v1/projects/{project_id}/findings/repro-log` | session or API token | `exportReproLog` | Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset) |
 | `POST` | `/api/v1/projects/{project_id}/findings/sync-issues` | session or API token | `syncIssues` | Read the labels and state of Rover-filed issues now (also runs periodically) |
 | `GET` | `/api/v1/projects/{project_id}/map` | session or API token | `getMap` | Current derived map: screens, transitions, flows |

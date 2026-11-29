@@ -12,6 +12,8 @@ import {
   FINDING_USER_ACTION_FROM,
   type Finding,
   type FixtureBundle,
+  findingPaths,
+  findingSummary,
   type HealthCheck,
   type HealthReport,
   type HealthSummary,
@@ -179,6 +181,13 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     const limit = q?.limit ?? 100;
     const slice = items.slice(offset, offset + limit);
     return { items: slice, page: { next_cursor: offset + limit < items.length ? String(offset + limit) : null, total: items.length } };
+  }
+
+  /** The findings listFindings and listFindingPaths page through: filtered, newest first. */
+  function listedFindings(q: { status?: Finding['status']; severity?: Finding['severity'] } | undefined): Finding[] {
+    return [...data.findings]
+      .filter((f) => (!q?.status || f.status === q.status) && (!q?.severity || f.severity === q.severity))
+      .sort((x, y) => y.reported_at.localeCompare(x.reported_at));
   }
 
   /** Run metrics as control would store them, computed from the fixture's raw data at the replay clock. */
@@ -927,13 +936,14 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       bumpMap('manual');
       return data.derivations.at(-1)!;
     },
-    listFindings: (a) =>
-      paginate(
-        [...data.findings]
-          .filter((f) => (!a.query?.status || f.status === a.query.status) && (!a.query?.severity || f.severity === a.query.severity))
-          .sort((x, y) => y.reported_at.localeCompare(x.reported_at)),
-        a.query,
-      ),
+    listFindings: (a) => {
+      const page = paginate(listedFindings(a.query), a.query);
+      return { ...page, items: page.items.map(findingSummary) };
+    },
+    listFindingPaths: (a) => {
+      const page = paginate(listedFindings(a.query), a.query);
+      return { ...page, items: page.items.map(findingPaths) };
+    },
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
     getPipeline: () => fixturePipeline(data, iso()),
     setFindingPriority: (a) => {

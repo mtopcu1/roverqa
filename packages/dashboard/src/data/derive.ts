@@ -7,6 +7,7 @@ import {
   FINDING_KIND_UI,
   type Finding,
   type FindingStatus,
+  type FindingSummary,
   findingKind,
   fullPath,
   type Job,
@@ -174,7 +175,7 @@ export interface ReproBadge {
 }
 
 /** The finding's repro badge; null for findings that are not confirmed or filed and have no analysis. */
-export function reproBadge(f: Pick<Finding, 'status' | 'repro_analysis'>): ReproBadge | null {
+export function reproBadge(f: Pick<FindingSummary, 'status' | 'repro_analysis'>): ReproBadge | null {
   const state = reproLayerState(f);
   if (!state) return null;
   const a = f.repro_analysis;
@@ -222,7 +223,7 @@ export const REPRO_FILTERS = [
 ] as const;
 export type ReproFilterKey = (typeof REPRO_FILTERS)[number]['key'];
 
-export function countByRepro(findings: readonly Pick<Finding, 'status' | 'repro_analysis'>[]): Record<ReproFilterKey, number> {
+export function countByRepro(findings: readonly Pick<FindingSummary, 'status' | 'repro_analysis'>[]): Record<ReproFilterKey, number> {
   const out: Record<ReproFilterKey, number> = { unexplained: 0, not_analysed: 0 };
   for (const f of findings) {
     const s = reproLayerState(f);
@@ -231,7 +232,7 @@ export function countByRepro(findings: readonly Pick<Finding, 'status' | 'repro_
   return out;
 }
 
-export function matchesRepro(f: Pick<Finding, 'status' | 'repro_analysis'>, key: ReproFilterKey): boolean {
+export function matchesRepro(f: Pick<FindingSummary, 'status' | 'repro_analysis'>, key: ReproFilterKey): boolean {
   return reproLayerState(f) === key;
 }
 

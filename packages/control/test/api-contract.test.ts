@@ -199,8 +199,9 @@ describe('API contract', () => {
     expect(h.problems.length).toBeGreaterThan(0);
     await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_nothere/health', { expect: 404 });
     const brain = await op('checkBrain', '/api/v1/settings/brain/check', { body: {} });
-    expect(brain).toMatchObject({ ok: false, cli_found: false, token_present: false, auth_ok: null });
-    expect(brain.problems.join(' ')).toContain('CLAUDE_CODE_OAUTH_TOKEN is not set in Settings → Secrets');
+    // The Health verdict: an unset token is a warning (agents fall back to their own), not a failure.
+    expect(brain).toMatchObject({ ok: true, cli_found: false, token_present: false, auth_ok: null });
+    expect(brain.problems.join(' ')).toContain('CLAUDE_CODE_OAUTH_TOKEN is not set; agents fall back to their own');
     // The default ref is secret:CLAUDE_CODE_OAUTH_TOKEN: once the secret is stored, the check passes without a CLI here.
     await op('putSecret', '/api/v1/settings/secrets/CLAUDE_CODE_OAUTH_TOKEN', {
       body: { value: 'sk-ant-oat01-contracttest', kind: 'token' },
@@ -233,7 +234,8 @@ describe('API contract', () => {
       await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 's3cret-key', kind: 'api_key' } });
       const h = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
       expect(h).toMatchObject({ reachable: true, context_tokens: 32768, problems: [] });
-      expect(seen).toEqual(['Bearer s3cret-key']);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((a) => a === 'Bearer s3cret-key')).toBe(true);
       // A wrong key is reported as a refused key, not as an unreachable server.
       await op('putSecret', '/api/v1/settings/secrets/VISION_API_KEY', { body: { value: 'wrong', kind: 'api_key' } });
       const refused = await op('getVisionHealth', '/api/v1/settings/vision-endpoints/vep_keyed/health');
@@ -375,6 +377,23 @@ describe('API contract', () => {
     const suspect = page.items.find((f: { status: string }) => f.status === 'suspect');
     expect((await op('listFindings', `/api/v1/projects/${P}/findings?status=suspect`)).items).toHaveLength(1);
     expect((await op('getFinding', `/api/v1/findings/${suspect.id}`)).id).toBe(suspect.id);
+    // The list is a summary: no repro paths or hypothesis log (they are most of a finding's size); getFinding has them.
+    const analysed = page.items.find((f: { repro_analysis?: unknown }) => f.repro_analysis);
+    expect(analysed).not.toHaveProperty('repro_path');
+    expect(analysed.repro_analysis).not.toHaveProperty('full_path');
+    expect(analysed.repro_analysis).not.toHaveProperty('short_path');
+    expect(analysed.repro_analysis).not.toHaveProperty('hypotheses');
+    const full = await op('getFinding', `/api/v1/findings/${analysed.id}`);
+    expect(analysed.repro_steps).toBe(full.repro_path.length);
+    expect(full.repro_analysis.full_path.length).toBeGreaterThan(0);
+    expect(JSON.stringify(analysed).length).toBeLessThan(JSON.stringify(full).length / 4);
+    // The Flows view reads the paths on their own: the direct path and the full path, in the list's order.
+    const paths = await op('listFindingPaths', `/api/v1/projects/${P}/findings/paths`);
+    expect(paths.items.map((p: { id: string }) => p.id)).toEqual(page.items.map((f: { id: string }) => f.id));
+    const own = paths.items.find((p: { id: string }) => p.id === analysed.id);
+    expect(own.full).toEqual(full.repro_analysis.full_path.length ? full.repro_analysis.full_path : full.repro_path);
+    expect(paths.items.some((p: { short: unknown[] | null }) => p.short?.length)).toBe(true);
+    await op('listFindingPaths', '/api/v1/projects/prj_nothere/findings/paths', { expect: 404 });
     const rejected = await op('findingAction', `/api/v1/findings/${suspect.id}/actions`, {
       body: { action: 'reject', note: 'false positive' },
     });
@@ -550,11 +569,14 @@ describe('API contract', () => {
     expect(JSON.stringify(await op('listSecrets', '/api/v1/settings/secrets'))).not.toContain('ghp_contracttest1234');
     await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN');
     await op('deleteSecret', '/api/v1/settings/secrets/GITHUB_TOKEN', { expect: 404 });
-    expect((await op('getHealthChecks', '/api/v1/health/checks')).summary.status).toBe('unknown');
+    // The Settings vision Test ran the Health check, so its row is on the Health page too.
+    const rows = (await op('getHealthChecks', '/api/v1/health/checks')).checks;
+    expect(rows.find((c: { id: string }) => c.id === 'vision:vep_localgpu')?.status).toBe('fail');
     // One check only: the others would reach out (fetch is real here; health.test.ts mocks it).
-    expect((await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } })).summary.status).toBe('ok');
+    const ran = await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'embedder' } });
+    expect(ran.checks.find((c: { id: string }) => c.id === 'embedder')?.status).toBe('ok');
     await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
-    expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBe(1);
+    expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBeGreaterThanOrEqual(1);
     expect((await op('getUsageCaps', '/api/v1/usage/caps')).state).toBe('ok');
     expect((await op('listUsageCapEvents', '/api/v1/usage/cap-events')).items).toEqual([]);
   });

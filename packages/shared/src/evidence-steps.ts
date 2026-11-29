@@ -3,7 +3,7 @@
 // Pure: the caller passes the screenshots of the latest repro session and the map's screen thumbnails.
 import type { ImageRef } from './common.js';
 import { maskCredRefs } from './credential-refs.js';
-import type { Finding, ReproStep } from './model/findings.js';
+import type { Finding, FindingPaths, ReproStep } from './model/findings.js';
 
 export interface EvidenceStep {
   /** 1-based step number. */
@@ -88,6 +88,11 @@ export function directPath(f: Pick<Finding, 'repro_analysis'>): ReproStep[] | nu
 export function fullPath(f: Pick<Finding, 'repro_path' | 'repro_analysis'>): ReproStep[] {
   const a = f.repro_analysis;
   return a?.full_path.length ? a.full_path : f.repro_path;
+}
+
+/** A finding's direct and full paths, as listFindingPaths returns them. */
+export function findingPaths(f: Pick<Finding, 'id' | 'repro_path' | 'repro_analysis'>): FindingPaths {
+  return { id: f.id, short: directPath(f), full: fullPath(f) };
 }
 
 /** One line of the full path in an appendix: what was done, and why it matters when the analysis marked it. */
