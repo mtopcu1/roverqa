@@ -117,6 +117,14 @@ async function until(pred: () => boolean): Promise<void> {
   if (!pred()) throw new Error('condition never became true');
 }
 
+/** A heartbeat control answers: each pong confirms every frame sent before its ping, so confirmed exits are removed. */
+async function answered(sup: Supervisor, ws: FakeSocket): Promise<void> {
+  sup.heartbeat();
+  await sup.idle();
+  ws.answerPings();
+  await sup.idle();
+}
+
 const agentLabels = (job: string) => ({ [L.kind]: 'agent', [L.host]: HOST, [L.job]: job });
 
 describe('enrollment', () => {
@@ -495,7 +503,7 @@ describe('agent containers', () => {
     expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 
-  it('an exited job container is reported (agent.exited) and removed on the next status', async () => {
+  it('an exited job container is reported (agent.exited) and removed once control answered', async () => {
     const { docker, connect, sup } = setup();
     docker.images.add(IMAGE);
     const { ws } = await connect(undefined, [JOB_A, JOB_B]);
@@ -505,6 +513,8 @@ describe('agent containers', () => {
     expect(ws.of('agent.exited')).toEqual([
       expect.objectContaining({ payload: expect.objectContaining({ job_id: JOB_A, exit_code: 137, detail: 'out of memory' }) }),
     ]);
+    expect(docker.byJob(JOB_A)).toBeDefined(); // handed to the socket is not received
+    await answered(sup, ws);
     expect(docker.byJob(JOB_A)).toBeUndefined();
     const status = ws.of('host.status').at(-1)!.payload;
     expect(status.containers.map((c) => c.job_id)).toEqual([JOB_B]);
@@ -528,6 +538,7 @@ describe('agent containers', () => {
     expect(output).not.toContain('step 0\n'); // only the end of what it printed
     expect(output!.length).toBeLessThanOrEqual(4000);
     expect(docker.logQueries).toEqual([expect.stringMatching(/(^|&)tail=\d+/)]); // Docker sends only the end
+    await answered(sup, ws);
     expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 
@@ -538,10 +549,11 @@ describe('agent containers', () => {
     docker.logsFail.add(c.Id);
     await sup.sendStatus();
     expect(ws.of('agent.exited')[0]!.payload).toMatchObject({ job_id: JOB_A, exit_code: 1, output: null });
+    await answered(sup, ws);
     expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 
-  it('a job container that exits is reported and removed right away, without waiting for the heartbeat', async () => {
+  it('a job container that exits is reported right away, without waiting for the heartbeat', async () => {
     const { docker, connect, sup } = setup();
     docker.images.add(IMAGE);
     const { ws } = await connect();
@@ -553,6 +565,7 @@ describe('agent containers', () => {
     await until(() => ws.of('agent.exited').length === 1);
     await sup.idle();
     expect(ws.of('agent.exited')[0]!.payload).toMatchObject({ job_id: JOB_A, exit_code: 0 });
+    await answered(sup, ws); // the ping sent with the exit itself went out before it
     expect(docker.byJob(JOB_A)).toBeUndefined();
     expect(
       ws
@@ -571,6 +584,7 @@ describe('agent containers', () => {
     await until(() => ws.of('agent.exited').length === 1);
     await sup.idle();
     expect(ws.of('agent.exited')[0]!.payload).toMatchObject({ job_id: JOB_A, exit_code: 1 });
+    await answered(sup, ws);
     expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 
@@ -608,11 +622,8 @@ describe('exit reporting', () => {
     docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
     docker.removeFails.add(stuck.Id);
     const before = ws.of('host.status').length;
-    for (let i = 0; i < 3; i++) {
-      sup.heartbeat();
-      await sup.idle();
-    }
-    expect(ws.of('host.status').length).toBe(before + 3);
+    for (let i = 0; i < 3; i++) await answered(sup, ws);
+    expect(ws.of('host.status').length).toBeGreaterThanOrEqual(before + 3);
     expect(
       ws
         .of('host.status')
@@ -624,8 +635,7 @@ describe('exit reporting', () => {
 
     // Once Docker lets go of it, the next heartbeat removes it.
     docker.removeFails.clear();
-    sup.heartbeat();
-    await sup.idle();
+    await answered(sup, ws);
     expect(docker.containers.has(stuck.Id)).toBe(false);
     expect(ws.of('agent.exited')).toHaveLength(1);
   });
@@ -635,8 +645,8 @@ describe('exit reporting', () => {
     const { ws } = await connect(undefined, [JOB_A]);
     const stuck = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 1 });
     docker.removeFails.add(stuck.Id);
-    sup.heartbeat();
-    await sup.idle();
+    await answered(sup, ws);
+    await answered(sup, ws);
     expect(ws.of('log').map((m) => m.payload)).toEqual([{ level: 'warn', message: expect.stringContaining('could not remove') }]);
   });
 
@@ -663,6 +673,70 @@ describe('exit reporting', () => {
       { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory', output: null },
     ]);
     expect(docker.containers.has(oom.Id)).toBe(false);
+  });
+
+  it('an exit a closing socket dropped is sent again after the reconnect; the container stays until control answered', async () => {
+    const { docker, connect, sup } = setup();
+    const first = await connect(undefined, [JOB_A]);
+    const oom = docker.add({
+      Labels: agentLabels(JOB_A),
+      State: 'exited',
+      ExitCode: 137,
+      OOMKilled: true,
+      Output: 'FATAL: out of memory in the browser\n',
+    });
+    first.ws.closing = true; // control's close frame came in: what is sent now is dropped without an error
+    sup.heartbeat();
+    await sup.idle();
+    expect(first.ws.dropped.map((m) => m.type)).toContain('agent.exited');
+    expect(docker.containers.has(oom.Id)).toBe(true); // control never answered: nothing is removed
+    first.ws.serverClose(1006);
+    await first.done;
+
+    const second = await connect(undefined, [JOB_A]);
+    expect(second.ws.of('host.hello')[0]!.payload.containers).toEqual([
+      expect.objectContaining({ container_id: oom.Id, state: 'exited', exit_code: 137 }),
+    ]);
+    expect(second.ws.of('agent.exited').map((m) => m.payload)).toEqual([
+      { job_id: JOB_A, container_id: oom.Id, exit_code: 137, detail: 'out of memory', output: 'FATAL: out of memory in the browser' },
+    ]);
+    expect(docker.containers.has(oom.Id)).toBe(true);
+    await answered(sup, second.ws);
+    expect(docker.containers.has(oom.Id)).toBe(false);
+    expect(second.ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('only a pong to a ping sent after the exit lets the container go', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_A]);
+    const c = docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 0 });
+    sup.heartbeat(); // a ping, then the status that sends the exit
+    await sup.idle();
+    ws.pong(); // the answer to a ping sent before the exit: it says nothing about the exit
+    await sup.idle();
+    expect(ws.of('agent.exited')).toHaveLength(1);
+    expect(docker.containers.has(c.Id)).toBe(true);
+    await answered(sup, ws);
+    expect(docker.containers.has(c.Id)).toBe(false);
+    expect(ws.of('agent.exited')).toHaveLength(1);
+  });
+
+  it('a container whose job label is not a job id is listed without a job; the status still goes out and nothing is removed', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect(undefined, [JOB_B]);
+    const odd = docker.add({ Labels: agentLabels('not-a-job'), State: 'exited', ExitCode: 1 });
+    docker.add({ Labels: agentLabels(JOB_B), State: 'running' });
+    const before = ws.of('host.status').length;
+    await answered(sup, ws);
+    expect(ws.of('host.status').length).toBeGreaterThan(before);
+    expect(
+      ws
+        .of('host.status')
+        .at(-1)!
+        .payload.containers.map((c) => [c.container_id, c.job_id]),
+    ).toContainEqual([odd.Id, null]);
+    expect(ws.of('agent.exited')).toEqual([]);
+    expect(docker.containers.has(odd.Id)).toBe(true);
   });
 
   it('overlapping heartbeats and status requests report an exit once', async () => {

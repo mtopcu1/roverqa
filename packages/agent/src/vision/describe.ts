@@ -303,7 +303,7 @@ function primaryFrom(elements: ScreenElement[]): string[] {
 }
 
 // Identity key and canonical text: one implementation in @roverqa/shared, the same rules control applies.
-export { canonicalText, identityKey } from '@roverqa/shared';
+export { canonicalText, identityKey, projectKeyContext } from '@roverqa/shared';
 
 export interface DescribeResult {
   description: ScreenDescription;

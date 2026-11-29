@@ -7,6 +7,7 @@ import {
   type AgentMessage,
   AgentMessage as AgentMessageSchema,
   buildInfo,
+  CloseCode,
   ControlMessage,
   DURABLE_CONTROL_MESSAGES,
   errorMessage,
@@ -26,6 +27,9 @@ export const AGENT_VERSION = buildInfo(process.env).label;
 export type HeartbeatPayload = Extract<AgentMessage, { type: 'heartbeat' }>['payload'];
 type ControlFrame = ControlMessage;
 export type DurableControlFrame = Extract<ControlFrame, { seq: number }>;
+
+/** Close codes that reconnecting can't fix: a bad or revoked token, an unsupported protocol version. */
+export const FATAL_CLOSE_CODES: readonly number[] = [CloseCode.badToken, CloseCode.versionUnsupported, CloseCode.revoked];
 
 export class OfflineError extends Error {
   constructor(message = 'control is unreachable') {
@@ -100,7 +104,7 @@ export interface ControlClientOptions {
 
 /**
  * Events: `welcome` (payload), `rejected` (payload), `durable` (frame, already deduped by seq), `connected`,
- * `disconnected` (code).
+ * `disconnected` (code), `fatal` ({ code, reason }: a close in FATAL_CLOSE_CODES; the client does not reconnect).
  */
 export class ControlClient extends EventEmitter {
   private ws: WebSocket | null = null;
@@ -111,6 +115,8 @@ export class ControlClient extends EventEmitter {
   private backoff: number;
   /** The highest seq control has acked. The backoff resets only when this moves (or nothing is pending). */
   private ackedSeq = 0;
+  /** Control's last `reject` message: the reason a fatal close gives. */
+  private rejection: string | null = null;
   private readonly rpcs = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
 
   constructor(private readonly opts: ControlClientOptions) {
@@ -167,7 +173,7 @@ export class ControlClient extends EventEmitter {
         }
         this.onFrame(frame);
       });
-      ws.on('close', (code) => {
+      ws.on('close', (code, reason) => {
         this.welcomed = false;
         this.stopHeartbeat();
         for (const [id, p] of this.rpcs) {
@@ -180,8 +186,10 @@ export class ControlClient extends EventEmitter {
           settled = true;
           reject(new OfflineError(`connection closed (${code})`));
         }
-        // 4001 bad token, 4002 version, 4005 revoked: reconnecting won't help.
-        if (!this.stopped && ![4001, 4002, 4005].includes(code)) this.scheduleReconnect();
+        if (this.stopped) return;
+        // 4001 bad token, 4002 version, 4005 revoked: reconnecting won't help, so the owner ends the process.
+        if (FATAL_CLOSE_CODES.includes(code)) this.emit('fatal', { code, reason: this.rejection ?? (String(reason) || `close ${code}`) });
+        else this.scheduleReconnect();
       });
       ws.on('error', (e) => this.log('warn', `control socket: ${e.message}`));
     });
@@ -228,6 +236,7 @@ export class ControlClient extends EventEmitter {
         return;
       }
       case 'reject':
+        this.rejection = `${frame.payload.code}: ${frame.payload.message}`;
         this.emit('rejected', frame.payload);
         return;
       case 'ack':

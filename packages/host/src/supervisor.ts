@@ -4,7 +4,7 @@
 //   then: WebSocket OUT to control (never listens) → host.hello → host.welcome {config, keep_job_ids}
 //   agents.start → one fresh container per job (agent token + control URL as env) → agents.started
 //   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}
-//   a job container that exited → agent.exited, once per container id, then removed (only after the frame went out)
+//   a job container that exited → agent.exited, then removed once control answered after it (exits.ts)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
 import { existsSync, readFileSync, statfsSync } from 'node:fs';
@@ -28,6 +28,7 @@ import {
   type HostResources,
   type HostRuntimeConfig,
   hostFrame,
+  id,
   imageRepository,
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
@@ -35,6 +36,7 @@ import WebSocket from 'ws';
 import { CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
+import { type Exit, ExitLedger } from './exits.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
@@ -142,25 +144,12 @@ export function measureResources(dir: string, now: Date): HostResources {
   };
 }
 
-/** A job container's exit: recorded once per container id, sent once, removed after it was sent. */
-interface Exit {
-  job_id: string;
-  container_id: string;
-  exit_code: number | null;
-  detail: string | null;
-  /** The end of what the container printed, read once when the exit is first seen (null: unreadable). */
-  output: string | null;
-  sent: boolean;
-  /** `docker rm` failed at least once (logged once; retried every status). */
-  removeFailed: boolean;
-}
-
 interface Snapshot {
   resources: HostResources;
   docker: HostDocker;
   containers: AgentContainer[];
   /** Exited job containers with what inspect said about them. */
-  exited: Omit<Exit, 'sent' | 'removeFailed' | 'output'>[];
+  exited: Omit<Exit, 'output'>[];
 }
 
 const STATES = new Set<AgentContainer['state']>(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
@@ -303,10 +292,12 @@ export class Supervisor {
       });
       ws.on('pong', () => {
         this.lastHeard = this.clock();
+        if (this.exits.ponged()) void this.sendStatus().catch(() => {}); // remove what control now has
       });
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
         if (this.live === ws) this.live = null;
+        this.exits.closed();
         this.log('info', 'disconnected from control', { code: c, reason: reason.toString() });
         resolve(c);
       });
@@ -495,6 +486,7 @@ export class Supervisor {
         ws.terminate();
         return;
       }
+      this.exits.pinged(this.seq);
       ws.ping();
     }
     void this.sendStatus().catch((e) => this.log('warn', 'status failed', { error: errorMessage(e) }));
@@ -513,8 +505,8 @@ export class Supervisor {
   }
 
   /**
-   * Hands a frame to the open socket. False when there is none (closed, or not open yet): the frame was not sent. The
-   * frame is checked against the protocol first, so a bad one never reaches control.
+   * Hands a frame to the open socket. False when it was not sent: no socket (closed, or not open yet), or a frame that
+   * breaks the protocol (never sent: control would close the socket on it). Handed over is not received (exits.ts).
    */
   private send<T extends HostMessage['type']>(type: T, payload: HostPayload<T>): boolean {
     const ws = this.live;
@@ -527,7 +519,7 @@ export class Supervisor {
       // A frame that breaks the protocol is a bug here: control would close the socket on it. Drop it (sending it
       // again would not help) and say so locally; not through log(), which sends a frame itself.
       this.o.log?.('error', `${type} frame not sent: it does not match the host protocol`, { error: String(e) });
-      return true;
+      return false;
     }
     ws.send(JSON.stringify(frame));
     return true;
@@ -615,7 +607,8 @@ export class Supervisor {
         docker = { ...docker, reachable: false, error: errorMessage(e) };
       }
       for (const c of list) {
-        const jobId = c.Labels[HOST_CONTAINER_LABELS.job] ?? null;
+        // A label that is not a job id (not set by this supervisor) would make every status break the protocol.
+        const jobId = id('job').safeParse(c.Labels[HOST_CONTAINER_LABELS.job]).data ?? null;
         const state = (STATES.has(c.State as AgentContainer['state']) ? c.State : 'dead') as AgentContainer['state'];
         let exitCode: number | null = null;
         if (state === 'exited' || state === 'dead') {
@@ -635,12 +628,12 @@ export class Supervisor {
     return { resources: this.resources(), docker, containers, exited };
   }
 
-  /** Exits of job containers, by container id, until the container is removed. */
-  private exits = new Map<string, Exit>();
+  /** Exits of job containers, by container id, until control has them and the container is removed. */
+  private exits = new ExitLedger();
 
-  /** Containers whose exit control already has (they only wait for `docker rm`) are no longer listed. */
+  /** Containers whose exit control has, or is being sent, are no longer listed. */
   private unreported(containers: AgentContainer[]): AgentContainer[] {
-    return containers.filter((c) => !this.exits.get(c.container_id)?.sent);
+    return containers.filter((c) => !this.exits.reported(c.container_id));
   }
 
   private statusRun: Promise<void> | null = null;
@@ -673,32 +666,27 @@ export class Supervisor {
       if (this.exits.has(e.container_id)) continue;
       // Read before the container goes: the agent's last lines are the only record of why it ended (OBS-01).
       const output = await this.lastOutput(e.container_id);
-      if (!this.exits.has(e.container_id)) this.exits.set(e.container_id, { ...e, output, sent: false, removeFailed: false });
+      this.exits.add({ ...e, output });
     }
-    for (const e of this.exits.values()) {
-      if (e.sent) continue;
-      const { job_id, container_id, exit_code, detail, output } = e;
-      if (!this.send('agent.exited', { job_id, container_id, exit_code, detail, output })) return; // reported after reconnect
-      e.sent = true;
-      this.log('info', 'agent container exited', { job_id, exit_code });
+    for (const e of this.exits.unsent()) {
+      if (!this.send('agent.exited', e)) {
+        if (!this.live) return; // sent after the reconnect
+        continue; // a frame that breaks the protocol: the container stays
+      }
+      this.exits.sent(e.container_id, this.seq);
+      this.log('info', 'agent container exited', { job_id: e.job_id, exit_code: e.exit_code });
     }
     if (!this.send('host.status', { resources: snap.resources, docker: snap.docker, containers: this.unreported(snap.containers) })) return;
-    // Remove only what control was told about. A container Docker can't remove now is retried with the next status.
-    for (const e of [...this.exits.values()]) {
-      if (!e.sent) continue;
-      try {
-        await this.o.docker.remove(e.container_id);
-        this.exits.delete(e.container_id);
-      } catch (err) {
-        if (!e.removeFailed)
-          this.log('warn', 'could not remove an exited agent container; retrying with every status', {
-            job_id: e.job_id,
-            container_id: e.container_id.slice(0, 12),
-            error: errorMessage(err),
-          });
-        e.removeFailed = true;
-      }
-    }
+    // Remove only what control confirmed. A container Docker can't remove now is retried with the next status.
+    await this.exits.removeConfirmed(
+      (cid) => this.o.docker.remove(cid),
+      (e, err) =>
+        this.log('warn', 'could not remove an exited agent container; retrying with every status', {
+          job_id: e.job_id,
+          container_id: e.container_id.slice(0, 12),
+          error: errorMessage(err),
+        }),
+    );
   }
 
   /** The last lines an exited container printed, at most AGENT_OUTPUT_MAX_CHARS; null when none or unreadable. */
