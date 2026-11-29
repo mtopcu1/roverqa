@@ -39,6 +39,7 @@ flowchart TD
 
 - Scores are always against each screen's **canonical observations**, never single-link over all members.
 - The full replay (`rebuild`) and the incremental path make the same decisions: same inputs, arrival order.
+- The vision check is asked about exactly the grey-zone candidates the matcher weighed (`MatchState.greyZoneCandidates`), scored against the current screens. A screen that a merge gave a second canonical is offered too, and a screen whose screenshot is clearly another page is not.
 
 ## Normalised names
 
