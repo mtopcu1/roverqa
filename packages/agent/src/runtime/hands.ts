@@ -15,7 +15,6 @@ export interface ActOutcome {
 
 export interface ActOptions {
   timeoutMs: number;
-  credentials: { name: string; value: string }[];
   /** Retry mode: force Midscene's deep-locate (crop + re-locate) for every target, not only small ones. */
   deepLocate?: boolean;
 }
@@ -35,7 +34,10 @@ export interface Hands {
   readonly viewport: { width: number; height: number };
   /** Viewport-only PNG (no full-page captures, SPEC §20). */
   screenshot(): Promise<Buffer>;
-  /** One Midscene aiAct; `instruction` already has credential values substituted. */
+  /**
+   * One Midscene aiAct. Callers go through the credential hands (masking/hands.ts), which substitute `{{cred:name}}`
+   * references before an adapter sees the instruction and mask what it reports.
+   */
   act(instruction: string, opts: ActOptions): Promise<ActOutcome>;
   /**
    * Replay recorded Midscene flow entries (route_to, spec §21.5) without planning: each entry is one locate + action.

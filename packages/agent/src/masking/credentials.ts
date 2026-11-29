@@ -1,6 +1,6 @@
 // The agent's one place for credential references (spec §10): the `{{cred:name}}` grammar (shared
 // CRED_REF_PATTERN), value substitution at typing time, and value → reference masking of text that leaves the agent.
-// Everything a Hands adapter reports (`maskOutcome`) is masked at any length; what the app shows back (a search page
+// Everything a Hands adapter reports (`maskOutcome`, applied once by the credential hands) is masked at any length; what the app shows back (a search page
 // that repeats the query, a profile that shows an API key, an error that echoes the input) is masked from
 // MIN_MASKED_LENGTH on: the vision description of such a screen, the step texts and every tool reply to the brain go
 // through here before they leave SessionHost.
