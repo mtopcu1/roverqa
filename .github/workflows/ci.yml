@@ -144,6 +144,8 @@ jobs:
         run: |
           bash scripts/ci/bg.sh wait free-disk
           df -h /
+          # TEMPORARY diagnostics (measuring on the draft PR)
+          docker version --format '{{.Server.Version}}'; docker info --format '{{.Driver}} {{json .DriverStatus}}'; docker buildx ls
       - name: Run the e2e suite
         env:
           E2E_WAIT_BG: chromium

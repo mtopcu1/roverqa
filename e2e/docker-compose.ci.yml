@@ -2,7 +2,7 @@
 # token, see the e2e job in .github/workflows/ci.yml). e2e/run.sh adds this file when E2E_COMPOSE_EXTRA names it.
 # Only main writes the cache (.github/workflows/e2e-cache.yml with e2e/docker-compose.ci-cache.yml): a pull request
 # or merge-queue run can read caches of its own branch and of main, never another pull request's, so a cache written
-# here would never be read again. See docs/reference/decisions/CI1.md.
+# here would never be read again. See docs/reference/decisions/D12.md.
 services:
   control:
     build:

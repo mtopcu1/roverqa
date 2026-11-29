@@ -3,7 +3,7 @@ name: e2e cache
 # Builds the e2e images on main and writes their layers to the GitHub Actions cache. The e2e job in ci.yml (merge
 # queue, `e2e` label) only reads it: a pull request or merge-queue run can read caches of its own branch and of main,
 # never another pull request's, so main is the one place a cache helps every run. Not a check: nothing waits for it.
-# See docs/reference/decisions/CI1.md.
+# See docs/reference/decisions/D12.md.
 on:
   push:
     branches: [main]
