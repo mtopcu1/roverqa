@@ -30,7 +30,7 @@ import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
-import { type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
+import { type CheckDeps, type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
 import { HealthService } from './health/service.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
@@ -129,6 +129,8 @@ export class Control {
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
+  /** What the health checks read and call (the injected fetch, secrets, clock): the checks' one seam. */
+  readonly healthDeps: CheckDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
   readonly periodic: PeriodicTasks;
   readonly log: NonNullable<ControlOptions['log']>;
@@ -313,31 +315,27 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
-    this.health = new HealthService(
-      {
-        db: this.db,
-        clock: this.clock,
-        settings: this.settings,
-        secrets: this.secrets,
-        embedder: this.embedder,
-        isConnected: (id) => this.hub.isConnected(id),
-        hostSlots: () => {
-          const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
-          return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
-        },
-        hosts: () => this.hosts.list(),
-        visionActive: () => this.runs.visionLoad(),
-        periodicFailures: () => this.periodic.failing(),
-        dataDir,
-        version: controlVersion(),
-        fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
-        validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
-        githubTokens: this.githubTokens,
+    this.healthDeps = {
+      db: this.db,
+      clock: this.clock,
+      settings: this.settings,
+      secrets: this.secrets,
+      embedder: this.embedder,
+      isConnected: (id) => this.hub.isConnected(id),
+      hostSlots: () => {
+        const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
+        return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
       },
-      this.store,
-      this.bus,
-      this.log,
-    );
+      hosts: () => this.hosts.list(),
+      visionActive: () => this.runs.visionLoad(),
+      periodicFailures: () => this.periodic.failing(),
+      dataDir,
+      version: controlVersion(),
+      fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+      validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
+      githubTokens: this.githubTokens,
+    };
+    this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
     this.assertWired();

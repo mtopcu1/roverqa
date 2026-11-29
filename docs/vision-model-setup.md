@@ -19,7 +19,7 @@ Deeper: [reference/vision.md](reference/vision.md) (tested vLLM recipe on Window
 | Rule | Why |
 |---|---|
 | Use an **instruct** (non-thinking) VL model | Thinking variants are several times slower per call |
-| Server context **≥ 24k tokens** (32k recommended) | A screenshot plus Midscene's re-planning overflows 16k. Many servers default to 4k |
+| Server context **≥ 24 576 tokens** (32k recommended). The **Test** button and Settings → Health check the same limit | A screenshot plus Midscene's re-planning overflows 16k. Many servers default to 4k |
 | Keep the model loaded during runs | A cold load can take over a minute |
 
 Rover stores four values per endpoint:

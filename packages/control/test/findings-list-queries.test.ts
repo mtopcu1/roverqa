@@ -1,6 +1,6 @@
 // The findings list and the repro-log export load a page's history, repro attempts and dedupe vectors in batches:
 // the number of SQL statements does not grow with the number of findings.
-import type { Finding } from '@roverqa/shared';
+import { type Finding, type FindingSummary, findingSummary } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { seedFixtures } from '../src/seed.js';
 import { testControl } from './helpers/control.js';
@@ -66,12 +66,13 @@ describe('findings list queries', () => {
     try {
       const res = await t.call('GET', `/api/v1/projects/${fixtures().project.id}/findings?limit=100`);
       expect(res.status).toBe(200);
-      const items = res.body.items as Finding[];
+      const items = res.body.items as FindingSummary[];
       expect(items.some((f) => f.dedupe_embedding)).toBe(true);
       expect(items.some((f) => !f.dedupe_embedding)).toBe(true);
       expect(items.some((f) => f.history.length > 1)).toBe(true);
       expect(items.some((f) => f.repro_attempts.length > 0)).toBe(true);
-      for (const f of items) expect(f).toEqual(JSON.parse(JSON.stringify(t.ctl.findings.get(f.id))));
+      // The list carries the summary of each finding (no repro paths).
+      for (const f of items) expect(f).toEqual(JSON.parse(JSON.stringify(findingSummary(t.ctl.findings.get(f.id)))));
     } finally {
       t.close();
     }

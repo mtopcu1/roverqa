@@ -1,4 +1,4 @@
-import type { Finding } from '@roverqa/shared';
+import type { FindingSummary } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
@@ -221,7 +221,7 @@ export function Overview() {
   );
 }
 
-function findingMeta(f: Finding, agent: string | undefined, now: number): string {
+function findingMeta(f: FindingSummary, agent: string | undefined, now: number): string {
   const who = agent ?? 'agent';
   switch (f.status) {
     case 'filed':
@@ -235,13 +235,13 @@ function findingMeta(f: Finding, agent: string | undefined, now: number): string
       return `${who} · repro ${ok}/${Math.max(f.repro_attempts.length, 1)}`;
     }
     case 'confirmed':
-      return `${who} · ${f.repro_path.length} repro steps · ${relTime(f.updated_at, now)}`;
+      return `${who} · ${f.repro_steps} repro steps · ${relTime(f.updated_at, now)}`;
     default:
       return `${who} · ${FINDING_UI[f.status].label.toLowerCase()} · ${relTime(f.updated_at, now)}`;
   }
 }
 
-function LatestFindings({ findings, now }: { findings: Finding[]; now: number }) {
+function LatestFindings({ findings, now }: { findings: FindingSummary[]; now: number }) {
   const agentOf = useFindingAgents(findings);
   if (!findings.length) return <div className="empty">No findings yet.</div>;
   return (

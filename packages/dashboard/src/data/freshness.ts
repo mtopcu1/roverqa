@@ -7,7 +7,7 @@ import type { QueryClient } from '@tanstack/react-query';
 /** Operation ids of the routes that change something (every method but GET). */
 export type WriteOp = Extract<ApiRoute, { method: 'post' | 'put' | 'patch' | 'delete' }>['operationId'];
 
-const FINDINGS = ['listFindings', 'getFinding', 'getProject', 'getPipeline'] as const;
+const FINDINGS = ['listFindings', 'listFindingPaths', 'getFinding', 'getProject', 'getPipeline'] as const;
 const HEALTH = ['getHealthSummary', 'getHealthChecks'] as const;
 const HOSTS = ['listHosts', 'getHost', 'listAgents', ...HEALTH] as const;
 const MAP = ['getMap', 'getScreen', 'listUncertainPairs', 'listCorrections'] as const;
