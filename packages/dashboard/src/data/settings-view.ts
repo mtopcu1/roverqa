@@ -8,6 +8,7 @@ import {
   MIN_VISION_CONTEXT_TOKENS,
   type SecretMeta,
   SecretName,
+  slotsInUse,
   type VisionHealth,
 } from '@roverqa/shared';
 import type { z } from 'zod';
@@ -129,14 +130,6 @@ export function hostDot(h: Pick<Host, 'status'>): Tone {
 }
 
 /** "4 / 6 running", "0 / 1 · doctor failed", "waiting to enroll". */
-/**
- * Slots in use: every container the host holds for a job (starting, running, or stopping until it is gone), which is
- * what counts against max_agents. Older controls send no slots: their running agents.
- */
-function slotsInUse(h: Pick<Host, 'agents_running' | 'slots'>): number {
-  return h.slots ? h.slots.length : h.agents_running;
-}
-
 export function hostAgents(h: Pick<Host, 'status' | 'agents_running' | 'max_agents' | 'doctor' | 'draining' | 'slots'>): string {
   if (h.status === 'pending') return `0 / ${h.max_agents} · waiting to join`;
   const base = `${slotsInUse(h)} / ${h.max_agents}`;

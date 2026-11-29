@@ -1,6 +1,6 @@
 // Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
 // embedder. No network.
-import { HealthReport, HealthSummary, type LiveEvent, MIN_VISION_CONTEXT_TOKENS, VisionEndpoint } from '@roverqa/shared';
+import { HealthReport, HealthSummary, type Host, type LiveEvent, MIN_VISION_CONTEXT_TOKENS, VisionEndpoint } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAppSecret } from '../src/github/app/credentials.js';
 import type { CheckDeps } from '../src/health/checks.js';
@@ -10,6 +10,7 @@ import {
   checkControl,
   checkEmbedder,
   checkGitHub,
+  checkHosts,
   checkTarget,
   checkVision,
   VISION_CALL_MAX_TOKENS,
@@ -308,6 +309,22 @@ describe('agents check', () => {
 });
 
 describe('hosts check', () => {
+  it('counts a stopping slot as in use, as dispatch does: its container still holds the place', () => {
+    const { deps } = setup({});
+    const slots = [{ state: 'running' }, { state: 'stopping' }] as Host['slots'];
+    const h = {
+      id: 'hst_box',
+      name: 'box',
+      platform: 'docker',
+      status: 'online',
+      max_agents: 2,
+      agents_running: 1,
+      draining: false,
+      slots,
+    };
+    expect(checkHosts({ ...deps, hosts: () => [h as Host] }).metric).toBe('1/1 online · 0 free slots');
+  });
+
   /** A host created in the dashboard; `join` runs its join command but the supervisor stays disconnected. */
   const addHost = async (name: string, join: boolean) => {
     const created = await t.call('POST', '/api/v1/hosts', {

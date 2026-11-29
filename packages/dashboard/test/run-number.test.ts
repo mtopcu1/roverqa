@@ -2,7 +2,7 @@
 // number must not depend on how much of the list a view loaded.
 import type { Run } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { runNumber } from '../src/data/derive.js';
+import { pageCount, runNumber } from '../src/data/run-number.js';
 
 // 150 runs, newest first, as control's listRuns answers.
 const ALL: Pick<Run, 'id' | 'created_at'>[] = Array.from({ length: 150 }, (_, i) => ({
@@ -23,5 +23,23 @@ describe('run numbers', () => {
 
   it('without a total, numbers count the runs given', () => {
     expect(runNumber(ALL[0]!, pageOf(3), undefined)).toBe(3);
+  });
+
+  it('a run outside the loaded page has no number, not #0', () => {
+    expect(runNumber({ id: 'run_unknown' }, [], 300)).toBeNull();
+    expect(runNumber(ALL[149]!, pageOf(100), ALL.length)).toBeNull();
+  });
+});
+
+describe('counts from the first page of a list', () => {
+  const page = (n: number, next: string | null) => ({ items: Array.from({ length: n }), page: { next_cursor: next } });
+
+  it('say so when the list has more pages', () => {
+    expect(pageCount(12, page(500, 'c'))).toBe('12+');
+  });
+
+  it('are exact when the page holds the whole list', () => {
+    expect(pageCount(12, page(40, null))).toBe('12');
+    expect(pageCount(0, undefined)).toBe('0');
   });
 });

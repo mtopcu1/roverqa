@@ -4,7 +4,6 @@
 import { DEFAULT_MISSION_TIMEOUT_MINUTES, type Host, type Persona, type Run } from '@roverqa/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { runNumber } from '../../data/derive.js';
 import { useM, useProjectId, useQ } from '../../data/hooks.js';
 import {
   agentCount,
@@ -26,6 +25,7 @@ import {
   toFleet,
   type WhatMode,
 } from '../../data/launch.js';
+import { runTag } from '../../data/run-number.js';
 import { Badge, ErrorNote, LoadError } from '../ui.js';
 import { useModal } from '../useModal.js';
 import { SlotLegend, Squares, useCapacity } from './Capacity.js';
@@ -155,7 +155,7 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
                     navigateLaunch(navigate, r.id);
                   }}
                 >
-                  #{runNumber(r, runs.data?.items ?? [], runs.data?.page.total)}
+                  {runTag(r, runs.data?.items ?? [], runs.data?.page.total)}
                 </button>
               ))}
             </span>

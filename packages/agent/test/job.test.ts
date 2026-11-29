@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { type JobAssignment, Step } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
-import { brainErrorDetail, JobRunner, jobDeadline } from '../src/job.js';
+import { brainErrorDetail, forwardsToControl, JobRunner, jobDeadline } from '../src/job.js';
 import { brainRepro } from '../src/repro/index.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
@@ -251,6 +251,12 @@ describe('job runner against a mock control', () => {
     }).run();
     expect(r.status).toBe('failed');
     expect(logs).toContainEqual({ level: 'warn', message: 'claude: Error: the MCP server exited (code 1)', jobId: a.job.id });
+  });
+  it("forwards control's own RPC errors and refusals to control's log", () => {
+    expect(forwardsToControl('control error on memory.recall: forbidden: job is not yours')).toBe(true);
+    expect(forwardsToControl('control refused blob ab12 (HTTP 413)')).toBe(true);
+    expect(forwardsToControl('claude: Error: the MCP server exited (code 1)')).toBe(true);
+    expect(forwardsToControl('control unreachable (memory.recall): degrading until it answers again')).toBe(false);
   });
   it('ends the job after repeated vision failures, naming the endpoint, and tells control each one', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-vision-down-'));

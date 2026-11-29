@@ -633,6 +633,36 @@ describe('evidence and issue formatting', () => {
   it('issue body matches the approved format (snapshot)', async () => {
     await expect(body).toMatchFileSnapshot('__snapshots__/issue-body.md');
   });
+  it('a backslash before a pipe in app text cannot split a table cell (CodeQL js/incomplete-sanitization)', () => {
+    // Pipes that end a cell, the way GitHub reads a table row: a `\` escapes the next character, `\\` is one backslash.
+    const cellBreaks = (row: string) => (row.match(/\\.|\|/g) ?? []).filter((t) => t === '|').length;
+    const hostile = {
+      ...ctxNames,
+      screen: 'Orders \\| Archive',
+      screen_names: new Map([
+        ['scr_tasks', 'Tasks \\|'],
+        ['scr_newtask', 'a\\\\|b'],
+      ]),
+    };
+    const sampleHostile: Finding = {
+      ...sample,
+      repro_path: sample.repro_path.map((s) => ({
+        ...s,
+        actions: (s.actions ?? []).map((a) =>
+          a.locate_prompt ? { ...a, locate_prompt: `${a.locate_prompt} \\| x` } : { ...a, text: 'p\\|q' },
+        ),
+      })),
+    };
+    const out = issueBody(sampleHostile, hostile, buildEvidence(sampleHostile, () => Buffer.from('png'), hostile).images, (p) => p);
+    const rows = out.split('\n').filter((l) => l.startsWith('| '));
+    const screen = rows.find((r) => r.startsWith('| Screen |'));
+    expect(screen && cellBreaks(screen)).toBe(3);
+    const subSteps = rows.filter((r) => /^\| \d+\.\d+ \|/.test(r));
+    expect(subSteps.length).toBeGreaterThan(0);
+    for (const r of subSteps) expect(cellBreaks(r), r).toBe(6);
+    // Text that was already table-safe keeps its look.
+    expect(body).toContain('| Screen | Tasks › New task |');
+  });
   it('attention order: summary, facts, steps, expected, actual, one screenshot, then collapsed sections', () => {
     const at = (s: string) => body.indexOf(s);
     expect(body.startsWith('**')).toBe(true);

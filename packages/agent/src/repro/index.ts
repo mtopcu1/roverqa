@@ -6,6 +6,7 @@ import type { JobResult, JobRunnerDeps } from '../job.js';
 import { JobRunner } from '../job.js';
 import type { Hands } from '../runtime/hands.js';
 import type { PayloadOf } from '../transport/outbox.js';
+import type { VisionOutageGuard } from '../vision/outage.js';
 import { runReproAnalysisJob } from './analysis.js';
 import { type BrainRepro, defaultResetApp, ReproRunner } from './runner.js';
 
@@ -99,7 +100,10 @@ function keepOpen(h: Hands): Hands {
   });
 }
 
-export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean, adopt?: (r: JobRunner) => () => void): Promise<JobResult> {
+/** A repro job's deps: `vision` is the job's outage guard, used by the replay, the browser and the brain attempt. */
+export type ReproJobDeps = JobRunnerDeps & { vision: VisionOutageGuard };
+
+export async function runReproJob(deps: ReproJobDeps, isStopped: () => boolean, adopt?: (r: JobRunner) => () => void): Promise<JobResult> {
   const a = deps.assignment;
   if (!a.repro && a.repro_analysis) {
     // Repro cause analysis (layer 2 or 3): one brain call, no browser.
@@ -131,6 +135,7 @@ export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean,
     settleMs: a.timeouts.settle_ms,
     log: deps.log,
     isStopped,
+    ending: () => deps.vision.down,
   });
   const r = await runner.run();
   return { status: r.status, detail: r.detail, sessions: 0, brain: null, steps: 0 };

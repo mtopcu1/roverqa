@@ -209,6 +209,49 @@ describe('fixture adapter: replay', () => {
   });
 });
 
+describe('usage summary in the demo', () => {
+  const h = (n: number) => new Date(Date.UTC(2026, 10, 24) + n * 3_600_000).toISOString();
+  it('forecasts from the samples since the last weekly reset, as control does', async () => {
+    const data = structuredClone(bundle);
+    data.account_limits = [50, 55, 58, 2, 6, 10].map((pct, i) => ({
+      id: `lim_reset${i}`,
+      at: h(i),
+      source: 'oauth_usage' as const,
+      five_hour_pct: null,
+      seven_day_pct: pct,
+      five_hour_resets_at: null,
+      seven_day_resets_at: null,
+    }));
+    const api = createFixtureApi(data, { speed: 1, hosts });
+    const settings = await api.call('getSettings');
+    const sum = await api.call('getUsageSummary', { query: { from: h(0), to: h(6), bucket: 'hour' } });
+    expect(sum.forecast.seven_day_pct_per_hour).toBe(4);
+    const cap = settings.usage_caps.pause_fleet_seven_day_pct;
+    expect(sum.forecast.seven_day_cap_reached_at).toBe(h(5 + (cap - 10) / 4));
+  });
+  it('fits the forecast to the samples inside the chosen window only', async () => {
+    const data = structuredClone(bundle);
+    data.account_limits = [
+      [-5, 9],
+      [0, 10],
+      [1, 12],
+      [2, 14],
+    ].map(([at, pct]) => ({
+      id: `lim_win${at! + 5}`,
+      at: h(at!),
+      source: 'oauth_usage' as const,
+      five_hour_pct: null,
+      seven_day_pct: pct!,
+      five_hour_resets_at: null,
+      seven_day_resets_at: null,
+    }));
+    const api = createFixtureApi(data, { speed: 1, hosts });
+    const sum = await api.call('getUsageSummary', { query: { from: h(0), to: h(6), bucket: 'hour' } });
+    expect(sum.account).toHaveLength(3);
+    expect(sum.forecast.seven_day_pct_per_hour).toBe(2);
+  });
+});
+
 describe('requests are checked like control checks them', () => {
   const mode = { kind: 'mission', goal: 'try the filters' } as const;
   const persona_id = bundle.project.personas[0]!.id;

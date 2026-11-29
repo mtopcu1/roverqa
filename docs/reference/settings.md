@@ -85,7 +85,7 @@ An app can show a credential value again: a search page that repeats the query, 
 | The suspect gate's explanations | Findings and the issue text |
 | Every tool reply to Claude, errors included | The brain |
 
-Values shorter than 4 characters are not replaced in this text: they would match unrelated words and counters. Everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary) is masked at any length. Code: `agent/src/masking/credentials.ts`.
+Text the app or the vision model said is masked from 4 characters: shorter values would match unrelated words and counters. Text the agent wrote is masked at any length: a step's instruction and Claude's thought, a suspect report, and everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary). Code: `agent/src/masking/credentials.ts`.
 
 > [!NOTE]
 > The screenshots themselves still show a value the app displays outside the field it was typed into. Use test accounts only.

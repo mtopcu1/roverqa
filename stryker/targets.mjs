@@ -27,6 +27,7 @@ export const TARGETS = [
       { path: 'src/auth.ts' },
       { path: 'src/http/csrf.ts' },
       { path: 'src/credentials/store.ts' },
+      { path: 'src/hosts/hub.ts' },
     ],
   },
   {
