@@ -2,7 +2,7 @@
 // Vision cost rule 2: every call is stateless and carries exactly ONE image. There is no conversation history.
 import type { VisionEndpoint } from '@roverqa/shared';
 import { firstJson } from '../util/json.js';
-import { resolveSecretRef } from '../util/secrets.js';
+import { JobSecrets } from '../util/secrets.js';
 
 export interface VisionCallOptions {
   temperature?: number;
@@ -57,13 +57,14 @@ export const VISION_RETRY_WAITS_MS = [1_000, 3_000];
 export class VisionClient implements VisionCaller {
   constructor(
     readonly endpoint: VisionEndpoint,
-    private readonly env: NodeJS.ProcessEnv = process.env,
+    /** The job's own secrets: the API key is resolved from them on every call. */
+    private readonly secrets: JobSecrets = new JobSecrets(),
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
 
   get apiKey(): string {
-    return resolveSecretRef(this.endpoint.api_key_ref, this.env) ?? 'none';
+    return this.secrets.resolve(this.endpoint.api_key_ref) ?? 'none';
   }
 
   async call(image: Buffer, prompt: string, opts: VisionCallOptions = {}): Promise<VisionCallResult> {

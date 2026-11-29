@@ -9,6 +9,7 @@ import { BrowserHands } from './runtime/browser.js';
 import { BlobUploader } from './transport/blobs.js';
 import { ControlClient, type DurableControlFrame, type HeartbeatPayload } from './transport/client.js';
 import { DurableOutbox } from './transport/outbox.js';
+import { JobSecrets } from './util/secrets.js';
 import { VisionClient } from './vision/client.js';
 
 export interface AgentOptions {
@@ -27,14 +28,18 @@ export interface AgentOptions {
  * Heartbeat status. A paused agent without a job reports "paused", which control treats as not available, so it
  * assigns nothing until "resume" (before, pause only stopped the current job and the next queued job came right away).
  */
-export function agentStatus(job: { stopping: boolean } | null, paused: boolean): HeartbeatPayload['status'] {
+export function agentStatus(job: { stopping: boolean } | null, paused: boolean, draining = false): HeartbeatPayload['status'] {
   if (job) return job.stopping ? 'stopping' : 'busy';
+  if (draining) return 'stopping';
   return paused ? 'paused' : 'idle';
 }
 
-/** Why the agent refuses a job.assign, or null to take it. */
-export function assignRefusal(busy: boolean, paused: boolean, agentId: string | null): string | null {
-  if (busy) return 'agent busy';
+/**
+ * Why the agent refuses a job.assign, or null to take it. `draining`: a stop ended the last job while its repro was
+ * still running (a hung browser call); no new job until that run has let go of the browser.
+ */
+export function assignRefusal(busy: boolean, paused: boolean, agentId: string | null, draining = false): string | null {
+  if (busy || draining) return 'agent busy';
   if (paused) return 'agent paused';
   if (agentId === null) return 'agent has no id from control yet';
   return null;
@@ -65,6 +70,23 @@ export async function settleJob(
   }
 }
 
+/** How long the agent waits for a left-behind repro run to let go before it exits, so it restarts clean. */
+export const ABANDONED_RUN_LIMIT_MS = 120_000;
+
+/** True when the left-behind run let go within `ms`; false when it still holds on. */
+export async function letGoWithin(abandoned: Promise<void>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((r) => {
+    timer = setTimeout(() => r(false), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([abandoned.then(() => true as const), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log('warn', m));
   const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token, fetch, (m) => o.log('warn', m));
@@ -78,9 +100,11 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   let lastResult: JobResult | null = null;
   /** Set by the "pause" agent command, cleared by "resume": no new jobs meanwhile. */
   let paused = false;
+  /** Set while a stopped job's hung repro still runs: no new jobs until it lets go (assignRefusal). */
+  let draining = false;
 
   const heartbeat = (): HeartbeatPayload => ({
-    status: agentStatus(job ? { stopping: !!job.currentHost?.stopping } : null, paused),
+    status: agentStatus(job ? { stopping: !!job.currentHost?.stopping } : null, paused, draining),
     job_id: job?.jobId ?? null,
     session_id: hb.sessionId,
     last_step_seq: hb.lastStepSeq,
@@ -128,13 +152,15 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   client.on('durable', (f: DurableControlFrame) => {
     switch (f.type) {
       case 'job.assign': {
-        const refusal = assignRefusal(!!job, paused, agentId);
+        const refusal = assignRefusal(!!job, paused, agentId, draining);
         if (refusal || !agentId) {
           client.sendDurable('job.rejected', { job_id: f.payload.job.id, reason: refusal ?? 'agent has no id' });
           return;
         }
         const a = visionOverride ? { ...f.payload, vision: { ...f.payload.vision, ...visionOverride } } : f.payload;
-        const vision = new VisionClient(a.vision.insight);
+        // This job's own secrets: a job that ends late can't change the values another job resolves.
+        const secrets = new JobSecrets(a.secrets);
+        const vision = new VisionClient(a.vision.insight, secrets);
         const runner = new JobRunner({
           assignment: a,
           link,
@@ -159,6 +185,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
               visionCaller: vision,
               frozenClock: a.pinning.frozen_clock,
               headless: o.headless,
+              secrets,
               log: (m: string) => o.log('info', m),
             });
             await h.start();
@@ -178,6 +205,21 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
           );
           job = null;
           hb = { sessionId: null, lastStepSeq: null, contextTokens: null };
+          if (runner.abandoned) {
+            // The stop ended the job, but its repro still holds the browser: take no job until it lets go; if it never
+            // does, exit so the supervisor or compose starts a clean agent (the browser and the hung call go with it).
+            draining = true;
+            o.log('warn', `job ${a.job.id}: the stopped repro still runs; no new job until it lets go of the browser`);
+            const letGo = await letGoWithin(runner.abandoned, ABANDONED_RUN_LIMIT_MS);
+            draining = false;
+            if (!letGo) {
+              o.log(
+                'error',
+                `job ${a.job.id}: the stopped repro still runs after ${ABANDONED_RUN_LIMIT_MS / 1000} s; exiting so the agent restarts`,
+              );
+              o.once = true;
+            }
+          }
           if (!(await blobs.drainWithin(60_000)) || blobs.lastError)
             o.log('warn', `blob upload: ${blobs.pending} waiting (${blobs.lastError ?? 'still uploading'})`);
           if (o.once) resolveDone?.();

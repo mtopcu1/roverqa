@@ -10,3 +10,29 @@ export interface ControlLink {
   /** A line for control's log (not durable: dropped while offline). Optional so test links can leave it out. */
   sendLog?(level: 'info' | 'warn' | 'error', message: string, jobId: string | null): void;
 }
+
+/**
+ * A job's link that can be shut: once the job has sent its terminal status, whatever a run that was left behind (a
+ * hung repro that returns late) still sends is dropped and logged, and its control calls fail. Control never sees a
+ * second terminal status or a late result for a job that already ended.
+ */
+export function fencedLink(link: ControlLink, log: (msg: string) => void): { link: ControlLink; shut: () => void } {
+  let open = true;
+  const fenced: ControlLink = {
+    sendDurable: (type, payload) => {
+      if (open) link.sendDurable(type, payload);
+      else log(`warning: dropped a late ${type} frame: the job already ended`);
+    },
+    rpc: (method, params) => (open ? link.rpc(method, params) : Promise.reject(new Error('the job already ended'))),
+    putBlob: (sha256, bytes, mime) => {
+      if (open) link.putBlob(sha256, bytes, mime);
+    },
+    ...(link.sendLog ? { sendLog: link.sendLog.bind(link) } : {}),
+  };
+  return {
+    link: fenced,
+    shut: () => {
+      open = false;
+    },
+  };
+}
