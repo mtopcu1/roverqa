@@ -372,7 +372,7 @@ describe('health log', () => {
     await t.ctl.health.run(null, false);
     await t.ctl.health.run(null, false);
     expect(rows()).toHaveLength(1);
-    expect(rows()[0]).toMatchObject({ level: 'warn', extra: { status: 'fail' } });
+    expect(rows()[0]).toMatchObject({ level: 'warn', extra: { status: 'fail', previous: 'unknown' } });
     expect(rows()[0]!.extra!.detail).toBeTruthy();
     expect(rows()[0]!.extra!.fix).toBeTruthy();
     expect(logs.some((l) => l.msg.startsWith('health: '))).toBe(false);
@@ -380,6 +380,21 @@ describe('health log', () => {
     await t.ctl.health.run(null, false);
     expect(rows()).toHaveLength(2);
     expect(rows()[1]).toMatchObject({ level: 'info', extra: { status: 'ok', previous: 'fail' } });
+  });
+
+  it('logs a failing row again when its detail changes, with the previous detail', async () => {
+    const routes: Record<string, Route> = {};
+    setup(routes);
+    const rows = () => logs.filter((l) => l.msg === 'health check changed' && l.extra?.check_id === 'vision:vep_localgpu');
+    await t.ctl.health.run(null, false);
+    const first = rows()[0]!.extra!.detail;
+    routes[`${BASE}/models`] = () => json({ error: { message: 'invalid api key' } }, 401);
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1]).toMatchObject({ level: 'warn', extra: { status: 'fail', previous: 'fail', previous_detail: first } });
+    expect(rows()[1]!.extra!.detail).not.toBe(first);
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(2);
   });
 });
 
