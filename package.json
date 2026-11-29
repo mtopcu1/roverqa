@@ -36,7 +36,7 @@
   },
   "devDependencies": {
     "@babel/parser": "8.0.10",
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.9",
     "@roverqa/control": "workspace:*",
     "@roverqa/shared": "workspace:*",
     "@stryker-mutator/core": "10.1.1",
@@ -44,6 +44,6 @@
     "@types/node": "^22.20.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
