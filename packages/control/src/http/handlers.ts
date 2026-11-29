@@ -8,6 +8,10 @@ import {
   type ApiResponse,
   appInstanceProblems,
   buildInfo,
+  type Finding,
+  type FindingStatus,
+  findingPaths,
+  findingSummary,
   LIVE_STREAM_READY,
   type LiveStreamReady,
   MIN_VISION_CONTEXT_TOKENS,
@@ -19,6 +23,7 @@ import {
   reproLogEntry,
   reproPdfFileName,
   type Screen,
+  type Severity,
 } from '@roverqa/shared';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
@@ -239,6 +244,29 @@ function splitChangelog(text: string) {
       .filter((l) => l.length > 0 && !/^#/.test(l))
       .map((goal) => ({ goal: `Test the change: ${goal}`, area: null })),
   };
+}
+
+/** A page of a project's findings, newest first, filtered by status and severity, each mapped by `view`. */
+function findingPage<T>(
+  ctl: Control,
+  projectId: string,
+  query: { status?: FindingStatus | undefined; severity?: Severity | undefined; limit: number; cursor?: string },
+  view: (f: Finding) => T,
+) {
+  projectExists(ctl, projectId);
+  const w = where([
+    ['project_id = ?', projectId],
+    ['status = ?', query.status],
+    ['severity = ?', query.severity],
+  ]);
+  const page = paginate(
+    ctl,
+    `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`,
+    w.args,
+    query,
+    (r: RowOf<'findings'>) => r,
+  );
+  return { ...page, items: findingsFromRows(ctl.db, page.items).map(view) };
 }
 
 /** Duplicate instance ids or URLs would let two agents share one app (docs/app-modes.md#one-app-per-agent). */
@@ -474,22 +502,9 @@ export const handlers: Handlers = {
   },
 
   // --- findings
-  listFindings: (ctl, { params, query }) => {
-    projectExists(ctl, params.project_id);
-    const w = where([
-      ['project_id = ?', params.project_id],
-      ['status = ?', query.status],
-      ['severity = ?', query.severity],
-    ]);
-    const page = paginate(
-      ctl,
-      `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`,
-      w.args,
-      query,
-      (r: RowOf<'findings'>) => r,
-    );
-    return { ...page, items: findingsFromRows(ctl.db, page.items) };
-  },
+  // A summary per finding: the repro paths and hypothesis log stay with getFinding.
+  listFindings: (ctl, { params, query }) => findingPage(ctl, params.project_id, query, findingSummary),
+  listFindingPaths: (ctl, { params, query }) => findingPage(ctl, params.project_id, query, findingPaths),
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   exportReproLog: (ctl, { params }) => {
     projectExists(ctl, params.project_id);

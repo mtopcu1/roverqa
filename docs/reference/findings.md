@@ -185,6 +185,9 @@ The winning layer says what the bug needs, not which steps were recorded. Code: 
 | `POST /api/v1/findings/<FINDING_ID>/actions` `{"action": "analyze_repro"}` | Analyse one confirmed or filed finding again (`409` otherwise, or when turned off) |
 | `POST /api/v1/projects/<PROJECT_ID>/findings/analyze-repro` | Backfill: start the analysis for every `not_analysed` finding, oldest first. Returns `{project_id, started, skipped}` |
 | `GET /api/v1/projects/<PROJECT_ID>/findings/repro-log` | The hypothesis logs of the project's analysed findings, as JSON |
+| `GET /api/v1/projects/<PROJECT_ID>/findings` | The findings list. Each item leaves out `repro_path` and the analysis' `short_path`, `full_path` and `hypotheses`, and gives `repro_steps` (the recorded path's length) instead |
+| `GET /api/v1/projects/<PROJECT_ID>/findings/paths` | Each finding's `short` (direct) and `full` path, in the list's order and with its filters |
+| `GET /api/v1/findings/<FINDING_ID>` | One finding with every path |
 
 Run metrics count the layers under `repro_layers` (generated table in [settings.md](settings.md)).
 

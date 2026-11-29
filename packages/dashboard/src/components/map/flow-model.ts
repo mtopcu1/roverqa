@@ -1,7 +1,7 @@
 // Flows view model (pure, unit-tested): finding lanes from the repro cause analysis (short path by default, the full
 // journey on demand), merged loop arrows, the filter chips above the lanes, and the searchable finding picker.
-import { type Finding, type ReproStep, reproLayerState } from '@roverqa/shared';
-import { type FlowLane, type FlowLoop, findingGroup, laneSteps, reproPaths } from '../../data/derive.js';
+import { type Finding, type FindingPaths, type FindingSummary, type ReproStep, reproLayerState } from '@roverqa/shared';
+import { type FlowLane, type FlowLoop, findingGroup, laneSteps } from '../../data/derive.js';
 import { FINDING_STATUS_VIEW, type FindingGroup, type MapStatusChip, statusesInChip } from '../../data/finding-status.js';
 
 // ------------------------------------------------------------------ loops
@@ -59,7 +59,7 @@ function pathTrack(path: readonly ReproStep[], known: ReadonlySet<string>, nameO
 
 export interface FindingLane {
   id: string;
-  finding: Finding;
+  finding: FindingSummary;
   /**
    * What the lane shows by default: `direct` (a layer won: its short path), `unexplained` (cause not found: no direct
    * path, the lane says so) or `pending` (no direct path computed yet: the lane shows the status line).
@@ -74,9 +74,16 @@ export interface FindingLane {
   fullSteps: number;
 }
 
-export function findingLane(f: Finding, known: ReadonlySet<string>, nameOf: (id: string) => string): FindingLane {
+/** A finding's lane; `paths` come from listFindingPaths (none yet: the lane shows no steps). */
+export function findingLane(
+  f: FindingSummary,
+  paths: Pick<FindingPaths, 'short' | 'full'> | undefined,
+  known: ReadonlySet<string>,
+  nameOf: (id: string) => string,
+): FindingLane {
   const a = f.repro_analysis;
-  const { short, full: fullPath } = reproPaths(f);
+  const short = paths?.short ?? null;
+  const fullPath = paths?.full ?? [];
   const mainKind: FindingLane['mainKind'] = short
     ? 'direct'
     : a?.status === 'done' && a.layer === 'unexplained'
@@ -122,7 +129,7 @@ export const DEFAULT_STATUS: readonly StatusChip[] = ['confirmed', 'filed'];
 export const statusChipOf = (status: Finding['status']): StatusChip => FINDING_STATUS_VIEW[status].chip;
 
 /** The layer chip of a finding: its winning layer, else "not analysed" (also while running or after an error). */
-export function layerChipOf(f: Pick<Finding, 'status' | 'repro_analysis'>): LayerChip {
+export function layerChipOf(f: Pick<FindingSummary, 'status' | 'repro_analysis'>): LayerChip {
   const s = reproLayerState(f);
   return s === 'direct' || s === 'recorded' || s === 'inferred' || s === 'unexplained' ? s : 'not_analysed';
 }
@@ -152,18 +159,21 @@ export const toggle = (sel: readonly string[], key: string): string[] => (sel.in
 
 const repoOf = (f: Pick<Finding, 'issue'>) => f.issue?.repo ?? 'no issue';
 
-function matches(f: Finding, sel: ChipSelection, skip?: keyof ChipSelection): boolean {
+/** What the filter chips read of a finding (a list summary or a full finding). */
+type ChipFinding = Pick<FindingSummary, 'status' | 'repro_analysis' | 'issue'>;
+
+function matches(f: ChipFinding, sel: ChipSelection, skip?: keyof ChipSelection): boolean {
   if (skip !== 'status' && sel.status.length && !sel.status.includes(statusChipOf(f.status))) return false;
   if (skip !== 'layer' && sel.layer.length && !sel.layer.includes(layerChipOf(f))) return false;
   if (skip !== 'repo' && sel.repo.length && !sel.repo.includes(repoOf(f))) return false;
   return true;
 }
 
-export const filterByChips = (fs: readonly Finding[], sel: ChipSelection) => fs.filter((f) => matches(f, sel));
+export const filterByChips = <F extends ChipFinding>(fs: readonly F[], sel: ChipSelection): F[] => fs.filter((f) => matches(f, sel));
 
 /** Count per chip, given the other dimensions' selection (so a count says what clicking it would add). */
-export function chipCounts(fs: readonly Finding[], sel: ChipSelection) {
-  const count = (dim: keyof ChipSelection, key: (f: Finding) => string) => {
+export function chipCounts(fs: readonly ChipFinding[], sel: ChipSelection) {
+  const count = (dim: keyof ChipSelection, key: (f: ChipFinding) => string) => {
     const out: Record<string, number> = {};
     for (const f of fs) if (matches(f, sel, dim)) out[key(f)] = (out[key(f)] ?? 0) + 1;
     return out;
@@ -176,7 +186,7 @@ export function chipCounts(fs: readonly Finding[], sel: ChipSelection) {
 }
 
 /** Issue repos, shown as chips only when there are several. */
-export const reposOf = (fs: readonly Finding[]): string[] => [...new Set(fs.map(repoOf))].sort();
+export const reposOf = (fs: readonly ChipFinding[]): string[] => [...new Set(fs.map(repoOf))].sort();
 
 // ------------------------------------------------------------------ finding picker
 

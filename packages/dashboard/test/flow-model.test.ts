@@ -1,6 +1,6 @@
 // Flows view model: merged loop arrows with counts and a cap, finding lanes (short path by default, full journey on
 // demand), filter chips with counts and the default (Confirmed + Filed), and the sorted, searchable finding picker.
-import type { Finding } from '@roverqa/shared';
+import { type Finding, findingPaths, findingSummary } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import {
   capLoops,
@@ -60,9 +60,18 @@ describe('loop arrows', () => {
   });
 });
 
+/** A lane as the Flows view builds it: the list's summary plus the finding's paths (listFindingPaths). */
+const laneOf = (f: Finding) => findingLane(findingSummary(f), findingPaths(f), known, nameOf);
+
 describe('finding lanes', () => {
+  it('a lane whose paths have not loaded yet shows no steps', () => {
+    const lane = findingLane(findingSummary(byId('fnd_tb0002')), undefined, known, nameOf);
+    expect(lane.main.steps).toEqual([]);
+    expect(lane.full).toBeNull();
+  });
+
   it('a recorded-cause finding shows its direct path, the full path collapsed behind it', () => {
-    const lane = findingLane(byId('fnd_tb0002'), known, nameOf);
+    const lane = laneOf(byId('fnd_tb0002'));
     expect(lane.mainKind).toBe('direct');
     expect(lane.mainSteps).toBe(byId('fnd_tb0002').repro_analysis!.short_path.length);
     expect(lane.full).not.toBeNull();
@@ -71,33 +80,33 @@ describe('finding lanes', () => {
   });
 
   it('the direct path keeps the step that caused the symptom', () => {
-    const lane = findingLane(byId('fnd_tb0002'), known, nameOf);
+    const lane = laneOf(byId('fnd_tb0002'));
     expect(lane.main.steps.map((s) => s.screen_id)).toEqual(['scr_board', 'scr_tasks', 'scr_taskdelete', 'scr_tasks', 'scr_tasksempty']);
   });
 
   it('an unexplained finding has no direct path: cause not found, the full path behind it', () => {
-    const lane = findingLane(byId('fnd_tb0005'), known, nameOf);
+    const lane = laneOf(byId('fnd_tb0005'));
     expect(lane.mainKind).toBe('unexplained');
     expect(lane.main.steps).toEqual([]);
     expect(lane.full).not.toBeNull();
   });
 
   it('a finding with no path yet keeps an empty lane (the view shows its status line)', () => {
-    const lane = findingLane(byId('fnd_tb0003'), known, nameOf);
+    const lane = laneOf(byId('fnd_tb0003'));
     expect(lane.mainKind).toBe('pending');
     expect(lane.main.steps).toEqual([]);
     expect(lane.full).toBeNull();
   });
 
   it('a finding without an analysis has no direct path yet; its repro path is the full path', () => {
-    const lane = findingLane(byId('fnd_tb0006'), known, nameOf);
+    const lane = laneOf(byId('fnd_tb0006'));
     expect(lane.mainKind).toBe('pending');
     expect(lane.fullSteps).toBe(byId('fnd_tb0006').repro_path.length);
   });
 
   it('every lane merges its loops: never two arrows to the same step', () => {
     for (const f of b.findings) {
-      const lane = findingLane(f, known, nameOf);
+      const lane = laneOf(f);
       for (const t of [lane.main, lane.full]) {
         if (!t) continue;
         const targets = t.loops.map((l) => l.to);
