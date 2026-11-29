@@ -365,7 +365,9 @@ export const claimFromRow = (r: RowOf<'claims'>): Claim => ({
   released_at: r.released_at,
 });
 
-export const usageFromRow = (r: RowOf<'usage_records'>): UsageRecord => ({
+/** A project's usage row (health-check rows have no project and are never read as UsageRecord). */
+export type ProjectUsageRow = RowOf<'usage_records'> & { project_id: string };
+export const usageFromRow = (r: ProjectUsageRow): UsageRecord => ({
   id: r.id,
   project_id: r.project_id,
   at: r.at,
