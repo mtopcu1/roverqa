@@ -1,0 +1,98 @@
+name: Supply chain
+
+# Dependency gates (CONTRIBUTING.md#quality-gates).
+# - pull requests that change dependencies: production licences must be on scripts/ci/licence-policy.json's
+#   allowlist, and pnpm-lock.yaml may hold no high or critical vulnerability that has a fix (OSV-Scanner).
+# - nightly: OSV-Scanner's full report (every severity, fixed or not) in the run summary and as an artifact.
+# No secrets and a read-only token, so fork pull requests run it as they are.
+on:
+  pull_request:
+    paths:
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - "**/package.json"
+      - osv-scanner.toml
+      - scripts/ci/licences.mjs
+      - scripts/ci/licence-policy.json
+      - scripts/ci/osv.mjs
+      - scripts/ci/test/licences.test.mjs
+      - scripts/ci/test/osv.test.mjs
+      - .github/workflows/supply-chain.yml
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OSV_SCANNER_VERSION: 2.7.1
+  # sha256 of the release binaries (osv-scanner_SHA256SUMS of that release).
+  OSV_SCANNER_SHA256_AMD64: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+  OSV_SCANNER_SHA256_ARM64: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+
+jobs:
+  licences:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      - name: Gate scripts' own tests
+        run: node --test scripts/ci/test/licences.test.mjs scripts/ci/test/osv.test.mjs
+      # pnpm lists licences from the installed packages, as pnpm-lock.yaml resolves them. No install scripts needed.
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Production licences
+        run: pnpm gate:licences
+
+  osv:
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install OSV-Scanner
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=amd64 sum="$OSV_SCANNER_SHA256_AMD64" ;;
+            aarch64 | arm64) arch=arm64 sum="$OSV_SCANNER_SHA256_ARM64" ;;
+            *) echo "::error::no OSV-Scanner binary pinned for $(uname -m)"; exit 1 ;;
+          esac
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${arch}"
+          echo "${sum}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      # Exit code 1 means "vulnerabilities found": osv.mjs decides what fails. Anything else is a scanner error.
+      - name: Scan pnpm-lock.yaml
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source --config osv-scanner.toml --lockfile pnpm-lock.yaml \
+            --format json --output-file osv-report.json || test $? -eq 1
+      - name: High or critical with a fix
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci/osv.mjs osv-report.json
+      - name: Full report
+        if: github.event_name != 'pull_request'
+        run: node scripts/ci/osv.mjs osv-report.json --report | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the report
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osv-report
+          path: osv-report.json
+          retention-days: 30

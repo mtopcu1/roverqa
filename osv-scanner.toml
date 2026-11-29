@@ -1,0 +1,24 @@
+# OSV-Scanner settings (scripts/ci/osv.mjs, .github/workflows/supply-chain.yml). Ignore a vulnerability only when it
+# can't affect Rover QA, with the reason and a date to look again. See CONTRIBUTING.md#quality-gates.
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-01-31
+# reason = "Only reachable through the CLI entry point, which we don't ship."
+
+# basic-ftp 5 (Client.list() CPU DoS from a hostile FTP server's listing): reached only through
+# @midscene/web > puppeteer-core > proxy-agent > pac-proxy-agent > get-uri, to fetch a proxy auto-config file over
+# ftp://. Rover QA configures no PAC URL, so no FTP connection is made. The fix is basic-ftp 6, a major version that
+# get-uri 6 doesn't accept. Look again when Midscene updates puppeteer.
+[[IgnoredVulns]]
+id = "GHSA-c475-qrg2-pj4r"
+ignoreUntil = 2027-02-28
+reason = "Reached only via a PAC-over-FTP proxy setting Rover QA never sets; fix needs a major bump get-uri doesn't accept."
+
+# zod 3 (memory exhaustion validating oversized constrained collections): zod 3.25.76 is pinned by @midscene/* and
+# openai 6 inside @midscene/web; the fix exists only in zod 4, which they don't support. Rover QA's own code uses
+# zod 4 (fixed). Midscene validates model responses with it, which are bounded by the model's output limit.
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+ignoreUntil = 2027-02-28
+reason = "zod 3 inside @midscene/web only; the fix is zod 4, which Midscene doesn't support; inputs are size-bounded model output."
