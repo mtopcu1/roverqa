@@ -1,5 +1,5 @@
 // The grey-zone candidates the agent is asked about are the ones the matcher weighed: one rule, in `MatchState`.
-import type { ScreenDescription, ScreenObservation } from '@roverqa/shared';
+import { projectKeyContext, type ScreenDescription, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { normalise, TableEmbedder } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
@@ -51,7 +51,7 @@ function setup() {
       title: `obs ${String.fromCharCode(96 + n)}`,
       ...d,
     };
-    const key = deriveIdentityKey(description);
+    const key = deriveIdentityKey(description, projectKeyContext(null));
     const text = deriveCanonicalText(description, key);
     table.set(text, v);
     const sha = n.toString(16).padStart(64, '0');

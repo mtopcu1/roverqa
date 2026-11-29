@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { errorMessage, makeLogger } from '@roverqa/shared';
-import { runAgent } from './agent.js';
+import { AgentRejectedError, runAgent } from './agent.js';
 import { CLAUDE_CLI_DOC } from './brain/find-cli.js';
 import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
@@ -110,7 +110,12 @@ async function main(argv: string[]): Promise<number> {
       // One JSON line per entry with its level, like control and the host supervisor.
       log: makeLogger('agent'),
       claudeVersion,
+    }).catch((e: unknown) => {
+      // Already logged by runAgent: control closed with a code reconnecting can't fix. Exit 2, like a config error.
+      if (e instanceof AgentRejectedError) return 'rejected' as const;
+      throw e;
     });
+    if (result === 'rejected') return 2;
     return result && result.status === 'failed' ? 1 : 0;
   }
 

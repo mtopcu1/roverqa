@@ -1,5 +1,5 @@
 // Identity v3: normalised areas and overlays, the screenshot layout signal, overlays keyed by their parent page.
-import type { ScreenDescription, ScreenObservation } from '@roverqa/shared';
+import { projectKeyContext, type ScreenDescription, type ScreenObservation } from '@roverqa/shared';
 import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import { normalise, TableEmbedder } from '../src/embedder/index.js';
@@ -8,6 +8,9 @@ import { visualSignature, visualSimilarity } from '../src/map/visual.js';
 import { areaBucket, deriveCanonicalText, deriveIdentityKey, overlayBucket, overlaysMatch } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 import { detail, list, type Page, shot } from './helpers/shots.js';
+
+/** No project name: nothing in the area is the app's own name. */
+const NO_APP = projectKeyContext(null);
 
 describe('identity v3: normalised names', () => {
   it('area buckets: singular, synonyms', () => {
@@ -95,7 +98,7 @@ function setup(opts: { images?: boolean; env?: ReturnType<typeof mapEnv>; shots?
       elements: [],
       ...d,
     };
-    const key = deriveIdentityKey(description);
+    const key = deriveIdentityKey(description, NO_APP);
     const text = deriveCanonicalText(description, key);
     table.set(text, v);
     const sha = n.toString(16).padStart(64, '0');

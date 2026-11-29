@@ -11,6 +11,7 @@ import {
   type IdentityKey,
   identityKey,
   type MapCorrection,
+  projectKeyContext,
   type RpcResult,
   type Screen,
   type ScreenObservation,
@@ -386,14 +387,13 @@ export class MapEngine {
 
   // ------------------------------------------------------------------------------------------- identity (§22)
 
-  private appNames(projectId: string): string[] {
-    const p = one<{ name: string }>(this.db, 'SELECT name FROM projects WHERE id = ?', projectId);
-    return p ? [p.name] : [];
+  private keyContext(projectId: string) {
+    return projectKeyContext(one<{ name: string }>(this.db, 'SELECT name FROM projects WHERE id = ?', projectId)?.name);
   }
 
   /** Control derives the identity key and canonical text from the description; the agent's copies are hints. */
   withDerivedIdentity(obs: ScreenObservation): ScreenObservation {
-    const identity_key = identityKey(obs.description, { appNames: this.appNames(obs.project_id) });
+    const identity_key = identityKey(obs.description, this.keyContext(obs.project_id));
     return { ...obs, identity_key, canonical_text: canonicalText(obs.description, identity_key) };
   }
 
@@ -411,7 +411,7 @@ export class MapEngine {
       projectId,
       IDENTITY_VERSION,
     );
-    const ctx = { appNames: this.appNames(projectId) };
+    const ctx = this.keyContext(projectId);
     let changed = 0;
     this.db.transaction(() => {
       for (const r of rows) {
