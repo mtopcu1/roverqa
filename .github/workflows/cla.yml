@@ -8,17 +8,23 @@ on:
   pull_request_target:
     types: [opened, closed, synchronize]
 
-permissions:
-  actions: write
-  contents: write
-  pull-requests: write
-  statuses: write
+# Nothing at the workflow level: the one job asks for what the CLA action needs.
+permissions: {}
 
 jobs:
   cla:
     if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA and I agree to it.') || github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      # Re-runs the check after a "recheck" comment.
+      actions: write
+      # Stores signatures on the cla-signatures branch.
+      contents: write
+      # Comments on the pull request and locks it once merged.
+      pull-requests: write
+      # Sets the CLA commit status.
+      statuses: write
     steps:
       - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
         env:
