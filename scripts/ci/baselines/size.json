@@ -23,7 +23,6 @@
     "packages/control/src/context.ts :: Control.constructor": 205,
     "packages/control/src/findings/repro-layers.ts :: buildCandidatePath": 107,
     "packages/control/src/github/evidence.ts :: issueBody": 121,
-    "packages/control/src/health/checks.ts :: checkVision": 101,
     "packages/control/src/runs/runs.ts :: Runs.assignQueued": 105,
     "packages/control/src/seed.ts :: seedFixtures": 252,
     "packages/control/src/seed.ts :: seedFixtures > db.transaction(…) #2": 134,
