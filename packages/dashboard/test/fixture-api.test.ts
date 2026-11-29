@@ -50,6 +50,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listCorrections: { params: { project_id: P } },
   listUncertainPairs: { params: { project_id: P } },
   listFindings: { params: { project_id: P } },
+  listFindingPaths: { params: { project_id: P } },
   getFinding: { params: { finding_id: 'fnd_tb0001' } },
   exportReproLog: { params: { project_id: P } },
   listUsageRecords: { params: { project_id: P }, query: { limit: 50 } },

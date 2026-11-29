@@ -7,6 +7,7 @@ import {
   type HealthStatus,
   type Host,
   MANUAL_HOST_ID,
+  MIN_VISION_CONTEXT_TOKENS,
   type ProjectConfig,
   parseSecretRef,
   type VisionEndpoint,
@@ -49,7 +50,7 @@ export interface CheckDeps {
   /** Periodic tasks that are failing right now (util/periodic.ts). */
   periodicFailures?: () => PeriodicFailure[];
   /** Active jobs per vision endpoint, counting jobs sent to a fallback (Runs.visionLoad). */
-  visionActive?: () => Map<string, number>;
+  visionActive: () => Map<string, number>;
   dataDir: string;
   version: string;
   fetch: FetchFn;
@@ -58,11 +59,6 @@ export interface CheckDeps {
   githubTokens: Pick<GitHubTokenProvider, 'getGitHubToken' | 'app' | 'request' | 'http'>;
 }
 
-/**
- * "Context ≥ 24k" (spec §20). The reference vLLM recipe serves --max-model-len 24000, so 24k means 24 000 here,
- * a little under the contract's MIN_VISION_CONTEXT_TOKENS (24 576) that `doctor` recommends.
- */
-export const HEALTH_MIN_CONTEXT = 24_000;
 const MB = 1024 * 1024;
 const fmtBytes = (n: number) => (n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : `${Math.round(n / MB)} MB`);
 const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -194,14 +190,36 @@ async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, conten
  */
 export const VISION_CALL_MAX_TOKENS = 2048;
 
-/** Reachable, model served, instruct (no thinking output), context ≥ 24k, locate latency. */
-export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents: number): Promise<CheckResult> {
+/** What the vision check measured, for Settings → Vision **Test** (`HealthService.testVision`). */
+export interface VisionFacts {
+  reachable: boolean;
+  /** The locate call's time; the /models probe's when no locate ran; null when unreachable. */
+  latency_ms: number | null;
+  context_tokens: number | null;
+  /** null: the instruct call did not answer. */
+  thinking_detected: boolean | null;
+  /** Each problem the check found (empty when ok). */
+  problems: string[];
+}
+
+export type VisionCheckResult = CheckResult & { facts: VisionFacts };
+
+/** Reachable, model served, instruct (no thinking output), context ≥ MIN_VISION_CONTEXT_TOKENS, locate latency. */
+export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents: number): Promise<VisionCheckResult> {
   const base = ep.base_url.replace(/\/$/, '');
   const key = d.secrets.resolve(ep.api_key_ref);
   const slots = `${activeAgents}/${ep.max_concurrent_agents} slots`;
   const probe = await probeVisionModels(d.fetch, ep, key);
-  if (!probe.ok) return { status: 'fail', detail: probe.detail, fix: probe.fix };
+  if (!probe.ok)
+    return {
+      status: 'fail',
+      detail: probe.detail,
+      fix: probe.fix,
+      facts: { reachable: probe.reachable, latency_ms: null, context_tokens: null, thinking_detected: null, problems: [probe.detail] },
+    };
   const context = probe.context;
+  let thinking: boolean | null = null;
+  let locateMs: number | null = null;
 
   const problems: string[] = [];
   let fix: string | null = null;
@@ -212,6 +230,7 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
   try {
     const a = await chat(d, ep, key, 'Reply with the single word OK.', 32);
     const thinks = a.reasoning.trim().length > 0 || /<think>/i.test(a.text);
+    thinking = thinks;
     if (thinks) {
       status = 'fail';
       problems.push('model produces thinking output');
@@ -228,9 +247,9 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
     problems.push('context length not reported');
     // Only the fix when nothing else failed: a chat error has its own.
     fix ??= 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768';
-  } else if (context < HEALTH_MIN_CONTEXT) {
+  } else if (context < MIN_VISION_CONTEXT_TOKENS) {
     status = 'fail';
-    problems.push(`context ${context} < ${HEALTH_MIN_CONTEXT}`);
+    problems.push(`context ${context} < ${MIN_VISION_CONTEXT_TOKENS}`);
     fix ??= `vllm serve ${ep.model} --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`;
   } else marks.push(`context ${context} ✓`);
 
@@ -252,6 +271,7 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
         ],
         VISION_CALL_MAX_TOKENS,
       );
+      locateMs = a.ms;
       locate = `locate ${fmtS(a.ms)}`;
       const nums = (a.text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
       if (nums.length >= 2) {
@@ -278,7 +298,13 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
       'Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.';
   }
   const detail = [ep.model, ...marks, ...problems].join(' · ');
-  return { status, detail, metric: [locate, slots].filter(Boolean).join(' · '), fix: status === 'ok' ? null : fix };
+  return {
+    status,
+    detail,
+    metric: [locate, slots].filter(Boolean).join(' · '),
+    fix: status === 'ok' ? null : fix,
+    facts: { reachable: true, latency_ms: locateMs ?? probe.latency_ms, context_tokens: context, thinking_detected: thinking, problems },
+  };
 }
 
 // ------------------------------------------------------------------------------------------- agents

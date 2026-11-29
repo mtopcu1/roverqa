@@ -3,7 +3,7 @@
 // a searchable finding picker. Agent journeys (discovery flows, cut at each `route_to`) follow, collapsed. A return to
 // a screen already in the lane is one curved arrow above the lane per target screen (↺×N when it happens N times);
 // past a few arrows the rest show on hover.
-import type { Finding, Screen } from '@roverqa/shared';
+import type { FindingSummary, Screen } from '@roverqa/shared';
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { FINDING_UI, findingGroup, journeyLanes, loopLevels, personaName, reproBadge, screenLabel } from '../../data/derive.js';
@@ -74,8 +74,10 @@ export function FlowsView({
 }) {
   const projectId = useProjectId();
   const findings = useQ('listFindings', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
+  const paths = useQ('listFindingPaths', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
   const findingItems = findings.data?.items ?? [];
-  const picked: Finding | null = findingItems.find((f) => f.id === filters.finding) ?? null;
+  const pathsById = useMemo(() => new Map((paths.data?.items ?? []).map((p) => [p.id, p])), [paths.data]);
+  const picked: FindingSummary | null = findingItems.find((f) => f.id === filters.finding) ?? null;
 
   const byId = useMemo(() => new Map(screens.map((s) => [s.id, s])), [screens]);
   const known = useMemo(() => new Set(screens.map((s) => s.id)), [screens]);
@@ -89,7 +91,7 @@ export function FlowsView({
   const counts = chipCounts(findingItems, sel);
   const repos = reposOf(findingItems);
   const shown = picked ? [picked] : filterByChips(findingItems, sel);
-  const lanes: FindingLane[] = shown.map((f) => findingLane(f, known, nameOf));
+  const lanes: FindingLane[] = shown.map((f) => findingLane(f, pathsById.get(f.id), known, nameOf));
   const setChips = (dim: keyof ChipSelection, next: string[]) =>
     onFilter({ [dim]: serializeChips(next, dim === 'status' ? DEFAULT_STATUS : []), finding: null });
 
@@ -206,14 +208,22 @@ function ChipRow({
 
 // ------------------------------------------------------------------ finding picker
 
-function FindingPicker({ findings, value, onPick }: { findings: Finding[]; value: Finding | null; onPick: (id: string | null) => void }) {
+function FindingPicker({
+  findings,
+  value,
+  onPick,
+}: {
+  findings: FindingSummary[];
+  value: FindingSummary | null;
+  onPick: (id: string | null) => void;
+}) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const options = searchFindings(sortForPicker(findings), q);
-  const choose = (f: Finding) => {
+  const choose = (f: FindingSummary) => {
     onPick(f.id);
     setQ('');
     setOpen(false);
@@ -440,7 +450,7 @@ function AgentJourneys({
   screens: Map<string, Screen>;
   known: ReadonlySet<string>;
   nameOf: (id: string) => string;
-  finding: Finding | null;
+  finding: FindingSummary | null;
   filters: FlowFilters;
   onFilter: (f: Partial<FlowFilters>) => void;
   selectedId: string | null;

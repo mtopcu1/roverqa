@@ -210,7 +210,7 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
       inv('getJob', 'getRun', 'listJobSessions', 'listAgents', 'getPipeline');
       break;
     case 'finding.updated':
-      inv('listFindings', 'getFinding', 'getPipeline');
+      inv('listFindings', 'listFindingPaths', 'getFinding', 'getPipeline');
       break;
     case 'pipeline.updated':
       qc.setQueryData(qk('getPipeline', { params: { project_id: e.pipeline.project_id } }), e.pipeline);

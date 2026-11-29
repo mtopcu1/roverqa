@@ -91,7 +91,7 @@ Reference for people self-hosting the vision model on a Windows PC with an NVIDI
 | Rule | Reason |
 |---|---|
 | Instruct, not thinking | Thinking variants generate hidden reasoning on every call: the biggest latency cost in the first spike (24 s per step, see the table above) |
-| Context ≥ 24k tokens (health check: 24 000; `doctor` warns below 24 576) | A screenshot plus prompt plus Midscene's re-planning overflowed 16k in the first spike. Many servers default to 4k and cut input off silently |
+| Context ≥ 24 576 tokens (`MIN_VISION_CONTEXT_TOKENS`: the health check, Settings → Vision **Test** and `doctor` all use it; `doctor` only warns between 24 000 and 24 575) | A screenshot plus prompt plus Midscene's re-planning overflowed 16k in the first spike. Many servers default to 4k and cut input off silently |
 | 1280×720 viewport | About 900 image tokens per screenshot. 75 % downscaled screenshots lost no click accuracy or text reading |
 | One image per call, temperature 0 for describe | Stateless and repeatable; the structured description is stable at temperature 0 |
 | Output cap per call | Hosted endpoints reserve credit by `max_tokens`. Rover caps Midscene's calls at 2048 output tokens and its own calls lower (50–700) |

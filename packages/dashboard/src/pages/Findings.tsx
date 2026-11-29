@@ -1,4 +1,12 @@
-import { evidenceSteps, type Finding, findingKind as findingKindOf, fullPathAppendix, type ReproStep, responseRows } from '@roverqa/shared';
+import {
+  evidenceSteps,
+  type Finding,
+  type FindingSummary,
+  findingKind as findingKindOf,
+  fullPathAppendix,
+  type ReproStep,
+  responseRows,
+} from '@roverqa/shared';
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
@@ -61,12 +69,14 @@ export function FindingsPage() {
   const pipeline = usePipeline().data;
   const agents = useQ('listAgents', {});
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
-  // A linked finding outside the loaded pages is read on its own.
+  // The list carries summaries: the selected finding (linked, else the first shown) is read on its own, repro paths
+  // included. A linked finding outside the loaded pages is read the same way.
   const loaded = all.find((f) => f.id === findingId);
-  const linked = useQ('getFinding', findingId && list.data && !loaded ? { params: { finding_id: findingId } } : null);
+  const selectedId = findingId ?? shown[0]?.id ?? null;
+  const detail = useQ('getFinding', selectedId && (list.data || findingId) ? { params: { finding_id: selectedId } } : null);
   // A link to a finding that doesn't exist says so instead of opening another one.
-  const missing = !!findingId && !loaded && isNotFound(linked.error);
-  const selected = missing ? null : (loaded ?? linked.data ?? shown[0] ?? null);
+  const missing = !!findingId && !loaded && isNotFound(detail.error);
+  const selected = missing || detail.data?.id !== selectedId ? null : detail.data;
   const screenName = (id: string | null) => map.data?.screens.find((s) => s.id === id)?.name;
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? id;
   // On page load: read labels and state of filed issues (rover:intended → known limit, closed → finished).
@@ -157,7 +167,7 @@ export function FindingsPage() {
               <div key={f.id} className="finding-row-wrap">
                 <Link
                   to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
-                  className={`finding-row ${selected?.id === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
+                  className={`finding-row ${selectedId === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
                   data-status={f.status}
                 >
                   <span className="row-badges">
@@ -209,6 +219,10 @@ export function FindingsPage() {
               mergedInto={selected.duplicate_of ? titleOf(selected.duplicate_of) : null}
               status={findingStatusLine(selected, entryOfFinding(pipeline, selected.id), agentName)}
             />
+          ) : selectedId ? (
+            <Card className="finding-detail">
+              <QueryState q={detail} what="finding" />
+            </Card>
           ) : (
             <Card className="finding-detail">{<Empty>Select a finding.</Empty>}</Card>
           )}
@@ -559,7 +573,7 @@ function FindingDetail({
 }
 
 /** "Slow response 1.8 s" or "No reaction" next to the status; nothing for a bug. */
-function KindBadge({ finding }: { finding: Finding }) {
+function KindBadge({ finding }: { finding: Pick<FindingSummary, 'kind' | 'timing'> }) {
   const k = kindBadge(finding);
   if (!k) return null;
   return (

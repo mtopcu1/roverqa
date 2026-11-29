@@ -3,7 +3,16 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { checkVision } from '../src/health/checks.js';
+import { seedFixtures } from '../src/seed.js';
+import { testControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+
+vi.mock('../src/health/checks.js', async (orig) => ({
+  ...(await orig<typeof import('../src/health/checks.js')>()),
+  checkVision: vi.fn(),
+}));
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const OWNER = join('store', 'projects.ts');
@@ -23,5 +32,27 @@ describe('project config reads', () => {
       .map((f) => f.slice(SRC.length + 1))
       .filter((f) => f !== OWNER && f !== GENERATED);
     expect(readers).toEqual([]);
+  });
+
+  it('the vision health check counts the active jobs of the projects whose insight role uses the endpoint', async () => {
+    const t = testControl();
+    try {
+      const fx = fixtures();
+      await seedFixtures(t.ctl, fx);
+      const jobs = fx.runs.flatMap((r) => t.ctl.store.jobsOfRun(r.id));
+      expect(jobs.length).toBeGreaterThan(1);
+      for (const [i, job] of jobs.entries()) t.ctl.store.putJob({ ...job, status: i === 0 ? 'running' : 'completed' });
+      const seen: number[] = [];
+      vi.mocked(checkVision).mockImplementation(async (_d, _ep, n) => {
+        seen.push(n);
+        const facts = { reachable: true, latency_ms: null, context_tokens: null, thinking_detected: null, problems: [] };
+        return { status: 'ok', detail: '', fix: null, facts };
+      });
+      // The count comes from Runs.visionLoad, the same one dispatch uses.
+      await t.ctl.health.run(`vision:${fx.project.vision_roles.insight_endpoint_id}`);
+      expect(seen).toEqual([1]);
+    } finally {
+      t.close();
+    }
   });
 });

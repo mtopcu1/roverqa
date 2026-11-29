@@ -19,6 +19,7 @@ import {
   checkTarget,
   checkVision,
   SETUP_TOKEN_FIX,
+  type VisionFacts,
 } from './checks.js';
 
 export const HEALTH_INTERVAL_MS = 60_000;
@@ -71,6 +72,8 @@ export class HealthService {
   private cliMissing: CliMissing | null = null;
   /** Last status logged per check: the log gets a line when a row changes, not on every run. */
   private logged = new Map<string, HealthStatus>();
+  /** What the last vision check of each endpoint measured (Settings → Vision **Test**). */
+  private visionFacts = new Map<string, { facts: VisionFacts; active: number }>();
 
   constructor(
     private d: CheckDeps,
@@ -149,8 +152,7 @@ export class HealthService {
   defs(): CheckDef[] {
     const s = this.d.settings.get();
     const projects = this.store.projects();
-    // Active jobs per endpoint come from Runs.visionLoad, the one count (it also counts jobs sent to a fallback).
-    const active = (endpointId: string) => this.d.visionActive?.().get(endpointId) ?? 0;
+    const active = (endpointId: string) => this.d.visionActive().get(endpointId) ?? 0;
     return [
       { id: 'control', kind: 'control', name: 'Control', run: () => checkControl(this.d) },
       ...s.vision_endpoints.map(
@@ -158,7 +160,13 @@ export class HealthService {
           id: `vision:${ep.id}`,
           kind: 'vision',
           name: `Vision · ${ep.name}`,
-          run: () => checkVision(this.d, ep, active(ep.id)),
+          run: async () => {
+            const n = active(ep.id);
+            const r = await checkVision(this.d, ep, n);
+            this.visionFacts.set(ep.id, { facts: r.facts, active: n });
+            const { facts: _, ...result } = r;
+            return result;
+          },
         }),
       ),
       {
@@ -294,6 +302,22 @@ export class HealthService {
         },
     );
     return { checks, summary: this.summarize(checks), interval_ms: HEALTH_INTERVAL_MS, running: this.inflight !== null };
+  }
+
+  /**
+   * Settings → Vision **Test**: run the endpoint's Health check now (the row updates too) and return it with what it
+   * measured. The Test and the Health page give one verdict.
+   */
+  async testVision(endpointId: string): Promise<{ check: HealthCheck; facts: VisionFacts; active: number }> {
+    this.visionFacts.delete(endpointId);
+    const report = await this.run(`vision:${endpointId}`);
+    const check = report.checks.find((c) => c.id === `vision:${endpointId}`)!;
+    // A crash or timeout has no measurements: the check's detail is the problem.
+    const measured = this.visionFacts.get(endpointId) ?? {
+      facts: { reachable: false, latency_ms: null, context_tokens: null, thinking_detected: null, problems: [check.detail] },
+      active: this.d.visionActive().get(endpointId) ?? 0,
+    };
+    return { check, ...measured };
   }
 
   /** Latest status of one check; null before it ran. */

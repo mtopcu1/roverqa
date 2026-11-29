@@ -1,6 +1,6 @@
 // Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
 // embedder. No network.
-import { HealthReport, HealthSummary, type LiveEvent, VisionEndpoint } from '@roverqa/shared';
+import { HealthReport, HealthSummary, type LiveEvent, MIN_VISION_CONTEXT_TOKENS, VisionEndpoint } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAppSecret } from '../src/github/app/credentials.js';
 import type { CheckDeps } from '../src/health/checks.js';
@@ -10,7 +10,6 @@ import {
   checkControl,
   checkEmbedder,
   checkGitHub,
-  checkHosts,
   checkTarget,
   checkVision,
   VISION_CALL_MAX_TOKENS,
@@ -92,7 +91,7 @@ function setup(
       return validate(token, model);
     },
   });
-  const deps = (t.ctl.health as unknown as { d: CheckDeps }).d;
+  const deps = t.ctl.healthDeps;
   const put = (name: string, value: string) =>
     t.ctl.secrets.putSecret(name, { value, kind: 'token', description: '', label: null, expires_at: null, mask_in_screenshots: true });
   return { clock, f, deps, validations, put };
@@ -130,9 +129,12 @@ describe('vision check', () => {
     expect(r.fix).toContain('instruct');
   });
 
-  it('fails a context under 24k and warns when the server does not report it', async () => {
-    const exact = await checkVision(setup(vllm({ maxLen: 24000 })).deps, VISION, 0);
+  it('fails a context under the contract minimum and warns when the server does not report it', async () => {
+    const exact = await checkVision(setup(vllm({ maxLen: MIN_VISION_CONTEXT_TOKENS })).deps, VISION, 0);
     expect(exact.status).toBe('ok');
+    t.close();
+    const under = await checkVision(setup(vllm({ maxLen: MIN_VISION_CONTEXT_TOKENS - 1 })).deps, VISION, 0);
+    expect(under.status).toBe('fail');
     t.close();
     const small = await checkVision(setup(vllm({ maxLen: 16000 })).deps, VISION, 0);
     expect(small.status).toBe('fail');
@@ -323,14 +325,15 @@ describe('hosts check', () => {
       });
     return created.body.host.id as string;
   };
-  const hostsDeps = () => (t.ctl.health as unknown as { d: CheckDeps }).d;
+  /** Run one check through the service, as the Health page does, and return its row. */
+  const row = async (id: string) => (await t.ctl.health.run(id)).checks.find((c) => c.id === id)!;
 
   it('is ok without hosts, and fails naming each host that is offline or never joined, with its fix', async () => {
     setup({});
-    expect(checkHosts(hostsDeps())).toMatchObject({ status: 'ok', detail: 'no hosts added' });
+    expect(await row('hosts')).toMatchObject({ status: 'ok', detail: 'no hosts added' });
     await addHost('box1', true);
     await addHost('box2', false);
-    const r = checkHosts(hostsDeps());
+    const r = await row('hosts');
     expect(r.status).toBe('fail');
     expect(r.detail).toContain('box1: the supervisor is not connected');
     expect(r.detail).toContain('box2: waiting for the host to connect with its join token');
@@ -341,7 +344,7 @@ describe('hosts check', () => {
   it('the Agents row points at the offline host instead of saying "add a host"', async () => {
     setup({});
     await addHost('box1', true);
-    const r = checkAgents(hostsDeps());
+    const r = await row('agents');
     expect(r.status).toBe('warn');
     expect(r.detail).toBe('no agent connected · host box1: the supervisor is not connected (see Hosts)');
     expect(r.fix).not.toContain('add a host');
@@ -661,5 +664,49 @@ describe('health service and API', () => {
     expect(one.status).toBe(200);
     expect((await t.call('POST', '/api/v1/health/run', { check_id: 'nope' })).status).toBe(404);
     expect(JSON.stringify([report, summary, one.body])).not.toContain('tokenvalue');
+  });
+});
+
+describe('Settings → Vision "Test" and the brain setup check give the Health verdict', () => {
+  const visionRow = () => t.ctl.health.report().checks.find((c) => c.id === `vision:${VISION.id}`)!;
+  const brainRow = () => t.ctl.health.report().checks.find((c) => c.id === 'brain')!;
+
+  it('the vision Test runs the Health check: same fetch, same key, same context minimum', async () => {
+    const { f, put } = setup(vllm({ maxLen: 24_100 }));
+    put('VLLM_API_KEY', 'vision-key-abcdef123456');
+    const saved = await t.call('PATCH', '/api/v1/settings', {
+      vision_endpoints: [{ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' }],
+    });
+    expect(saved.status).toBe(200);
+    const test = await t.call('GET', `/api/v1/settings/vision-endpoints/${VISION.id}/health`);
+    expect(test.status).toBe(200);
+    // The injected fetch saw every call, with the stored key.
+    expect(f.calls.length).toBeGreaterThan(0);
+    expect(f.calls.every((c) => c.auth === 'Bearer vision-key-abcdef123456')).toBe(true);
+    // One minimum (the contract's): 24 100 is below it, in the Test and on the Health page.
+    expect(visionRow().status).toBe('fail');
+    expect(test.body).toMatchObject({ reachable: true, context_tokens: 24_100, thinking_detected: false });
+    expect(test.body.problems).toEqual([expect.stringContaining('context 24100 < 24576')]);
+  });
+
+  it('a missing brain token is the Health warning, not a failure', async () => {
+    setup({});
+    const check = await t.call('POST', '/api/v1/settings/brain/check');
+    expect(check.body).toMatchObject({ ok: true, token_present: false, auth_ok: null });
+    expect(brainRow().status).toBe('warn');
+    expect(check.body.problems).toEqual(expect.arrayContaining([expect.stringContaining('agents fall back to their own')]));
+  });
+
+  it('a token a job saw rejected fails the brain setup check, as it fails Health', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated (no claude CLI on control)' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    t.ctl.bus.publish('prj_taskboard', {
+      type: 'job.updated',
+      job: { ...fixtures().jobs[0]!, status: 'failed', outcome_summary: 'Claude token missing or invalid (401)' },
+    });
+    const check = await t.call('POST', '/api/v1/settings/brain/check');
+    expect(brainRow().status).toBe('fail');
+    expect(check.body).toMatchObject({ ok: false, token_present: true, auth_ok: false });
+    expect(check.body.problems).toEqual(expect.arrayContaining([expect.stringContaining('Claude token missing or invalid (401)')]));
   });
 });
