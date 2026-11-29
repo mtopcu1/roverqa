@@ -85,7 +85,7 @@ An app can show a credential value again: a search page that repeats the query, 
 | The suspect gate's explanations | Findings and the issue text |
 | Every tool reply to Claude, errors included | The brain |
 
-Values shorter than 4 characters are not replaced in this text: they would match unrelated words and counters. Everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary) is masked at any length. Code: `agent/src/masking/credentials.ts`.
+Values shorter than 4 characters are not replaced in this text: they would match unrelated words and counters. Everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary) is masked at any length. Code: `agent/src/masking/credentials.ts`, and `agent/src/masking/hands.ts` (`credentialHands`) for what an act reports.
 
 > [!NOTE]
 > The screenshots themselves still show a value the app displays outside the field it was typed into. Use test accounts only.
@@ -98,14 +98,14 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 |---|---|---|---|
 | Control | `control` | Database query, DB and blob sizes, free disk in the data dir | Free disk space |
 | Vision | `vision:<endpoint id>` | `/models` reachable, model served, no thinking output, context ≥ 24 576 tokens (`MIN_VISION_CONTEXT_TOKENS`), a locate probe with the real output cap (2048 tokens), latency | `vllm serve <MODEL> --max-model-len 32768`; top up a hosted account |
-| Agents | `agents` | Connected agents, heartbeat age; free host slots count as capacity | Start an agent or add a host |
+| Agents | `agents` | Connected agents, heartbeat age; free host slots count as capacity; jobs with no step for 10 min. A job that fails with `Claude CLI not found` turns the row `fail` until an agent makes a step | Start an agent or add a host |
 | Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every hour, or 10 min on demand, when control has the `claude` CLI). A job that fails with `Claude token missing or invalid` turns the row `fail` until a job makes a step or the secret changes | `claude setup-token`, then replace the secret |
 | Target app | `target:<project id>` | Ready URL answers; reset hook configured | `curl -i <URL>` on an agent host |
 | GitHub | `github:<project id>` | Which auth is used (app or personal token); token accepted; the app's permissions (issues and contents: write, metadata: read) or the token's write access and scope; issues on; expiry (a token's is stored on the secret; an app token renews hourly) | Install the app on the repo / fix its permissions / Reconnect; or a new fine-grained token |
 | Embedder | `embedder` | One embedding, time per screen | Give control network access once for the model download |
 
 > [!NOTE]
-> **Settings → Vision → Test** and the setup wizard's Claude token check run these same checks and update their rows here. They give the same verdict: an unset token is a warning, a rejected one fails.
+> **Settings → Vision models → Test connection** and the setup wizard's Claude token check run these same checks and update their rows here. They give the same verdict: an unset token is a warning, a rejected one fails.
 
 > [!NOTE]
 > The target app's URL is often reachable only from inside the agent container. Control then reports `warn` with "not reachable from control"; agents still check it at job start.
@@ -267,9 +267,6 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | `describe_clipping`, `describe_low_contrast`, `check_clipping`, `check_low_contrast` | The describer / a suspect-gate check saw clipped content or hard-to-read text | `vision_cost.ask_clipping_contrast` |
 | `setup_chain_hints`, `preference_toggles` | The brain got the setup-chain hint / toggled a preference | `brain.setup_chain_hints` |
 
-> [!NOTE]
-> A counter appears once the agent change that feeds it is deployed. Until then the setting exists but does nothing.
-
 ### Round A switches
 
 All switches are fields of the global settings (`brain`, `vision_cost`). Defaults favour finding quality: the brain-cost switches are off until measured.
@@ -416,11 +413,11 @@ The app's `client_secret` is not stored.
 | 2 | Personal token | `github.token_ref` resolves. If an app is connected but can't serve the repo, the reason is reported as a note and the health check warns. |
 | 3 | `503 unavailable` | Neither: "no GitHub credentials for …". |
 
-The issue filer still calls a synchronous `resolveSecret(ref)`. While an app is connected, it gets a placeholder, and the filer's fetch swaps it for the real token (repo taken from the request path) right before the request leaves control. After a `401` it re-mints once.
+Every GitHub call for a project (issue filer, test issue, status route, Health check) goes through `client(target)` or `request(target, …)`. The token is resolved right before each request leaves control. After a `401` on an installation token it mints a new one and sends once more.
 
 ### Routes
 
-Outside the `/api/v1` contract (two are redirects from github.com). All need an admin session or an API token.
+Under `/api/github`, not `/api/v1`. The two redirects from github.com (`callback`, `setup`) are outside the route table in `API_ROUTES`; the other four are in it. All need an admin session or an API token.
 
 | Method | Path | What |
 |---|---|---|

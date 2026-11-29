@@ -118,7 +118,7 @@ Same for all three modes:
 | Job fails: `app reset failed (…); the session did not start` | The app's reset URL or command failed or didn't answer in 2 minutes, so Rover didn't test on a dirty app. Press **Check** on the instance under **Settings → Target app → App instances** ([fresh start](app-modes.md#fresh-start)). |
 | Jobs stay queued while agents are idle | Every app instance is in use: one job per instance at a time. Add instances ([how](add-your-app.md#give-rover-several-app-instances)); with one app URL, jobs run one at a time. |
 | Job fails: `cannot assign: …` and the run ends `failed` | The job couldn't be handed to an agent: its persona was removed, or the vision endpoint isn't configured. Fix the setting named in the message, then start the run again. |
-| Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Timeouts**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
+| Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Limits & usage caps → Timeouts**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
 | Job waits with `rejected by N agents: …`, or fails with `rejected by every agent (3): …` | Agents refuse the job, and the message says why. A job that 3 different agents refuse fails. Fix what the reason names (for example the agent version, or a missing plan), then start it again. |
 | Job fails: `agent lost: offline for more than 10 min` (`; app instance … is freed`) | The agent went away mid-job. The run can end, and its app instance (if it had one) is free again for other jobs; check the agent's logs. |
 | A job goes back to the queue: `lost its agent N time(s): host <NAME> offline for more than 3 min` | Its host went offline mid-job. The job starts again on another host. Check that host with `docker logs roverqa-host`. |
@@ -191,4 +191,4 @@ Same for all three modes:
 docker compose -f deploy/docker-compose.yml down -v
 ```
 
-This removes all volumes: map, steps, findings, secrets and the agent token. Then follow the [quickstart](quickstart.md) from step 5.
+This removes all volumes: map, steps, findings, secrets and the agent token. Then follow the [quickstart](quickstart.md) from step 6.

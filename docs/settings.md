@@ -19,7 +19,7 @@ Everything is in the dashboard under **Settings**:
 | **Vision models** | Vision endpoints: base URL, model, family, API key (a secret), max parallel, context. See [vision-model-setup.md](vision-model-setup.md) |
 | **Brain (Claude)** | Claude model and the token's secret |
 | **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
-| **Target app** | The app under test: ready URL, reset command, clock and seed, known limits. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
+| **Target app** | The app under test: ready URL, app instances and their reset URL, clock and seed, known limits. The ready URL depends on the [app mode](app-modes.md). See [add-your-app.md](add-your-app.md#set-up-the-project) |
 | **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, repo, labels, **Send test issue**. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | How long raw data is kept |
@@ -206,6 +206,6 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | Job fails with `Claude token missing or invalid`, control's log has `agent: claude: …` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
-| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run checks**. |
+| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run all checks**. |
 
 More: [troubleshooting.md](troubleshooting.md).
