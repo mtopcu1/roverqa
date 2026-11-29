@@ -16,7 +16,7 @@ import {
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import { findingFromRow } from '../store/findings.js';
-import { json, one, type Row, type RowOf } from '../store/rows.js';
+import { json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId, sha256Hex } from '../util/ids.js';
@@ -92,7 +92,11 @@ export class Findings {
   async storeSuspect(s: SuspectReport): Promise<Finding> {
     if (one(this.db, 'SELECT 1 FROM findings WHERE id = ?', s.finding_id)) return this.get(s.finding_id);
     const screen = s.screen_id
-      ? one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?', s.screen_id)
+      ? one<Pick<RowOf<'screens'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
+          this.db,
+          'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?',
+          s.screen_id,
+        )
       : undefined;
     const key = screen ? { area: screen.key_area, kind: screen.key_kind, overlay: screen.key_overlay } : null;
     // Suspect gate (spec §22): only a verified act plus a passed symptom check makes a suspect.
@@ -284,7 +288,7 @@ export class Findings {
   /** Exact-key duplicate hint for report_suspect (embedding dedupe is W2). */
   dedupeHint(findingId: string): { possible_duplicate: { finding_id: string; title: string } | null } {
     const f = this.get(findingId);
-    const other = one<Row>(
+    const other = one<Pick<RowOf<'findings'>, 'id' | 'title'>>(
       this.db,
       `SELECT id, title FROM findings WHERE project_id = ? AND dedupe_key = ? AND id != ? AND status NOT IN ('rejected', 'dropped', 'rejected_at_gate')
         ORDER BY reported_at LIMIT 1`,

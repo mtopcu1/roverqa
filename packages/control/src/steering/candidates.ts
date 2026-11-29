@@ -4,7 +4,7 @@
 // membership epoch moves and the project's cache starts over from the raw rows.
 import type { Db } from '../db/migrate.js';
 import type { MapEngine } from '../map/engine.js';
-import { all, type Row } from '../store/rows.js';
+import { all, type RowOf } from '../store/rows.js';
 import { type Confidence, type ElementStatus, elementKey, elsewhereOutcomes, type FrontierElement } from './frontier.js';
 
 const CONF_RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 };
@@ -38,8 +38,10 @@ interface ProjectCandidates {
   /** Builds any observation with a screen was captured on. */
   buildIds: Set<string | null>;
   /** Element outcomes in (at, id) order: a later outcome overrides an earlier one. */
-  outcomes: Row[];
+  outcomes: OutcomeRow[];
 }
+
+type OutcomeRow = RowOf<'element_outcomes'> & { rowid: number };
 
 const LOOKUP_CHUNK = 500;
 
@@ -104,7 +106,7 @@ export class CandidateCache {
         }
       }
     }
-    const fresh = all<Row>(
+    const fresh = all<OutcomeRow>(
       this.db,
       'SELECT rowid AS rowid, * FROM element_outcomes WHERE rowid > ? AND +project_id = ? ORDER BY rowid',
       c.outcomeRowid,

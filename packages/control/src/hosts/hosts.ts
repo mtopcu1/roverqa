@@ -36,7 +36,7 @@ import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict, notFound } from '../util/errors.js';
 import { newId, sha256Hex, ulid } from '../util/ids.js';
@@ -185,8 +185,8 @@ export class Hosts {
   private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
     this.d.log?.(level, msg, extra);
   }
-  private row(hostId: string): Row {
-    const r = one<Row>(this.d.db, 'SELECT * FROM hosts WHERE id = ?', hostId);
+  private row(hostId: string): RowOf<'hosts'> {
+    const r = one<RowOf<'hosts'>>(this.d.db, 'SELECT * FROM hosts WHERE id = ?', hostId);
     if (!r) throw notFound('host', hostId);
     return r;
   }
@@ -204,7 +204,7 @@ export class Hosts {
 
   // ------------------------------------------------------------------------------------------- view
 
-  private problem(r: Row, connected: boolean): Problem | null {
+  private problem(r: RowOf<'hosts'>, connected: boolean): Problem | null {
     if (r.revoked_at) return { message: 'the host credential was revoked', fix: 'Remove the host, then add it again.' };
     if (!r.enrolled_at) {
       return r.join_expires_at && Date.parse(r.join_expires_at) <= this.ms()
@@ -244,7 +244,7 @@ export class Hosts {
     return null;
   }
 
-  private view(r: Row): Host {
+  private view(r: RowOf<'hosts'>): Host {
     const connected = this.connected(r.id);
     const problem = this.problem(r, connected);
     const active = this.slots(r.id, ['starting', 'running']);
@@ -260,7 +260,7 @@ export class Hosts {
     return {
       id: r.id,
       name: r.name,
-      platform: r.platform,
+      platform: r.platform as Host['platform'],
       status,
       max_agents: r.max_agents,
       agents_running: active.length,
@@ -308,7 +308,7 @@ export class Hosts {
    */
   private announce(): void {
     if (!this.d.bus) return;
-    for (const r of all<Row>(this.d.db, 'SELECT * FROM hosts ORDER BY created_at, id')) {
+    for (const r of all<RowOf<'hosts'>>(this.d.db, 'SELECT * FROM hosts ORDER BY created_at, id')) {
       const host = this.view(r);
       const { last_seen_at: _seen, resources: _res, ...rest } = host;
       const key = JSON.stringify(rest);
@@ -320,7 +320,7 @@ export class Hosts {
 
   /** Agents started by hand (no supervisor), grouped as one pseudo-host. null when there are none. */
   private manualHost(): Host | null {
-    const agents = all<Row>(this.d.db, 'SELECT * FROM agents WHERE host_id IS NULL ORDER BY created_at, id');
+    const agents = all<RowOf<'agents'>>(this.d.db, 'SELECT * FROM agents WHERE host_id IS NULL ORDER BY created_at, id');
     if (agents.length === 0) return null;
     const online = agents.filter((a) => a.status !== 'offline');
     const seen = agents
@@ -355,8 +355,12 @@ export class Hosts {
   }
 
   /** The slot view of a busy agent started by hand (no container; the job's assignment time). */
-  private manualSlot(a: Row): HostSlot | null {
-    const j = one<Row>(this.d.db, 'SELECT id, started_at, created_at FROM jobs WHERE id = ?', a.current_job_id);
+  private manualSlot(a: RowOf<'agents'>): HostSlot | null {
+    const j = one<Pick<RowOf<'jobs'>, 'id' | 'started_at' | 'created_at'>>(
+      this.d.db,
+      'SELECT id, started_at, created_at FROM jobs WHERE id = ?',
+      a.current_job_id,
+    );
     if (!j) return null;
     const view = this.slotView({
       job_id: j.id,
@@ -372,7 +376,7 @@ export class Hosts {
   }
 
   list(): Host[] {
-    const hosts = all<Row>(this.d.db, 'SELECT * FROM hosts ORDER BY created_at, id').map((r) => this.view(r));
+    const hosts = all<RowOf<'hosts'>>(this.d.db, 'SELECT * FROM hosts ORDER BY created_at, id').map((r) => this.view(r));
     const manual = this.manualHost();
     return manual ? [...hosts, manual] : hosts;
   }
@@ -421,7 +425,7 @@ export class Hosts {
 
   /** Exchange a join token for the host credential. Single use: the token hash is cleared in the same transaction. */
   join(req: HostJoinRequest): HostJoinResponse {
-    const r = one<Row>(this.d.db, 'SELECT * FROM hosts WHERE join_token_hash = ?', sha256Hex(req.join_token));
+    const r = one<RowOf<'hosts'>>(this.d.db, 'SELECT * FROM hosts WHERE join_token_hash = ?', sha256Hex(req.join_token));
     if (!r) throw new ControlError('unauthorized', 'unknown or already used join token');
     if (!r.join_expires_at || Date.parse(r.join_expires_at) <= this.ms()) {
       throw new ControlError('unauthorized', 'the join token expired; create a new one in the dashboard');
@@ -440,7 +444,11 @@ export class Hosts {
   }
 
   verifyCredential(secret: string): { status: 'ok'; hostId: string } | { status: 'unknown' | 'revoked' } {
-    const r = one<Row>(this.d.db, 'SELECT id, revoked_at FROM hosts WHERE credential_hash = ?', sha256Hex(secret));
+    const r = one<Pick<RowOf<'hosts'>, 'id' | 'revoked_at'>>(
+      this.d.db,
+      'SELECT id, revoked_at FROM hosts WHERE credential_hash = ?',
+      sha256Hex(secret),
+    );
     if (!r) return { status: 'unknown' };
     if (r.revoked_at) return { status: 'revoked' };
     return { status: 'ok', hostId: r.id };
@@ -709,7 +717,7 @@ export class Hosts {
 
   /** The slot's job fails (its container exited, the host was revoked, Docker is down), unless it already ended. */
   private failSlotJob(s: SlotRow, detail: string): void {
-    const job = one<Row>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
+    const job = one<Pick<RowOf<'jobs'>, 'status' | 'agent_id'>>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
     if (!job || ['completed', 'failed', 'cancelled'].includes(job.status) || job.agent_id !== s.agent_id) return;
     this.d.runs.onJobStatus(s.agent_id, s.job_id, 'failed', detail);
   }
@@ -734,7 +742,10 @@ export class Hosts {
   /** Hosts that take jobs (online, not draining), with their slots and how many are free. */
   private schedulable(): { id: string; max: number; free: number }[] {
     return (
-      all<Row>(this.d.db, "SELECT * FROM hosts WHERE platform = 'docker' AND revoked_at IS NULL AND draining = 0 ORDER BY created_at, id")
+      all<RowOf<'hosts'>>(
+        this.d.db,
+        "SELECT * FROM hosts WHERE platform = 'docker' AND revoked_at IS NULL AND draining = 0 ORDER BY created_at, id",
+      )
         .map((r) => ({ r, h: this.view(r) }))
         .filter(({ h }) => h.status === 'online')
         // Containers of finished jobs still count until they are gone: never more than max_agents containers.
@@ -835,7 +846,7 @@ export class Hosts {
    * supervisor is gone). Jobs being stopped are left to end as they are.
    */
   private requeueLost(now: number): void {
-    const hosts = all<Row>(
+    const hosts = all<Pick<RowOf<'hosts'>, 'id' | 'name' | 'last_seen_at' | 'created_at'>>(
       this.d.db,
       "SELECT DISTINCT h.id, h.name, h.last_seen_at, h.created_at FROM hosts h JOIN host_slots s ON s.host_id = h.id WHERE s.state IN ('starting', 'running')",
     );
@@ -844,7 +855,7 @@ export class Hosts {
       if (this.connected(h.id) || now - since < HOST_LOST_MS) continue;
       for (const s of this.slots(h.id, ['starting', 'running'])) {
         if (this.d.runs.link?.isConnected(s.agent_id)) continue;
-        const job = one<Row>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
+        const job = one<Pick<RowOf<'jobs'>, 'status' | 'agent_id'>>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
         const active = !!job && job.agent_id === s.agent_id && ['assigned', 'starting', 'running', 'paused'].includes(job.status);
         if (job && job.agent_id === s.agent_id && !active) continue;
         this.finalize(s);

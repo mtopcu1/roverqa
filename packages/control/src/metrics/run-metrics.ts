@@ -3,7 +3,7 @@
 import { computeRunMetrics, type FindingStatus, type PickKind, type ReproAnalysis, type RunMetrics } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { RawStore } from '../store/raw.js';
-import { all, json, one, type Row } from '../store/rows.js';
+import { all, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 
 const ACTIVE = ['queued', 'running', 'paused', 'stopping'];
@@ -25,12 +25,15 @@ export class RunMetricsStore {
   /** Compute from raw rows (no write). */
   compute(runId: string, final: boolean): RunMetrics {
     const run = this.store.run(runId);
-    const steps = all<Row>(this.db, 'SELECT tool, result_status, result_json, screen_at_capture_json FROM steps WHERE run_id = ?', runId);
+    const steps = all<Pick<RowOf<'steps'>, 'tool' | 'result_status' | 'result_json' | 'screen_at_capture_json'>>(
+      this.db,
+      'SELECT tool, result_status, result_json, screen_at_capture_json FROM steps WHERE run_id = ?',
+      runId,
+    );
     const areas = new Map(
-      all<Row>(this.db, 'SELECT id, key_area FROM screens WHERE project_id = ?', run.project_id).map((r) => [
-        r.id as string,
-        r.key_area as string,
-      ]),
+      all<Pick<RowOf<'screens'>, 'id' | 'key_area'>>(this.db, 'SELECT id, key_area FROM screens WHERE project_id = ?', run.project_id).map(
+        (r) => [r.id as string, r.key_area as string],
+      ),
     );
     const visited = new Set<string>();
     const area_steps = new Map<string, number>();
@@ -108,7 +111,7 @@ export class RunMetricsStore {
   /** A mark of the inputs that change after the run's own steps: usage records of the run's jobs and of its
    *  findings' verification jobs, finding status changes, and verification jobs ending. Equal marks, same inputs. */
   inputsMark(runId: string): string {
-    const r = one<Row>(
+    const r = one<{ usage: string; events: string; verification: string }>(
       this.db,
       `SELECT (SELECT COUNT(*) || '/' || IFNULL(MAX(u.at), '') FROM usage_records u WHERE u.job_id IN (${RUN_JOBS})) AS usage,
               (SELECT COUNT(*) || '/' || IFNULL(MAX(e.at), '') FROM finding_events e WHERE e.finding_id IN (${RUN_FINDINGS})) AS events,
@@ -125,7 +128,11 @@ export class RunMetricsStore {
   /** The stored snapshot; computed and stored now when there is none, when the run is active and it is stale, or
    *  when it is final but its inputs changed since (verification work that finished after the run ended). */
   get(runId: string, maxAgeMs = 60_000): RunMetrics {
-    const r = one<Row>(this.db, 'SELECT computed_at, final, metrics_json, inputs_mark FROM run_metrics WHERE run_id = ?', runId);
+    const r = one<Pick<RowOf<'run_metrics'>, 'computed_at' | 'final' | 'metrics_json' | 'inputs_mark'>>(
+      this.db,
+      'SELECT computed_at, final, metrics_json, inputs_mark FROM run_metrics WHERE run_id = ?',
+      runId,
+    );
     if (r?.final === 1) return r.inputs_mark === this.inputsMark(runId) ? JSON.parse(r.metrics_json) : this.snapshot(runId, true);
     if (r && this.clock.now().getTime() - Date.parse(r.computed_at) < maxAgeMs) return JSON.parse(r.metrics_json);
     const run = this.store.run(runId);
@@ -135,7 +142,7 @@ export class RunMetricsStore {
   /** Snapshot every active run whose snapshot is older than `everyMs` (called on a timer). */
   snapshotActive(everyMs = 3 * 60_000): number {
     const cutoff = this.clock.now().getTime() - everyMs;
-    const rows = all<Row>(
+    const rows = all<{ id: string; computed_at: string | null }>(
       this.db,
       `SELECT r.id, m.computed_at FROM runs r LEFT JOIN run_metrics m ON m.run_id = r.id WHERE r.status IN (${ACTIVE.map(() => '?').join(',')})`,
       ...ACTIVE,

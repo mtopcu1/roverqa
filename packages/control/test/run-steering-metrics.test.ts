@@ -3,7 +3,7 @@
 import type { Job } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mergeAreas } from '../src/steering/frontier.js';
-import { all, one, type Row, upsert } from '../src/store/rows.js';
+import { all, one, type RowOf, upsert } from '../src/store/rows.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -24,25 +24,25 @@ afterEach(() => t.close());
 /** Copy every job of the run `n` times, with its sessions, observations (and their screens) and steps. */
 function cloneJobs(n: number) {
   const db = t.ctl.db;
-  const jobs = all<Row>(db, 'SELECT * FROM jobs WHERE run_id = ?', RUN);
+  const jobs = all<RowOf<'jobs'>>(db, 'SELECT * FROM jobs WHERE run_id = ?', RUN);
   db.transaction(() => {
     for (let k = 0; k < n; k++) {
       for (const j of jobs) {
         const jid = `${j.id}x${k}`;
         upsert(db, 'jobs', { ...j, id: jid });
-        for (const s of all<Row>(db, 'SELECT * FROM sessions WHERE job_id = ?', j.id)) {
+        for (const s of all<RowOf<'sessions'>>(db, 'SELECT * FROM sessions WHERE job_id = ?', j.id)) {
           const sid = `${s.id}x${k}`;
           upsert(db, 'sessions', { ...s, id: sid, job_id: jid });
           const obsIds = new Map<string, string>();
-          for (const o of all<Row>(db, 'SELECT * FROM observations WHERE session_id = ?', s.id)) {
+          for (const o of all<RowOf<'observations'>>(db, 'SELECT * FROM observations WHERE session_id = ?', s.id)) {
             const oid = `${o.id}x${k}`;
             obsIds.set(o.id, oid);
             const { rowid: _r, ...rest } = o;
             upsert(db, 'observations', { ...rest, id: oid, session_id: sid });
-            const m = one<Row>(db, 'SELECT * FROM screen_members WHERE observation_id = ?', o.id);
+            const m = one<RowOf<'screen_members'>>(db, 'SELECT * FROM screen_members WHERE observation_id = ?', o.id);
             if (m) upsert(db, 'screen_members', { ...m, observation_id: oid });
           }
-          for (const st of all<Row>(db, 'SELECT * FROM steps WHERE session_id = ?', s.id)) {
+          for (const st of all<RowOf<'steps'>>(db, 'SELECT * FROM steps WHERE session_id = ?', s.id)) {
             const ids = (JSON.parse(st.observation_ids_json) as string[]).map((x) => obsIds.get(x) ?? x);
             upsert(db, 'steps', { ...st, id: `${st.id}x${k}`, job_id: jid, session_id: sid, observation_ids_json: JSON.stringify(ids) });
           }

@@ -28,7 +28,7 @@ import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
-import { agentFromRow, all, jobFromRow, one, type Row, type RowOf } from '../store/rows.js';
+import { agentFromRow, all, jobFromRow, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -239,7 +239,10 @@ export class Runs {
 
   /** Usage cap on the fleet (CapActions): active jobs finish their step and stop; queued jobs wait for the cap to clear. */
   stopActiveForCap(reason: string): void {
-    for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('assigned', 'starting', 'running', 'paused')`)) {
+    for (const r of all<Pick<RowOf<'jobs'>, 'id'>>(
+      this.db,
+      `SELECT id FROM jobs WHERE status IN ('assigned', 'starting', 'running', 'paused')`,
+    )) {
       const job = this.store.job(r.id);
       if (job.run_id) this.setStopReason(job.run_id, 'usage_cap');
       this.stopJob(job, reason);
@@ -298,9 +301,10 @@ export class Runs {
   private capacity(idle: readonly string[]): { total: number; free: number } | null {
     // A placer that can't tell its capacity (older test doubles): no reserve.
     if (this.placer && !this.placer.capacity) return null;
-    const manual = all<Row>(this.db, "SELECT id FROM agents WHERE status IN ('online', 'busy') AND host_id IS NULL").filter((a) =>
-      this.link?.isConnected(a.id),
-    ).length;
+    const manual = all<Pick<RowOf<'agents'>, 'id'>>(
+      this.db,
+      "SELECT id FROM agents WHERE status IN ('online', 'busy') AND host_id IS NULL",
+    ).filter((a) => this.link?.isConnected(a.id)).length;
     const hosts = this.placer?.capacity?.() ?? { total: 0, free: 0 };
     return { total: Math.max(manual, idle.length) + hosts.total, free: idle.length + hosts.free };
   }
@@ -484,7 +488,11 @@ export class Runs {
   visionLoad(): Map<string, number> {
     const load = new Map<string, number>();
     const active = new Set<string>();
-    for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN (${ACTIVE.map(() => '?').join(', ')})`, ...ACTIVE)) {
+    for (const r of all<Pick<RowOf<'jobs'>, 'id'>>(
+      this.db,
+      `SELECT id FROM jobs WHERE status IN (${ACTIVE.map(() => '?').join(', ')})`,
+      ...ACTIVE,
+    )) {
       const job = this.store.job(r.id);
       active.add(job.id);
       const ep = this.visionEndpointOf(job);
@@ -641,7 +649,10 @@ export class Runs {
     // An agent that never confirms a stop (hung, or gone after acking job.stop while still heartbeating) would hold
     // its job, slot and run forever: fail the job once the stop grace and 2 minutes have passed.
     const stopLimit = this.settings.get().timeouts.stop_grace_ms + STOP_SLACK_MS;
-    for (const r of all<Row>(this.db, "SELECT id, stop_requested_at FROM jobs WHERE status = 'stopping'")) {
+    for (const r of all<Pick<RowOf<'jobs'>, 'id' | 'stop_requested_at'>>(
+      this.db,
+      "SELECT id, stop_requested_at FROM jobs WHERE status = 'stopping'",
+    )) {
       if (!r.stop_requested_at) {
         // Stopping since before this column existed: count from now.
         this.db.prepare('UPDATE jobs SET stop_requested_at = ? WHERE id = ?').run(this.now(), r.id);
@@ -651,7 +662,7 @@ export class Runs {
       const job = this.store.job(r.id);
       this.endJob(job, 'failed', `agent did not stop within ${Math.round(stopLimit / 1000)} s`);
     }
-    for (const r of all<Row>(this.db, `SELECT id FROM jobs WHERE status IN ('starting', 'running', 'paused')`)) {
+    for (const r of all<Pick<RowOf<'jobs'>, 'id'>>(this.db, `SELECT id FROM jobs WHERE status IN ('starting', 'running', 'paused')`)) {
       const job = this.store.job(r.id);
       const d = this.deadline(job);
       if (d !== null && now >= d) {
@@ -837,7 +848,7 @@ export class Runs {
       ...sessions,
     )!.n;
     const tokens = (source: string) => {
-      const r = one<Row>(
+      const r = one<{ i: number; o: number; cr: number; cw: number; n: number }>(
         this.db,
         `SELECT COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(output_tokens),0) AS o, COALESCE(SUM(cache_read_tokens),0) AS cr,
                 COALESCE(SUM(cache_write_tokens),0) AS cw, COUNT(*) AS n
