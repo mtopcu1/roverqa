@@ -93,8 +93,8 @@ function requestLog(ctl: Control) {
 function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
   if (e instanceof ControlError) return c.json(withId(c, e.toBody()), e.status as 400);
   // A GitHub call that no handler mapped: still a readable message, never "internal error".
-  if (e instanceof GitHubError) {
-    const mapped = githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo')!;
+  const mapped = e instanceof GitHubError ? githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo') : null;
+  if (e instanceof GitHubError && mapped) {
     log('warn', 'GitHub call failed', { error: e.message });
     return c.json(withId(c, mapped.toBody()), mapped.status as 400);
   }
