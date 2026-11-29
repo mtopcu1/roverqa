@@ -36,7 +36,7 @@ import {
 import { type Api, ApiRequestError } from './api.js';
 import { summarizeUsage } from './derive.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
-import { addQueueDemo, applyFixturePriority, fixturePipeline } from './fixture-pipeline.js';
+import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
 
 export interface FixtureOptions {
@@ -929,7 +929,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     listFindings: (a) => {
       const page = paginate(listedFindings(a.query), a.query);
-      return { ...page, items: page.items.map((f) => findingSummary(f)) };
+      return { ...page, items: page.items.map((f) => findingSummary(f, fixtureReporter(data, f))) };
     },
     listFindingPaths: (a) => {
       const page = paginate(listedFindings(a.query), a.query);
