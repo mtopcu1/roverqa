@@ -185,6 +185,7 @@ Each host can run as many agents at once as its **max agents**: one slot per age
 | Violet outline | Kept free for verification ([reserved slots](#reserved-slots)) |
 
 - Offline, draining and degraded hosts are listed but their slots don't count.
+- A job that ended holds its slot until its container is gone (it is stopping). Dispatch, the sidebar and the health checks all count it that way.
 - A host that stays offline for 3 minutes gives up its running jobs: it crashed, rebooted or lost its network. The jobs go back to the queue and start again on a host with a free slot. What they recorded so far stays. A host back within 3 minutes keeps its jobs.
 - A job that loses its agent 3 times fails with `lost its agent 3 times: …`. A loss is a lost host, a container that did not start or never appeared, or an agent that restarted without the job. Losses don't count as agent rejections.
 - The **manual** host has one slot per agent you started by hand.

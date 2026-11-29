@@ -19,6 +19,9 @@ type Scope = { project: string | null; kind: 'secret' | 'credential' };
 const KEY_CHECK = 'internal:secret_key_check';
 
 export class SecretStore {
+  /** Called after every write or delete of a global secret, with its name (health drops what it cached for it). */
+  onWrite: (name: string) => void = () => {};
+
   constructor(
     private db: Db,
     private clock: Clock,
@@ -146,6 +149,7 @@ export class SecretStore {
 
   putSecret(name: string, body: PutSecret): SecretMeta {
     this.write({ project: null, kind: 'secret' }, name, body.value, body);
+    this.onWrite(name);
     return this.getSecret(name)!;
   }
 
@@ -164,6 +168,7 @@ export class SecretStore {
     const v = this.open(r);
     if (v !== null) this.redactor.remove(v);
     this.db.prepare("DELETE FROM secrets WHERE project_id IS NULL AND kind = 'secret' AND name = ?").run(name);
+    this.onWrite(name);
   }
 
   /** Record a learned expiry (e.g. from the GitHub token check). */

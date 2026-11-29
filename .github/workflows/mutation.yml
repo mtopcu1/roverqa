@@ -14,12 +14,13 @@ on:
       - packages/control/src/findings/timing.ts
       - packages/control/src/findings/dedupe.ts
       - packages/control/src/findings/known-limits.ts
-      - packages/control/src/findings/repro-layers.ts
+      - packages/control/src/findings/replay-verdict.ts
       - packages/control/src/runs/runs.ts
       - packages/control/src/ws/scope.ts
       - packages/control/src/auth.ts
       - packages/control/src/http/csrf.ts
       - packages/control/src/credentials/store.ts
+      - packages/control/src/hosts/hub.ts
       - packages/agent/src/explore/verify.ts
       - packages/agent/src/repro/gate.ts
       - packages/shared/src/capacity.ts

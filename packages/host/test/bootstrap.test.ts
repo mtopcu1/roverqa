@@ -3,14 +3,16 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SecretRef } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 
 type Held = { state: 'absent' } | { state: 'ok'; host_id: string } | { state: 'unreadable'; error: string };
 type Host = { id: string; enrolled_at: string | null; status: string };
 const path = new URL('../../../deploy/bootstrap.mjs', import.meta.url).href;
-const { heldCredential, mustReenroll } = (await import(path)) as {
+const { heldCredential, mustReenroll, visionKeyRef } = (await import(path)) as {
   heldCredential: (dir: string) => Held;
   mustReenroll: (host: Host | null, held: Held) => boolean;
+  visionKeyRef: (custom: string | undefined, hasVisionKey: boolean) => { ref: string; label: string };
 };
 
 const HOST = { id: 'hst_01JHOSTAAAAAAAAAAAAAAAAAAA', enrolled_at: '2026-11-24T10:00:00.000Z', status: 'offline' };
@@ -52,5 +54,51 @@ describe('bootstrap: re-enrolling the local host', () => {
     expect(mustReenroll(HOST, { state: 'ok', host_id: HOST.id })).toBe(false);
     expect(mustReenroll({ ...HOST, enrolled_at: null }, { state: 'absent' })).toBe(false);
     expect(mustReenroll(null, { state: 'absent' })).toBe(false);
+  });
+});
+
+describe('bootstrap: the vision key ref', () => {
+  it('defaults to the stored secret, else the env var, and says which', () => {
+    expect(visionKeyRef(undefined, true)).toEqual({ ref: 'secret:ROVERQA_VISION_API_KEY', label: 'secret:ROVERQA_VISION_API_KEY' });
+    expect(visionKeyRef('', false)).toEqual({ ref: 'env:ROVERQA_VISION_API_KEY', label: 'env:ROVERQA_VISION_API_KEY' });
+  });
+
+  it('takes a custom env: or secret: ref, and logs where it came from, not its value', () => {
+    expect(visionKeyRef('env:MY_VISION_KEY', true)).toEqual({ ref: 'env:MY_VISION_KEY', label: 'ROVER_VISION_API_KEY_REF' });
+    expect(visionKeyRef(' secret:vision-key ', false)).toEqual({ ref: 'secret:vision-key', label: 'ROVER_VISION_API_KEY_REF' });
+  });
+
+  it('accepts exactly the refs control accepts (the shared SecretRef)', () => {
+    for (const v of [
+      'env:A_1',
+      'env:a',
+      'env:1A',
+      'secret:k',
+      'secret:-k',
+      'secret:a.b-c_d',
+      `secret:${'k'.repeat(65)}`,
+      'vault:x',
+      'env:',
+    ]) {
+      const ok = (() => {
+        try {
+          visionKeyRef(v, false);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      expect(ok, v).toBe(SecretRef.safeParse(v).success);
+    }
+  });
+
+  it('refuses a raw key in ROVER_VISION_API_KEY_REF without printing it (CodeQL js/clear-text-logging)', () => {
+    const key = `sk-or-v1-${'f'.repeat(32)}`;
+    expect(() => visionKeyRef(key, false)).toThrow(/ROVER_VISION_API_KEY_REF must be env:NAME or secret:NAME/);
+    try {
+      visionKeyRef(key, false);
+    } catch (e) {
+      expect(String((e as Error).message)).not.toContain(key.slice(8));
+    }
   });
 });

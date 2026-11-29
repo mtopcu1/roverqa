@@ -29,6 +29,7 @@ import { inputMoment, watchForChange } from '../runtime/response-probe.js';
 import { APP_RESET_TIMEOUT_MS } from '../timeouts.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
+import { jobUsageScope, usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
@@ -72,6 +73,8 @@ export interface ReproDeps {
   settleMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
+  /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends `failed` with it. */
+  ending?: () => string | null;
   /** Clock and sleep for response measurements (tests pass fake ones). */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -499,27 +502,16 @@ export class ReproRunner {
 
   private usage(purpose: UsageRecord['purpose'], u: { input: number; output: number }, ms: number): UsageRecord {
     const a = this.d.assignment;
-    return {
-      id: newId('usage'),
-      project_id: a.job.project_id,
-      at: nowIso(),
+    return usageRecord(jobUsageScope(a, this.d.agentId), {
       source: 'vision',
       purpose,
       model: a.vision.insight.model,
-      agent_id: this.d.agentId,
-      job_id: a.job.id,
-      session_id: null,
-      persona_id: a.persona.id,
-      step_id: null,
-      vision_endpoint_id: a.vision.insight.id,
-      input_tokens: u.input,
-      output_tokens: u.output,
-      cache_read_tokens: 0,
-      cache_write_tokens: 0,
-      image_count: 1,
-      duration_ms: Math.max(0, Math.round(ms)),
-      cost_usd: null,
-    };
+      input: u.input,
+      output: u.output,
+      images: 1,
+      ms,
+      visionEndpointId: a.vision.insight.id,
+    });
   }
 
   /**
@@ -778,8 +770,9 @@ export class ReproRunner {
       this.log(`attempt ${i + 1}/${this.plan.attempts}: ${at.outcome} (${at.mode})${at.note ? ` ${at.note}` : ''}`);
     }
     const n = attempts.filter((x) => x.outcome === 'reproduced').length;
-    const detail = `${n}/${attempts.length} attempts reproduced`;
-    const status = this.d.isStopped?.() ? 'cancelled' : 'completed';
+    const down = this.d.ending?.() ?? null;
+    const detail = down ?? `${n}/${attempts.length} attempts reproduced`;
+    const status = down ? 'failed' : this.d.isStopped?.() ? 'cancelled' : 'completed';
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
     return { status, attempts, detail };
   }

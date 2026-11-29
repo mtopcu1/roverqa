@@ -80,6 +80,26 @@ async function waitForControl() {
 }
 
 const VISION_SECRET = 'ROVERQA_VISION_API_KEY';
+// The shape of a SecretRef (packages/shared/src/common.ts): a pointer to the key, never the key itself.
+const SECRET_REF = /^(env:[A-Z_][A-Z0-9_]*|secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/;
+
+/**
+ * The vision endpoint's key ref: ROVER_VISION_API_KEY_REF when set, else the stored secret (or the env var when no
+ * secret is stored). `label` is what the log shows: the name of the variable for a custom ref, never its value, so a
+ * key pasted into ROVER_VISION_API_KEY_REF by mistake is refused without being printed.
+ */
+export function visionKeyRef(custom, hasVisionKey) {
+  const value = custom?.trim();
+  if (value) {
+    if (!SECRET_REF.test(value))
+      throw new Error(
+        'ROVER_VISION_API_KEY_REF must be env:NAME or secret:NAME (a pointer to the key, not the key). Put the key itself in ROVERQA_VISION_API_KEY.',
+      );
+    return { ref: value, label: 'ROVER_VISION_API_KEY_REF' };
+  }
+  const ref = hasVisionKey ? `secret:${VISION_SECRET}` : `env:${VISION_SECRET}`;
+  return { ref, label: ref };
+}
 
 function visionEndpoint(keyRef) {
   const base = env.ROVER_VISION_BASE_URL;
@@ -153,14 +173,14 @@ async function main() {
     log(`secret ${VISION_SECRET} stored (Settings → Secrets)`);
   }
   const hasVisionKey = (await api('get', '/settings/secrets')).some((x) => x.name === VISION_SECRET);
-  const keyRef = env.ROVER_VISION_API_KEY_REF || (hasVisionKey ? `secret:${VISION_SECRET}` : `env:${VISION_SECRET}`);
+  const key = visionKeyRef(env.ROVER_VISION_API_KEY_REF, hasVisionKey);
   const settings = await api('get', '/settings');
-  const ep = visionEndpoint(keyRef);
+  const ep = visionEndpoint(key.ref);
   const others = settings.vision_endpoints.filter((e) => e.id !== ep.id);
   const patch = { vision_endpoints: [...others, { ...(settings.vision_endpoints.find((e) => e.id === ep.id) ?? {}), ...ep }] };
   if (env.ROVERQA_BRAIN_MODEL) patch.brain = { ...settings.brain, model: env.ROVERQA_BRAIN_MODEL };
   await api('patch', '/settings', patch);
-  log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url} (key ${keyRef})`);
+  log(`vision endpoint ${ep.id}: ${ep.model} at ${ep.base_url} (key ref ${key.label})`);
 
   // 2. project (+ preset personas) + credentials
   const projects = await api('get', '/projects');

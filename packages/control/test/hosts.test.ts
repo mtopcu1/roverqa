@@ -1,6 +1,7 @@
 // Hosts & enrollment: join tokens, revoke, scheduling onto hosts (max / drain / health), container reconcile.
 // The service tests drive Hosts directly with a recording HostLink and a ManualClock; the socket test at the end runs
-// a scripted supervisor and a FakeAgent against a real server. No sleeps: every wait is on a frame or a close.
+// a scripted supervisor and a FakeAgent against a real server. Waits are on a frame, a close or a polled condition;
+// only the checks that something does *not* happen give the server a short moment.
 import {
   type AgentContainer,
   CloseCode,
@@ -14,11 +15,13 @@ import {
   type HostResources,
   JOIN_TOKEN_TTL_MS,
   MANUAL_HOST_ID,
+  MISSED_HEARTBEATS_OFFLINE,
+  SUPPORTED_HOST_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { HostLink } from '../src/hosts/hosts.js';
-import { DOCKER_DOWN_GRACE_MS, START_TIMEOUT_MS } from '../src/hosts/hosts.js';
+import { DOCKER_DOWN_GRACE_MS, HOST_LOST_MS, START_TIMEOUT_MS } from '../src/hosts/hosts.js';
 import { OUTPUT_TAIL_MAX } from '../src/util/agent-output.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeAgent } from './fake-agent.js';
@@ -523,7 +526,7 @@ describe('scheduling onto hosts', () => {
     const tail = (await t.call('GET', `/api/v1/jobs/${jobId}`)).body.output_tail as string;
     expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(OUTPUT_TAIL_MAX);
     expect(Buffer.byteLength(tail)).toBeGreaterThan(OUTPUT_TAIL_MAX - 100);
-    expect(tail.endsWith('line 399 ' + 'é'.repeat(20))).toBe(true);
+    expect(tail.endsWith(`line 399 ${'é'.repeat(20)}`)).toBe(true);
     expect(tail.split('\n')[0]).toMatch(/^line \d+ é{20}$/);
     expect(t.ctl.store.job(jobId)).not.toHaveProperty('output_tail');
   });
@@ -845,12 +848,14 @@ class FakeSupervisor {
   ws!: WebSocket;
   received: HostControlMessage[] = [];
   closeCode: number | null = null;
+  closeReason = '';
   private waiters: { pred: (m: HostControlMessage) => boolean; resolve: (m: HostControlMessage) => void }[] = [];
   private closeWaiters: ((c: number) => void)[] = [];
   constructor(
     private url: string,
     private credential: string,
     private hostId: string,
+    private protocolVersion: number = HOST_PROTOCOL_VERSION,
   ) {}
   async connect(): Promise<HostControlMessage> {
     this.ws = new WebSocket(this.url.replace(/^http/, 'ws') + HOST_WS_PATH, { headers: { authorization: `Bearer ${this.credential}` } });
@@ -863,8 +868,9 @@ class FakeSupervisor {
         w.resolve(m);
       }
     });
-    this.ws.on('close', (code) => {
+    this.ws.on('close', (code, reason) => {
       this.closeCode = code;
+      this.closeReason = reason.toString();
       for (const w of this.closeWaiters.splice(0)) w(code);
     });
     this.ws.on('error', () => {});
@@ -875,7 +881,7 @@ class FakeSupervisor {
     const reply = this.waitFor((m) => m.type === 'host.welcome' || m.type === 'host.reject', true);
     const t = new Date().toISOString();
     this.send('host.hello', {
-      protocol_version: HOST_PROTOCOL_VERSION,
+      protocol_version: this.protocolVersion,
       host_id: this.hostId,
       supervisor_version: '0.1.0',
       platform: 'docker',
@@ -1024,5 +1030,230 @@ describe('host WebSocket (real server)', () => {
 
     const again = new FakeSupervisor(srv.url, joined.body.credential, hostId);
     await expect(again.connect().then(() => again.waitClose())).resolves.toBe(CloseCode.revoked);
+  });
+});
+
+describe('host socket connection rules (real server)', () => {
+  /** A joined host whose supervisor is connected and passed its doctor check. */
+  async function connectedHost(opts: { clock?: ManualClock; helloTimeoutMs?: number } = {}) {
+    const logs: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    const srv = await serverControl({ helloTimeoutMs: 500, log: (level, msg, extra) => logs.push({ level, msg, extra }), ...opts });
+    cleanup = srv.cleanup;
+    const ctl = srv.control;
+    const created = ctl.hosts.create({ name: 'buildbox', platform: 'docker', max_agents: 1, agent_image: IMAGE });
+    const hostId = created.host.id;
+    const { credential } = ctl.hosts.join({
+      join_token: created.join_token.secret,
+      hostname: 'buildbox.local',
+      platform: 'docker',
+      supervisor_version: '0.1.0',
+    });
+    const sup = new FakeSupervisor(srv.url, credential, hostId);
+    expect((await sup.connect()).type).toBe('host.welcome');
+    const doctor = await sup.waitFor((m) => m.type === 'doctor.run', true);
+    sup.send('doctor.result', {
+      request_id: (doctor.payload as { request_id: string }).request_id,
+      report: { ran_at: new Date().toISOString(), status: 'ok', checks: [] },
+    });
+    await until(() => ctl.hosts.get(hostId).doctor?.status === 'ok');
+    return { srv, ctl, hostId, credential, sup, logs };
+  }
+
+  async function until(pred: () => boolean): Promise<void> {
+    for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(pred()).toBe(true);
+  }
+
+  it('a closed supervisor socket marks the host offline, and its job is requeued once the host is lost', async () => {
+    const clock = new ManualClock();
+    const { ctl, hostId, sup, logs } = await connectedHost({ clock });
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'info',
+        msg: 'host connected',
+        extra: { host_id: hostId, hostname: 'buildbox.local', version: '0.1.0' },
+      }),
+    );
+    const startWait = sup.waitFor((m) => m.type === 'agents.start');
+    ctl.runs.startRun('prj_taskboard', {
+      fleet: [{ persona_id: 'per_explorer', count: 1, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
+    });
+    const start = (await startWait) as Extract<HostControlMessage, { type: 'agents.start' }>;
+    const launch = start.payload.agents[0]!;
+    sup.send('agents.started', {
+      request_id: start.payload.request_id,
+      results: [{ job_id: launch.job_id, container_id: 'c1', error: null }],
+    });
+    await until(() => ctl.hosts.get(hostId).agents_running === 1);
+
+    sup.ws.close();
+    await until(() => !ctl.hosts.link!.isConnected(hostId));
+    expect(ctl.hosts.get(hostId).status).toBe('offline');
+    expect(logs).toContainEqual(expect.objectContaining({ msg: 'host disconnected', extra: { host_id: hostId } }));
+
+    clock.advance(HOST_LOST_MS + 1);
+    ctl.hosts.tick();
+    expect(ctl.store.job(launch.job_id).status).toBe('queued');
+  });
+
+  it('a second connection replaces the first, and the old socket closing late leaves the host online', async () => {
+    const { srv, ctl, hostId, credential, sup } = await connectedHost();
+    const second = new FakeSupervisor(srv.url, credential, hostId);
+    expect((await second.connect()).type).toBe('host.welcome');
+    expect(await sup.waitClose()).toBe(CloseCode.replacedByNewConnection);
+    expect(sup.closeReason).toBe('replaced by a new connection');
+    // Give the old socket's close event time to reach control.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ctl.hosts.link!.isConnected(hostId)).toBe(true);
+    expect(ctl.hosts.get(hostId).status).toBe('online');
+    expect(second.closeCode).toBeNull();
+  });
+
+  it('a hello with an unsupported protocol version is refused with its own close code', async () => {
+    const { srv, ctl, hostId, credential, sup } = await connectedHost();
+    const old = new FakeSupervisor(srv.url, credential, hostId, 999);
+    const reply = await old.connect();
+    expect(reply.type).toBe('host.reject');
+    expect(reply.payload).toEqual({
+      code: 'version_unsupported',
+      message: 'host protocol 999 is not supported',
+      supported_versions: [...SUPPORTED_HOST_PROTOCOL_VERSIONS],
+    });
+    expect(await old.waitClose()).toBe(CloseCode.versionUnsupported);
+    // The refused socket does not replace the working one.
+    expect(sup.closeCode).toBeNull();
+    expect(ctl.hosts.link!.isConnected(hostId)).toBe(true);
+  });
+  it('a hello for another host is refused as a bad credential', async () => {
+    const { srv, credential, sup } = await connectedHost();
+    const other = new FakeSupervisor(srv.url, credential, 'hst_someoneelse');
+    const reply = await other.connect();
+    expect(reply.payload).toMatchObject({ code: 'bad_token', message: 'the credential belongs to another host than hst_someoneelse' });
+    expect(await other.waitClose()).toBe(CloseCode.badToken);
+    expect(sup.closeCode).toBeNull();
+  });
+
+  it('an unknown credential is refused with its reason', async () => {
+    const { srv, hostId, sup } = await connectedHost();
+    const stranger = new FakeSupervisor(srv.url, 'not-a-credential', hostId);
+    const reply = await stranger.connect();
+    expect(reply.payload).toMatchObject({ code: 'bad_token', message: 'missing or invalid host credential' });
+    expect(await stranger.waitClose()).toBe(CloseCode.badToken);
+    expect(sup.closeCode).toBeNull();
+  });
+
+  it('disconnecting one host closes only its socket, with the revoked code and reason', async () => {
+    const { srv, ctl, hostId, sup } = await connectedHost();
+    const created = ctl.hosts.create({ name: 'otherbox', platform: 'docker', max_agents: 1, agent_image: IMAGE });
+    const { credential } = ctl.hosts.join({
+      join_token: created.join_token.secret,
+      hostname: 'otherbox.local',
+      platform: 'docker',
+      supervisor_version: '0.1.0',
+    });
+    const other = new FakeSupervisor(srv.url, credential, created.host.id);
+    expect((await other.connect()).type).toBe('host.welcome');
+    const rejected = sup.waitFor((m) => m.type === 'host.reject');
+    ctl.hostHub.disconnect(hostId);
+    expect((await rejected).payload).toMatchObject({ code: 'revoked', message: 'the host was revoked' });
+    expect(await sup.waitClose()).toBe(CloseCode.revoked);
+    expect(ctl.hostHub.isConnected(hostId)).toBe(false);
+    expect(ctl.hostHub.isConnected(created.host.id)).toBe(true);
+    expect(other.closeCode).toBeNull();
+  });
+
+  it('a lower-case bearer with extra spaces is still a credential', async () => {
+    const { srv, hostId, credential } = await connectedHost();
+    const ws = new WebSocket(srv.url.replace(/^http/, 'ws') + HOST_WS_PATH, { headers: { authorization: `bearer   ${credential}` } });
+    const closed = new Promise<number>((r) => ws.on('close', (c) => r(c)));
+    ws.on('error', () => {});
+    await new Promise((r) => ws.once('open', r));
+    // Accepted: the hub waits for the hello (and then times out) instead of refusing the credential.
+    expect(await closed).toBe(CloseCode.helloTimeout);
+    expect(hostId).toBeTruthy();
+  });
+
+  it('a supervisor that sends no hello in time is closed', async () => {
+    const { srv, credential } = await connectedHost({ helloTimeoutMs: 100 });
+    const ws = new WebSocket(srv.url.replace(/^http/, 'ws') + HOST_WS_PATH, { headers: { authorization: `Bearer ${credential}` } });
+    const frames: HostControlMessage[] = [];
+    ws.on('message', (d) => frames.push(JSON.parse(d.toString())));
+    ws.on('error', () => {});
+    const code = await new Promise<number>((r) => ws.on('close', (c) => r(c)));
+    expect(code).toBe(CloseCode.helloTimeout);
+    expect(frames.map((f) => f.type)).toEqual(['host.reject']);
+    expect(frames[0]!.payload).toMatchObject({ code: 'protocol_error', message: 'no hello in time' });
+  });
+
+  it.each([
+    ['a frame that is not JSON', (sup: FakeSupervisor) => sup.ws.send('not json')],
+    ['a frame that breaks the schema', (sup: FakeSupervisor) => sup.send('host.status', { resources: 'lots' })],
+    ['a second hello', (sup: FakeSupervisor) => sup.send('host.hello', {})],
+  ])('%s closes the socket as a protocol error, logged with the host', async (_what, send) => {
+    const { hostId, sup, logs } = await connectedHost();
+    send(sup);
+    expect(await sup.waitClose()).toBe(CloseCode.protocolError);
+    const errs = logs.filter((l) => l.msg === 'host protocol error');
+    expect(errs).toEqual([expect.objectContaining({ level: 'warn', extra: { host_id: hostId, message: expect.any(String) } })]);
+  });
+
+  it('a schema error names the field it is about', async () => {
+    const { sup, logs } = await connectedHost();
+    sup.send('host.status', { resources: 'lots' });
+    await sup.waitClose();
+    expect(logs.find((l) => l.msg === 'host protocol error')?.extra?.message).toMatch(/^invalid frame: \S*\S /);
+  });
+
+  it('a frame before the hello is a protocol error', async () => {
+    const { srv, credential } = await connectedHost();
+    const ws = new WebSocket(srv.url.replace(/^http/, 'ws') + HOST_WS_PATH, { headers: { authorization: `Bearer ${credential}` } });
+    ws.on('error', () => {});
+    await new Promise((r) => ws.once('open', r));
+    const closed = new Promise<number>((r) => ws.on('close', (c) => r(c)));
+    const t = new Date().toISOString();
+    ws.send(
+      JSON.stringify({
+        v: HOST_PROTOCOL_VERSION,
+        id: 's1',
+        ts: t,
+        type: 'host.status',
+        payload: { resources: resources(t), docker: dockerOk, containers: [] },
+      }),
+    );
+    expect(await closed).toBe(CloseCode.protocolError);
+  });
+
+  it("status and log frames reach the host's record and control's log", async () => {
+    const { ctl, hostId, sup, logs } = await connectedHost();
+    const t = new Date().toISOString();
+    sup.send('host.status', { resources: { ...resources(t), cpu_count: 64 }, docker: dockerOk, containers: [] });
+    sup.send('log', { level: 'warn', message: 'disk almost full' });
+    await until(() => logs.some((l) => l.msg === 'host: disk almost full'));
+    expect(logs).toContainEqual({ level: 'warn', msg: 'host: disk almost full', extra: { host_id: hostId } });
+    expect(ctl.hosts.get(hostId).resources?.cpu_count).toBe(64);
+  });
+
+  it('a supervisor that misses its heartbeats is closed and the host goes offline', async () => {
+    const clock = new ManualClock();
+    const { ctl, hostId, sup, logs } = await connectedHost({ clock });
+    clock.advance(MISSED_HEARTBEATS_OFFLINE * ctl.settings.get().timeouts.heartbeat_ms - 1);
+    ctl.hostHub.checkHeartbeats();
+    expect(ctl.hostHub.isConnected(hostId)).toBe(true);
+    clock.advance(2);
+    ctl.hostHub.checkHeartbeats();
+    expect(ctl.hostHub.isConnected(hostId)).toBe(false);
+    expect(await sup.waitClose()).toBe(1001);
+    expect(sup.closeReason).toBe('missed heartbeats');
+    expect(logs).toContainEqual(expect.objectContaining({ msg: 'host disconnected', extra: { host_id: hostId } }));
+  });
+
+  it('control shutting down closes the supervisor normally, without marking the host disconnected', async () => {
+    const { ctl, hostId, sup, logs } = await connectedHost();
+    ctl.hostHub.closeAll();
+    expect(await sup.waitClose()).toBe(CloseCode.normal);
+    expect(sup.closeReason).toBe('control shutting down');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(logs.filter((l) => l.msg === 'host disconnected')).toEqual([]);
+    expect(hostId).toBeTruthy();
   });
 });

@@ -115,4 +115,17 @@ describe('summarizeUsage', () => {
     const s = summarizeUsage({ ...base, from: h(5), to: h(30), bucket: 'day' });
     expect(s.buckets.map((b) => b.start)).toEqual([h(0), h(24)]);
   });
+  it('counts paid health-check calls per bucket; their tokens and cost stay in the vision and cost columns', () => {
+    const s = summarizeUsage({
+      ...base,
+      records: [
+        { ...rec(1, { source: 'vision', input_tokens: 40, output_tokens: 2, cost_usd: 0.001 }), health_calls: 2 },
+        rec(1, { source: 'vision', persona_id: 'per_a', input_tokens: 100, output_tokens: 10 }),
+        { ...rec(3, { source: 'vision' }), health_calls: 1 },
+      ],
+    });
+    expect(s.buckets.map((b) => b.health_calls)).toEqual([0, 2, 0, 1, 0, 0]);
+    expect(s.buckets[1]).toMatchObject({ vision_input_tokens: 140, vision_output_tokens: 12, cost_usd: 0.001 });
+    expect(s.per_persona.map((p) => p.persona_id)).toEqual(['per_a']);
+  });
 });
