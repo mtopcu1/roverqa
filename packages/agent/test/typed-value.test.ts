@@ -2,7 +2,9 @@
 // the page tests need Playwright's Chromium (skipped where it isn't installed; CI installs it).
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { performOnPage } from '../src/repro/replay.js';
+import { credentialHands } from '../src/masking/index.js';
+import { asReplayDriver, performOnPage } from '../src/repro/replay.js';
+import type { Hands } from '../src/runtime/hands.js';
 import { type DateOrder, sameInputValue, toInputValue } from '../src/runtime/typed-value.js';
 import { hasChromium } from './helpers/chromium.js';
 
@@ -69,10 +71,10 @@ describe.skipIf(!hasChromium)('typing into date-like inputs (real Chromium)', ()
       </body>`);
       const noted: string[] = [];
       const note = (m: string) => void noted.push(m);
-      await performOnPage(page, input('25.12.2026', [60, 25]), [], 0, note);
-      await performOnPage(page, input('14:30', [60, 75]), [], 0, note);
-      await performOnPage(page, input('25.12.2026 09:05', [60, 125]), [], 0, note);
-      await performOnPage(page, input('hello', [60, 175]), [], 0, note);
+      await performOnPage(page, input('25.12.2026', [60, 25]), 0, note);
+      await performOnPage(page, input('14:30', [60, 75]), 0, note);
+      await performOnPage(page, input('25.12.2026 09:05', [60, 125]), 0, note);
+      await performOnPage(page, input('hello', [60, 175]), 0, note);
       const v = await page.evaluate(`['d','t','dt','x'].map((id) => document.getElementById(id).value)`);
       expect(v).toEqual(['2026-12-25', '14:30', '2026-12-25T09:05', 'hello']);
       expect(await page.evaluate('window.changes')).toBe(1);
@@ -92,10 +94,10 @@ describe.skipIf(!hasChromium)('typing into date-like inputs (real Chromium)', ()
         <script>document.getElementById('d').addEventListener('input', (e) => { e.target.value = ''; });</script>
       </body>`);
       const noted: string[] = [];
-      await performOnPage(page, input('12/25/2026', [60, 25]), [], 0, (m) => void noted.push(m));
+      await performOnPage(page, input('12/25/2026', [60, 25]), 0, (m) => void noted.push(m));
       expect(noted).toEqual(['a date input reads "" after typing, expected "2026-12-25"']);
       // Text that isn't a date at all is noted too.
-      await performOnPage(page, input('next friday', [60, 25]), [], 0, (m) => void noted.push(m));
+      await performOnPage(page, input('next friday', [60, 25]), 0, (m) => void noted.push(m));
       expect(noted[1]).toBe('the typed text is not a date value');
     } finally {
       await browser.close();
@@ -116,8 +118,10 @@ describe.skipIf(!hasChromium)('replaying typed credentials (real Chromium)', () 
         { name: 'password', value: 's3cret-pass' },
         { name: 'birthday', value: '25.12.2026' },
       ];
-      await performOnPage(page, input('{{cred:password}}', [60, 25]), credentials);
-      await performOnPage(page, input('{{cred:birthday}}', [60, 75]), credentials);
+      // Substituted at the credential seam, right before the driver types it.
+      const driver = credentialHands(asReplayDriver({ page } as unknown as Hands), credentials);
+      await driver.perform(input('{{cred:password}}', [60, 25]));
+      await driver.perform(input('{{cred:birthday}}', [60, 75]));
       const v = await page.evaluate(`['p','d'].map((id) => document.getElementById(id).value)`);
       expect(v).toEqual(['s3cret-pass', '2026-12-25']);
     } finally {

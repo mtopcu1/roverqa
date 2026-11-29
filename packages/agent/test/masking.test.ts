@@ -3,7 +3,7 @@ import type { Rect, Step, SubStep } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { decodePng, solidPng } from '../src/image/png.js';
-import { blurRects, CredentialFieldMasker, credentialInputs, MASK_PADDING_PX } from '../src/masking/index.js';
+import { blurRects, CredentialFieldMasker, credentialHands, credentialInputs, MASK_PADDING_PX } from '../src/masking/index.js';
 import type { MappedSubSteps } from '../src/runtime/dump.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
@@ -175,6 +175,21 @@ describe('session host masks before upload', () => {
       expect(spread(bytes, inner), sha).toBeLessThan(40);
     }
     expect([...link.blobs.values()].some((b) => b.equals(LOGIN_TYPED))).toBe(false);
+  });
+
+  it('marks a screenshot masked when the field was typed before the session took the hands (repro brain attempt)', async () => {
+    const link = new FakeLink({ 'screen.identify': (p) => memoryMatcher().identify(p) });
+    const ctx = sessionContext();
+    // The repro attempt signs in on these hands first, then hands them to the brain's session.
+    const hands = credentialHands(new FakeHands(LOGIN_EMPTY, [{ after: LOGIN_TYPED, mapped: typingDump(LOGIN_TYPED) }]), ctx.credentials);
+    await hands.screenshot();
+    await hands.act('Type {{cred:demo-user}} into the password field', { timeoutMs: 1000 });
+    const host = new SessionHost(ctx, hands, new VisionClient(visionEndpoint(vision.url)), link, async () => {});
+    await host.call('look', {});
+    const step = (link.of('step') as { step: Step }[])[0]!.step;
+    // Before: the session's own masker never saw the field, so the blurred image was recorded as not masked.
+    expect(step.screenshot_after.masked).toBe(true);
+    expect(spread(link.blobs.get(step.screenshot_after.sha256)!, inner)).toBeLessThan(40);
   });
 
   it('does not blur the next screen when the act that typed the credential navigated away (login → board)', async () => {
