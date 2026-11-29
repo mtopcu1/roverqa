@@ -13,7 +13,7 @@ import {
 } from '@roverqa/shared';
 import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
-import { BlobStore } from './blobs.js';
+import { type BlobLimits, BlobStore } from './blobs.js';
 import { loadSecretKey, parseKey } from './credentials/crypto.js';
 import { hydrateAssignmentSecrets, stripAssignmentSecrets } from './credentials/outbox.js';
 import { Redactor, redactingLog } from './credentials/redact.js';
@@ -51,7 +51,7 @@ import { AgentHub } from './ws/hub.js';
 
 export interface ControlOptions {
   config?: Partial<ControlConfig>;
-  /** Control's environment for `env:` secret refs and `ROVERQA_SECRET_<NAME>`; default `process.env`. */
+  /** Control's environment: `env:` secret refs, `ROVERQA_SECRET_<NAME>` and every `ROVERQA_*` setting; default `process.env`. */
   env?: NodeJS.ProcessEnv;
   /** SQLite file; default <data_dir>/control.db. ':memory:' for tests. */
   dbPath?: string;
@@ -137,6 +137,7 @@ export class Control {
 
   constructor(opts: ControlOptions = {}) {
     this.config = ControlConfigSchema.parse({ public_url: 'http://localhost:8640', ...opts.config });
+    const env = opts.env ?? process.env;
     this.clock = opts.clock ?? systemClock;
     this.log = redactingLog(opts.log ?? makeLogger('control'), this.redactor);
     this.periodic = new PeriodicTasks(this.clock, this.log);
@@ -155,7 +156,7 @@ export class Control {
       ? parseKey(opts.encryptionKey, 'encryptionKey')
       : dbPath === ':memory:'
         ? randomBytes(32)
-        : loadSecretKey({ configRef: this.config.encryption_key_ref });
+        : loadSecretKey({ env, configRef: this.config.encryption_key_ref });
     this.secrets = new SecretStore(
       this.db,
       this.clock,
@@ -163,7 +164,7 @@ export class Control {
       this.redactor,
       () => configRefs(this.settings.get(), this.store.projects()),
       (m) => this.log('warn', m),
-      opts.env ?? process.env,
+      env,
     );
     this.githubTokens = new GitHubTokenProvider({
       secrets: this.secrets,
@@ -172,10 +173,7 @@ export class Control {
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });
-    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, {
-      quotaBytes: opts.blobQuotaBytes ?? gbFromEnv('ROVERQA_BLOB_QUOTA_GB', process.env.ROVERQA_BLOB_QUOTA_GB, 50),
-      minFreeBytes: opts.blobMinFreeBytes ?? gbFromEnv('ROVERQA_BLOB_MIN_FREE_GB', process.env.ROVERQA_BLOB_MIN_FREE_GB, 1),
-    });
+    this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts, env));
     this.map = new MapEngine({
       db: this.db,
       embedder: this.embedder,
@@ -296,7 +294,7 @@ export class Control {
       publicUrl: () => this.config.public_url,
       heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
       stopGraceMs: () => this.settings.get().timeouts.stop_grace_ms,
-      supervisorImage: opts.supervisorImage ?? process.env.ROVERQA_HOST_IMAGE,
+      supervisorImage: opts.supervisorImage ?? env.ROVERQA_HOST_IMAGE,
       bus: this.bus,
       log: this.log,
       redact: (text) => this.redactor.string(text),
@@ -311,7 +309,7 @@ export class Control {
       log: this.log,
     });
     this.dashboardDir = opts.dashboardDir ?? null;
-    this.claudeBin = opts.claudeBin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude';
+    this.claudeBin = opts.claudeBin ?? env.ROVERQA_CLAUDE_BIN ?? 'claude';
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
@@ -332,7 +330,7 @@ export class Control {
       dataDir,
       version: controlVersion(),
       fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
-      validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
+      validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin, env),
       githubTokens: this.githubTokens,
     };
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
@@ -484,6 +482,13 @@ export function lockDataDir(dir: string): DataDirLock {
 }
 
 /** A size in GB from an environment variable, in bytes; `fallback` GB when unset. 0 turns the check off. */
+function blobLimits(opts: ControlOptions, env: NodeJS.ProcessEnv): BlobLimits {
+  return {
+    quotaBytes: opts.blobQuotaBytes ?? gbFromEnv('ROVERQA_BLOB_QUOTA_GB', env.ROVERQA_BLOB_QUOTA_GB, 50),
+    minFreeBytes: opts.blobMinFreeBytes ?? gbFromEnv('ROVERQA_BLOB_MIN_FREE_GB', env.ROVERQA_BLOB_MIN_FREE_GB, 1),
+  };
+}
+
 function gbFromEnv(name: string, raw: string | undefined, fallback: number): number {
   const gb = raw === undefined || raw.trim() === '' ? fallback : Number(raw);
   if (!Number.isFinite(gb) || gb < 0) throw new Error(`${name} must be a number of GB (0 = no limit), got "${raw}"`);
