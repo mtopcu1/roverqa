@@ -20,6 +20,7 @@ import { closeWithin, type Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
+import { jobUsageScope, usageRecord } from './util/usage.js';
 import type { VisionCaller } from './vision/client.js';
 import { VisionOutageGuard } from './vision/outage.js';
 
@@ -387,27 +388,18 @@ export class JobRunner {
       model: string | null,
       durationMs: number,
       cost: number | null,
-    ): UsageRecord => ({
-      id: newId('usage'),
-      project_id: a.job.project_id,
-      at: nowIso(),
-      source: 'brain',
-      purpose: 'brain_turn',
-      model: model ?? brainModel,
-      agent_id: this.d.agentId,
-      job_id: a.job.id,
-      session_id: sessionId,
-      persona_id: a.persona.id,
-      step_id: null,
-      vision_endpoint_id: null,
-      input_tokens: usage.input,
-      output_tokens: usage.output,
-      cache_read_tokens: usage.cacheRead,
-      cache_write_tokens: usage.cacheWrite,
-      image_count: 0,
-      duration_ms: Math.max(0, Math.round(durationMs)),
-      cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
-    });
+    ): UsageRecord =>
+      usageRecord(jobUsageScope(a, this.d.agentId, sessionId), {
+        source: 'brain',
+        purpose: 'brain_turn',
+        model: model ?? brainModel,
+        input: usage.input,
+        output: usage.output,
+        cacheRead: usage.cacheRead,
+        cacheWrite: usage.cacheWrite,
+        ms: durationMs,
+        costUsd: cost,
+      });
     const flushUsage = () => {
       const p = meter.flush();
       if (p) link.sendDurable('usage', { records: [brainRecord(p.usage, p.model, 0, null)] });

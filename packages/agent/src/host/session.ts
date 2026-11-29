@@ -37,6 +37,7 @@ import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
+import { usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
@@ -396,27 +397,17 @@ export class SessionHost {
     ms: number,
     calls = 1,
   ): UsageRecord {
-    return {
-      id: newId('usage'),
-      project_id: this.ctx.projectId,
-      at: nowIso(),
+    return usageRecord(this.ctx, {
       source: 'vision',
       purpose,
       model: this.ctx.visionModel,
-      agent_id: this.ctx.agentId,
-      job_id: this.ctx.jobId,
-      session_id: this.ctx.sessionId,
-      persona_id: this.ctx.personaId,
-      step_id: stepId,
-      vision_endpoint_id: this.ctx.visionEndpointId,
-      input_tokens: tokens.input,
-      output_tokens: tokens.output,
-      cache_read_tokens: 0,
-      cache_write_tokens: 0,
-      image_count: calls,
-      duration_ms: Math.max(0, Math.round(ms)),
-      cost_usd: null,
-    };
+      input: tokens.input,
+      output: tokens.output,
+      images: calls,
+      ms,
+      stepId,
+      visionEndpointId: this.ctx.visionEndpointId,
+    });
   }
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
