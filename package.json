@@ -29,6 +29,7 @@
     "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint",
     "docs:gen": "tsx --conditions=@roverqa/source scripts/docs/gen.ts",
     "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check",
+    "docs:test": "vitest run scripts/docs",
     "docs:review-dates": "node scripts/docs/review-dates.mjs"
   },
   "devDependencies": {
