@@ -2,7 +2,15 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import {
+  type AgentSession,
+  boundedMs,
+  errorMessage,
+  type JobAssignment,
+  MAX_STOP_GRACE_MS,
+  MCP_TOOL_NAMES,
+  type UsageRecord,
+} from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { claudeEnv } from './brain/claude.js';
 import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
@@ -17,7 +25,7 @@ import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
 import { closeWithin, type Hands } from './runtime/hands.js';
-import { boundedMs, graceElapsed, MAX_STOP_GRACE_MS } from './timeouts.js';
+import { graceElapsed } from './timeouts.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
