@@ -82,6 +82,7 @@ Reference for contributors and coding agents. SPEC §17 leaves these details to 
 | # | Decision | Reason |
 |---|---|---|
 | GE1 | **"Can't reach GitHub" only for real network failures:** a connection, DNS, proxy or TLS error code, or a timeout. Any other error, such as a `TypeError` in control's own code, is a 500 with the error in control's log. A 2xx answer whose body isn't JSON is a `GitHubError` ("unexpected response"). [`control/src/github/errors.ts`, `control/src/github/client.ts`] | Before, every `TypeError` read as a network problem, and a non-JSON answer failed later as a `TypeError`. The user was told to check the network for a bug or a proxy page. |
+| GE2 | **One way to call GitHub for a project.** `GitHubTokenProvider.client(target)` and `.request(target, …)` resolve the token per request (app installation token, else the PAT) and, when GitHub rejects an installation token (401), mint a new one and send once more. The issue filer, the test issue, the status route and the Health check all use them, over one transport (`githubFetch` and `githubApiBase`; the Health-only `githubApi` is gone). [`control/src/github/token.ts`] | Each path reached GitHub its own way: after a token was revoked, only filing recovered; the test issue and the status said to reconnect, and Health used another transport and could blame the network. |
 
 ## Runs, claims, defaults
 

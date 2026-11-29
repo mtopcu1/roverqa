@@ -7,16 +7,15 @@
 //      secret store);
 //   3. otherwise a ControlError('unavailable') that says what to set up.
 //
-// The issue filer only knows a synchronous `resolveSecret(ref)` and a fetch. `filerDeps()` bridges it: while an app
-// is connected, resolveSecret hands out a placeholder, and the wrapping fetch swaps it for a real token (picked by
-// the repo in the request URL) right before the request leaves control. The placeholder never reaches GitHub.
+// Everything that calls GitHub for a project goes through `client(target)` or `request(target, …)`: one transport,
+// the token resolved per request, one re-mint when GitHub rejects an installation token.
 
 import type { ProjectConfig } from '@roverqa/shared';
 import type { Redactor } from '../credentials/redact.js';
 import { ControlError } from '../util/errors.js';
 import { type AppCredentials, type AppSecretStore, readAppCredentials } from './app/credentials.js';
 import { appJwt } from './app/jwt.js';
-import { type FetchLike, githubFetch } from './client.js';
+import { type FetchLike, type FetchResult, GitHubClient, githubFetch } from './client.js';
 import { noGitHubRepo } from './errors.js';
 
 export interface GitHubAuth {
@@ -44,6 +43,7 @@ export interface TokenProviderDeps {
 export const REFRESH_MARGIN_MS = 5 * 60_000;
 /** Remember which installation serves a repo for this long. */
 const INSTALLATION_TTL_MS = 60 * 60_000;
+/** What a client built by `client()` carries instead of a token; the transport puts the real one in. */
 const PLACEHOLDER = 'roverqa-github-app:';
 
 export class GitHubTokenProvider {
@@ -192,32 +192,44 @@ export class GitHubTokenProvider {
     return auth;
   }
 
-  // -------------------------------------------------------------------------------------- the issue filer's view
+  // ------------------------------------------------------------------------------------ the one way to call GitHub
 
   /**
-   * `resolveSecret` and `fetch` for the IssueFiler. With an app connected, resolveSecret returns a placeholder and
-   * the fetch resolves the real token (app, else PAT) per request; without one, both behave as before.
+   * A REST client for a repo. Every request resolves the token right before it leaves control (app installation
+   * token, else the PAT behind `token_ref`) and, when GitHub rejects an installation token (401: revoked or
+   * rotated), mints a fresh one and sends it once more. The filer, the test issue, the status route and the Health
+   * check all reach GitHub through this.
    */
-  filerDeps(inner: FetchLike): { resolveSecret: (ref: string) => string | null; fetch: FetchLike } {
-    return {
-      resolveSecret: (ref) => (this.appConnected() ? `${PLACEHOLDER}${ref}` : this.d.secrets.resolve(ref)),
-      fetch: async (url, init) => {
-        const auth = init.headers.authorization ?? '';
-        if (!auth.startsWith(`Bearer ${PLACEHOLDER}`)) return inner(url, init);
-        const ref = auth.slice(`Bearer ${PLACEHOLDER}`.length);
-        const m = /\/repos\/([^/]+)\/([^/?#]+)/.exec(url);
-        if (!m) throw new ControlError('internal', 'GitHub request without a repo in its path');
-        const repo = `${m[1]}/${m[2]}`;
-        const send = async () => {
-          const t = await this.forTarget({ repo, token_ref: ref });
-          return { t, res: await inner(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${t.token}` } }) };
-        };
-        const first = await send();
-        if (first.res.status !== 401 || first.t.kind !== 'app') return first.res;
-        // A revoked or rotated installation token: mint a fresh one once.
-        this.invalidate(repo);
-        return (await send()).res;
-      },
+  client(gh: Target): GitHubClient {
+    return new GitHubClient(`${PLACEHOLDER}${gh.token_ref}`, gh.repo, this.transport(gh), this.d.apiBase);
+  }
+
+  /** One request to `path` (under the API base) for a repo, through the same transport; with the auth it used. */
+  async request(gh: Target, method: string, path: string, timeoutMs?: number): Promise<{ auth: GitHubAuth; res: FetchResult }> {
+    let auth: GitHubAuth | null = null;
+    const res = await githubFetch(
+      this.transport(gh, (a) => {
+        auth = a;
+      }),
+      `${this.d.apiBase}${path}`,
+      { method, token: `${PLACEHOLDER}${gh.token_ref}` },
+      timeoutMs,
+    );
+    return { auth: auth!, res };
+  }
+
+  /** The fetch behind `client` and `request`: the real token per request, one re-mint on a rejected app token. */
+  private transport(gh: Target, onAuth?: (auth: GitHubAuth) => void): FetchLike {
+    return async (url, init) => {
+      const send = async () => {
+        const auth = await this.forTarget(gh);
+        onAuth?.(auth);
+        return { auth, res: await this.d.fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${auth.token}` } }) };
+      };
+      const first = await send();
+      if (first.res.status !== 401 || first.auth.kind !== 'app') return first.res;
+      this.invalidate(gh.repo);
+      return (await send()).res;
     };
   }
 }

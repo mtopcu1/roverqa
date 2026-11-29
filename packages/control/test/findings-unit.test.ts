@@ -911,9 +911,8 @@ describe('issue format after the repro cause analysis', () => {
       const gh = new GitHubMock();
       gh.issues.push({ number: 1, title: 't', body, labels, state: 'open' });
       const filer = new IssueFiler({
-        resolveSecret: () => 'test-token',
+        github: { client: (g) => new GitHubClient('test-token', g.repo, gh.fetch), forTarget: async () => ({}) as never },
         readBlob: () => Buffer.from('png'),
-        fetch: gh.fetch,
         now: () => new Date('2026-11-25T10:00:00.000Z'),
       });
       return { gh, filer };

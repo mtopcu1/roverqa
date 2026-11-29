@@ -1,10 +1,9 @@
-// The GitHub token provider: app installation token → PAT → unavailable, the token cache, the JWT, and the bridge
-// that lets the issue filer use installation tokens. GitHub is mocked (helpers/github-app-mock.ts); no network.
+// The GitHub token provider: app installation token → PAT → unavailable, the token cache, the JWT, and the one
+// client every GitHub call goes through. GitHub is mocked (helpers/github-app-mock.ts); no network.
 import type { ProjectConfig } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAppSecret } from '../src/github/app/credentials.js';
 import { appJwt } from '../src/github/app/jwt.js';
-import { GitHubClient } from '../src/github/client.js';
 import { ManualClock } from '../src/util/clock.js';
 import { ControlError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
@@ -138,13 +137,10 @@ describe('getGitHubToken: cache', () => {
   });
 });
 
-describe('issue filer bridge', () => {
+describe('one client per repo', () => {
   it('sends installation tokens for repo calls and never the placeholder', async () => {
     const { tokens, project, gh } = setup({ app: true, pat: null });
-    const deps = tokens.filerDeps(gh.fetch);
-    const ref = deps.resolveSecret(project.github!.token_ref)!;
-    const client = new GitHubClient(ref, project.github!.repo, deps.fetch);
-    const issue = await client.createIssue({ title: 'T', body: 'B', labels: [] });
+    const issue = await tokens.client(project.github!).createIssue({ title: 'T', body: 'B', labels: [] });
     expect(issue.number).toBe(1);
     const repoCalls = gh.calls.filter((c) => c.path.startsWith('/repos/') && !c.path.endsWith('/installation'));
     expect(repoCalls.map((c) => c.auth)).toEqual(['Bearer ghs_fake_1']);
@@ -153,8 +149,7 @@ describe('issue filer bridge', () => {
 
   it('re-mints once when GitHub rejects a cached installation token', async () => {
     const { tokens, project, gh } = setup({ app: true });
-    const deps = tokens.filerDeps(gh.fetch);
-    const client = new GitHubClient(deps.resolveSecret('env:GITHUB_TOKEN')!, project.github!.repo, deps.fetch);
+    const client = tokens.client(project.github!);
     await client.createIssue({ title: 'one', body: '', labels: [] });
     gh.revoked.add(gh.minted[0]!);
     await client.createIssue({ title: 'two', body: '', labels: [] });
@@ -162,10 +157,14 @@ describe('issue filer bridge', () => {
     expect(gh.repo.issues.map((i) => i.title)).toEqual(['one', 'two']);
   });
 
-  it('without an app it is the plain PAT path', async () => {
-    const { tokens, gh } = setup();
-    const deps = tokens.filerDeps(gh.fetch);
-    expect(deps.resolveSecret('env:GITHUB_TOKEN')).toBe('test-token');
-    expect(deps.resolveSecret('env:MISSING')).toBeNull();
+  it('without an app it is the plain PAT path, and a missing PAT is a clear error', async () => {
+    const { tokens, project, gh } = setup();
+    const { auth, res } = await tokens.request(project.github!, 'GET', `/repos/${project.github!.repo}`);
+    expect(auth.kind).toBe('pat');
+    expect(res.ok).toBe(true);
+    expect(gh.calls.at(-1)?.auth).toBe('Bearer test-token');
+    await expect(tokens.request({ ...project.github!, token_ref: 'env:MISSING' }, 'GET', '/repos/x/y')).rejects.toThrow(
+      /no GitHub credentials/,
+    );
   });
 });
