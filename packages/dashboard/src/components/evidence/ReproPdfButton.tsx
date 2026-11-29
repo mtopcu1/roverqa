@@ -21,7 +21,7 @@ async function buildFixturePdf(
   cover: { area: string | null; screen: string | null; run: string | null },
   appendix: readonly AppendixStep[] | null = null,
 ): Promise<Blob> {
-  const { buildReproPdf } = await import('../../../../control/src/github/repro-pdf.js');
+  const { buildReproPdf } = await import('@roverqa/shared/repro-pdf');
   const shas = new Set(steps.flatMap((s) => [s.image?.sha256, s.before?.sha256]).filter((x): x is string => !!x));
   const bytes = new Map<string, Uint8Array>();
   await Promise.all(

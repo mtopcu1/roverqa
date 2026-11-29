@@ -75,6 +75,13 @@ export class RawStore {
     if (!r) throw notFound('job', id);
     return jobFromRow(r);
   }
+  /** The job's stored container output (Job.output_tail): kept out of `job()`, which job lists and the hub use. */
+  jobOutputTail(id: string): string | null {
+    return one<{ output_tail: string | null }>(this.db, 'SELECT output_tail FROM jobs WHERE id = ?', id)?.output_tail ?? null;
+  }
+  setJobOutputTail(id: string, tail: string): void {
+    this.db.prepare('UPDATE jobs SET output_tail = ? WHERE id = ?').run(tail, id);
+  }
   jobsOfRun(runId: string): Job[] {
     return all<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);
   }

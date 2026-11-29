@@ -3,11 +3,10 @@
 // blob, and again before every decode (layout signature, repro PDF), so a small upload can't exhaust its memory.
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-import { evidenceSteps } from '@roverqa/shared';
+import { evidenceSteps, imageWithinLimits, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from '@roverqa/shared';
+import { buildReproPdf } from '@roverqa/shared/repro-pdf';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { imageWithinLimits, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from '../src/blobs.js';
-import { buildReproPdf } from '../src/github/repro-pdf.js';
 import { visualSignature } from '../src/map/visual.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';

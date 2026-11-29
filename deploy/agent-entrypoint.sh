@@ -20,6 +20,10 @@ if [ "$(id -u)" = 0 ]; then
   # A volume created by an older image keeps its old mode: the buffer (outbox, screenshots) is the agent's only.
   BUFFER="${ROVERQA_BUFFER_DIR:-/var/lib/roverqa/buffer}"
   if [ -d "$BUFFER" ]; then chown node:node "$BUFFER" && chmod 0700 "$BUFFER"; fi
+  # Midscene's logs hold typed values: a dir only the agent can write, never the /tmp it shares with the app.
+  ROVERQA_MIDSCENE_DIR="${ROVERQA_MIDSCENE_DIR:-/var/lib/roverqa/midscene}"
+  mkdir -p "$ROVERQA_MIDSCENE_DIR" && chown node:node "$ROVERQA_MIDSCENE_DIR" && chmod 0700 "$ROVERQA_MIDSCENE_DIR"
+  export ROVERQA_MIDSCENE_DIR
   exec env HOME=/home/node USER=node LOGNAME=node \
     setpriv --reuid=node --regid=node --init-groups --no-new-privs --bounding-set=-all -- roverqa-agent "$@"
 fi

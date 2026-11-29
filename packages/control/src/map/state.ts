@@ -89,6 +89,31 @@ export interface Decision {
   unexpected: boolean;
 }
 
+interface Scored extends Candidate {
+  sc: ScreenState;
+  area: boolean;
+  overlay: boolean;
+  /** Same full key (normalised area and overlay, same kind for pages) as one of the screen's canonicals. */
+  full: boolean;
+}
+
+/** Text similarity after the cross-area penalty. */
+function effectiveSimilarity(c: Scored, crossPenalty: number): number {
+  return c.similarity - (c.area ? 0 : crossPenalty);
+}
+
+/**
+ * Grey zone: same full key, text between the floor and the match threshold. Clearly different layouts are not a
+ * doubt (a new screen): a screenshot below `visual_doubt_floor` rules the screen out.
+ */
+function greyZone(scored: Scored[], cfg: MatchConfig): Candidate[] {
+  const doubtFloor = cfg.visual_doubt_floor ?? V3_DEFAULTS.visual_doubt_floor;
+  return scored
+    .filter((c) => c.full && c.similarity >= cfg.grey_zone_floor && (c.visual == null || c.visual >= doubtFloor))
+    .slice(0, cfg.grey_zone_candidates)
+    .map((c) => ({ screen_id: c.screen_id, similarity: c.similarity, visual: c.visual ?? null }));
+}
+
 export class MatchState {
   readonly screens = new Map<string, ScreenState>();
   readonly members = new Map<string, MemberState>();
@@ -197,34 +222,8 @@ export class MatchState {
         return finish({ ...base, screen_id: predicted.id, method: 'route_prediction', similarity: s, outcome: 'matched' });
     }
 
-    // Candidates: every screen with an overlay open iff this observation has one. The area is a hint: another area
-    // costs `cross_area_penalty` of text similarity and needs the same layout.
-    interface Scored extends Candidate {
-      sc: ScreenState;
-      area: boolean;
-      overlay: boolean;
-      full: boolean;
-    }
-    const scored: Scored[] = [];
-    for (const sc of this.screens.values()) {
-      if (!this.sameOverlayPresence(sc, obs.key)) continue;
-      const overlay = this.sameOverlay(sc, obs.key);
-      // An overlay is its name: another dialog over the same page looks the same in the screenshot.
-      if (obs.key.overlay != null && !overlay) continue;
-      const area = this.sameArea(sc, obs.key);
-      scored.push({
-        screen_id: sc.id,
-        similarity: this.similarity(sc, obs.vec),
-        visual: this.visualSimilarity(sc, obs.visual),
-        sc,
-        area,
-        overlay,
-        full: area && overlay && (obs.key.overlay != null || this.sameFullKey(sc, obs.key)),
-      });
-    }
-    const effective = (c: Scored) => c.similarity - (c.area ? 0 : crossPenalty);
-    scored.sort((a, b) => effective(b) - effective(a) || (a.screen_id < b.screen_id ? -1 : 1));
-    const strip = (c: Scored): Candidate => ({ screen_id: c.screen_id, similarity: c.similarity, visual: c.visual ?? null });
+    const scored = this.score(obs, crossPenalty);
+    const effective = (c: Scored) => effectiveSimilarity(c, crossPenalty);
     const matched = (c: Scored, method: Decision['method']) =>
       finish({ ...base, screen_id: c.screen_id, method, similarity: c.similarity, outcome: 'matched' });
 
@@ -266,14 +265,11 @@ export class MatchState {
     const best = scored.find((c) => c.area && c.overlay && (c.visual == null || c.full || c.visual >= doubtFloor));
     if (best && best.similarity >= cfg.match_threshold) return matched(best, 'embedding');
 
-    // 4. Grey zone: same full key, text between the floor and the match threshold. Clearly different layouts are not
-    // a doubt (a new screen); the rest go to the agent's vision check.
-    const candidates = scored
-      .filter((c) => c.full && c.similarity >= cfg.grey_zone_floor && (c.visual == null || c.visual >= doubtFloor))
-      .slice(0, cfg.grey_zone_candidates);
+    // 4. Grey zone (`greyZone`): the rest go to the agent's vision check.
+    const candidates = greyZone(scored, cfg);
     if (candidates.length > 0) {
       const top = candidates[0]!;
-      const cands = candidates.map(strip);
+      const cands = candidates;
       if (hint?.grey_choice === 'none')
         return finish({ ...base, candidates: cands, screen_id: null, method: 'new', similarity: null, outcome: 'new' });
       if (hint?.grey_choice === 'candidate' && hint.grey_choice_anchor_observation_id) {
@@ -300,6 +296,40 @@ export class MatchState {
       });
     }
     return finish({ ...base, screen_id: null, method: 'new', similarity: null, outcome: 'new' });
+  }
+
+  /**
+   * The grey-zone candidates of an observation against the current screens, best first: what `decide` weighs in its
+   * last step. The identify answer asks the agent about exactly these (one rule, so the two never drift apart).
+   */
+  greyZoneCandidates(obs: Pick<ObsInput, 'key' | 'vec' | 'visual'>, cfg: MatchConfig): Candidate[] {
+    return greyZone(this.score(obs, cfg.cross_area_penalty ?? V3_DEFAULTS.cross_area_penalty), cfg);
+  }
+
+  /**
+   * Every screen with an overlay open iff this observation has one, scored and sorted best first. The area is a hint:
+   * another area costs `cross_area_penalty` of text similarity (and, in `decide`, needs the same layout).
+   */
+  private score(obs: Pick<ObsInput, 'key' | 'vec' | 'visual'>, crossPenalty: number): Scored[] {
+    const scored: Scored[] = [];
+    for (const sc of this.screens.values()) {
+      if (!this.sameOverlayPresence(sc, obs.key)) continue;
+      const overlay = this.sameOverlay(sc, obs.key);
+      // An overlay is its name: another dialog over the same page looks the same in the screenshot.
+      if (obs.key.overlay != null && !overlay) continue;
+      const area = this.sameArea(sc, obs.key);
+      scored.push({
+        screen_id: sc.id,
+        similarity: this.similarity(sc, obs.vec),
+        visual: this.visualSimilarity(sc, obs.visual),
+        sc,
+        area,
+        overlay,
+        full: area && overlay && (obs.key.overlay != null || this.sameFullKey(sc, obs.key)),
+      });
+    }
+    const effective = (c: Scored) => effectiveSimilarity(c, crossPenalty);
+    return scored.sort((a, b) => effective(b) - effective(a) || (a.screen_id < b.screen_id ? -1 : 1));
   }
 
   /**
