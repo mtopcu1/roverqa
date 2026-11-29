@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-25
+reviewed: 2026-11-29
 ---
 
 # Brand
@@ -56,9 +56,9 @@ The default palette is **Mission**. The dashboard reads these as CSS variables f
 | `--status-danger` | `#FF6B6B` | Errors, bugs |
 | `--status-violet` | `#B69CFF` | Fourth series, personas |
 
-Alternative palettes (become dashboard themes):
+The four dashboard themes, picked in **Settings → Appearance** (`[data-theme]` blocks in `tokens.css`):
 
-| Palette | Background | Surface | Border | Text | Muted | Accent | Second | Warn | Danger |
+| Theme | Background | Surface | Border | Text | Secondary | Accent | Second | Warn | Danger |
 |---|---|---|---|---|---|---|---|---|---|
 | Mission | `#0E1014` | `#161920` | `#2A2F3A` | `#E7E9EE` | `#9AA1B0` | `#4ADE9B` | `#6CB6FF` | `#F5B14C` | `#FF6B6B` |
 | Mars | `#141110` | `#1E1917` | `#352C27` | `#F2E9E1` | `#B3A69B` | `#F0783C` | `#F2C46D` | `#F2C46D` | `#FF6B6B` |
@@ -101,7 +101,7 @@ flowchart LR
 
 ## Demo images and clips
 
-The README and docs show stills and short silent clips of the dashboard: the live feed, the map growing, a finding becoming an issue, Settings and the themes. [images/README.md](images/README.md) lists each one.
+The README and docs show stills and short silent clips of the dashboard, one per step of the README tour. [images/README.md](images/README.md) lists each one.
 
 | Rule | Value |
 |---|---|

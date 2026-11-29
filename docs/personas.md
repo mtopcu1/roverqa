@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-26
+reviewed: 2026-11-29
 ---
 
 # Personas
@@ -8,26 +8,33 @@ A persona is someone the agent pretends to be: a short prompt, plus habits the b
 
 Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses the persona while it explores).
 
+<img src="images/personas.png" width="800" alt="Personas page: the preset cast as cards with picture, name, style and habits">
+
+Open a persona, read its habits, edit it:
+
+<!-- clip:personas -->
+
 ## The preset cast
 
 | Persona | Id | Style | Screen | Habits |
 |---|---|---|---|---|
 | Walter, 78 · Tech novice | `per_grandpa` | Explorer | 1366×768 | Double-clicks links, ignores icon-only buttons, zooms to 150 %, gets lost after pop-ups |
-| Mia, 3 · Chaos | `per_toddler` | Adversarial | 820×1180 | Random taps, mashes one button, drags things around, goes back and forth |
-| Jayden, 16 · Impatient | `per_teen` | Explorer | 390×844 | Skips onboarding, clicks while loading, spams Back, never reads error messages |
+| Mia, 3 · Chaos | `per_toddler` | Adversarial | 820×1180 | Random taps, mashes one button repeatedly, drags things around, goes back and forth |
+| Jayden, 16 · Impatient | `per_teen` | Explorer | 390×844 | Skips onboarding, clicks while loading, spams the back button, never reads error messages |
 | Aisha, 38 · Busy parent | `per_parent` | Explorer | 390×844 | Leaves forms half-filled, switches tabs mid-task, returns after a break, uses one hand |
 | Kenji, 31 · Power user | `per_power` | Explorer | 1440×900 | Keyboard shortcuts, bulk edits, many tabs, combines filters and sorting |
 | Sofia, 45 · Admin | `per_admin` | Explorer | 1280×720 | Invites people, changes roles, edits settings |
-| Daniel, 29 · Keyboard only | `per_keyboard` | Explorer | 1280×720 | Tabs through everything, only Enter and Space, checks the focus outline |
+| Daniel, 29 · Keyboard only | `per_keyboard` | Explorer | 1280×720 | Tabs through everything, only Enter and Space, checks the focus outline, reads labels, not colours |
 | Priya, 24 · International | `per_intl` | Explorer | 1280×720 | Unicode names, DD/MM dates, very long words, right-to-left text |
 | Max, 27 · Saboteur | `per_saboteur` | Adversarial | 1280×720 | Pastes 10,000 characters, special characters, double submits, empty forms |
-| Tom, 52 · Small business | `per_owner` | Explorer | 1366×768 | Slow network, small screen, exports and prints, many windows open |
+| Tom, 52 · Small business | `per_owner` | Explorer | 1366×768 | Slow network, small screen, exports and prints, keeps many windows open |
 
 - **Style** is `act_granularity`: Explorer = `coarse` (short goals per step), Adversarial = `fine` (one action per step).
 - The full prompts are in `packages/shared/src/persona-presets.ts`.
+- A persona card shows the picture, name, style, tagline, whether it runs now, and up to 4 habits as chips.
 
 > [!NOTE]
-> The cast is seeded only when a new project is created **without** personas. Existing projects keep theirs. To add a preset back, press **New persona** and pick it under **Start from a preset**.
+> The cast is seeded only when a new project is created **without** personas (or with an empty list). Existing projects keep theirs. To add a preset back, press **New persona** (the card reads "Pick from the preset cast of 10 or start blank") and pick it under **Preset cast of 10**. A project with no personas shows **Choose from the preset cast**.
 
 ## What a persona has
 
@@ -43,7 +50,7 @@ Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses
 | `tagline` | `""` | The line under the name, e.g. `78 · Tech novice`. Display only: the brain never sees it |
 
 > [!WARNING]
-> **Screen sizes are window sizes only.** Tablet (820×1180) and Phone (390×844) make the browser window that size, so the app shows its narrow layout. The browser is still a desktop browser: mouse clicks, no touch events, a desktop user agent. Apps that check the user agent or need touch won't show their mobile behaviour.
+> **Screen sizes are window sizes only.** The editor offers **Tablet** (820×1180), **Phone** (390×844) and **Custom**. Tablet and Phone make the browser window that size, so the app shows its narrow layout. The browser is still a desktop browser: mouse clicks, no touch events, a desktop user agent. Apps that check the user agent or need touch won't show their mobile behaviour.
 
 > [!NOTE]
 > **Screenshots have a size limit.** Control stores and reads screenshots up to 8192 px a side and 40 megapixels, and refuses bigger ones. The limit applies to the screenshot's pixels: the viewport times `device_scale_factor` on each side. Every preset (scale 1) is far below it. 3840×2160 works up to scale 2; at scale 3 its screenshots are refused and the agent logs `control refused blob`.
@@ -74,7 +81,7 @@ Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses
    - `<PROMPT>`: who this user is, in two or three sentences.
    - `<HINT>`: one habit per entry, e.g. "pastes 10,000 characters into search".
 
-3. Run agents as one persona: **▶ Launch** on its card opens the Launch sheet with only that persona ticked.
+3. Run agents as one persona: **▶ Launch** on its card opens the Launch sheet with only that persona, at 1 agent.
 
 ## Check it works
 
@@ -88,8 +95,8 @@ You should see one entry per persona: its runs, confirmed bugs and whether it ru
 
 | Problem | Fix |
 |---|---|
-| A new project has only one persona | The request sent `personas`; the cast is seeded only when none are given. Add presets with **New persona → Start from a preset**. |
-| An existing project still has the old personas | Expected: existing projects are not changed. Add presets with **New persona → Start from a preset**. |
+| A new project has only one persona | The request sent `personas`; the cast is seeded only when none are given. Add presets with **New persona → Preset cast of 10**. |
+| An existing project still has the old personas | Expected: existing projects are not changed. Add presets with **New persona → Preset cast of 10**. |
 | The agent ignores the habits | Habits are hints, not rules. Put must-do behaviour in the prompt itself. |
 | The phone persona doesn't get the mobile site | The app picks it by user agent or touch support, which the agent doesn't fake. See the warning above. |
 | `400` with `avatar` in the message | Use one of the ten keys in the table above, or `null`. |

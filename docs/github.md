@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Connect GitHub
@@ -39,14 +39,14 @@ sequenceDiagram
 ## Before you start
 
 - Rover running, logged in to the dashboard as admin.
-- A repo for the issues, set in **Settings → GitHub & issues → Issues** (`<OWNER>/<REPO>`).
+- A repo for the issues, set in **Settings → GitHub & issues**, the card **Issues · …** (followed by the project name): **Connect a repo**, then **Repository (owner/name)** = `<OWNER>/<REPO>`, then **Save**.
 - Open the dashboard at the address you'll keep using (e.g. `http://localhost:8640` or your tailnet name). GitHub sends you back to that address.
 
 ## Steps
 
 1. **Start.** In the dashboard, open **Settings → GitHub & issues**. The **Connection** card says **Not connected** or **Using personal token**.
-   - **App name**: prefilled `Rover QA (<project>)`. GitHub needs app names to be unique, so change it if GitHub says the name is taken.
-   - **Organization**: leave empty for your own account, or enter an org you administer.
+   - **App name (must be unique on GitHub)**: prefilled `Rover QA (<project>)`. GitHub needs app names to be unique, so change it if GitHub says the name is taken.
+   - **Organization (optional)**: leave empty for your own account, or enter an org you administer.
 
    Click **Connect GitHub**.
 
@@ -62,7 +62,7 @@ sequenceDiagram
 
    `<APP_NAME>` is your app's URL name; `<OWNER>/<REPO>` is the issues repo.
 
-5. **Send a test issue.** Click **Send test issue**. Rover files "Rover QA connection test" in the repo, closes it at once and shows the link.
+5. **Send a test issue.** Click **Send test issue** (shown once a repo is set and Rover has an app or a token). Rover files "Rover QA connection test" in the repo, closes it at once and shows the link.
 
 ## Check it works
 
@@ -93,7 +93,7 @@ No webhooks: Rover checks your issues every 10 minutes instead.
 
 ## Use a personal access token instead
 
-1. On **Settings → GitHub & issues**, open **Use a personal access token instead** and click **Create a fine-grained token on GitHub**. The link pre-fills **Issues: Read and write**, **Contents: Read and write** and **Metadata: Read**. Under **Repository access**, pick the repo, then **Generate token**.
+1. On **Settings → GitHub & issues**, open **Use a personal access token instead** (shown once a repo is connected) and click **Create a fine-grained token on GitHub**. The link pre-fills **Issues: Read and write**, **Contents: Read and write** and **Metadata: Read**. Under **Repository access**, pick the repo, then **Generate token**.
 2. Paste the token into the field below the link and click **Save token**. It's stored as the secret the project uses (`GITHUB_TOKEN` by default), write-only.
 3. Click **Check token**. You should see `… via personal token secret:GITHUB_TOKEN` and `token scope OK`.
 
@@ -107,7 +107,7 @@ When an app is connected, Rover uses the app. The token is the fallback, e.g. wh
 > [!WARNING]
 > Disconnect only forgets the app on control's side. Until you uninstall or delete it on GitHub, the app (and anyone with its key) still has access to the repos it's installed on.
 
-To rotate the key without changing anything else: **Reconnect** creates a new app. Then delete the old one on GitHub.
+To rotate the key without changing anything else: **Reconnect**, then **Create a new app on GitHub**, creates a new app. Then delete the old one on GitHub.
 
 ## Troubleshooting
 

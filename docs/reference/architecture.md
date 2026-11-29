@@ -52,7 +52,7 @@ Screenshots go from the agent to the vision model and to control's blob store. T
 - **Derived (recomputable):** screens, `screen_members` (observation → screen), transitions (edges), flows, uncertain pairs. Each row carries the `derivation_id` that wrote it.
 - **Recompute** = clear the derived tables, replay observations in capture order through the matcher, then apply corrections. Corrections are anchored on observation ids, so they survive. `map_version` tells the dashboard to refetch.
 
-SQLite schema: `packages/control/migrations/0001_init.sql`. Vectors live in sqlite-vec `vec0` tables (`vec_observations`, `vec_flow_intents`, `vec_findings`), partitioned by project. Their rowids match the owning tables.
+SQLite schema: `packages/control/migrations/` (`0001_init.sql`, then the numbered migrations after it). Vectors live in sqlite-vec `vec0` tables (`vec_observations`, `vec_flow_intents`, `vec_findings`), partitioned by project. Their rowids match the owning tables.
 
 ## Findings flow
 
@@ -90,4 +90,4 @@ The route table `API_ROUTES` in `shared/src/api.ts` drives control's handlers, t
 
 ## Fixtures
 
-`packages/shared/fixtures/taskboard/` is a synthetic dataset of a made-up task-tracker app: 3 runs, ~160 steps, 15 screens, 6 flows, 3 findings (filed, confirmed, suspect), corrections, uncertain pairs, claims and usage. The placeholder PNGs (`fixtures/blobs/`) are generated rectangles with labels. `pnpm gen` regenerates the fixtures deterministically, and tests validate every file against the schemas and check that references between files resolve.
+`packages/shared/fixtures/taskboard/` is a synthetic dataset of a made-up task-tracker app: 3 runs, ~160 steps, 15 screens, 6 flows, 6 findings (filed, confirmed, suspect), corrections, uncertain pairs, claims and usage. The placeholder PNGs (`fixtures/blobs/`) are generated rectangles with labels. `pnpm gen` regenerates the fixtures deterministically, and tests validate every file against the schemas and check that references between files resolve.

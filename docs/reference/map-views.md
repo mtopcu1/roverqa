@@ -25,7 +25,7 @@ The tab, the selected screen and the Flows filters live in the URL, so every vie
 flowchart LR
   M["getMap<br/>screens + transitions"] --> D["derive.ts"]
   S["session steps<br/>(Flows only)"] --> D
-  F["findings<br/>(repro paths)"] --> D
+  F["listFindings + listFindingPaths<br/>(Flows only)"] --> FV
   D --> SV["ScreensView<br/>layoutScreens"]
   D --> FV["FlowsView<br/>flow-model.ts, journeyLanes"]
   SV --> C["ScreenCard"]
@@ -67,32 +67,31 @@ The tab has two sections, findings first:
 | Section | Lanes | Default |
 |---|---|---|
 | **Findings** | One per finding, filtered by the chips or the picker | Open, Confirmed + Filed |
-| **Agent journeys (N)** | One per agent session, cut at each `route_to`, so one lane = heading for one picked target | Collapsed. Run, agent and persona filters inside |
+| **Agent journeys (N)** | One per segment of an agent session: the session is cut at each `route_to`, so one lane = heading for one picked target. A segment that never leaves one screen is dropped | Collapsed. Run, agent and persona filters inside |
 
 ### Finding lanes
 
-A finding's lane shows the path of its repro layer ([findings.md](../findings.md#shortest-repro-path)), with the layer badge in its head. `findingLane` in `components/map/flow-model.ts` picks it from `reproPaths`:
+A finding's lane shows the direct path of its repro layer ([findings.md](../findings.md#shortest-repro-path)), with the layer badge in its head (a finding without one shows its status badge). `findingLane` in `components/map/flow-model.ts` builds it from the finding's `short` and `full` paths (`listFindingPaths`):
 
-| Analysis | Lane shows | Behind it |
+| Analysis | Lane shows | Under it |
 |---|---|---|
-| Done: Direct, Recorded or Inferred cause | The short path | The full journey, faded. Steps on the short path stay bright; hover or focus brightens the rest |
-| Done: Cause not found | The full path | Nothing: it is already the full path |
-| Not analysed yet, or still running | The finding's `repro_path` | Nothing |
-| No path yet (suspect) | "No repro path recorded yet." | Nothing |
+| Done: Direct, Recorded or Inferred cause | The direct path; the head reads `direct path · <N> of <M> steps` | **Full path (M steps)**, collapsed. Opened, steps on the direct path stay bright and the rest are faded; hover or focus brightens them |
+| Done: Cause not found | "Cause not found: no shorter path reproduced this bug. The full path below is the only known repro." | **Full path (M steps)**, collapsed |
+| Not analysed yet, still running, or no analysis (suspect, in repro) | The finding's [status line](../findings.md#the-status-line); the head reads `direct path not computed yet` | **Full path (M steps)**, collapsed, when a path was recorded; otherwise the line adds "no repro path recorded yet" |
 
-**Analyse** in the head of a lane not analysed yet runs the `analyze_repro` finding action. **Open** goes to the finding.
+The full path is the analysis' full path, else the recorded `repro_path`. **Analyse** shows on a confirmed or filed finding that was not analysed yet (or whose analysis stopped with an error) and runs the `analyze_repro` finding action. **Open** goes to the finding.
 
 ### Filter chips and picker
 
 | Row | Chips | Covers |
 |---|---|---|
-| Status | Confirmed, Filed, In repro, Not reproduced, Rejected | Filed includes `finished`. In repro: `suspect`, `repro_queued`, `repro_running`, `reproduced`. Not reproduced: `not_reproduced`, `unconfirmed`, `flaky`, `dropped`. Rejected: `rejected`, `rejected_at_gate`, `duplicate`, `known_limit` |
+| Status | Confirmed, Filed, In repro, Not reproduced, Rejected | Filed includes `finished`. In repro: `suspect`, `repro_queued`, `repro_running`, `reproduced`. Not reproduced: `not_reproduced`, `unconfirmed`, `flaky`, `inconclusive`, `dropped`. Rejected: `rejected`, `rejected_at_gate`, `duplicate`, `known_limit` |
 | Repro layer | Direct, Recorded, Inferred, Unexplained, Not analysed | Unexplained is "cause not found". Not analysed also covers a running analysis and findings that never got one |
 | Repo | One per issue repo, plus `no issue` | Shown only when there are several |
 
-Chips are multi-select: OR inside a row, AND across rows. **Any** clears a row. Each count is what that chip shows given the other rows.
+Chips are multi-select: OR inside a row, AND across rows. **Any** clears a row. Each count is what that chip shows given the other rows; it ends in "+" while only the first page of a longer findings list is loaded.
 
-The finding picker is a combobox. Type to filter by title or id; ↑ / ↓ move, Enter picks, Esc closes. It lists confirmed and filed findings first, then in repro, suspect and dismissed, alphabetical inside each group. A picked finding overrides the chips until **Clear**.
+The finding picker is a combobox. Type to filter by title or id; ↑ / ↓ move, Enter picks, Esc closes. It lists confirmed and filed findings first, then in repro, then suspect and merged, then dismissed, alphabetical inside each group. A picked finding overrides the chips until **Clear**.
 
 ### Loops
 
@@ -148,6 +147,6 @@ You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, la
 | An overlay shows as its own card | It has no parent: no transition from a non-overlay screen and no other screen in its area. It becomes a badge once one exists |
 | No finding lanes | The chips hide them: the default is Confirmed + Filed. Click **Any** on a row, or pick the finding |
 | **Agent journeys (0)** | No session steps for these filters. Clear the agent or persona filter, or pick another run |
-| A finding lane shows the long path | Its analysis hasn't run yet or found nothing shorter. The badge says which |
+| A finding lane shows no direct path | Its analysis hasn't run yet or found nothing shorter (**Cause not found**). The badge says which; the full path is under **Full path (N steps)** |
 | One page shows as two screens | Matching, not drawing: see [screen-identity.md](screen-identity.md) |
 | Undo in the review says "Couldn't save" | The pair was changed elsewhere (re-opened or recomputed). Close the review; the side list shows the current open pairs |

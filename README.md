@@ -14,7 +14,7 @@
 Rover QA runs AI agents that use your web app the way a person does: they look at screenshots and click and type. Claude Code plans what to try; a vision model you choose reads the screen. The agents share a map of the screens they have found. When one hits something that looks like a bug, Rover replays it on a fresh copy of the app. The ones that reproduce become GitHub issues with screenshots and replay steps.
 
 <p align="center">
-  <a href="docs/images/demo-live-feed.mp4"><img src="docs/images/live-feed.png" width="800" alt="Rover QA dashboard, Live feed: an agent exploring the TaskBoard sample app, with the screenshot it acted on, the click it made and what it saw"></a>
+  <img src="docs/images/demo-live-feed.gif" width="800" alt="Clip: the dashboard's Live feed while an agent explores the TaskBoard sample app, with the screenshot it acted on, the click it made and what it saw">
 </p>
 
 > **Status:** early, v0.1, used by one maintainer. Web apps in a browser; Docker Compose or agent hosts on Linux. Expect rough edges.
@@ -26,17 +26,91 @@ Rover QA runs AI agents that use your web app the way a person does: they look a
 - **Runs fleets** of personas (a tech novice, a toddler, a keyboard-only user, a saboteur, ...) on a mission (a goal in plain text) or in open discovery.
 - **Reports, doesn't fix:** each suspect is checked, replayed on a fresh app (3 attempts by default) and deduplicated before it becomes an issue.
 
-| The map the agents build | A bug filed as a GitHub issue |
-|---|---|
-| <img src="docs/images/map.png" width="400" alt="Map page: the screens of the sample app the agents found, joined by the transitions between them"> | <img src="docs/images/issue.png" width="400" alt="A GitHub issue filed by Rover: summary, replay steps and the evidence screenshots"> |
+## Tour
 
-## See it work
+The pictures show the TaskBoard sample app.
 
-| From finding to issue | The map growing during a run |
-|---|---|
-| <a href="docs/images/demo-finding-to-issue.mp4"><img src="docs/images/demo-finding-to-issue.gif" width="400" alt="Clip: a finding confirmed after 3 repros on a fresh app, then the GitHub issue Rover filed for it"></a> | <a href="docs/images/demo-map-grows.mp4"><img src="docs/images/demo-map-grows.gif" width="400" alt="Clip, time-lapse: the map of the sample app gaining screens and transitions while two agents explore"></a> |
+### 1. Launch a run
 
-More clips (click for the MP4): [live feed](docs/images/demo-live-feed.mp4) · [Settings: health and Add host](docs/images/demo-settings.mp4) · [themes](docs/images/demo-themes.mp4). All of them: [docs/images](docs/images/README.md).
+Press **Launch**, write a mission or leave it empty to explore, tick the personas and pick the hosts their agents run on.
+
+![The Launch sheet: a mission in plain text, two personas ticked, and the agent hosts with their free slots](docs/images/launch.png)
+
+<!-- clip:launch -->
+
+### 2. Watch the agent
+
+**Live feed** follows one agent step by step: the screenshot it acted on, the action and what it saw after.
+
+![Live feed for one agent: the step list, the screenshot after the action and the agent's note on what it saw](docs/images/agent-view.png)
+
+<!-- clip:agent -->
+
+### 3. The map grows
+
+The agents share one map of the screens they found and the transitions between them; you can correct it on **Map**.
+
+![Map page: the screens of the sample app the agents found, joined by the transitions between them](docs/images/map.png)
+
+<!-- clip:map-grows -->
+
+### 4. The queue
+
+**Queue** lists the repro jobs running now and the ones waiting, in the order agents take them; **Watch live** opens the agent on a running one.
+
+![Queue page: running and queued repro jobs with their stage, layer and attempt](docs/images/queue.png)
+
+<!-- clip:queue -->
+
+### 5. A finding with its repro layers
+
+Each suspect is replayed on a fresh app, 3 attempts per layer, and the finding shows which layer confirmed it: **Direct**, **Recorded cause** or **Inferred cause**.
+
+![A confirmed finding: its repro layer badge, the short repro path and the full recorded path below it](docs/images/finding-repro.png)
+
+<!-- clip:repro -->
+
+### 6. The GitHub issue
+
+A confirmed finding becomes a GitHub issue with a summary, the replay steps and the evidence screenshots.
+
+![A GitHub issue filed by Rover: summary, replay steps and the evidence screenshots](docs/images/issue.png)
+
+<!-- clip:finding-to-issue -->
+
+### 7. Personas
+
+New projects start with a preset cast of 10 personas, each with its own screen size and habits; edit them or add your own on **Personas**.
+
+![Personas page: the preset cast as cards with picture, name, style and habits](docs/images/personas.png)
+
+<!-- clip:personas -->
+
+### 8. Settings and health
+
+**Settings → Health** checks every part, from control and the vision model to the agents, the target app and GitHub.
+
+![Settings, Health: every check green, from control and the vision model to the target app and GitHub](docs/images/settings-health.png)
+
+<!-- clip:settings -->
+
+### 9. Themes
+
+**Settings → Appearance** switches the dashboard between four themes.
+
+![The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain](docs/images/appearance-themes.png)
+
+<!-- clip:themes -->
+
+### 10. Usage
+
+**Usage** charts your Claude account usage, Rover's share of it, the burn rate, usage per persona and tokens per confirmed finding.
+
+![Usage page: account usage, Rover's share of brain tokens, the burn rate and usage per persona](docs/images/usage.png)
+
+<!-- clip:usage -->
+
+All stills and clips, and how to record them again: [docs/images](docs/images/README.md).
 
 ## How it works
 
@@ -55,7 +129,7 @@ flowchart LR
 ## Quickstart
 
 1. **Clone** the repo and create a Claude token with `claude setup-token`.
-2. **Configure:** copy `deploy/.env.example` to `deploy/.env` and set an admin password, an encryption key and your vision endpoint.
+2. **Configure:** copy `deploy/.env.example` to `deploy/.env` and set an admin password, an encryption key, your vision endpoint and `ROVERQA_START_RUN_MINUTES=15` (or start runs yourself with **Launch**).
 3. **Add the Claude CLI** to your agent image. Rover QA does not include it ([quickstart](docs/quickstart.md), step 5).
 4. **Start:** `docker compose -f deploy/docker-compose.yml up -d --build`, handing it your Claude token once.
 5. **Watch:** open `http://localhost:8640` → **Live feed**. An agent explores the TaskBoard sample app.

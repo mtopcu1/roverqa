@@ -35,7 +35,7 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 |---|---|---|
 | Shortlist size | 5 targets, at most 2 per screen | `DEFAULT_FRONTIER.limit`, `per_screen` |
 | Diversity brake: an area above this share of the agent's steps is left out of the shortlist | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
-| Diversity brake in the agent: inside the braked area, an act that isn't a shortlist target (or an override `pick_target`) is refused with a hint; Escape and Back always pass | at most 2 refusals in a row | `MAX_BRAKE_REFUSALS` (agent) |
+| Diversity brake in the agent: inside the braked area, while the last shortlist has targets elsewhere that the brain hasn't answered, an act that doesn't name one of them is refused with a hint; Escape and Back always pass | at most 2 refusals in a row | `MAX_BRAKE_REFUSALS` (agent) |
 | Area names: "Task" and "Tasks" (case, plural "s") count as one area for the brake and the run metrics | always | `areaKey`, `mergeAreas` |
 | Missions: the map areas the mission goal names (whole words, plural or not) are never braked; their steps still count toward the total | mission jobs | `missionAreas`, `FrontierInput.brake_exempt` |
 | Random share: slots drawn score-weighted at random | the run's discovery `randomness` (default 20 %) | `DiscoveryMode.randomness` |
