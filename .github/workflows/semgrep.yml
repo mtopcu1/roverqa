@@ -59,7 +59,7 @@ jobs:
                   out.writelines(f"| {rule} | {n} |\n" for rule, n in counts.most_common())
       - name: Upload to code scanning
         if: github.event_name != 'pull_request'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: semgrep.sarif
           category: semgrep
