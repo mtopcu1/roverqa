@@ -18,7 +18,7 @@ import {
 import type { Db } from '../db/migrate.js';
 import type { FetchFn } from '../health/checks.js';
 import type { RawStore } from '../store/raw.js';
-import { all, one, type RowOf } from '../store/rows.js';
+import { all, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { conflict, notFound } from '../util/errors.js';
 

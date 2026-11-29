@@ -526,7 +526,7 @@ describe('scheduling onto hosts', () => {
     const tail = (await t.call('GET', `/api/v1/jobs/${jobId}`)).body.output_tail as string;
     expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(OUTPUT_TAIL_MAX);
     expect(Buffer.byteLength(tail)).toBeGreaterThan(OUTPUT_TAIL_MAX - 100);
-    expect(tail.endsWith('line 399 ' + 'é'.repeat(20))).toBe(true);
+    expect(tail.endsWith(`line 399 ${'é'.repeat(20)}`)).toBe(true);
     expect(tail.split('\n')[0]).toMatch(/^line \d+ é{20}$/);
     expect(t.ctl.store.job(jobId)).not.toHaveProperty('output_tail');
   });
