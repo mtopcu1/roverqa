@@ -66,7 +66,7 @@ Label the issue `rover:intended`. Rover stores it as a known limit and stops rep
 
 ## Can I use the dashboard with only a keyboard?
 
-Yes. Dialogs and side sheets (Launch, Edit persona, Add host, the issue result) work like this:
+Yes, at any window width or zoom level. Dialogs, side sheets and the image viewer (Launch, Edit persona, Add host, the issue result, screenshots) work like this:
 
 | Key | What happens |
 |---|---|
