@@ -7,7 +7,8 @@ import { type Finding, reproLayerState } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR, migrate, openDb } from '../src/db/migrate.js';
 import { backfillSelection } from '../src/findings/repro-layers.js';
-import { findingFromRow, json, one, type RowOf } from '../src/store/rows.js';
+import { findingFromRow } from '../src/store/findings.js';
+import { json, one, type RowOf } from '../src/store/rows.js';
 import { fixtures } from './helpers/env.js';
 
 describe('migration 0008 keeps old findings valid', () => {

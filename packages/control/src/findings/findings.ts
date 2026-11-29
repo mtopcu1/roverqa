@@ -15,7 +15,8 @@ import {
 
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
-import { findingFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
+import { findingFromRow } from '../store/findings.js';
+import { json, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId, sha256Hex } from '../util/ids.js';
