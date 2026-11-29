@@ -7,3 +7,13 @@ allowBuilds:
   # transformers.js deps (control embedder): the CPU runtime ships prebuilt, the install scripts only fetch extras.
   onnxruntime-node: false
   protobufjs: false
+# Security overrides for transitive dependencies whose parents pin a vulnerable range. Drop each one once the parent
+# accepts the fixed version (decision QG11).
+overrides:
+  # basic-ftp <6.2.4 (GHSA-c475-qrg2-pj4r high, GHSA-r4jh-29pc-gfqr, GHSA-5pm8-86m8-9m6r): get-uri 6 (via puppeteer's
+  # proxy-agent) asks for ^5. get-uri 8 uses ^6.2.4 with the same Client calls.
+  get-uri>basic-ftp: ^6.2.4
+  # qs <6.16.1 (four moderate advisories): typed-rest-client, a dev-only dependency of Stryker, pins 6.15.1.
+  typed-rest-client>qs: ^6.16.1
+  # minimatch <11.0.1 (GHSA-g3hv-75wg-m249, moderate): Stryker 10 asks for ~10.2.4; 11 keeps the same API.
+  "@stryker-mutator/core>minimatch": ^11.0.1
