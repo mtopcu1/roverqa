@@ -49,6 +49,33 @@ CI runs these on every pull request. Run them locally before you push.
 
 `pnpm lint:fix` fixes most lint and format issues.
 
+### Quality gates
+
+The `gates` job keeps code quality from drifting back. Each gate is a **ratchet**: today's numbers are a baseline committed under `scripts/ci/baselines/`, and the job fails only when a pull request makes one worse. Getting better never fails; lower the baseline in the same pull request to keep the gain.
+
+| Gate | Command (bash, repo root) | Fails when | Baseline |
+|---|---|---|---|
+| Size | `pnpm gate:size` | A file in `packages/*/src` goes over 800 lines, or a function (any function, method or arrow function, nested ones included) over 100 lines, that wasn't over before; or a listed one grows. Code that moves to another file under the same name is not new | `size.json`: each offender and its size |
+| Type escapes | `pnpm gate:escapes` | A package's production code (`packages/*/src`) has more `any`, non-null `!`, `as` casts (`as const` doesn't count), `biome-ignore` or `@ts-` comments than the baseline | `escapes.json`: counts per package |
+
+Change a baseline on purpose, for example after splitting a big function or when an escape must stay:
+
+1. Regenerate the baseline (bash, repo root):
+
+   ```bash
+   node scripts/ci/<GATE>.mjs --update
+   ```
+
+   - `<GATE>`: `size` or `escapes`.
+
+2. Check it works: `pnpm gate:<GATE>` passes. Commit the changed file under `scripts/ci/baselines/` and say in the pull request why the number went up.
+
+| Problem | Fix |
+|---|---|
+| `size: <FILE> :: <FUNCTION>: 120 lines, over the limit of 100` | Split the function: pull out a helper or a sub-component. The name is its place in the file (`outer > inner`, `Class.method`, `callee(…)` for a callback). |
+| `escapes: control: cast 209, baseline 208` | The log lists the casts in the files your branch changed. Type it instead: a type guard, a zod parse, a narrower type. |
+| A gate passes locally but fails in CI | Merge `origin/main` first: the baseline is compared with your branch merged into `main`. |
+
 ### Where CI runs
 
 By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back. They apply only to pull requests from branches of this repository: a pull request from a fork always runs on GitHub-hosted runners.
@@ -62,7 +89,7 @@ By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository varia
 
 | Variable | Jobs | Example value |
 |---|---|---|
-| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `links`, `private-terms`, `gitleaks`, the docs jobs and the mutation `gate` | `["self-hosted","<LABEL>"]` |
+| `RQ_RUNS_ON` | Every pull-request job except `e2e`: `check`, `gates`, `links`, `private-terms`, `gitleaks`, the docs jobs and the mutation `gate` | `["self-hosted","<LABEL>"]` |
 | `RQ_RUNS_ON_E2E` | `e2e` only | `["self-hosted","<E2E_LABEL>"]` |
 
 - `<LABEL>`: a label every runner in the pool has.

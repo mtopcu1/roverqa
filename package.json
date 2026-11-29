@@ -29,9 +29,13 @@
     "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint",
     "docs:gen": "tsx --conditions=@roverqa/source scripts/docs/gen.ts",
     "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check",
-    "docs:review-dates": "node scripts/docs/review-dates.mjs"
+    "docs:review-dates": "node scripts/docs/review-dates.mjs",
+    "gate:size": "node scripts/ci/size.mjs",
+    "gate:escapes": "node scripts/ci/escapes.mjs",
+    "gate:test": "node --test 'scripts/ci/test/*.test.mjs'"
   },
   "devDependencies": {
+    "@babel/parser": "8.0.10",
     "@biomejs/biome": "2.6.8",
     "@roverqa/control": "workspace:*",
     "@roverqa/shared": "workspace:*",

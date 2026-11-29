@@ -53,6 +53,34 @@ jobs:
       - name: Test
         run: pnpm -r --workspace-concurrency=${{ runner.environment == 'github-hosted' && '1' || '4' }} test
 
+  gates:
+    # Quality ratchets (CONTRIBUTING.md#quality-gates): each compares today's code with a baseline committed under
+    # scripts/ci/baselines/ and fails only when a pull request makes it worse. Runs beside `check`, not after it.
+    # No secrets, read-only token: safe for fork pull requests.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent (the base branch): the escape gate points at the files the PR changed.
+          fetch-depth: 2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # Self-hosted runners keep their pnpm store on disk; uploading it to the Actions cache only costs time there.
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      # The workspace links let dependency-cruiser resolve @roverqa/shared. No install scripts: nothing here builds.
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Gate scripts' own tests
+        run: pnpm gate:test
+      - name: File and function size
+        run: pnpm gate:size
+      - name: Type escapes
+        run: pnpm gate:escapes
+
   links:
     # Relative links and #anchors in every Markdown file. Offline: no network calls, external URLs are skipped.
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}

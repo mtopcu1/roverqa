@@ -1,0 +1,37 @@
+{
+  "agent": {
+    "any": 6,
+    "nonNull": 95,
+    "cast": 121,
+    "biomeIgnore": 6,
+    "tsComment": 0
+  },
+  "control": {
+    "any": 0,
+    "nonNull": 247,
+    "cast": 208,
+    "biomeIgnore": 0,
+    "tsComment": 0
+  },
+  "dashboard": {
+    "any": 0,
+    "nonNull": 84,
+    "cast": 63,
+    "biomeIgnore": 14,
+    "tsComment": 0
+  },
+  "host": {
+    "any": 0,
+    "nonNull": 10,
+    "cast": 13,
+    "biomeIgnore": 0,
+    "tsComment": 0
+  },
+  "shared": {
+    "any": 1,
+    "nonNull": 33,
+    "cast": 37,
+    "biomeIgnore": 1,
+    "tsComment": 0
+  }
+}
