@@ -1,25 +1,19 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { holdJobSecrets, resolveSecretRef } from '../src/util/secrets.js';
+import { describe, expect, it } from 'vitest';
+import { JobSecrets } from '../src/util/secrets.js';
 
 const VISION = 'secret:ROVERQA_VISION_API_KEY';
 
 describe('job secrets', () => {
-  afterEach(() => {
-    holdJobSecrets([]);
+  it('each job resolves its own values, whatever another job holds or when it ends', () => {
+    const a = new JobSecrets([{ ref: VISION, value: 'key-A' }], {});
+    const c = new JobSecrets([{ ref: VISION, value: 'key-C' }], {});
+    expect(a.resolve(VISION)).toBe('key-A');
+    expect(c.resolve(VISION)).toBe('key-C');
+    expect(c.resolve('secret:X')).toBeNull();
   });
 
-  it('a nested job (the brain attempt of a repro job) puts the outer job secrets back when it ends', () => {
-    const releaseOuter = holdJobSecrets([{ ref: VISION, value: 'outer-key' }]);
-    const releaseInner = holdJobSecrets([
-      { ref: VISION, value: 'outer-key' },
-      { ref: 'secret:X', value: 'x' },
-    ]);
-    expect(resolveSecretRef('secret:X')).toBe('x');
-    releaseInner();
-    // Before the fix the inner runner cleared everything: the next repro attempt called vision with no key.
-    expect(resolveSecretRef(VISION)).toBe('outer-key');
-    expect(resolveSecretRef('secret:X')).toBeNull();
-    releaseOuter();
-    expect(resolveSecretRef(VISION)).toBeNull();
+  it('env refs come from the environment the job was given', () => {
+    expect(new JobSecrets([], { K: 'v' }).resolve('env:K')).toBe('v');
+    expect(new JobSecrets([], {}).resolve('env:K')).toBeNull();
   });
 });

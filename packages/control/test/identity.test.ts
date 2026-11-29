@@ -2,6 +2,7 @@
 import type { ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/migrate.js';
+import { sameKey } from '../src/map/state.js';
 import { deriveIdentityKey, normaliseArea, normaliseOverlay, stripContent } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 
@@ -116,4 +117,35 @@ describe('identity keys v2 (spec §22)', () => {
     expect(derivedSnapshot(old.db)).toEqual(derivedSnapshot(fresh.db));
     expect(await old.engine.upgradeIdentity()).toEqual([]);
   }, 60_000);
+});
+
+/** The overlay as agents before the shared identity module stored it: pre-normalised on the agent. */
+function oldAgentOverlay(overlay: string): string {
+  const s = overlay
+    .replace(/["'“”‘’][^"'“”‘’]*["'“”‘’]/g, ' ')
+    .replace(/[:—–-]\s.*$/, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !/\d/.test(w) && !/^#/.test(w))
+    .join(' ')
+    .trim();
+  return s === '' ? overlay.trim() : s;
+}
+
+describe('stored descriptions from older agents', () => {
+  // Older agents sent the overlay pre-normalised; agents now send it as described. The map must treat both as the
+  // same screen (`sameKey`), so stored data needs no re-derivation or migration for the change.
+  it.each([
+    'Edit WEB-1',
+    'Delete "Launch copy" confirmation',
+    'New task dialog',
+    'Edit task: Write launch copy',
+    'Task — WEB-12',
+    'Settings menu (light theme)',
+    '#42',
+    'Filter panel (3 active)',
+    'Rename label “Bug” – confirm',
+  ])('%s', (raw) => {
+    const desc = (overlay: string) => ({ ...fixtures().observations[0]!.description, overlay });
+    expect(sameKey(deriveIdentityKey(desc(oldAgentOverlay(raw))), deriveIdentityKey(desc(raw)))).toBe(true);
+  });
 });
