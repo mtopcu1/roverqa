@@ -7,16 +7,24 @@ name: Release images
 #   ghcr.io/<owner>/roverqa/host     host supervisor
 # Tags: 1.2.3, 1.2, 1 and latest (pre-releases get only their full version). deploy/docker-compose.yml pulls
 # ${ROVERQA_VERSION}, so users pin the full version.
+# Two ways in: release-please.yml calls this workflow in the run that creates the release tag (its GITHUB_TOKEN tag
+# doesn't trigger workflows), and a tag pushed by hand still triggers it directly.
 
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to build, e.g. v0.1.0
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -47,6 +55,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Version and commit
+        id: src
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Image name (lower case)
         id: name
@@ -65,10 +82,11 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.name.outputs.repo }}
+          # `value`: when called from release-please.yml, github.ref is main, not the tag.
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=semver,pattern={{version}},value=${{ steps.src.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.src.outputs.tag }}
+            type=semver,pattern={{major}},value=${{ steps.src.outputs.tag }}
           flavor: |
             latest=auto
           labels: |
@@ -92,7 +110,7 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
             ROVERQA_VERSION=${{ steps.meta.outputs.version }}
-            ROVERQA_GIT_SHA=${{ github.sha }}
+            ROVERQA_GIT_SHA=${{ steps.src.outputs.sha }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=release-${{ matrix.image }}

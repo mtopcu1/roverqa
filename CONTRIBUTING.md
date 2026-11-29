@@ -88,7 +88,7 @@ These run in the `Supply chain` workflow when a pull request changes dependencie
 | Gate | Command (bash, repo root) | Fails when | Allowlist or exceptions |
 |---|---|---|---|
 | Licences | `pnpm gate:licences` | A production dependency (transitively, from `pnpm-lock.yaml`) has a licence that isn't permissive, LGPL or MPL: GPL-only, third-party AGPL, SSPL, BUSL, or none or unknown | `scripts/ci/licence-policy.json` |
-| Vulnerabilities | `pnpm gate:osv` (needs [`osv-scanner`](https://google.github.io/osv-scanner/) on the `PATH`) | `pnpm-lock.yaml` has a high or critical vulnerability (CVSS 7.0 or more, or the advisory says so) with a fixed version. The nightly run reports every one and never fails | `osv-scanner.toml` |
+| Vulnerabilities | `pnpm gate:osv` (needs [`osv-scanner`](https://google.github.io/osv-scanner/) on the `PATH`) | `pnpm-lock.yaml` has a high or critical vulnerability (CVSS 7.0 or more, or the advisory says so) with a fixed version. The nightly run reports every one and fails on the same ones | `osv-scanner.toml` |
 | Dependency review (pull requests, `Dependency review` workflow) | none: runs on GitHub from the dependency graph | The pull request adds a runtime (or unknown-scope) dependency with a known high or critical vulnerability, fixed or not, or one whose licence isn't on the licences allowlist | The licence gate's allowlist: `allow`, plus `reviewed` and our own packages skipped |
 
 Change an allowlist or add an exception:
