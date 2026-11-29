@@ -123,7 +123,7 @@ export async function runReproJob(deps: JobRunnerDeps, isStopped: () => boolean,
     link: deps.link,
     agentId: deps.agentId,
     vision: deps.vision,
-    makeHands: deps.makeHands,
+    makeHands: () => deps.makeHands(deps.vision),
     brain: brainRepro(deps, isStopped, adopt),
     // The job's own app instance and its reset win over the plan's (project-level) reset.
     ...(deps.assignment.app ? { resetApp: () => (deps.resetApp ?? defaultResetApp)(deps.assignment.app!.reset) } : {}),

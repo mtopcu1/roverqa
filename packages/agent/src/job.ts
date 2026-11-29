@@ -31,7 +31,8 @@ export interface JobRunnerDeps {
   claudeBin: string;
   /** How claude starts `roverqa-agent mcp`. */
   mcpCommand: { command: string; args: string[] };
-  makeHands: () => Promise<Hands>;
+  /** Opens the browser; `vision` is the job's guarded vision caller, for the browser's own calls (deep-locate). */
+  makeHands: (vision: VisionCaller) => Promise<Hands>;
   vision: VisionCaller;
   env?: NodeJS.ProcessEnv;
   workDir?: string;
@@ -108,7 +109,7 @@ export class JobRunner {
   private contextTokens: number | null = null;
   readonly jobId: string;
 
-  /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
+  /** Every vision call of the job (Rover's own and the browser's), counted: an outage ends the job with the reason. */
   private readonly vision: VisionOutageGuard;
 
   constructor(private readonly d: JobRunnerDeps) {
@@ -192,15 +193,7 @@ export class JobRunner {
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
-    const failures = new ToolFailures({
-      endpointName: () => this.d.vision.endpoint.name,
-      report: this.toControl,
-      onGiveUp: (why) => {
-        this.failure ??= why;
-        this.log(why);
-        this.stop(a.timeouts.stop_grace_ms);
-      },
-    });
+    const failures = new ToolFailures({ report: this.toControl, ending: () => this.vision.down });
     let setup: JobSetup;
     try {
       setup = await this.setUp(failures);
@@ -236,7 +229,7 @@ export class JobRunner {
           fresh = await freshStart(a.app, this.d.resetApp);
           if (!fresh.fresh) this.log('warning: no app reset configured; the session starts on the app as it is');
         }
-        if (!hands) hands = await this.d.makeHands();
+        if (!hands) hands = await this.d.makeHands(this.vision);
         if (sessions === 1) link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
         const r = await this.runSession(sessions, hands, handover, deadline, mcpConfigPath, brainCwd, env, fresh);
         brainResult = r.brain;

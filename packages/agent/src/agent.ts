@@ -149,14 +149,14 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
           onHeartbeatState: (s) => {
             hb = s;
           },
-          makeHands: async () => {
+          makeHands: async (visionCaller) => {
             const h = new BrowserHands({
               // The job's own app instance (one app per agent); the agent's configured app otherwise.
               appUrl: a.app?.url ?? o.appUrl,
               persona: a.persona,
               vision: a.vision,
               timeouts: a.timeouts,
-              visionCaller: vision,
+              visionCaller,
               frozenClock: a.pinning.frozen_clock,
               headless: o.headless,
               log: (m: string) => o.log('info', m),

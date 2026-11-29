@@ -8,13 +8,13 @@ import { type JobAssignment, Step } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
 import { brainErrorDetail, JobRunner, jobDeadline } from '../src/job.js';
-import { VISION_FAILURE_LIMIT } from '../src/mcp/tool-failures.js';
 import { brainRepro } from '../src/repro/index.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
 import { resolveSecretRef } from '../src/util/secrets.js';
 import { type VisionCaller, VisionClient } from '../src/vision/client.js';
+import { VISION_OUTAGE_LIMIT } from '../src/vision/outage.js';
 import { assignment, FakeHands, SCREENS } from './helpers/fixtures.js';
 import { MockControl, memoryMatcher } from './helpers/mock-control.js';
 import { MockVision } from './helpers/mock-vision.js';
@@ -292,9 +292,59 @@ describe('job runner against a mock control', () => {
     expect(r.detail).toContain('503');
     expect(r.detail).toContain('Settings → Health');
     const toolLogs = logs.filter((l) => l.message.startsWith('tool look failed'));
-    expect(toolLogs).toHaveLength(VISION_FAILURE_LIMIT);
+    expect(toolLogs).toHaveLength(VISION_OUTAGE_LIMIT);
     expect(toolLogs.every((l) => l.jobId === a.job.id && l.level === 'warn')).toBe(true);
     expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
+  });
+  it('ends the job when vision refuses connections on the browser calls (deep-locate)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-locate-down-'));
+    const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
+    const link: ControlLink = {
+      sendDurable: (type, payload) => {
+        sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
+      },
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    const a = assignment(vision.url, { minutes: 5 });
+    const working = new VisionClient(a.vision.insight);
+    // Rover's own describe calls work; the endpoint refuses the connection for the browser's deep-locate.
+    const flaky: VisionCaller = {
+      endpoint: a.vision.insight,
+      call: async (image, prompt, opts) => {
+        if (prompt === 'deep-locate') throw new TypeError('fetch failed');
+        return working.call(image, prompt, opts);
+      },
+    };
+    /** The browser: every act deep-locates its target with the vision caller it was given (the raw one, if none). */
+    class LocatingHands extends FakeHands {
+      constructor(private readonly locator: VisionCaller) {
+        super(SCREENS.list, []);
+      }
+      override async act(instruction: string, opts?: Parameters<FakeHands['act']>[1]) {
+        await this.locator.call(SCREENS.list, 'deep-locate');
+        return super.act(instruction, opts);
+      }
+    }
+    const plan = [
+      { tools: [{ name: 'look' }, ...Array.from({ length: 12 }, () => ({ name: 'act', args: { instruction: 'open the first task' } }))] },
+      { text: 'Nothing more to try.' },
+    ];
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0003',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async (guarded?: VisionCaller) => new LocatingHands(guarded ?? flaky),
+      vision: flaky,
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r.status).toBe('failed');
+    expect(r.detail).toContain(`vision endpoint ${a.vision.insight.name} failing: fetch failed`);
   });
   it('fails the job when Claude hits its usage limit mid-job, instead of reporting a clean run', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-usage-limit-'));
