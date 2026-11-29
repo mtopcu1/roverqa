@@ -34,12 +34,12 @@ import {
   type ReproFilterKey,
   reproBadge,
   reproPaths,
-  runNumber,
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
 import { useApi, useFileIssue, useM, useNow, usePagedList, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { entryOfFinding, findingStatusLine } from '../data/pipeline-view.js';
+import { runTag } from '../data/run-number.js';
 import { useFindingAgents } from '../data/useRun.js';
 
 export function FindingsPage() {
@@ -297,7 +297,7 @@ function FindingDetail({
       onError: (error) => setFiled({ ok: false, error }),
     });
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
-  const runLabel = run && runs.data ? `run #${runNumber(run, runs.data.items, runs.data.page.total)}` : null;
+  const runLabel = run && runs.data ? `run ${runTag(run, runs.data.items, runs.data.page.total)}`.trim() : null;
   const allowed = findingActions(f.status);
   const reason = findingReason(f);
   const attempts = f.repro_attempts.length;

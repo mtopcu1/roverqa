@@ -4,7 +4,7 @@
     "functionLines": 100
   },
   "files": {
-    "packages/agent/src/host/session.ts": 1241,
+    "packages/agent/src/host/session.ts": 1159,
     "packages/control/src/findings/repro-layers.ts": 1239,
     "packages/control/src/hosts/hosts.ts": 871,
     "packages/control/src/map/engine.ts": 1524,
@@ -19,7 +19,7 @@
     "packages/agent/src/brain/claude.ts :: startClaudePart": 107,
     "packages/agent/src/doctor.ts :: runDoctor": 168,
     "packages/agent/src/job.ts :: JobRunner.run": 128,
-    "packages/agent/src/job.ts :: JobRunner.runSession": 186,
+    "packages/agent/src/job.ts :: JobRunner.runSession": 177,
     "packages/control/src/context.ts :: Control.constructor": 205,
     "packages/control/src/findings/repro-layers.ts :: buildCandidatePath": 107,
     "packages/control/src/github/evidence.ts :: issueBody": 121,

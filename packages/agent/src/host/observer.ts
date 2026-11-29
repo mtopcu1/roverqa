@@ -1,7 +1,7 @@
 // The observer: describe and identify screenshots (SPEC §6.3), applying the vision cost rules, and remember where the
 // agent is. It owns the last observation, the screen a route check confirmed, the map's screen names and describe
 // vocabulary, and the recently described screenshots that describe reuse draws on.
-import type { McpToolOutput, ScreenDescription, ScreenObservation, Step, UsageRecord, VisionCostPolicy } from '@roverqa/shared';
+import type { McpToolOutput, ScreenDescription, ScreenObservation, Step, VisionCostPolicy } from '@roverqa/shared';
 import { RecentShots } from '../explore/reuse.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import { maskDescription, type NamedValue } from '../masking/credentials.js';
@@ -11,7 +11,7 @@ import { pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey, projectKeyContext } from '../vision/describe.js';
 import type { ControlLink } from './link.js';
-import type { Shot, StepDraft } from './steps.js';
+import type { Shot, StepDraft, StepRecorder } from './steps.js';
 
 type Location = McpToolOutput<'look'>['location'];
 type AtCapture = Step['screen_at_capture'];
@@ -63,8 +63,8 @@ export interface ObserverDeps {
   ctx: ObserverContext;
   vision: VisionCaller;
   link: Pick<ControlLink, 'rpc' | 'sendDurable' | 'putBlob'>;
-  usage(draft: StepDraft, purpose: UsageRecord['purpose'], tokens: { input: number; output: number }, ms: number): void;
-  count(name: string): void;
+  /** Where the observer records its vision usage and counters: on the step in progress. */
+  steps: Pick<StepRecorder, 'usage' | 'count'>;
   /** Log a failed control call; `offline` when control is unreachable. */
   controlFailed(method: string, e: unknown): 'offline' | 'error';
 }
@@ -158,7 +158,7 @@ export class Observer {
 
   /** The same screen as the last one: no vision call, no identify. */
   private reuseLast(draft: StepDraft, base: ObservationBase, prev: LastObservation): ObserveResult {
-    this.d.count('describe_reused');
+    this.d.steps.count('describe_reused');
     const observation = this.send(draft, base, prev.description, prev.id);
     const atCapture: AtCapture = { ...prev.atCapture, is_new: false, method: 'identical_skip' };
     const location = { ...prev.location, status: prev.location.status === 'new' ? ('known' as const) : prev.location.status };
@@ -177,7 +177,7 @@ export class Observer {
     png: Buffer,
     predictedScreenId: string | null,
   ): Promise<ObserveResult> {
-    this.d.count('describe_reused');
+    this.d.steps.count('describe_reused');
     const observation = this.send(draft, base, reused.description, reused.id);
     const t0 = Date.now();
     const { location, atCapture } = await this.identify(draft, observation, png, predictedScreenId);
@@ -200,10 +200,10 @@ export class Observer {
       vocabulary: await this.vocabulary(),
       visualChecks: cost.ask_clipping_contrast,
     });
-    this.d.count('describe_calls');
-    this.d.usage(draft, 'describe', d.usage, d.ms);
-    if (d.visual.clipping) this.d.count('describe_clipping');
-    if (d.visual.low_contrast) this.d.count('describe_low_contrast');
+    this.d.steps.count('describe_calls');
+    this.d.steps.usage(draft, 'describe', d.usage, d.ms);
+    if (d.visual.clipping) this.d.steps.count('describe_clipping');
+    if (d.visual.low_contrast) this.d.steps.count('describe_low_contrast');
     // The app can show a credential back (a search that repeats the query, a profile with a key): mask it before
     // the description goes anywhere (observation, canonical text, the map, the brain).
     const description = maskDescription(d.description, this.d.ctx.credentials);
@@ -349,7 +349,7 @@ export class Observer {
     expected: Location['expected_screen'],
   ): Promise<Identified | null> {
     const pick = await pickGreyZone(this.d.vision, png, candidates);
-    this.d.usage(draft, 'grey_zone', pick.usage, pick.ms);
+    this.d.steps.usage(draft, 'grey_zone', pick.usage, pick.ms);
     try {
       const resolved = await this.d.link.rpc('screen.resolve_grey_zone', { observation_id: observation.id, choice_screen_id: pick.choice });
       this.names.set(resolved.screen_id, resolved.name);

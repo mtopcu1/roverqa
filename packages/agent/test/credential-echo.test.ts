@@ -5,7 +5,7 @@
 import { ScreenDescription, type SuspectReport } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
-import { maskCredentials, maskDescription } from '../src/masking/credentials.js';
+import { maskAgentText, maskAppText, maskDescription } from '../src/masking/credentials.js';
 import { bridgeHandler, startToolBridge, type ToolBridge } from '../src/mcp/bridge.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
@@ -91,21 +91,43 @@ describe('a credential value the app shows back', () => {
   });
 });
 
-describe('maskCredentials', () => {
+describe('the two masking rules', () => {
   const creds = [
     { name: 'short', value: 'abc' },
     { name: 'pw', value: 'hunter22' },
     { name: 'pw-long', value: 'hunter22-admin' },
   ];
   it('masks the longest value first and leaves values under 4 characters alone', () => {
-    expect(maskCredentials('hunter22-admin / hunter22 / abc', creds)).toBe('{{cred:pw-long}} / {{cred:pw}} / abc');
-    expect(maskCredentials('abc', creds, 1)).toBe('{{cred:short}}');
-    expect(maskCredentials('', creds)).toBe('');
+    expect(maskAppText('hunter22-admin / hunter22 / abc', creds)).toBe('{{cred:pw-long}} / {{cred:pw}} / abc');
+    expect(maskAgentText('abc', creds)).toBe('{{cred:short}}');
+    expect(maskAppText('', creds)).toBe('');
   });
   it('masks every free-text field of a description and keeps the rest', () => {
     const d = maskDescription(ECHOING, [{ name: 'demo-user', value: VALUE }]);
     expect(JSON.stringify(d)).not.toContain(VALUE);
     expect(d.screen_kind).toBe(ECHOING.screen_kind);
     expect(d.elements[0]).toMatchObject({ type: 'text', confidence: 'low', label: `API key ${REF}` });
+  });
+});
+
+describe('a short credential in text the agent wrote', () => {
+  it('is masked in the step the same way as in the suspect report: at any length', async () => {
+    const v = await new MockVision((req) => (req.prompt.includes('STRUCTURE') ? JSON.stringify(CANNED_DESCRIPTION) : 'OK')).start();
+    try {
+      const l = new FakeLink({ 'screen.identify': memoryMatcher().identify });
+      const h = new SessionHost(
+        { ...sessionContext(), credentials: [{ name: 'pin', value: '42' }] },
+        new FakeHands(SCREENS.list, []),
+        new VisionClient(visionEndpoint(v.url)),
+        l,
+        async () => {},
+      );
+      h.setBrainThought('typing 42');
+      await h.call('look', {});
+      const { step } = (l.of('step') as { step: { brain_thought: string | null } }[])[0]!;
+      expect(step.brain_thought).toBe('typing {{cred:pin}}');
+    } finally {
+      await v.stop();
+    }
   });
 });
