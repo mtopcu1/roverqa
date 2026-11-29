@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Bundles markdownlint-cli2 0.24.0, the same version as `pnpm docs:markdownlint`.
-      - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
+      - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
         with:
           globs: |
             README.md
@@ -52,7 +52,8 @@ jobs:
             docs/**/*.md
 
   docs-gen-drift:
-    # The tables between <!-- generated:…:start/end --> in docs/reference/ come from the code (scripts/docs/gen.ts).
+    # The tables between <!-- generated:…:start/end --> in docs/reference/ come from the code (scripts/docs/gen.ts),
+    # and docs/reference/decisions.md comes from docs/reference/decisions/*.md (one file per decision).
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -71,6 +72,10 @@ jobs:
             echo "::error title=docs-gen-drift::Generated docs are out of date: run pnpm docs:gen and commit the result."
             exit 1
           }
+      - name: Decision files are valid
+        # docs/reference/decisions/*.md: unique ids, known areas, superseded_by names a real decision,
+        # decisions.md not edited by hand.
+        run: pnpm docs:test
 
   review-dates:
     # Every user doc carries `reviewed: YYYY-MM-DD`. Older than 90 days: a warning annotation, never a failure.

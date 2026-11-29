@@ -116,7 +116,7 @@ pnpm docs:lint
 |---|---|---|---|
 | Vale | `pnpm docs:vale` | Prose: the rules on this page (`.vale/styles/Rover/`) | Errors only. Warnings are annotations on the PR. |
 | markdownlint | `pnpm docs:markdownlint` | Markdown structure: headings, lists, fences (`.markdownlint-cli2.jsonc`) | Any issue |
-| docs-gen-drift | `pnpm docs:gen:check` | Generated reference tables match the code | Any difference |
+| docs-gen-drift | `pnpm docs:gen:check && pnpm docs:test` | Generated reference tables match the code; `decisions.md` matches `decisions/*.md`, whose ids are unique and whose `superseded_by` exist | Any difference or problem |
 | review-dates | `pnpm docs:review-dates` | Every user doc has a `reviewed:` date | A missing date. Older than 90 days is a warning. |
 
 The Vale rules:
@@ -150,6 +150,10 @@ pnpm docs:gen
 
 Check it works: `pnpm docs:gen:check` prints `Generated docs are up to date.` Don't edit between the markers: write prose around them. `scripts/docs/gen.ts` lists which region comes from which code.
 
+### Builder decisions
+
+To add a decision, add one file `docs/reference/decisions/<ID>.md` (copy a neighbour: front matter `id`, `title`, `status: active`, empty `superseded_by`, `area`, then `## Decision` and `## Reason`) whose id is the number after the highest of its group, and run `pnpm docs:gen`. To replace one, set the old file's `status: superseded` and `superseded_by: <NEW_ID>`; never edit `docs/reference/decisions.md` by hand and never reuse an id, gaps such as `W19` included.
+
 ## Review dates
 
 Every page in `docs/` (not `reference/`) starts with front matter that says when someone last checked it against the code on `main`:
@@ -176,6 +180,7 @@ Update the date only when you checked the whole page, not for a typo fix. Weekly
 |---|---|
 | `Generated docs are out of date` | Run `pnpm docs:gen` and commit the changed `docs/reference/*.md`. |
 | `missing or invalid front matter` | Add the `reviewed:` block above to the top of the page. |
+| `Decision files have problems` | Fix the file it names: rename it to its `id`, pick an unused id, or point `superseded_by` at an existing one. |
 | `missing region markers` | A page lost its `<!-- generated:… -->` markers: restore them from `main`. |
 | `Rover.Headings` hits a product name | Add the name to `exceptions` in `.vale/styles/Rover/Headings.yml`. |
 | A rule hits a quoted UI string or error message | Put it in backticks: Vale skips code. |
