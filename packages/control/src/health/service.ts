@@ -2,10 +2,12 @@
 // result per check and publishes `health.updated` to the live feed.
 
 import { createHash } from 'node:crypto';
-import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger } from '@roverqa/shared';
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
+import { secretName } from '../credentials/refs.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
+import { one } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
 import {
   type CheckDeps,
@@ -18,9 +20,19 @@ import {
   checkHosts,
   checkTarget,
   checkVision,
+  RANK,
   SETUP_TOKEN_FIX,
   type VisionFacts,
+  type VisionPaidProbe,
 } from './checks.js';
+
+/**
+ * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
+ * derived from it; a write to the referenced secret drops the cached probe instead (HealthService.secretWritten).
+ */
+export function visionProbeKey(ep: VisionEndpoint): string {
+  return JSON.stringify([ep.base_url, ep.model, ep.api_key_ref]);
+}
 
 export const HEALTH_INTERVAL_MS = 60_000;
 /** Periodic runs validate the Claude token at most this often; an on-demand run at most every 10 minutes. */
@@ -61,6 +73,13 @@ interface BrainFailure {
   until: number | null;
 }
 const BRAIN_CACHE_ON_DEMAND_MS = 10 * 60_000;
+/**
+ * The vision check's paid calls (a chat call and an image locate) run on demand, when the endpoint changes, and
+ * otherwise at most this often; `GET /models` runs every time. A job that used the endpoint since stands in for them.
+ */
+export const VISION_PAID_PERIODIC_MS = 3600_000;
+/** After a paid probe that wasn't ok, periodic runs try again after this long. */
+const VISION_PAID_RETRY_MS = 10 * 60_000;
 const CHECK_TIMEOUT_MS = 90_000;
 
 interface CheckDef {
@@ -69,8 +88,6 @@ interface CheckDef {
   name: string;
   run: (onDemand: boolean) => Promise<CheckResult> | CheckResult;
 }
-
-const RANK: Record<HealthStatus, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
 
 export class HealthService {
   private results = new Map<string, HealthCheck>();
@@ -85,6 +102,8 @@ export class HealthService {
   private logged = new Map<string, { status: HealthStatus; detail: string }>();
   /** What the last vision check of each endpoint measured (Settings → Vision **Test**). */
   private visionFacts = new Map<string, { facts: VisionFacts; active: number }>();
+  /** The last paid vision probe per endpoint, with the endpoint config it ran against. */
+  private visionPaid = new Map<string, { config: string; keyRef: string; probe: VisionPaidProbe }>();
 
   constructor(
     private d: CheckDeps,
@@ -92,6 +111,7 @@ export class HealthService {
     private bus: EventBus,
     private log: Logger = () => {},
   ) {
+    d.secrets.onWrite = (name) => this.secretWritten(name);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
       const outcome = e.type === 'job.updated' && e.job.status === 'failed' ? (e.job.outcome_summary ?? '') : '';
@@ -211,11 +231,13 @@ export class HealthService {
           id: `vision:${ep.id}`,
           kind: 'vision',
           name: `Vision · ${ep.name}`,
-          run: async () => {
+          run: async (onDemand) => {
             const n = active(ep.id);
-            const r = await checkVision(this.d, ep, n);
+            const config = visionProbeKey(ep);
+            const r = await checkVision(this.d, ep, n, onDemand ? null : this.reusablePaidProbe(ep.id, config));
             this.visionFacts.set(ep.id, { facts: r.facts, active: n });
-            const { facts: _, ...result } = r;
+            if (r.paid) this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
+            const { facts: _, paid: __, ...result } = r;
             return result;
           },
         }),
@@ -251,6 +273,32 @@ export class HealthService {
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
       { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
     ];
+  }
+
+  /** A write to a global secret: paid vision probes that ran with it are stale, so the next run pays for new ones. */
+  secretWritten(name: string): void {
+    for (const [endpointId, last] of this.visionPaid) if (secretName(last.keyRef) === name) this.visionPaid.delete(endpointId);
+  }
+
+  /** The last paid vision probe, if a periodic run may show it instead of paying for new calls. */
+  private reusablePaidProbe(endpointId: string, config: string): VisionPaidProbe | null {
+    const last = this.visionPaid.get(endpointId);
+    if (!last || last.config !== config) return null;
+    const p = last.probe;
+    const ok = RANK[p.chat.status] < RANK.warn && (!p.locate || RANK[p.locate.status] < RANK.warn);
+    const age = this.d.clock.now().getTime() - Date.parse(p.at);
+    if (age < (ok ? VISION_PAID_PERIODIC_MS : VISION_PAID_RETRY_MS)) return p;
+    // A job made vision calls through this endpoint within the period: it works, no need to pay for a probe.
+    return ok && this.visionUsedSince(endpointId, this.d.clock.now().getTime() - VISION_PAID_PERIODIC_MS) ? p : null;
+  }
+
+  private visionUsedSince(endpointId: string, since: number): boolean {
+    return !!one(
+      this.d.db,
+      "SELECT 1 AS used FROM usage_records WHERE source = 'vision' AND vision_endpoint_id = ? AND at >= ? LIMIT 1",
+      endpointId,
+      new Date(since).toISOString(),
+    );
   }
 
   private async runDef(def: CheckDef, onDemand: boolean): Promise<HealthCheck> {

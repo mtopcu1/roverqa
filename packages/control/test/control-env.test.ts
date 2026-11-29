@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cliTokenValidator } from '../src/health/checks.js';
+import { cliTokenValidator } from '../src/health/token-validator.js';
 import { testControl } from './helpers/control.js';
 
 let t: ReturnType<typeof testControl> | null = null;
