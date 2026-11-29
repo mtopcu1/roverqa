@@ -448,6 +448,15 @@ describe('vision check cost', () => {
     put('VLLM_API_KEY', 'second-key-0002');
     await tick();
     expect(counts(f).images).toBe(3);
+    // A delete drops the cached probe too: a key set again from control's env is probed afresh.
+    t.ctl.secrets.deleteSecret('VLLM_API_KEY', true);
+    process.env.ROVERQA_SECRET_VLLM_API_KEY = 'env-key-0003';
+    try {
+      await tick();
+    } finally {
+      delete process.env.ROVERQA_SECRET_VLLM_API_KEY;
+    }
+    expect(counts(f).images).toBe(4);
   });
 
   it('the paid probe cache key is the endpoint, model and key reference only: nothing derived from the key', () => {

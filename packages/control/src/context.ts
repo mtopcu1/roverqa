@@ -357,7 +357,6 @@ export class Control {
       'runs.visionHealth': this.runs.visionHealth,
       'caps.actions': this.caps.actions,
       'usage.onChange': this.usage.onChange,
-      'secrets.onWrite': this.secrets.onWrite,
       'findings.flow': this.findings.flow === noopFindingsFlow ? null : this.findings.flow,
       'hosts.agents': this.hosts.agents,
       'hosts.link': this.hosts.link,
