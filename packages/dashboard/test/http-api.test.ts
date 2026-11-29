@@ -35,6 +35,20 @@ describe('HTTP client', () => {
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual({ command: 'pause' });
   });
+  it('passes the query signal to fetch, so a cancelled refetch frees its connection', async () => {
+    const fetch = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) =>
+          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+        ),
+    );
+    const api = createHttpApi({ fetch: fetch as never });
+    const ctl = new AbortController();
+    const p = api.call('getRun', { params: { run_id: 'run_x1234' } }, { signal: ctl.signal });
+    ctl.abort();
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+    expect((fetch.mock.calls[0]![1] as RequestInit).signal).toBe(ctl.signal);
+  });
   it('maps ApiError bodies to ApiRequestError', async () => {
     const api = createHttpApi({ fetch: (async () => json(404, { error: { code: 'not_found', message: 'no such run' } })) as never });
     await expect(api.call('getRun', { params: { run_id: 'run_x1234' } })).rejects.toMatchObject({
