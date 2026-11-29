@@ -92,9 +92,7 @@ export class Usage {
     ) as AccountLimitSample[];
 
     const personaNames = new Map<string, string>();
-    for (const p of all<Row>(this.db, 'SELECT config_json FROM projects')) {
-      for (const per of JSON.parse(p.config_json).personas ?? []) personaNames.set(per.id, per.name);
-    }
+    for (const p of this.store.projects()) for (const per of p.personas) personaNames.set(per.id, per.name);
     const perPersona = new Map<string, { brain: number; vision: number; cost: number }>();
     for (const r of recs) {
       if (!r.persona_id) continue;
