@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Vision model setup
@@ -107,6 +107,9 @@ Each endpoint in **Settings → Vision models** has two scheduling fields. Contr
 > The switch happens when a job starts. A running job keeps its endpoint until it ends.
 
 A hosted provider takes many parallel calls: raise **Max parallel** there (for example to the number of host slots). A second model on the same provider makes a good fallback.
+
+> [!IMPORTANT]
+> Max parallel caps the whole fleet, not one host: with the default of 2 and one endpoint, at most 2 agents run, however many hosts and slots you add.
 
 ## Check it works
 
