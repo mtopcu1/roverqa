@@ -37,6 +37,7 @@ import { CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 import { type Exit, ExitLedger } from './exits.js';
+import { boundedMs, MAX_STOP_GRACE_MS, withBoundedHeartbeat } from './timer-bounds.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
@@ -49,7 +50,6 @@ export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
  */
 export const START_DEADLINE_MS = 150_000;
 const STOP_SLACK_MS = 30_000;
-
 /** Rejects with `message` after `ms`; `p` goes on (and its rejection stays handled). */
 function withDeadline<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -446,7 +446,7 @@ export class Supervisor {
       case 'agents.stop': {
         const jobs = msg.payload.job_ids.filter((j) => !this.stopping.has(j));
         if (jobs.length === 0) return;
-        const grace = msg.payload.grace_ms;
+        const grace = boundedMs(msg.payload.grace_ms, 0, MAX_STOP_GRACE_MS);
         for (const j of jobs) this.stopping.add(j);
         this.forJobs(jobs, async () => {
           try {
@@ -545,7 +545,7 @@ export class Supervisor {
   private async onFrame(msg: HostControlMessage): Promise<void> {
     switch (msg.type) {
       case 'host.welcome':
-        this.config = msg.payload.config;
+        this.config = withBoundedHeartbeat(msg.payload.config);
         this.log('info', 'connected to control', { host_id: msg.payload.host_id, max_agents: this.config.max_agents });
         await this.gc(msg.payload.keep_job_ids);
         await this.sendStatus();
@@ -554,7 +554,7 @@ export class Supervisor {
         this.log('error', `control rejected this host: ${msg.payload.message}`, { code: msg.payload.code });
         return;
       case 'host.config':
-        this.config = msg.payload.config;
+        this.config = withBoundedHeartbeat(msg.payload.config);
         return;
       case 'agents.start':
       case 'agents.stop':

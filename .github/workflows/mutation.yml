@@ -20,6 +20,7 @@ on:
       - packages/control/src/auth.ts
       - packages/control/src/http/csrf.ts
       - packages/control/src/credentials/store.ts
+      - packages/control/src/hosts/hub.ts
       - packages/agent/src/explore/verify.ts
       - packages/agent/src/repro/gate.ts
       - packages/shared/src/capacity.ts
