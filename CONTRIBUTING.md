@@ -55,10 +55,12 @@ The `gates` job keeps code quality from drifting back. Each gate is a **ratchet*
 
 | Gate | Command (bash, repo root) | Fails when | Baseline |
 |---|---|---|---|
+| Import cycles and package boundaries | `pnpm gate:deps` | A new import cycle, or a package imports another package's code: the dashboard imports control, agent or host; agent or host imports control; any package imports a package other than `@roverqa/shared`; or a file reaches into another package by relative path. Rules in `.dependency-cruiser.cjs` | `depcruise-known.json` (the violations that existed when the gate was added) |
+| Duplication | `pnpm gate:dup` | More clones, or more duplicated lines, than the baseline: jscpd over `packages/*/src`, at least 12 lines and 90 tokens, tests and `dashboard/src/data/fixtures.ts` left out (`.jscpd.json`) | `duplication.json` |
 | Size | `pnpm gate:size` | A file in `packages/*/src` goes over 800 lines, or a function (any function, method or arrow function, nested ones included) over 100 lines, that wasn't over before; or a listed one grows. Code that moves to another file under the same name is not new | `size.json`: each offender and its size |
 | Type escapes | `pnpm gate:escapes` | A package's production code (`packages/*/src`) has more `any`, non-null `!`, `as` casts (`as const` doesn't count), `biome-ignore` or `@ts-` comments than the baseline | `escapes.json`: counts per package |
 
-Change a baseline on purpose, for example after splitting a big function or when an escape must stay:
+Change a baseline on purpose, for example after fixing a cycle, splitting a big function, or when a copy or an escape must stay:
 
 1. Regenerate the baseline (bash, repo root):
 
@@ -66,12 +68,15 @@ Change a baseline on purpose, for example after splitting a big function or when
    node scripts/ci/<GATE>.mjs --update
    ```
 
-   - `<GATE>`: `size` or `escapes`.
+   - `<GATE>`: `duplication`, `size` or `escapes`. For import cycles and boundaries, run `pnpm gate:deps:baseline` instead.
 
-2. Check it works: `pnpm gate:<GATE>` passes. Commit the changed file under `scripts/ci/baselines/` and say in the pull request why the number went up.
+2. Check it works: the gate's command in the table passes. Commit the changed file under `scripts/ci/baselines/` and say in the pull request why the number went up.
 
 | Problem | Fix |
 |---|---|
+| `error no-circular: a.ts → b.ts → a.ts` | Move what both files need into a third module that imports neither. |
+| `error only-shared-is-shared` or `no-relative-cross-package` | Move the code both packages need into `packages/shared` (a contract change: its own PR first) and import it as `@roverqa/shared`. |
+| `duplication: clones: 2 (baseline 1)` | The log lists each clone as `file:lines = file:lines`. Factor the repeated code into one function. |
 | `size: <FILE> :: <FUNCTION>: 120 lines, over the limit of 100` | Split the function: pull out a helper or a sub-component. The name is its place in the file (`outer > inner`, `Class.method`, `callee(…)` for a callback). |
 | `escapes: control: cast 209, baseline 208` | The log lists the casts in the files your branch changed. Type it instead: a type guard, a zod parse, a narrower type. |
 | A gate passes locally but fails in CI | Merge `origin/main` first: the baseline is compared with your branch merged into `main`. |

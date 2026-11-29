@@ -7,7 +7,7 @@ import {
   type ReproStep,
   responseRows,
 } from '@roverqa/shared';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
@@ -65,6 +65,7 @@ export function FindingsPage() {
     if (r) q.set('repro', r);
     return q;
   };
+  const rowQuery = query(group, repro).toString();
   const agentOf = useFindingAgents(shown);
   const pipeline = usePipeline().data;
   const agents = useQ('listAgents', {});
@@ -164,38 +165,19 @@ export function FindingsPage() {
         <div className="findings-grid">
           <Card className="finding-list" testId="finding-list">
             {shown.map((f) => (
-              <div key={f.id} className="finding-row-wrap">
-                <Link
-                  to={`/findings/${f.id}${query(group, repro).size ? `?${query(group, repro)}` : ''}`}
-                  className={`finding-row ${selectedId === f.id ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
-                  data-status={f.status}
-                >
-                  <span className="row-badges">
-                    <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
-                    <KindBadge finding={f} />
-                    <ReproBadge badge={reproBadge(f)} />
-                  </span>
-                  <span>{f.title}</span>
-                  {f.duplicate_of && (
-                    <span className="meta c-warn" data-testid="merged-into">
-                      Merged into "{titleOf(f.duplicate_of)}"
-                    </span>
-                  )}
-                  <span className="meta status-line" data-testid="status-line">
-                    {findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
-                  </span>
-                  <span className="meta">
-                    {f.issue
-                      ? relTime(f.updated_at, now)
-                      : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')}
-                  </span>
-                </Link>
-                {f.issue && (
-                  <a className="issue-ref row-issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="row-issue-link">
-                    Open issue #{f.issue.number} ↗
-                  </a>
-                )}
-              </div>
+              <FindingRow
+                key={f.id}
+                finding={f}
+                to={`/findings/${f.id}${rowQuery ? `?${rowQuery}` : ''}`}
+                selected={selectedId === f.id}
+                mergedInto={f.duplicate_of ? titleOf(f.duplicate_of) : null}
+                status={findingStatusLine(f, entryOfFinding(pipeline, f.id), agentName)}
+                meta={
+                  f.issue
+                    ? relTime(f.updated_at, now)
+                    : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')
+                }
+              />
             ))}
             {!shown.length && !list.isLoading && <Empty>No findings here.</Empty>}
             <ListMore
@@ -231,6 +213,58 @@ export function FindingsPage() {
     </>
   );
 }
+
+/**
+ * One row of the findings list. Memoized: the page re-renders whenever any of its queries settles (agents, steps, map,
+ * pipeline, the selected finding), and a list of 500 rows re-rendered on each of those was most of the page's work.
+ * Every prop is a string, a flag or the finding itself, which the query cache keeps identical while it is unchanged.
+ */
+const FindingRow = memo(function FindingRow({
+  finding: f,
+  to,
+  selected,
+  mergedInto,
+  status,
+  meta,
+}: {
+  finding: FindingSummary;
+  to: string;
+  selected: boolean;
+  mergedInto: string | null;
+  status: string;
+  meta: string;
+}) {
+  return (
+    <div className="finding-row-wrap">
+      <Link
+        to={to}
+        className={`finding-row ${selected ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
+        data-status={f.status}
+      >
+        <span className="row-badges">
+          <Badge tone={FINDING_UI[f.status].tone}>{FINDING_UI[f.status].label}</Badge>
+          <KindBadge finding={f} />
+          <ReproBadge badge={reproBadge(f)} />
+        </span>
+        <span>{f.title}</span>
+        {mergedInto !== null && (
+          <span className="meta c-warn" data-testid="merged-into">
+            Merged into "{mergedInto}"
+          </span>
+        )}
+        <span className="meta status-line" data-testid="status-line">
+          {status}
+        </span>
+        <span className="meta">{meta}</span>
+      </Link>
+      {f.issue && (
+        <a className="issue-ref row-issue-link" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="row-issue-link">
+          Open issue #{f.issue.number} ↗
+        </a>
+      )}
+    </div>
+  );
+});
 
 function FindingDetail({
   finding: f,

@@ -4,7 +4,8 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "include": ["files", "dependencies", "unlisted"],
   // The sample app is a separate npm project, not a workspace.
-  "ignore": ["examples/**"],
+  // .dependency-cruiser.cjs is read by dependency-cruiser through pnpm dlx (pnpm gate:deps), not imported.
+  "ignore": ["examples/**", ".dependency-cruiser.cjs"],
   "workspaces": {
     ".": {
       "entry": ["scripts/**/*.{ts,mjs}", "stryker/**/*.mjs"],

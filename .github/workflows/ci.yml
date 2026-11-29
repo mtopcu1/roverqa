@@ -76,6 +76,10 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Gate scripts' own tests
         run: pnpm gate:test
+      - name: Import cycles and package boundaries
+        run: pnpm gate:deps
+      - name: Duplication
+        run: pnpm gate:dup
       - name: File and function size
         run: pnpm gate:size
       - name: Type escapes
