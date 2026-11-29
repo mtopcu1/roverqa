@@ -81,7 +81,7 @@ flowchart LR
 | App next to Rover | Start one app container per agent, plus one for verification, and list each as an instance. |
 | App inside the agent | Every agent has its own app already. Control hands out no instances; the agent resets its own app. |
 
-- A job holds its instance from assignment until it ends (done, failed, stopped or back in the queue). An agent offline for more than 10 minutes loses its job, and the instance is freed.
+- A job holds its instance from assignment until it ends (done, failed, stopped or back in the queue). An agent offline for more than 10 minutes loses its job, and the instance is freed. After a control restart, the 10 minutes count from the restart.
 - A job waits in the queue while every instance it may use is held.
 - Each instance says which jobs may use it: **All jobs**, **Discovery** (discovery and mission jobs) or **Verification** (repro jobs). Give repro jobs their own instance, so a repro never resets an app a discovery agent is using.
 - Two instances must be two apps that share no data. Control refuses two instances on the same scheme, host and port, and never runs two jobs on one URL, even from two projects.
