@@ -1,10 +1,15 @@
 // The repro of a finding as one PDF (docs/findings.md): a cover page with the facts, then one page per step of the
 // direct path with the step text above its screenshot (before and after side by side when the symptom check compared
 // both), then an appendix listing the full path as text, when it is longer than the steps shown.
-// Pure and browser-safe: images come in through `readImage`, so the dashboard's fixture mode can build the same file.
-import type { AppendixStep, EvidenceStep, ImageRef, Severity } from '@roverqa/shared';
+// Browser-safe (no Node APIs): images come in through `readImage` as Uint8Array, so the dashboard's fixture mode builds
+// the same file. Its own entry point, `@roverqa/shared/repro-pdf`, keeps pdf-lib out of everything else that imports
+// shared.
+
 import { PDFDocument, type PDFFont, type PDFImage, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
-import { safeToDecode } from '../blobs.js';
+import type { ImageRef } from './common.js';
+import type { AppendixStep, EvidenceStep } from './evidence-steps.js';
+import { safeToDecode } from './image-size.js';
+import type { Severity } from './model/findings.js';
 
 export interface ReproPdfInput {
   finding: { id: string; title: string; severity: Severity; status: string };
@@ -65,7 +70,8 @@ export async function buildReproPdf(input: ReproPdfInput): Promise<Uint8Array> {
   const images = new Map<string, PDFImage | null>();
   const embed = async (img: ImageRef | null): Promise<PDFImage | null> => {
     if (!img) return null;
-    if (images.has(img.sha256)) return images.get(img.sha256)!;
+    const cached = images.get(img.sha256);
+    if (cached !== undefined) return cached;
     const bytes = input.readImage(img.sha256);
     let out: PDFImage | null = null;
     // Never decode an image whose header is over the limits (decompression bomb): it gets the missing-image note.
@@ -252,7 +258,7 @@ class Typesetter {
     const lines = this.wrap(this.clean(s), width, o);
     const max = o.maxLines ?? Number.POSITIVE_INFINITY;
     const shown = lines.slice(0, max);
-    if (lines.length > max) shown[shown.length - 1] = `${shown.at(-1)!.replace(/\s*\S{0,3}$/, '')}…`;
+    if (lines.length > max) shown[shown.length - 1] = `${(shown.at(-1) ?? '').replace(/\s*\S{0,3}$/, '')}…`;
     for (const line of shown) y = this.text(page, line, x, y, o);
     return y;
   }
