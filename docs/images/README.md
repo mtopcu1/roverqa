@@ -47,7 +47,7 @@ flowchart LR
 
 ## Regenerate them
 
-1. Start the stack with the sample app and connect it to a scratch GitHub repo ([quickstart](../quickstart.md), [findings](../findings.md#steps)). Start a discovery run of 30 minutes or more on the **Runs** page.
+1. Start the stack with the sample app and connect it to a scratch GitHub repo ([quickstart](../quickstart.md), [findings](../findings.md#steps)). Start a discovery run of 30 minutes or more with **Launch** in the sidebar ([start a run](../quickstart.md#start-a-run)).
 
 2. Record and encode everything (bash, repo root, while the run explores):
 
