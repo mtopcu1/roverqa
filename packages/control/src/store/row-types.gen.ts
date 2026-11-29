@@ -223,6 +223,13 @@ export interface TableRows {
     enrolled_at: string | null;
     revoked_at: string | null;
   };
+  job_executor_losses: {
+    id: number;
+    job_id: string;
+    agent_id: string;
+    reason: string;
+    at: string;
+  };
   job_rejections: {
     job_id: string;
     agent_id: string;
