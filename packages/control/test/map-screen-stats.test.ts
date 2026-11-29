@@ -1,4 +1,4 @@
-import type { ScreenObservation } from '@roverqa/shared';
+import { projectKeyContext, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { normalise, TableEmbedder } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
@@ -40,7 +40,7 @@ function setup() {
       scrollable: { vertical: !!o.scroll, horizontal: false },
       more_content: { below: o.scroll ? !o.scroll.bottom : false, right: false },
     };
-    const text = deriveCanonicalText(description, deriveIdentityKey(description));
+    const text = deriveCanonicalText(description, deriveIdentityKey(description, projectKeyContext(null)));
     table.set(text, unit());
     return {
       ...base,
