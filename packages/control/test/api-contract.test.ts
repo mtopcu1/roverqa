@@ -383,6 +383,16 @@ describe('API contract', () => {
     expect(analysed.repro_analysis).not.toHaveProperty('full_path');
     expect(analysed.repro_analysis).not.toHaveProperty('short_path');
     expect(analysed.repro_analysis).not.toHaveProperty('hypotheses');
+    // Each listed finding names the agent whose step reported it (step → job → agent), so a list needs no extra calls.
+    const fx = fixtures();
+    const agentOf = (stepId: string) => {
+      const job = fx.jobs.find((j) => j.id === fx.steps.find((s) => s.id === stepId)?.job_id);
+      const agent = fx.agents.find((a) => a.id === job?.agent_id);
+      return agent ? { id: agent.id, name: agent.name } : null;
+    };
+    for (const f of page.items as { reported_step_id: string; reported_by: unknown }[])
+      expect(f.reported_by).toEqual(agentOf(f.reported_step_id));
+    expect(page.items.some((f: { reported_by: unknown }) => f.reported_by !== null)).toBe(true);
     const full = await op('getFinding', `/api/v1/findings/${analysed.id}`);
     expect(analysed.repro_steps).toBe(full.repro_path.length);
     expect(full.repro_analysis.full_path.length).toBeGreaterThan(0);
