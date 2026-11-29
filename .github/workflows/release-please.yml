@@ -1,0 +1,66 @@
+name: Release
+
+# Trunk-based releases (CONTRIBUTING.md#pr-titles-and-releases, decision RL1):
+# 1. Every push to main: release-please reads the Conventional Commit subjects since the last release and opens or
+#    updates the release PR `chore(main): release 0.x.y` (labels `autorelease: pending` and `release`). It bumps the
+#    version in package.json and every packages/*/package.json and adds the new entry to CHANGELOG.md.
+#    Config: release-please-config.json and .release-please-manifest.json.
+# 2. The maintainer merges the release PR by hand (Mergify never queues it). The next run tags vX.Y.Z, creates the
+#    GitHub Release, and builds and pushes the images in this same run (release.yml as a reusable workflow): a tag
+#    created with GITHUB_TOKEN doesn't start other workflows, so no PAT is needed.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run at a time, none cancelled: a batch of merges must not race on the release PR or skip a tag.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # The GitHub Release gets the version's whole CHANGELOG.md section, so hand-written parts of an entry (such
+      # as the 0.1.0 summary) are in the release notes too, not only the commit list.
+      - name: Release notes from CHANGELOG.md
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$TAG" -H "Accept: application/vnd.github.raw" > CHANGELOG.md
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "## " v " ") == 1 || index($0, "## [" v "]") == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then gh release edit "$TAG" --notes-file notes.md; else echo "::warning::No CHANGELOG.md section for $VERSION; release notes left as they are."; fi
+
+  images:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
