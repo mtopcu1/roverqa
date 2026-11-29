@@ -1,7 +1,7 @@
 // Content-addressed blob store (decision D9/P5): files under <data_dir>/blobs/<aa>/<sha256>, indexed in `blobs`.
 import { existsSync, mkdirSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ImageRef } from '@roverqa/shared';
+import { type ImageRef, imageSize, imageWithinLimits, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
 import { one, type RowOf } from './store/rows.js';
 import type { Clock } from './util/clock.js';
@@ -9,23 +9,6 @@ import { badRequest, ControlError } from './util/errors.js';
 import { sha256Hex } from './util/ids.js';
 
 export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-
-/**
- * Largest image control stores or decodes. A screenshot is a viewport (1920 × 1080 at scale 2 is 8.3 MP); a decoded
- * image costs width × height × 4 bytes, so a tiny compressed file with a huge header would otherwise take gigabytes.
- */
-export const MAX_IMAGE_SIDE = 8192;
-export const MAX_IMAGE_PIXELS = 40_000_000;
-
-export function imageWithinLimits(d: { width: number; height: number }): boolean {
-  return d.width <= MAX_IMAGE_SIDE && d.height <= MAX_IMAGE_SIDE && d.width * d.height <= MAX_IMAGE_PIXELS;
-}
-
-/** Header dimensions of a PNG or JPEG that is safe to decode; false when the header is missing or over the limits. */
-export function safeToDecode(b: Uint8Array): boolean {
-  const d = imageSize(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
-  return !!d && d.mime !== 'image/webp' && imageWithinLimits(d);
-}
 
 export interface BlobLimits {
   /** Total bytes of all stored blobs; 0 = no limit. */
@@ -140,33 +123,4 @@ export class BlobStore {
     this.refused = null;
     return { stored: true, image };
   }
-}
-
-/** Width/height from PNG, JPEG or WebP headers; null for anything else. */
-export function imageSize(b: Buffer): { mime: string; width: number; height: number } | null {
-  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47 && b.toString('ascii', 12, 16) === 'IHDR')
-    return { mime: 'image/png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
-  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
-    let i = 2;
-    while (i + 9 < b.length) {
-      if (b[i] !== 0xff) return null;
-      const marker = b[i + 1]!;
-      const len = b.readUInt16BE(i + 2);
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        return { mime: 'image/jpeg', height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
-      }
-      i += 2 + len;
-    }
-    return null;
-  }
-  if (b.length >= 30 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
-    const chunk = b.toString('ascii', 12, 16);
-    if (chunk === 'VP8X') return { mime: 'image/webp', width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
-    if (chunk === 'VP8L') {
-      const bits = b.readUInt32LE(21);
-      return { mime: 'image/webp', width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
-    }
-    if (chunk === 'VP8 ') return { mime: 'image/webp', width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
-  }
-  return null;
 }
