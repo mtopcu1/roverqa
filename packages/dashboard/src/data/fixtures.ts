@@ -938,7 +938,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     listFindings: (a) => {
       const page = paginate(listedFindings(a.query), a.query);
-      return { ...page, items: page.items.map(findingSummary) };
+      return { ...page, items: page.items.map((f) => findingSummary(f)) };
     },
     listFindingPaths: (a) => {
       const page = paginate(listedFindings(a.query), a.query);
