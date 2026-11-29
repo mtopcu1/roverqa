@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { HOST_JOIN_PATH } from '@roverqa/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { checkControl } from '../src/health/checks.js';
 import { BODY_LIMITS } from '../src/http/body.js';
+import { ManualClock } from '../src/util/clock.js';
 import { serverControl, testControl } from './helpers/control.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
@@ -163,6 +165,43 @@ describe('blob quota', () => {
     const res = await put(Buffer.from('x'));
     expect(res.status).toBe(507);
     expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/disk almost full/);
+  });
+
+  it('the Control health row warns near the quota and fails once an upload is refused', async () => {
+    t = testControl({ blobQuotaBytes: 3000 });
+    expect((await put(Buffer.alloc(2800, 1))).status).toBe(200);
+    const near = await checkControl(t.ctl.healthDeps);
+    expect(near.status).toBe('warn');
+    expect(near.metric).toContain('blobs 2.7 KB of 2.9 KB');
+    expect(near.fix).toContain('ROVERQA_BLOB_QUOTA_GB');
+
+    expect((await put(Buffer.alloc(300, 2))).status).toBe(507);
+    const full = await checkControl(t.ctl.healthDeps);
+    expect(full.status).toBe('fail');
+    expect(full.detail).toMatch(/uploads refused: blob storage is full: 2\.7 KB of 2\.9 KB used/);
+    expect(full.fix).toContain('ROVERQA_BLOB_QUOTA_GB');
+  });
+
+  it('the Control health row fails when the free-space floor refuses uploads', async () => {
+    t = testControl({ blobMinFreeBytes: Number.MAX_SAFE_INTEGER });
+    expect((await put(Buffer.from('x'))).status).toBe(507);
+    const row = await checkControl(t.ctl.healthDeps);
+    expect(row.status).toBe('fail');
+    expect(row.detail).toContain('disk almost full');
+    expect(row.fix).toContain('ROVERQA_BLOB_MIN_FREE_GB');
+  });
+
+  it('refused uploads log one error line a minute, with a count of the ones in between', async () => {
+    const clock = new ManualClock('2026-11-29T10:00:00.000Z');
+    const lines: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    t = testControl({ blobQuotaBytes: 10, clock, log: (level, msg, extra) => lines.push({ level, msg, extra }) });
+    const failed = () => lines.filter((l) => l.level === 'error' && l.msg === 'request failed');
+    for (let i = 0; i < 20; i++) expect((await put(Buffer.alloc(100, i))).status).toBe(507);
+    expect(failed()).toHaveLength(1);
+    clock.advance(61_000);
+    expect((await put(Buffer.alloc(100, 99))).status).toBe(507);
+    expect(failed()).toHaveLength(2);
+    expect(failed()[1]!.extra).toMatchObject({ status: 507, repeats: 20 });
   });
 });
 

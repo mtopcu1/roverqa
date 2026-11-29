@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-26
+reviewed: 2026-11-29
 ---
 
 # Quickstart: Rover QA with Docker Compose
@@ -351,6 +351,6 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_MAX_AGENTS` | `3` | App inside the agent stack: agent containers at once on this machine. Applied when it changes; the dashboard's value wins otherwise |
 | `ROVERQA_HOST_NAME` | `local` | App inside the agent stack: this machine's host name in the dashboard |
 | `ROVERQA_BIND` | `127.0.0.1` | Address the published ports listen on. Other machines that join as hosts need a private-network IP here |
-| `ROVERQA_BLOB_QUOTA_GB`, `ROVERQA_BLOB_MIN_FREE_GB` | `50`, `1` | Screenshot storage: the most control stores, and the free disk it keeps on the data volume. Past either, uploads get `507` and the agent keeps them until there is room. `0` = no limit |
+| `ROVERQA_BLOB_QUOTA_GB`, `ROVERQA_BLOB_MIN_FREE_GB` | `50`, `1` | Screenshot storage: the most control stores, and the free disk it keeps on the data volume. Past either, uploads get `507`, the agent retries, and Health → Control turns `fail` (`warn` from 90 % of the quota). `0` = no limit |
 
 The Claude token is never a variable here: it lives in **Settings → Secrets** only.
