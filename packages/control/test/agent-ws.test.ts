@@ -199,7 +199,7 @@ describe('agent WebSocket: scripted fake agent', () => {
 });
 
 describe('agent WebSocket: lost jobs', () => {
-  it('fails a started job when its agent comes back idle (restarted) and frees the agent', async () => {
+  it('requeues a started job when its agent comes back idle (restarted): a lost agent, not a failure', async () => {
     await startDiscoveryRun();
     const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
     await agent.connect();
@@ -213,11 +213,12 @@ describe('agent WebSocket: lost jobs', () => {
     await agent.heartbeat('idle');
     expect(srv.control.store.job(jobId).status).toBe('starting');
     await agent.heartbeat('idle');
-    expect(srv.control.store.job(jobId)).toMatchObject({
-      status: 'failed',
-      outcome_summary: expect.stringContaining('no longer runs this job'),
-    });
-    expect(srv.control.store.agent(agent.agentId!)?.current_job_id ?? null).not.toBe(jobId);
+    const job = srv.control.store.job(jobId);
+    // Back in the queue (and placed again at once, here on the same agent): counted as a lost agent, not a rejection.
+    expect(job.status).not.toBe('failed');
+    expect(job.outcome_summary).toMatch(/^lost its agent 1 time: the agent no longer runs this job/);
+    expect(srv.control.runs.executorLosses(jobId)).toBe(1);
+    expect(srv.control.db.prepare('SELECT COUNT(*) AS n FROM job_rejections WHERE job_id = ?').get(jobId)).toEqual({ n: 0 });
     await agent.close();
   });
 });
