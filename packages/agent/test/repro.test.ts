@@ -813,6 +813,37 @@ describe('suspect gate: symptom kinds', () => {
     expect(g.triggerStepId).toBeUndefined();
     expect(v.prompts).toHaveLength(1);
   });
+
+  // A "needs two clicks" act: the frame after the first try still equals the before frame; the current screen is
+  // after the second click, where the change finally showed.
+  const secondClick = (v: ReturnType<typeof vision>) =>
+    runSuspectGate({
+      vision: v,
+      png: detail,
+      shot: imageRefFor(detail),
+      question: 'After one click on Done, does the task still not show status Done?',
+      lastAct: { stepId: 'stp_test0001', verification, before: shot(list), firstTry: shot(list) },
+      kind: 'change',
+    });
+
+  it('regression: a change symptom after a second click is judged on the first-try frame', async () => {
+    const v = vision(['yes']);
+    const g = await secondClick(v);
+    expect(g.gate.symptom).toMatchObject({
+      answer: 'yes',
+      kind: 'change',
+      image: { sha256: imageRefFor(list).sha256 },
+      before_image: { sha256: imageRefFor(list).sha256 },
+    });
+    expect(v.prompts).toHaveLength(1);
+  });
+
+  it('a change symptom not shown on the first-try frame falls back to the current screen', async () => {
+    const v = vision(['no', 'yes']);
+    const g = await secondClick(v);
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', kind: 'change', image: { sha256: imageRefFor(detail).sha256 } });
+    expect(g.symptom.calls).toHaveLength(2);
+  });
 });
 
 describe('symptom question rules', () => {

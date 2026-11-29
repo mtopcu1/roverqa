@@ -264,8 +264,16 @@ export interface GateOutcome {
 export async function runSuspectGate(i: GateInput): Promise<GateOutcome> {
   // A change symptom compares the screen before the last act with the current one in one question. Before == after is
   // the evidence (the count didn't drop), so it is never filtered out as "no change" or "already visible".
+  // Like the static path, the frame after the first try is judged first: after a second click or no reaction the
+  // current screen may already show the change the first click should have made. The reported image is the judged frame.
   if (i.kind === 'change' && i.lastAct?.before) {
-    const symptom = await checkChangeOn(i.vision, { png: i.png, ref: i.shot }, i.lastAct.before, i.question);
+    const before = i.lastAct.before;
+    const first = i.lastAct.firstTry;
+    let symptom = first ? await checkChangeOn(i.vision, first, before, i.question) : null;
+    if (symptom?.check.answer !== 'yes') {
+      const now = await checkChangeOn(i.vision, { png: i.png, ref: i.shot }, before, i.question);
+      symptom = symptom ? { ...now, calls: [...symptom.calls, ...now.calls] } : now;
+    }
     return {
       gate: { act: { step_id: i.lastAct.stepId, verification: i.lastAct.verification }, symptom: symptom.check },
       symptom,
