@@ -60,7 +60,8 @@ describe('stopping a repro job', () => {
       agentId: 'agt_mock0001',
       platform: 'linux-container',
       appUrl: 'http://127.0.0.1:1/',
-      claudeBin: 'unused',
+      // Any program that exists: the job checks for the Claude CLI first, and these repros never start a brain.
+      claudeBin: process.execPath,
       mcpCommand: { command: 'unused', args: [] },
       makeHands: async () => hungHands(),
       resetApp: async () => {},

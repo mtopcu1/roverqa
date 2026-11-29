@@ -1,7 +1,6 @@
 // Repro cause analysis jobs (docs/findings.md#shortest-repro-path): a repro job whose assignment carries a
 // `ReproAnalysisRequest` instead of a repro plan. The agent asks its brain once, without tools, and answers with a
 // `repro.analysis` message. Control builds the candidate paths and replays them as ordinary repro jobs.
-import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,8 +13,8 @@ import {
   ReproCandidate,
   type UsageRecord,
 } from '@roverqa/shared';
-import { claudeEnv } from '../brain/runner.js';
-import { type StreamEvent, StreamParser } from '../brain/stream.js';
+import { claudeArgs, claudeEnv, startClaudePart } from '../brain/claude.js';
+import type { StreamEvent } from '../brain/stream.js';
 import type { ControlLink } from '../host/link.js';
 import { newId, nowIso } from '../util/ids.js';
 import { firstJson } from '../util/json.js';
@@ -185,86 +184,34 @@ export interface AskOnceOptions {
   killGraceMs?: number;
 }
 
-/** `claude -p` once, without tools or MCP servers. Exported for tests. */
-export function askOnceArgs(o: Pick<AskOnceOptions, 'model' | 'systemPrompt'>, mcpConfigPath: string): string[] {
-  return [
-    '-p',
-    '--model',
-    o.model,
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--mcp-config',
-    mcpConfigPath,
-    '--strict-mcp-config',
-    '--tools',
-    '',
-    '--setting-sources',
-    'project',
-    '--system-prompt',
-    o.systemPrompt,
-  ];
-}
-
-/** Ask the brain one question (no tools, no resume); resolves with its last text. */
-export function askBrainOnce(o: AskOnceOptions): Promise<BrainAnswer> {
-  const mcp = path.join(o.cwd, 'no-mcp.json');
-  writeFileSync(mcp, JSON.stringify({ mcpServers: {} }));
-  return new Promise((resolve) => {
-    const parser = new StreamParser();
-    const texts: string[] = [];
-    const results: BrainAnswer['results'] = [];
-    let stderr = '';
-    const child = spawn(o.claudeBin, askOnceArgs(o, mcp), { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let timedOut = false;
-    let killTimer: NodeJS.Timeout | undefined;
-    // SIGTERM first; a CLI that ignores it gets SIGKILL after the grace, so the analysis always ends.
-    const terminate = () => {
-      if (killTimer || child.exitCode !== null || child.signalCode !== null) return;
-      child.kill('SIGTERM');
-      killTimer = setTimeout(() => child.kill('SIGKILL'), o.killGraceMs ?? 5_000);
-      killTimer.unref();
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      terminate();
-    }, o.timeoutMs);
-    const stopPoll = setInterval(() => {
-      if (o.isStopped?.()) terminate();
-    }, 1000);
-    const handle = (events: StreamEvent[]) => {
-      for (const e of events) {
-        if (e.kind === 'text') texts.push(e.text);
-        if (e.kind === 'result') results.push(e);
-      }
-    };
-    child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (d: string) => handle(parser.push(d)));
-    child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (d: string) => {
-      stderr += d;
-    });
-    child.on('error', (e) => {
-      stderr += e.message;
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      clearInterval(stopPoll);
-      handle(parser.flush());
-      const res = results.at(-1);
-      const text = res?.text ?? texts.at(-1) ?? null;
-      const error = res?.isError
-        ? (res.text ?? 'error result').slice(0, 500)
-        : timedOut && !res
-          ? `the brain did not answer within ${o.timeoutMs / 1000} s`
-          : code !== 0 && !text
-            ? stderr.trim().slice(-500) || `claude exited with code ${code}`
-            : null;
-      resolve({ text: res?.isError || (timedOut && !res) ? null : text, error, results });
-    });
-    child.stdin?.end(o.prompt);
+/** Ask the brain one question (no tools, no MCP servers, no resume); resolves with its last text. */
+export async function askBrainOnce(o: AskOnceOptions): Promise<BrainAnswer> {
+  const mcpConfigPath = path.join(o.cwd, 'no-mcp.json');
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }));
+  const part = startClaudePart({
+    claudeBin: o.claudeBin,
+    args: claudeArgs({ model: o.model, systemPrompt: o.systemPrompt, mcpConfigPath }),
+    prompt: o.prompt,
+    cwd: o.cwd,
+    env: o.env,
+    timeoutMs: o.timeoutMs,
+    ...(o.killGraceMs !== undefined ? { killGraceMs: o.killGraceMs } : {}),
   });
+  const stopPoll = setInterval(() => {
+    if (o.isStopped?.()) part.stop();
+  }, 1000);
+  const r = await part.done.finally(() => clearInterval(stopPoll));
+  const res = r.results.at(-1);
+  const text = res?.text ?? r.texts.at(-1) ?? null;
+  const unanswered = r.timedOut && !res;
+  const error = res?.isError
+    ? (res.text ?? 'error result').slice(0, 500)
+    : unanswered
+      ? `the brain did not answer within ${o.timeoutMs / 1000} s`
+      : r.exitCode !== 0 && !text
+        ? (r.error ?? `claude exited with code ${r.exitCode}`)
+        : null;
+  return { text: res?.isError || unanswered ? null : text, error, results: r.results };
 }
 
 export interface AnalysisJobDeps {
