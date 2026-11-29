@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Control } from '../src/context.js';
 import { HashEmbedder } from '../src/embedder/index.js';
+import { startControl } from '../src/server.js';
 
 const KEY = 'd'.repeat(64);
 let dir: string;
@@ -25,5 +26,45 @@ describe('data dir lock', () => {
     first.close();
     const again = open();
     again.close();
+  });
+
+  it('a server started and closed in this process frees the data dir and every timer it started', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'rq-lock-'));
+    const started: unknown[] = [];
+    const cleared = new Set<unknown>();
+    const set = globalThis.setInterval;
+    const clear = globalThis.clearInterval;
+    const setSpy = vi.spyOn(globalThis, 'setInterval').mockImplementation(((...a: Parameters<typeof setInterval>) => {
+      const h = set(...a);
+      started.push(h);
+      return h;
+    }) as typeof setInterval);
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval').mockImplementation((h) => {
+      cleared.add(h);
+      clear(h);
+    });
+    const start = () =>
+      startControl({
+        embedder: new HashEmbedder(),
+        log: () => {},
+        encryptionKey: KEY,
+        config: { data_dir: dir },
+        host: '127.0.0.1',
+        port: 0,
+        healthChecks: true,
+      });
+    try {
+      const first = await start();
+      expect(started.length).toBeGreaterThan(0);
+      await first.close();
+      expect(started.filter((h) => !cleared.has(h))).toEqual([]);
+      // The same process starts control on the same data dir again (an in-process restart).
+      const again = await start();
+      await again.close();
+      expect(started.filter((h) => !cleared.has(h))).toEqual([]);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });

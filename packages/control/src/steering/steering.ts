@@ -21,6 +21,7 @@ import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
+import { readProject } from '../store/projects.js';
 import { all, jobFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
@@ -245,11 +246,7 @@ export class Steering {
 
   private frontierInput(job: Job, currentScreenId: string | null, rng: () => number, limit: number): FrontierInput {
     const projectId = job.project_id;
-    const project = one<{ config_json: string }>(this.db, 'SELECT config_json FROM projects WHERE id = ?', projectId);
-    const personas = project
-      ? ((JSON.parse(project.config_json).personas ?? []) as { id: string; system_prompt: string; name: string }[])
-      : [];
-    const persona = personas.find((p) => p.id === job.persona_id);
+    const persona = readProject(this.db, projectId)?.personas.find((p) => p.id === job.persona_id);
     const run = job.run_id ? one<{ build_id: string | null }>(this.db, 'SELECT build_id FROM runs WHERE id = ?', job.run_id) : undefined;
     const claims = this.activeTargetClaims(projectId).filter((c) => c.job_id !== job.id);
     const claimedTargets = new Set<string>();

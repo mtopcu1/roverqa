@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
+import { claudeEnv } from './brain/claude.js';
 import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
 import { buildSystemPrompt, firstPrompt } from './brain/prompt.js';
 import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
-import { BrainRunner, type BrainRunResult, brainErrorKind, claudeEnv } from './brain/runner.js';
+import { BrainRunner, type BrainRunResult, brainErrorKind } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
 import { type ControlLink, fencedLink } from './host/link.js';
@@ -31,7 +32,8 @@ export interface JobRunnerDeps {
   claudeBin: string;
   /** How claude starts `roverqa-agent mcp`. */
   mcpCommand: { command: string; args: string[] };
-  makeHands: () => Promise<Hands>;
+  /** Opens the browser; `vision` is the job's guarded vision caller, for the browser's own calls (deep-locate). */
+  makeHands: (vision: VisionCaller) => Promise<Hands>;
   vision: VisionCaller;
   env?: NodeJS.ProcessEnv;
   workDir?: string;
@@ -113,7 +115,7 @@ export class JobRunner {
    */
   abandoned: Promise<void> | null = null;
 
-  /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
+  /** Every vision call of the job (Rover's own and the browser's), counted: an outage ends the job with the reason. */
   private readonly vision: VisionOutageGuard;
 
   constructor(private readonly d: JobRunnerDeps) {
@@ -162,6 +164,15 @@ export class JobRunner {
     const a = this.d.assignment;
     const { link } = this.d;
     const env = this.d.env ?? process.env;
+    // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
+    // opens or the app resets. Every kind of job needs it (the brain of an exploration, a repro's brain-guided attempt,
+    // a repro analysis). Control shows the same reason on Settings → Health.
+    if (!findClaudeCli(this.d.claudeBin, env)) {
+      const detail = claudeCliMissingDetail(this.d.claudeBin);
+      this.log(`job failed: ${detail}`);
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+    }
     if (a.job.kind === 'repro' || a.repro) {
       // Everything the repro sends goes through a fence: once the job has ended here, a late frame is dropped.
       const fence = fencedLink(link, (m) => this.log(m));
@@ -189,26 +200,10 @@ export class JobRunner {
       const first = await Promise.race([repro, hard]);
       return first ?? repro;
     }
-    // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
-    // opens or the app resets. Control shows the same reason on Settings → Health.
-    if (!findClaudeCli(this.d.claudeBin, env)) {
-      const detail = claudeCliMissingDetail(this.d.claudeBin);
-      this.log(`job failed: ${detail}`);
-      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
-      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
-    }
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
-    const failures = new ToolFailures({
-      endpointName: () => this.d.vision.endpoint.name,
-      report: this.toControl,
-      onGiveUp: (why) => {
-        this.failure ??= why;
-        this.log(why);
-        this.stop(a.timeouts.stop_grace_ms);
-      },
-    });
+    const failures = new ToolFailures({ report: this.toControl, ending: () => this.vision.down });
     let setup: JobSetup;
     try {
       setup = await this.setUp(failures);
@@ -243,7 +238,7 @@ export class JobRunner {
           fresh = await freshStart(a.app, this.d.resetApp);
           if (!fresh.fresh) this.log('warning: no app reset configured; the session starts on the app as it is');
         }
-        if (!hands) hands = await this.d.makeHands();
+        if (!hands) hands = await this.d.makeHands(this.vision);
         if (sessions === 1) link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
         const r = await this.runSession(sessions, hands, handover, deadline, mcpConfigPath, brainCwd, env, fresh);
         brainResult = r.brain;

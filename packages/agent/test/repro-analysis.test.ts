@@ -16,16 +16,10 @@ import type {
 } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { claudeEnv } from '../src/brain/runner.js';
-import type { JobRunnerDeps } from '../src/job.js';
-import {
-  analysisPrompt,
-  askBrainOnce,
-  askOnceArgs,
-  type BrainAnswer,
-  parseAnalysisAnswer,
-  runReproAnalysisJob,
-} from '../src/repro/analysis.js';
+import { claudeArgs, claudeEnv } from '../src/brain/claude.js';
+import { claudeCliMissingDetail } from '../src/brain/find-cli.js';
+import { JobRunner, type JobRunnerDeps } from '../src/job.js';
+import { analysisPrompt, askBrainOnce, type BrainAnswer, parseAnalysisAnswer, runReproAnalysisJob } from '../src/repro/analysis.js';
 import { runReproJob } from '../src/repro/index.js';
 import type { ReplayDriver } from '../src/repro/replay.js';
 import { type BrainRepro, ReproRunner } from '../src/repro/runner.js';
@@ -370,7 +364,7 @@ describe('analysis prompt and answer', () => {
   });
 
   it('asks claude without tools or MCP servers', () => {
-    const args = askOnceArgs({ model: 'm', systemPrompt: 'sys' }, '/tmp/no-mcp.json');
+    const args = claudeArgs({ model: 'm', systemPrompt: 'sys', mcpConfigPath: '/tmp/no-mcp.json' });
     expect(args).toEqual(expect.arrayContaining(['-p', '--strict-mcp-config', '--tools', '']));
     expect(args).not.toContain('--allowedTools');
     expect(args).not.toContain('--resume');
@@ -503,7 +497,7 @@ describe('analysis jobs', () => {
         assignment: analysisAssignment(request()),
         link,
         agentId: 'agt_mock0001',
-        // A claude binary that doesn't exist: the job still answers, with the error.
+        // A claude binary that doesn't exist: the job still answers, with the error and its fix.
         claudeBin: '/nonexistent/claude',
         env: {},
         makeHands: async () => {
@@ -516,6 +510,46 @@ describe('analysis jobs', () => {
     expect(browsers).toBe(0);
     expect(link.of('job.rejected')).toEqual([]);
     expect(r.status).toBe('completed');
-    expect((link.of('repro.analysis')[0] as ReproAnalysisResult).error).toMatch(/ENOENT|exited/);
+    expect((link.of('repro.analysis')[0] as ReproAnalysisResult).error).toMatch(/^Claude CLI not found on this agent/);
+  });
+});
+
+describe('an agent without the Claude CLI', () => {
+  const missing = '/nonexistent/claude-not-installed';
+
+  it('a repro analysis job fails at once with the fix, not with a spawn error', async () => {
+    const link = new FakeLink();
+    const runner = new JobRunner({
+      assignment: analysisAssignment(request()),
+      link,
+      agentId: 'agt_mock0001',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: missing,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(list, []),
+      vision,
+      env: {},
+    });
+    const r = await runner.run();
+    expect(r.status).toBe('failed');
+    expect(r.detail).toBe(claudeCliMissingDetail(missing));
+    expect(link.of('job.status').at(-1)).toMatchObject({ status: 'failed', detail: claudeCliMissingDetail(missing) });
+    expect(link.of('repro.analysis')).toEqual([]);
+  });
+
+  it('a one-shot question says the CLI is missing, with the fix', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ask-missing-'));
+    const a = await askBrainOnce({
+      claudeBin: missing,
+      model: 'm',
+      systemPrompt: 'sys',
+      prompt: 'q',
+      env: {},
+      cwd: dir,
+      timeoutMs: 5_000,
+    });
+    expect(a.text).toBeNull();
+    expect(a.error).toBe(claudeCliMissingDetail(missing));
   });
 });

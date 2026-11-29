@@ -1,8 +1,7 @@
 // Files confirmed findings: commit the evidence to the evidence branch, then open an issue that links to it with
 // raw/<commit-sha>/<path> images. Also posts throttled "seen again" comments for duplicates of filed findings.
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
-import { ControlError } from '../util/errors.js';
-import { type FetchLike, GitHubClient } from './client.js';
+import type { GitHubClient } from './client.js';
 import { noGitHubRepo, withGitHubErrors } from './errors.js';
 import {
   buildEvidence,
@@ -20,15 +19,14 @@ import {
   seenAgainComment,
   showsShortPath,
 } from './evidence.js';
+import type { GitHubTokenProvider } from './token.js';
 
 type IssueLink = NonNullable<Finding['issue']>;
 
 export interface FilerDeps {
-  /** Resolve a SecretRef (env:NAME / secret:NAME) to its value at the point of use; null if unset. */
-  resolveSecret: (ref: string) => string | null;
+  /** GitHub access for the project's repo (control: the `GitHubTokenProvider`, which resolves the token per request). */
+  github: Pick<GitHubTokenProvider, 'client' | 'forTarget'>;
   readBlob: (sha: string) => Buffer | null;
-  fetch?: FetchLike;
-  apiBase?: string;
   now: () => Date;
   /** The repro PDF (repro-pdf-service.ts), committed with the evidence and linked in the issue. */
   reproPdf?: (f: Finding) => Promise<{ bytes: Uint8Array }>;
@@ -40,9 +38,7 @@ export class IssueFiler {
   private client(project: ProjectConfig): GitHubClient {
     const gh = project.github;
     if (!gh) throw noGitHubRepo();
-    const token = this.d.resolveSecret(gh.token_ref);
-    if (!token) throw new ControlError('unavailable', `GitHub token ${gh.token_ref} is not set`);
-    return new GitHubClient(token, gh.repo, this.d.fetch, this.d.apiBase);
+    return this.d.github.client(gh);
   }
 
   /**
@@ -149,9 +145,10 @@ export class IssueFiler {
     }
   }
 
-  /** Throws `unavailable` when the project has no GitHub target or its token is not set. */
-  assertReady(project: ProjectConfig): void {
-    this.client(project);
+  /** Throws `unavailable` when the project has no GitHub target or no credentials for it. */
+  async assertReady(project: ProjectConfig): Promise<void> {
+    if (!project.github) throw noGitHubRepo();
+    await this.d.github.forTarget(project.github);
   }
 
   /** Current state and labels of the finding's issue. */

@@ -7,7 +7,7 @@ import { buildSystemPrompt } from '../src/brain/prompt.js';
 import { imageRefFor, perceptualHash, pngSize } from '../src/image/png.js';
 import { type RecordedStep, runSuspectGate, symptomCrop, walkBackTrigger } from '../src/repro/gate.js';
 import { quietLink } from '../src/repro/index.js';
-import { parseScrollInstruction, type ReplayDriver, substituteCredentials } from '../src/repro/replay.js';
+import { parseScrollInstruction, type ReplayDriver } from '../src/repro/replay.js';
 import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, TYPED_VALUE, WRONG_SCREEN } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS } from './helpers/fixtures.js';
@@ -57,8 +57,8 @@ class FakeDriver extends FakeHands implements ReplayDriver {
       { match: 'title', rect: { left: 4, top: 0, width: 3, height: 10 } },
     ];
   }
-  async perform(a: Parameters<ReplayDriver['perform']>[0], creds: Parameters<ReplayDriver['perform']>[1]): Promise<void> {
-    this.performed.push(a.action_type === 'Input' ? `type ${substituteCredentials(a.text ?? '', creds)}` : `tap ${a.center![0]}`);
+  async perform(a: Parameters<ReplayDriver['perform']>[0]): Promise<void> {
+    this.performed.push(a.action_type === 'Input' ? `type ${a.text ?? ''}` : `tap ${a.center![0]}`);
     if (a.action_type === 'Tap' && a.center![0] === this.brokenTap) {
       this.current = list; // a missed click: nothing happened
       return;
@@ -348,8 +348,8 @@ class WrongDateDriver extends FakeDriver {
   takeTypedMismatches() {
     return this.noted.splice(0);
   }
-  override async perform(a: Parameters<ReplayDriver['perform']>[0], creds: Parameters<ReplayDriver['perform']>[1]) {
-    await super.perform(a, creds);
+  override async perform(a: Parameters<ReplayDriver['perform']>[0]) {
+    await super.perform(a);
     if (a.action_type === 'Input') this.noteTypedMismatch('a date input reads "122026-02-05" after typing, expected "2026-12-25"');
   }
 }
@@ -445,9 +445,9 @@ describe('repro runner: path execution rules', () => {
     const clock = { t: 0 };
     class Slow extends FakeDriver {
       private ready = Number.POSITIVE_INFINITY;
-      override async perform(a: Parameters<ReplayDriver['perform']>[0], c: Parameters<ReplayDriver['perform']>[1]) {
+      override async perform(a: Parameters<ReplayDriver['perform']>[0]) {
         const from = this.current;
-        await super.perform(a, c);
+        await super.perform(a);
         // The detail screen renders 1.2 s after the tap.
         if (from === list && this.current === detail) {
           this.current = list;

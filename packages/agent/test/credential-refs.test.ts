@@ -1,9 +1,11 @@
 // One credential module: `{{cred:name}}` substitution at typing time and value → reference masking of everything a
-// Hands adapter reports, so no string in an ActOutcome (errors and locate prompts included) carries a value.
+// Hands adapter reports (applied once, by the credential hands), so no string in an ActOutcome (errors and locate prompts included) carries a value.
 import { describe, expect, it } from 'vitest';
 import { carriesCredential, maskDeep, maskOutcome, substituteCredentials } from '../src/masking/credentials.js';
+import { credentialHands } from '../src/masking/index.js';
 import { describeActions, mapExecutions } from '../src/runtime/dump.js';
 import type { ActOutcome } from '../src/runtime/hands.js';
+import { FakeHands, SCREENS } from './helpers/fixtures.js';
 
 const CREDS = [
   { name: 'demo-user', value: 's3cret-pass' },
@@ -40,8 +42,9 @@ describe('Midscene dump of a failed credential input', () => {
     },
   ];
 
-  it('masks the value in errors and locate prompts, not only in typed text', () => {
-    const m = mapExecutions(executions, 0, CREDS);
+  it('masks the value in errors and locate prompts, not only in typed text', async () => {
+    const hands = credentialHands(new FakeHands(SCREENS.list, [{ after: SCREENS.list, mapped: mapExecutions(executions, 0) }]), CREDS);
+    const m = (await hands.act('type {{cred:demo-user}}', { timeoutMs: 1000 })).mapped;
     for (const s of strings(m.substeps)) expect(s).not.toContain('s3cret-pass');
     expect(m.substeps[1]!.error).toBe('Input "{{cred:demo-user}}" failed: element detached');
     expect(m.substeps[1]!.locate_prompt).toBe('field showing {{cred:demo-user}}');

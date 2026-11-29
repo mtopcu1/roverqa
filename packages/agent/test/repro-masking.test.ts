@@ -3,8 +3,8 @@
 import type { JobAssignment, Rect, ReproStep, SubStep } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { decodePng, perceptualHash, solidPng } from '../src/image/png.js';
-import { maskedHands } from '../src/masking/index.js';
-import { type ReplayDriver, substituteCredentials } from '../src/repro/replay.js';
+import { credentialHands } from '../src/masking/index.js';
+import type { ReplayDriver } from '../src/repro/replay.js';
 import { ReproRunner } from '../src/repro/runner.js';
 import type { ActOutcome } from '../src/runtime/hands.js';
 import type { VisionCaller } from '../src/vision/client.js';
@@ -121,8 +121,8 @@ class FormDriver extends FakeHands implements ReplayDriver {
       },
     };
   }
-  async perform(a: Parameters<ReplayDriver['perform']>[0], creds: Parameters<ReplayDriver['perform']>[1]): Promise<void> {
-    if (a.action_type === 'Input' && substituteCredentials(a.text ?? '', creds)) this.current = TYPED;
+  async perform(a: Parameters<ReplayDriver['perform']>[0]): Promise<void> {
+    if (a.action_type === 'Input' && a.text) this.current = TYPED;
     if (a.action_type === 'Tap') this.current = ERROR;
   }
 }
@@ -198,11 +198,10 @@ describe('repro screenshots are masked', () => {
   }
 });
 
-describe('masked hands', () => {
-  it('pass everything else through, and leave hands alone when no credential is masked', async () => {
+describe('credential hands on a repro driver', () => {
+  it('pass everything else through', async () => {
     const h = new FormDriver();
-    expect(maskedHands(h, [{ name: 'demo-user', mask_in_screenshots: false }])).toBe(h);
-    const m = maskedHands(h, [{ name: 'demo-user' }]);
+    const m = credentialHands(h, [{ name: 'demo-user', value: 's3cret-pass' }]);
     expect(m.viewport).toEqual(h.viewport);
     expect(await m.locate('Sign in')).toEqual(await h.locate('Sign in'));
     await m.close();
@@ -211,8 +210,8 @@ describe('masked hands', () => {
 
   it('keep a field masked when its screen shows again after another one (a dialog over the form)', async () => {
     const h = new FormDriver();
-    const m = maskedHands(h, [{ name: 'demo-user' }]);
-    await m.perform(typeStep(true).actions![0]!, [{ name: 'demo-user', value: 's3cret-pass' }]);
+    const m = credentialHands(h, [{ name: 'demo-user', value: 's3cret-pass' }]);
+    await m.perform(typeStep(true).actions![0]!);
     expect(spread(await m.screenshot(), inner)).toBeLessThan(40);
     h.current = solidPng(320, 180, [10, 10, 10]);
     await m.screenshot();

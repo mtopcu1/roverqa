@@ -3,6 +3,7 @@ import type { Finding, SuspectReport } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noopFindingsFlow } from '../src/findings/findings.js';
 import type { FetchLike } from '../src/github/client.js';
+import { GitHubClient } from '../src/github/client.js';
 import { IssueFiler } from '../src/github/filer.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
@@ -16,11 +17,14 @@ const image = fixtureSteps[3]!.screenshot_after;
 let t: ReturnType<typeof testControl>;
 let clock: ManualClock;
 let gh: GitHubMock;
+/** The GitHub transport control uses; a test can swap it (default: the mock). */
+let transport: FetchLike;
 beforeEach(() => {
   vi.stubEnv('GITHUB_TOKEN', 'test-token');
   gh = new GitHubMock();
+  transport = gh.fetch;
   clock = new ManualClock('2026-11-24T10:00:00.000Z');
-  t = testControl({ clock, githubFetch: gh.fetch });
+  t = testControl({ clock, githubFetch: (url, init) => transport(url, init) });
   seedParents({ db: t.ctl.db, store: t.ctl.store } as never);
 });
 afterEach(() => {
@@ -70,9 +74,7 @@ describe('filing retries', () => {
       }
       return res;
     };
-    // Swap the transport behind the filer (same object the flow uses).
-    // biome-ignore lint/suspicious/noExplicitAny: test seam.
-    ((t.ctl.findingsFlow as any).d.filer.d as { fetch: FetchLike }).fetch = flaky;
+    transport = flaky;
 
     await expect(t.ctl.findings.action(f.id, 'file_issue', null)).rejects.toThrow(/502/);
     expect(t.ctl.findings.get(f.id).status).toBe('confirmed');
@@ -107,9 +109,8 @@ describe('evidence branch', () => {
 
   it('two findings filed at the same time both get their issue', async () => {
     const filer = new IssueFiler({
-      resolveSecret: () => 'test-token',
+      github: { client: (g) => new GitHubClient('test-token', g.repo, strictRefs(gh)), forTarget: async () => ({}) as never },
       readBlob: () => Buffer.from('png'),
-      fetch: strictRefs(gh),
       now: () => clock.now(),
     });
     const project = { ...b.project, github: { ...b.project.github!, labels: ['rover'] } };
