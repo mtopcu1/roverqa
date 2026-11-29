@@ -12,6 +12,7 @@ import {
   type AgentContainer,
   type CreateHostRequest,
   type DoctorCheck,
+  freeSlots,
   type Host,
   type HostControlMessage,
   type HostDocker,
@@ -748,8 +749,7 @@ export class Hosts {
       )
         .map((r) => ({ r, h: this.view(r) }))
         .filter(({ h }) => h.status === 'online')
-        // Containers of finished jobs still count until they are gone: never more than max_agents containers.
-        .map(({ r, h }) => ({ id: r.id as string, max: h.max_agents, free: Math.max(0, h.max_agents - this.slots(r.id).length) }))
+        .map(({ r, h }) => ({ id: r.id as string, max: h.max_agents, free: freeSlots(h) }))
     );
   }
 
