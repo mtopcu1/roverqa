@@ -6,7 +6,8 @@
 # Secrets never go into the image: CLAUDE_CODE_OAUTH_TOKEN and ROVERQA_AGENT_TOKEN arrive as env at run time.
 # Users: `node` (1000) runs the agent, `app` (1001) runs an app inside the agent (docs/app-modes.md).
 
-FROM node:22-bookworm-slim AS base
+# node:22-bookworm-slim, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /app
@@ -29,7 +30,8 @@ COPY packages/agent/package.json packages/agent/
 RUN pnpm install --frozen-lockfile --prod --filter @roverqa/agent...
 
 # ---- runtime
-FROM node:22-bookworm-slim AS agent
+# node:22-bookworm-slim, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS agent
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     ROVERQA_BUFFER_DIR=/var/lib/roverqa/buffer \

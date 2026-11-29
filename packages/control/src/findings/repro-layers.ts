@@ -31,7 +31,6 @@ import type {
   ReproAnalysisResult,
   ReproCandidate,
   ReproHypothesis,
-  ReproLayer,
   ReproResponse,
   ReproStep,
   ScreenDescription,
@@ -39,7 +38,7 @@ import type {
   Step,
   SymptomKind,
 } from '@roverqa/shared';
-import { type ReproAttemptOutcome, reproLayerState, stageName } from '@roverqa/shared';
+import { reproLayerState, stageName } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
