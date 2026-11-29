@@ -6,7 +6,7 @@ import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint
 import { errorMessage } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
-import { resolveSecretRef } from '../util/secrets.js';
+import { JobSecrets } from '../util/secrets.js';
 import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
@@ -23,7 +23,8 @@ export interface BrowserHandsOptions {
   visionCaller: VisionCaller;
   frozenClock?: string | null;
   headless?: boolean;
-  env?: NodeJS.ProcessEnv;
+  /** The job's own secrets, for the Midscene API keys. */
+  secrets?: JobSecrets;
   log?: (msg: string) => void;
 }
 
@@ -38,12 +39,12 @@ export const MIDSCENE_MAX_TOKENS = 2048;
 export function midsceneModelConfig(
   insight: VisionEndpoint,
   locate: VisionEndpoint | null,
-  env: NodeJS.ProcessEnv = process.env,
+  secrets: JobSecrets = new JobSecrets(),
 ): Record<string, string> {
   const cfg: Record<string, string> = {
     MIDSCENE_MODEL_NAME: insight.model,
     MIDSCENE_MODEL_BASE_URL: insight.base_url,
-    MIDSCENE_MODEL_API_KEY: resolveSecretRef(insight.api_key_ref, env) ?? 'none',
+    MIDSCENE_MODEL_API_KEY: secrets.resolve(insight.api_key_ref) ?? 'none',
     MIDSCENE_MODEL_FAMILY: insight.family,
     // Instruct model, thinking off explicitly (SPEC §20).
     MIDSCENE_MODEL_REASONING_ENABLED: 'false',
@@ -53,7 +54,7 @@ export function midsceneModelConfig(
   if (locate) {
     cfg.MIDSCENE_LOCATE_MODEL_NAME = locate.model;
     cfg.MIDSCENE_LOCATE_MODEL_BASE_URL = locate.base_url;
-    cfg.MIDSCENE_LOCATE_MODEL_API_KEY = resolveSecretRef(locate.api_key_ref, env) ?? 'none';
+    cfg.MIDSCENE_LOCATE_MODEL_API_KEY = secrets.resolve(locate.api_key_ref) ?? 'none';
     cfg.MIDSCENE_LOCATE_MODEL_FAMILY = locate.family;
     cfg.MIDSCENE_LOCATE_MODEL_REASONING_ENABLED = 'false';
     cfg.MIDSCENE_LOCATE_MODEL_EXTRA_BODY_JSON = JSON.stringify({ max_tokens: MIDSCENE_MAX_TOKENS });
@@ -163,7 +164,7 @@ export class BrowserHands implements Hands {
       autoPrintReportMsg: false,
       replanningCycleLimit: this.opts.timeouts.act_replan_limit,
       waitAfterAction: this.opts.timeouts.settle_ms,
-      modelConfig: midsceneModelConfig(this.opts.vision.insight, this.opts.vision.locate, this.opts.env),
+      modelConfig: midsceneModelConfig(this.opts.vision.insight, this.opts.vision.locate, this.opts.secrets),
       createOpenAIClient: async (openai: unknown) => guardOpenAIClient(openai as never, stats),
       // Shrink factor is the inverse of the policy scale; 1 = full resolution (decision R8).
       screenshotShrinkFactor: Math.max(1, 1 / this.opts.vision.cost.screenshot_scale),

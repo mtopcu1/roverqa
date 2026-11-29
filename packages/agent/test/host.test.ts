@@ -7,14 +7,14 @@ import { RpcFailure } from '../src/transport/client.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
-import { CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
+import { areaName, CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
 
 let vision: MockVision;
 beforeAll(async () => {
   // Describe answers depend on the image: a different area per screen, so identification can tell them apart.
   vision = await new MockVision((req, i) => {
     if (!req.prompt.includes('STRUCTURE')) return 'OK';
-    return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${i}` });
+    return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: areaName(i) });
   }).start();
 });
 afterAll(() => vision.stop());
@@ -205,7 +205,7 @@ describe('session host: automatic recording', () => {
     const { step } = (link.of('step') as { step: Step }[])[0]!;
     expect(step).toMatchObject({ tool: 'scroll', substeps: [{ action_type: 'Scroll', scroll: { direction: 'down' } }] });
     vision.responder = (req, i) =>
-      req.prompt.includes('STRUCTURE') ? JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${i}` }) : 'OK';
+      req.prompt.includes('STRUCTURE') ? JSON.stringify({ ...CANNED_DESCRIPTION, app_area: areaName(i) }) : 'OK';
   });
 
   it('replays a known route and reports where it failed', async () => {

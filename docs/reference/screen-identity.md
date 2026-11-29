@@ -2,7 +2,7 @@
 
 How control decides which screen an observation belongs to, and which pairs it asks you to review. For contributors and coding agents changing the matcher. The map pages that draw the result are in [map-views.md](map-views.md); the records are in [data-model.md](data-model.md).
 
-The code: `control/src/memory/identity.ts` (keys and names), `control/src/map/state.ts` (the decision), `control/src/map/visual.ts` (the screenshot signal), `control/src/map/engine.ts` (storage, replay, review queue).
+The code: `shared/src/identity.ts` (keys and names, used by the agent and control), `control/src/memory/identity.ts` (the layout key), `control/src/map/state.ts` (the decision), `control/src/map/visual.ts` (the screenshot signal), `control/src/map/engine.ts` (storage, replay, review queue).
 
 ## Signals
 

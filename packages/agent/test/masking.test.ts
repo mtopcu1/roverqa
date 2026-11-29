@@ -8,7 +8,7 @@ import type { MappedSubSteps } from '../src/runtime/dump.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
-import { CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
+import { areaName, CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
 
 // Fixture: a login form with a text field; "typed" glyphs are dark bars inside the field.
 const FIELD: Rect = { left: 60, top: 60, width: 200, height: 28 };
@@ -150,7 +150,7 @@ describe('session host masks before upload', () => {
     // The acts type on the sign-in form: the login check says so.
     vision = await new MockVision((req, i) =>
       req.prompt.includes('STRUCTURE')
-        ? JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${i}` })
+        ? JSON.stringify({ ...CANNED_DESCRIPTION, app_area: areaName(i) })
         : req.prompt.includes('sign-in')
           ? '{"answer":"yes","explanation":"A sign-in form."}'
           : 'OK',
