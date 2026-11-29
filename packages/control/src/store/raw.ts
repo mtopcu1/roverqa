@@ -10,6 +10,7 @@ import {
   jobFromRow,
   jobToRow,
   one,
+  type ProjectUsageRow,
   type RowOf,
   runFromRow,
   runToRow,
@@ -134,7 +135,7 @@ export class RawStore {
     return fresh;
   }
   usage(id: string): UsageRecord | null {
-    const r = one<RowOf<'usage_records'>>(this.db, 'SELECT * FROM usage_records WHERE id = ?', id);
+    const r = one<ProjectUsageRow>(this.db, 'SELECT * FROM usage_records WHERE id = ? AND project_id IS NOT NULL', id);
     return r ? usageFromRow(r) : null;
   }
 }

@@ -535,7 +535,7 @@ export interface TableRows {
   };
   usage_records: {
     id: string;
-    project_id: string;
+    project_id: string | null;
     at: string;
     source: string;
     purpose: string;
