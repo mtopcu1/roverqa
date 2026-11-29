@@ -121,3 +121,21 @@ describe('VisionOutageGuard', () => {
     expect(reasons).toEqual([guard.down]);
   });
 });
+
+describe('VisionOutageGuard on a stop', () => {
+  it('does not count a call that was aborted', async () => {
+    const reasons: string[] = [];
+    const guard = new VisionOutageGuard(
+      vision(() => true),
+      (r) => reasons.push(r),
+      2,
+    );
+    const stop = new AbortController();
+    stop.abort();
+    for (let i = 0; i < 3; i++) {
+      await expect(guard.call(Buffer.from('png'), 'describe', { signal: stop.signal })).rejects.toThrow(/500/);
+    }
+    expect(guard.down).toBeNull();
+    expect(reasons).toEqual([]);
+  });
+});
