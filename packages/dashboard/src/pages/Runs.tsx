@@ -5,9 +5,10 @@ import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
 import { Badge, Card, Empty, isNotFound, ListMore, NotFound, PageHead, QueryState } from '../components/ui.js';
-import { personaName, runKindLabel, runNumber, type Tone } from '../data/derive.js';
+import { personaName, runKindLabel, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
 import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
+import { runTag } from '../data/run-number.js';
 
 const RUN_TONE: Record<Run['status'], Tone> = {
   queued: 'warn',
@@ -75,7 +76,7 @@ function RunList() {
                 return (
                   <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
                     <td>
-                      #{runNumber(r, items, runs.data?.page.total)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                      {runTag(r, items, runs.data?.page.total)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
                     </td>
                     <td>
                       <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
@@ -194,7 +195,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
 
   const run = detail.data?.run;
   const step = steps[pos] ?? null;
-  const title = run && runs.data ? `Run #${runNumber(run, runs.data.items, runs.data.page.total)}` : 'Session replay';
+  const title = run && runs.data ? `Run ${runTag(run, runs.data.items, runs.data.page.total)}`.trim() : 'Session replay';
   // Why jobs failed (e.g. no Claude token): their outcome says what to do next, so show it, not only on hover.
   const failedJobs = (detail.data?.jobs ?? []).filter((j) => j.status === 'failed' && j.outcome_summary);
 

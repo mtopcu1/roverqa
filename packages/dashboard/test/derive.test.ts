@@ -13,7 +13,6 @@ import {
   modeLabel,
   openFindingsSummary,
   plannedEnd,
-  runNumber,
   screenFlags,
   seesChips,
   shotFor,
@@ -21,6 +20,7 @@ import {
   stepsPerHour,
   summarizeUsage,
 } from '../src/data/derive.js';
+import { runNumber } from '../src/data/run-number.js';
 import { loadBundle } from './load.js';
 
 const b = loadBundle();
