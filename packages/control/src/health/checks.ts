@@ -154,6 +154,17 @@ interface ChatAnswer {
   text: string;
   reasoning: string;
   ms: number;
+  /** Tokens the provider reported (0 when it reported none). */
+  input_tokens: number;
+  output_tokens: number;
+}
+
+/** One answered paid call of the vision check: it is recorded as usage (purpose `health_check`). */
+export interface VisionPaidCall {
+  input_tokens: number;
+  output_tokens: number;
+  image_count: number;
+  duration_ms: number;
 }
 
 /** What to do about a failed vision call, by HTTP status (or timeout / connection error). */
@@ -186,9 +197,19 @@ async function chat(d: CheckDeps, ep: VisionEndpoint, key: string | null, conten
     signal: AbortSignal.timeout(Math.min(ep.request_timeout_ms, 60_000)),
   });
   if (!res.ok) throw await providerError(res, 'chat/completions', key);
-  const body = (await res.json()) as { choices?: { message?: { content?: string; reasoning_content?: string; reasoning?: string } }[] };
+  const body = (await res.json()) as {
+    choices?: { message?: { content?: string; reasoning_content?: string; reasoning?: string } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
   const m = body.choices?.[0]?.message ?? {};
-  return { text: m.content ?? '', reasoning: m.reasoning_content ?? m.reasoning ?? '', ms: Date.now() - t0 };
+  const tokens = (n: number | undefined) => (Number.isInteger(n) && n! > 0 ? n! : 0);
+  return {
+    text: m.content ?? '',
+    reasoning: m.reasoning_content ?? m.reasoning ?? '',
+    ms: Date.now() - t0,
+    input_tokens: tokens(body.usage?.prompt_tokens),
+    output_tokens: tokens(body.usage?.completion_tokens),
+  };
 }
 
 /**
@@ -233,6 +254,8 @@ export interface VisionPaidProbe {
   locate: VisionPart | null;
   thinking: boolean | null;
   locate_ms: number | null;
+  /** The calls that got an answer (a refused call is not billed). */
+  calls: VisionPaidCall[];
 }
 
 /**
@@ -268,6 +291,7 @@ export async function checkVision(
       locate: located?.part ?? null,
       thinking: chat.thinking,
       locate_ms: located?.ms ?? null,
+      calls: [chat.call, located?.call ?? null].filter((c): c is VisionPaidCall => c !== null),
     };
   }
   const load: VisionPart =
@@ -339,21 +363,30 @@ async function visionChatPart(
   d: CheckDeps,
   ep: VisionEndpoint,
   key: string | null,
-): Promise<{ part: VisionPart; thinking: boolean | null }> {
+): Promise<{ part: VisionPart; thinking: boolean | null; call: VisionPaidCall | null }> {
   try {
     const a = await chat(d, ep, key, 'Reply with the single word OK.', 32);
+    const call = paidCall(a, 0);
     const thinks = a.reasoning.trim().length > 0 || /<think>/i.test(a.text);
-    if (!thinks) return { part: { status: 'ok', marks: ['instruct ✓'], problems: [], fix: null }, thinking: false };
+    if (!thinks) return { part: { status: 'ok', marks: ['instruct ✓'], problems: [], fix: null }, thinking: false, call };
     const instructFix = `Serve the instruct (non-thinking) variant of the model, e.g. ${ep.model.replace(/Thinking/i, 'Instruct')}`;
-    return { part: { status: 'fail', marks: [], problems: ['model produces thinking output'], fix: instructFix }, thinking: true };
+    return { part: { status: 'fail', marks: [], problems: ['model produces thinking output'], fix: instructFix }, thinking: true, call };
   } catch (e) {
     const chatFix = visionFix(e, ep, ep.base_url.replace(/\/$/, ''));
-    return { part: { status: 'fail', marks: [], problems: [`chat call failed: ${errText(e)}`], fix: chatFix }, thinking: null };
+    return { part: { status: 'fail', marks: [], problems: [`chat call failed: ${errText(e)}`], fix: chatFix }, thinking: null, call: null };
   }
 }
 
 /** Locate latency on a small synthetic screenshot (paid: one image). */
-async function visionLocatePart(d: CheckDeps, ep: VisionEndpoint, key: string | null): Promise<{ part: VisionPart; ms: number | null }> {
+function paidCall(a: ChatAnswer, images: number): VisionPaidCall {
+  return { input_tokens: a.input_tokens, output_tokens: a.output_tokens, image_count: images, duration_ms: a.ms };
+}
+
+async function visionLocatePart(
+  d: CheckDeps,
+  ep: VisionEndpoint,
+  key: string | null,
+): Promise<{ part: VisionPart; ms: number | null; call: VisionPaidCall | null }> {
   try {
     const img = `data:image/png;base64,${probePng().toString('base64')}`;
     const a = await chat(
@@ -375,14 +408,16 @@ async function visionLocatePart(d: CheckDeps, ep: VisionEndpoint, key: string | 
       const cx = PROBE_BUTTON.left + PROBE_BUTTON.width / 2;
       if (Math.max(...nums.slice(0, 4)) < cx / 4) marks.push('locate answered in another scale');
     }
-    if (a.ms <= 15_000) return { part: { status: 'ok', marks, problems: [], fix: null }, ms: a.ms };
+    const call = paidCall(a, 1);
+    if (a.ms <= 15_000) return { part: { status: 'ok', marks, problems: [], fix: null }, ms: a.ms, call };
     const slowFix = 'The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint';
-    return { part: { status: 'warn', marks, problems: [`locate took ${fmtS(a.ms)}`], fix: slowFix }, ms: a.ms };
+    return { part: { status: 'warn', marks, problems: [`locate took ${fmtS(a.ms)}`], fix: slowFix }, ms: a.ms, call };
   } catch (e) {
     const locateFix = visionFix(e, ep, ep.base_url.replace(/\/$/, ''));
     return {
       part: { status: 'fail', marks: [], problems: [`locate call failed: ${errText(e)}`], fix: locateFix, override: true },
       ms: null,
+      call: null,
     };
   }
 }
@@ -560,13 +595,23 @@ function stalledJobs(d: CheckDeps, now: number): { id: string; agent: string; mi
 
 // ------------------------------------------------------------------------------------------- brain
 
+/**
+ * The last Claude token validation, keyed on the token's secret reference: nothing derived from the token is kept.
+ * A write to that secret drops it (HealthService.secretWritten), so a new token is validated at once.
+ */
+export interface BrainTokenCache {
+  ref: string;
+  at: number;
+  result: CheckResult;
+}
+
 export const SETUP_TOKEN_FIX = 'claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN';
 
 export async function checkBrainToken(
   d: CheckDeps,
-  cached: { hash: string; at: number; result: CheckResult } | null,
+  cached: BrainTokenCache | null,
   maxAgeMs: number,
-): Promise<{ result: CheckResult; cache: { hash: string; at: number; result: CheckResult } | null }> {
+): Promise<{ result: CheckResult; cache: BrainTokenCache | null }> {
   const brain = d.settings.get().brain;
   const ref = brain.oauth_token_ref;
   const token = d.secrets.resolve(ref);
@@ -584,10 +629,8 @@ export async function checkBrainToken(
       cache: null,
     };
   }
-  const { createHash } = await import('node:crypto');
-  const hash = createHash('sha256').update(token).digest('hex');
   const now = d.clock.now().getTime();
-  if (cached && cached.hash === hash && now - cached.at < maxAgeMs) return { result: cached.result, cache: cached };
+  if (cached && cached.ref === ref && now - cached.at < maxAgeMs) return { result: cached.result, cache: cached };
   const v = await d.validateClaudeToken(token, brain.model);
   const result: CheckResult =
     v.ok === true
@@ -600,7 +643,7 @@ export async function checkBrainToken(
             metric: null,
             fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
           };
-  return { result, cache: { hash, at: now, result } };
+  return { result, cache: { ref, at: now, result } };
 }
 
 // ------------------------------------------------------------------------------------------- target app

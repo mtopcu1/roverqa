@@ -1,5 +1,6 @@
 {
   "name": "roverqa",
+  "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "A vision-only AI tester with memory that explores your app like a user and reports bugs as GitHub issues.",
@@ -41,7 +42,7 @@
     "gate:osv": "osv-scanner scan source --config osv-scanner.toml --lockfile pnpm-lock.yaml --format json --output-file reports/osv-report.json; node scripts/ci/osv.mjs reports/osv-report.json"
   },
   "devDependencies": {
-    "@babel/parser": "8.0.10",
+    "@babel/parser": "8.1.3",
     "@biomejs/biome": "2.6.9",
     "@roverqa/control": "workspace:*",
     "@roverqa/shared": "workspace:*",

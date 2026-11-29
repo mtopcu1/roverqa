@@ -1,5 +1,7 @@
 // Health checks with mocks: a fake fetch (vision server, target app, GitHub), a fake token validator, the hash
 // embedder. No network.
+
+import { createHash } from 'node:crypto';
 import { HealthReport, HealthSummary, type Host, type LiveEvent, MIN_VISION_CONTEXT_TOKENS, VisionEndpoint } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAppSecret } from '../src/github/app/credentials.js';
@@ -61,10 +63,13 @@ function vllm(over: { maxLen?: number | null; reasoning?: string; models?: strin
             },
           },
         ],
+        usage: isLocate ? { prompt_tokens: 900, completion_tokens: 12 } : { prompt_tokens: 20, completion_tokens: 1 },
       });
     },
   };
 }
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 let t: ReturnType<typeof testControl>;
 /** What control logged in the current test (setup() captures it). */
@@ -464,6 +469,76 @@ describe('vision check cost', () => {
     expect(JSON.parse(visionProbeKey(ep))).toEqual([ep.base_url, ep.model, 'secret:VLLM_API_KEY']);
   });
 
+  it('each answered paid call is a usage row with no project; a reused probe adds none; Usage counts them', async () => {
+    const { clock } = setup(vllm());
+    const rows = () =>
+      t.ctl.db.prepare("SELECT * FROM usage_records WHERE purpose = 'health_check' ORDER BY image_count").all() as Record<
+        string,
+        unknown
+      >[];
+    await t.ctl.health.run(null, false);
+    expect(rows()).toMatchObject([
+      {
+        project_id: null,
+        source: 'vision',
+        model: 'test-vl',
+        vision_endpoint_id: 'vep_localgpu',
+        input_tokens: 20,
+        output_tokens: 1,
+        image_count: 0,
+        job_id: null,
+        cost_usd: null,
+      },
+      {
+        project_id: null,
+        source: 'vision',
+        model: 'test-vl',
+        vision_endpoint_id: 'vep_localgpu',
+        input_tokens: 900,
+        output_tokens: 12,
+        image_count: 1,
+        job_id: null,
+        cost_usd: null,
+      },
+    ]);
+    clock.advance(60_000);
+    await t.ctl.health.run(null, false);
+    expect(rows()).toHaveLength(2);
+    await t.ctl.health.run();
+    expect(rows()).toHaveLength(4);
+    const s = t.ctl.usage.summary({ from: '2026-11-24T00:00:00.000Z', to: '2026-11-25T00:00:00.000Z', bucket: 'day' });
+    expect(s.buckets[0]).toMatchObject({ health_calls: 4, vision_input_tokens: 1840, vision_output_tokens: 26 });
+    // A project's Usage holds its own jobs' calls only.
+    const p = t.ctl.usage.summary({
+      from: '2026-11-24T00:00:00.000Z',
+      to: '2026-11-25T00:00:00.000Z',
+      bucket: 'day',
+      project_id: 'prj_taskboard',
+    });
+    expect(p.buckets[0]).toMatchObject({ health_calls: 0, vision_input_tokens: 0 });
+  });
+
+  it('a call the server refused is not usage', async () => {
+    const routes = vllm();
+    routes[`${BASE}/chat/completions`] = () => json({ error: { message: 'bad key' } }, 401);
+    setup(routes);
+    await t.ctl.health.run(null, false);
+    expect(t.ctl.db.prepare("SELECT COUNT(*) AS n FROM usage_records WHERE purpose = 'health_check'").get()).toEqual({ n: 0 });
+  });
+
+  it("the check's own calls do not stand in for job use: the hourly image call still runs", async () => {
+    const { f, clock } = setup(vllm());
+    await t.ctl.health.run(null, false);
+    clock.advance(70 * 60_000);
+    t.ctl.db
+      .prepare(
+        "INSERT INTO usage_records (id, project_id, at, source, purpose, model, vision_endpoint_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, image_count, duration_ms) VALUES ('usg_hc1', NULL, ?, 'vision', 'health_check', 'test-vl', 'vep_localgpu', 1, 1, 0, 0, 1, 900)",
+      )
+      .run(new Date(clock.now().getTime() - 5 * 60_000).toISOString());
+    await t.ctl.health.run(null, false);
+    expect(counts(f).images).toBe(2);
+  });
+
   it('a failed answer is retried after 10 min, not every minute', async () => {
     const { f, clock } = setup(vllm({ reasoning: 'let me think' }));
     for (let i = 0; i < 10; i++) {
@@ -527,7 +602,7 @@ describe('health log', () => {
 });
 
 describe('Claude token check', () => {
-  it('warns when the secret is missing, validates once and caches by token', async () => {
+  it('warns when the secret is missing, validates once and caches by the secret reference', async () => {
     const { deps, put, validations, clock } = setup({});
     const missing = await checkBrainToken(deps, null, 60_000);
     expect(missing.result.status).toBe('warn');
@@ -542,11 +617,29 @@ describe('Claude token check', () => {
     clock.advance(61_000);
     await checkBrainToken(deps, first.cache, 60_000);
     expect(validations).toHaveLength(2);
-    // A new token is validated right away.
-    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
-    await checkBrainToken(deps, first.cache, 60_000);
-    expect(validations).toHaveLength(3);
+    // The cache holds the reference, nothing derived from the token (a write to the secret drops it: HealthService).
+    expect(Object.keys(first.cache!).sort()).toEqual(['at', 'ref', 'result']);
+    expect(first.cache!.ref).toBe('secret:CLAUDE_CODE_OAUTH_TOKEN');
     expect(JSON.stringify(first)).not.toContain('tokenvalue');
+    expect(JSON.stringify(first)).not.toContain(sha256('sk-ant-oat01-tokenvalue-xyz'));
+  });
+
+  it('a write to the token secret validates again at once, even with the same value', async () => {
+    const { put, validations } = setup({});
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-xyz');
+    await t.ctl.health.run('brain');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(1);
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(2);
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-tokenvalue-new');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(3);
+    // A write to another secret keeps the cache.
+    put('OTHER_SECRET', 'other-value');
+    await t.ctl.health.run('brain');
+    expect(validations).toHaveLength(3);
   });
 
   it('fails a rejected token and shows unknown when it cannot validate', async () => {
@@ -605,6 +698,34 @@ describe('Claude token row fed by jobs', () => {
     put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-new-5678');
     await t.ctl.health.run('brain');
     expect(brainRow().status).toBe('unknown');
+  });
+
+  it('clears on any write to the token secret, and keeps nothing derived from the token', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    const token = 'sk-ant-oat01-old-1234';
+    put('CLAUDE_CODE_OAUTH_TOKEN', token);
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(AUTH_FAIL) });
+    const state = JSON.stringify((t.ctl.health as unknown as { brainFailure: unknown }).brainFailure);
+    expect(state).toContain('secret:CLAUDE_CODE_OAUTH_TOKEN');
+    expect(state).not.toContain(sha256(token));
+    expect(JSON.stringify(logs)).not.toContain(sha256(token));
+    // Writing a secret nothing else uses keeps the failure; writing the token again (same value) clears it.
+    put('OTHER_SECRET', 'other-value');
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('fail');
+    put('CLAUDE_CODE_OAUTH_TOKEN', token);
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('unknown');
+  });
+
+  it('clears when the token secret is deleted', async () => {
+    const { put } = setup({}, async () => ({ ok: null, detail: 'not validated' }));
+    put('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-old-1234');
+    t.ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: failedJob(AUTH_FAIL) });
+    expect(brainRow().status).toBe('fail');
+    t.ctl.secrets.deleteSecret('CLAUDE_CODE_OAUTH_TOKEN', true);
+    await t.ctl.health.run('brain');
+    expect(brainRow().status).toBe('warn');
   });
 });
 

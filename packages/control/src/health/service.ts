@@ -1,15 +1,16 @@
 // Runs the health checks: all of them every 60 s (start()) and on demand (POST /health/run), keeps the latest
 // result per check and publishes `health.updated` to the live feed.
 
-import { createHash } from 'node:crypto';
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
-import { one } from '../store/rows.js';
+import { one, upsert } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
+import { newId } from '../util/ids.js';
 import {
+  type BrainTokenCache,
   type CheckDeps,
   type CheckResult,
   checkAgents,
@@ -66,8 +67,8 @@ interface BrainFailure {
   detail: string;
   jobId: string;
   at: string;
-  /** sha256 of the token control resolved when the job failed (null: none set). Replacing the token clears it. */
-  tokenHash: string | null;
+  /** The token's secret reference when the job failed: a write to that secret, or another reference, clears it. */
+  tokenRef: string;
   /** auth: the row fails until a step or a new token. limit: it warns until `until`, a step or a new token. */
   kind: 'auth' | 'limit';
   until: number | null;
@@ -91,7 +92,7 @@ interface CheckDef {
 
 export class HealthService {
   private results = new Map<string, HealthCheck>();
-  private brainCache: { hash: string; at: number; result: CheckResult } | null = null;
+  private brainCache: BrainTokenCache | null = null;
   private inflight: Promise<HealthReport> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private lastRunAt: string | null = null;
@@ -127,9 +128,8 @@ export class HealthService {
     });
   }
 
-  private tokenHash(): string | null {
-    const token = this.d.secrets.resolve(this.d.settings.get().brain.oauth_token_ref);
-    return token ? createHash('sha256').update(token).digest('hex') : null;
+  private tokenRef(): string {
+    return this.d.settings.get().brain.oauth_token_ref;
   }
 
   private brainFailureResult(f: BrainFailure): CheckResult {
@@ -154,7 +154,7 @@ export class HealthService {
       detail: detail.slice(0, 400),
       jobId,
       at: this.d.clock.now().toISOString(),
-      tokenHash: this.tokenHash(),
+      tokenRef: this.tokenRef(),
       kind: 'auth',
       until: null,
     });
@@ -172,7 +172,7 @@ export class HealthService {
       detail: detail.slice(0, 400),
       jobId,
       at: new Date(now).toISOString(),
-      tokenHash: this.tokenHash(),
+      tokenRef: this.tokenRef(),
       kind: 'limit',
       until,
     });
@@ -211,11 +211,11 @@ export class HealthService {
     this.publish();
   }
 
-  private clearBrainFailure(): void {
+  private clearBrainFailure(why = 'a job made a step again'): void {
     this.brainFailure = null;
     // Back to "not checked yet" until the next run (at most a minute away) validates the token again.
     this.results.delete('brain');
-    this.log('info', 'Claude token: a job made a step again; the Claude token failure is cleared');
+    this.log('info', `Claude token: ${why}; the Claude token failure is cleared`);
     this.publish();
   }
 
@@ -234,9 +234,13 @@ export class HealthService {
           run: async (onDemand) => {
             const n = active(ep.id);
             const config = visionProbeKey(ep);
-            const r = await checkVision(this.d, ep, n, onDemand ? null : this.reusablePaidProbe(ep.id, config));
+            const reuse = onDemand ? null : this.reusablePaidProbe(ep.id, config);
+            const r = await checkVision(this.d, ep, n, reuse);
             this.visionFacts.set(ep.id, { facts: r.facts, active: n });
-            if (r.paid) this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
+            if (r.paid && r.paid !== reuse) {
+              this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
+              this.recordPaidCalls(ep, r.paid);
+            }
             const { facts: _, paid: __, ...result } = r;
             return result;
           },
@@ -257,7 +261,7 @@ export class HealthService {
         run: async (onDemand) => {
           const f = this.brainFailure;
           // What a job saw wins until the token changes: control often can't validate it itself.
-          if (f && f.tokenHash === this.tokenHash() && (f.until === null || this.d.clock.now().getTime() < f.until))
+          if (f && f.tokenRef === this.tokenRef() && (f.until === null || this.d.clock.now().getTime() < f.until))
             return this.brainFailureResult(f);
           this.brainFailure = null;
           const r = await checkBrainToken(this.d, this.brainCache, onDemand ? BRAIN_CACHE_ON_DEMAND_MS : BRAIN_CACHE_PERIODIC_MS);
@@ -275,9 +279,40 @@ export class HealthService {
     ];
   }
 
-  /** A write to a global secret: paid vision probes that ran with it are stale, so the next run pays for new ones. */
+  /** The paid calls of a fresh probe are usage: no project, purpose `health_check` (Usage counts them per bucket). */
+  private recordPaidCalls(ep: VisionEndpoint, probe: VisionPaidProbe): void {
+    for (const c of probe.calls)
+      upsert(this.d.db, 'usage_records', {
+        id: newId('usage', Date.parse(probe.at)),
+        project_id: null,
+        at: probe.at,
+        source: 'vision',
+        purpose: 'health_check',
+        model: ep.model,
+        agent_id: null,
+        job_id: null,
+        session_id: null,
+        persona_id: null,
+        step_id: null,
+        vision_endpoint_id: ep.id,
+        input_tokens: c.input_tokens,
+        output_tokens: c.output_tokens,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        image_count: c.image_count,
+        duration_ms: c.duration_ms,
+        cost_usd: null,
+      });
+  }
+
+  /**
+   * A write to a global secret: paid vision probes that ran with it are stale, so the next run pays for new ones; a
+   * Claude token validation or job failure seen with it no longer holds, so the token is checked again.
+   */
   secretWritten(name: string): void {
     for (const [endpointId, last] of this.visionPaid) if (secretName(last.keyRef) === name) this.visionPaid.delete(endpointId);
+    if (this.brainCache && secretName(this.brainCache.ref) === name) this.brainCache = null;
+    if (this.brainFailure && secretName(this.brainFailure.tokenRef) === name) this.clearBrainFailure('the token secret was written');
   }
 
   /** The last paid vision probe, if a periodic run may show it instead of paying for new calls. */
@@ -295,7 +330,7 @@ export class HealthService {
   private visionUsedSince(endpointId: string, since: number): boolean {
     return !!one(
       this.d.db,
-      "SELECT 1 AS used FROM usage_records WHERE source = 'vision' AND vision_endpoint_id = ? AND at >= ? LIMIT 1",
+      "SELECT 1 AS used FROM usage_records WHERE source = 'vision' AND vision_endpoint_id = ? AND at >= ? AND purpose != 'health_check' LIMIT 1",
       endpointId,
       new Date(since).toISOString(),
     );

@@ -1,0 +1,41 @@
+name: e2e cache
+
+# Builds the e2e images on main and writes their layers to the GitHub Actions cache. The e2e job in ci.yml (merge
+# queue, `e2e` label) only reads it: a pull request or merge-queue run can read caches of its own branch and of main,
+# never another pull request's, so main is the one place a cache helps every run. Not a check: nothing waits for it.
+# See docs/reference/decisions/D12.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest main matters: a newer push cancels an older build.
+concurrency:
+  group: e2e-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # GitHub-hosted only: it writes the cache every pull request reads, so it runs main's code and nothing else.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # An uncached build of all images takes about 12 GB: deletes preinstalled SDKs only when less than 30 GB is free.
+      - name: Free disk space if short
+        run: |
+          bash scripts/ci/free-disk.sh start
+          bash scripts/ci/free-disk.sh wait
+      # Exposes the Actions cache to `docker compose build` (cache_to type=gha). Docker's own builder, as in ci.yml's
+      # e2e job: the runners' Docker uses the containerd image store, which can write it.
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Build the e2e images and write the cache
+        env:
+          E2E_COMPOSE_EXTRA: e2e/docker-compose.ci.yml e2e/docker-compose.ci-cache.yml
+          E2E_BUILD_ONLY: "1"
+        run: bash e2e/run.sh
