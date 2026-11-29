@@ -1210,7 +1210,7 @@ export class MapEngine {
         this.db.prepare('DELETE FROM step_edges WHERE step_id = ?').run(sid);
       }
       const r = one<RowOf<'steps'>>(this.db, 'SELECT * FROM steps WHERE id = ?', sid);
-      if (!r || r.tool !== 'act') continue;
+      if (r?.tool !== 'act') continue;
       const obsIds: string[] = JSON.parse(r.observation_ids_json);
       const screens = obsIds.map((o) => this.screenOfObs(o)).filter((s): s is string => !!s);
       if (screens.length === 0) continue;

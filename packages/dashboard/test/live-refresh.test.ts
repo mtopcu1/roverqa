@@ -94,7 +94,15 @@ async function setup(hang?: ReadonlySet<OperationId>) {
   const stop = subscribeLive(fake.api, 'prj_1', qc);
   await vi.advanceTimersByTimeAsync(0);
   fake.reset();
-  return { ...fake, qc, done: () => (stop(), unmount(), qc.clear()) };
+  return {
+    ...fake,
+    qc,
+    done: () => {
+      stop();
+      unmount();
+      qc.clear();
+    },
+  };
 }
 
 describe('live refresh under load', () => {
