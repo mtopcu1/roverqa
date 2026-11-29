@@ -6,7 +6,15 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/dist", "!**/node_modules", "!packages/shared/fixtures", "!packages/shared/openapi.json", "!**/*.md"]
+    "includes": [
+      "**",
+      "!**/dist",
+      "!**/node_modules",
+      "!packages/shared/fixtures",
+      "!packages/shared/openapi.json",
+      "!scripts/ci/baselines",
+      "!**/*.md"
+    ]
   },
   "formatter": {
     "enabled": true,
