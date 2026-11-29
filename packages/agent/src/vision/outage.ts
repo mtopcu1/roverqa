@@ -1,12 +1,29 @@
 // A vision endpoint that keeps failing during exploration: the job ends `failed` with the reason, instead of the brain
-// carrying on blind and the job ending `completed` with nothing found.
+// carrying on blind and the job ending `completed` with nothing found. The one outage detector of a job: Rover's own
+// calls (describe, checks, gate) and the browser's (deep-locate) all go through the same guard.
 import { errorMessage } from '@roverqa/shared';
-import { visionOutageDetail } from '../mcp/tool-failures.js';
 import type { VisionCaller, VisionCallOptions, VisionCallResult } from './client.js';
 
 /** Consecutive failed vision calls (each already retried on a busy answer) that count as an outage. */
 export const VISION_OUTAGE_LIMIT = 5;
 
+/** "vision endpoint 503: model is overloaded" → "503 model is overloaded". */
+function visionCause(msg: string): string {
+  const m = /^vision endpoint (\d{3}):\s*([\s\S]*)$/i.exec(msg);
+  return (m ? `${m[1]} ${m[2]}` : msg).replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+/** Why a job ends after `inARow` failed vision calls. */
+export function visionOutageDetail(endpointName: string, message: string, inARow: number): string {
+  return (
+    `vision endpoint ${endpointName} failing: ${visionCause(message)} (${inARow} calls in a row). ` +
+    'Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.'
+  );
+}
+
+/**
+ * Counts failed vision calls in a row: an HTTP error, a refused connection, a timeout. Any answer resets the count.
+ */
 export class VisionOutageGuard implements VisionCaller {
   private failures = 0;
   /** Set once the limit is reached: the reason the job fails with. */
