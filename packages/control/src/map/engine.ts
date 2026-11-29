@@ -30,7 +30,7 @@ import { regroupFlows } from './flows.js';
 import { RebuildQueue } from './rebuild-queue.js';
 import { embedStale, replayProject, withScrollPrediction } from './replay.js';
 import { foldScreenStats, refreshScreenStats } from './screen-stats.js';
-import { type Decision, type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
+import { type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
 import { VisualPool } from './visual-pool.js';
 
