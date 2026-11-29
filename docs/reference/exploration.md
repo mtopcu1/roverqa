@@ -218,6 +218,22 @@ Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the b
 > [!NOTE]
 > Midscene can't use the browser's history or window size, so "go back" and "resize the window …" must be the whole instruction. "go back to the list and open the first task" is a normal (multi-goal, rejected) act.
 
+## Which screen the agent is on
+
+The checklist, action-type coverage, the setup-chain hint and the act-outcome check keep their notes per screen. The agent names a screen the way the map does:
+
+| Control answered `screen.identify` | Per-screen key |
+|---|---|
+| Yes | The map's screen id |
+| No (offline, grey zone, new) | The identity key from the description: area, kind, overlay |
+
+The identity key comes from `@roverqa/shared` (`identity.ts`), the same rules control applies, so the agent and the map agree on what is one screen. Theme words, ids, quoted titles, text after `:` or ` - `, and kind words in the area ("Tasks List") stay out of the key. Details: [screen-identity.md](screen-identity.md#normalised-names).
+
+The agent sends the description as the describer gave it (the overlay too), so control can re-derive the key from the stored text when the rules improve.
+
+> [!NOTE]
+> Without the project name, an agent that is offline keys a screen whose area is the app's own name by that name. Control, which knows the project name, falls back to the selected nav item.
+
 ## Troubleshooting
 
 | Symptom | Fix |

@@ -30,10 +30,10 @@ import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
 import { personaStats } from '../projects/persona-stats.js';
+import { findingsFromRows } from '../store/findings.js';
 import {
   all,
   correctionFromRow,
-  findingFromRow,
   flowFromRow,
   memberFromRow,
   observationFromRow,
@@ -454,13 +454,14 @@ export const handlers: Handlers = {
       ['status = ?', query.status],
       ['severity = ?', query.severity],
     ]);
-    return paginate(
+    const page = paginate(
       ctl,
       `SELECT rowid, * FROM findings${w.sql} ORDER BY reported_at DESC, id DESC`,
       w.args,
       query,
-      (r: RowOf<'findings'>) => findingFromRow(ctl.db, r),
+      (r: RowOf<'findings'>) => r,
     );
+    return { ...page, items: findingsFromRows(ctl.db, page.items) };
   },
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   exportReproLog: (ctl, { params }) => {
@@ -469,7 +470,7 @@ export const handlers: Handlers = {
     return {
       project_id: params.project_id,
       exported_at: ctl.clock.now().toISOString(),
-      findings: rows.flatMap((r) => reproLogEntry(findingFromRow(ctl.db, r)) ?? []),
+      findings: findingsFromRows(ctl.db, rows).flatMap((f) => reproLogEntry(f) ?? []),
     };
   },
   getPipeline: (ctl, { params }) => {

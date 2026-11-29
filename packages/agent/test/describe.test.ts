@@ -8,8 +8,6 @@ import {
   describePrompt,
   describeScreen,
   identityKey,
-  normaliseOverlay,
-  normaliseTitle,
   parseDescription,
   parseElements,
   repairTruncatedJson,
@@ -46,8 +44,6 @@ describe('screen description', () => {
   });
 
   it('normalises volatile title content before embedding', () => {
-    expect(normaliseTitle('November 2026')).toBe('#');
-    expect(normaliseTitle('Chat "hello world" (3)')).toBe('Chat "…" (#)');
     const d = parseDescription(JSON.stringify(CANNED_DESCRIPTION)).description;
     expect(canonicalText(d)).toBe(
       'area: tasks; kind: list; title: all tasks (#); nav: tasks; overlay: none; regions: header, left sidebar, main list',
@@ -186,9 +182,9 @@ describe('describe prompt v2', () => {
     expect(description.primary_controls).toEqual(['New task']);
   });
 
-  it('keeps content out of overlay names', () => {
-    expect(normaliseOverlay('Edit WEB-1')).toBe('Edit');
-    expect(normaliseOverlay('Delete "Launch copy" confirmation')).toBe('Delete confirmation');
-    expect(normaliseOverlay('New task dialog')).toBe('New task dialog');
+  it('keeps the overlay name as described; the identity key leaves its content out', () => {
+    const { description } = parseDescription(JSON.stringify({ ...CANNED_DESCRIPTION, overlay: 'Edit WEB-1' }));
+    expect(description.overlay).toBe('Edit WEB-1');
+    expect(identityKey(description).overlay).toBe('edit');
   });
 });
