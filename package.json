@@ -29,7 +29,9 @@
     "docs:lint": "pnpm docs:vale && pnpm docs:markdownlint",
     "docs:gen": "tsx --conditions=@roverqa/source scripts/docs/gen.ts",
     "docs:gen:check": "tsx --conditions=@roverqa/source scripts/docs/gen.ts --check",
-    "docs:review-dates": "node scripts/docs/review-dates.mjs"
+    "docs:review-dates": "node scripts/docs/review-dates.mjs",
+    "gate:licences": "node scripts/ci/licences.mjs",
+    "gate:osv": "osv-scanner scan source --config osv-scanner.toml --lockfile pnpm-lock.yaml --format json --output-file reports/osv-report.json; node scripts/ci/osv.mjs reports/osv-report.json"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
