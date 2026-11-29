@@ -11,7 +11,7 @@ import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, brainErrorKind } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
-import type { ControlLink } from './host/link.js';
+import { type ControlLink, fencedLink } from './host/link.js';
 import { brainSwitches, SessionHost } from './host/session.js';
 import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
@@ -19,7 +19,7 @@ import { runReproJob } from './repro/index.js';
 import { closeWithin, type Hands } from './runtime/hands.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
-import { holdJobSecrets, resolveSecretRef } from './util/secrets.js';
+import { JobSecrets } from './util/secrets.js';
 import type { VisionCaller } from './vision/client.js';
 import { VisionOutageGuard } from './vision/outage.js';
 
@@ -108,6 +108,11 @@ export class JobRunner {
   });
   private contextTokens: number | null = null;
   readonly jobId: string;
+  /**
+   * Set when a stop had to end the job while its repro was still running (a hung browser or brain call): settles once
+   * that run has let go. Until then the agent takes no new job (agent.ts). Null when nothing was left behind.
+   */
+  abandoned: Promise<void> | null = null;
 
   /** Rover's own vision calls, counted: an outage ends the job with the reason (vision/outage.ts). */
   private readonly vision: VisionOutageGuard;
@@ -167,28 +172,32 @@ export class JobRunner {
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
       return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
     }
-    // In memory for this job only; the Claude token goes to the claude child's env, nowhere else.
-    // Restored (not cleared) at the end: a repro job's brain attempt runs a JobRunner inside the repro job.
-    const releaseSecrets = holdJobSecrets(a.secrets);
     if (a.job.kind === 'repro' || a.repro) {
-      try {
-        // A hung browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
-        const hard = this.afterGrace.then((graceMs): JobResult => {
-          const detail = `stopped, but the repro did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
-          link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
-          return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
-        });
-        return await Promise.race([
-          runReproJob(
-            this.d,
-            () => this.stopped,
-            (r) => this.adopt(r),
-          ),
-          hard,
-        ]);
-      } finally {
-        releaseSecrets();
-      }
+      // Everything the repro sends goes through a fence: once the job has ended here, a late frame is dropped.
+      const fence = fencedLink(link, (m) => this.log(m));
+      let finished = false;
+      const repro = runReproJob(
+        { ...this.d, link: fence.link },
+        () => this.stopped,
+        (r) => this.adopt(r),
+      ).finally(() => {
+        finished = true;
+      });
+      // A hung browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
+      const hard = this.afterGrace.then((graceMs): JobResult | null => {
+        if (finished) return null;
+        fence.shut();
+        this.abandoned = repro.then(
+          () => {},
+          () => {},
+        );
+        const detail = `stopped, but the repro did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
+        this.log(`job failed: ${detail}`);
+        link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+        return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+      });
+      const first = await Promise.race([repro, hard]);
+      return first ?? repro;
     }
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
@@ -207,7 +216,6 @@ export class JobRunner {
       setup = await this.setUp(failures);
     } catch (e) {
       // A full disk, a bad temp dir or a bridge that can't listen: the job never starts, so say why and end it here.
-      releaseSecrets();
       const detail = `job setup failed: ${errorMessage(e)}`.slice(0, 500);
       this.log(detail);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
@@ -275,7 +283,6 @@ export class JobRunner {
       if (hands) await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
       await bridge.close();
       if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
-      releaseSecrets();
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
     const doneCall = this.host?.doneResult;
@@ -393,7 +400,8 @@ export class JobRunner {
     if (this.stopped) this.host.requestStop();
     const host = this.host;
     const briefing = { ...a.briefing, handover_summary: handover };
-    const oauth = resolveSecretRef(a.brain.oauth_token_ref, env);
+    // This job's own value; the Claude token goes to the claude child's env, nowhere else.
+    const oauth = new JobSecrets(a.secrets, env).resolve(a.brain.oauth_token_ref);
 
     // claude reports total_cost_usd cumulatively for the whole (resumed) session; usage tokens are per part.
     const costSoFar = new Map<string, number>();

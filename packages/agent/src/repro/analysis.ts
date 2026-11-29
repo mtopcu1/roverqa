@@ -18,7 +18,7 @@ import type { StreamEvent } from '../brain/stream.js';
 import type { ControlLink } from '../host/link.js';
 import { newId, nowIso } from '../util/ids.js';
 import { firstJson } from '../util/json.js';
-import { resolveSecretRef } from '../util/secrets.js';
+import { JobSecrets } from '../util/secrets.js';
 
 /** Minutes the brain gets for one analysis. */
 export const ANALYSIS_MINUTES = 10;
@@ -240,13 +240,12 @@ export async function runReproAnalysisJob(d: AnalysisJobDeps): Promise<AnalysisJ
   link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
   const env = d.env ?? process.env;
   const model = a.persona.brain_model ?? a.brain.model;
-  // The job's secrets are held by the JobRunner that started this job.
   const work = mkdtempSync(path.join(tmpdir(), 'roverqa-analysis-'));
   const cwd = path.join(work, 'brain-cwd');
   mkdirSync(cwd, { recursive: true });
   let answer: BrainAnswer;
   try {
-    const oauth = resolveSecretRef(a.brain.oauth_token_ref, env);
+    const oauth = new JobSecrets(a.secrets, env).resolve(a.brain.oauth_token_ref);
     answer = await (d.ask ?? askBrainOnce)({
       claudeBin: d.claudeBin,
       model,
