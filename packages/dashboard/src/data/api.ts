@@ -24,9 +24,14 @@ export interface CallArgs<O extends OperationId> {
 
 export type Unsubscribe = () => void;
 
+export interface CallOptions {
+  /** Aborts the request (TanStack Query passes one per fetch): a cancelled refetch frees its connection. */
+  signal?: AbortSignal;
+}
+
 export interface Api {
   readonly mode: 'api' | 'fixtures';
-  call<O extends OperationId>(op: O, args?: CallArgs<O>): Promise<ApiResponse<O>>;
+  call<O extends OperationId>(op: O, args?: CallArgs<O>, opts?: CallOptions): Promise<ApiResponse<O>>;
   /** URL of a blob (screenshot, crop) by its sha256. */
   blobUrl(sha256: string): string;
   /**
@@ -78,6 +83,14 @@ function fieldErrors(details: unknown): FieldError[] {
   );
 }
 
+/** The error for a non-2xx answer: control's `ApiError` body when it sent one, else the bare status. */
+function responseError(op: OperationId, status: number, json: unknown): ApiRequestError {
+  const parsed = ApiError.safeParse(json);
+  if (!parsed.success) return new ApiRequestError(status, status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${status}`);
+  const { code, message, details, request_id } = parsed.data.error;
+  return new ApiRequestError(status, code, message, fieldErrors(details), request_id);
+}
+
 /** Fill `{name}` placeholders of an OpenAPI-style path. Throws on a missing parameter. */
 export function buildPath(path: string, params: Record<string, unknown> | undefined): string {
   return path.replace(/\{(\w+)\}/g, (_, k: string) => {
@@ -115,7 +128,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
 
   return {
     mode: 'api',
-    async call(op, args = {}) {
+    async call(op, args = {}, callOpts = {}) {
       const route = getRoute(op);
       const url = base + buildPath(route.path, args.params as Record<string, unknown>) + buildQuery(args.query as Record<string, unknown>);
       let res: Response;
@@ -126,20 +139,16 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
           headers:
             args.body !== undefined ? { 'content-type': 'application/json', accept: 'application/json' } : { accept: 'application/json' },
           body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
+          signal: callOpts.signal,
         });
       } catch (e) {
+        // A cancelled query: its abort error, not "cannot reach control".
+        if (callOpts.signal?.aborted) throw e;
         throw new ApiRequestError(0, 'network', `Cannot reach control: ${errorMessage(e)}`);
       }
       const text = await res.text();
       const json: unknown = text ? safeJson(text) : null;
-      if (!res.ok) {
-        const parsed = ApiError.safeParse(json);
-        if (parsed.success) {
-          const { code, message, details, request_id } = parsed.data.error;
-          throw new ApiRequestError(res.status, code, message, fieldErrors(details), request_id);
-        }
-        throw new ApiRequestError(res.status, res.status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${res.status}`);
-      }
+      if (!res.ok) throw responseError(op, res.status, json);
       const schema = route.response as z.ZodType | null;
       if (!schema || !validate) return json as ApiResponse<typeof op>;
       const parsed = schema.safeParse(json);

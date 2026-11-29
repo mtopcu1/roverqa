@@ -1,16 +1,13 @@
 // Fixture mode: the "Connect GitHub" routes (/api/github/*) answered from sample data, so Settings › GitHub works
 // without control or GitHub. `mode` is the connection state the page starts in (`?gh=app|pat|none` in the URL picks
 // it, see fixture-bundle.ts); disconnecting the app falls back to the personal token, as control does.
-import type { ApiResponse, GitHubAppStatus, ProjectConfig } from '@roverqa/shared';
-import type { CallArgs } from './api.js';
+import type { GitHubAppStatus, ProjectConfig } from '@roverqa/shared';
+import type { FixtureHandlers } from './fixture-serve.js';
 
 export type FixtureGitHubMode = GitHubAppStatus['mode'];
 type GitHubOp = 'getGitHubAppStatus' | 'startGitHubApp' | 'disconnectGitHubApp' | 'fileGitHubTestIssue';
 
-export function fixtureGitHub(
-  project: () => ProjectConfig,
-  initial: FixtureGitHubMode = 'pat',
-): { [O in GitHubOp]: (a: CallArgs<O>) => ApiResponse<O> } {
+export function fixtureGitHub(project: () => ProjectConfig, initial: FixtureGitHubMode = 'pat'): Required<Pick<FixtureHandlers, GitHubOp>> {
   let mode = initial;
   const slug = 'rover-qa-taskboard';
   return {
@@ -44,7 +41,7 @@ export function fixtureGitHub(
     },
     startGitHubApp: (a) => ({
       action_url: 'https://github.com/settings/apps/new?state=sample',
-      manifest: { name: a.body?.name ?? `Rover QA (${project().name})` },
+      manifest: { name: a.body.name ?? `Rover QA (${project().name})` },
       state: 'sample',
     }),
     disconnectGitHubApp: () => {
