@@ -800,6 +800,8 @@ export const FindingSummary = named(
   Finding.omit({ repro_path: true, repro_analysis: true }).extend({
     repro_steps: z.number().int().nonnegative(),
     repro_analysis: ReproAnalysisSummary.nullable().optional(),
+    /** The agent whose step reported the finding (step → job → agent); null when that agent's record is gone. */
+    reported_by: z.nullable(z.object({ id: id('agent'), name: z.string() })).default(null),
   }),
 );
 export type FindingSummary = z.infer<typeof FindingSummary>;
@@ -814,28 +816,12 @@ export const FindingPaths = named(
 );
 export type FindingPaths = z.infer<typeof FindingPaths>;
 
-/** A finding as the list shows it (`FindingSummary`); a summary passed in is returned as it is. */
-export function findingSummary(f: Finding | FindingSummary): FindingSummary {
+/** A finding as the list shows it (`FindingSummary`) with the agent that reported it; a summary is returned as it is. */
+export function findingSummary(f: Finding | FindingSummary, reportedBy: FindingSummary['reported_by'] = null): FindingSummary {
   if (!('repro_path' in f)) return f;
   const { repro_path, repro_analysis, ...rest } = f;
-  if (!repro_analysis) return { ...rest, repro_steps: repro_path.length, ...(repro_analysis === null ? { repro_analysis: null } : {}) };
+  const base = { ...rest, repro_steps: repro_path.length, reported_by: reportedBy };
+  if (!repro_analysis) return { ...base, ...(repro_analysis === null ? { repro_analysis: null } : {}) };
   const { short_path: _s, full_path: _f, hypotheses: _h, ...analysis } = repro_analysis;
-  return { ...rest, repro_steps: repro_path.length, repro_analysis: analysis };
-}
-
-/**
- * Where a finding stands in the repro cause analysis, for badges and filters: the winning layer when done,
- * `analysing` while queued or running, `not_analysed` for a confirmed or filed finding without an analysis (or whose
- * analysis gave up with an error), null for findings the analysis doesn't apply to (not confirmed yet, rejected, ...).
- */
-export type ReproLayerState = ReproLayer | 'analysing' | 'not_analysed';
-export const REPRO_STATE_UI: Record<'analysing' | 'not_analysed', { label: string }> = {
-  analysing: { label: 'Finding the shortest path' },
-  not_analysed: { label: 'Not analysed yet' },
-};
-export function reproLayerState(f: Pick<FindingSummary, 'status' | 'repro_analysis'>): ReproLayerState | null {
-  const a = f.repro_analysis;
-  if (a?.status === 'done' && a.layer) return a.layer;
-  if (a && (a.status === 'queued' || a.status === 'running')) return 'analysing';
-  return f.status === 'confirmed' || f.status === 'filed' ? 'not_analysed' : null;
+  return { ...base, repro_analysis: analysis };
 }

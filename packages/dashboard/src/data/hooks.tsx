@@ -4,6 +4,7 @@ import type { AgentSession, ApiResponse, Host, Job, LiveEvent, OperationId, Step
 import {
   type InfiniteData,
   type QueryClient,
+  type QueryKey,
   useInfiniteQuery,
   useMutation,
   useQueries,
@@ -13,7 +14,8 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { Api, CallArgs } from './api.js';
 import { withFinding } from './file-issue.js';
-import { invalidateAfter } from './freshness.js';
+import { invalidateAfter, LIVE_AFFECTS } from './freshness.js';
+import { createLiveRefresher, type LiveRefresherOptions } from './live-refresh.js';
 
 interface Ctx {
   api: Api;
@@ -49,7 +51,7 @@ export function useQ<O extends OperationId>(op: O, args: CallArgs<O> | null, opt
   const api = useApi();
   return useQuery({
     queryKey: qk(op, args ?? undefined),
-    queryFn: () => api.call(op, args ?? {}),
+    queryFn: ({ signal }) => api.call(op, args ?? {}, { signal }),
     enabled: args !== null,
     refetchInterval: opts.refetchInterval,
   });
@@ -67,8 +69,8 @@ export function usePagedList<O extends PagedOp>(op: O, args: CallArgs<O> | null)
   const api = useApi();
   const q = useInfiniteQuery({
     queryKey: [...qk(op, args ?? undefined), 'pages'],
-    queryFn: ({ pageParam }) =>
-      api.call(op, { ...args, query: { ...args?.query, cursor: pageParam } } as unknown as CallArgs<O>) as Promise<{
+    queryFn: ({ pageParam, signal }) =>
+      api.call(op, { ...args, query: { ...args?.query, cursor: pageParam } } as unknown as CallArgs<O>, { signal }) as Promise<{
         items: unknown[];
         page: { next_cursor: string | null; total?: number };
       }>,
@@ -192,44 +194,33 @@ export function useManySessionSteps(sessionIds: readonly string[]) {
   });
 }
 
-/** Apply one live event to the query cache. Exported for tests. */
-export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
-  const inv = (...ops: OperationId[]) => {
-    for (const o of ops) qc.invalidateQueries({ queryKey: [o] });
-  };
+type Stale = (key: QueryKey) => void;
+
+/**
+ * Apply one live event to the query cache: patch what the event carries in place, and mark stale what `LIVE_AFFECTS`
+ * lists for it. `stale` defaults to invalidating at once; the live feed passes a refresher that batches them.
+ * Exported for tests.
+ */
+export function applyLiveEvent(qc: QueryClient, e: LiveEvent, stale: Stale = (key) => void qc.invalidateQueries({ queryKey: key })) {
+  for (const o of LIVE_AFFECTS[e.type]) stale([o]);
   switch (e.type) {
     case 'step.created': {
       const key = stepsKey(e.step.session_id);
       if (qc.getQueryData(key)) qc.setQueryData<Step[]>(key, (old) => upsertStep(old ?? [], e.step));
       break;
     }
-    case 'run.updated':
-      inv('listRuns', 'getRun');
+    case 'job.updated': {
+      // The event carries the job: no refetch of it, and only this job's sessions (not every cached job's).
+      const key = qk('getJob', { params: { job_id: e.job.id } });
+      if (qc.getQueryData(key)) qc.setQueryData(key, e.job);
+      stale(qk('listJobSessions', { params: { job_id: e.job.id } }));
       break;
-    case 'job.updated':
-      inv('getJob', 'getRun', 'listJobSessions', 'listAgents', 'getPipeline');
-      break;
-    case 'finding.updated':
-      inv('listFindings', 'listFindingPaths', 'getFinding', 'getPipeline');
-      break;
+    }
     case 'pipeline.updated':
       qc.setQueryData(qk('getPipeline', { params: { project_id: e.pipeline.project_id } }), e.pipeline);
       break;
-    case 'agent.updated':
-      inv('listAgents');
-      break;
-    case 'map.updated':
-      inv('getMap', 'getScreen', 'listUncertainPairs', 'listCorrections', 'listObservations');
-      break;
-    case 'usage.recorded':
-      inv('getUsageSummary', 'listUsageRecords');
-      break;
     case 'health.updated':
       qc.setQueryData(qk('getHealthSummary', {}), e.summary);
-      inv('getHealthChecks');
-      break;
-    case 'usage.cap':
-      inv('getUsageCaps', 'listUsageCapEvents');
       break;
     case 'host.updated': {
       // In place, so containers appear and disappear on the Hosts page as they start and go.
@@ -240,25 +231,36 @@ export function applyLiveEvent(qc: QueryClient, e: LiveEvent) {
         qc.setQueryData<Host[]>(key, i < 0 ? [...list, e.host] : list.map((h, j) => (j === i ? e.host : h)));
       }
       qc.setQueryData(qk('getHost', { params: { host_id: e.host.id } }), e.host);
-      inv('listAgents');
       break;
     }
   }
 }
 
 /**
- * Keep the query cache in step with the project's live feed. After a reconnect every cached view is fetched again:
- * what happened while the feed was down never arrives as an event. When the feed closed because the session ended,
- * who is signed in is checked again, so the sign-in form comes back. Exported for tests.
+ * Keep the query cache in step with the project's live feed. Views a burst of events makes stale refetch together,
+ * at most once a second each, and only while the tab is visible (`createLiveRefresher`). After a reconnect every
+ * cached view is fetched again: what happened while the feed was down never arrives as an event. When the feed closed
+ * because the session ended, who is signed in is checked again, so the sign-in form comes back. Exported for tests.
  */
-export function subscribeLive(api: Api, projectId: string, qc: QueryClient, onLive?: (live: boolean) => void): () => void {
-  return api.subscribe(
+export function subscribeLive(
+  api: Api,
+  projectId: string,
+  qc: QueryClient,
+  onLive?: (live: boolean) => void,
+  opts?: LiveRefresherOptions,
+): () => void {
+  const refresher = createLiveRefresher(qc, opts);
+  const stop = api.subscribe(
     projectId,
-    (e) => applyLiveEvent(qc, e),
+    (e) => applyLiveEvent(qc, e, refresher.stale),
     () => void qc.invalidateQueries(),
     onLive,
     () => void qc.invalidateQueries({ queryKey: ['getMe'] }),
   );
+  return () => {
+    stop();
+    refresher.stop();
+  };
 }
 
 /** Subscribe to the project's live feed for the lifetime of the app. */

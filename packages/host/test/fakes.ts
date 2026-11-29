@@ -252,6 +252,10 @@ export class FakeSocket implements HostSocket {
   closed: number | null = null;
   pings = 0;
   terminated = false;
+  /** Control's close frame came in: like ws while CLOSING, a frame sent now is dropped without an error. */
+  closing = false;
+  /** Frames dropped while closing. */
+  dropped: HostMessage[] = [];
   private handlers = new Map<string, Handler[]>();
   constructor(
     readonly url: string,
@@ -266,6 +270,10 @@ export class FakeSocket implements HostSocket {
   }
   send(data: string): void {
     if (this.closed !== null) return; // like ws: a frame sent after close is dropped
+    if (this.closing) {
+      this.dropped.push(JSON.parse(data) as HostMessage);
+      return;
+    }
     this.sent.push(JSON.parse(data) as HostMessage);
   }
   close(code = 1000): void {
@@ -273,7 +281,10 @@ export class FakeSocket implements HostSocket {
   }
   ping(): void {
     this.pings++;
+    if (!this.closing) this.unanswered++;
   }
+  /** Pings control has not answered yet (one sent while closing never arrives). */
+  unanswered = 0;
   /** Drop the connection without a closing handshake (ws: close event with 1006). */
   terminate(): void {
     this.terminated = true;
@@ -281,7 +292,12 @@ export class FakeSocket implements HostSocket {
   }
   /** Control's automatic answer to a ping. */
   pong(): void {
+    this.unanswered = Math.max(0, this.unanswered - 1);
     this.emit('pong');
+  }
+  /** Answer every ping sent so far, as control does. */
+  answerPings(): void {
+    while (this.unanswered > 0) this.pong();
   }
   open(): void {
     this.emit('open');
