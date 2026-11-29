@@ -57,8 +57,8 @@ function routeTemplate(c: Context): string {
 
 /**
  * Gives each request an id (response header `x-request-id`, and `request_id` in error bodies) and logs every request
- * that failed (5xx) or was refused (401/403) with that id, its route template, status, time and caller kind. Never
- * the body, the query or a credential. Other requests are logged at debug.
+ * that failed (5xx) or was refused (401/403, or any 4xx on an agent route) with that id, its route template, status,
+ * time and caller kind. Never the body, the query or a credential. Other requests are logged at debug.
  */
 function requestLog(ctl: Control) {
   return async (c: Context, next: () => Promise<void>) => {
@@ -69,7 +69,9 @@ function requestLog(ctl: Control) {
     await next();
     c.header('x-request-id', id);
     const status = c.res.status;
-    const level = status >= 500 ? 'error' : status === 401 || status === 403 ? 'warn' : 'debug';
+    // An agent's 4xx is a contract drift or a refused upload that the agent only logs on its side.
+    const agentRefused = status >= 400 && c.req.path.startsWith('/api/v1/agent/');
+    const level = status >= 500 ? 'error' : status === 401 || status === 403 || agentRefused ? 'warn' : 'debug';
     const caller =
       (c.get('caller') as string | undefined) ??
       (c.req.header('authorization') ? 'bearer' : getCookie(c, 'roverqa_session') ? 'session' : 'anonymous');

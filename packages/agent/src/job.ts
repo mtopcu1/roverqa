@@ -62,6 +62,11 @@ export interface JobResult {
   done?: { outcome: string; summary: string } | null;
 }
 
+/** Agent log lines that explain a failure, so they also go to control's log: the container is gone after the job. */
+export function forwardsToControl(line: string): boolean {
+  return /^(warning|job failed|claude:|control error|control refused)/i.test(line);
+}
+
 /** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
 export function brainErrorDetail(error: string): string {
   const said = error.trim().slice(0, 300);
@@ -135,7 +140,7 @@ export class JobRunner {
   private log(m: string): void {
     this.d.log?.(m);
     // Lines that explain a failure also go to control: the container, and its stderr, are gone after the job.
-    if (/^(warning|job failed|claude:)/i.test(m)) this.toControl(m);
+    if (forwardsToControl(m)) this.toControl(m);
   }
 
   get currentHost(): SessionHost | null {

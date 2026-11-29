@@ -334,6 +334,19 @@ describe('agent WebSocket: handshake', () => {
 });
 
 describe('agent WebSocket: RPC methods', () => {
+  it('logs every refused RPC at warn with the method, code, agent id and job id', async () => {
+    const a = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'a' });
+    await a.connect();
+    await expect(a.rpc('blob.missing', { sha256: ['nope'] } as never)).rejects.toMatchObject({ code: 'invalid_params' });
+    await expect(a.rpc('memory.recall', { job_id: 'job_notmine01' } as never)).rejects.toBeTruthy();
+    const refused = logs.filter((l) => l.msg === 'rpc refused');
+    expect(refused).toHaveLength(2);
+    expect(refused[0]).toMatchObject({ level: 'warn', extra: { method: 'blob.missing', code: 'invalid_params', agent_id: a.agentId } });
+    expect(refused[1]).toMatchObject({ level: 'warn', extra: { method: 'memory.recall', agent_id: a.agentId, job_id: 'job_notmine01' } });
+    expect(refused[1]!.extra.code).not.toBe('internal');
+    await a.close();
+  });
+
   it('serves every RPC_METHODS entry against the seeded memory', async () => {
     const { seedFixtures } = await import('../src/seed.js');
     const { RPC_METHODS } = await import('@roverqa/shared');
