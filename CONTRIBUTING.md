@@ -121,6 +121,29 @@ Change an allowlist or add an exception:
 | `licences: ... reviews <PACKAGE>@<VERSION>, which is no longer installed` | The version moved on: read the new version's licence file, then update or remove the `reviewed` entry. |
 | `osv-scanner: command not found` | Install it from its [releases page](https://github.com/google/osv-scanner/releases), or let CI run it. |
 
+#### Nightly scans
+
+These report instead of failing: findings go to code scanning for triage.
+
+| Gate | Where | Checks | Act on it |
+|---|---|---|---|
+| Semgrep | `Semgrep` workflow: nightly and on dispatch | Semgrep OSS with `p/typescript`, `p/nodejsscan` and `p/secrets` over the default branch; findings go to **Security → Code scanning** (category `semgrep`), beside CodeQL | Fix the finding, or dismiss it there with a reason. A pull request that changes the workflow runs a dry scan (SARIF artifact, no upload) |
+
+Run the scan locally (bash, repo root):
+
+```bash
+pipx run semgrep==<VERSION> scan --metrics=off --config p/typescript --config p/nodejsscan --config p/secrets
+```
+
+- `<VERSION>`: `SEMGREP_VERSION` in `.github/workflows/semgrep.yml`.
+
+Check it works: the last line reads `Ran <N> rules on <N> files`.
+
+| Problem | Fix |
+|---|---|
+| `Unable to connect to proxy` or a timeout fetching `semgrep.dev` | The rulesets come from the Semgrep registry: allow `semgrep.dev` in your network. |
+| A finding that can't apply to Rover QA | Dismiss it in code scanning as "false positive" or "won't fix", with the reason. |
+
 ### Where CI runs
 
 By default every job runs on GitHub-hosted `ubuntu-latest`. Two repository variables move the jobs to self-hosted runners; delete them to go back. They apply only to pull requests from branches of this repository: a pull request from a fork always runs on GitHub-hosted runners.
