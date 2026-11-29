@@ -6,6 +6,9 @@
 // registry, the CLI usage strings and the env vars the packages read. Output is sorted and has no timestamps, so
 // it only changes when the code does.
 //
+// docs/reference/decisions.md is generated whole from docs/reference/decisions/*.md (scripts/docs/decisions.ts); the
+// check also fails on a duplicate decision id or a superseded_by that names no decision.
+//
 //   pnpm docs:gen          rewrite the regions
 //   pnpm docs:gen --check  exit 1 if a region is out of date (CI: docs-gen-drift)
 
@@ -15,6 +18,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HealthService } from '@roverqa/control';
 import { API_ROUTES, type RouteDef, RunMetrics, Settings } from '@roverqa/shared';
+import { decisionProblems, loadDecisions, renderDecisions } from './decisions.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // zod is a dependency of the contract package, not of the repo root: load the copy the schemas use.
@@ -320,6 +324,18 @@ for (const r of REGIONS) {
   if (next !== text) stale.push(`${r.file} (${r.name})`);
   files.set(r.file, next);
 }
+
+// Whole generated pages: their source is a directory of files, not the code.
+const decisions = loadDecisions(join(ROOT, 'docs/reference/decisions'));
+const problems = decisionProblems(decisions);
+if (problems.length) {
+  console.error(`Decision files have problems (docs/reference/decisions/):\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+  process.exit(1);
+}
+const DECISIONS_PAGE = 'docs/reference/decisions.md';
+const page = renderDecisions(decisions.map((d) => d.decision));
+if (page !== read(DECISIONS_PAGE)) stale.push(`${DECISIONS_PAGE} (from docs/reference/decisions/*.md)`);
+files.set(DECISIONS_PAGE, page);
 
 if (check) {
   if (stale.length) {
