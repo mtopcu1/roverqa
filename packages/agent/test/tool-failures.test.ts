@@ -1,32 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { classifyToolError, rateLimited, ToolFailures, VISION_FAILURE_LIMIT } from '../src/mcp/tool-failures.js';
-
-const visionDown = () => new Error('vision endpoint 429: rate limited upstream');
+import { rateLimited, ToolFailures } from '../src/mcp/tool-failures.js';
 
 describe('tool failures', () => {
-  it('classifies vision, control and input errors', () => {
-    expect(classifyToolError(visionDown())).toBe('vision');
-    expect(classifyToolError(Object.assign(new Error('control is unreachable'), { name: 'OfflineError' }))).toBe('control');
-    expect(classifyToolError(Object.assign(new Error('bad'), { name: 'ZodError' }))).toBe('input');
-    expect(classifyToolError(new Error('element not found'))).toBe('other');
-  });
-
-  it('gives up only after vision failed that many times in a row', () => {
-    const why: string[] = [];
+  it('tells control each failure, and reads the ending reason from the outage guard', () => {
     const lines: string[] = [];
-    const f = new ToolFailures({ endpointName: () => 'Hosted VL', report: (l) => lines.push(l), onGiveUp: (w) => why.push(w) });
-    for (let i = 0; i < VISION_FAILURE_LIMIT - 1; i++) f.failed('look', visionDown());
-    f.succeeded();
-    for (let i = 0; i < VISION_FAILURE_LIMIT - 1; i++) f.failed('look', visionDown());
+    let down: string | null = null;
+    const f = new ToolFailures({ report: (l) => lines.push(l), ending: () => down });
+    f.failed('look', new Error('vision endpoint 429: rate limited upstream'));
     f.failed('act', new Error('element not found'));
-    expect(why).toEqual([]);
-    f.failed('look', visionDown());
-    f.failed('look', visionDown());
-    expect(why).toEqual([
-      `vision endpoint Hosted VL failing: 429 rate limited upstream (${VISION_FAILURE_LIMIT} calls in a row). Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.`,
-    ]);
-    expect(f.ending).toBe(why[0]);
-    expect(lines).toHaveLength(2 * (VISION_FAILURE_LIMIT - 1) + 3);
+    expect(lines).toEqual(['tool look failed: vision endpoint 429: rate limited upstream', 'tool act failed: element not found']);
+    expect(f.ending).toBeNull();
+    down = 'vision endpoint X failing';
+    expect(f.ending).toBe('vision endpoint X failing');
   });
 
   it('rate-limits lines per minute and says once that the rest were dropped', () => {
