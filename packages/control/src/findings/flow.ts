@@ -107,6 +107,8 @@ export class FindingsPipeline implements FindingsFlow {
   private subscribed = new Set<string>();
   /** Serialises flow work per finding (events can arrive back to back); an entry lives while work is queued. */
   private chains = new Map<string, Promise<unknown>>();
+  /** The last error from handling the end of a finding's repro job (kept until it is handled or the verification ends). */
+  private handlingErrors = new Map<string, string>();
 
   constructor(private readonly d: FlowDeps) {
     this.dedupe = new Dedupe(d.db, d.embedder);
@@ -153,8 +155,9 @@ export class FindingsPipeline implements FindingsFlow {
     this.d.bus.subscribe(projectId, (e: LiveEvent) => {
       if (e.type !== 'job.updated' || e.job.kind !== 'repro' || !e.job.finding_id) return;
       const job = e.job;
-      void this.serial(job.finding_id!, () => this.onReproJob(job)).catch((err) =>
-        this.log('error', 'repro job handling failed', { job_id: job.id, error: String(err) }),
+      void this.serial(job.finding_id!, () => this.onReproJob(job)).then(
+        () => this.handlingErrors.delete(job.finding_id!),
+        (err) => this.handlingFailed(job, err),
       );
     });
   }
@@ -352,6 +355,16 @@ export class FindingsPipeline implements FindingsFlow {
       response_check: responseCheck(f, this.d.policy().timing_max_host_load),
     };
     return layer ? this.layers.replayPlan(job, plan) : plan;
+  }
+
+  /**
+   * Handling a repro job's end threw. Nothing of it was kept (ReproLayers handles a job end in one transaction), so
+   * reconcile handles the job again; the error is kept so a verification that never gets past it ends with it.
+   */
+  private handlingFailed(job: Job, err: unknown): void {
+    const error = `handling the end of repro job ${job.id} failed: ${String(err)}`;
+    if (job.finding_id) this.handlingErrors.set(job.finding_id, error);
+    this.log('error', 'repro job handling failed', { job_id: job.id, finding_id: job.finding_id, error: String(err) });
   }
 
   private async onReproJob(job: Job): Promise<void> {
@@ -656,7 +669,15 @@ export class FindingsPipeline implements FindingsFlow {
       `SELECT l.job_id, l.finding_id FROM repro_layer_jobs l JOIN jobs j ON j.id = l.job_id
        WHERE l.done = 0 AND j.status IN ('completed', 'failed', 'cancelled') ORDER BY l.created_at`,
     );
-    for (const r of ended) await each(r.finding_id, 'an ended repro job', () => this.onReproJob(this.d.store.job(r.job_id)));
+    for (const r of ended) {
+      const job = this.d.store.job(r.job_id);
+      try {
+        await this.serial(r.finding_id, () => this.onReproJob(job));
+        this.handlingErrors.delete(r.finding_id);
+      } catch (e) {
+        this.handlingFailed(job, e);
+      }
+    }
     for (const r of all<{ id: string }>(this.d.db, 'SELECT id FROM findings WHERE pending_verdict_json IS NOT NULL'))
       await each(r.id, 'a stored verdict', () => this.applyVerdict(r.id));
     for (const r of all<Row>(this.d.db, "SELECT id, updated_at FROM findings WHERE status = 'reproduced'")) {
@@ -678,9 +699,17 @@ export class FindingsPipeline implements FindingsFlow {
         let f = this.f.get(r.id);
         if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
         if (this.layers.pendingVerdict(f.id) || this.liveReproJob(f.id)) return;
-        const reason = 'verification lost: no repro job is running and no verdict was stored; the retry policy tries again';
-        if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
-        this.f.transition(f.id, 'inconclusive', 'control', reason, reason);
+        const error = this.handlingErrors.get(f.id);
+        const reason = error
+          ? `verification failed: ${error}; the retry policy tries again`
+          : 'verification lost: no repro job is running and no verdict was stored; the retry policy tries again';
+        // The analysis ends with the verification (its unhandled jobs are closed), so it never shows as running.
+        this.d.db.transaction(() => {
+          this.layers.stopVerification(f.id, reason);
+          if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
+          this.f.transition(f.id, 'inconclusive', 'control', reason, reason);
+        })();
+        this.handlingErrors.delete(f.id);
       });
     }
     await this.retryAutoFiling();
