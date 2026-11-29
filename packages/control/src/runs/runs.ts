@@ -796,9 +796,15 @@ export class Runs {
       `SELECT COUNT(*) AS n FROM screens s JOIN observations o ON o.id = s.canonical_observation_id WHERE o.session_id IN ${inSessions}`,
       ...sessions,
     )!.n;
-    const flows = all<{ session_ids_json: string }>(this.db, 'SELECT session_ids_json FROM flows').filter((f) =>
-      (JSON.parse(f.session_ids_json) as string[]).some((s) => sessions.includes(s)),
-    ).length;
+    // Flows of the run's project that name one of its sessions.
+    const flows = one<{ n: number }>(
+      this.db,
+      `SELECT COUNT(*) AS n FROM flows f
+        WHERE f.project_id = (SELECT project_id FROM runs WHERE id = ?)
+          AND EXISTS (SELECT 1 FROM json_each(f.session_ids_json) s WHERE s.value IN ${inSessions})`,
+      runId,
+      ...sessions,
+    )!.n;
     const steps = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM steps WHERE run_id = ?', runId)!.n;
     const findings = one<{ n: number }>(
       this.db,
