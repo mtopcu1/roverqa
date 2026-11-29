@@ -1,10 +1,13 @@
-import type { IdentityKey, ScreenObservation } from '@roverqa/shared';
+import { type IdentityKey, projectKeyContext, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/migrate.js';
 import { normalise, TableEmbedder } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
 import { deriveCanonicalText, deriveIdentityKey } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
+
+/** No project name: nothing in the area is the app's own name. */
+const NO_APP = projectKeyContext(null);
 
 const DIMS = 384;
 /** Unit vector with cosine `c` to e0, the rest along axis `axis`. */
@@ -45,7 +48,7 @@ function setup() {
       primary_controls: [],
       elements: [],
     };
-    const text = deriveCanonicalText(description, deriveIdentityKey(description));
+    const text = deriveCanonicalText(description, deriveIdentityKey(description, NO_APP));
     table.set(text, v);
     return {
       ...base,
