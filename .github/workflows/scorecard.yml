@@ -1,0 +1,47 @@
+name: Scorecard
+
+# OpenSSF Scorecard: rates the repository's supply-chain practices (pinned actions, token permissions, branch
+# protection, ...). Results go to code scanning (Security tab, category "scorecard") and, with publish_results, to
+# the public Scorecard API that the README badge reads. Weekly, on every push to main and when branch protection
+# changes.
+# publish_results only works under Scorecard's rules: GitHub-hosted runner, no workflow-level env or defaults, no
+# job-level write permission other than security-events and id-token, and only its allowed actions.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "27 4 * * 1"
+  branch_protection_rule:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      # Upload the SARIF to code scanning.
+      security-events: write
+      # Sign the published results (OIDC), so the Scorecard API trusts them.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: scorecard.sarif
+          retention-days: 7
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: scorecard.sarif
+          category: scorecard
