@@ -1,8 +1,9 @@
 // Run metrics (spec §23): one pure function so control (stored snapshots) and the dashboard's fixture mode compute
 // the same numbers from the same raw facts.
-import { type FindingStatus, type ReproAnalysis, reproLayerState } from './model/findings.js';
+import type { FindingStatus, ReproAnalysis } from './model/findings.js';
 import type { PickKind, Run, RunMetrics, RunReproLayers } from './model/runs.js';
 import type { UsageRecord } from './model/usage.js';
+import { reproLayerState } from './repro-analysis.js';
 
 export interface RunMetricsInput {
   run: Pick<Run, 'id' | 'project_id' | 'created_at' | 'started_at' | 'ended_at'>;

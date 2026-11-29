@@ -9450,6 +9450,31 @@
                 "type": "null"
               }
             ]
+          },
+          "reported_by": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^agt_[0-9A-Za-z]{4,40}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9474,7 +9499,8 @@
           "issue",
           "history",
           "updated_at",
-          "repro_steps"
+          "repro_steps",
+          "reported_by"
         ],
         "additionalProperties": false
       },
@@ -11974,6 +12000,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "output_tail": {
+            "type": [
+              "string",
+              "null"
             ]
           }
         },

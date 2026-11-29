@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { HostLink } from '../src/hosts/hosts.js';
 import { DOCKER_DOWN_GRACE_MS, HOST_LOST_MS, START_TIMEOUT_MS } from '../src/hosts/hosts.js';
+import { OUTPUT_TAIL_MAX } from '../src/util/agent-output.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeAgent } from './fake-agent.js';
 import { appPerAgent, serverControl, testControl, VISION } from './helpers/control.js';
@@ -474,7 +475,7 @@ describe('scheduling onto hosts', () => {
     expect(job(jobId).status).toBe('failed');
   });
 
-  it("an agent container's last output names the cause in the job's outcome, and goes to control's log", async () => {
+  it("an agent container's last output names the cause in the job's outcome, is kept on the job, and goes to control's log", async () => {
     const { t, logs, enroll, startRun, starts, job } = setup();
     const hostId = await enroll('buildbox', 2);
     await startRun(1);
@@ -487,7 +488,10 @@ describe('scheduling onto hosts', () => {
     expect(failed.status).toBe('failed');
     expect(failed.outcome_summary).toContain('code 1');
     expect(failed.outcome_summary).toContain('last output: job failed: claude: invalid x-api-key');
-    expect(failed.outcome_summary).toContain("control's log");
+    expect(failed.outcome_summary).toContain('output_tail');
+    // The job keeps the output: GET /jobs/{id} answers without access to control's log.
+    const got = await t.call('GET', `/api/v1/jobs/${jobId}`);
+    expect(got.body.output_tail).toBe(output.trimEnd());
     expect(logs.filter((l) => l.msg === 'agent container output')).toEqual([
       {
         level: 'warn',
@@ -507,6 +511,24 @@ describe('scheduling onto hosts', () => {
     expect(job(jobId).outcome_summary).toContain('last output: job failed: login refused for');
     expect(job(jobId).outcome_summary).not.toContain('p4ssw0rd-demo');
     expect(JSON.stringify(logs)).not.toContain('p4ssw0rd-demo');
+    const got = await t.call('GET', `/api/v1/jobs/${jobId}`);
+    expect(got.body.output_tail).toContain('job failed: login refused for');
+    expect(got.body.output_tail).not.toContain('p4ssw0rd-demo');
+  });
+
+  it('the stored output tail keeps the last 4 KB, cut at a line start, and is left out of job lists', async () => {
+    const { t, enroll, startRun, starts } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    const lines = Array.from({ length: 400 }, (_, i) => `line ${i} ${'é'.repeat(20)}`);
+    t.ctl.hosts.onAgentExited(hostId, jobId, 1, null, undefined, lines.join('\n'));
+    const tail = (await t.call('GET', `/api/v1/jobs/${jobId}`)).body.output_tail as string;
+    expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(OUTPUT_TAIL_MAX);
+    expect(Buffer.byteLength(tail)).toBeGreaterThan(OUTPUT_TAIL_MAX - 100);
+    expect(tail.endsWith('line 399 ' + 'é'.repeat(20))).toBe(true);
+    expect(tail.split('\n')[0]).toMatch(/^line \d+ é{20}$/);
+    expect(t.ctl.store.job(jobId)).not.toHaveProperty('output_tail');
   });
 
   it('an exit with no output (or from an older supervisor) reads as before', async () => {
@@ -518,6 +540,7 @@ describe('scheduling onto hosts', () => {
     expect(job(jobId).outcome_summary).toContain('agent container exited with code 137 (out of memory)');
     expect(job(jobId).outcome_summary).not.toContain('last output');
     expect(logs.filter((l) => l.msg === 'agent container output')).toEqual([]);
+    expect((await t.call('GET', `/api/v1/jobs/${jobId}`)).body.output_tail).toBeNull();
   });
 
   it('reconciles: an exited or vanished container fails its job; unknown containers are stopped; a start that never shows up times out', async () => {
