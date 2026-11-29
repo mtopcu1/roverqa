@@ -6,7 +6,6 @@ import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint
 import { errorMessage } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
-import { maskOutcome, substituteCredentials } from '../masking/credentials.js';
 import { JobSecrets } from '../util/secrets.js';
 import { deepLocate, needsDeepLocate } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -298,13 +297,13 @@ export class BrowserHands implements Hands {
       if (timer) clearTimeout(timer);
       this.forceDeepLocate = false;
     }
-    const mapped = mapExecutions(executions(), from, opts.credentials);
+    const mapped = mapExecutions(executions(), from);
     applyNudges(mapped.substeps, this.nudges);
     if (status === 'failed' && mapped.substeps.some((s) => s.kind === 'action' && s.status === 'finished')) status = 'partial';
     const lastPlan = [...mapped.substeps].reverse().find((s) => s.kind === 'plan' && s.output);
     if (!summary && lastPlan?.output) summary = lastPlan.output;
-    // What leaves these hands carries references, never values: summary, error and every sub-step string.
-    return maskOutcome({ status, summary, error, mapped, ms: Date.now() - t0 }, opts.credentials);
+    // Raw: the credential hands around these (masking/hands.ts) turn values back into references.
+    return { status, summary, error, mapped, ms: Date.now() - t0 };
   }
 
   act(instruction: string, opts: ActOptions): Promise<ActOutcome> {
@@ -319,7 +318,7 @@ export class BrowserHands implements Hands {
     return this.run(
       'replay',
       async () => {
-        for (const e of entries) await replayEntry(this.agent, e, opts.credentials);
+        for (const e of entries) await replayEntry(this.agent, e);
         return null;
       },
       opts,
@@ -417,15 +416,14 @@ export function applyNudges(substeps: SubStep[], nudges: { from: [number, number
 
 /**
  * One recorded Midscene flow entry (`{aiTap: 'Settings'}`, `{aiInput: '', value, locate}`, `{aiKeyboardPress: '',
- * keyName}`) replayed as a direct action: one locate call, no planning. {{cred:name}} values are substituted here.
+ * keyName}`) replayed as a direct action: one locate call, no planning. Credential values are already substituted
+ * (masking/hands.ts).
  */
 export async function replayEntry(
   // biome-ignore lint/suspicious/noExplicitAny: Midscene's agent type is large and version-specific.
   agent: any,
   e: Record<string, unknown>,
-  credentials: { name: string; value: string }[] = [],
 ): Promise<void> {
-  const sub = (v: unknown): string => substituteCredentials(String(v ?? ''), credentials);
   const target = (key: string): string | undefined => {
     const v = (typeof e[key] === 'string' && e[key]) || e.locate;
     return typeof v === 'string' && v ? v : undefined;
@@ -434,7 +432,7 @@ export async function replayEntry(
   if ('aiDoubleClick' in e) return agent.aiDoubleClick(target('aiDoubleClick'));
   if ('aiRightClick' in e) return agent.aiRightClick(target('aiRightClick'));
   if ('aiHover' in e) return agent.aiHover(target('aiHover'));
-  if ('aiInput' in e) return agent.aiInput(target('aiInput'), { value: sub(e.value) });
+  if ('aiInput' in e) return agent.aiInput(target('aiInput'), { value: String(e.value ?? '') });
   if ('aiKeyboardPress' in e) return agent.aiKeyboardPress(target('aiKeyboardPress'), { keyName: String(e.keyName ?? 'Enter') });
   if ('aiScroll' in e) {
     const { aiScroll: _s, locate: _l, ...param } = e;

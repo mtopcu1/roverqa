@@ -1,5 +1,5 @@
 // Which screenshot regions hold a typed credential. Midscene reports each atomic sub-step with coordinates; an Input
-// sub-step whose text contains `{{cred:name}}` (values are mapped back to refs in runtime/dump.ts) marks a credential
+// sub-step whose text contains `{{cred:name}}` (the credential hands map values back to refs) marks a credential
 // field. Every screenshot from that sub-step on gets the field blurred before upload or any vision call while the
 // screen looks like the one the field was typed on. Fields are remembered per screen: a dialog over the form or a
 // visit elsewhere doesn't clear them, so the form is still masked when it shows again.
@@ -62,7 +62,7 @@ export function credentialInputs(substeps: SubStep[], credentials: MaskableCrede
   return out;
 }
 
-/** Per-browser masking state: one instance per SessionHost, and one per repro attempt (masking/hands.ts). */
+/** Per-browser masking state: one instance per credential hands (masking/hands.ts). */
 export class CredentialFieldMasker {
   /**
    * Fields typed earlier, by the dHash of the screen they were typed on. A null hash is bound to the next screenshot
