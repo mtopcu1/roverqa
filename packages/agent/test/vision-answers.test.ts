@@ -1,6 +1,7 @@
 // The vision client and the yes/no checks: a reply that holds no clear answer must never read as "no".
 import { describe, expect, it } from 'vitest';
 import { solidPng } from '../src/image/png.js';
+import { JobSecrets } from '../src/util/secrets.js';
 import { checkSymptom, normalizeAnswer } from '../src/vision/checks.js';
 import { extractJson, VisionClient } from '../src/vision/client.js';
 import { assignment } from './helpers/fixtures.js';
@@ -10,7 +11,7 @@ const png = solidPng(8, 8, [255, 255, 255]);
 /** A VisionClient whose server answers 200 with this body. */
 function clientAnswering(body: unknown): VisionClient {
   const fetchImpl = (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
-  return new VisionClient(assignment('http://vision.test/v1').vision.insight, {}, fetchImpl, async () => {});
+  return new VisionClient(assignment('http://vision.test/v1').vision.insight, new JobSecrets([], {}), fetchImpl, async () => {});
 }
 
 describe('vision replies without an answer', () => {
