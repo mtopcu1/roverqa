@@ -96,6 +96,7 @@ docker compose -f deploy/docker-compose.yml logs control | grep '"agent containe
 | Health → Agents: "job `<JOB_ID>` on `<AGENT>`: no step for N min" | The agent is connected, but the job made no step for over 10 minutes (a hung brain or browser). Open Live to see the last step. Then stop the job on the Queue page, and read the agent log: `docker logs --tail 100 <AGENT_CONTAINER>`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
+| An agent container exits with code 2; its log says `control rejected this agent (close <CODE>): <REASON>; exiting` | Control closed the agent's socket with a code reconnecting can't fix: `4001` bad token, `4002` unsupported version, `4005` token revoked. Give the agent a valid token (or update its image for `4002`), then start it again. |
 
 ## Vision model
 

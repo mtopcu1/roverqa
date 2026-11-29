@@ -6,25 +6,28 @@ import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { CANNED_DESCRIPTION, MockVision, type VisionRequest } from './helpers/mock-vision.js';
 
+type Screen = string | { app_area: string; nav_selected: string; title: string };
+
 /** Describes each screen with the next area name; answers every yes/no question with "yes". */
-async function describer(areas: string[]) {
+async function describer(screens: Screen[]) {
   let n = 0;
   return new MockVision((req: VisionRequest) => {
     if (req.prompt.includes('STRUCTURE')) {
-      const app_area = areas[Math.min(n++, areas.length - 1)];
-      return JSON.stringify({ ...CANNED_DESCRIPTION, app_area, nav_selected: app_area, title: app_area });
+      const s = screens[Math.min(n++, screens.length - 1)] as Screen;
+      const fields = typeof s === 'string' ? { app_area: s, nav_selected: s, title: s } : s;
+      return JSON.stringify({ ...CANNED_DESCRIPTION, ...fields });
     }
     if (req.prompt.includes('yes/no question')) return JSON.stringify({ answer: 'yes', explanation: 'it is' });
     return 'OK';
   }).start();
 }
 
-async function actOutcome(before: string, after: string) {
+async function actOutcome(before: Screen, after: Screen, projectName = 'Sample project') {
   const vision = await describer([before, after]);
   try {
     // No `screen.identify`: control is offline, so the agent keys screens itself.
     const host = new SessionHost(
-      sessionContext({ mode: 'discovery' }),
+      sessionContext({ mode: 'discovery', projectName }),
       new FakeHands(SCREENS.list, [{ after: SCREENS.detail }]),
       new VisionClient(visionEndpoint(vision.url)),
       new FakeLink(),
@@ -50,5 +53,12 @@ describe('screen key without a map id', () => {
 
   it('a different area is another screen', async () => {
     expect(await actOutcome('Tasks', 'Settings')).toBe('exit');
+  });
+
+  // The app's own name in the header says nothing (control's map rule): the selected nav item names the screen.
+  it('the app name as the area: the nav item tells two screens apart, as on the map', async () => {
+    const acme = (nav: string) => ({ app_area: 'Acme', nav_selected: nav, title: 'Acme' });
+    expect(await actOutcome(acme('Tasks'), acme('Settings'), 'Acme')).toBe('exit');
+    expect(await actOutcome(acme('Tasks'), acme('Task'), 'Acme')).toBe('local');
   });
 });

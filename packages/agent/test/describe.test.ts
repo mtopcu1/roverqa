@@ -10,6 +10,7 @@ import {
   identityKey,
   parseDescription,
   parseElements,
+  projectKeyContext,
   repairTruncatedJson,
 } from '../src/vision/describe.js';
 import { SCREENS, visionEndpoint } from './helpers/fixtures.js';
@@ -45,10 +46,11 @@ describe('screen description', () => {
 
   it('normalises volatile title content before embedding', () => {
     const d = parseDescription(JSON.stringify(CANNED_DESCRIPTION)).description;
-    expect(canonicalText(d)).toBe(
+    const key = identityKey(d, projectKeyContext('Sample project'));
+    expect(canonicalText(d, key)).toBe(
       'area: tasks; kind: list; title: all tasks (#); nav: tasks; overlay: none; regions: header, left sidebar, main list',
     );
-    expect(identityKey(d)).toEqual({ area: 'tasks', kind: 'list', overlay: null });
+    expect(key).toEqual({ area: 'tasks', kind: 'list', overlay: null });
   });
 
   it('describes with ONE image per call at temperature 0, with the map vocabulary', async () => {
@@ -185,6 +187,6 @@ describe('describe prompt v2', () => {
   it('keeps the overlay name as described; the identity key leaves its content out', () => {
     const { description } = parseDescription(JSON.stringify({ ...CANNED_DESCRIPTION, overlay: 'Edit WEB-1' }));
     expect(description.overlay).toBe('Edit WEB-1');
-    expect(identityKey(description).overlay).toBe('edit');
+    expect(identityKey(description, projectKeyContext(null)).overlay).toBe('edit');
   });
 });
