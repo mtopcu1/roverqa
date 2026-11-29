@@ -9,7 +9,7 @@ import type { MappedSubSteps } from '../runtime/dump.js';
 import { newId, nowIso } from '../util/ids.js';
 import { pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
-import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
+import { canonicalText, type DescribeVocabulary, describeScreen, identityKey, projectKeyContext } from '../vision/describe.js';
 import type { ControlLink } from './link.js';
 import type { Shot, StepDraft } from './steps.js';
 
@@ -47,6 +47,8 @@ export interface ConfirmedScreen {
 
 export interface ObserverContext {
   projectId: string;
+  /** The project's name: the app's own name never names a screen (the map's key context, `projectKeyContext`). */
+  projectName: string;
   sessionId: string;
   jobId: string;
   buildId: string | null;
@@ -217,12 +219,13 @@ export class Observer {
 
   /** Observations are sent before the step (and before identify) so control can always resolve references. */
   private send(draft: StepDraft, base: ObservationBase, description: ScreenDescription, from: string | null): ScreenObservation {
+    const key = identityKey(description, projectKeyContext(this.d.ctx.projectName));
     const observation: ScreenObservation = {
       ...base,
       description_from: from,
       description,
-      identity_key: identityKey(description),
-      canonical_text: canonicalText(description),
+      identity_key: key,
+      canonical_text: canonicalText(description, key),
     };
     this.d.link.sendDurable('observation', { observation });
     draft.observationIds.push(base.id);
