@@ -108,6 +108,9 @@ Each endpoint in **Settings → Vision models** has two scheduling fields. Contr
 
 A hosted provider takes many parallel calls: raise **Max parallel** there (for example to the number of host slots). A second model on the same provider makes a good fallback.
 
+> [!IMPORTANT]
+> Max parallel caps the whole fleet, not one host: with the default of 2 and one endpoint, at most 2 agents run, however many hosts and slots you add.
+
 ## Check it works
 
 ```bash

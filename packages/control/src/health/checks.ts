@@ -1,6 +1,5 @@
 // One health check per dependency (Settings → Health). Each returns status, a detail line, a metric and, when
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
-import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import {
   errorMessage,
@@ -601,31 +600,6 @@ export async function checkBrainToken(
             fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
           };
   return { result, cache: { hash, at: now, result } };
-}
-
-/** Default validator: one `claude -p` turn on the cheapest model, token only in the child's env. */
-export function cliTokenValidator(claudeBin: string): ClaudeTokenValidator {
-  return (token) =>
-    new Promise((resolve) => {
-      execFile(
-        claudeBin,
-        ['-p', 'Reply with OK.', '--model', 'haiku', '--max-turns', '1', '--output-format', 'json'],
-        { timeout: 90_000, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token }, maxBuffer: 1024 * 1024 },
-        (err, stdout) => {
-          if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
-            resolve({ ok: null, detail: `not validated (no claude CLI on control; agents validate it at job start)` });
-            return;
-          }
-          try {
-            const j = JSON.parse(stdout) as { is_error?: boolean; result?: string };
-            if (j.is_error) resolve({ ok: false, detail: String(j.result ?? 'error').slice(0, 200) });
-            else resolve({ ok: true, detail: 'ok' });
-          } catch {
-            resolve({ ok: false, detail: (err?.message ?? 'no JSON output').split('\n')[0]!.slice(0, 200) });
-          }
-        },
-      );
-    });
 }
 
 // ------------------------------------------------------------------------------------------- target app

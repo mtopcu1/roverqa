@@ -1,21 +1,18 @@
 // Settings › GitHub & issues: how Rover talks to GitHub (your own GitHub App, or a personal token as the fallback),
 // the repo issues go to, and the findings policy. docs/github.md walks through the same screens.
-import { type FindingsPolicy, type ProjectConfig, parseSecretRef } from '@roverqa/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type FindingsPolicy, type GitHubAppStatus, type ProjectConfig, parseSecretRef } from '@roverqa/shared';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Badge, ErrorNote, Loading } from '../../components/ui.js';
-import { useM, useProjectId, useQ } from '../../data/hooks.js';
+import { useApi, useM, useProjectId, useQ } from '../../data/hooks.js';
 import { NumField, SaveRow, SecretRefSelect, Section, SettingsPage, useDraft } from './common.js';
-import { fineGrainedTokenUrl, type GitHubAppStatus, githubAppClient, submitManifest } from './github-app.js';
+import { fineGrainedTokenUrl, submitManifest } from './github-app.js';
 import { NoProject } from './Project.js';
 
 function useProject() {
   const projectId = useProjectId();
   return useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
 }
-
-const statusKey = (pid: string) => ['githubAppStatus', pid] as const;
 
 /** One line: who Rover acts as on GitHub, on which repo, and whether the token works. */
 function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'danger' | 'neutral'; label: string; text: string } {
@@ -52,28 +49,20 @@ function FlowBanner() {
 }
 
 function ConnectCard({ project }: { project: ProjectConfig }) {
-  const client = githubAppClient();
-  const qc = useQueryClient();
-  const status = useQuery({ queryKey: statusKey(project.id), queryFn: () => client.status(project.id) });
+  const sample = useApi().mode === 'fixtures';
+  const status = useQ('getGitHubAppStatus', { query: { project_id: project.id } });
   const [name, setName] = useState(`Rover QA (${project.name})`.slice(0, 34));
   const [org, setOrg] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [sampleNote, setSampleNote] = useState(false);
-  const start = useMutation({
-    mutationFn: () =>
-      client.start({
-        origin: window.location.origin,
-        name: name.trim() || undefined,
-        org: org.trim() || undefined,
-        project_id: project.id,
-      }),
-    onSuccess: (r) => (client.sample ? setSampleNote(true) : submitManifest(r)),
-  });
-  const disconnect = useMutation({
-    mutationFn: () => client.disconnect(),
-    onSuccess: () => qc.invalidateQueries({ queryKey: statusKey(project.id) }),
-  });
-  const test = useMutation({ mutationFn: () => client.testIssue(project.id) });
+  const start = useM('startGitHubApp');
+  const startApp = () =>
+    start.mutate(
+      { body: { origin: window.location.origin, name: name.trim() || undefined, org: org.trim() || undefined, project_id: project.id } },
+      { onSuccess: (r) => (sample ? setSampleNote(true) : submitManifest(r)) },
+    );
+  const disconnect = useM('disconnectGitHubApp');
+  const test = useM('fileGitHubTestIssue');
   const s = status.data;
   const sum = s ? connectionSummary(s) : null;
   const connected = s?.mode === 'app' && !!s.app;
@@ -125,7 +114,7 @@ function ConnectCard({ project }: { project: ProjectConfig }) {
           <ErrorNote error={start.error ?? disconnect.error} />
           <div className="row section-actions">
             {!connected && (
-              <button type="button" className="btn primary" disabled={start.isPending} onClick={() => start.mutate()}>
+              <button type="button" className="btn primary" disabled={start.isPending} onClick={startApp}>
                 {start.isPending ? 'Opening GitHub…' : 'Connect GitHub'}
               </button>
             )}
@@ -135,7 +124,7 @@ function ConnectCard({ project }: { project: ProjectConfig }) {
               </button>
             )}
             {connected && showForm && (
-              <button type="button" className="btn primary" disabled={start.isPending} onClick={() => start.mutate()}>
+              <button type="button" className="btn primary" disabled={start.isPending} onClick={startApp}>
                 {start.isPending ? 'Opening GitHub…' : 'Create a new app on GitHub'}
               </button>
             )}
@@ -146,14 +135,19 @@ function ConnectCard({ project }: { project: ProjectConfig }) {
                 disabled={disconnect.isPending}
                 onClick={() => {
                   if (window.confirm('Disconnect the GitHub App? Control deletes its key; filing falls back to the personal token.'))
-                    disconnect.mutate();
+                    disconnect.mutate({});
                 }}
               >
                 Disconnect
               </button>
             )}
             {s.project?.repo && s.mode !== 'none' && (
-              <button type="button" className="btn" disabled={test.isPending} onClick={() => test.mutate()}>
+              <button
+                type="button"
+                className="btn"
+                disabled={test.isPending}
+                onClick={() => test.mutate({ body: { project_id: project.id } })}
+              >
                 {test.isPending ? 'Sending…' : 'Send test issue'}
               </button>
             )}
@@ -175,7 +169,6 @@ function ConnectCard({ project }: { project: ProjectConfig }) {
 }
 
 function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: string }) {
-  const qc = useQueryClient();
   const ref = parseSecretRef(tokenRef);
   const secretName = ref?.source === 'secret' ? ref.name : null;
   const put = useM('putSecret');
@@ -220,7 +213,7 @@ function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: stri
                       mask_in_screenshots: true,
                     },
                   },
-                  { onSettled: () => setValue(''), onSuccess: () => qc.invalidateQueries({ queryKey: statusKey(project.id) }) },
+                  { onSettled: () => setValue('') },
                 );
               }}
             >
