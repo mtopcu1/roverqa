@@ -8,8 +8,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # TEMPORARY (measuring on the draft PR): remove before review.
-  pull_request:
 
 permissions:
   contents: read
