@@ -63,3 +63,27 @@ test('the score and the advisory label: the higher one wins', () => {
   const [u] = findings(report(pkg('h', '1.0.0', [vuln('GHSA-h', 'h', [{ fixed: '1.1.0' }])], [{ ids: ['GHSA-h'] }])));
   assert.equal(u.severity, 'UNKNOWN');
 });
+
+test('the nightly report lists everything and still fails on a high or critical with a fix', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const run = (r) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'osv-')), 'report.json');
+    writeFileSync(file, JSON.stringify(r));
+    return spawnSync(process.execPath, [new URL('../osv.mjs', import.meta.url).pathname, file, '--report'], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_ACTIONS: '' },
+    });
+  };
+  const fixable = pkg('k', '1.0.0', [vuln('GHSA-k', 'k', [{ fixed: '1.0.1' }], 'HIGH')], [{ ids: ['GHSA-k'] }]);
+  const unfixed = pkg('m', '1.0.0', [vuln('GHSA-m', 'm', [{ introduced: '0' }], 'CRITICAL')], [{ ids: ['GHSA-m'] }]);
+  const bad = run(report(fixable, unfixed));
+  assert.match(bad.stdout, /\| k \| 1\.0\.0 \| HIGH \| 1\.0\.1 \|/);
+  assert.match(bad.stdout, /\| m \| 1\.0\.0 \| CRITICAL \| none \|/);
+  assert.match(bad.stdout, /k@1\.0\.0: HIGH GHSA-k, fixed in 1\.0\.1/);
+  assert.equal(bad.status, 1);
+  const ok = run(report(unfixed));
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+});
