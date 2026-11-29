@@ -11,12 +11,12 @@ import {
   personaName,
   plannedEnd,
   runKindLabel,
-  runNumber,
   splitAgents,
   stepsPerHour,
 } from '../data/derive.js';
 import { fmtSpan, relTime } from '../data/format.js';
 import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
+import { pageCount, runTag } from '../data/run-number.js';
 import { useCurrentRun, useFindingAgents } from '../data/useRun.js';
 
 const HOUR = 3_600_000;
@@ -60,7 +60,7 @@ export function Overview() {
 
   const sub = current ? (
     <>
-      {runKindLabel(current)} #{runNumber(current, runs, runsTotal)} · {current.status === 'running' ? 'started' : current.status}{' '}
+      {runKindLabel(current)} {runTag(current, runs, runsTotal)} · {current.status === 'running' ? 'started' : current.status}{' '}
       {relTime(current.started_at ?? current.created_at, now)}
       {current.status === 'running' && end && (end > now ? ` · ends in ${fmtSpan(end - now)}` : ' · ending')}
     </>
@@ -106,7 +106,7 @@ export function Overview() {
           <Kpi
             label="Open findings"
             tone="warn"
-            value={openSummary.open}
+            value={pageCount(openSummary.open, findings.data)}
             note={`${openSummary.confirmed} confirmed · ${openSummary.suspect} suspect`}
           />
           <Kpi label="Claude usage" value={lastLimit ? `${lastLimit.seven_day_pct}%` : '—'} note="of weekly limit" />
