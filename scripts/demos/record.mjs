@@ -1,7 +1,9 @@
 // Records the README demo stills and clips from a running Rover QA stack (see docs/images/README.md).
-// Each scene writes frames plus an ffconcat list (frame → duration) to $WORK/<scene>/; make-demos.sh encodes them.
+// Each clip scene writes frames plus an ffconcat list (frame → duration) to $WORK/<clip>/; make-demos.sh encodes them.
 // Stills go straight to $WORK/stills/. Usage: node scripts/demos/record.mjs <scene>...
-// Scenes: live (feed + map time-lapse while a run explores), stills, settings, themes, finding, issue.
+// Scenes: live, stills, launch, agent, personas, queue, repro, usage, settings, themes, finding, issue.
+// DEMO_FIXTURES=1 drives the dashboard's sample-data build instead (no login, no API calls, a built-in sample issue):
+// a dry run that proves every scene still finds its buttons. Its frames are not for the README.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -10,14 +12,17 @@ import { issuePage, scrollToEvidence } from './issue-page.mjs';
 const require = createRequire(fileURLToPath(new URL('../../packages/dashboard/package.json', import.meta.url)));
 const { chromium } = require('@playwright/test');
 
-const BASE = (process.env.ROVERQA_URL ?? 'http://localhost:8640').replace(/\/$/, '');
+const FIXTURES = process.env.DEMO_FIXTURES === '1';
+const BASE = (process.env.ROVERQA_URL ?? (FIXTURES ? 'http://localhost:4179' : 'http://localhost:8640')).replace(/\/$/, '');
 const PW = process.env.ROVERQA_ADMIN_PASSWORD;
 const WORK = process.env.WORK ?? '/tmp/roverqa-demos';
 const LIVE_MINUTES = Number(process.env.DEMO_LIVE_MINUTES ?? 8);
+/** Seconds the `agent` scene watches the agent before it clicks around. */
+const AGENT_SECONDS = Number(process.env.DEMO_AGENT_SECONDS ?? 12);
 const W = 1600;
 const H = 900;
 const FPS = 30;
-if (!PW) throw new Error('set ROVERQA_ADMIN_PASSWORD');
+if (!PW && !FIXTURES) throw new Error('set ROVERQA_ADMIN_PASSWORD (or DEMO_FIXTURES=1 for a dry run on the sample data)');
 
 // A drawn cursor (headless Chromium has none), no scrollbars or caret, and masked secret hints blurred too.
 const CURSOR = `
@@ -32,6 +37,8 @@ const CURSOR = `
     s.textContent = '::-webkit-scrollbar{display:none} *{scrollbar-width:none;caret-color:transparent} .secret-hint{filter:blur(5px)}';
     document.head.appendChild(s);
   });`;
+
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2); // ease in-out cubic
 
 class Clip {
   constructor(name) {
@@ -67,8 +74,7 @@ class Clip {
     const steps = Math.max(2, Math.round((ms / 1000) * FPS));
     const [x0, y0] = [this.x, this.y];
     for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; // ease in-out cubic
+      const e = ease(i / steps);
       this.x = x0 + (x - x0) * e;
       this.y = y0 + (y - y0) * e;
       await page.evaluate(
@@ -82,10 +88,15 @@ class Clip {
       await this.shot(page, 1 / FPS);
     }
   }
+  /** Moves the cursor onto an element (its centre, or `at` as fractions of its box) and holds there for `hold` ms. */
+  async point(page, locator, { hold = 1000, ms = 700, at = [0.5, 0.5] } = {}) {
+    const box = await visibleBox(locator);
+    await this.cursorTo(page, box.x + box.width * at[0], box.y + Math.min(box.height * at[1], H - box.y - 20), ms);
+    if (hold) await this.hold(page, hold);
+  }
   /** dispatch: false shows the press only (e.g. a link that would leave the dashboard). */
   async click(page, locator, { after = 900, ms = 800, dispatch = true } = {}) {
-    const box = await locator.boundingBox();
-    if (!box) throw new Error(`not visible: ${locator}`);
+    const box = await visibleBox(locator);
     await this.cursorTo(page, box.x + box.width / 2, box.y + box.height / 2, ms);
     await page.evaluate(() => (document.getElementById('demo-cursor').style.transform = 'scale(0.82)'));
     await this.shot(page, 0.1);
@@ -100,10 +111,29 @@ class Clip {
     await this.click(page, locator, { after: 200 });
     for (const ch of text) {
       await page.keyboard.type(ch);
-      await this.shot(page, 0.07);
+      await this.shot(page, 0.06);
+    }
+  }
+  /** Scrolls the element's scroll container (or the page) by `dy` px, smoothly, one frame per step. */
+  async scroll(page, locator, dy, ms = 1200) {
+    const steps = Math.max(2, Math.round((ms / 1000) * FPS));
+    const start = await locator.evaluate((el) => {
+      let s = el;
+      while (s && s !== document.body) {
+        const o = getComputedStyle(s).overflowY;
+        if ((o === 'auto' || o === 'scroll') && s.scrollHeight > s.clientHeight) break;
+        s = s.parentElement;
+      }
+      window.__demoScroller = s && s !== document.body ? s : document.scrollingElement;
+      return window.__demoScroller.scrollTop;
+    });
+    for (let i = 1; i <= steps; i++) {
+      await page.evaluate((y) => window.__demoScroller.scrollTo(0, y), start + dy * ease(i / steps));
+      await this.shot(page, 1 / FPS);
     }
   }
   done() {
+    if (!this.list.length) throw new Error(`${this.dir}: no frames recorded`);
     const lines = ['ffconcat version 1.0'];
     for (const [f, d] of this.list) lines.push(`file ${f}`, `duration ${d.toFixed(4)}`);
     lines.push(`file ${this.list.at(-1)[0]}`); // the concat demuxer drops the last duration otherwise
@@ -113,6 +143,15 @@ class Clip {
   }
 }
 
+/** The element's box once it is visible; fails naming the locator, so a changed UI is obvious. */
+async function visibleBox(locator) {
+  await locator.waitFor({ state: 'visible', timeout: 15_000 });
+  await locator.scrollIntoViewIfNeeded();
+  const box = await locator.boundingBox();
+  if (!box) throw new Error(`not visible: ${locator}`);
+  return box;
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, colorScheme: 'dark' });
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
@@ -120,17 +159,25 @@ await ctx.addInitScript(CURSOR);
 // Mission unless a scene picked another theme in this context.
 await ctx.addInitScript(() => sessionStorage.getItem('demo.theme') || localStorage.setItem('roverqa.theme', 'mission'));
 
+/** Signs in when control asks for the admin password; the sample-data build is always signed in. */
 async function signIn(page) {
   await page.goto(`${BASE}/`);
-  await page.getByLabel('Admin password').fill(PW);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  const pw = page.getByLabel('Admin password');
+  const app = page.getByTestId('launch-button').or(page.getByTestId('create-project'));
+  await pw.or(app).first().waitFor({ timeout: 30_000 });
+  if (await pw.isVisible()) {
+    if (!PW) throw new Error('control asks for a password: set ROVERQA_ADMIN_PASSWORD');
+    await pw.fill(PW);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await app.first().waitFor({ timeout: 30_000 });
+  }
   await page.waitForLoadState('networkidle');
 }
-const api = async (page, path) => (await page.request.get(`${BASE}/api/v1${path}`)).json();
 const settle = (page, ms = 1500) => page.waitForLoadState('networkidle').then(() => page.waitForTimeout(ms));
 
 /** Runs the health checks until none fails (a hosted vision model can answer 429 now and then), up to 6 tries. */
 async function greenHealth(p) {
+  if (FIXTURES) return;
   for (let i = 0; i < 6; i++) {
     const r = await (await p.request.post(`${BASE}/api/v1/health/run`, { data: {} })).json();
     const bad = r.checks.filter((x) => x.status === 'fail' || x.status === 'warn');
@@ -138,6 +185,21 @@ async function greenHealth(p) {
     console.log(`health: ${bad.map((x) => x.name).join(', ')} not ok, retrying`);
     await p.waitForTimeout(10_000);
   }
+}
+
+/** A finding row on the open Findings page, preferring one that contains `prefer` (a selector); null when the list is empty. */
+async function findingRow(p, prefer) {
+  const rows = p.locator('.finding-row');
+  await rows
+    .first()
+    .waitFor({ timeout: 10_000 })
+    .catch(() => {});
+  if (!(await rows.count())) return null;
+  if (prefer) {
+    const preferred = rows.filter({ has: p.locator(prefer) });
+    if (await preferred.count()) return preferred.first();
+  }
+  return rows.first();
 }
 
 const page = await ctx.newPage();
@@ -159,7 +221,7 @@ const scenes = {
     while (Date.now() < end) {
       const sig = await page.evaluate(() => {
         const list = document.querySelector('[data-testid="step-list"]');
-        const img = document.querySelector('.shot img');
+        const img = document.querySelector('[data-testid="shot-card"] img');
         const clone = list?.cloneNode(true);
         for (const t of clone?.querySelectorAll('.step-time') ?? []) t.remove();
         return `${clone?.textContent ?? ''}|${img?.getAttribute('src') ?? ''}`;
@@ -182,20 +244,150 @@ const scenes = {
     await mapPage.close();
   },
 
+  // Map, a finding (a filed one if there is one) and Settings › Health.
   async stills() {
     await greenHealth(page);
     await page.goto(`${BASE}/map`);
     await settle(page, 3000);
     await still(page, 'map');
-    const findings = (await api(page, `/projects/${(await api(page, '/projects'))[0].id}/findings`)).items ?? [];
-    const pick = findings.find((f) => f.status === 'filed') ?? findings[0];
-    await page.goto(`${BASE}/findings${pick ? `/${pick.id}` : ''}`);
+    await page.goto(`${BASE}/findings?group=filed`);
+    let row = await findingRow(page);
+    if (!row) {
+      await page.goto(`${BASE}/findings`);
+      row = await findingRow(page);
+    }
+    if (row) await row.click();
     await settle(page, 2500);
     await still(page, 'findings');
     await page.goto(`${BASE}/settings/health`);
     await settle(page, 3000);
     await still(page, 'settings-health');
-    await themesStill();
+  },
+
+  // Launch button → the Launch sheet (what, who, where with the slot squares) → Launch → the run on the Runs page.
+  async launch() {
+    const c = new Clip('launch');
+    await page.goto(`${BASE}/`);
+    await settle(page, 2000);
+    await c.hold(page, 1200);
+    await c.click(page, page.getByTestId('launch-button'), { after: 1200 });
+    const sheet = page.getByTestId('launch-sheet');
+    await c.type(
+      page,
+      sheet.getByLabel('What should Rover do?'),
+      process.env.DEMO_MISSION ?? 'Create a task, then find it again with search',
+    );
+    await c.live(page, 700);
+    // Who: tick a second persona when there is one, so the sheet shows two agents and their slots.
+    const off = sheet.getByTestId('launch-who').locator('.who-row:not(.on) input[type="checkbox"]');
+    if (await off.count()) await c.click(page, off.first(), { after: 900 });
+    await c.point(page, sheet.getByTestId('launch-where'), { hold: 1800, at: [0.5, 0.3] });
+    await still(page, 'launch');
+    await c.click(page, sheet.getByTestId('launch-submit'), { after: 2500 });
+    await c.point(page, page.getByTestId('runs-table').locator('tbody tr').first(), { hold: 1500, at: [0.3, 0.5] });
+    c.done();
+  },
+
+  // The Live feed of one agent: in App inside the agent, the screenshots are the app running in that agent's container.
+  async agent() {
+    const c = new Clip('agent');
+    await page.goto(`${BASE}/live`);
+    await settle(page, 2000);
+    const want = process.env.DEMO_AGENT;
+    // The agent chips: the first row of chips on the page, minus "+N offline" and "Follow live".
+    const chips = page
+      .locator('.chips')
+      .first()
+      .getByRole('button')
+      .filter({ hasNotText: /offline|Follow live/ });
+    const chip = want ? chips.filter({ hasText: want }).first() : chips.filter({ hasNotText: 'Repro' }).first();
+    await c.click(page, chip, { after: 1200 });
+    await c.live(page, AGENT_SECONDS * 1000);
+    await still(page, 'agent-view');
+    await c.click(page, page.getByTestId('shot-view-after'), { after: 1400 });
+    await c.click(page, page.getByTestId('shot-view-action'), { after: 900 });
+    const older = page.getByTestId('step-list').getByTestId('step-head').nth(2);
+    if (await older.count()) {
+      await c.click(page, older, { after: 1500 });
+      const follow = page.getByRole('button', { name: 'Follow live' });
+      if (await follow.count()) await c.click(page, follow, { after: 2500 });
+    }
+    c.done();
+  },
+
+  // Personas: cards with avatars and habit chips, then one persona's edit sheet (closed without saving).
+  async personas() {
+    const c = new Clip('personas');
+    await page.goto(`${BASE}/personas`);
+    await settle(page, 2000);
+    await c.hold(page, 1500);
+    await still(page, 'personas');
+    const cards = page.locator('[data-testid^="persona-card-"]');
+    const withHabits = cards.filter({ has: page.getByTestId('persona-habit') });
+    const card = (await withHabits.count()) ? withHabits.first() : cards.first();
+    await c.point(page, card.locator('.avatar').first(), { hold: 900 });
+    if (await card.getByTestId('persona-habit').count()) await c.point(page, card.getByTestId('persona-habit').first(), { hold: 1200 });
+    await c.click(page, card.getByRole('button', { name: 'Edit', exact: true }), { after: 1800 });
+    await c.point(page, page.getByTestId('persona-sheet').locator('.persona-pictures'), { hold: 1500 });
+    await page.keyboard.press('Escape');
+    await c.live(page, 900);
+    c.done();
+  },
+
+  // Queue: running findings first, then the queue in order; Watch live opens the Live feed on that agent.
+  async queue() {
+    const c = new Clip('queue');
+    await page.goto(`${BASE}/queue`);
+    await settle(page, 2000);
+    await c.hold(page, 1500);
+    await still(page, 'queue');
+    for (const row of (await page.getByTestId('queue-row').all()).slice(0, 4)) {
+      await c.point(page, row, { hold: 600, at: [0.3, 0.5], ms: 500 });
+    }
+    const running = page.getByTestId('queue-running').getByTestId('watch-live');
+    const watch = (await running.count()) ? running.first() : page.getByTestId('watch-live').first();
+    await c.click(page, watch, { after: 3000 });
+    c.done();
+  },
+
+  // A confirmed finding: the layer badge and the direct path first, the full path collapsed under it, then opened.
+  async repro() {
+    const c = new Clip('repro');
+    await page.goto(`${BASE}/findings`);
+    await settle(page, 1500);
+    await c.hold(page, 900);
+    await c.click(page, page.getByRole('button', { name: /^Confirmed \d/ }), { after: 900 });
+    // Prefer a finding whose repro needed a recorded or inferred cause: it shows the layers best.
+    const row = await findingRow(page, '[data-testid="repro-badge"]:is([data-layer="recorded"], [data-layer="inferred"])');
+    if (!row) throw new Error('no confirmed finding yet');
+    await c.click(page, row, { after: 1800 });
+    const detail = page.getByTestId('finding-detail');
+    await c.point(page, detail.getByTestId('repro-badge').first(), { hold: 1500 });
+    await still(page, 'finding-repro');
+    const step = detail.getByTestId('evidence-step').first();
+    if (await step.count()) {
+      await c.scroll(page, step, 700, 1500);
+      await c.hold(page, 1000);
+    }
+    const full = detail.getByTestId('full-path-summary');
+    await c.click(page, full, { after: 1500 });
+    await c.scroll(page, full, 600, 1500);
+    await c.hold(page, 1500);
+    c.done();
+  },
+
+  // Usage: account limits, Rover's share with its list price, the burn rate forecast; 7 days, then 30 days.
+  async usage() {
+    const c = new Clip('usage');
+    await page.goto(`${BASE}/usage`);
+    await settle(page, 2500);
+    await c.hold(page, 1500);
+    await still(page, 'usage');
+    await c.point(page, page.getByTestId('chart-share'), { hold: 1200, at: [0.9, 0.08] });
+    await c.point(page, page.getByTestId('chart-burn'), { hold: 1500, at: [0.7, 0.45] });
+    await c.click(page, page.getByRole('button', { name: '30 days', exact: true }), { after: 2000 });
+    await c.point(page, page.getByTestId('chart-persona'), { hold: 1500, at: [0.5, 0.5] });
+    c.done();
   },
 
   // Settings › Health all green, then Agents & hosts → Add host → join command → Copy.
@@ -218,7 +410,7 @@ const scenes = {
     await page.goto(`${BASE}/settings/health`);
     await settle(page, 3000);
     await c.hold(page, 2200);
-    await c.click(page, page.getByRole('link', { name: /Agents & hosts/ }), { after: 1200 });
+    await c.click(page, page.getByTestId('settings-nav').getByRole('link', { name: /Agents & hosts/ }), { after: 1200 });
     await c.click(page, page.getByRole('button', { name: /Add host/ }), { after: 700 });
     await c.type(page, page.getByLabel('Host name'), 'gpu-box-2');
     await c.click(page, page.getByRole('button', { name: 'Create join token' }), { after: 1400 });
@@ -230,41 +422,37 @@ const scenes = {
     await page.unroute('**/api/v1/hosts');
   },
 
-  // Settings › Appearance: Mission → Mars → Signal → Terrain.
+  // Settings › Appearance: Mission → Mars → Signal → Terrain, then the Overview in Terrain. Plus the 2×2 still.
   async themes() {
     const c = new Clip('themes');
     await page.goto(`${BASE}/settings/appearance`);
     await settle(page, 1500);
     await c.hold(page, 900);
     for (const name of ['Mars', 'Signal', 'Terrain']) {
-      const card = page.getByTestId('theme-card').filter({ hasText: name });
-      await c.click(page, card.locator('.theme-preview, svg, div').first(), { after: 1400, ms: 650 });
+      await c.click(page, page.getByTestId('theme-card').filter({ hasText: name }), { after: 1400, ms: 650 });
     }
-    await c.hold(page, 700);
+    await c.click(page, page.getByRole('link', { name: 'Overview', exact: true }), { after: 2000 });
     c.done();
     await page.evaluate(() => localStorage.setItem('roverqa.theme', 'mission'));
+    await themesStill();
   },
 
-  // Findings: a confirmed finding (3/3 repros) → its GitHub issue (rendered by issue-page.mjs from DEMO_ISSUE_URL).
+  // Findings: a filed finding (its lifecycle and issue link) → its GitHub issue (rendered by issue-page.mjs).
   async finding() {
-    const projectId = (await api(page, '/projects'))[0].id;
-    const items = (await api(page, `/projects/${projectId}/findings`)).items ?? [];
-    const f = items.find((x) => x.status === 'filed');
-    if (!f) throw new Error('no filed finding yet');
     const c = new Clip('finding-to-issue');
     await page.goto(`${BASE}/findings`);
     await settle(page, 2000);
     await c.hold(page, 900);
-    await c.click(page, page.getByRole('button', { name: /^Filed/ }), { after: 900 });
-    await c.click(page, page.getByText(f.title, { exact: false }).first(), { after: 1500 });
-    for (const label of [/^Repro \d/, /GitHub issue #/]) {
-      const b = await page.getByText(label).first().boundingBox();
-      if (b) {
-        await c.cursorTo(page, b.x + b.width / 2, b.y + b.height / 2, 700);
-        await c.hold(page, 1100);
-      }
+    await c.click(page, page.getByRole('button', { name: /^Filed \d/ }), { after: 900 });
+    const row = await findingRow(page);
+    if (!row) throw new Error('no filed finding yet');
+    await c.click(page, row, { after: 1500 });
+    const detail = page.getByTestId('finding-detail');
+    for (const target of [detail.getByTestId('lifecycle'), detail.getByTestId('finding-issue-link')]) {
+      if (await target.count()) await c.point(page, target.first(), { hold: 1100 });
     }
-    await c.click(page, page.getByText(/^Open issue #/).first(), { after: 300, dispatch: false });
+    const open = detail.getByTestId('open-issue').or(detail.getByTestId('finding-issue-link')).first();
+    await c.click(page, open, { after: 300, dispatch: false });
     const gh = await ctx.newPage();
     await gh.setContent(issuePage());
     await gh.waitForTimeout(800);

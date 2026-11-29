@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Records and encodes the README demo stills and clips into docs/images/ from a running Rover QA stack.
 # One command: ROVERQA_ADMIN_PASSWORD=... DEMO_ISSUE_URL=... bash scripts/make-demos.sh [scene...]
-# Scenes (default: all): live stills settings themes finding issue. See docs/images/README.md.
+# Scenes (default: all): live stills launch agent personas queue repro usage settings themes finding issue.
+# See docs/images/README.md. DEMO_FIXTURES=1 is a dry run on the dashboard's sample-data build (OUT=/tmp/... keeps
+# docs/images untouched).
 # Needs: node + `pnpm install` (Playwright's Chromium), ffmpeg, gifsicle; pngquant optional; gh for the issue scenes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,7 +13,7 @@ OUT="${OUT:-docs/images}"
 GIF_WIDTH="${GIF_WIDTH:-960}"
 mkdir -p "$WORK" "$OUT"
 scenes=("$@")
-[ ${#scenes[@]} -gt 0 ] || scenes=(live stills settings themes finding issue)
+[ ${#scenes[@]} -gt 0 ] || scenes=(live stills launch agent personas queue repro usage settings themes finding issue)
 
 [ -n "${ENCODE_ONLY:-}" ] || node scripts/demos/record.mjs "${scenes[@]}"
 
@@ -62,8 +64,7 @@ for s in "${scenes[@]}"; do
       trim_live
       encode live-feed-cut demo-live-feed
       encode map-grows demo-map-grows "${MAP_SPEED:-1}" ;;
-    settings) encode settings demo-settings ;;
-    themes) encode themes demo-themes ;;
+    launch | agent | personas | queue | repro | usage | settings | themes) encode "$s" "demo-$s" ;;
     finding) encode finding-to-issue demo-finding-to-issue ;;
   esac
 done
