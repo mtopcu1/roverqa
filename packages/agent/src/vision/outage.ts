@@ -1,6 +1,6 @@
-// A vision endpoint that keeps failing during exploration: the job ends `failed` with the reason, instead of the brain
-// carrying on blind and the job ending `completed` with nothing found. The one outage detector of a job: Rover's own
-// calls (describe, checks, gate) and the browser's (deep-locate) all go through the same guard.
+// A vision endpoint that keeps failing during a job (exploration or repro): the job ends `failed` with the reason,
+// instead of carrying on blind and ending `completed` with nothing found. The one outage detector of a job: Rover's own
+// calls (describe, checks, gate), the browser's (deep-locate), the repro replay and its brain attempt all go through it.
 import { errorMessage } from '@roverqa/shared';
 import type { VisionCaller, VisionCallOptions, VisionCallResult } from './client.js';
 
@@ -25,6 +25,11 @@ export function visionOutageDetail(endpointName: string, message: string, inARow
  * Counts failed vision calls in a row: an HTTP error, a refused connection, a timeout. Any answer resets the count.
  */
 export class VisionOutageGuard implements VisionCaller {
+  /** The job's one guard: `vision` itself when it is already one (a repro's brain attempt runs inside the repro job). */
+  static once(vision: VisionCaller, onDown: (reason: string) => void): VisionOutageGuard {
+    return vision instanceof VisionOutageGuard ? vision : new VisionOutageGuard(vision, onDown);
+  }
+
   private failures = 0;
   /** Set once the limit is reached: the reason the job fails with. */
   down: string | null = null;

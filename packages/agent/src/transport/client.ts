@@ -6,11 +6,14 @@ import {
   type AgentConfig,
   type AgentMessage,
   AgentMessage as AgentMessageSchema,
+  boundedMs,
   buildInfo,
   CloseCode,
   ControlMessage,
   DURABLE_CONTROL_MESSAGES,
   errorMessage,
+  HEARTBEAT_MAX_MS,
+  HEARTBEAT_MIN_MS,
   PROTOCOL_VERSION,
   RPC_METHODS,
   type RpcMethod,
@@ -18,7 +21,6 @@ import {
   type RpcResult,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { boundedMs, HEARTBEAT_MAX_MS, HEARTBEAT_MIN_MS } from '../timeouts.js';
 import { ulid } from '../util/ids.js';
 import type { DurableOutbox, DurableType, PayloadOf } from './outbox.js';
 

@@ -1,9 +1,9 @@
 // The agent's one place for credential references (spec §10): the `{{cred:name}}` grammar (shared
 // CRED_REF_PATTERN), value substitution at typing time, and value → reference masking of text that leaves the agent.
-// Everything a Hands adapter reports (`maskOutcome`, applied once by the credential hands) is masked at any length; what the app shows back (a search page
-// that repeats the query, a profile that shows an API key, an error that echoes the input) is masked from
-// MIN_MASKED_LENGTH on: the vision description of such a screen, the step texts and every tool reply to the brain go
-// through here before they leave SessionHost.
+// Two rules, named for the text they apply to. Text the agent wrote (`maskAgentText`: brain thoughts, instructions,
+// suspect reports, what a Hands adapter reports) is masked at any length. Text the app or the vision model said
+// (`maskAppText`: a search page that repeats the query, a profile that shows an API key, an error that echoes the
+// input, a vision answer about such a screen) is masked from MIN_MASKED_LENGTH on.
 import { CRED_REF_PATTERN, credRefNames, type ScreenDescription, substituteCredRefs } from '@roverqa/shared';
 import type { ActOutcome } from '../runtime/hands.js';
 
@@ -39,22 +39,36 @@ export function substituteCredentials(text: string, credentials: readonly NamedV
 export const MIN_MASKED_LENGTH = 4;
 
 /** Replace every credential value in `text` with its `{{cred:name}}` reference. Longer values go first. */
-export function maskCredentials(text: string, credentials: readonly NamedValue[], minLength = MIN_MASKED_LENGTH): string {
+function maskCredentials(text: string, credentials: readonly NamedValue[], minLength = MIN_MASKED_LENGTH): string {
   if (!text) return text;
   let out = text;
   for (const c of byLength(credentials, minLength)) if (out.includes(c.value)) out = out.split(c.value).join(`{{cred:${c.name}}}`);
   return out;
 }
 
-/** The same, for a nullable string. */
-export function maskNullable(text: string | null | undefined, credentials: readonly NamedValue[]): string | null {
-  return text == null ? null : maskCredentials(text, credentials);
+/** Text the agent wrote: masked at any length, a short PIN included. */
+export function maskAgentText(text: string, credentials: readonly NamedValue[]): string {
+  return maskCredentials(text, credentials, 1);
+}
+
+/** Text the app or the vision model said: masked from MIN_MASKED_LENGTH on. */
+export function maskAppText(text: string, credentials: readonly NamedValue[]): string {
+  return maskCredentials(text, credentials, MIN_MASKED_LENGTH);
+}
+
+/** A nullable string, with one of the two rules (app text by default). */
+export function maskNullable(
+  text: string | null | undefined,
+  credentials: readonly NamedValue[],
+  mask: (text: string, credentials: readonly NamedValue[]) => string = maskAppText,
+): string | null {
+  return text == null ? null : mask(text, credentials);
 }
 
 /** Every free-text field of a screen description (enums, booleans and numbers stay as they are). */
 export function maskDescription(d: ScreenDescription, credentials: readonly NamedValue[]): ScreenDescription {
   if (!byLength(credentials, MIN_MASKED_LENGTH).length) return d;
-  const m = (s: string) => maskCredentials(s, credentials);
+  const m = (s: string) => maskAppText(s, credentials);
   const n = (s: string | null) => maskNullable(s, credentials);
   return {
     ...d,
@@ -77,12 +91,12 @@ function byLength(credentials: readonly NamedValue[], minLength: number): NamedV
 
 /**
  * Every string in `v` masked (arrays and plain objects are walked; Buffers, Maps and other objects are kept as they
- * are). Values of any length: this is for text the agent itself produced about what it typed.
+ * are), as text the agent wrote: this is what it produced about what it typed.
  */
-export function maskDeep<T>(v: T, credentials: readonly NamedValue[], minLength = 1): T {
-  if (!byLength(credentials, minLength).length) return v;
+export function maskDeep<T>(v: T, credentials: readonly NamedValue[]): T {
+  if (!byLength(credentials, 1).length) return v;
   const walk = (x: unknown): unknown => {
-    if (typeof x === 'string') return maskCredentials(x, credentials, minLength);
+    if (typeof x === 'string') return maskAgentText(x, credentials);
     if (Array.isArray(x)) return x.map(walk);
     if (x && typeof x === 'object') {
       const proto = Object.getPrototypeOf(x);
@@ -101,8 +115,8 @@ export function maskDeep<T>(v: T, credentials: readonly NamedValue[], minLength 
 export function maskOutcome(o: ActOutcome, credentials: readonly NamedValue[]): ActOutcome {
   return {
     ...o,
-    summary: o.summary == null ? o.summary : maskCredentials(o.summary, credentials, 1),
-    error: o.error == null ? o.error : maskCredentials(o.error, credentials, 1),
+    summary: o.summary == null ? o.summary : maskAgentText(o.summary, credentials),
+    error: o.error == null ? o.error : maskAgentText(o.error, credentials),
     mapped: { ...maskDeep({ ...o.mapped, planShots: null }, credentials), planShots: o.mapped.planShots },
   };
 }

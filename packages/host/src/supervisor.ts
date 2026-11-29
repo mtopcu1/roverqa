@@ -37,7 +37,7 @@ import { CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { runHostDoctor } from './doctor.js';
 import { type Exit, ExitLedger } from './exits.js';
-import { boundedMs, MAX_STOP_GRACE_MS, withBoundedHeartbeat } from './timer-bounds.js';
+import { boundedGrace, withBoundedHeartbeat } from './timer-bounds.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
@@ -446,7 +446,7 @@ export class Supervisor {
       case 'agents.stop': {
         const jobs = msg.payload.job_ids.filter((j) => !this.stopping.has(j));
         if (jobs.length === 0) return;
-        const grace = boundedMs(msg.payload.grace_ms, 0, MAX_STOP_GRACE_MS);
+        const grace = boundedGrace(msg.payload.grace_ms);
         for (const j of jobs) this.stopping.add(j);
         this.forJobs(jobs, async () => {
           try {
