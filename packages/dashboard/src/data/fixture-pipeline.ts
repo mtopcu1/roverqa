@@ -1,6 +1,16 @@
 // Fixture mode: the pipeline (GET /projects/{id}/pipeline) derived from the sample data, and the finding priority
 // moves (POST …/priority), so the Queue view works without control.
-import type { Agent, Finding, FindingPriorityRequest, Job, Pipeline, PipelineFinding, PipelineStage, ReproProgress } from '@roverqa/shared';
+import type {
+  Agent,
+  Finding,
+  FindingPriorityRequest,
+  FindingSummary,
+  Job,
+  Pipeline,
+  PipelineFinding,
+  PipelineStage,
+  ReproProgress,
+} from '@roverqa/shared';
 
 const ACTIVE: Job['status'][] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
 const IN_PIPELINE: Finding['status'][] = ['repro_queued', 'repro_running', 'reproduced'];
@@ -248,4 +258,15 @@ export function addQueueDemo(data: { findings: Finding[]; jobs: Job[]; agents: A
     last_heartbeat_at: at(0),
     created_at: at(4),
   } as Agent);
+}
+
+/** The agent that reported a fixture finding: reported step → job → agent, as control joins it for listFindings. */
+export function fixtureReporter(
+  data: { steps: { id: string; job_id: string }[]; jobs: Job[]; agents: Agent[] },
+  f: Finding,
+): FindingSummary['reported_by'] {
+  const jobId = data.steps.find((s) => s.id === f.reported_step_id)?.job_id;
+  const agentId = data.jobs.find((j) => j.id === jobId)?.agent_id;
+  const agent = data.agents.find((a) => a.id === agentId);
+  return agent ? { id: agent.id, name: agent.name } : null;
 }
