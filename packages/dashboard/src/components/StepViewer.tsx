@@ -22,10 +22,20 @@ function ShotCard({ step, subIndex }: { step: Step | null; subIndex: number | nu
         <span className="secondary">{step.screen_at_capture.name ?? 'Unknown screen'}</span>
         <span style={{ flex: 1 }} />
         <span className="chips">
-          <button type="button" className={`chip ${view === 'action' ? 'active' : ''}`} onClick={() => setView('action')}>
+          <button
+            type="button"
+            className={`chip ${view === 'action' ? 'active' : ''}`}
+            onClick={() => setView('action')}
+            data-testid="shot-view-action"
+          >
             Action
           </button>
-          <button type="button" className={`chip ${view === 'after' ? 'active' : ''}`} onClick={() => setView('after')}>
+          <button
+            type="button"
+            className={`chip ${view === 'after' ? 'active' : ''}`}
+            onClick={() => setView('after')}
+            data-testid="shot-view-after"
+          >
             After
           </button>
         </span>
@@ -151,6 +161,7 @@ export function StepList({
               <button
                 type="button"
                 className="step-head"
+                data-testid="step-head"
                 aria-expanded={selected && subs.length > 0 ? open : undefined}
                 onClick={() => {
                   if (selected) {

@@ -1,6 +1,7 @@
 // Renders a filed GitHub issue as a GitHub-style page for the demo stills and clips, so a private repo works too:
 // GitHub renders the Markdown (`gh api /markdown`), evidence images are downloaded with your gh login and inlined.
 // Input: DEMO_ISSUE_URL=https://github.com/<OWNER>/<REPO>/issues/<N> (needs `gh auth login`).
+// With DEMO_FIXTURES=1 and no DEMO_ISSUE_URL it renders a built-in sample issue instead (dry runs, no GitHub).
 import { execFileSync } from 'node:child_process';
 
 const gh = (args, opts = {}) => execFileSync('gh', args, { maxBuffer: 64 << 20, ...opts });
@@ -34,7 +35,30 @@ export async function scrollToEvidence(page, { smooth = false, frame } = {}) {
   }
 }
 
+/** A sample issue in Rover's format for dry runs: no GitHub, no evidence images. */
+function sampleIssue() {
+  const html = `<p><strong>Summary:</strong> Filtering tasks by an existing label shows "No tasks match".</p>
+  <h3>Steps to reproduce</h3><ol><li>Sign in with the test account</li><li>Click <strong>Tasks</strong> in the sidebar</li>
+  <li>Pick the label <code>bug</code> in the filter</li></ol>
+  <h3>Expected / Actual</h3><table><tr><th>Expected</th><th>Actual</th></tr>
+  <tr><td>The tasks with that label</td><td>"No tasks match"</td></tr></table>
+  <details><summary>Evidence</summary><p>Screenshots of each step.</p></details>`;
+  return {
+    repo: 'example-org/taskboard',
+    num: '42',
+    html,
+    labels: [{ name: 'rover-qa', color: '3fb950' }],
+    issue: {
+      title: 'Filtering tasks by an existing label shows "No tasks match"',
+      user: { login: 'rover-qa[bot]' },
+      created_at: new Date().toISOString(),
+      comments: 0,
+    },
+  };
+}
+
 export function issuePage(url = process.env.DEMO_ISSUE_URL) {
+  if (!url && process.env.DEMO_FIXTURES === '1') return render(sampleIssue());
   const m = url?.match(/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/);
   if (!m) throw new Error('set DEMO_ISSUE_URL to https://github.com/<OWNER>/<REPO>/issues/<N>');
   const [, repo, num] = m;
@@ -51,8 +75,12 @@ export function issuePage(url = process.env.DEMO_ISSUE_URL) {
     );
     html = html.split(`src="${u}"`).join(`src="${data}"`);
   }
-  html = html.replace(/<details>(\s*<summary>(?:(?!<\/summary>).)*Evidence)/s, '<details open>$1');
-  const labels = (issue.labels ?? []).map((l) => `<span class="label" style="--c:#${l.color}">${esc(l.name)}</span>`).join('');
+  return render({ repo, num, html, labels: issue.labels ?? [], issue });
+}
+
+function render({ repo, num, html: body, labels: issueLabels, issue }) {
+  const html = body.replace(/<details>(\s*<summary>(?:(?!<\/summary>).)*Evidence)/s, '<details open>$1');
+  const labels = issueLabels.map((l) => `<span class="label" style="--c:#${l.color}">${esc(l.name)}</span>`).join('');
   const date = new Date(issue.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   body{margin:0;background:#0d1117;color:#e6edf3;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
