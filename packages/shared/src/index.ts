@@ -9,6 +9,7 @@ export * from './envelope.js';
 export * from './evidence-steps.js';
 export * from './fixtures.js';
 export * from './host-protocol.js';
+export * from './identity.js';
 export * from './images.js';
 export * from './log.js';
 export * from './mcp.js';

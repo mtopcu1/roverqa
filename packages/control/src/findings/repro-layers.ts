@@ -537,7 +537,7 @@ interface LayerJobRow {
   created_at: string;
 }
 
-/** The finding-level outcome of a verification, taken by the findings flow (`takeVerdict`). */
+/** The finding-level outcome of a verification, stored on the finding and applied by the findings flow (`pendingVerdict`). */
 export interface Verdict {
   status: 'reproduced' | 'flaky' | 'not_reproduced' | 'inconclusive';
   /** One line for the finding's history ("layer 1 (direct): 3/3 attempts reproduced"). */
@@ -565,6 +565,34 @@ const verifying = (f: Pick<Finding, 'status'>) => VERIFYING.has(f.status);
 
 export class ReproLayers {
   constructor(private readonly d: ReproLayersDeps) {}
+
+  /** While a job end is being handled: side effects (bus events, scheduler ticks) wait for the commit. */
+  private deferred: (() => void)[] | null = null;
+
+  /** Run `fn` now, or after the commit of the job end being handled (dropped if that rolls back). */
+  private afterCommit(fn: () => void): void {
+    if (this.deferred) this.deferred.push(fn);
+    else fn();
+  }
+
+  /**
+   * Handle the end of a layer job all or nothing: marking it handled, the analysis and the verdict it produced are one
+   * transaction. A throw rolls everything back, so the job stays unhandled and the findings flow's reconcile handles it
+   * again; its bus events and scheduler tick are dropped with it.
+   */
+  private settle<T>(fn: () => T): T {
+    if (this.deferred) return fn();
+    const later: (() => void)[] = [];
+    this.deferred = later;
+    let out: T;
+    try {
+      out = this.d.db.transaction(fn)();
+    } finally {
+      this.deferred = null;
+    }
+    for (const run of later) run();
+    return out;
+  }
 
   private get f() {
     return this.d.findings;
@@ -645,7 +673,7 @@ export class ReproLayers {
   /**
    * Verify a suspect (status repro_queued): layer 1, 2, 3, then the full recorded path, stopping at the first that
    * confirms. With the layers turned off, only the full path is replayed (the pre-layers behaviour). The outcome is
-   * handed to the findings flow through `takeVerdict`.
+   * stored on the finding (`pendingVerdict`) and applied by the findings flow.
    */
   verify(findingId: string): Finding {
     let f = this.f.get(findingId);
@@ -785,7 +813,7 @@ export class ReproLayers {
       )
       .run(job.id, f.id, kind, layer, hypothesisId, request ? json(request) : null, job.created_at);
     this.d.store.putJob(job);
-    this.d.bus.publish(job.project_id, { type: 'job.updated', job });
+    this.afterCommit(() => this.d.bus.publish(job.project_id, { type: 'job.updated', job }));
     return job;
   }
 
@@ -794,11 +822,13 @@ export class ReproLayers {
    * throw in the scheduler must not leave a queued job no hypothesis points at (the job stays queued for the next tick).
    */
   private place(f: Finding): Finding {
-    try {
-      this.d.tick();
-    } catch (e) {
-      this.log('error', 'scheduler failed after a repro job was queued; the next tick places it', { finding_id: f.id, error: String(e) });
-    }
+    this.afterCommit(() => {
+      try {
+        this.d.tick();
+      } catch (e) {
+        this.log('error', 'scheduler failed after a repro job was queued; the next tick places it', { finding_id: f.id, error: String(e) });
+      }
+    });
     return f;
   }
 
@@ -905,6 +935,10 @@ export class ReproLayers {
 
   /** A `repro.analysis` message: the brain's candidates (best first) become hypotheses and are replayed in order. */
   onAnalysis(r: ReproAnalysisResult): Finding | null {
+    return this.settle(() => this.handleAnalysis(r));
+  }
+
+  private handleAnalysis(r: ReproAnalysisResult): Finding | null {
     const row = this.layerJob(r.job_id);
     if (row?.kind !== 'analysis' || row.done || row.finding_id !== r.finding_id) return null;
     this.markDone(row.job_id);
@@ -958,6 +992,10 @@ export class ReproLayers {
 
   /** A layer job's repro job changed; terminal ones conclude the hypothesis (replay) or the stage (analysis). */
   onJob(job: Job): Finding | null {
+    return this.settle(() => this.handleJob(job));
+  }
+
+  private handleJob(job: Job): Finding | null {
     const row = this.layerJob(job.id);
     if (!row) return null;
     if (!TERMINAL_JOB.has(job.status) || row.done) return this.f.get(row.finding_id);
@@ -1161,8 +1199,11 @@ export class ReproLayers {
 
   private done(f: Finding): Finding {
     // While verifying, the flow files the issue after confirmation; the follow-up is for findings already filed.
-    if (this.d.onDone && !verifying(f))
-      this.d.onDone(f).catch((e) => this.log('warn', 'repro analysis follow-up failed', { finding_id: f.id, error: String(e) }));
+    const onDone = this.d.onDone;
+    if (onDone && !verifying(f))
+      this.afterCommit(() => {
+        onDone(f).catch((e) => this.log('warn', 'repro analysis follow-up failed', { finding_id: f.id, error: String(e) }));
+      });
     return f;
   }
 
@@ -1179,6 +1220,10 @@ export class ReproLayers {
    * are cancelled, late results of the ones already handed out are ignored, and no further layer is tried.
    */
   stopVerification(findingId: string, why: string): Finding {
+    return this.settle(() => this.stop(findingId, why));
+  }
+
+  private stop(findingId: string, why: string): Finding {
     this.cancelOpenJobs(findingId, why);
     this.clearVerdict(findingId);
     const f = this.f.get(findingId);
@@ -1214,7 +1259,7 @@ export class ReproLayers {
         outcome_summary: why,
       };
       this.d.store.putJob(cancelled);
-      this.d.bus.publish(job.project_id, { type: 'job.updated', job: cancelled });
+      this.afterCommit(() => this.d.bus.publish(job.project_id, { type: 'job.updated', job: cancelled }));
     }
   }
 }

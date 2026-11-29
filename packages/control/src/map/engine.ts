@@ -3,21 +3,24 @@
 // Raw inputs (never rewritten): observations (+ vectors), observation_hints, steps, corrections, pair_resolutions.
 // Derived outputs (rewritten by a rebuild): screens, screen_canonicals, screen_members, uncertain_pairs, step_edges,
 // transitions, flows (+ vec_flow_intents). Derived ids are content hashes, so a rebuild reproduces them.
-import type {
-  Derivation,
-  EmbedderConfig,
-  IdentityKey,
-  MapCorrection,
-  RpcResult,
-  Screen,
-  ScreenObservation,
-  Step,
-  UncertainPair,
+import {
+  canonicalText,
+  type Derivation,
+  type EmbedderConfig,
+  IDENTITY_VERSION,
+  type IdentityKey,
+  identityKey,
+  type MapCorrection,
+  type RpcResult,
+  type Screen,
+  type ScreenObservation,
+  type Step,
+  type UncertainPair,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
-import { deriveCanonicalText, deriveIdentityKey, deriveLayoutKey, IDENTITY_VERSION } from '../memory/identity.js';
+import { deriveLayoutKey } from '../memory/identity.js';
 import { all, derivationFromRow, json, observationToRow, one, type RowOf, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
@@ -390,8 +393,8 @@ export class MapEngine {
 
   /** Control derives the identity key and canonical text from the description; the agent's copies are hints. */
   withDerivedIdentity(obs: ScreenObservation): ScreenObservation {
-    const identity_key = deriveIdentityKey(obs.description, { appNames: this.appNames(obs.project_id) });
-    return { ...obs, identity_key, canonical_text: deriveCanonicalText(obs.description, identity_key) };
+    const identity_key = identityKey(obs.description, { appNames: this.appNames(obs.project_id) });
+    return { ...obs, identity_key, canonical_text: canonicalText(obs.description, identity_key) };
   }
 
   /**
@@ -413,8 +416,8 @@ export class MapEngine {
     this.db.transaction(() => {
       for (const r of rows) {
         const d = JSON.parse(r.description_json);
-        const key = deriveIdentityKey(d, ctx);
-        const text = deriveCanonicalText(d, key);
+        const key = identityKey(d, ctx);
+        const text = canonicalText(d, key);
         const textChanged = text !== r.canonical_text;
         if (textChanged || key.area !== r.key_area || key.kind !== r.key_kind || key.overlay !== r.key_overlay) changed++;
         this.db
@@ -682,7 +685,7 @@ export class MapEngine {
         .filter((x) => x.sim >= cfg.grey_zone_floor)
         .sort((a, b) => b.sim - a.sim)
         .slice(0, cfg.grey_zone_candidates)
-        .map((x) => ({ screen_id: x.s.id, name: x.s.name, canonical_text: this.canonicalText(x.s), similarity: x.sim }));
+        .map((x) => ({ screen_id: x.s.id, name: x.s.name, canonical_text: this.canonicalTextOf(x.s), similarity: x.sim }));
       return { outcome: 'grey_zone', screen: null, similarity: member.similarity, candidates, unexpected };
     }
     const isNew = screen.canonicals[0] === observationId && (member.method === 'new' || member.method === 'grey_zone');
@@ -708,7 +711,7 @@ export class MapEngine {
     return one<{ visit_count: number }>(this.db, 'SELECT visit_count FROM screens WHERE id = ?', screenId)?.visit_count ?? 0;
   }
 
-  private canonicalText(s: ScreenState): string {
+  private canonicalTextOf(s: ScreenState): string {
     return (
       one<{ canonical_text: string }>(this.db, 'SELECT canonical_text FROM observations WHERE id = ?', s.canonicals[0])?.canonical_text ??
       ''

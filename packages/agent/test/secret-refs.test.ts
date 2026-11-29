@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { loadAgentConfig } from '../src/config.js';
-import { resolveSecretRef } from '../src/util/secrets.js';
+import { JobSecrets } from '../src/util/secrets.js';
 
 describe('secret refs on the agent follow the shared rule', () => {
   it('an env: variable set to the empty string is unset, as on control', () => {
-    expect(resolveSecretRef('env:ROVERQA_TEST_KEY', { ROVERQA_TEST_KEY: '' })).toBeNull();
-    expect(resolveSecretRef('env:ROVERQA_TEST_KEY', { ROVERQA_TEST_KEY: 'k' })).toBe('k');
+    expect(new JobSecrets([], { ROVERQA_TEST_KEY: '' }).resolve('env:ROVERQA_TEST_KEY')).toBeNull();
+    expect(new JobSecrets([], { ROVERQA_TEST_KEY: 'k' }).resolve('env:ROVERQA_TEST_KEY')).toBe('k');
   });
 
   it('an agent token set to the empty string is no token', () => {

@@ -1,6 +1,6 @@
 // End to end without network: mock control (WebSocket) → job.assign → JobRunner → fake claude → tool bridge →
 // session host (fake hands, mock vision) → steps/observations/usage back to control, all schema-validated.
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,6 @@ import { brainRepro } from '../src/repro/index.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
-import { resolveSecretRef } from '../src/util/secrets.js';
 import { type VisionCaller, VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, SCREENS } from './helpers/fixtures.js';
 import { MockControl, memoryMatcher } from './helpers/mock-control.js';
@@ -116,14 +115,13 @@ describe('job runner against a mock control', () => {
     const envBefore = process.env.CLAUDE_CODE_OAUTH_TOKEN;
     const r = await runner.run();
     expect(r).toMatchObject({ status: 'completed', sessions: 1, steps: 2, detail: 'completed: Opened the first task.' });
-    // Set for the claude child only: not in the agent's own env, forgotten when the job ends.
+    // Set for the claude child only: not in the agent's own env.
     const calls = readFileSync(path.join(dir, 'invocations.jsonl'), 'utf8')
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l));
     expect(calls.every((c: { env: Record<string, string> }) => c.env.CLAUDE_CODE_OAUTH_TOKEN === 'tok-from-control-1234')).toBe(true);
     expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(envBefore);
-    expect(resolveSecretRef('secret:CLAUDE_CODE_OAUTH_TOKEN')).toBeNull();
     expect(hands.closed).toBe(true);
 
     await control.waitFor(() => control.durable('job.status').some((f) => f.payload.status === 'completed'));
@@ -440,7 +438,7 @@ describe('job stop with a browser that never closes', () => {
 });
 
 describe('job setup failures', () => {
-  it('fail the job with a reason and release its secrets when the work dir cannot be made', async () => {
+  it('fail the job with a reason when the work dir cannot be made', async () => {
     const file = path.join(mkdtempSync(path.join(tmpdir(), 'job-setup-')), 'not-a-dir');
     writeFileSync(file, '');
     const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
@@ -471,7 +469,6 @@ describe('job setup failures', () => {
     expect(r).toMatchObject({ status: 'failed', sessions: 0, steps: 0 });
     expect(r.detail).toMatch(/^job setup failed: ENOTDIR/);
     expect(sent.at(-1)).toEqual({ type: 'job.status', payload: { job_id: a.job.id, status: 'failed', detail: r.detail } });
-    expect(resolveSecretRef('secret:CLAUDE_CODE_OAUTH_TOKEN')).toBeNull();
   });
 });
 
@@ -528,3 +525,80 @@ describe('brain-guided repro attempt', () => {
     expect((await attempt('blocked')).ok).toBe(false);
   });
 });
+
+describe('job secrets after a hard stop', () => {
+  it('a job keeps its own secret values when an earlier job lets go of its secrets late', async () => {
+    const link: ControlLink = {
+      sendDurable: () => {},
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    const deps = (a: JobAssignment, dir: string, plan: unknown[]) => ({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0005',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: '', FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const withToken = (token: string): JobAssignment => ({
+      ...assignment(vision.url, { mission: 'Open the first task', minutes: 5 }),
+      secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: token }],
+    });
+
+    // Job A: a repro job's brain attempt whose claude hangs (a stuck brain call), still running when job C starts.
+    const dirA = mkdtempSync(path.join(tmpdir(), 'secrets-a-'));
+    const handsA = new FakeHands(SCREENS.list, []);
+    let innerA: JobRunner | null = null;
+    const attemptA = brainRepro(
+      { ...deps(withToken('tok-job-A'), dirA, [{ hang: true }]), makeHands: async () => handsA },
+      () => false,
+      (r) => {
+        innerA = r;
+        return () => {};
+      },
+    ).run(handsA, { title: 'Bug', reported_steps: 's', expected: 'x', actual: 'y' } as never);
+    await waitUntil(() => existsSync(path.join(dirA, 'invocations.jsonl')));
+
+    // Job C starts; its browser opens only after job A's hung attempt has finally let go.
+    const dirC = mkdtempSync(path.join(tmpdir(), 'secrets-c-'));
+    let openBrowser = () => {};
+    const browserOpen = new Promise<void>((r) => {
+      openBrowser = r;
+    });
+    let asked = false;
+    const handsC = new FakeHands(SCREENS.list, []);
+    const jobC = new JobRunner({
+      ...deps(withToken('tok-job-C'), dirC, [{ tools: [{ name: 'done', args: { outcome: 'completed', summary: 'ok' } }] }]),
+      makeHands: async () => {
+        asked = true;
+        await browserOpen;
+        return handsC;
+      },
+      resetApp: async () => {},
+    });
+    const runC = jobC.run();
+    await waitUntil(() => asked);
+    innerA!.stop(50);
+    await attemptA;
+    openBrowser();
+    expect((await runC).status).toBe('completed');
+
+    const tokens = readFileSync(path.join(dirC, 'invocations.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => (JSON.parse(l) as { env: Record<string, string> }).env.CLAUDE_CODE_OAUTH_TOKEN);
+    expect(tokens).toEqual(['tok-job-C']);
+  }, 20_000);
+});
+
+async function waitUntil(ok: () => boolean, ms = 5_000): Promise<void> {
+  const t0 = Date.now();
+  while (!ok()) {
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
