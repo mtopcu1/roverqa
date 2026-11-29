@@ -116,6 +116,32 @@ export const HealthReport = named(
 );
 export type HealthReport = z.infer<typeof HealthReport>;
 
+const Counts = z.record(z.string(), z.number().int().nonnegative());
+
+export const ControlMetrics = named(
+  'ControlMetrics',
+  z.object({
+    at: Timestamp,
+    /** Queued jobs, by why they haven't started (WaitReason code; `none` before the queue pass that saw them). */
+    queue: z.object({ queued: z.number().int().nonnegative(), by_wait_reason: Counts }),
+    /** Jobs not ended yet, by status; jobs that ended in the last hour and day, by final status. */
+    jobs: z.object({ active: Counts, ended_last_hour: Counts, ended_last_day: Counts }),
+    /** The latest health run: its summary and each check's status by check id (`unknown` before the first run). */
+    health: z.object({ summary: HealthSummary, checks: z.record(z.string(), HealthStatus) }),
+    storage: z.object({
+      db_bytes: z.number().int().nonnegative(),
+      blob_bytes: z.number().int().nonnegative(),
+      /** null: no blob quota set. */
+      blob_quota_bytes: z.number().int().nonnegative().nullable(),
+    }),
+    agents: z.object({ total: z.number().int().nonnegative(), by_status: Counts }),
+    /** Enrolled hosts (not the built-in manual one). */
+    hosts: z.object({ total: z.number().int().nonnegative(), by_status: Counts }),
+  }),
+  'One snapshot of control for monitoring: counts only, no names, URLs or secrets.',
+);
+export type ControlMetrics = z.infer<typeof ControlMetrics>;
+
 // ------------------------------------------------------------------ usage caps
 
 export const UsageCapName = named(

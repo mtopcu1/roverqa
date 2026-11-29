@@ -5,6 +5,7 @@
 // automation uses `Authorization: Bearer <api token>`. Agents use their own agent tokens on /agent/* only.
 // Errors: non-2xx responses carry ApiError. Lists are cursor-paginated: `?cursor=&limit=` → `{ items, page }`.
 import { z } from 'zod';
+import type { OperationId, RouteById } from './api-types.js';
 import { ImageRef, id, named, Pagination, SecretName, Sha256, Timestamp } from './common.js';
 import {
   AppInstance,
@@ -30,7 +31,15 @@ import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from '
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
-import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
+import {
+  ControlMetrics,
+  HealthReport,
+  HealthSummary,
+  PutSecretRequest,
+  SecretMeta,
+  UsageCapState,
+  UsageCapTrip,
+} from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
@@ -727,6 +736,7 @@ export const API_ROUTES = [
     query: z.object({ force: z.enum(['true', 'false']).default('false') }),
     response: Ok,
   },
+  { method: 'get', path: v1('/metrics'), operationId: 'getMetrics', summary: 'Control metrics', tag: 'settings', response: ControlMetrics },
   {
     method: 'get',
     path: v1('/health/checks'),
@@ -1337,39 +1347,6 @@ export const API_ROUTES = [
     status: 101,
   },
 ] as const satisfies readonly RouteDef[];
-
-export type ApiRoute = (typeof API_ROUTES)[number];
-export type OperationId = ApiRoute['operationId'];
-type RouteById<O extends OperationId> = Extract<ApiRoute, { operationId: O }>;
-export type ApiResponse<O extends OperationId> = RouteById<O>['response'] extends z.ZodType ? z.infer<RouteById<O>['response']> : never;
-export type ApiBody<O extends OperationId> = RouteById<O> extends { body: z.ZodType } ? z.input<RouteById<O>['body']> : never;
-
-// Client side: what a caller sends. Path params and query as the client writes them.
-export type ApiParams<O extends OperationId> = RouteById<O> extends { params: infer P extends z.ZodType } ? z.input<P> : never;
-export type ApiQuery<O extends OperationId> = RouteById<O> extends { query: infer Q extends z.ZodType } ? Partial<z.output<Q>> : never;
-
-/** Server side: the request a handler gets, after the route's schemas parsed it (zod output types). */
-export interface ApiRequest<O extends OperationId> {
-  params: RouteById<O> extends { params: infer P extends z.ZodType } ? z.output<P> : Record<string, never>;
-  query: RouteById<O> extends { query: infer Q extends z.ZodType } ? z.output<Q> : Record<string, never>;
-  body: RouteById<O> extends { body: infer B extends z.ZodType } ? z.output<B> : undefined;
-}
-
-/** What a handler returns: anything the route's response schema accepts (it parses the result before sending). */
-export type ApiHandlerResult<O extends OperationId> = RouteById<O>['response'] extends z.ZodType
-  ? z.input<RouteById<O>['response']>
-  : unknown;
-
-/**
- * One handler per HTTP operation, keyed by operationId and typed by its route. `Ctx` is the server's context,
- * `Extra` what it adds to each request, `Raw` a response type the server sends as is (e.g. a file).
- */
-export type ApiHandlerTable<Ctx, Extra = object, Raw = never> = {
-  [O in Exclude<OperationId, 'agentWebSocket'>]: (
-    ctx: Ctx,
-    req: ApiRequest<O> & Extra,
-  ) => ApiHandlerResult<O> | Raw | Promise<ApiHandlerResult<O> | Raw>;
-};
 
 export function getRoute<O extends OperationId>(operationId: O): RouteById<O> {
   const r = API_ROUTES.find((x) => x.operationId === operationId);

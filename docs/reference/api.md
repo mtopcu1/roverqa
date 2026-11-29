@@ -62,6 +62,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/hosts/{host_id}/update` | session or API token | `updateHostSoftware` | Pull the agent image again and, if a version is given, update the supervisor (best effort) |
 | `GET` | `/api/v1/jobs/{job_id}` | session or API token | `getJob` | Get a job |
 | `GET` | `/api/v1/jobs/{job_id}/sessions` | session or API token | `listJobSessions` | Sessions of a job in index order (repro jobs have no run, so this is their only way in) |
+| `GET` | `/api/v1/metrics` | session or API token | `getMetrics` | Control metrics |
 | `GET` | `/api/v1/projects` | session or API token | `listProjects` | List projects (target apps) |
 | `POST` | `/api/v1/projects` | session or API token | `createProject` | Create a project |
 | `GET` | `/api/v1/projects/{project_id}` | session or API token | `getProject` | Get a project |
