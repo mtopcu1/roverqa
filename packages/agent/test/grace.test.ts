@@ -19,14 +19,14 @@ import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import { VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
-import { CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
+import { areaName, CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
 
 let vision: MockVision;
 let area = 0;
 beforeAll(async () => {
   vision = await new MockVision((req) => {
     if (req.prompt.includes('STRUCTURE'))
-      return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${++area}`, elements: ['Edit|button|main|high'] });
+      return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: areaName(++area), elements: ['Edit|button|main|high'] });
     if (req.prompt.includes('yes/no question')) return JSON.stringify({ answer: 'yes', explanation: 'it is' });
     return 'OK';
   }).start();

@@ -1,5 +1,5 @@
 // Structured screen description (spike S0 `json` prompt + SPEC §20 scroll fields), its canonical text and identity key.
-import { ELEMENT_TYPES, type IdentityKey, SCREEN_KINDS, ScreenDescription, type ScreenElement } from '@roverqa/shared';
+import { ELEMENT_TYPES, SCREEN_KINDS, ScreenDescription, type ScreenElement } from '@roverqa/shared';
 
 type ScreenKind = (typeof SCREEN_KINDS)[number];
 
@@ -215,19 +215,6 @@ export function parseElements(v: unknown, max = 40): ScreenElement[] {
   return out;
 }
 
-/** Overlay names must not carry content (ids, quoted titles, counts): "Edit WEB-1" -> "edit dialog" stays generic. */
-export function normaliseOverlay(overlay: string | null): string | null {
-  if (overlay == null) return null;
-  const s = overlay
-    .replace(/["'“”‘’][^"'“”‘’]*["'“”‘’]/g, ' ')
-    .replace(/[:—–-]\s.*$/, ' ')
-    .split(/\s+/)
-    .filter((w) => w && !/\d/.test(w) && !/^#/.test(w))
-    .join(' ')
-    .trim();
-  return s === '' ? overlay.trim() : s;
-}
-
 /** Answers of the clipping / contrast questions: null = "no" (or not asked), else a short phrase. */
 export interface VisualChecks {
   clipping: string | null;
@@ -293,7 +280,8 @@ export function parseDescription(raw: string): { description: ScreenDescription;
     screen_kind: toKind(o.screen_kind),
     title: str(o.title),
     nav_selected: str(o.nav_selected),
-    overlay: normaliseOverlay(str(o.overlay)),
+    // As described: control re-derives the key from the stored text, so a better normaliser fixes old data too.
+    overlay: str(o.overlay),
     regions: strList(o.regions, 6),
     primary_controls: o.primary_controls ? strList(o.primary_controls, 8) : primaryFrom(elements),
     anomalies: [...strList(o.anomalies, 20), ...visualAnomalies(visual)],
@@ -314,42 +302,8 @@ function primaryFrom(elements: ScreenElement[]): string[] {
     .slice(0, 8);
 }
 
-const norm = (v: string | null): string => (v == null ? 'none' : v.toLowerCase().replace(/\s+/g, ' ').trim());
-
-/**
- * Titles pick up content (a month, a record name, a count). Spike S0 §4: normalise volatile parts before embedding.
- * Digits become `#`, quoted text becomes `"…"`, and month names are dropped.
- */
-export function normaliseTitle(title: string | null): string | null {
-  if (title == null) return null;
-  return title
-    .replace(/["'“”‘’][^"'“”‘’]*["'“”‘’]/g, '"…"')
-    .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/gi, '')
-    .replace(/\d+([.,:/-]\d+)*/g, '#')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** The string control embeds: normalised core structural fields (spike S0 `json_core`). */
-export function canonicalText(d: ScreenDescription): string {
-  return [
-    `area: ${norm(d.app_area)}`,
-    `kind: ${d.screen_kind}`,
-    `title: ${norm(normaliseTitle(d.title))}`,
-    `nav: ${norm(d.nav_selected)}`,
-    `overlay: ${norm(d.overlay)}`,
-    `regions: ${d.regions.map((r) => norm(r)).join(', ')}`,
-  ].join('; ');
-}
-
-/** Exact-match pre-filter (decision M2): normalised (area, kind, overlay). */
-export function identityKey(d: ScreenDescription): IdentityKey {
-  return {
-    area: norm(d.app_area),
-    kind: d.screen_kind,
-    overlay: d.overlay == null ? null : norm(d.overlay),
-  };
-}
+// Identity key and canonical text: one implementation in @roverqa/shared, the same rules control applies.
+export { canonicalText, identityKey } from '@roverqa/shared';
 
 export interface DescribeResult {
   description: ScreenDescription;
