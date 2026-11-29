@@ -16,6 +16,7 @@ import { secretName } from '../credentials/refs.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
+import type { FetchResult } from '../github/client.js';
 import type { GitHubAuth, GitHubTokenProvider } from '../github/token.js';
 import type { SettingsStore } from '../settings.js';
 import { all, one, type Row } from '../store/rows.js';
@@ -54,9 +55,8 @@ export interface CheckDeps {
   version: string;
   fetch: FetchFn;
   validateClaudeToken: ClaudeTokenValidator;
-  githubApi: string;
   /** GitHub credentials per project (app installation token, else PAT). */
-  githubTokens: Pick<GitHubTokenProvider, 'getGitHubToken' | 'app' | 'invalidate'>;
+  githubTokens: Pick<GitHubTokenProvider, 'getGitHubToken' | 'app' | 'request' | 'http'>;
 }
 
 const MB = 1024 * 1024;
@@ -608,19 +608,15 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
   }
   const fix = auth.app ? APP_FIX(auth.app.slug, gh.repo) : TOKEN_FIX(gh.repo);
   const via = auth.app ? `GitHub App ${auth.app.bot}` : `personal token ${gh.token_ref}`;
-  let res: Response;
+  let res: FetchResult;
   try {
-    res = await d.fetch(`${d.githubApi}/repos/${gh.repo}`, {
-      headers: { authorization: `Bearer ${auth.token}`, accept: 'application/vnd.github+json', 'user-agent': 'roverqa-health' },
-      signal: AbortSignal.timeout(8000),
-    });
+    // The transport every GitHub call uses: a rejected installation token is minted again once.
+    ({ auth, res } = await d.githubTokens.request(gh, 'GET', `/repos/${gh.repo}`, 8000));
   } catch (e) {
-    return { status: 'fail', detail: `GitHub unreachable: ${errText(e)}`, metric: via, fix: `curl -sI ${d.githubApi}` };
+    const githubApi = d.githubTokens.http().apiBase;
+    return { status: 'fail', detail: `GitHub unreachable: ${errText(e)}`, metric: via, fix: `curl -sI ${githubApi}` };
   }
-  if (res.status === 401) {
-    if (auth.kind === 'app') d.githubTokens.invalidate(gh.repo);
-    return { status: 'fail', detail: `${via}: token rejected (invalid or expired)`, metric: via, fix };
-  }
+  if (res.status === 401) return { status: 'fail', detail: `${via}: token rejected (invalid or expired)`, metric: via, fix };
   if (res.status === 404 || res.status === 403)
     return { status: 'fail', detail: `${via}: no access to ${gh.repo} (${res.status})`, metric: via, fix };
   if (!res.ok)
@@ -639,7 +635,7 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
     });
     if (missing.length) problems.push(`app lacks ${missing.map(([k, need]) => `${k}: ${need}`).join(', ')}`);
   } else {
-    const scopes = res.headers.get('x-oauth-scopes');
+    const scopes = res.headers?.get('x-oauth-scopes') ?? null;
     if (repo.permissions && repo.permissions.push === false) problems.push('no write access (evidence branch, issues)');
     if (scopes !== null && scopes !== '' && !/\b(public_)?repo\b/.test(scopes)) problems.push(`classic token scopes "${scopes}" lack repo`);
   }
@@ -652,7 +648,7 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
     const mins = auth.expires_at ? Math.max(0, Math.round((Date.parse(auth.expires_at) - d.clock.now().getTime()) / 60_000)) : null;
     expiresIn = mins !== null ? `token renews in ${Math.max(0, mins - 5)} min` : 'token renews hourly';
   } else {
-    const exp = res.headers.get('github-authentication-token-expiration');
+    const exp = res.headers?.get('github-authentication-token-expiration');
     const t = exp ? Date.parse(exp.replace(' UTC', 'Z').replace(' ', 'T')) : Number.NaN;
     if (Number.isFinite(t)) {
       days = Math.floor((t - d.clock.now().getTime()) / 86_400_000);

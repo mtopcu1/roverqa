@@ -182,8 +182,7 @@ describe('status, test issue, disconnect', () => {
     expect(await status()).toMatchObject({ mode: 'none', app: null, project: { repo: 'example-org/taskboard' }, token: { ok: false } });
     vi.stubEnv('GITHUB_TOKEN', 'test-token');
     s.gh.repo.issues.length = 0;
-    // The plain mock answers /repos/<repo> 404, which is still "the token reached GitHub".
-    expect(await status()).toMatchObject({ mode: 'pat', token: { kind: 'pat' } });
+    expect(await status()).toMatchObject({ mode: 'pat', token: { ok: true, kind: 'pat' } });
     await s.browser(`/api/github/app/callback?code=code-ok&state=${(await s.start()).body.state}`);
     const st = await status();
     expect(st).toMatchObject({ mode: 'app', app: { slug: 'rover-qa-test', bot: 'rover-qa-test[bot]' }, token: { kind: 'app' } });
@@ -212,5 +211,39 @@ describe('status, test issue, disconnect', () => {
     expect(await r.json()).toMatchObject({ ok: true, uninstall_url: 'https://github.com/apps/rover-qa-test' });
     expect(secretNames()).toEqual([]);
     expect((await browser('/api/github/app', { method: 'DELETE', cookie: null })).status).toBe(401);
+  });
+});
+
+describe('a revoked installation token', () => {
+  // GitHub revoked the cached installation token: every path mints a new one once, like the issue filer does.
+  const revokeFirst = async () => {
+    const s = await connected();
+    await s.browser(`/api/github/app/setup?installation_id=777&state=${s.installState}`);
+    await s.ctl.githubTokens.getGitHubToken(s.ctl.store.project('prj_taskboard')!);
+    s.gh.revoked.add(s.gh.minted[0]!);
+    return s;
+  };
+
+  it('the test issue mints a new token and files', async () => {
+    const { browser, gh } = await revokeFirst();
+    const r = await browser('/api/github/test-issue', { method: 'POST', body: { project_id: 'prj_taskboard' } });
+    expect(r.status).toBe(200);
+    expect(gh.minted).toHaveLength(2);
+  });
+
+  it('the status mints a new token and says the token is valid', async () => {
+    const { browser, gh } = await revokeFirst();
+    const st = (await (await browser('/api/github/app/status?project_id=prj_taskboard')).json()) as Record<string, unknown>;
+    expect(st).toMatchObject({ mode: 'app', token: { ok: true, detail: 'token valid' } });
+    expect(gh.minted).toHaveLength(2);
+  });
+
+  it('the Health check goes through the same transport and mints a new token', async () => {
+    const { ctl, gh } = await revokeFirst();
+    const report = await ctl.health.run('github:prj_taskboard');
+    const row = report.checks.find((c) => c.id === 'github:prj_taskboard')!;
+    expect(row.status).toBe('ok');
+    expect(gh.minted).toHaveLength(2);
+    expect(gh.calls.filter((c) => c.path === '/repos/example-org/taskboard').length).toBeGreaterThan(0);
   });
 });

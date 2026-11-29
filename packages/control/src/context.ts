@@ -62,7 +62,10 @@ export interface ControlOptions {
   helloTimeoutMs?: number;
   /** claude CLI used by the brain check. Default: ROVERQA_CLAUDE_BIN or `claude`. */
   claudeBin?: string;
-  /** GitHub API transport for the findings flow (tests inject a mock; default: global fetch). */
+  /**
+   * GitHub API transport and base URL for every GitHub call (issue filing, the app setup routes, status, the Health
+   * check). Tests inject a mock. Default: the global fetch and https://api.github.com.
+   */
   githubFetch?: FetchLike;
   githubApiBase?: string;
   /**
@@ -84,8 +87,6 @@ export interface ControlOptions {
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
   validateClaudeToken?: ClaudeTokenValidator;
-  /** GitHub API base for the token check. */
-  githubApi?: string;
 }
 
 export class Control {
@@ -110,7 +111,10 @@ export class Control {
   /** GitHub credentials per project: app installation token, else PAT (github/token.ts). */
   readonly githubTokens: GitHubTokenProvider;
   readonly reproPdf: ReproPdfService;
-  private sweepTimer: NodeJS.Timeout | null = null;
+  /** Every interval control started (start / startFindingsSweep); `stop()` clears them. */
+  private readonly timers: NodeJS.Timeout[] = [];
+  private sweepStarted = false;
+  private closed = false;
   private readonly dirLock: DataDirLock | null;
   readonly usage: Usage;
   readonly caps: UsageCapService;
@@ -161,10 +165,9 @@ export class Control {
       (m) => this.log('warn', m),
       opts.env ?? process.env,
     );
-    const githubFetch = opts.githubFetch ?? (fetch as unknown as FetchLike);
     this.githubTokens = new GitHubTokenProvider({
       secrets: this.secrets,
-      fetch: githubFetch,
+      fetch: opts.githubFetch ?? (fetch as unknown as FetchLike),
       apiBase: opts.githubApiBase ?? 'https://api.github.com',
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
@@ -222,7 +225,7 @@ export class Control {
       policy: () => this.settings.get().findings,
       filer: new IssueFiler({
         // GitHub App installation token when one is connected, else the project's PAT (github/token.ts).
-        ...this.githubTokens.filerDeps(githubFetch),
+        github: this.githubTokens,
         readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
         now: () => this.clock.now(),
         reproPdf: (f) =>
@@ -230,7 +233,6 @@ export class Control {
             this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
             throw e;
           }),
-        ...(opts.githubApiBase ? { apiBase: opts.githubApiBase } : {}),
       }),
       tick: () => this.runs.tick(),
       log: this.log,
@@ -331,7 +333,6 @@ export class Control {
       version: controlVersion(),
       fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
       validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
-      githubApi: opts.githubApi ?? 'https://api.github.com',
       githubTokens: this.githubTokens,
     };
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
@@ -365,28 +366,68 @@ export class Control {
     if (missing.length > 0) throw new Error(`control wiring incomplete: ${missing.join(', ')}`);
   }
 
-  /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). The server calls this at start. */
+  /**
+   * Start control's background work: the periodic tasks, the findings sweep and (unless `healthChecks` is false) the
+   * health checks. The server calls this once it listens; `stop()` / `close()` end all of it.
+   */
+  start(opts: { healthChecks?: boolean } = {}): void {
+    if (this.closed) throw new Error('control is closed');
+    // A task that throws is logged and shown on the Control health row; it never stops control (util/periodic.ts).
+    const heartbeatMs = this.settings.get().timeouts.heartbeat_ms;
+    this.every('runs.tick', 5_000, () => this.runs.tick());
+    // Run metrics snapshot of active runs every few minutes (spec §23).
+    this.every('run_metrics.snapshot', 60_000, () => this.runMetrics.snapshotActive());
+    this.every('agents.heartbeats', heartbeatMs, () => this.hub.checkHeartbeats());
+    this.every('hosts.heartbeats', heartbeatMs, () => this.hostHub.checkHeartbeats());
+    this.every('hosts.tick', 5_000, () => this.hosts.tick());
+    this.startFindingsSweep();
+    // System health: all checks now and every 60 s (Settings → Health).
+    if (opts.healthChecks !== false) this.health.start();
+  }
+
+  /** Retry flaky / not reproduced findings and sync filed issues periodically (decision F3). `start()` calls this. */
   startFindingsSweep(everyMs = 10 * 60_000): void {
+    if (this.sweepStarted) return;
+    this.sweepStarted = true;
     const sweep = this.periodic.wrap('findings.sweep', () => this.findingsFlow.sweep());
     // rover:intended / closed issues (docs/issue-format.md).
     const sync = this.periodic.wrap('issues.sync', () => this.findingsFlow.syncAllIssues());
     // Once now: finish verifications a crash or a throw left half-way (stored verdicts, repro jobs that ended unseen).
-    if (!this.sweepTimer)
-      this.findingsFlow.reconcile().catch((e) => this.log('error', 'findings reconcile at start failed', { error: String(e) }));
-    this.sweepTimer ??= setInterval(() => {
-      sweep();
-      sync();
-    }, everyMs);
-    this.sweepTimer.unref?.();
+    this.findingsFlow.reconcile().catch((e) => this.log('error', 'findings reconcile at start failed', { error: String(e) }));
+    this.timers.push(
+      setInterval(() => {
+        sweep();
+        sync();
+      }, everyMs),
+    );
+    this.timers.at(-1)?.unref?.();
   }
 
+  private every(task: string, ms: number, fn: () => unknown): void {
+    const t = setInterval(this.periodic.wrap(task, fn), ms);
+    t.unref();
+    this.timers.push(t);
+  }
+
+  /**
+   * End the live work: every timer, the health checks and the agent / host sockets. The database stays open, so
+   * requests still in flight can finish; `close()` calls this first. Safe to call twice.
+   */
+  stop(): void {
+    for (const t of this.timers.splice(0)) clearInterval(t);
+    this.health.stop();
+    this.hostHub.closeAll();
+    this.hub.closeAll();
+  }
+
+  /** Shut control down: `stop()`, then the workers, the database and the data-dir lock. The one shutdown path. */
   close(): void {
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    if (this.closed) return;
+    this.closed = true;
+    this.stop();
     this.runs.close();
     this.pipeline.close();
     this.map.close();
-    this.hostHub.closeAll();
-    this.hub.closeAll();
     this.db.close();
     this.dirLock?.release();
   }
