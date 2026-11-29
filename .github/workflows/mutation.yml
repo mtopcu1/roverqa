@@ -2,8 +2,10 @@ name: Mutation
 
 # Stryker on the decision modules listed in stryker/targets.mjs.
 # - gate: on a PR that changes one of them, mutates only the changed lines (incremental) and fails under the
-#   target's threshold (90 for the finding gate and timing rules, 70 for the rest).
-# - nightly: every mutant of every target, report only (HTML artifact), never fails on the score.
+#   target's threshold (90 for the finding gate and timing rules, 70 for the rest). A PR that changes a target
+#   package's tests re-checks that target from the nightly's results and fails when a file's score drops.
+# - nightly: every mutant of every target (HTML artifact); then ratchet fails when a file is under its floor
+#   (stryker/floors.json, else the target's threshold) or dropped more than 2 points since the last passing night.
 # See CONTRIBUTING.md#mutation-tests.
 on:
   pull_request:
@@ -12,7 +14,7 @@ on:
       - packages/control/src/findings/timing.ts
       - packages/control/src/findings/dedupe.ts
       - packages/control/src/findings/known-limits.ts
-      - packages/control/src/findings/repro-layers.ts
+      - packages/control/src/findings/replay-verdict.ts
       - packages/control/src/runs/runs.ts
       - packages/control/src/ws/scope.ts
       - packages/control/src/auth.ts
@@ -21,6 +23,10 @@ on:
       - packages/agent/src/explore/verify.ts
       - packages/agent/src/repro/gate.ts
       - packages/shared/src/capacity.ts
+      # The tests that kill the mutants: a weakened test shows up as a lower score.
+      - packages/control/test/**
+      - packages/agent/test/**
+      - packages/shared/test/**
       - stryker/**
       - .github/workflows/mutation.yml
   schedule:
@@ -53,12 +59,19 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
       # The incremental files of this branch's last run: mutants whose code and tests didn't change keep their result.
+      # The nightly's results (below) replace them when there are any: they cover every mutant, not just this branch's.
       - name: Restore incremental results
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: reports/stryker-incremental-*.json
           key: stryker-${{ github.head_ref }}-${{ github.run_id }}
           restore-keys: stryker-${{ github.head_ref }}-
+      - name: Restore the nightly's results and scores
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-*.json
+          key: stryker-nightly-none
+          restore-keys: stryker-nightly-
       - name: Mutation test the changed lines
         run: node stryker/run.mjs --base origin/${{ github.base_ref }}
       - name: Save incremental results
@@ -95,7 +108,7 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Mutation test every mutant (report only)
+      - name: Mutation test every mutant
         run: node stryker/run.mjs --all --only ${{ matrix.target }}
       - name: Upload the report
         if: always()
@@ -105,3 +118,50 @@ jobs:
           path: reports/stryker/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Upload the incremental results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stryker-incremental-${{ matrix.target }}
+          path: reports/stryker-incremental-${{ matrix.target }}.json
+          if-no-files-found: ignore
+          retention-days: 2
+
+  # Each file's score against its floor and the last passing night. The scores and incremental results are cached
+  # for the next night and for the PR gate; a failing target keeps its last passing scores, so it stays red.
+  ratchet:
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Restore the last scores
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-*.json
+          key: stryker-nightly-none
+          restore-keys: stryker-nightly-
+      - name: Download the reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-report-*
+          path: reports/stryker
+          merge-multiple: true
+      - name: Download the incremental results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stryker-incremental-*
+          path: reports
+          merge-multiple: true
+      - name: Check every file's score
+        run: node stryker/ratchet.mjs --save
+      - name: Save the scores and incremental results
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-*.json
+          key: stryker-nightly-${{ github.run_id }}-${{ github.run_attempt }}
