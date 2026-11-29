@@ -38,7 +38,7 @@ CI runs these on every pull request. Run them locally before you push.
 
 | Check | Command (bash, repo root) | What it does |
 |---|---|---|
-| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format, unit tests. Installs Playwright's Chromium first: the agent's real-browser tests fail the job when it is missing |
+| `check` | `pnpm typecheck && pnpm lint && pnpm test` | TypeScript, Biome lint and format (warnings fail too), unit tests. Installs Playwright's Chromium first: the agent's real-browser tests fail the job when it is missing |
 | `e2e` | `bash e2e/run.sh` | The whole stack in Docker with a fake brain and a mock vision endpoint; see [e2e/README.md](e2e/README.md) |
 | Unused code | `pnpm knip` | Part of `check`: no unused files or dependencies, and no imports of a package the workspace does not declare. Settings and exceptions are in `knip.jsonc` |
 | Runner guard | `node scripts/ci/check-runs-on.mjs` | Part of `check`: every `runs-on` that can pick a self-hosted runner sends fork PRs to GitHub-hosted runners |

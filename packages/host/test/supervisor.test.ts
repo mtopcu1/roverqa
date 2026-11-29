@@ -1091,7 +1091,7 @@ describe('update', () => {
     expect(docker.containers.has(next.Id)).toBe(true);
   });
 
-  it.each(['attacker/host:0.2.0', 'ghcr.io/attacker/roverqa/host:0.2.0', 'roverqa/host-evil:0.2.0', 'alpine@sha256:' + 'a'.repeat(64)])(
+  it.each(['attacker/host:0.2.0', 'ghcr.io/attacker/roverqa/host:0.2.0', 'roverqa/host-evil:0.2.0', `alpine@sha256:${'a'.repeat(64)}`])(
     'refuses to replace itself with an image from another repository (%s)',
     async (image) => {
       const SELF = 'self'.padEnd(64, 'f');

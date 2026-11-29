@@ -535,7 +535,7 @@ export async function checkBrainToken(
           ? `${ref} is not set; agents fall back to their own CLAUDE_CODE_OAUTH_TOKEN`
           : `${parseSecretRef(ref)?.name ?? ref} is resolved on each agent host; control can't check it`,
         metric: null,
-        fix: isSecret ? SETUP_TOKEN_FIX : 'Store the token as a control secret: ' + SETUP_TOKEN_FIX,
+        fix: isSecret ? SETUP_TOKEN_FIX : `Store the token as a control secret: ${SETUP_TOKEN_FIX}`,
       },
       cache: null,
     };
