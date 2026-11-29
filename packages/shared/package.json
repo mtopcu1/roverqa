@@ -11,6 +11,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./repro-pdf": {
+      "@roverqa/source": "./src/repro-pdf.ts",
+      "types": "./dist/repro-pdf.d.ts",
+      "default": "./dist/repro-pdf.js"
+    },
     "./openapi.json": "./openapi.json",
     "./fixtures/*": "./fixtures/*"
   },
@@ -28,6 +33,7 @@
     "gen:fixtures": "tsx --conditions=@roverqa/source scripts/gen-fixtures.ts"
   },
   "dependencies": {
+    "pdf-lib": "^1.17.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -9,8 +9,8 @@
 // It is a supporting signal: a high similarity says "same layout"; a low one says little (a scrolled page or an
 // empty state looks different). Overlays over the same page look alike, so overlay identity stays with the
 // description (`overlay` name), never with the picture.
+import { imageSize, imageWithinLimits } from '@roverqa/shared';
 import { PNG } from 'pngjs';
-import { imageSize, imageWithinLimits } from '../blobs.js';
 
 /** Bump when the signature changes; stored signatures with another version are recomputed. */
 export const VISUAL_VERSION = 1;
