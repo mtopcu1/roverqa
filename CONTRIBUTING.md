@@ -174,7 +174,7 @@ The value is a JSON `runs-on` value: a string or a list of labels. The release w
 
    - `<PLAYWRIGHT_VERSION>`: the `@playwright/test` version in `pnpm-lock.yaml`.
 
-   On self-hosted runners the `e2e` and `check` jobs skip the steps that need `sudo` (freeing disk space, `--with-deps`), and `e2e` uses the Docker daemon's own layer cache.
+   On self-hosted runners the `e2e` and `check` jobs skip the steps that need `sudo` (freeing disk space, `--with-deps`), and `e2e` uses the Docker daemon's own layer cache instead of the GitHub Actions cache.
 
 2. Point the jobs at the runners (bash, any machine with an authenticated `gh`):
 
@@ -243,6 +243,7 @@ Add a test for each surviving mutant that changes an outcome. When a mutant can'
 - Write the title as `area: what changes`, e.g. `agent: retry a busy vision endpoint`.
 - Add or update tests with behaviour changes, and docs with user-facing changes (docs follow [docs/STYLE.md](docs/STYLE.md)).
 - Add a builder decision as one new file, `docs/reference/decisions/<ID>.md`, numbered after the highest id of its group. Then run `pnpm docs:gen`: it rewrites `docs/reference/decisions.md`, which you never edit by hand ([how](docs/STYLE.md#builder-decisions)).
+- A PR that only changes `docs/` or Markdown files skips the tests in `check` and `gates`; the jobs still pass, and the merge queue runs everything.
 - A maintainer merges through the merge queue; please don't merge yourself. Weekly docs-review PRs (label `docs-review`) are merged only after the maintainer has read them.
 
 ### Contract changes go first, on their own

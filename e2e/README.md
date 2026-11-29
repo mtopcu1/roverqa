@@ -20,7 +20,7 @@ flowchart LR
 bash e2e/run.sh
 ```
 
-You should see `9 passed` after about a minute once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640` for slot 0, password in `e2e/e2e.env`).
+You should see `10 passed` after about a minute once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640` for slot 0, password in `e2e/e2e.env`).
 
 > [!NOTE]
 > The first run needs Chromium for Playwright: `pnpm --filter @roverqa/e2e exec playwright install chromium`.
@@ -54,6 +54,41 @@ flowchart LR
 
 > [!NOTE]
 > Every `docker compose` call in `run.sh` uses `-p <project>`, so its cleanup only touches its own slot. A run killed before its cleanup leaves its stack behind; the next run on the same slot removes it first.
+
+## In CI
+
+The `e2e` job runs in the merge queue and on pull requests with the `e2e` label. On GitHub-hosted runners it takes 3 to 4 minutes: images from the layer cache, then the stack, then the tests. Why: [D12](../docs/reference/decisions/D12.md).
+
+```mermaid
+flowchart LR
+  Main[push to main] --> Cache["e2e-cache.yml<br/>builds, writes the cache"]
+  Cache --> GHA[(GitHub Actions cache<br/>e2e-control, e2e-taskboard, e2e-agent)]
+  GHA -- "read only" --> Job["ci.yml e2e job<br/>merge queue, e2e label"]
+  Nightly["e2e-nightly.yml<br/>02:23 UTC"] -- "--pull --no-cache" --> Fresh[fresh build + suite]
+```
+
+| Workflow | When | Layer cache | Typical time |
+|---|---|---|---|
+| `ci.yml`, job `e2e` | merge queue, `e2e` label | reads | 3 to 4 min |
+| `e2e-cache.yml` | push to main, by hand | writes | under 1 min warm, about 4 min cold |
+| `e2e-nightly.yml` | daily, by hand | none (`E2E_FRESH=1`) | about 7 min |
+
+Run the nightly by hand, for example after a base image bump (bash, any machine with an authenticated `gh`):
+
+```bash
+gh workflow run e2e-nightly.yml
+```
+
+Check it works: `gh run list --workflow e2e-nightly.yml --limit 1` shows the run.
+
+`run.sh` settings CI uses:
+
+| Variable | Effect |
+|---|---|
+| `E2E_COMPOSE_EXTRA` | Extra compose files, space-separated (the cache files) |
+| `E2E_BUILD_ONLY=1` | Build the images, then stop |
+| `E2E_FRESH=1` | Build with `--pull --no-cache` |
+| `E2E_WAIT_BG=<NAME>` | Wait for a background step started with `scripts/ci/bg.sh start <NAME>` before Playwright |
 
 ## What it checks
 
@@ -89,4 +124,7 @@ flowchart LR
 | `port is already allocated` | Another run uses the same slot, or another program the port: run on another slot (`E2E_SLOT=<SLOT>`), or stop it (`docker compose -p roverqa-e2e-<SLOT> down -v`). |
 | `E2E_SLOT must be a single digit 0-9` | Use 0-9. |
 | `ROVERQA_IMAGE_PREFIX` required (`run e2e/run.sh`) | The e2e compose files need `run.sh`, which sets the slot's image prefix. |
+| `e2e` job builds every layer again (`images built` well over a minute) | The cache is written on main only: a change to a Dockerfile or the lockfile misses it until it merges. Otherwise check that the last `e2e cache` run on main passed. |
+| Nightly fails but the merge queue passes | An upstream base image or package broke a fresh build. Read the nightly's build log; pin or fix it before the cache expires. |
+| `Low disk` warning | Free space stayed under 30 GB after the cleanup. Raise `E2E_DISK_NEED_GB` or delete more in `scripts/ci/free-disk.sh`. |
 | A stack left over after a crash | `docker compose -p roverqa-e2e-<SLOT> down -v --remove-orphans` (the slot's next run does this too). |

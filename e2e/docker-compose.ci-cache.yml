@@ -1,0 +1,15 @@
+# CI only, on main: write the e2e images' layers to the GitHub Actions cache, for every pull request and merge-queue
+# run to read (e2e/docker-compose.ci.yml). Used by .github/workflows/e2e-cache.yml after e2e/docker-compose.ci.yml.
+# mode=max keeps the build stages' layers too (pnpm install, the builds), not only the final image's.
+# zstd compresses and decompresses several times faster than the default gzip.
+# The builds take no secrets (no secret mounts; the only build args are the version and git sha), so no layer holds one.
+services:
+  control:
+    build:
+      cache_to: ["type=gha,scope=e2e-control,mode=max,compression=zstd"]
+  taskboard:
+    build:
+      cache_to: ["type=gha,scope=e2e-taskboard,mode=max,compression=zstd"]
+  agent-base:
+    build:
+      cache_to: ["type=gha,scope=e2e-agent,mode=max,compression=zstd"]

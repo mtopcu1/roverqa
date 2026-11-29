@@ -1,0 +1,54 @@
+name: e2e nightly
+
+# The e2e suite once a day on a fresh build: base images pulled again and every layer rebuilt, with no layer cache.
+# The merge queue's e2e job reuses cached layers (e2e-cache.yml), so a broken upstream base image or package that
+# only shows on a rebuild would otherwise go unnoticed until the next lockfile change. See
+# docs/reference/decisions/D12.md. A failure shows on the Actions tab and mails whoever last changed the schedule.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-nightly
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    # GitHub-hosted only: scheduled runs have no pull request to guard, and a fresh build needs a clean machine.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # An uncached build of all images takes about 12 GB: deletes preinstalled SDKs only when less than 30 GB is free.
+      - name: Free disk space if short
+        run: |
+          bash scripts/ci/free-disk.sh start
+          bash scripts/ci/free-disk.sh wait
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium for Playwright
+        run: pnpm --filter @roverqa/e2e exec playwright install --with-deps chromium
+      # Docker's own builder, no Actions cache: E2E_FRESH=1 builds with --pull --no-cache.
+      - name: Run the e2e suite on a fresh build
+        env:
+          E2E_FRESH: "1"
+        run: bash e2e/run.sh
+      - name: Upload logs and traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-nightly-results
+          path: |
+            e2e/test-results/
+            e2e/playwright-report/
+          retention-days: 7
