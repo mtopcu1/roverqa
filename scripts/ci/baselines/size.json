@@ -9,7 +9,6 @@
     "packages/control/src/hosts/hosts.ts": 871,
     "packages/control/src/map/engine.ts": 1524,
     "packages/control/src/runs/runs.ts": 876,
-    "packages/dashboard/src/data/derive.ts": 908,
     "packages/dashboard/src/data/fixtures.ts": 1102,
     "packages/host/src/supervisor.ts": 1002,
     "packages/shared/src/api.ts": 1361,

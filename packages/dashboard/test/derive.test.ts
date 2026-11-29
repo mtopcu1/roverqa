@@ -1,6 +1,4 @@
-import { API_ROUTES } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import type { z } from 'zod';
 import {
   agentBadge,
   confirmedFirst,
@@ -8,7 +6,6 @@ import {
   coverageByArea,
   findingActions,
   findingReason,
-  forecast,
   lifecycle,
   modeLabel,
   openFindingsSummary,
@@ -19,12 +16,10 @@ import {
   shotFor,
   splitAgents,
   stepsPerHour,
-  summarizeUsage,
 } from '../src/data/derive.js';
 import { loadBundle } from './load.js';
 
 const b = loadBundle();
-const UsageSummarySchema = API_ROUTES.find((r) => r.operationId === 'getUsageSummary')!.response as z.ZodType;
 
 describe('findings', () => {
   it('lifecycle of a confirmed finding matches the stepper in the design', () => {
@@ -196,58 +191,5 @@ describe('live feed', () => {
     expect(chips.some((c) => c.startsWith('overlay: '))).toBe(true);
     expect(chips.at(-1)).toMatch(/^scroll: /);
     expect(seesChips({ ...d, anomalies: ['cut-off text'] }).at(-1)).toEqual({ label: 'anomaly: cut-off text', tone: 'danger' });
-  });
-});
-
-describe('usage', () => {
-  const summary = summarizeUsage({
-    records: b.usage_records,
-    limits: b.account_limits,
-    personas: b.project.personas,
-    findings: b.findings,
-    stepsAt: b.steps.map((s) => s.started_at),
-    from: '2026-11-18T00:00:00.000Z',
-    to: '2026-11-25T00:00:00.000Z',
-    bucket: 'day',
-    capPct: 60,
-  });
-  it('validates against the contract UsageSummary schema', () => {
-    expect(UsageSummarySchema.safeParse(summary).success).toBe(true);
-  });
-  it('aggregates every record and step in range', () => {
-    expect(summary.buckets).toHaveLength(7);
-    const brain = b.usage_records.filter((r) => r.source === 'brain').reduce((n, r) => n + r.input_tokens, 0);
-    expect(summary.buckets.reduce((n, x) => n + x.brain_input_tokens, 0)).toBe(brain);
-    expect(summary.buckets.reduce((n, x) => n + x.steps, 0)).toBe(b.steps.length);
-    expect(summary.per_persona.map((p) => p.persona_id).sort()).toEqual(['per_bigscreen', 'per_breaker', 'per_explorer']);
-    expect(summary.tokens_per_confirmed_finding).toBeGreaterThan(0);
-  });
-  it('forecasts when the 7-day share reaches the cap', () => {
-    const f = forecast(
-      [
-        {
-          id: 'lim_a1',
-          at: '2026-11-24T00:00:00.000Z',
-          source: 'oauth_usage',
-          five_hour_pct: null,
-          seven_day_pct: 10,
-          five_hour_resets_at: null,
-          seven_day_resets_at: null,
-        },
-        {
-          id: 'lim_a2',
-          at: '2026-11-24T10:00:00.000Z',
-          source: 'oauth_usage',
-          five_hour_pct: null,
-          seven_day_pct: 20,
-          five_hour_resets_at: null,
-          seven_day_resets_at: null,
-        },
-      ],
-      60,
-    );
-    expect(f.seven_day_pct_per_hour).toBe(1);
-    expect(f.seven_day_cap_reached_at).toBe('2026-11-26T02:00:00.000Z');
-    expect(forecast([], 60)).toEqual({ seven_day_pct_per_hour: null, seven_day_cap_reached_at: null });
   });
 });
