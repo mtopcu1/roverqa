@@ -3,10 +3,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { evidenceSteps, type Finding } from '@roverqa/shared';
+import { buildReproPdf, reproPdfPageCount } from '@roverqa/shared/repro-pdf';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sharedFixturesDir } from '../src/fixtures.js';
-import { buildReproPdf, reproPdfPageCount } from '../src/github/repro-pdf.js';
 import { seedFixtures } from '../src/seed.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
