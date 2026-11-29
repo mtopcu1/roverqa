@@ -219,12 +219,25 @@ function splitChangelog(text: string) {
   };
 }
 
-/** A page of a project's findings, newest first, filtered by status and severity, each mapped by `view`. */
+/** The agent whose step reported each finding, by step id: one query for the whole page. */
+function reportersOf(ctl: Control, findings: readonly Finding[]): Map<string, { id: string; name: string }> {
+  const steps = [...new Set(findings.map((f) => f.reported_step_id))];
+  if (steps.length === 0) return new Map();
+  const rows = all<{ step_id: string; id: string; name: string }>(
+    ctl.db,
+    `SELECT s.id AS step_id, a.id, a.name FROM steps s JOIN jobs j ON j.id = s.job_id JOIN agents a ON a.id = j.agent_id
+     WHERE s.id IN (${steps.map(() => '?').join(', ')})`,
+    ...steps,
+  );
+  return new Map(rows.map((r) => [r.step_id, { id: r.id, name: r.name }]));
+}
+
+/** A page of a project's findings, newest first, filtered by status and severity, mapped by `view`. */
 function findingPage<T>(
   ctl: Control,
   projectId: string,
   query: { status?: FindingStatus | undefined; severity?: Severity | undefined; limit: number; cursor?: string },
-  view: (f: Finding) => T,
+  view: (findings: Finding[]) => T[],
 ) {
   projectExists(ctl, projectId);
   const w = where([
@@ -239,7 +252,7 @@ function findingPage<T>(
     query,
     (r: RowOf<'findings'>) => r,
   );
-  return { ...page, items: findingsFromRows(ctl.db, page.items).map(view) };
+  return { ...page, items: view(findingsFromRows(ctl.db, page.items)) };
 }
 
 /** Duplicate instance ids or URLs would let two agents share one app (docs/app-modes.md#one-app-per-agent). */
@@ -476,8 +489,12 @@ export const handlers: Handlers = {
 
   // --- findings
   // A summary per finding: the repro paths and hypothesis log stay with getFinding.
-  listFindings: (ctl, { params, query }) => findingPage(ctl, params.project_id, query, findingSummary),
-  listFindingPaths: (ctl, { params, query }) => findingPage(ctl, params.project_id, query, findingPaths),
+  listFindings: (ctl, { params, query }) =>
+    findingPage(ctl, params.project_id, query, (fs) => {
+      const by = reportersOf(ctl, fs);
+      return fs.map((f) => findingSummary(f, by.get(f.reported_step_id) ?? null));
+    }),
+  listFindingPaths: (ctl, { params, query }) => findingPage(ctl, params.project_id, query, (fs) => fs.map(findingPaths)),
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   exportReproLog: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
