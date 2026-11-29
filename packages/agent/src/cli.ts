@@ -23,7 +23,10 @@ ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (docto
 (doctor on an agent host: skip what control hands out per job), ROVERQA_DOCTOR_JSON=1 (same as --json),
 ROVERQA_HEADFUL=1.`;
 
-const log = (msg: string) => process.stderr.write(`[roverqa-agent ${new Date().toISOString()}] ${msg}\n`);
+// Startup errors as the same JSON lines as the running agent, so a log shipper keeps them. warn and error go to stderr
+// (stdout is the MCP protocol in `mcp` mode).
+const logger = makeLogger('agent');
+const log = (msg: string) => logger(/^(warning|doctor):/.test(msg) ? 'warn' : 'error', msg);
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -108,7 +111,7 @@ async function main(argv: string[]): Promise<number> {
       once: values.once ?? false,
       maxMinutes: values['max-minutes'] ? Number(values['max-minutes']) : null,
       // One JSON line per entry with its level, like control and the host supervisor.
-      log: makeLogger('agent'),
+      log: logger,
       claudeVersion,
     }).catch((e: unknown) => {
       // Already logged by runAgent: control closed with a code reconnecting can't fix. Exit 2, like a config error.

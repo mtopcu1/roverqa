@@ -163,6 +163,8 @@ export class Findings {
       unmerged_from?: string[];
       inconclusive_reason?: string | null;
     },
+    /** publish false: the caller publishes `finding.updated` itself (after its transaction commits). */
+    opts: { publish?: boolean } = {},
   ): Finding {
     const sets: string[] = [];
     const args: unknown[] = [];
@@ -180,7 +182,7 @@ export class Findings {
     if (sets.length === 0) return this.get(id);
     this.db.prepare(`UPDATE findings SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, this.now(), id);
     const f = this.get(id);
-    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+    if (opts.publish !== false) this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
     return f;
   }
 
