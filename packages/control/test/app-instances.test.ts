@@ -253,14 +253,16 @@ describe('allocation: one app instance per job', () => {
 
   it('fails the job of a lost agent, which frees its instance', () => {
     const lost: { id: string; detail: string }[] = [];
-    const clock = { now: () => new Date('2026-11-25T12:00:00.000Z') };
+    // Control started half an hour ago, so its own start doesn't shorten anyone's offline time.
+    const clock = new ManualClock('2026-11-25T11:30:00.000Z');
     const ai = new AppInstances({
       db: t.ctl.db,
       store: t.ctl.store,
-      clock: clock as never,
+      clock,
       fetch: async () => new Response(''),
       onLost: (j, detail) => lost.push({ id: j.id, detail }),
     });
+    clock.advance(30 * 60_000);
     const agent = (id: string, status: string, hb: string) =>
       t.ctl.db
         .prepare(
