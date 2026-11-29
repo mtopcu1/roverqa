@@ -53,4 +53,13 @@ describe('agent CLI config errors', () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toMatch(/run: set ROVERQA_CONTROL_URL/);
   }, 30_000);
+
+  it('writes startup errors as JSON log lines, like the running agent', () => {
+    const r = cli(['run']);
+    const lines = r.stderr.trim().split('\n').filter(Boolean);
+    expect(lines.length).toBeGreaterThan(0);
+    const line = JSON.parse(lines.at(-1)!);
+    expect(line).toMatchObject({ level: 'error', component: 'agent' });
+    expect(line.msg).toMatch(/^run: set ROVERQA_CONTROL_URL/);
+  }, 30_000);
 });

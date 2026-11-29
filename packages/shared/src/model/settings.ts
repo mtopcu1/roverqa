@@ -116,6 +116,32 @@ export const HealthReport = named(
 );
 export type HealthReport = z.infer<typeof HealthReport>;
 
+const Counts = z.record(z.string(), z.number().int().nonnegative());
+
+export const ControlMetrics = named(
+  'ControlMetrics',
+  z.object({
+    at: Timestamp,
+    /** Queued jobs, by why they haven't started (WaitReason code; `none` before the queue pass that saw them). */
+    queue: z.object({ queued: z.number().int().nonnegative(), by_wait_reason: Counts }),
+    /** Jobs not ended yet, by status; jobs that ended in the last hour and day, by final status. */
+    jobs: z.object({ active: Counts, ended_last_hour: Counts, ended_last_day: Counts }),
+    /** The latest health run: its summary and each check's status by check id (`unknown` before the first run). */
+    health: z.object({ summary: HealthSummary, checks: z.record(z.string(), HealthStatus) }),
+    storage: z.object({
+      db_bytes: z.number().int().nonnegative(),
+      blob_bytes: z.number().int().nonnegative(),
+      /** null: no blob quota set. */
+      blob_quota_bytes: z.number().int().nonnegative().nullable(),
+    }),
+    agents: z.object({ total: z.number().int().nonnegative(), by_status: Counts }),
+    /** Enrolled hosts (not the built-in manual one). */
+    hosts: z.object({ total: z.number().int().nonnegative(), by_status: Counts }),
+  }),
+  'One snapshot of control for monitoring: counts only, no names, URLs or secrets.',
+);
+export type ControlMetrics = z.infer<typeof ControlMetrics>;
+
 // ------------------------------------------------------------------ usage caps
 
 export const UsageCapName = named(
@@ -177,3 +203,38 @@ export const UsageCapState = named(
   }),
 );
 export type UsageCapState = z.infer<typeof UsageCapState>;
+
+export const VisionHealth = named(
+  'VisionHealth',
+  z.object({
+    endpoint_id: id('visionEndpoint'),
+    reachable: z.boolean(),
+    busy: z.boolean(),
+    latency_ms: z.number().int().nullable(),
+    context_tokens: z.number().int().nullable(),
+    thinking_detected: z.boolean().nullable(),
+    active_agents: z.number().int().nonnegative(),
+    checked_at: Timestamp,
+    problems: z.array(z.string()),
+  }),
+);
+export type VisionHealth = z.infer<typeof VisionHealth>;
+
+/** Result of checking the brain on control: the claude CLI and the user's setup token (spec §5.1, §13 setup). */
+export const BrainCheck = named(
+  'BrainCheck',
+  z.object({
+    ok: z.boolean(),
+    /** `claude` CLI found on control's PATH (or the configured path). */
+    cli_found: z.boolean(),
+    cli_version: z.string().nullable(),
+    /** The oauth_token_ref resolves to a value. The value itself is never returned. */
+    token_present: z.boolean(),
+    /** A one-turn headless call succeeded with the configured model. */
+    auth_ok: z.boolean().nullable(),
+    model: z.string(),
+    checked_at: Timestamp,
+    problems: z.array(z.string()),
+  }),
+);
+export type BrainCheck = z.infer<typeof BrainCheck>;

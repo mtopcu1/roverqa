@@ -30,7 +30,17 @@ import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from '
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
-import { HealthReport, HealthSummary, PutSecretRequest, SecretMeta, UsageCapState, UsageCapTrip } from './model/settings.js';
+import {
+  BrainCheck,
+  ControlMetrics,
+  HealthReport,
+  HealthSummary,
+  PutSecretRequest,
+  SecretMeta,
+  UsageCapState,
+  UsageCapTrip,
+  VisionHealth,
+} from './model/settings.js';
 import { AccountLimitSample, Claim, UsageRecord } from './model/usage.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
@@ -103,41 +113,6 @@ export const UpdateSettingsRequest = named(
   patchSchema(Settings) as unknown as z.ZodType<SettingsPatch, SettingsPatch>,
 );
 export type UpdateSettingsRequest = SettingsPatch;
-
-export const VisionHealth = named(
-  'VisionHealth',
-  z.object({
-    endpoint_id: id('visionEndpoint'),
-    reachable: z.boolean(),
-    busy: z.boolean(),
-    latency_ms: z.number().int().nullable(),
-    context_tokens: z.number().int().nullable(),
-    thinking_detected: z.boolean().nullable(),
-    active_agents: z.number().int().nonnegative(),
-    checked_at: Timestamp,
-    problems: z.array(z.string()),
-  }),
-);
-export type VisionHealth = z.infer<typeof VisionHealth>;
-
-/** Result of checking the brain on control: the claude CLI and the user's setup token (spec §5.1, §13 setup). */
-export const BrainCheck = named(
-  'BrainCheck',
-  z.object({
-    ok: z.boolean(),
-    /** `claude` CLI found on control's PATH (or the configured path). */
-    cli_found: z.boolean(),
-    cli_version: z.string().nullable(),
-    /** The oauth_token_ref resolves to a value. The value itself is never returned. */
-    token_present: z.boolean(),
-    /** A one-turn headless call succeeded with the configured model. */
-    auth_ok: z.boolean().nullable(),
-    model: z.string(),
-    checked_at: Timestamp,
-    problems: z.array(z.string()),
-  }),
-);
-export type BrainCheck = z.infer<typeof BrainCheck>;
 
 /** Code discovery (spec §7.7): Claude reads the target repo once and writes a seed map (screens with seed_only). */
 export const CodeDiscovery = named(
@@ -726,6 +701,14 @@ export const API_ROUTES = [
     params: z.object({ name: SecretName }),
     query: z.object({ force: z.enum(['true', 'false']).default('false') }),
     response: Ok,
+  },
+  {
+    method: 'get',
+    path: v1('/metrics'),
+    operationId: 'getMetrics',
+    summary: 'One JSON snapshot for monitoring: queue by wait reason, jobs, health check statuses, storage, agents and hosts',
+    tag: 'settings',
+    response: ControlMetrics,
   },
   {
     method: 'get',

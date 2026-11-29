@@ -1,8 +1,10 @@
 // HTTP API (Hono). Every route in API_ROUTES is registered from the table: params, query and body are validated with
 // the route's zod schemas, the handler's result is parsed with the route's `response` schema, and every error is an
 // ApiError body. The agent WebSocket upgrade is handled by the Node server (see server.ts), not here.
+
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { API_PREFIX, API_ROUTES, type ApiHandlerTable, type ApiRoute, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -77,7 +79,7 @@ function requestLog(ctl: Control) {
       (c.req.header('authorization') ? 'bearer' : getCookie(c, 'roverqa_session') ? 'session' : 'anonymous');
     const extra = { request_id: id, method: c.req.method, route: routeTemplate(c), status, ms: Math.round(performance.now() - t0), caller };
     if (level === 'debug') return ctl.log('debug', 'request', extra);
-    const failed = { ...extra, error: (c.get('errorMessage') as string | undefined) ?? null };
+    const failed = { ...extra, client: clientAddress(c), error: (c.get('errorMessage') as string | undefined) ?? null };
     if (status !== 507) return ctl.log(level, 'request failed', failed);
     full.repeats++;
     const now = ctl.clock.now().getTime();
@@ -88,11 +90,20 @@ function requestLog(ctl: Control) {
   };
 }
 
+/** The peer of the TCP connection (a reverse proxy's address when there is one); null in-process (tests). */
+function clientAddress(c: Context): string | null {
+  try {
+    return getConnInfo(c).remote.address ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function errorResponse(c: Context, e: unknown, log: Control['log']): Response {
   if (e instanceof ControlError) return c.json(withId(c, e.toBody()), e.status as 400);
   // A GitHub call that no handler mapped: still a readable message, never "internal error".
-  if (e instanceof GitHubError) {
-    const mapped = githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo')!;
+  const mapped = e instanceof GitHubError ? githubControlError(e, e.path.match(/^\/repos\/([^/]+\/[^/]+)/)?.[1] ?? 'the repo') : null;
+  if (e instanceof GitHubError && mapped) {
     log('warn', 'GitHub call failed', { error: e.message });
     return c.json(withId(c, mapped.toBody()), mapped.status as 400);
   }
