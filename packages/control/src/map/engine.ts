@@ -21,11 +21,11 @@ import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
 import { deriveLayoutKey } from '../memory/identity.js';
-import { all, derivationFromRow, json, observationToRow, one, type Row, type RowOf, screenFromRow, upsert } from '../store/rows.js';
+import { all, derivationFromRow, json, observationToRow, one, type RowOf, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
-import { type Decision, type Hint, MATCHER_VERSION, MatchState, type ScreenState, sameKey } from './state.js';
+import { type Decision, type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
 import { VisualPool } from './visual-pool.js';
 
@@ -123,7 +123,7 @@ export class MapEngine {
     const cached = this.states.get(projectId);
     if (cached) return cached;
     const st = new MatchState(projectId);
-    for (const r of all<Row>(this.db, 'SELECT * FROM screens WHERE project_id = ? ORDER BY rowid', projectId)) {
+    for (const r of all<RowOf<'screens'>>(this.db, 'SELECT * FROM screens WHERE project_id = ? ORDER BY rowid', projectId)) {
       const extra = all<{ observation_id: string }>(
         this.db,
         'SELECT observation_id FROM screen_canonicals WHERE screen_id = ? ORDER BY rowid',
@@ -132,9 +132,9 @@ export class MapEngine {
       const canonicals = [...new Set([r.canonical_observation_id, ...extra].filter(Boolean) as string[])];
       st.screens.set(r.id, {
         id: r.id,
-        key: { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay },
+        key: { area: r.key_area, kind: r.key_kind as IdentityKey['kind'], overlay: r.key_overlay },
         name: r.name,
-        name_source: r.name_source,
+        name_source: r.name_source as ScreenState['name_source'],
         canonicals,
       });
       for (const c of canonicals) {
@@ -142,30 +142,34 @@ export class MapEngine {
         if (v) st.vecs.set(c, v);
         const sig = this.visualOf(c);
         if (sig) st.visuals.set(c, sig);
-        const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay, description_json FROM observations WHERE id = ?', c);
+        const k = one<Pick<RowOf<'observations'>, 'key_area' | 'key_kind' | 'key_overlay' | 'description_json'>>(
+          this.db,
+          'SELECT key_area, key_kind, key_overlay, description_json FROM observations WHERE id = ?',
+          c,
+        );
         if (k) {
-          const key: IdentityKey = { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay };
+          const key: IdentityKey = { area: k.key_area, kind: k.key_kind as IdentityKey['kind'], overlay: k.key_overlay };
           st.keys.set(c, key);
           const layout = deriveLayoutKey(JSON.parse(k.description_json), key);
           if (layout) st.layouts.set(c, layout);
         }
       }
     }
-    for (const m of all<Row>(
+    for (const m of all<RowOf<'screen_members'>>(
       this.db,
       'SELECT m.* FROM screen_members m JOIN observations o ON o.id = m.observation_id WHERE o.project_id = ?',
       projectId,
     )) {
-      st.members.set(m.observation_id, { screen_id: m.screen_id, method: m.method, similarity: m.similarity });
+      st.members.set(m.observation_id, { screen_id: m.screen_id, method: m.method as MemberState['method'], similarity: m.similarity });
     }
-    for (const p of all<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE project_id = ?', projectId)) {
+    for (const p of all<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE project_id = ?', projectId)) {
       const cand = st.screens.get(p.candidate_screen_id);
       if (!cand) continue;
       st.pairs.set(p.observation_id, {
         observation_id: p.observation_id,
         candidate_anchor_observation_id: cand.canonicals[0]!,
         similarity: p.similarity,
-        grey_zone_choice: p.grey_zone_choice,
+        grey_zone_choice: p.grey_zone_choice as UncertainPair['grey_zone_choice'],
       });
     }
     this.states.set(projectId, st);
@@ -302,11 +306,11 @@ export class MapEngine {
   }
 
   private hintOf(observationId: string): Hint | null {
-    const r = one<Row>(this.db, 'SELECT * FROM observation_hints WHERE observation_id = ?', observationId);
+    const r = one<RowOf<'observation_hints'>>(this.db, 'SELECT * FROM observation_hints WHERE observation_id = ?', observationId);
     return r
       ? {
           predicted_anchor_observation_id: r.predicted_anchor_observation_id,
-          grey_choice: r.grey_choice,
+          grey_choice: r.grey_choice as Hint['grey_choice'],
           grey_choice_anchor_observation_id: r.grey_choice_anchor_observation_id,
         }
       : null;
@@ -370,7 +374,11 @@ export class MapEngine {
         this.afterObservationAssigned(obs, drv.id);
         this.published(drv);
       });
-      const step = one<Row>(this.db, "SELECT instruction FROM steps WHERE id = ? AND tool = 'act'", obs.step_id);
+      const step = one<Pick<RowOf<'steps'>, 'instruction'>>(
+        this.db,
+        "SELECT instruction FROM steps WHERE id = ? AND tool = 'act'",
+        obs.step_id,
+      );
       if (step) await this.refreshFlowsAsync(obs.project_id, [normaliseAction(step.instruction)]);
     }
     return this.identifyResult(raw.id);
@@ -395,7 +403,9 @@ export class MapEngine {
    * text changed.
    */
   rekey(projectId: string): number {
-    const rows = all<Row>(
+    const rows = all<
+      Pick<RowOf<'observations'>, 'rowid' | 'id' | 'description_json' | 'key_area' | 'key_kind' | 'key_overlay' | 'canonical_text'>
+    >(
       this.db,
       'SELECT rowid, id, description_json, key_area, key_kind, key_overlay, canonical_text FROM observations WHERE project_id = ? AND key_version < ?',
       projectId,
@@ -654,7 +664,7 @@ export class MapEngine {
 
   /** The identify answer for a stored observation, computed from the current derived state. */
   identifyResult(observationId: string): IdentifyResult {
-    const obs = one<Row>(this.db, 'SELECT project_id FROM observations WHERE id = ?', observationId);
+    const obs = one<Pick<RowOf<'observations'>, 'project_id'>>(this.db, 'SELECT project_id FROM observations WHERE id = ?', observationId);
     if (!obs) throw notFound('observation', observationId);
     const st = this.state(obs.project_id);
     const member = st.members.get(observationId);
@@ -689,8 +699,12 @@ export class MapEngine {
   }
 
   private keyOf(observationId: string): IdentityKey {
-    const k = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM observations WHERE id = ?', observationId)!;
-    return { area: k.key_area, kind: k.key_kind, overlay: k.key_overlay };
+    const k = one<Pick<RowOf<'observations'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
+      this.db,
+      'SELECT key_area, key_kind, key_overlay FROM observations WHERE id = ?',
+      observationId,
+    )!;
+    return { area: k.key_area, kind: k.key_kind as IdentityKey['kind'], overlay: k.key_overlay };
   }
 
   private visits(screenId: string): number {
@@ -706,7 +720,7 @@ export class MapEngine {
 
   /** The agent's grey-zone vision check: a candidate, or null for "none of these". */
   async resolveGreyZone(observationId: string, choiceScreenId: string | null): Promise<RpcResult<'screen.resolve_grey_zone'>> {
-    const obs = one<Row>(this.db, 'SELECT project_id FROM observations WHERE id = ?', observationId);
+    const obs = one<Pick<RowOf<'observations'>, 'project_id'>>(this.db, 'SELECT project_id FROM observations WHERE id = ?', observationId);
     if (!obs) throw notFound('observation', observationId);
     const st = this.state(obs.project_id);
     let anchor: string | null = null;
@@ -789,7 +803,7 @@ export class MapEngine {
           ? change.groups.flat()
           : [change.anchor_observation_id];
     for (const a of anchors) {
-      const r = one<Row>(this.db, 'SELECT project_id FROM observations WHERE id = ?', a);
+      const r = one<Pick<RowOf<'observations'>, 'project_id'>>(this.db, 'SELECT project_id FROM observations WHERE id = ?', a);
       if (!r || r.project_id !== projectId) throw new ControlError('bad_request', `observation ${a} is not in project ${projectId}`);
     }
     const c: MapCorrection = {
@@ -836,12 +850,12 @@ export class MapEngine {
   }
 
   async undoCorrection(correctionId: string): Promise<MapCorrection> {
-    const r = one<Row>(this.db, 'SELECT * FROM corrections WHERE id = ?', correctionId);
+    const r = one<RowOf<'corrections'>>(this.db, 'SELECT * FROM corrections WHERE id = ?', correctionId);
     if (!r) throw notFound('correction', correctionId);
     if (r.undone_at) throw new ControlError('conflict', `correction ${correctionId} is already undone`);
     this.db.prepare('UPDATE corrections SET undone_at = ? WHERE id = ?').run(this.now(), correctionId);
     await this.rebuild(r.project_id, 'correction');
-    const u = one<Row>(this.db, 'SELECT * FROM corrections WHERE id = ?', correctionId)!;
+    const u = one<RowOf<'corrections'>>(this.db, 'SELECT * FROM corrections WHERE id = ?', correctionId)!;
     return {
       id: u.id,
       project_id: u.project_id,
@@ -854,7 +868,7 @@ export class MapEngine {
 
   /** User review of an uncertain pair: same → merge into the candidate; different → split it out. */
   async resolvePair(pairId: string, same: boolean, by: string): Promise<UncertainPair> {
-    const p = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE id = ?', pairId);
+    const p = one<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE id = ?', pairId);
     if (!p) throw notFound('uncertain pair', pairId);
     const st = this.state(p.project_id);
     const assigned = st.screenOf(p.observation_id);
@@ -895,20 +909,22 @@ export class MapEngine {
       if (st2.pairs.has(p.observation_id)) this.writePair(st2, p.observation_id, drv.id);
       this.published(drv);
     })();
-    const out = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
+    const out = one<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
     if (!out) throw notFound('uncertain pair', pairId);
     return pairFromRowStrict(out);
   }
 
   /** Undo a review decision: drop the resolution and undo the merge/split it created, so the pair is open again. */
   async reopenPair(pairId: string): Promise<UncertainPair> {
-    const p = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE id = ?', pairId);
+    const p = one<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE id = ?', pairId);
     if (!p) throw notFound('uncertain pair', pairId);
-    const res = one<Row>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', p.observation_id);
+    const res = one<RowOf<'pair_resolutions'>>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', p.observation_id);
     if (!res) throw new ControlError('conflict', `uncertain pair ${pairId} is already open`);
     this.db.prepare('DELETE FROM pair_resolutions WHERE observation_id = ?').run(p.observation_id);
-    const cor = res.correction_id ? one<Row>(this.db, 'SELECT undone_at FROM corrections WHERE id = ?', res.correction_id) : undefined;
-    if (cor && !cor.undone_at) {
+    const cor = res.correction_id
+      ? one<Pick<RowOf<'corrections'>, 'undone_at'>>(this.db, 'SELECT undone_at FROM corrections WHERE id = ?', res.correction_id)
+      : undefined;
+    if (cor && !cor.undone_at && res.correction_id) {
       // The rebuild replays without the correction and re-derives the pair (status open: no resolution row).
       await this.undoCorrection(res.correction_id);
     } else {
@@ -919,7 +935,7 @@ export class MapEngine {
         this.published(drv);
       })();
     }
-    const out = one<Row>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
+    const out = one<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
     if (!out) throw notFound('uncertain pair', pairId);
     return pairFromRowStrict(out);
   }
@@ -930,7 +946,7 @@ export class MapEngine {
   async rebuild(projectId: string, reason: Derivation['reason'] = 'manual'): Promise<Derivation> {
     this.rekey(projectId);
     const model = this.d.embedder.model;
-    const stale = all<Row>(
+    const stale = all<Pick<RowOf<'observations'>, 'rowid' | 'id' | 'canonical_text'>>(
       this.db,
       'SELECT o.rowid, o.id, o.canonical_text FROM observations o LEFT JOIN vec_observations v ON v.rowid = o.rowid WHERE o.project_id = ? AND (o.embedding_model IS NOT ? OR v.rowid IS NULL)',
       projectId,
@@ -956,7 +972,18 @@ export class MapEngine {
       drv = this.newDerivation(projectId, reason);
       const cfg = this.d.embedderConfig();
       const st = new MatchState(projectId);
-      const obsRows = all<Row>(
+      const obsRows = all<
+        Pick<
+          RowOf<'observations'>,
+          'rowid' | 'id' | 'session_id' | 'scroll_json' | 'description_json' | 'key_area' | 'key_kind' | 'key_overlay'
+        > &
+          Pick<RowOf<'observation_hints'>, 'grey_choice'> & {
+            embedding: Buffer;
+            predicted_anchor_observation_id: string | null;
+            grey_choice_anchor_observation_id: string | null;
+            visual: Buffer | null;
+          }
+      >(
         this.db,
         `SELECT o.rowid AS rowid, o.id, o.session_id, o.scroll_json, o.description_json, o.key_area, o.key_kind, o.key_overlay, v.embedding, h.predicted_anchor_observation_id,
                 h.grey_choice, h.grey_choice_anchor_observation_id, ov.signature AS visual
@@ -966,7 +993,7 @@ export class MapEngine {
           WHERE o.project_id = ? ORDER BY o.rowid`,
         projectId,
       );
-      const corrections = all<Row>(
+      const corrections = all<RowOf<'corrections'>>(
         this.db,
         'SELECT * FROM corrections WHERE project_id = ? AND undone_at IS NULL ORDER BY after_observation_rowid, created_at, id',
         projectId,
@@ -975,7 +1002,7 @@ export class MapEngine {
       const lastObsOfSession = new Map<string, string>();
       for (const r of obsRows) {
         while (ci < corrections.length && corrections[ci]!.after < r.rowid) st.applyCorrection(corrections[ci++]!.c);
-        const key: IdentityKey = { area: r.key_area, kind: r.key_kind, overlay: r.key_overlay };
+        const key: IdentityKey = { area: r.key_area, kind: r.key_kind as IdentityKey['kind'], overlay: r.key_overlay };
         const input = {
           id: r.id,
           project_id: projectId,
@@ -988,7 +1015,7 @@ export class MapEngine {
           r.predicted_anchor_observation_id || r.grey_choice
             ? {
                 predicted_anchor_observation_id: r.predicted_anchor_observation_id,
-                grey_choice: r.grey_choice,
+                grey_choice: r.grey_choice as Hint['grey_choice'],
                 grey_choice_anchor_observation_id: r.grey_choice_anchor_observation_id,
               }
             : null;
@@ -1038,12 +1065,12 @@ export class MapEngine {
   // ------------------------------------------------------------------------------------------- writers
 
   private writeScreen(st: MatchState, s: ScreenState, drvId: string): void {
-    const canon = one<Row>(
+    const canon = one<Pick<RowOf<'observations'>, 'canonical_text' | 'image_json' | 'key_area' | 'key_kind' | 'key_overlay'>>(
       this.db,
       'SELECT canonical_text, image_json, key_area, key_kind, key_overlay FROM observations WHERE id = ?',
       s.canonicals[0],
     );
-    const prev = one<Row>(this.db, 'SELECT * FROM screens WHERE id = ?', s.id);
+    const prev = one<RowOf<'screens'>>(this.db, 'SELECT * FROM screens WHERE id = ?', s.id);
     const row = {
       id: s.id,
       project_id: st.projectId,
@@ -1103,7 +1130,7 @@ export class MapEngine {
    */
   private writePair(st: MatchState, obsId: string, drvId: string): boolean {
     const p = st.pairs.get(obsId)!;
-    const res = one<Row>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', obsId);
+    const res = one<RowOf<'pair_resolutions'>>(this.db, 'SELECT * FROM pair_resolutions WHERE observation_id = ?', obsId);
     const assigned = st.screenOf(obsId);
     const candidate = st.screenOf(p.candidate_anchor_observation_id);
     if (!assigned || !candidate) return false;
@@ -1112,7 +1139,7 @@ export class MapEngine {
         this.db.prepare('DELETE FROM uncertain_pairs WHERE observation_id = ?').run(obsId);
         return false;
       }
-      const other = one<Row>(
+      const other = one<{ 1: number }>(
         this.db,
         `SELECT 1 FROM uncertain_pairs WHERE project_id = ? AND observation_id != ? AND
            ((assigned_screen_id = ? AND candidate_screen_id = ?) OR (assigned_screen_id = ? AND candidate_screen_id = ?))`,
@@ -1128,7 +1155,7 @@ export class MapEngine {
         return false;
       }
     }
-    const obs = one<Row>(this.db, 'SELECT captured_at FROM observations WHERE id = ?', obsId)!;
+    const obs = one<Pick<RowOf<'observations'>, 'captured_at'>>(this.db, 'SELECT captured_at FROM observations WHERE id = ?', obsId)!;
     upsert(this.db, 'uncertain_pairs', {
       id: hashId('uncertainPair', st.projectId, obsId),
       project_id: st.projectId,
@@ -1156,7 +1183,7 @@ export class MapEngine {
          has_unseen_scroll=?, derivation_id=? WHERE id=?`,
     );
     for (const id of new Set(screenIds)) {
-      const rows = q.all(id) as Row[];
+      const rows = q.all(id) as Pick<RowOf<'observations'>, 'step_id' | 'captured_at' | 'scroll_json' | 'description_json'>[];
       const stepIds = new Set<string>();
       const bands = new Set<number>();
       let first: string | null = null;
@@ -1199,19 +1226,19 @@ export class MapEngine {
     const touched = new Map<string, { project_id: string; from: string; action: string }>();
     const mark = (project_id: string, from: string, action: string) => touched.set(`${from}\u0000${action}`, { project_id, from, action });
     for (const sid of stepIds) {
-      const old = one<Row>(this.db, 'SELECT * FROM step_edges WHERE step_id = ?', sid);
+      const old = one<RowOf<'step_edges'>>(this.db, 'SELECT * FROM step_edges WHERE step_id = ?', sid);
       if (old) {
         mark(old.project_id, old.from_screen_id, old.action);
         this.db.prepare('DELETE FROM step_edges WHERE step_id = ?').run(sid);
       }
-      const r = one<Row>(this.db, 'SELECT * FROM steps WHERE id = ?', sid);
+      const r = one<RowOf<'steps'>>(this.db, 'SELECT * FROM steps WHERE id = ?', sid);
       if (!r || r.tool !== 'act') continue;
       const obsIds: string[] = JSON.parse(r.observation_ids_json);
       const screens = obsIds.map((o) => this.screenOfObs(o)).filter((s): s is string => !!s);
       if (screens.length === 0) continue;
       let from: string | null = null;
       const prevSteps = this.db.prepare('SELECT observation_ids_json FROM steps WHERE session_id = ? AND seq < ? ORDER BY seq DESC');
-      for (const p of prevSteps.iterate(r.session_id, r.seq) as Iterable<Row>) {
+      for (const p of prevSteps.iterate(r.session_id, r.seq) as Iterable<Pick<RowOf<'steps'>, 'observation_ids_json'>>) {
         from = this.lastScreenOfStep(JSON.parse(p.observation_ids_json));
         if (from) break;
       }
@@ -1243,14 +1270,14 @@ export class MapEngine {
   /** Transitions for (from, action) = aggregate of the step edges with that key. */
   private refreshTransitions(projectId: string, from: string, action: string, drvId: string): void {
     this.db.prepare('DELETE FROM transitions WHERE project_id = ? AND from_screen_id = ? AND action = ?').run(projectId, from, action);
-    const edges = all<Row>(
+    const edges = all<RowOf<'step_edges'>>(
       this.db,
       'SELECT * FROM step_edges WHERE project_id = ? AND from_screen_id = ? AND action = ? ORDER BY started_at, step_id',
       projectId,
       from,
       action,
     );
-    const byTo = new Map<string, Row[]>();
+    const byTo = new Map<string, RowOf<'step_edges'>[]>();
     for (const e of edges) byTo.set(e.to_screen_id, [...(byTo.get(e.to_screen_id) ?? []), e]);
     const outcomes = byTo.size;
     for (const [to, es] of byTo) {
@@ -1280,7 +1307,7 @@ export class MapEngine {
   private flowCandidates(
     projectId: string,
   ): { step_id: string; session_id: string; started_at: string; intent: string; screens: string[]; kinds: string[] }[] {
-    return all<Row>(
+    return all<Pick<RowOf<'step_edges'>, 'step_id' | 'session_id' | 'started_at' | 'action' | 'path_json'>>(
       this.db,
       `SELECT e.step_id, e.session_id, e.started_at, e.action, e.path_json FROM step_edges e JOIN steps s ON s.id = e.step_id
         WHERE e.project_id = ? ORDER BY s.rowid`,
@@ -1375,7 +1402,9 @@ export class MapEngine {
         });
       }
     }
-    const existing = new Map(all<Row>(this.db, 'SELECT rowid, * FROM flows WHERE project_id = ?', projectId).map((r) => [r.id, r]));
+    const existing = new Map(
+      all<RowOf<'flows'>>(this.db, 'SELECT rowid, * FROM flows WHERE project_id = ?', projectId).map((r) => [r.id, r]),
+    );
     const keep = new Set(flows.map((f) => f.id));
     for (const [id, r] of existing) {
       if (keep.has(id)) continue;
@@ -1394,7 +1423,7 @@ export class MapEngine {
         session_ids_json: json(f.sessions),
       };
       if (prev) {
-        const changed = Object.entries(row).some(([k, v]) => prev[k] !== v);
+        const changed = Object.entries(row).some(([k, v]) => prev[k as keyof typeof row] !== v);
         if (changed) {
           this.db
             .prepare(
@@ -1472,7 +1501,7 @@ function dedupeConsecutive(xs: string[]): string[] {
   return xs.filter((x, i) => i === 0 || xs[i - 1] !== x);
 }
 
-function pairFromRowStrict(r: Row): UncertainPair {
+function pairFromRowStrict(r: RowOf<'uncertain_pairs'>): UncertainPair {
   return {
     id: r.id,
     project_id: r.project_id,
@@ -1480,8 +1509,8 @@ function pairFromRowStrict(r: Row): UncertainPair {
     candidate_screen_id: r.candidate_screen_id,
     assigned_screen_id: r.assigned_screen_id,
     similarity: r.similarity,
-    grey_zone_choice: r.grey_zone_choice,
-    status: r.status,
+    grey_zone_choice: r.grey_zone_choice as UncertainPair['grey_zone_choice'],
+    status: r.status as UncertainPair['status'],
     resolution_correction_id: r.resolution_correction_id,
     created_at: r.created_at,
     derivation_id: r.derivation_id,

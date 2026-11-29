@@ -22,7 +22,7 @@ import type { Db } from '../db/migrate.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
 import { readProject } from '../store/projects.js';
-import { all, jobFromRow, json, one, type Row, type RowOf } from '../store/rows.js';
+import { all, jobFromRow, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -46,6 +46,7 @@ type ShortlistParams = z.output<typeof SteerShortlistParams>;
 type ShortlistResult = z.output<typeof SteerShortlistResult>;
 type PickParams = z.output<typeof SteerPickParams>;
 type PickResult = z.output<typeof SteerPickResult>;
+type PickRow = Pick<RowOf<'picks'>, 'id' | 'job_id' | 'kind' | 'created_at'>;
 
 /** Findings the brief lists so the brain doesn't report duplicates. */
 const OPEN_SUSPECT_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
@@ -235,8 +236,8 @@ export class Steering {
     return mergeAreas(out);
   }
 
-  private activeTargetClaims(projectId: string): Row[] {
-    return all<Row>(
+  private activeTargetClaims(projectId: string): RowOf<'claims'>[] {
+    return all<RowOf<'claims'>>(
       this.db,
       'SELECT * FROM claims WHERE project_id = ? AND released_at IS NULL AND expires_at > ? ORDER BY created_at',
       projectId,
@@ -328,7 +329,7 @@ export class Steering {
     const job = this.job(p.job_id);
     if (!job.agent_id) throw new ControlError('conflict', `job ${p.job_id} has no agent`);
     const list = p.shortlist_id
-      ? one<Row>(this.db, 'SELECT * FROM shortlists WHERE id = ? AND job_id = ?', p.shortlist_id, job.id)
+      ? one<RowOf<'shortlists'>>(this.db, 'SELECT * FROM shortlists WHERE id = ? AND job_id = ?', p.shortlist_id, job.id)
       : undefined;
     if (p.shortlist_id && !list) throw notFound('shortlist', p.shortlist_id);
     let kind: PickResult['kind'];
@@ -414,7 +415,12 @@ export class Steering {
 
   /** `claim.renew`: extend the lease while the agent still works on the target. Expired or released: not renewed. */
   renewClaim(p: z.output<typeof ClaimRenewParams>): z.output<typeof ClaimRenewResult> {
-    const c = one<Row>(this.db, 'SELECT * FROM claims WHERE id = ? AND released_at IS NULL AND expires_at > ?', p.claim_id, this.now());
+    const c = one<RowOf<'claims'>>(
+      this.db,
+      'SELECT * FROM claims WHERE id = ? AND released_at IS NULL AND expires_at > ?',
+      p.claim_id,
+      this.now(),
+    );
     if (!c) return { renewed: false, expires_at: null };
     const expires_at = new Date(this.clock.now().getTime() + this.settings.get().timeouts.claim_lease_ms).toISOString();
     this.db.prepare('UPDATE claims SET expires_at = ? WHERE id = ?').run(expires_at, c.id);
@@ -468,7 +474,7 @@ export class Steering {
       projectId,
       ...OPEN_SUSPECT_STATUSES,
     ).map((f) => (f.name ? `${f.title} (${f.name})` : f.title));
-    const others = all<Row>(
+    const others = all<{ id: string; agent: string }>(
       this.db,
       `SELECT j.id, a.name AS agent FROM jobs j JOIN agents a ON a.id = j.agent_id
         WHERE j.project_id = ? AND j.id != ? AND j.status IN (${ACTIVE_JOB_STATUSES.map(() => '?').join(',')}) ORDER BY a.name`,
@@ -477,7 +483,11 @@ export class Steering {
       ...ACTIVE_JOB_STATUSES,
     );
     const other_agents = others.map((o) => {
-      const pick = one<Row>(this.db, 'SELECT area, description FROM picks WHERE job_id = ? ORDER BY created_at DESC LIMIT 1', o.id);
+      const pick = one<Pick<RowOf<'picks'>, 'area' | 'description'>>(
+        this.db,
+        'SELECT area, description FROM picks WHERE job_id = ? ORDER BY created_at DESC LIMIT 1',
+        o.id,
+      );
       const last = [...this.areaSteps([o.id]).entries()].sort((a, b) => b[1] - a[1])[0];
       return { agent: o.agent as string, area: pick?.area ?? last?.[0] ?? null, target: pick?.description ?? null };
     });
@@ -557,8 +567,8 @@ export class Steering {
     const area_shares = shares(mergeAreas(rawTotal));
 
     // Findings are attributed to the job's latest pick made before the finding was reported.
-    const picks = all<Row>(this.db, 'SELECT id, job_id, kind, created_at FROM picks WHERE run_id = ? ORDER BY created_at, id', runId);
-    const findings = all<Row>(
+    const picks = all<PickRow>(this.db, 'SELECT id, job_id, kind, created_at FROM picks WHERE run_id = ? ORDER BY created_at, id', runId);
+    const findings = all<Pick<RowOf<'findings'>, 'reported_at'> & Pick<RowOf<'sessions'>, 'job_id'>>(
       this.db,
       `SELECT f.reported_at, s.job_id FROM jobs j JOIN sessions s ON s.job_id = j.id JOIN findings f ON f.reported_session_id = s.id
         WHERE j.run_id = ? AND f.duplicate_of IS NULL`,
@@ -567,7 +577,7 @@ export class Steering {
     const perKind = new Map<string, { picks: number; findings: number }>(
       (['shortlist', 'random', 'override', 'free'] as const).map((k) => [k, { picks: 0, findings: 0 }]),
     );
-    const picksOf = new Map<string, Row[]>();
+    const picksOf = new Map<string, PickRow[]>();
     for (const p of picks) {
       perKind.get(p.kind)!.picks++;
       picksOf.set(p.job_id, [...(picksOf.get(p.job_id) ?? []), p]);

@@ -11,7 +11,7 @@
 import { type Finding, type FindingStatus, findingKind, type SubStep } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { cosine, type Embedder, vecToBlob } from '../embedder/index.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 
 /** Findings a new report can be a duplicate of. */
 export const DEDUPE_TARGET_STATUSES: readonly FindingStatus[] = ['reproduced', 'confirmed', 'filed'];
@@ -46,13 +46,21 @@ export class Dedupe {
 
   private screenLabel(f: Finding): string {
     if (!f.screen_id) return 'unknown screen';
-    const s = one<Row>(this.db, 'SELECT name, key_area, key_kind, key_overlay FROM screens WHERE id = ?', f.screen_id);
+    const s = one<Pick<RowOf<'screens'>, 'name' | 'key_area' | 'key_kind' | 'key_overlay'>>(
+      this.db,
+      'SELECT name, key_area, key_kind, key_overlay FROM screens WHERE id = ?',
+      f.screen_id,
+    );
     return s ? `${s.key_area} ${s.key_kind}${s.key_overlay ? ` ${s.key_overlay}` : ''}` : 'unknown screen';
   }
 
   private identity(f: Finding): string | null {
     if (!f.screen_id) return null;
-    const s = one<Row>(this.db, 'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?', f.screen_id);
+    const s = one<Pick<RowOf<'screens'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
+      this.db,
+      'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?',
+      f.screen_id,
+    );
     return s ? `${s.key_area}|${s.key_kind}|${s.key_overlay ?? ''}` : null;
   }
 
@@ -99,7 +107,7 @@ export class Dedupe {
   ): Promise<DedupeMatch | null> {
     const marks = (xs: readonly FindingStatus[]) => xs.map(() => '?').join(',');
     const earlier = '(reported_at < ? OR (reported_at = ? AND id < ?))';
-    const cands = all<Row>(
+    const cands = all<Pick<RowOf<'findings'>, 'id'>>(
       this.db,
       `SELECT id FROM findings WHERE project_id = ? AND id != ?
          AND ((status IN (${marks(targets)}) AND ${earlier})${later.length ? ` OR (status IN (${marks(later)}) AND NOT ${earlier})` : ''})

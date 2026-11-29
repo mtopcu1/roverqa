@@ -45,7 +45,7 @@ import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
 import type { RawStore } from '../store/raw.js';
-import { all, json, one, type Row } from '../store/rows.js';
+import { all, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -433,7 +433,11 @@ export function replayVerdict(results: readonly AttemptResult[], need: number): 
 export function analysisSteps(db: Db, steps: Step[], triggerId: string): AnalysisStep[] {
   const desc = (obsId: string | undefined): { d: ScreenDescription | null; scroll: ScrollState | null } => {
     if (!obsId) return { d: null, scroll: null };
-    const r = one<Row>(db, 'SELECT description_json, scroll_json FROM observations WHERE id = ?', obsId);
+    const r = one<Pick<RowOf<'observations'>, 'description_json' | 'scroll_json'>>(
+      db,
+      'SELECT description_json, scroll_json FROM observations WHERE id = ?',
+      obsId,
+    );
     return r ? { d: JSON.parse(r.description_json), scroll: r.scroll_json ? JSON.parse(r.scroll_json) : null } : { d: null, scroll: null };
   };
   const ms = (a: string, b: string) => Math.max(0, Date.parse(b) - Date.parse(a));

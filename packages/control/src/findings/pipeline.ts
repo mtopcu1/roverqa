@@ -24,7 +24,7 @@ import {
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import { findingFromRow } from '../store/findings.js';
-import { all, jobFromRow, one, type Row, type RowOf } from '../store/rows.js';
+import { all, jobFromRow, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 
@@ -160,14 +160,16 @@ export class PipelineView {
   }
 
   private attemptsOf(jobId: string): PipelineAttempt[] {
-    return all<Row>(this.d.db, 'SELECT * FROM repro_attempts WHERE job_id = ? AND ended_at IS NOT NULL ORDER BY started_at, id', jobId).map(
-      (a, i) => ({
-        index: a.attempt_index != null ? a.attempt_index + 1 : i + 1,
-        outcome: a.outcome,
-        reason: a.reason ?? a.note ?? null,
-        ended_at: a.ended_at,
-      }),
-    );
+    return all<RowOf<'repro_attempts'>>(
+      this.d.db,
+      'SELECT * FROM repro_attempts WHERE job_id = ? AND ended_at IS NOT NULL ORDER BY started_at, id',
+      jobId,
+    ).map((a, i) => ({
+      index: a.attempt_index != null ? a.attempt_index + 1 : i + 1,
+      outcome: a.outcome as PipelineAttempt['outcome'],
+      reason: a.reason ?? a.note ?? null,
+      ended_at: a.ended_at,
+    }));
   }
 
   /**
@@ -274,7 +276,7 @@ export class PipelineView {
 
   /** Findings with a queued job, in queue order (by their first queued job), with their priority. */
   private queuedFindings(projectId: string): { id: string; priority: number }[] {
-    const rows = all<Row>(
+    const rows = all<{ id: string; priority: number }>(
       this.d.db,
       `SELECT j.finding_id AS id, f.priority AS priority FROM jobs j JOIN findings f ON f.id = j.finding_id
        WHERE j.project_id = ? AND j.status = 'queued' ORDER BY j.priority DESC, j.created_at, j.id`,

@@ -17,12 +17,12 @@ import type {
   UsageRecord,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import type { RowOf } from './row-types.gen.js';
+import type { RowOf, TableRows } from './row-types.gen.js';
 
 export type { RowOf, TableRows } from './row-types.gen.js';
 
-// biome-ignore lint/suspicious/noExplicitAny: SQLite rows are untyped.
-export type Row = Record<string, any>;
+/** Columns a mapper writes (upsert leaves the others as stored); a misspelled or dropped column is a type error. */
+export type RowWrite<T extends keyof TableRows> = Partial<Omit<RowOf<T>, 'rowid'>>;
 
 const j = <T>(s: string | null | undefined): T => (s == null ? (null as T) : (JSON.parse(s) as T));
 const b = (x: number | null | undefined): boolean => x === 1;
@@ -89,7 +89,7 @@ export const runFromRow = (r: RowOf<'runs'>): Run => ({
   end_reason: r.end_reason as Run['end_reason'],
   report: j(r.report_json),
 });
-export const runToRow = (x: Run): Row => ({
+export const runToRow = (x: Run): RowWrite<'runs'> => ({
   id: x.id,
   project_id: x.project_id,
   status: x.status,
@@ -121,7 +121,7 @@ export const jobFromRow = (r: RowOf<'jobs'>): Job => ({
   ...(r.priority ? { priority: r.priority } : {}),
   ...(r.app_instance_json ? { app_instance: j(r.app_instance_json) } : {}),
 });
-export const jobToRow = (x: Job): Row => ({
+export const jobToRow = (x: Job): RowWrite<'jobs'> => ({
   id: x.id,
   project_id: x.project_id,
   run_id: x.run_id,
@@ -155,7 +155,7 @@ export const sessionFromRow = (r: RowOf<'sessions'>): AgentSession => ({
     ? {}
     : { started_fresh: r.started_fresh === 1, app_reset_at: r.app_reset_at ?? null, app_instance_id: r.app_instance_id ?? null }),
 });
-export const sessionToRow = (x: AgentSession): Row => ({
+export const sessionToRow = (x: AgentSession): RowWrite<'sessions'> => ({
   id: x.id,
   job_id: x.job_id,
   agent_id: x.agent_id,
@@ -193,7 +193,7 @@ export const stepFromRow = (r: RowOf<'steps'>): Step => ({
   result: j(r.result_json),
   vision_tokens: j(r.vision_tokens_json),
 });
-export const stepToRow = (x: Step): Row => ({
+export const stepToRow = (x: Step): RowWrite<'steps'> => ({
   id: x.id,
   project_id: x.project_id,
   run_id: x.run_id,
@@ -236,7 +236,7 @@ export const observationFromRow = (r: RowOf<'observations'>): ScreenObservation 
   scroll: j(r.scroll_json),
   build_id: r.build_id,
 });
-export const observationToRow = (x: ScreenObservation, embeddingModel: string | null): Row => ({
+export const observationToRow = (x: ScreenObservation, embeddingModel: string | null): RowWrite<'observations'> => ({
   id: x.id,
   project_id: x.project_id,
   session_id: x.session_id,

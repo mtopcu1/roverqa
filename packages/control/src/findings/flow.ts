@@ -32,7 +32,7 @@ import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
 import { findingFromRow } from '../store/findings.js';
 import type { RawStore } from '../store/raw.js';
-import { all, one, type Row, type RowOf } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
@@ -126,7 +126,7 @@ export class FindingsPipeline implements FindingsFlow {
       // A filed finding's issue follows the analysis: same issue, shorter steps (docs/issue-format.md).
       onDone: (f) => this.serial(f.id, () => this.updateIssueRepro(f.id)),
     });
-    for (const p of all<Row>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
+    for (const p of all<Pick<RowOf<'projects'>, 'id'>>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
   }
 
   private log(level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
@@ -603,7 +603,7 @@ export class FindingsPipeline implements FindingsFlow {
     const project = this.d.store.project(projectId);
     if (!project.github) return out;
     await this.d.filer.assertReady(project);
-    const rows = all<Row>(
+    const rows = all<Pick<RowOf<'findings'>, 'id'>>(
       this.d.db,
       "SELECT id FROM findings WHERE project_id = ? AND status = 'filed' AND issue_json IS NOT NULL ORDER BY updated_at",
       projectId,
@@ -681,13 +681,16 @@ export class FindingsPipeline implements FindingsFlow {
     }
     for (const r of all<{ id: string }>(this.d.db, 'SELECT id FROM findings WHERE pending_verdict_json IS NOT NULL'))
       await each(r.id, 'a stored verdict', () => this.applyVerdict(r.id));
-    for (const r of all<Row>(this.d.db, "SELECT id, updated_at FROM findings WHERE status = 'reproduced'")) {
+    for (const r of all<Pick<RowOf<'findings'>, 'id' | 'updated_at'>>(
+      this.d.db,
+      "SELECT id, updated_at FROM findings WHERE status = 'reproduced'",
+    )) {
       if (Date.parse(r.updated_at) > cutoff) continue;
       await each(r.id, 'confirming a reproduced finding', async () => {
         if (this.f.get(r.id).status === 'reproduced') await this.confirmReproduced(r.id);
       });
     }
-    const orphans = all<Row>(
+    const orphans = all<Pick<RowOf<'findings'>, 'id' | 'updated_at'>>(
       this.d.db,
       `SELECT f.id, f.updated_at FROM findings f
        WHERE f.status IN ('repro_queued', 'repro_running') AND f.pending_verdict_json IS NULL
@@ -731,7 +734,7 @@ export class FindingsPipeline implements FindingsFlow {
     const cutoff = this.d.clock.now().getTime() - policy.retry_unconfirmed_after_hours * 3_600_000;
     // The wait counts from the verdict (the move into the current status), not from the row's last change: a new
     // sighting joining the cluster, an issue comment or a patch would otherwise push the retry back every time.
-    const rows = all<Row>(
+    const rows = all<{ id: string; since: string }>(
       this.d.db,
       `SELECT f.id, COALESCE(
            (SELECT MAX(e.at) FROM finding_events e WHERE e.finding_id = f.id AND e.to_status = f.status), f.updated_at

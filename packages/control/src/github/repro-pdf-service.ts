@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { directPath, evidenceSteps, type Finding, fullPathAppendix, type ImageRef, type ProjectConfig } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { issueContext } from '../findings/issue-context.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from './repro-pdf.js';
 
 /** PDFs kept in memory (the newest; each is a few hundred KB to a few MB). */
@@ -92,9 +92,17 @@ export class ReproPdfService {
   private sessionShots(f: Finding): (ImageRef | null)[] {
     const last = f.repro_attempts.at(-1);
     if (!last) return [];
-    const session = one<Row>(this.d.db, 'SELECT id FROM sessions WHERE job_id = ? ORDER BY idx LIMIT 1', last.job_id);
+    const session = one<Pick<RowOf<'sessions'>, 'id'>>(
+      this.d.db,
+      'SELECT id FROM sessions WHERE job_id = ? ORDER BY idx LIMIT 1',
+      last.job_id,
+    );
     if (!session) return [];
-    return all<Row>(this.d.db, 'SELECT tool, screenshot_after_json FROM steps WHERE session_id = ? ORDER BY seq', session.id)
+    return all<Pick<RowOf<'steps'>, 'tool' | 'screenshot_after_json'>>(
+      this.d.db,
+      'SELECT tool, screenshot_after_json FROM steps WHERE session_id = ? ORDER BY seq',
+      session.id,
+    )
       .filter((r) => r.tool !== 'look')
       .map((r) => (r.screenshot_after_json ? (JSON.parse(r.screenshot_after_json) as ImageRef) : null));
   }
@@ -102,7 +110,15 @@ export class ReproPdfService {
   private thumbs(path: Finding['repro_path']): Map<string, ImageRef> {
     const ids = [...new Set(path.map((p) => p.expected_screen_id).filter((x): x is string => !!x))];
     if (!ids.length) return new Map();
-    const rows = all<Row>(this.d.db, `SELECT id, thumbnail_json FROM screens WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
-    return new Map(rows.filter((r) => r.thumbnail_json).map((r) => [r.id as string, JSON.parse(r.thumbnail_json) as ImageRef]));
+    const rows = all<Pick<RowOf<'screens'>, 'id' | 'thumbnail_json'>>(
+      this.d.db,
+      `SELECT id, thumbnail_json FROM screens WHERE id IN (${ids.map(() => '?').join(',')})`,
+      ...ids,
+    );
+    return new Map(
+      rows
+        .filter((r): r is { id: string; thumbnail_json: string } => !!r.thumbnail_json)
+        .map((r) => [r.id as string, JSON.parse(r.thumbnail_json) as ImageRef]),
+    );
   }
 }

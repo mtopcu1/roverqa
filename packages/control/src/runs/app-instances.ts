@@ -18,7 +18,7 @@ import {
 import type { Db } from '../db/migrate.js';
 import type { FetchFn } from '../health/checks.js';
 import type { RawStore } from '../store/raw.js';
-import { all, one, type Row } from '../store/rows.js';
+import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { conflict, notFound } from '../util/errors.js';
 
@@ -69,12 +69,12 @@ export class AppInstances {
   /** Active jobs holding an instance, by instance key (URL). */
   holders(): Map<string, Holder> {
     const out = new Map<string, Holder>();
-    for (const r of all<Row>(
+    for (const r of all<Pick<RowOf<'jobs'>, 'id' | 'kind' | 'agent_id' | 'run_id'> & { app_instance_json: string }>(
       this.d.db,
       `SELECT id, kind, agent_id, run_id, app_instance_json FROM jobs WHERE status IN ${HOLDING_SQL} AND app_instance_json IS NOT NULL`,
     )) {
       const instance = JSON.parse(r.app_instance_json) as JobAppInstance;
-      out.set(appInstanceKey(instance.url), { id: r.id, kind: r.kind, agent_id: r.agent_id, run_id: r.run_id, instance });
+      out.set(appInstanceKey(instance.url), { id: r.id, kind: r.kind as Job['kind'], agent_id: r.agent_id, run_id: r.run_id, instance });
     }
     return out;
   }
@@ -94,7 +94,7 @@ export class AppInstances {
     });
     const waiting =
       instances.length > 0 && instances.every((i) => i.job)
-        ? all<Row>(this.d.db, "SELECT id FROM jobs WHERE project_id = ? AND status = 'queued'", projectId).length
+        ? all<Pick<RowOf<'jobs'>, 'id'>>(this.d.db, "SELECT id FROM jobs WHERE project_id = ? AND status = 'queued'", projectId).length
         : 0;
     return { mode: p.target.app_mode ?? 'at_url', instances, waiting_jobs: waiting };
   }
@@ -200,7 +200,7 @@ export class AppInstances {
     if (!this.d.onLost) return;
     const cutoff = this.d.clock.now().getTime() - (this.d.lostAfterMs ?? LOST_AGENT_MS);
     const minutes = Math.round((this.d.lostAfterMs ?? LOST_AGENT_MS) / 60_000);
-    for (const j of all<Row>(
+    for (const j of all<Pick<RowOf<'jobs'>, 'id' | 'app_instance_json'> & { agent_id: string; since: string }>(
       this.d.db,
       // An offline agent that never sent a heartbeat counts from when its job started.
       `SELECT j.id, j.agent_id, j.app_instance_json, COALESCE(a.last_heartbeat_at, j.started_at, j.created_at) AS since

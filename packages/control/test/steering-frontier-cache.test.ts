@@ -4,7 +4,7 @@
 import type { ElementOutcome } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Steering } from '../src/steering/steering.js';
-import { all, one, type Row, upsert } from '../src/store/rows.js';
+import { all, one, type RowOf, upsert } from '../src/store/rows.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -30,7 +30,7 @@ const observationCount = () => one<{ n: number }>(t.ctl.db, 'SELECT COUNT(*) AS 
 /** Copy every observation that has a screen `n` times (same session, same screen), as a long history would. */
 function growObservations(n: number, tag = 'g') {
   const db = t.ctl.db;
-  const rows = all<Row>(
+  const rows = all<RowOf<'observations'> & { m_screen: string; m_method: string; m_sim: number | null; m_drv: string }>(
     db,
     'SELECT o.*, m.screen_id AS m_screen, m.method AS m_method, m.similarity AS m_sim, m.derivation_id AS m_drv FROM observations o JOIN screen_members m ON m.observation_id = o.id',
   );
