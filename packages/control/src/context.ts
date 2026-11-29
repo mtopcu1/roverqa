@@ -62,7 +62,10 @@ export interface ControlOptions {
   helloTimeoutMs?: number;
   /** claude CLI used by the brain check. Default: ROVERQA_CLAUDE_BIN or `claude`. */
   claudeBin?: string;
-  /** GitHub API transport for the findings flow (tests inject a mock; default: global fetch). */
+  /**
+   * GitHub API transport and base URL for every GitHub call (issue filing, the app setup routes, status, the Health
+   * check). Tests inject a mock. Default: the global fetch and https://api.github.com.
+   */
   githubFetch?: FetchLike;
   githubApiBase?: string;
   /**
@@ -84,8 +87,6 @@ export interface ControlOptions {
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
   validateClaudeToken?: ClaudeTokenValidator;
-  /** GitHub API base for the token check. */
-  githubApi?: string;
 }
 
 export class Control {
@@ -159,10 +160,9 @@ export class Control {
       (m) => this.log('warn', m),
       opts.env ?? process.env,
     );
-    const githubFetch = opts.githubFetch ?? (fetch as unknown as FetchLike);
     this.githubTokens = new GitHubTokenProvider({
       secrets: this.secrets,
-      fetch: githubFetch,
+      fetch: opts.githubFetch ?? (fetch as unknown as FetchLike),
       apiBase: opts.githubApiBase ?? 'https://api.github.com',
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
@@ -220,7 +220,7 @@ export class Control {
       policy: () => this.settings.get().findings,
       filer: new IssueFiler({
         // GitHub App installation token when one is connected, else the project's PAT (github/token.ts).
-        ...this.githubTokens.filerDeps(githubFetch),
+        github: this.githubTokens,
         readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
         now: () => this.clock.now(),
         reproPdf: (f) =>
@@ -228,7 +228,6 @@ export class Control {
             this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
             throw e;
           }),
-        ...(opts.githubApiBase ? { apiBase: opts.githubApiBase } : {}),
       }),
       tick: () => this.runs.tick(),
       log: this.log,
@@ -330,7 +329,6 @@ export class Control {
         version: controlVersion(),
         fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
         validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin),
-        githubApi: opts.githubApi ?? 'https://api.github.com',
         githubTokens: this.githubTokens,
       },
       this.store,

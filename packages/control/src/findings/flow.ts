@@ -602,7 +602,7 @@ export class FindingsPipeline implements FindingsFlow {
     const out: IssueSyncResult = { checked: 0, intended: 0, finished: 0, errors: [] };
     const project = this.d.store.project(projectId);
     if (!project.github) return out;
-    this.d.filer.assertReady(project);
+    await this.d.filer.assertReady(project);
     const rows = all<Row>(
       this.d.db,
       "SELECT id FROM findings WHERE project_id = ? AND status = 'filed' AND issue_json IS NOT NULL ORDER BY updated_at",
