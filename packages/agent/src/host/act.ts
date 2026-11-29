@@ -9,7 +9,6 @@ import {
   type ResponseTiming,
   type SubStep,
   type Timeouts,
-  type UsageRecord,
 } from '@roverqa/shared';
 import type { BrowserAction } from '../explore/actions.js';
 import { type ChangeClass, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
@@ -30,10 +29,9 @@ import { inputMoment, watchForChange } from '../runtime/response-probe.js';
 import { hostLoad } from '../util/load.js';
 import { checkSymptom } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
-import type { Shot, StepDraft } from './steps.js';
+import type { Shot, StepDraft, StepRecorder } from './steps.js';
 
 type Location = McpToolOutput<'look'>['location'];
-type Tokens = { input: number; output: number };
 
 /** The timeouts an act runs under. `grace_ms` missing = no grace period. */
 export type ActTimeouts = Pick<Timeouts, 'act_ms' | 'settle_ms'> & Partial<Pick<Timeouts, 'grace_ms' | 'slow_response_ms'>>;
@@ -55,8 +53,8 @@ export interface ActPipelineDeps {
   /** A masked screenshot kept in memory only. */
   peek(): Promise<Shot>;
   store(shot: Shot): void;
-  usage(draft: StepDraft, purpose: UsageRecord['purpose'], tokens: Tokens, ms: number, calls?: number): void;
-  count(name: string): void;
+  /** Where the act records its vision usage and counters: on the step in progress. */
+  steps: Pick<StepRecorder, 'usage' | 'count'>;
   /** Identify navigating plan screenshots and attach them to their sub-steps. */
   planShots(draft: StepDraft, mapped: MappedSubSteps, refHash: string, offset: number): Promise<{ passed: Location[]; refHash: string }>;
 }
@@ -137,7 +135,7 @@ export class ActPipeline {
     // idle after an action before it returns, and planShots below may call the vision model.
     const actReturned = this.d.now();
     const zero = inputMoment(outcome, actStart, actReturned);
-    if (outcome.mapped.tokens.calls) this.d.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
+    if (outcome.mapped.tokens.calls) this.d.steps.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
     const planned = await this.d.planShots(draft, outcome.mapped, perceptualHash(before.png), 0);
     const actEnd = this.d.now();
     if (this.d.timeouts.settle_ms > 0) await this.d.sleep(this.d.timeouts.settle_ms);
@@ -200,7 +198,7 @@ export class ActPipeline {
    * after the act have passed; the first changed frame becomes the act's after-screenshot.
    */
   private async graceCheck(r: Running, before: Shot, zero: number, actEnd: number): Promise<void> {
-    this.d.count('grace_used');
+    this.d.steps.count('grace_used');
     const g = await watchForChange({
       now: () => this.d.now(),
       sleep: (ms) => this.d.sleep(ms),
@@ -218,7 +216,7 @@ export class ActPipeline {
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
     r.response = this.timing(r, 'within_grace', g.responseMs, true);
-    this.d.count('grace_changed');
+    this.d.steps.count('grace_changed');
   }
 
   /** The deep-locate retry. Its sub-steps follow the first try's; the response says whether it hit the same element. */
@@ -229,7 +227,7 @@ export class ActPipeline {
     const offset = r.substeps.length;
     for (const sub of second.mapped.substeps) r.substeps.push({ ...sub, index: sub.index + offset });
     r.actMs += second.ms;
-    if (second.mapped.tokens.calls) this.d.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
+    if (second.mapped.tokens.calls) this.d.steps.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
     const shifted = { ...second.mapped, substeps: r.substeps.slice(offset) };
     const more = await this.d.planShots(draft, shifted, r.refHash, offset);
     r.passedThrough = [...r.passedThrough, ...more.passed];
@@ -249,7 +247,7 @@ export class ActPipeline {
   /** Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1). */
   async cheapCheck(draft: StepDraft, after: Shot, target: { screenId: string; name: string }): Promise<CheapCheck> {
     const a = await checkSymptom(this.d.vision, after.png, `Is this the "${target.name}" screen of the app?`);
-    this.d.usage(draft, 'symptom_check', a.usage, a.ms);
+    this.d.steps.usage(draft, 'symptom_check', a.usage, a.ms);
     return { ok: a.answer === 'yes', note: a.explanation, target };
   }
 
@@ -275,7 +273,7 @@ export class ActPipeline {
           afterPng: r.after.png,
           changedBox: r.diff.box ? padRect(r.diff.box, 24, this.d.hands.viewport) : null,
         });
-    if (v.vision) this.d.usage(draft, 'symptom_check', v.vision.usage, v.vision.ms);
+    if (v.vision) this.d.steps.usage(draft, 'symptom_check', v.vision.usage, v.vision.ms);
     const response = r.response;
     const verification: ActVerification = response ? { ...v.verification, response } : v.verification;
     if (r.firstTry && response?.reaction === 'second_click') {

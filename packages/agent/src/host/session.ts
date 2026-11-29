@@ -17,9 +17,8 @@ import {
   type ScreenDescription,
   type ScreenElement,
   type ScreenObservation,
-  Step,
+  type Step,
   type SubStep,
-  type UsageRecord,
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import type { SessionJournal } from '../brain/reset.js';
@@ -31,13 +30,12 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
-import { maskAgentText, maskAppText, maskNullable } from '../masking/credentials.js';
+import { maskAppText } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
 import { describeActions } from '../runtime/dump.js';
 import type { Hands } from '../runtime/hands.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
-import { usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
@@ -131,7 +129,7 @@ type Landing =
 
 export class SessionHost {
   /** Step numbers, the latest step and screenshot, the last act and the walk-back history. */
-  private readonly steps = new StepRecorder();
+  private readonly steps: StepRecorder;
   private lastToolEnd: number | null = null;
   private brainThought: string | null = null;
   private stopRequested = false;
@@ -149,8 +147,6 @@ export class SessionHost {
   private nextExpect: Expectation | null = null;
   /** Screens the brain already got an arrival checklist for in this session. */
   private readonly arrivals = new Set<string>();
-  /** Agent counters not yet attached to a step (see count()). */
-  private readonly pendingCounters = new Map<string, number>();
 
   /** Setup-chain hint state (brain.setup_chain_hints). */
   private readonly setupChain = new SetupChain();
@@ -168,12 +164,12 @@ export class SessionHost {
     /** Clock for response times (tests pass a fake one that `sleep` advances). */
     private readonly now: () => number = Date.now,
   ) {
+    this.steps = new StepRecorder(ctx);
     this.observer = new Observer({
       ctx,
       vision,
       link,
-      usage: (draft, purpose, tokens, ms) => this.usage(draft, purpose, tokens, ms),
-      count: (name) => this.count(name),
+      steps: this.steps,
       controlFailed: (method, e) => this.controlFailed(method, e),
     });
     this.suspects = new SuspectFlow({
@@ -182,7 +178,6 @@ export class SessionHost {
       steps: this.steps,
       reporter: new SuspectReporter(ctx, link),
       link,
-      count: (name, n) => this.count(name, n),
       store: (shot) => this.store(shot),
       look: () => this.look(),
       screenId: () => this.observer.last?.location.screen_id ?? null,
@@ -206,8 +201,7 @@ export class SessionHost {
       capture: () => this.capture(),
       peek: () => this.peek(),
       store: (shot) => this.store(shot),
-      usage: (draft, purpose, tokens, ms, calls) => this.usage(draft, purpose, tokens, ms, calls),
-      count: (name) => this.count(name),
+      steps: this.steps,
       planShots: (draft, mapped, refHash, offset) => this.observer.planShots(draft, mapped, refHash, offset),
     });
   }
@@ -232,7 +226,7 @@ export class SessionHost {
   private readonly hands: CredentialHands;
 
   get lastStepSeq(): number {
-    return this.steps.count;
+    return this.steps.started;
   }
 
   /** The last act's outcome check (read by the findings gate). */
@@ -359,55 +353,20 @@ export class SessionHost {
 
   // ------------------------------------------------ steps ------------------------------------------------------
 
-  /**
-   * Count something for the run metrics (`RunMetrics.agent_counters`). Counters ride on the next step this session
-   * finishes (`Step.result.counters`), so work between steps (a gate check, a brain restart) is attributed too.
-   */
+  /** Count something for the run metrics: it rides on the next step this session finishes (StepRecorder.count). */
   count(name: string, n = 1): void {
-    if (!(n > 0)) return;
-    this.pendingCounters.set(name, (this.pendingCounters.get(name) ?? 0) + Math.round(n));
+    this.steps.count(name, n);
   }
 
   /** Counters waiting for the next step (for tests and the session log). */
   get pendingCounterSnapshot(): Record<string, number> {
-    return Object.fromEntries(this.pendingCounters);
-  }
-
-  private drainCounters(): Record<string, number> | null {
-    if (this.pendingCounters.size === 0) return null;
-    const out = Object.fromEntries([...this.pendingCounters.entries()].sort(([a], [b]) => a.localeCompare(b)));
-    this.pendingCounters.clear();
-    return out;
+    return this.steps.pendingCounters;
   }
 
   private beginStep(): StepDraft {
     // The map grows during the run: refetch its vocabulary now and then.
-    if (this.steps.count > 0 && this.steps.count % 25 === 0) this.observer.refreshVocabulary();
+    if (this.steps.started > 0 && this.steps.started % 25 === 0) this.observer.refreshVocabulary();
     return this.steps.begin(this.lastToolEnd);
-  }
-
-  private usage(draft: StepDraft, purpose: UsageRecord['purpose'], tokens: { input: number; output: number }, ms: number, calls = 1): void {
-    this.steps.addUsage(draft, this.usageRecord(draft.id, purpose, tokens, ms, calls), tokens, calls);
-  }
-
-  private usageRecord(
-    stepId: string | null,
-    purpose: UsageRecord['purpose'],
-    tokens: { input: number; output: number },
-    ms: number,
-    calls = 1,
-  ): UsageRecord {
-    return usageRecord(this.ctx, {
-      source: 'vision',
-      purpose,
-      model: this.ctx.visionModel,
-      input: tokens.input,
-      output: tokens.output,
-      images: calls,
-      ms,
-      stepId,
-      visionEndpointId: this.ctx.visionEndpointId,
-    });
   }
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
@@ -428,17 +387,6 @@ export class SessionHost {
     this.link.putBlob(shot.ref.sha256, shot.png, shot.ref.mime);
   }
 
-  /** Mask credential values in what the app or the vision model said about a step's result. */
-  private maskResult(r: Step['result']): Step['result'] {
-    const creds = this.ctx.credentials;
-    return {
-      ...r,
-      summary: maskNullable(r.summary, creds),
-      error: maskNullable(r.error, creds),
-      ...(r.verification ? { verification: { ...r.verification, note: maskNullable(r.verification.note, creds) } } : {}),
-    };
-  }
-
   /** Mask credential values in text for the brain (every tool reply goes through this). */
   maskText(text: string): string {
     return maskAppText(text, this.ctx.credentials);
@@ -455,42 +403,21 @@ export class SessionHost {
     atCapture: AtCapture,
     result: Step['result'],
   ): Step {
-    const ended = new Date();
-    const counters = this.drainCounters();
-    const step = Step.parse({
-      id: draft.id,
-      project_id: this.ctx.projectId,
-      run_id: this.ctx.runId,
-      job_id: this.ctx.jobId,
-      session_id: this.ctx.sessionId,
-      seq: draft.seq,
+    const step = this.steps.finish(draft, {
       tool,
-      instruction: maskNullable(instruction, this.ctx.credentials, maskAgentText),
-      brain_thought: maskNullable(this.brainThought, this.ctx.credentials, maskAgentText),
-      started_at: draft.startedAt.toISOString(),
-      ended_at: ended.toISOString(),
-      timings: {
-        brain_ms: draft.brainMs,
-        wait_before_ms: 0,
-        act_ms: timings.actMs,
-        screenshot_ms: Math.max(0, timings.screenshotMs),
-        describe_ms: timings.describeMs,
-        identify_ms: timings.identifyMs,
-        total_ms: Math.max(0, ended.getTime() - draft.startedAt.getTime()),
-      },
+      instruction,
+      brainThought: this.brainThought,
+      timings,
       substeps,
-      screenshot_before: before,
-      screenshot_after: after,
-      observation_ids: draft.observationIds,
-      screen_at_capture: atCapture,
-      result: { ...this.maskResult(result), ...(counters ? { counters } : {}) },
-      vision_tokens: { ...draft.visionTokens, cache_read: 0, cache_write: 0 },
+      before,
+      after,
+      atCapture,
+      result,
     });
     this.link.sendDurable('step', { step });
     this.noteJournal(step);
     if (draft.usage.length) this.link.sendDurable('usage', { records: draft.usage });
     this.brainThought = null;
-    this.steps.finished(step.id);
     return step;
   }
 
@@ -510,7 +437,7 @@ export class SessionHost {
   /** The session so far, for the brain's compact brief after a context reset. */
   journal(): SessionJournal {
     return {
-      steps: this.steps.count,
+      steps: this.steps.started,
       screen: this.observer.screenName,
       area: this.observer.last?.description.app_area ?? null,
       areas: [...this.journalAreas],
@@ -556,12 +483,12 @@ export class SessionHost {
 
   /** A view of the current screen without a new step (or a look() when there is none yet). */
   private async currentView(): Promise<ScreenView> {
-    if (!this.observer.last || this.steps.count === 0) return this.look();
+    if (!this.observer.last || this.steps.started === 0) return this.look();
     return {
       location: this.observer.last.location,
       description: this.observer.last.description,
       unchanged: true,
-      step_seq: this.steps.count,
+      step_seq: this.steps.started,
     };
   }
 
@@ -591,7 +518,7 @@ export class SessionHost {
     const a = await checkLoginScreen(this.vision, shot.png);
     if (a.ok) return { refusal: null, check: { tokens: a.usage, ms: a.ms } };
     this.count('credential_refused');
-    this.link.sendDurable('usage', { records: [this.usageRecord(null, 'symptom_check', a.usage, a.ms)] });
+    this.link.sendDurable('usage', { records: [this.steps.usageRecord(null, 'symptom_check', a.usage, a.ms)] });
     return { refusal: credentialRefusal(a.explanation), check: null };
   }
 
@@ -620,7 +547,7 @@ export class SessionHost {
     this.nextExpect = null;
     const prevObs = this.observer.last;
     const draft = this.beginStep();
-    if (admitted.loginCheck) this.usage(draft, 'symptom_check', admitted.loginCheck.tokens, admitted.loginCheck.ms);
+    if (admitted.loginCheck) this.steps.usage(draft, 'symptom_check', admitted.loginCheck.tokens, admitted.loginCheck.ms);
     const before = await this.capture();
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
     const r = await this.actPipeline.run(draft, { instruction, browser, replay: run.replay ?? null }, before);
