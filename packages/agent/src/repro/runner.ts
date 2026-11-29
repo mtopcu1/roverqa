@@ -73,6 +73,8 @@ export interface ReproDeps {
   settleMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
+  /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends `failed` with it. */
+  ending?: () => string | null;
   /** Clock and sleep for response measurements (tests pass fake ones). */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -768,8 +770,9 @@ export class ReproRunner {
       this.log(`attempt ${i + 1}/${this.plan.attempts}: ${at.outcome} (${at.mode})${at.note ? ` ${at.note}` : ''}`);
     }
     const n = attempts.filter((x) => x.outcome === 'reproduced').length;
-    const detail = `${n}/${attempts.length} attempts reproduced`;
-    const status = this.d.isStopped?.() ? 'cancelled' : 'completed';
+    const down = this.d.ending?.() ?? null;
+    const detail = down ?? `${n}/${attempts.length} attempts reproduced`;
+    const status = down ? 'failed' : this.d.isStopped?.() ? 'cancelled' : 'completed';
     link.sendDurable('job.status', { job_id: a.job.id, status, detail });
     return { status, attempts, detail };
   }
