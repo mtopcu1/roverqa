@@ -1,6 +1,15 @@
 // Screen identity rules shared by the agent and control (decision M2): content, theme words and plurals stay out.
 import { describe, expect, it } from 'vitest';
-import { areaBucket, canonicalText, identityKey, keyBucket, normaliseOverlay, normaliseTitle, overlaysMatch } from '../src/index.js';
+import {
+  areaBucket,
+  canonicalText,
+  identityKey,
+  keyBucket,
+  normaliseOverlay,
+  normaliseTitle,
+  overlaysMatch,
+  projectKeyContext,
+} from '../src/index.js';
 import type { ScreenDescription } from '../src/model/map.js';
 
 const d = (patch: Partial<ScreenDescription>): ScreenDescription => ({
@@ -20,6 +29,8 @@ const d = (patch: Partial<ScreenDescription>): ScreenDescription => ({
   ...patch,
 });
 
+const NO_APP = projectKeyContext(null);
+
 describe('screen identity', () => {
   it('normalises volatile title content', () => {
     expect(normaliseTitle('November 2026')).toBe('#');
@@ -35,9 +46,15 @@ describe('screen identity', () => {
   });
 
   it('keys the area without theme words or a kind suffix', () => {
-    expect(identityKey(d({ app_area: 'Tasks (dark mode)' })).area).toBe('tasks');
-    expect(identityKey(d({ app_area: 'Tasks List' })).area).toBe('tasks');
-    expect(identityKey(d({ app_area: 'Acme', nav_selected: 'Board' }), { appNames: ['Acme staging'] }).area).toBe('board');
+    expect(identityKey(d({ app_area: 'Tasks (dark mode)' }), NO_APP).area).toBe('tasks');
+    expect(identityKey(d({ app_area: 'Tasks List' }), NO_APP).area).toBe('tasks');
+    expect(identityKey(d({ app_area: 'Acme', nav_selected: 'Board' }), projectKeyContext('Acme staging')).area).toBe('board');
+  });
+
+  it('builds the project context from the project name', () => {
+    expect(projectKeyContext('Acme')).toEqual({ appNames: ['Acme'] });
+    expect(projectKeyContext('')).toEqual({ appNames: [] });
+    expect(identityKey(d({ app_area: 'Acme', nav_selected: 'Board' }), NO_APP).area).toBe('acme');
   });
 
   it('compares plurals and synonyms in bucket form', () => {
@@ -48,7 +65,7 @@ describe('screen identity', () => {
   });
 
   it('builds the canonical text from the key and the structural fields', () => {
-    expect(canonicalText(d({}))).toBe(
+    expect(canonicalText(d({}), identityKey(d({}), NO_APP))).toBe(
       'area: tasks; kind: list; title: all tasks (#); nav: tasks; overlay: none; regions: header, main list',
     );
   });
