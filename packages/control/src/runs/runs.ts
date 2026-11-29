@@ -73,6 +73,8 @@ export const REPRO_JOB_MAX_MINUTES = 60;
 const REPRO_TIMEOUT_NOTE = 'repro timed out after';
 /** A job rejected by this many different agents fails. */
 export const REJECTIONS_TO_FAIL = 3;
+/** A job that lost the agent running it this many times (its host went offline, its container never ran) fails. */
+export const EXECUTOR_LOSSES_TO_FAIL = 3;
 /** A job still `stopping` this long after stop_grace_ms fails. */
 export const STOP_SLACK_MS = 2 * 60_000;
 
@@ -255,8 +257,7 @@ export class Runs {
     const job = this.store.job(jobId);
     if (TERMINAL.includes(job.status)) return;
     if (!job.agent_id) {
-      this.saveJob({ ...job, status: 'failed', ended_at: this.now(), outcome_summary: reason });
-      if (job.run_id) this.finishRunIfDone(job.run_id);
+      this.endJob(job, 'failed', reason);
       return;
     }
     this.link?.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
@@ -701,29 +702,53 @@ export class Runs {
       // The same rejection from several agents is about the job, not the agent: requeueing would never end.
       this.endJob(job, 'failed', `rejected by every agent (${rejections}): ${reason}`);
     } else {
-      this.placer?.release(jobId);
-      this.db.transaction(() => {
-        this.store.putJob({
-          ...job,
-          status: 'queued',
-          agent_id: null,
-          app_instance: null,
-          // Shown on the queued job: why it is waiting again.
-          ...(paused
-            ? {}
-            : {
-                outcome_summary:
-                  `rejected by ${rejections} agent${rejections === 1 ? '' : 's'}: ${reason}; waiting for another agent`.slice(0, 500),
-              }),
-        });
-        this.db
-          .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
-          .run(paused ? 'paused' : 'online', agentId, jobId);
-      })();
-      this.emitJob(this.store.job(jobId));
-      this.emitAgent(agentId);
+      // Shown on the queued job: why it is waiting again.
+      const why = paused ? null : `rejected by ${rejections} agent${rejections === 1 ? '' : 's'}: ${reason}; waiting for another agent`;
+      this.requeue(job, agentId, why, paused ? 'paused' : 'online');
     }
     this.tick();
+  }
+
+  /**
+   * The agent running the job is gone without refusing it: its host went offline, its container did not start or
+   * never appeared, or it restarted without the job. The job goes back to the queue. This is not a rejection (the
+   * agent did not refuse the job), so it is counted apart and fails only after EXECUTOR_LOSSES_TO_FAIL losses.
+   */
+  onExecutorLost(agentId: string, jobId: string, reason: string): void {
+    const job = this.store.job(jobId);
+    if (job.agent_id !== agentId || TERMINAL.includes(job.status)) return;
+    this.db
+      .prepare('INSERT INTO job_executor_losses (job_id, agent_id, reason, at) VALUES (?, ?, ?, ?)')
+      .run(jobId, agentId, reason.slice(0, 500), this.now());
+    const losses = this.executorLosses(jobId);
+    const lost = `lost its agent ${losses} time${losses === 1 ? '' : 's'}: ${reason}`;
+    if (losses >= EXECUTOR_LOSSES_TO_FAIL) this.endJob(job, 'failed', lost);
+    else this.requeue(job, agentId, `${lost}; waiting to start again`, 'online');
+    this.tick();
+  }
+
+  /** How many times the job lost the agent running it (job_executor_losses). */
+  executorLosses(jobId: string): number {
+    return one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM job_executor_losses WHERE job_id = ?', jobId)?.n ?? 0;
+  }
+
+  /** Back to the queue: the agent is freed (as `agentStatus`), `why` (if any) is shown on the waiting job. */
+  private requeue(job: Job, agentId: string, why: string | null, agentStatus: 'online' | 'paused'): void {
+    this.placer?.release(job.id);
+    this.db.transaction(() => {
+      this.store.putJob({
+        ...job,
+        status: 'queued',
+        agent_id: null,
+        app_instance: null,
+        ...(why ? { outcome_summary: why.slice(0, 500) } : {}),
+      });
+      this.db
+        .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
+        .run(agentStatus, agentId, job.id);
+    })();
+    this.emitJob(this.store.job(job.id));
+    this.emitAgent(agentId);
   }
 
   onJobStatus(agentId: string, jobId: string, status: JobStatus, detail: string | null): void {
@@ -807,9 +832,15 @@ export class Runs {
       `SELECT COUNT(*) AS n FROM screens s JOIN observations o ON o.id = s.canonical_observation_id WHERE o.session_id IN ${inSessions}`,
       ...sessions,
     )!.n;
-    const flows = all<{ session_ids_json: string }>(this.db, 'SELECT session_ids_json FROM flows').filter((f) =>
-      (JSON.parse(f.session_ids_json) as string[]).some((s) => sessions.includes(s)),
-    ).length;
+    // Flows of the run's project that name one of its sessions.
+    const flows = one<{ n: number }>(
+      this.db,
+      `SELECT COUNT(*) AS n FROM flows f
+        WHERE f.project_id = (SELECT project_id FROM runs WHERE id = ?)
+          AND EXISTS (SELECT 1 FROM json_each(f.session_ids_json) s WHERE s.value IN ${inSessions})`,
+      runId,
+      ...sessions,
+    )!.n;
     const steps = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM steps WHERE run_id = ?', runId)!.n;
     const findings = one<{ n: number }>(
       this.db,

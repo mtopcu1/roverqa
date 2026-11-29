@@ -519,7 +519,7 @@ export class Hosts {
       this.d.db.prepare('UPDATE hosts SET revoked_at = ?, join_token_hash = NULL WHERE id = ?').run(this.now(), hostId);
       this.link?.disconnect(hostId);
       for (const s of this.slots(hostId)) {
-        this.failJob(s, 'the host was revoked');
+        this.failSlotJob(s, 'the host was revoked');
         this.finalize(s);
       }
       this.log('info', 'host revoked', { host_id: hostId });
@@ -587,7 +587,7 @@ export class Hosts {
         // Back to the queue (another host, or this one once the problem is fixed). The slot goes first: the requeue
         // ticks, and the job may be placed again right away.
         this.finalize(s);
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, `agent container did not start: ${message}`);
+        this.d.runs.onExecutorLost(s.agent_id, s.job_id, `agent container did not start: ${message}`);
         continue;
       }
       this.startErrors.delete(hostId);
@@ -653,7 +653,7 @@ export class Hosts {
     const minutes = Math.round((this.ms() - since) / 60_000);
     if (this.ms() - since <= DOCKER_DOWN_GRACE_MS) return;
     for (const s of this.slots(hostId)) {
-      if (s.state !== 'stopping') this.failJob(s, `Docker on this host has been unreachable for ${minutes} min`);
+      if (s.state !== 'stopping') this.failSlotJob(s, `Docker on this host has been unreachable for ${minutes} min`);
       this.finalize(s);
     }
   }
@@ -677,7 +677,7 @@ export class Hosts {
             ? `control rejected the agent: ${rejected.message}; ${REJECT_FIX[rejected.code]}`
             : 'the agent container runs but its agent never connected to control: check ROVERQA_AGENT_CONTROL_URL / ROVERQA_AGENT_NETWORK on the host';
           this.startErrors.set(hostId, { message: why, at: this.ms() });
-          this.failJob(s, why);
+          this.failSlotJob(s, why);
         } else if (s.container_id !== c.container_id || s.state === 'starting')
           this.d.db
             .prepare(
@@ -690,7 +690,7 @@ export class Hosts {
       else if (strict && this.ms() - Date.parse(s.created_at) > START_TIMEOUT_MS) {
         this.startErrors.set(hostId, { message: 'the container never appeared', at: this.ms() });
         this.finalize(s);
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, 'agent container never appeared');
+        this.d.runs.onExecutorLost(s.agent_id, s.job_id, 'agent container never appeared');
       }
     }
     const known = new Set(slots.map((s) => s.job_id));
@@ -710,12 +710,13 @@ export class Hosts {
       let why = `agent container exited${exitCode === null ? '' : ` with code ${exitCode}`}${detail ? ` (${detail})` : ''}`;
       const last = output ? lastLine(this.d.redact ? this.d.redact(output) : output) : null;
       if (last) why += `; last output: ${last} (the agent's last lines are in control's log: agent container output)`;
-      this.failJob(s, why);
+      this.failSlotJob(s, why);
     }
     this.finalize(s);
   }
 
-  private failJob(s: SlotRow, detail: string): void {
+  /** The slot's job fails (its container exited, the host was revoked, Docker is down), unless it already ended. */
+  private failSlotJob(s: SlotRow, detail: string): void {
     const job = one<Pick<RowOf<'jobs'>, 'status' | 'agent_id'>>(this.d.db, 'SELECT status, agent_id FROM jobs WHERE id = ?', s.job_id);
     if (!job || ['completed', 'failed', 'cancelled'].includes(job.status) || job.agent_id !== s.agent_id) return;
     this.d.runs.onJobStatus(s.agent_id, s.job_id, 'failed', detail);
@@ -860,7 +861,7 @@ export class Hosts {
         this.finalize(s);
         if (!active) continue;
         this.log('warn', 'host offline: job requeued', { host_id: h.id, job_id: s.job_id });
-        this.d.runs.onJobRejected(s.agent_id, s.job_id, `host ${h.name} offline for more than ${HOST_LOST_MS / 60_000} min`);
+        this.d.runs.onExecutorLost(s.agent_id, s.job_id, `host ${h.name} offline for more than ${HOST_LOST_MS / 60_000} min`);
       }
     }
   }

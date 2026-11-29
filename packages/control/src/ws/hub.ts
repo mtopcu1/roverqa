@@ -390,8 +390,8 @@ export class AgentHub implements AgentLink {
     c.lostJobBeats = (c.lostJobBeats ?? 0) + 1;
     if (c.lostJobBeats < LOST_JOB_HEARTBEATS) return;
     c.lostJobBeats = 0;
-    this.log('warn', 'agent reports no job while control has one running on it: failing the job', { agent_id: c.agentId, job_id: cur });
-    this.d.runs.onJobStatus(c.agentId!, cur, 'failed', 'the agent no longer runs this job (it restarted or lost it)');
+    this.log('warn', 'agent reports no job while control has one running on it: requeueing the job', { agent_id: c.agentId, job_id: cur });
+    this.d.runs.onExecutorLost(c.agentId!, cur, 'the agent no longer runs this job (it restarted or lost it)');
   }
 
   private markAcked(agentId: string, upTo: number): void {
