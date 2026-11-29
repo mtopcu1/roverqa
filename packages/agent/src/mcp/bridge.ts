@@ -16,6 +16,16 @@ export interface ToolBridge {
   close(): Promise<void>;
 }
 
+/**
+ * What a failed tool call tells the brain: the error's message, never a stack trace or the thrown value itself (the
+ * full error goes to the agent's own log). A value that isn't an Error says only that the tool failed.
+ */
+export function toolErrorText(e: unknown): string {
+  if (e instanceof ZodError) return `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`;
+  if (e instanceof Error) return e.message || e.name;
+  return 'The tool failed (the details are in the agent log).';
+}
+
 /** Serve tool calls for one session host. Each reply is rendered text. */
 export async function startToolBridge(
   getHost: () => SessionHost | null,
@@ -47,11 +57,9 @@ export async function startToolBridge(
       // Masked last, over the whole reply: screen texts, route names, recalled memory, errors.
       return send(200, { text: host.maskText(renderToolOutput(name, out)), isError: false });
     } catch (e) {
-      log?.(`tool ${name} failed: ${errorMessage(e).slice(0, 300)}`);
+      log?.(`tool ${name} failed: ${(e instanceof Error && e.stack) || errorMessage(e)}`.slice(0, 2_000));
       failures?.failed(name, e);
-      const msg =
-        e instanceof ZodError ? `Invalid input: ${e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}` : errorMessage(e);
-      return send(200, { text: host.maskText(msg), isError: true });
+      return send(200, { text: host.maskText(toolErrorText(e)), isError: true });
     }
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
