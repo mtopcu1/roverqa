@@ -58,3 +58,12 @@ test('the sheets are dialogs on a div, not on an <aside> landmark', async ({ pag
   await page.getByTestId('persona-new').click();
   expect(await page.getByTestId('persona-sheet').evaluate((d) => d.tagName)).toBe('DIV');
 });
+
+test.describe('at phone width (390 px), where the viewer hides Prev and Next', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test('Image viewer from a finding’s steps', async ({ page }) => {
+    await page.goto('/findings/fnd_tb0002');
+    const opener = page.getByTestId('evidence-preview').first();
+    await checkDialog(page, opener, page.getByTestId('viewer'));
+  });
+});

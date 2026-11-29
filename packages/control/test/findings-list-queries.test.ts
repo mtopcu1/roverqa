@@ -72,7 +72,7 @@ describe('findings list queries', () => {
       expect(items.some((f) => f.history.length > 1)).toBe(true);
       expect(items.some((f) => f.repro_attempts.length > 0)).toBe(true);
       // The list carries the summary of each finding (no repro paths).
-      for (const f of items) expect(f).toEqual(JSON.parse(JSON.stringify(findingSummary(t.ctl.findings.get(f.id)))));
+      for (const f of items) expect(f).toEqual(JSON.parse(JSON.stringify(findingSummary(t.ctl.findings.get(f.id), f.reported_by))));
     } finally {
       t.close();
     }

@@ -25,7 +25,7 @@ sequenceDiagram
 - The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600), written atomically. A credential file it can't read is renamed to `credential.json.unreadable-<ms>` and treated as missing: the supervisor joins again if it has a join token. The compose bootstrap re-adds the host only when that file is missing and the host is not online.
 - The host socket is not durable: every `host.status` carries the full container list, and control reconciles (missing containers → job failed, unknown containers → stopped).
 - While a host reports Docker unreachable (a daemon restart or upgrade), control doesn't reconcile: the host shows the error and its jobs keep running. If Docker is still unreachable after 6 min (`DOCKER_DOWN_GRACE_MS`), the host's jobs fail with "Docker on this host has been unreachable for N min".
-- Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute.
+- Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute. A reconnect never waits for work still running: an image pull, a container stop or a doctor run goes on and sends its result on the next connection. Doctor and update pulls run beside the other frames, so a config change never waits behind them.
 - On SIGTERM or SIGINT (`docker stop`, Ctrl-C) the supervisor closes its socket with a normal close and exits 0 at once. Agent containers keep running; the next supervisor takes them over after its welcome.
 - Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
 
@@ -63,7 +63,7 @@ stateDiagram-v2
 | Setting | Value |
 |---|---|
 | Command | `run --once` (one job, then the container exits and is removed) |
-| Exit | Watched with `docker wait`: `agent.exited` goes out as soon as the container ends, so the slot frees at once. The heartbeat catches anything missed. Each exit is sent once per container id, with the last 40 lines the container printed (at most 4,000 characters), and the container is removed only after the frame went out on an open socket. A container Docker can't remove is retried with every status and never stops the heartbeat |
+| Exit | Watched with `docker wait`: `agent.exited` goes out as soon as the container ends, so the slot frees at once. The heartbeat catches anything missed. Each exit is sent once per container id, with the last 40 lines the container printed (at most 4,000 characters), and the container is removed only once control answered a ping sent after the frame (at most one heartbeat later). An exit not confirmed when the socket closes is sent again after the reconnect. A container Docker can't remove is retried with every status and never stops the heartbeat |
 | Init | `Init: true` (tini as PID 1 reaps Chromium's and the app's child processes) |
 | Env | `ROVERQA_CONTROL_URL` (the supervisor's URL, or `ROVERQA_AGENT_CONTROL_URL`), `ROVERQA_AGENT_TOKEN` (per job), `ROVERQA_AGENT_NAME`, `ROVERQA_APP_URL` (the project's ready URL) |
 | `/dev/shm` | `ROVERQA_AGENT_SHM_MB`, default 1024 MB |
