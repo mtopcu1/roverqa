@@ -1,6 +1,7 @@
 // Playwright Chromium + Midscene (library SDK) as Rover's hands for web targets.
 
-import { tmpdir } from 'node:os';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
@@ -101,7 +102,28 @@ export function guardNavigation(space: DeviceActionLike[], appUrl: string): void
   }
 }
 
+/**
+ * A new run dir for Midscene, mode 0700, under a base only the agent owns: `ROVERQA_MIDSCENE_DIR` (the agent image
+ * sets /var/lib/roverqa/midscene), else ~/.roverqa/midscene. Never the shared temp dir: the app under test runs in
+ * the same container and could plant symlinks there that Midscene's log writes follow.
+ */
+export function midsceneRunDir(env: NodeJS.ProcessEnv = process.env): string {
+  const base = env.ROVERQA_MIDSCENE_DIR || path.join(homedir(), '.roverqa', 'midscene');
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const st = lstatSync(base);
+  const uid = process.getuid?.();
+  // Windows has no uid or mode bits: the user profile already keeps other users out.
+  if (uid !== undefined) {
+    if (!st.isDirectory() || st.uid !== uid)
+      throw new Error(`Midscene run dir base ${base} is not a private directory of this user (mode 0700, not a symlink)`);
+    if ((st.mode & 0o077) !== 0) chmodSync(base, 0o700);
+  }
+  return mkdtempSync(path.join(base, 'run-'));
+}
+
 export class BrowserHands implements Hands {
+  /** Midscene's run dir for this browser (midsceneRunDir); removed on close. */
+  private runDir: string | null = null;
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
@@ -155,8 +177,9 @@ export class BrowserHands implements Hands {
     this.page = await this.context.newPage();
     await this.page.goto(this.opts.appUrl, { waitUntil: 'load' });
 
-    // Midscene writes logs and caches under MIDSCENE_RUN_DIR; keep them out of the working directory.
-    process.env.MIDSCENE_RUN_DIR ??= path.join(tmpdir(), 'roverqa-midscene');
+    // Midscene writes logs (typed values included) and caches under MIDSCENE_RUN_DIR: a fresh dir only the agent can write.
+    this.runDir = midsceneRunDir();
+    process.env.MIDSCENE_RUN_DIR = this.runDir;
     const { PlaywrightAgent } = await import('@midscene/web/playwright/agent');
     const stats = this.visionStats;
     this.agent = new PlaywrightAgent(this.page, {
@@ -396,6 +419,7 @@ export class BrowserHands implements Hands {
   async close(): Promise<void> {
     await this.context?.close().catch(() => {});
     await this.browser?.close().catch(() => {});
+    if (this.runDir) rmSync(this.runDir, { recursive: true, force: true });
     this.browser = null;
     this.page = null;
   }

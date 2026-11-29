@@ -226,7 +226,7 @@ Check it works: the finding's badge reads **Finding the shortest path**, then a 
 
 ## Download the repro as PDF
 
-Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline. In the dashboard: **Download all as PDF** on the finding.
+Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline. In the dashboard: **Download all as PDF** on the finding. The sample data (`--mode fixtures`) builds the same PDF in the browser.
 
 | Page | Content |
 |---|---|
