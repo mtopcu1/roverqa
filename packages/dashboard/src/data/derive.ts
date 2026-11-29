@@ -1,8 +1,6 @@
-// Pure view-model derivations shared by the pages (and by the fixture adapter for aggregates control computes).
+// Pure view-model derivations shared by the pages.
 import {
-  type AccountLimitSample,
   type Agent,
-  type ApiResponse,
   directPath,
   FINDING_KIND_UI,
   type Finding,
@@ -23,7 +21,6 @@ import {
   type Step,
   type Transition,
   type UncertainPair,
-  type UsageRecord,
 } from '@roverqa/shared';
 import { FINDING_STATUS_VIEW, type FindingGroup, statusesInGroup } from './finding-status.js';
 
@@ -704,131 +701,6 @@ export function loopLevels(loops: readonly FlowLoop[]): number[] {
     placed.push({ from: l.from, to: l.to, level });
   }
   return levels;
-}
-
-// ------------------------------------------------------------------ usage
-
-type UsageSummary = ApiResponse<'getUsageSummary'>;
-
-/**
- * Aggregates for the four usage charts (what control's `GET /usage/summary` returns), computed from raw records.
- * Used by the fixture adapter; control has its own SQL version of the same aggregation.
- */
-export function summarizeUsage(input: {
-  records: readonly UsageRecord[];
-  limits: readonly AccountLimitSample[];
-  personas: readonly Pick<Persona, 'id' | 'name'>[];
-  findings: readonly Pick<Finding, 'status'>[];
-  stepsAt: readonly string[];
-  from: string;
-  to: string;
-  bucket: 'hour' | 'day';
-  /** 7-day percent at which the fleet pauses (forecast target). */
-  capPct: number;
-}): UsageSummary {
-  const from = Date.parse(input.from);
-  const to = Date.parse(input.to);
-  const size = input.bucket === 'hour' ? 3_600_000 : 86_400_000;
-  const start0 = Math.floor(from / size) * size;
-  const buckets: UsageSummary['buckets'] = [];
-  for (let t = start0; t < to; t += size) {
-    buckets.push({
-      start: new Date(t).toISOString(),
-      brain_input_tokens: 0,
-      brain_output_tokens: 0,
-      brain_cache_read_tokens: 0,
-      vision_input_tokens: 0,
-      vision_output_tokens: 0,
-      cost_usd: 0,
-      steps: 0,
-    });
-  }
-  const bucketOf = (iso: string) => {
-    const t = Date.parse(iso);
-    if (t < from || t >= to) return null;
-    return buckets[Math.floor((t - start0) / size)] ?? null;
-  };
-
-  const perPersona = new Map<string, { brain: number; vision: number; cost: number }>();
-  let brainTotal = 0;
-  let visionTotal = 0;
-  for (const r of input.records) {
-    const b = bucketOf(r.at);
-    if (!b) continue;
-    if (r.source === 'brain') {
-      b.brain_input_tokens += r.input_tokens;
-      b.brain_output_tokens += r.output_tokens;
-      b.brain_cache_read_tokens += r.cache_read_tokens;
-    } else if (r.source === 'vision') {
-      b.vision_input_tokens += r.input_tokens;
-      b.vision_output_tokens += r.output_tokens;
-    }
-    b.cost_usd += r.cost_usd ?? 0;
-    const tokens = r.input_tokens + r.output_tokens;
-    if (r.source === 'brain') brainTotal += tokens;
-    if (r.source === 'vision') visionTotal += tokens;
-    if (r.persona_id) {
-      const p = perPersona.get(r.persona_id) ?? { brain: 0, vision: 0, cost: 0 };
-      if (r.source === 'brain') p.brain += tokens;
-      if (r.source === 'vision') p.vision += tokens;
-      p.cost += r.cost_usd ?? 0;
-      perPersona.set(r.persona_id, p);
-    }
-  }
-  for (const s of input.stepsAt) {
-    const b = bucketOf(s);
-    if (b) b.steps++;
-  }
-  for (const b of buckets) b.cost_usd = Math.round(b.cost_usd * 1e4) / 1e4;
-
-  const account = input.limits.filter((l) => {
-    const t = Date.parse(l.at);
-    return t >= from && t < to;
-  });
-
-  const confirmed = input.findings.filter((f) => f.status === 'confirmed' || f.status === 'filed').length;
-  return {
-    from: input.from,
-    to: input.to,
-    bucket: input.bucket,
-    buckets,
-    account,
-    forecast: forecast(input.limits, input.capPct),
-    per_persona: [...perPersona.entries()]
-      .map(([persona_id, v]) => ({
-        persona_id,
-        name: input.personas.find((p) => p.id === persona_id)?.name ?? persona_id,
-        brain_tokens: v.brain,
-        vision_tokens: v.vision,
-        cost_usd: Math.round(v.cost * 1e4) / 1e4,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-    tokens_per_confirmed_finding: confirmed ? Math.round((brainTotal + visionTotal) / confirmed) : null,
-  };
-}
-
-/**
- * Burn rate of the 7-day percentage (least squares over the samples of the current 7-day window) and when it reaches
- * `capPct`. null when there are fewer than two samples or usage is not rising.
- */
-export function forecast(limits: readonly AccountLimitSample[], capPct: number): UsageSummary['forecast'] {
-  const pts = limits
-    .filter((l) => l.seven_day_pct != null)
-    .map((l) => ({ t: Date.parse(l.at) / 3_600_000, y: l.seven_day_pct! }))
-    .sort((a, b) => a.t - b.t);
-  if (pts.length < 2) return { seven_day_pct_per_hour: null, seven_day_cap_reached_at: null };
-  const n = pts.length;
-  const mt = pts.reduce((s, p) => s + p.t, 0) / n;
-  const my = pts.reduce((s, p) => s + p.y, 0) / n;
-  const num = pts.reduce((s, p) => s + (p.t - mt) * (p.y - my), 0);
-  const den = pts.reduce((s, p) => s + (p.t - mt) ** 2, 0);
-  const slope = den ? num / den : 0;
-  const rate = Math.round(slope * 1000) / 1000;
-  if (slope <= 0) return { seven_day_pct_per_hour: rate, seven_day_cap_reached_at: null };
-  const last = pts[n - 1]!;
-  if (last.y >= capPct) return { seven_day_pct_per_hour: rate, seven_day_cap_reached_at: new Date(last.t * 3_600_000).toISOString() };
-  const hours = (capPct - last.y) / slope;
-  return { seven_day_pct_per_hour: rate, seven_day_cap_reached_at: new Date(Math.round((last.t + hours) * 3_600_000)).toISOString() };
 }
 
 // ------------------------------------------------------------------ live feed
