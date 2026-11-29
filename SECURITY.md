@@ -15,11 +15,11 @@ Rover QA is pre-1.0 and has one maintainer. Security fixes are made for the late
 > [!IMPORTANT]
 > Do **not** open a public issue, pull request or discussion for a security problem.
 
-1. Go to the repository's **Security** tab → **Report a vulnerability** (GitHub private vulnerability reporting).
+1. Open a private report: <https://github.com/mtopcu1/roverqa/security/advisories/new> (GitHub private vulnerability reporting; also on the repository's **Security** tab → **Report a vulnerability**). Only the maintainer and you can see it.
 2. Describe the problem, the affected version or commit, and the steps to reproduce it. A proof of concept helps.
 3. Leave out real secrets, tokens and personal data. Use made-up values.
 
-What happens next (target times for a one-maintainer project, not commitments):
+**Response time: we confirm every report within 7 days.** What happens next:
 
 | When | What |
 |---|---|
