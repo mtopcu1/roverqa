@@ -19,7 +19,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "knip": "pnpm dlx knip@5.88.1",
     "test": "pnpm -r test",

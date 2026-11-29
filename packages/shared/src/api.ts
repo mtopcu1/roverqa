@@ -41,7 +41,7 @@ import {
   UsageCapTrip,
   VisionHealth,
 } from './model/settings.js';
-import { AccountLimitSample, Claim, UsageRecord, UsageSummary } from './model/usage.js';
+import { Claim, UsageRecord, UsageSummary } from './model/usage.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';

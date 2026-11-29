@@ -64,7 +64,7 @@ async function suspect(t: ReturnType<typeof testControl>, clock: ManualClock): P
 async function reproduceAll(t: ReturnType<typeof testControl>, clock: ManualClock, findingId: string, jobId: string, handled = true) {
   const job = t.ctl.store.job(jobId);
   t.ctl.store.putJob({ ...job, status: 'running', agent_id: null, started_at: clock.now().toISOString() });
-  for (let i = 0; i < t.ctl.findingsFlow['d'].policy().repro_attempts; i++)
+  for (let i = 0; i < t.ctl.settings.get().findings.repro_attempts; i++)
     await t.ctl.findings.storeReproResult(findingId, {
       id: `rep_${jobId.slice(-8)}${i}`,
       job_id: jobId,

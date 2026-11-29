@@ -10,7 +10,8 @@ services:
       ROVERQA_EMBEDDER: hash
 
   mock-vision:
-    image: node:22-bookworm-slim
+    # Pinned by digest like the Dockerfiles; Dependabot (docker-compose) bumps it.
+    image: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
     command: ["node", "/e2e/mock-vision/server.mjs", "8000"]
     volumes:
       - ../e2e:/e2e:ro
