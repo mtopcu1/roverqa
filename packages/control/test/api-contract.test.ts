@@ -603,6 +603,9 @@ describe('API contract', () => {
     expect(ran.checks.find((c: { id: string }) => c.id === 'embedder')?.status).toBe('ok');
     await op('runHealthChecks', '/api/v1/health/run', { body: { check_id: 'nope' }, expect: 404 });
     expect((await op('getHealthSummary', '/api/v1/health/summary')).ok).toBeGreaterThanOrEqual(1);
+    const metrics = await op('getMetrics', '/api/v1/metrics');
+    expect(metrics.health.checks.embedder).toBe('ok');
+    expect(metrics.storage.db_bytes).toBeGreaterThan(0);
     expect((await op('getUsageCaps', '/api/v1/usage/caps')).state).toBe('ok');
     expect((await op('listUsageCapEvents', '/api/v1/usage/cap-events')).items).toEqual([]);
   });

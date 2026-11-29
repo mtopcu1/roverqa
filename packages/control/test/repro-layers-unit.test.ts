@@ -1,13 +1,13 @@
 // Repro cause analysis, pure parts: candidate paths, signatures, verdicts, marks and cause lines.
 import type { ReproHypothesis, Step } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import { replayVerdict } from '../src/findings/replay-verdict.js';
 import {
   buildCandidatePath,
   causeLine,
   fullRecordedPath,
   markFullPath,
   pathSignature,
-  replayVerdict,
   triedCandidates,
 } from '../src/findings/repro-layers.js';
 import { fixtures } from './helpers/env.js';

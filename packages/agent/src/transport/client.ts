@@ -6,11 +6,14 @@ import {
   type AgentConfig,
   type AgentMessage,
   AgentMessage as AgentMessageSchema,
+  boundedMs,
   buildInfo,
   CloseCode,
   ControlMessage,
   DURABLE_CONTROL_MESSAGES,
   errorMessage,
+  HEARTBEAT_MAX_MS,
+  HEARTBEAT_MIN_MS,
   PROTOCOL_VERSION,
   RPC_METHODS,
   type RpcMethod,
@@ -276,7 +279,7 @@ export class ControlClient extends EventEmitter {
 
   private startHeartbeat(ms: number): void {
     this.stopHeartbeat();
-    this.hbTimer = setInterval(() => this.sendHeartbeat(), ms);
+    this.hbTimer = setInterval(() => this.sendHeartbeat(), boundedMs(ms, HEARTBEAT_MIN_MS, HEARTBEAT_MAX_MS));
     this.hbTimer.unref?.();
   }
 

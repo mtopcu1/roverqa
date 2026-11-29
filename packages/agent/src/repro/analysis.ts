@@ -16,9 +16,9 @@ import {
 import { claudeArgs, claudeEnv, startClaudePart } from '../brain/claude.js';
 import type { StreamEvent } from '../brain/stream.js';
 import type { ControlLink } from '../host/link.js';
-import { newId, nowIso } from '../util/ids.js';
 import { firstJson } from '../util/json.js';
 import { JobSecrets } from '../util/secrets.js';
+import { jobUsageScope, usageRecord } from '../util/usage.js';
 
 /** Minutes the brain gets for one analysis. */
 export const ANALYSIS_MINUTES = 10;
@@ -261,27 +261,19 @@ export async function runReproAnalysisJob(d: AnalysisJobDeps): Promise<AnalysisJ
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  const usage: UsageRecord[] = answer.results.map((e) => ({
-    id: newId('usage'),
-    project_id: a.job.project_id,
-    at: nowIso(),
-    source: 'brain',
-    purpose: 'repro_analysis',
-    model: e.model ?? model,
-    agent_id: d.agentId,
-    job_id: a.job.id,
-    session_id: null,
-    persona_id: a.persona.id,
-    step_id: null,
-    vision_endpoint_id: null,
-    input_tokens: e.usage.input,
-    output_tokens: e.usage.output,
-    cache_read_tokens: e.usage.cacheRead,
-    cache_write_tokens: e.usage.cacheWrite,
-    image_count: 0,
-    duration_ms: Math.max(0, Math.round(e.durationMs)),
-    cost_usd: e.costUsd === null ? null : Math.round(e.costUsd * 1e6) / 1e6,
-  }));
+  const usage: UsageRecord[] = answer.results.map((e) =>
+    usageRecord(jobUsageScope(a, d.agentId), {
+      source: 'brain',
+      purpose: 'repro_analysis',
+      model: e.model ?? model,
+      input: e.usage.input,
+      output: e.usage.output,
+      cacheRead: e.usage.cacheRead,
+      cacheWrite: e.usage.cacheWrite,
+      ms: e.durationMs,
+      costUsd: e.costUsd,
+    }),
+  );
   if (usage.length) link.sendDurable('usage', { records: usage });
   if (d.isStopped?.()) {
     link.sendDurable('job.status', { job_id: a.job.id, status: 'cancelled', detail: 'stopped' });

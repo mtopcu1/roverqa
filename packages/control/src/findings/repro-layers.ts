@@ -51,6 +51,7 @@ import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { Findings } from './findings.js';
 import { VERIFYING } from './findings.js';
+import { type AttemptResult, commonReason, type ReplayVerdict, replayVerdict, verdictLine } from './replay-verdict.js';
 import {
   fromScreen,
   isReplayable,
@@ -375,58 +376,6 @@ export function causeLine(hyp: Hyp): string | null {
   return /^needed:/i.test(s) ? s : `needed: ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
 }
 
-export interface AttemptResult {
-  outcome: ReproAttemptOutcome | null;
-  reason: string | null;
-  /** The trigger's measured response (timing findings and second-click suspects). */
-  response?: ReproResponse | null;
-}
-
-export interface ReplayVerdict {
-  /** reproduced: ≥ need reproduced (confirms); partial: some but fewer; inconclusive: no attempt reached the trigger. */
-  status: Extract<Hyp['status'], 'reproduced' | 'partial' | 'not_reproduced' | 'inconclusive' | 'error'>;
-  /** Finished attempts (errors excluded). */
-  attempts: number;
-  reproduced: number;
-  /** Attempts that reached the trigger (reproduced or not): the only ones that say something about the bug. */
-  reached: number;
-  /** Every reached attempt reproduced: the path is verified, not flaky. */
-  verified: boolean;
-  /** inconclusive: the most common reason no attempt reached the trigger. */
-  reason: string | null;
-}
-
-/** The most common non-empty reason (first seen wins a tie). */
-export function commonReason(reasons: readonly (string | null | undefined)[]): string | null {
-  const n = new Map<string, number>();
-  for (const r of reasons) if (r?.trim()) n.set(r.trim(), (n.get(r.trim()) ?? 0) + 1);
-  let best: string | null = null;
-  for (const [r, c] of n) if (best === null || c > n.get(best)!) best = r;
-  return best;
-}
-
-/**
- * Verdict of one replay round. Errors (crash, stop) say nothing and don't count; `inconclusive` and the legacy
- * `path_failed` attempts never reached the trigger and don't count either. `need` reproduced attempts confirm.
- */
-export function replayVerdict(results: readonly AttemptResult[], need: number): ReplayVerdict {
-  const done = results.filter((r) => r.outcome !== null && r.outcome !== 'error');
-  const reproduced = done.filter((r) => r.outcome === 'reproduced').length;
-  const reached = reproduced + done.filter((r) => r.outcome === 'not_reproduced').length;
-  const base = { attempts: done.length, reproduced, reached, verified: reached > 0 && reproduced === reached, reason: null };
-  if (done.length === 0) return { ...base, status: 'error', verified: false };
-  if (reached === 0)
-    return {
-      ...base,
-      status: 'inconclusive',
-      verified: false,
-      reason: commonReason(done.map((r) => r.reason)) ?? 'the path never reached the trigger',
-    };
-  if (reproduced >= Math.max(1, need)) return { ...base, status: 'reproduced' };
-  if (reproduced > 0) return { ...base, status: 'partial', verified: false };
-  return { ...base, status: 'not_reproduced', verified: false };
-}
-
 // ------------------------------------------------------------------------------------------------ analysis request
 
 /** Every recorded step with what Rover recorded about it, for the brain (see shared/repro-analysis.ts). */
@@ -563,11 +512,32 @@ const LAYER_NAME: Record<CandidateLayer | 'full', string> = {
 /** The verification of a finding in these statuses is running: the layers decide its status. */
 const verifying = (f: Pick<Finding, 'status'>) => VERIFYING.has(f.status);
 
+/** How an analysis ends (`ReproLayers.close`). */
+interface Ending {
+  /** The hypothesis whose path stands (its layer wins over `layer`). */
+  win?: Hyp | null;
+  layer?: ReproAnalysis['layer'];
+  /** Show the winner's cause line. */
+  cause?: boolean;
+  relevance?: 'verified' | 'likely';
+  verified?: boolean;
+  /** Not every attempt that reached the trigger reproduced (`ReproAnalysis.flaky`; not the finding status flaky). */
+  pathFlaky?: boolean;
+  /** Put in front of the analysis's note. */
+  note: string | null;
+  /** The note of every hypothesis this ending skips. */
+  skip: string;
+  /** A stop: hypotheses already running are skipped too. */
+  stopRunning?: boolean;
+}
+
 export class ReproLayers {
   constructor(private readonly d: ReproLayersDeps) {}
 
-  /** While a job end is being handled: side effects (bus events, scheduler ticks) wait for the commit. */
+  /** While a layer write is in its transaction: side effects (bus events, scheduler ticks) wait for the commit. */
   private deferred: (() => void)[] | null = null;
+  /** Findings saved in the current transaction, published once after the commit (`save`). */
+  private readonly saved = new Set<string>();
 
   /** Run `fn` now, or after the commit of the job end being handled (dropped if that rolls back). */
   private afterCommit(fn: () => void): void {
@@ -576,9 +546,10 @@ export class ReproLayers {
   }
 
   /**
-   * Handle the end of a layer job all or nothing: marking it handled, the analysis and the verdict it produced are one
-   * transaction. A throw rolls everything back, so the job stays unhandled and the findings flow's reconcile handles it
-   * again; its bus events and scheduler tick are dropped with it.
+   * Every public write runs here, all or nothing: starting a verification or an analysis, a replay's rebuilt plan,
+   * a job end (marking it handled, the analysis and the verdict it produced), a stop. A throw rolls everything back:
+   * no layer row points at a job that was never stored, a job end stays unhandled for the reconcile to handle again,
+   * and the bus events (`finding.updated` from `save` included) and the scheduler tick are dropped with it.
    */
   private settle<T>(fn: () => T): T {
     if (this.deferred) return fn();
@@ -589,6 +560,7 @@ export class ReproLayers {
       out = this.d.db.transaction(fn)();
     } finally {
       this.deferred = null;
+      this.saved.clear();
     }
     for (const run of later) run();
     return out;
@@ -676,6 +648,10 @@ export class ReproLayers {
    * stored on the finding (`pendingVerdict`) and applied by the findings flow.
    */
   verify(findingId: string): Finding {
+    return this.settle(() => this.beginVerification(findingId));
+  }
+
+  private beginVerification(findingId: string): Finding {
     let f = this.f.get(findingId);
     if (!verifying(f)) throw new ControlError('conflict', `finding ${f.id} is ${f.status}; only a queued repro is verified`);
     this.cancelOpenJobs(f.id);
@@ -699,6 +675,10 @@ export class ReproLayers {
    * repro, and the dashboard's re-run). `force` re-runs a done analysis; otherwise one that has one is left alone.
    */
   start(findingId: string, force = false): Finding {
+    return this.settle(() => this.beginAnalysis(findingId, force));
+  }
+
+  private beginAnalysis(findingId: string, force: boolean): Finding {
     let f = this.f.get(findingId);
     const policy = this.d.policy().repro_layers;
     if (!policy.enabled) {
@@ -899,6 +879,10 @@ export class ReproLayers {
    * any more, the stored path runs and the hypothesis says so.
    */
   replayPlan(job: Job, base: ReproPlan): ReproPlan | null {
+    return this.settle(() => this.buildReplayPlan(job, base));
+  }
+
+  private buildReplayPlan(job: Job, base: ReproPlan): ReproPlan | null {
     const row = this.layerJob(job.id);
     if (row?.kind !== 'replay') return null;
     const f = this.f.get(row.finding_id);
@@ -1043,32 +1027,59 @@ export class ReproLayers {
     return this.next(this.save(f.id, a));
   }
 
-  private finish(f: Finding, win: Hyp, flaky: boolean): Finding {
-    const a = f.repro_analysis!;
-    const rel = flaky ? 'likely' : 'verified';
+  /**
+   * The one way an analysis ends. Pending hypotheses are skipped (`skip`; a stop also skips running ones), the paths
+   * follow one rule and the end is stamped. A winning hypothesis gives the short path (its cause, setup and trigger
+   * steps marked with `relevance`) and marks the full path; "unexplained" is always the full path, with the brain's
+   * best recorded pick marked likely; no layer keeps the short path empty.
+   */
+  private close(a: ReproAnalysis, e: Ending): void {
     for (const h of a.hypotheses)
-      if (h.status === 'pending') {
+      if (h.status === 'pending' || (e.stopRunning && h.status === 'running')) {
         h.status = 'skipped';
-        h.note = `${win.id} reproduced first`;
+        h.note = e.skip;
         h.ended_at = this.now();
       }
+    const rel = e.relevance ?? 'likely';
     a.status = 'done';
-    a.stage = win.layer;
-    a.layer = win.layer;
-    a.verified = !flaky;
-    a.flaky = flaky;
-    a.cause = causeLine(win);
-    a.short_path = win.path.map((s) => (s.role === 'cause' || s.role === 'setup' || s.trigger ? { ...s, relevance: rel } : s));
-    a.full_path = markFullPath(a.full_path, win, rel);
+    a.layer = e.win ? e.win.layer : (e.layer ?? null);
+    a.verified = e.verified ?? false;
+    a.flaky = e.pathFlaky ?? false;
+    a.cause = e.win && e.cause ? causeLine(e.win) : null;
+    if (e.win) {
+      a.short_path = e.win.path.map((s) => (s.role === 'cause' || s.role === 'setup' || s.trigger ? { ...s, relevance: rel } : s));
+      a.full_path = markFullPath(a.full_path, e.win, rel);
+    } else if (a.layer === 'unexplained') {
+      a.full_path = markFullPath(a.full_path, a.hypotheses.find((h) => h.layer === 'recorded' && h.rank === 1) ?? null, 'likely');
+      a.short_path = a.full_path;
+    }
     a.metrics.steps_after = a.short_path.length;
-    const flakyNote = `${win.reproduced}/${win.attempts} attempts reproduced: the path is kept and marked flaky`;
-    a.note = flaky ? (a.note ? `${flakyNote}. ${a.note}` : flakyNote) : a.note;
+    a.note = [e.note, a.note].filter(Boolean).join('. ') || null;
     a.ended_at = this.now();
-    this.log('info', 'repro layer reproduced', { finding_id: f.id, layer: win.layer, flaky, steps: a.short_path.length });
-    const status = verifying(f) ? (win.reproduced >= this.need(f) ? 'reproduced' : 'flaky') : null;
-    if (status)
+  }
+
+  /**
+   * A hypothesis reproduced. `pathFlaky`: not every attempt that reached the trigger reproduced (the analysis keeps
+   * the path, marked flaky). While verifying, `finish` is reached only by a confirmation, so the verdict is reproduced;
+   * a finding with fewer than needed (verdict flaky) ends in `noCandidateConfirmed`.
+   */
+  private finish(f: Finding, win: Hyp, pathFlaky: boolean): Finding {
+    const a = f.repro_analysis!;
+    const note = pathFlaky ? `${win.reproduced}/${win.attempts} attempts reproduced: the path is kept and marked flaky` : null;
+    a.stage = win.layer;
+    this.close(a, {
+      win,
+      cause: true,
+      relevance: pathFlaky ? 'likely' : 'verified',
+      verified: !pathFlaky,
+      pathFlaky,
+      note,
+      skip: `${win.id} reproduced first`,
+    });
+    this.log('info', 'repro layer reproduced', { finding_id: f.id, layer: win.layer, flaky: pathFlaky, steps: a.short_path.length });
+    if (verifying(f))
       this.setVerdict(f.id, {
-        status,
+        status: 'reproduced',
         summary: `${LAYER_NAME[win.layer]}: ${win.reproduced}/${win.attempts} attempts reproduced`,
         reason: null,
       });
@@ -1078,17 +1089,14 @@ export class ReproLayers {
   /** The full recorded path confirmed it: nothing shorter did, so the full path stands (unexplained). */
   private finishFull(f: Finding, v: ReplayVerdict): Finding {
     const a = f.repro_analysis!;
-    const best = a.hypotheses.find((h) => h.layer === 'recorded' && h.rank === 1) ?? null;
-    a.status = 'done';
-    a.layer = 'unexplained' satisfies ReproLayer;
-    a.verified = v.verified;
-    a.flaky = !v.verified;
-    a.cause = null;
-    a.full_path = markFullPath(a.full_path, best, 'likely');
-    a.short_path = a.full_path;
-    a.metrics.steps_after = a.short_path.length;
-    a.note = [`no shorter path reproduced; the full recorded path did (${verdictLine(v)})`, a.note].filter(Boolean).join('. ');
-    a.ended_at = this.now();
+    const note = `no shorter path reproduced; the full recorded path did (${verdictLine(v)})`;
+    this.close(a, {
+      layer: 'unexplained',
+      verified: v.verified,
+      pathFlaky: !v.verified,
+      note,
+      skip: 'not tried: the full recorded path reproduced',
+    });
     this.setVerdict(f.id, { status: 'reproduced', summary: `${LAYER_NAME.full}: ${verdictLine(v)}`, reason: null });
     return this.done(this.save(f.id, a));
   }
@@ -1116,38 +1124,25 @@ export class ReproLayers {
     const results = jobs.flatMap((j) => this.results(j.job_id));
     const reached = results.filter((r) => r.outcome === 'reproduced' || r.outcome === 'not_reproduced').length;
     const anyReproduced = results.some((r) => r.outcome === 'reproduced') || (full?.reproduced ?? 0) > 0;
-    a.status = 'done';
-    a.verified = false;
-    a.flaky = anyReproduced;
-    a.cause = null;
-    a.ended_at = this.now();
+    const skip = 'not tried: the verification ended';
     if (partial || anyReproduced) {
-      const win = partial ?? null;
-      if (win) {
-        a.layer = win.layer;
-        a.short_path = win.path;
-        a.full_path = markFullPath(a.full_path, win, 'likely');
-      } else {
-        a.layer = 'unexplained';
-        a.short_path = a.full_path;
-      }
-      a.metrics.steps_after = a.short_path.length;
-      const where = win ? LAYER_NAME[win.layer] : LAYER_NAME.full;
-      const counts = win ? `${win.reproduced}/${win.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
+      this.close(a, { win: partial ?? null, layer: 'unexplained', pathFlaky: true, note: null, skip });
+      const where = partial ? LAYER_NAME[partial.layer] : LAYER_NAME.full;
+      const counts = partial ? `${partial.reproduced}/${partial.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
       this.setVerdict(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (fewer than needed)`, reason: null });
     } else if (reached > 0) {
       // Every layer-3 hypothesis the cap allows was tried: say so ("Cause not found", retryable), never silently.
       const max = this.d.policy().repro_layers.max_hypotheses;
       const capped = a.hypotheses.filter((h) => h.layer === 'inferred').length >= max;
-      a.layer = capped ? 'unexplained' : null;
-      if (capped) a.note = [`cause not found: the ${max} hypotheses the cap allows were tried`, a.note].filter(Boolean).join('. ');
+      const note = capped ? `cause not found: the ${max} hypotheses the cap allows were tried` : null;
+      this.close(a, { layer: capped ? 'unexplained' : null, note, skip });
       this.setVerdict(f.id, {
         status: 'not_reproduced',
         summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom${capped ? `; cause not found (hypothesis cap ${max} reached)` : ''}`,
         reason: null,
       });
     } else {
-      a.layer = null;
+      this.close(a, { layer: null, note: null, skip });
       const reason =
         commonReason(results.filter((r) => r.outcome === 'inconclusive' || r.outcome === 'path_failed').map((r) => r.reason)) ??
         (results.length === 0 ? 'no attempt finished (the repro jobs were lost)' : 'the path never reached the trigger');
@@ -1160,20 +1155,8 @@ export class ReproLayers {
   /** A measured round that can't be settled by more hypotheses (`stopReason`): inconclusive, no further ones. */
   private contradicted(f: Finding, where: string, why: string): Finding {
     const a = f.repro_analysis!;
-    for (const h of a.hypotheses)
-      if (h.status === 'pending') {
-        h.status = 'skipped';
-        h.note = `not tried: ${why}`;
-        h.ended_at = this.now();
-      }
     const reason = `${where}: ${why}`;
-    a.status = 'done';
-    a.layer = null;
-    a.verified = false;
-    a.flaky = false;
-    a.cause = null;
-    a.note = [reason, a.note].filter(Boolean).join('. ');
-    a.ended_at = this.now();
+    this.close(a, { layer: null, note: reason, skip: `not tried: ${why}` });
     this.setVerdict(f.id, { status: 'inconclusive', summary: reason, reason });
     this.log('info', 'verification inconclusive, stopped', { finding_id: f.id, why });
     return this.save(f.id, a);
@@ -1181,18 +1164,7 @@ export class ReproLayers {
 
   private finishUnexplained(f: Finding, note: string): Finding {
     const a = f.repro_analysis!;
-    // The brain's best recorded pick, if any, marks its steps as likely relevant on the full path.
-    const best = a.hypotheses.find((h) => h.layer === 'recorded' && h.rank === 1) ?? null;
-    a.status = 'done';
-    a.layer = 'unexplained' satisfies ReproLayer;
-    a.verified = false;
-    a.flaky = false;
-    a.cause = null;
-    a.full_path = markFullPath(a.full_path, best, 'likely');
-    a.short_path = a.full_path;
-    a.metrics.steps_after = a.short_path.length;
-    a.note = a.note ? `${note}. ${a.note}` : note;
-    a.ended_at = this.now();
+    this.close(a, { layer: 'unexplained', note, skip: `not tried: ${note}` });
     this.log('info', 'repro cause analysis unexplained', { finding_id: f.id });
     return this.done(this.save(f.id, a));
   }
@@ -1207,8 +1179,17 @@ export class ReproLayers {
     return f;
   }
 
+  /** Store the analysis; inside `settle` its `finding.updated` waits for the commit (once per finding). */
   private save(id: string, a: ReproAnalysis): Finding {
-    return this.f.patch(id, { repro_analysis: a });
+    const f = this.f.patch(id, { repro_analysis: a }, { publish: !this.deferred });
+    if (this.deferred && !this.saved.has(id)) {
+      this.saved.add(id);
+      this.deferred.push(() => {
+        const now = this.f.get(id);
+        this.d.bus.publish(now.project_id, { type: 'finding.updated', finding: now });
+      });
+    }
+    return f;
   }
 
   private markDone(jobId: string): void {
@@ -1229,15 +1210,7 @@ export class ReproLayers {
     const f = this.f.get(findingId);
     const a = f.repro_analysis;
     if (a?.status !== 'running') return f;
-    for (const h of a.hypotheses)
-      if (h.status === 'pending' || h.status === 'running') {
-        h.status = 'skipped';
-        h.note = `not tried: ${why}`;
-        h.ended_at = this.now();
-      }
-    a.status = 'done';
-    a.note = [why, a.note].filter(Boolean).join('. ');
-    a.ended_at = this.now();
+    this.close(a, { layer: a.layer, note: why, skip: `not tried: ${why}`, stopRunning: true });
     this.log('info', 'verification stopped', { finding_id: f.id, why });
     return this.save(f.id, a);
   }
@@ -1250,8 +1223,9 @@ export class ReproLayers {
       findingId,
     )) {
       this.markDone(r.job_id);
-      const job = this.d.store.job(r.job_id);
-      if (job.status !== 'queued') continue;
+      // A row whose job is gone (left by a write that was not atomic yet) has nothing to cancel.
+      const job = one(this.d.db, 'SELECT 1 FROM jobs WHERE id = ?', r.job_id) ? this.d.store.job(r.job_id) : null;
+      if (job?.status !== 'queued') continue;
       const cancelled: Job = {
         ...job,
         status: 'cancelled',
@@ -1262,10 +1236,4 @@ export class ReproLayers {
       this.afterCommit(() => this.d.bus.publish(job.project_id, { type: 'job.updated', job: cancelled }));
     }
   }
-}
-
-/** "2/3 attempts reproduced" (+ how many never reached the trigger). */
-function verdictLine(v: ReplayVerdict): string {
-  const missed = v.attempts - v.reached;
-  return `${v.reproduced}/${v.attempts} attempts reproduced${missed ? `, ${missed} did not reach the trigger` : ''}`;
 }

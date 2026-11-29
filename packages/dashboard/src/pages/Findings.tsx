@@ -34,13 +34,12 @@ import {
   type ReproFilterKey,
   reproBadge,
   reproPaths,
-  runNumber,
   STEP_ROLE_LABEL,
 } from '../data/derive.js';
 import { relTime } from '../data/format.js';
 import { useApi, useFileIssue, useM, useNow, usePagedList, usePipeline, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { entryOfFinding, findingStatusLine } from '../data/pipeline-view.js';
-import { useFindingAgents } from '../data/useRun.js';
+import { runTag } from '../data/run-number.js';
 
 export function FindingsPage() {
   const projectId = useProjectId();
@@ -66,7 +65,6 @@ export function FindingsPage() {
     return q;
   };
   const rowQuery = query(group, repro).toString();
-  const agentOf = useFindingAgents(shown);
   const pipeline = usePipeline().data;
   const agents = useQ('listAgents', {});
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
@@ -175,7 +173,7 @@ export function FindingsPage() {
                 meta={
                   f.issue
                     ? relTime(f.updated_at, now)
-                    : [screenName(f.screen_id), agentOf.get(f.id), relTime(f.reported_at, now)].filter(Boolean).join(' · ')
+                    : [screenName(f.screen_id), f.reported_by?.name, relTime(f.reported_at, now)].filter(Boolean).join(' · ')
                 }
               />
             ))}
@@ -197,7 +195,7 @@ export function FindingsPage() {
             <FindingDetail
               key={selected.id}
               finding={selected}
-              agent={agentOf.get(selected.id)}
+              agent={all.find((f) => f.id === selected.id)?.reported_by?.name}
               mergedInto={selected.duplicate_of ? titleOf(selected.duplicate_of) : null}
               status={findingStatusLine(selected, entryOfFinding(pipeline, selected.id), agentName)}
             />
@@ -215,7 +213,7 @@ export function FindingsPage() {
 }
 
 /**
- * One row of the findings list. Memoized: the page re-renders whenever any of its queries settles (agents, steps, map,
+ * One row of the findings list. Memoized: the page re-renders whenever any of its queries settles (agents, map,
  * pipeline, the selected finding), and a list of 500 rows re-rendered on each of those was most of the page's work.
  * Every prop is a string, a flag or the finding itself, which the query cache keeps identical while it is unchanged.
  */
@@ -297,7 +295,7 @@ function FindingDetail({
       onError: (error) => setFiled({ ok: false, error }),
     });
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
-  const runLabel = run && runs.data ? `run #${runNumber(run, runs.data.items, runs.data.page.total)}` : null;
+  const runLabel = run && runs.data ? `run ${runTag(run, runs.data.items, runs.data.page.total)}`.trim() : null;
   const allowed = findingActions(f.status);
   const reason = findingReason(f);
   const attempts = f.repro_attempts.length;

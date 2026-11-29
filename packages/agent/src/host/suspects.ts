@@ -13,7 +13,7 @@ import {
   type SuspectReport,
   type VisionCostPolicy,
 } from '@roverqa/shared';
-import { maskCredentials, maskNullable, type NamedValue } from '../masking/credentials.js';
+import { maskAgentText, maskAppText, maskNullable, type NamedValue } from '../masking/credentials.js';
 import { runSuspectGate } from '../repro/gate.js';
 import { newId, nowIso } from '../util/ids.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -41,7 +41,7 @@ export class SuspectReporter {
 
   /** Mask credential values at any length (what the brain wrote may quote one). */
   mask(text: string): string {
-    return maskCredentials(text, this.ctx.credentials, 1);
+    return maskAgentText(text, this.ctx.credentials);
   }
 
   /** Send one suspect; returns its finding id. */
@@ -71,7 +71,7 @@ export class SuspectReporter {
     const creds = this.ctx.credentials;
     return {
       ...gate,
-      symptom: gate.symptom ? { ...gate.symptom, explanation: maskCredentials(gate.symptom.explanation, creds) } : gate.symptom,
+      symptom: gate.symptom ? { ...gate.symptom, explanation: maskAppText(gate.symptom.explanation, creds) } : gate.symptom,
       act: gate.act
         ? { ...gate.act, verification: { ...gate.act.verification, note: maskNullable(gate.act.verification.note, creds) } }
         : gate.act,
@@ -90,7 +90,6 @@ export interface SuspectFlowDeps {
   steps: StepRecorder;
   reporter: SuspectReporter;
   link: Pick<ControlLink, 'putBlob'>;
-  count(name: string, n?: number): void;
   store(shot: Shot): void;
   /** Take a fresh look (a report before anything was seen). */
   look(): Promise<unknown>;
@@ -137,7 +136,7 @@ export class SuspectFlow {
     const key = `${s.screen.key}|${s.instruction.trim().toLowerCase()}`;
     if (this.slowRaised.has(key)) return;
     this.slowRaised.add(key);
-    this.d.count('slow_response_suspects');
+    this.d.steps.count('slow_response_suspects');
     const { stepId, response, before, quiet, changed } = s;
     const what = this.d.reporter.mask(s.instruction);
     const ms = response.response_ms ?? 0;
@@ -231,16 +230,16 @@ export class SuspectFlow {
 
   /** Count the gate's vision calls and store the images it cropped or picked. */
   private noteGate(g: GateResult, shot: Shot): void {
-    this.d.count('check_calls', g.symptom.calls.length);
-    this.d.count(
+    this.d.steps.count('check_calls', g.symptom.calls.length);
+    this.d.steps.count(
       'check_input_tokens',
       g.symptom.calls.reduce((n, c) => n + c.usage.input, 0),
     );
-    this.d.count('check_crops', g.symptom.crops);
-    this.d.count('check_crop_fallbacks', g.symptom.cropFallbacks);
+    this.d.steps.count('check_crops', g.symptom.crops);
+    this.d.steps.count('check_crop_fallbacks', g.symptom.cropFallbacks);
     for (const c of g.symptom.calls) {
-      if (c.visual?.clipping) this.d.count('check_clipping');
-      if (c.visual?.low_contrast) this.d.count('check_low_contrast');
+      if (c.visual?.clipping) this.d.steps.count('check_clipping');
+      if (c.visual?.low_contrast) this.d.steps.count('check_low_contrast');
     }
     if (g.symptom.check.image.sha256 !== shot.ref.sha256)
       this.d.link.putBlob(g.symptom.check.image.sha256, g.symptom.png, g.symptom.check.image.mime);

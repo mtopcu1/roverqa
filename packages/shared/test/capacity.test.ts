@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   effectiveReserve,
+  freeSlots,
   type HostCapacity,
   hostCapacity,
   MANUAL_HOST_ID,
@@ -141,5 +142,23 @@ describe('hostCapacity', () => {
 
   it('falls back to agents_running on hosts without slots', () => {
     expect(hostCapacity(host({ agents_running: 2 }))).toMatchObject({ running: 2, verifying: 0 });
+  });
+});
+
+describe('slots in use: one rule for capacity, dispatch and health', () => {
+  const host = (patch: Partial<Host>): Host =>
+    ({ id: 'hst_box', name: 'box', platform: 'docker', status: 'online', max_agents: 2, agent_ids: [], draining: false, ...patch }) as Host;
+  const slot = (state: 'starting' | 'running' | 'stopping') => ({ kind: 'discovery', state }) as NonNullable<Host['slots']>[number];
+
+  it('a stopping slot still holds its place until the container is gone', () => {
+    // agents_running counts only starting and running agents; the stopping container still counts against max_agents.
+    const h = host({ agents_running: 1, slots: [slot('running'), slot('stopping')] });
+    expect(freeSlots(h)).toBe(0);
+    expect(hostCapacity(h).running).toBe(2);
+  });
+
+  it('never below 0, and falls back to the running agents for an older control without slots', () => {
+    expect(freeSlots(host({ max_agents: 1, agents_running: 0, slots: [slot('running'), slot('stopping')] }))).toBe(0);
+    expect(freeSlots(host({ agents_running: 1 }))).toBe(1);
   });
 });

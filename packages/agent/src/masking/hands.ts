@@ -6,7 +6,7 @@
 // repro runner both wrap their hands with this; wrapping twice returns the same hands.
 import { errorMessage, type ReplayAction } from '@roverqa/shared';
 import type { ActOptions, ActOutcome, Hands } from '../runtime/hands.js';
-import { maskCredentials, maskOutcome, type NamedValue, substituteCredentials } from './credentials.js';
+import { maskAgentText, maskOutcome, type NamedValue, substituteCredentials } from './credentials.js';
 import { CredentialFieldMasker, type MaskableCredential, type MaskResult } from './fields.js';
 
 /** Pointer actions whose position is where a following Input without a position types. */
@@ -43,7 +43,7 @@ export function credentialHands<H extends Hands>(inner: H, credentials: readonly
   if ((inner as unknown as Partial<CredentialHands<H>>)[CREDENTIAL_HANDS]) return inner as CredentialHands<H>;
   const masker = new CredentialFieldMasker([...credentials]);
   const sub = (text: string) => substituteCredentials(text, credentials);
-  const mask = (text: string) => maskCredentials(text, credentials, 1);
+  const mask = (text: string) => maskAgentText(text, credentials);
   /** Errors the inner hands throw can quote a typed value too. */
   const guarded = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {

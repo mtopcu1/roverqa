@@ -7,6 +7,7 @@
 
 <p align="center"><strong>An AI that explores your app and files the bugs it finds.</strong></p>
 <p align="center">open source · vision-only · self-hosted</p>
+<p align="center"><a href="https://scorecard.dev/viewer/?uri=github.com/mtopcu1/roverqa"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/mtopcu1/roverqa/badge"></a></p>
 
 ## What it is
 

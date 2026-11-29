@@ -1,9 +1,9 @@
 // One health check per dependency (Settings → Health). Each returns status, a detail line, a metric and, when
 // something is wrong, a copy-pasteable fix. Checks never return or log secret values.
-import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import {
   errorMessage,
+  freeSlots,
   type HealthStatus,
   type Host,
   MANUAL_HOST_ID,
@@ -24,6 +24,7 @@ import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { isDiskFull, type PeriodicFailure } from '../util/periodic.js';
 import { PROBE_BUTTON, PROBE_SIZE, probePng } from './png.js';
+import { ProviderError, providerError } from './provider-error.js';
 
 export interface CheckResult {
   status: HealthStatus;
@@ -61,6 +62,9 @@ export interface CheckDeps {
   /** GitHub credentials per project (app installation token, else PAT). */
   githubTokens: Pick<GitHubTokenProvider, 'getGitHubToken' | 'app' | 'request' | 'http'>;
 }
+
+/** Worse statuses rank higher. */
+export const RANK: Record<HealthStatus, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
 
 const MB = 1024 * 1024;
 const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -152,38 +156,6 @@ interface ChatAnswer {
   ms: number;
 }
 
-/** A non-2xx answer from the vision server, with the provider's own explanation (secrets scrubbed). */
-class ProviderError extends Error {
-  constructor(
-    readonly status: number,
-    readonly what: string,
-    readonly providerMessage: string,
-  ) {
-    super(`${status}${providerMessage ? ` ${providerMessage}` : ''}`);
-  }
-}
-
-/** The provider's error text: JSON `error.message` (OpenAI style) or `message`, else the start of the body. */
-async function providerError(res: Response, what: string, key: string | null): Promise<ProviderError> {
-  let text = '';
-  try {
-    text = await res.text();
-  } catch {
-    // no body
-  }
-  let msg = '';
-  try {
-    const j = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown };
-    const m = typeof j.error === 'string' ? j.error : (j.error?.message ?? j.message ?? j.detail);
-    if (typeof m === 'string') msg = m;
-  } catch {
-    msg = text.replace(/<[^>]*>/g, ' ');
-  }
-  msg = msg.replace(/\s+/g, ' ').trim().slice(0, 200);
-  if (key && key.length >= 6) msg = msg.split(key).join('[redacted]');
-  return new ProviderError(res.status, what, msg);
-}
-
 /** What to do about a failed vision call, by HTTP status (or timeout / connection error). */
 function visionFix(e: unknown, ep: VisionEndpoint, base: string): string {
   const err = e as Error;
@@ -238,11 +210,41 @@ export interface VisionFacts {
   problems: string[];
 }
 
-export type VisionCheckResult = CheckResult & { facts: VisionFacts };
+export type VisionCheckResult = CheckResult & { facts: VisionFacts; paid: VisionPaidProbe | null };
 
-/** Reachable, model served, instruct (no thinking output), context ≥ MIN_VISION_CONTEXT_TOKENS, locate latency. */
-export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents: number): Promise<VisionCheckResult> {
-  const base = ep.base_url.replace(/\/$/, '');
+/** What one part of the vision check found. Parts merge in order; the worst status wins. */
+interface VisionPart {
+  status: HealthStatus;
+  marks: string[];
+  problems: string[];
+  fix: string | null;
+  /** This part's fix replaces the fix of the parts before it (a failed call names the real cause). */
+  override?: boolean;
+}
+
+/**
+ * The paid part of the vision check: a short chat call and a locate call with an image. A cloud provider bills both,
+ * so periodic runs reuse it (HealthService decides when) and only `GET /models` runs every time.
+ */
+export interface VisionPaidProbe {
+  at: string;
+  chat: VisionPart;
+  /** null: skipped, because the free part already failed. */
+  locate: VisionPart | null;
+  thinking: boolean | null;
+  locate_ms: number | null;
+}
+
+/**
+ * Reachable, model served, instruct (no thinking output), context ≥ MIN_VISION_CONTEXT_TOKENS, locate latency.
+ * `reuse` is an earlier paid probe to show instead of making the paid calls again.
+ */
+export async function checkVision(
+  d: CheckDeps,
+  ep: VisionEndpoint,
+  activeAgents: number,
+  reuse: VisionPaidProbe | null = null,
+): Promise<VisionCheckResult> {
   const key = d.secrets.resolve(ep.api_key_ref);
   const slots = `${activeAgents}/${ep.max_concurrent_agents} slots`;
   const probe = await probeVisionModels(d.fetch, ep, key);
@@ -252,95 +254,137 @@ export async function checkVision(d: CheckDeps, ep: VisionEndpoint, activeAgents
       detail: probe.detail,
       fix: probe.fix,
       facts: { reachable: probe.reachable, latency_ms: null, context_tokens: null, thinking_detected: null, problems: [probe.detail] },
+      paid: null,
     };
   const context = probe.context;
-  let thinking: boolean | null = null;
-  let locateMs: number | null = null;
+  const ctx = visionContextPart(ep, context);
+  let paid = reuse;
+  if (!paid) {
+    const chat = await visionChatPart(d, ep, key);
+    const located = mergeVisionParts([chat.part, ctx]).status === 'fail' ? null : await visionLocatePart(d, ep, key);
+    paid = {
+      at: d.clock.now().toISOString(),
+      chat: chat.part,
+      locate: located?.part ?? null,
+      thinking: chat.thinking,
+      locate_ms: located?.ms ?? null,
+    };
+  }
+  const load: VisionPart =
+    activeAgents > ep.max_concurrent_agents
+      ? {
+          // Max parallel was lowered while jobs ran: running jobs finish, new ones wait.
+          status: 'warn',
+          marks: [],
+          problems: [`${activeAgents} jobs use it, Max parallel is ${ep.max_concurrent_agents}`],
+          fix: 'Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.',
+        }
+      : { status: 'ok', marks: [], problems: [], fix: null };
+  const m = mergeVisionParts([paid.chat, ctx, ...(paid.locate ? [paid.locate] : []), load]);
+  const locate = paid.locate_ms === null ? null : `locate ${fmtS(paid.locate_ms)}`;
+  const age = reuse ? `image check ${fmtAge(d.clock.now().getTime() - Date.parse(reuse.at))} ago` : null;
+  return {
+    status: m.status,
+    detail: [ep.model, ...m.marks, ...m.problems].join(' · '),
+    metric: [locate, slots, age].filter(Boolean).join(' · '),
+    fix: m.status === 'ok' ? null : m.fix,
+    facts: {
+      reachable: true,
+      latency_ms: paid.locate_ms ?? probe.latency_ms,
+      context_tokens: context,
+      thinking_detected: paid.thinking,
+      problems: m.problems,
+    },
+    paid,
+  };
+}
 
-  const problems: string[] = [];
-  let fix: string | null = null;
+function fmtAge(ms: number): string {
+  const min = Math.max(0, Math.round(ms / 60_000));
+  return min < 60 ? `${min} min` : `${Math.round(min / 60)} h`;
+}
+
+function mergeVisionParts(parts: VisionPart[]): { status: HealthStatus; marks: string[]; problems: string[]; fix: string | null } {
   let status: HealthStatus = 'ok';
-  const marks: string[] = [];
+  let fix: string | null = null;
+  for (const p of parts) {
+    if (RANK[p.status] > RANK[status]) status = p.status;
+    if (p.override && p.fix) fix = p.fix;
+    else fix ??= p.fix;
+  }
+  return { status, marks: parts.flatMap((p) => p.marks), problems: parts.flatMap((p) => p.problems), fix };
+}
 
-  // Instruct, no thinking: a plain question must come back without reasoning output.
+/** Context length from `GET /models` (free). */
+function visionContextPart(ep: VisionEndpoint, context: number | null): VisionPart {
+  if (context === null)
+    return {
+      status: 'warn',
+      marks: [],
+      problems: ['context length not reported'],
+      fix: 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768',
+    };
+  if (context < MIN_VISION_CONTEXT_TOKENS)
+    return {
+      status: 'fail',
+      marks: [],
+      problems: [`context ${context} < ${MIN_VISION_CONTEXT_TOKENS}`],
+      fix: `vllm serve ${ep.model} --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`,
+    };
+  return { status: 'ok', marks: [`context ${context} ✓`], problems: [], fix: null };
+}
+
+/** Instruct, no thinking: a plain question must come back without reasoning output (paid). */
+async function visionChatPart(
+  d: CheckDeps,
+  ep: VisionEndpoint,
+  key: string | null,
+): Promise<{ part: VisionPart; thinking: boolean | null }> {
   try {
     const a = await chat(d, ep, key, 'Reply with the single word OK.', 32);
     const thinks = a.reasoning.trim().length > 0 || /<think>/i.test(a.text);
-    thinking = thinks;
-    if (thinks) {
-      status = 'fail';
-      problems.push('model produces thinking output');
-      fix = `Serve the instruct (non-thinking) variant of the model, e.g. ${ep.model.replace(/Thinking/i, 'Instruct')}`;
-    } else marks.push('instruct ✓');
+    if (!thinks) return { part: { status: 'ok', marks: ['instruct ✓'], problems: [], fix: null }, thinking: false };
+    const instructFix = `Serve the instruct (non-thinking) variant of the model, e.g. ${ep.model.replace(/Thinking/i, 'Instruct')}`;
+    return { part: { status: 'fail', marks: [], problems: ['model produces thinking output'], fix: instructFix }, thinking: true };
   } catch (e) {
-    status = 'fail';
-    problems.push(`chat call failed: ${errText(e)}`);
-    fix = visionFix(e, ep, base);
+    const chatFix = visionFix(e, ep, ep.base_url.replace(/\/$/, ''));
+    return { part: { status: 'fail', marks: [], problems: [`chat call failed: ${errText(e)}`], fix: chatFix }, thinking: null };
   }
+}
 
-  if (context === null) {
-    if (status === 'ok') status = 'warn';
-    problems.push('context length not reported');
-    // Only the fix when nothing else failed: a chat error has its own.
-    fix ??= 'OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # Ollama; vLLM: --max-model-len 32768';
-  } else if (context < MIN_VISION_CONTEXT_TOKENS) {
-    status = 'fail';
-    problems.push(`context ${context} < ${MIN_VISION_CONTEXT_TOKENS}`);
-    fix ??= `vllm serve ${ep.model} --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`;
-  } else marks.push(`context ${context} ✓`);
-
-  // Locate latency on a small synthetic screenshot.
-  let locate: string | null = null;
-  if (status !== 'fail') {
-    try {
-      const img = `data:image/png;base64,${probePng().toString('base64')}`;
-      const a = await chat(
-        d,
-        ep,
-        key,
-        [
-          { type: 'image_url', image_url: { url: img } },
-          {
-            type: 'text',
-            text: `This screenshot is ${PROBE_SIZE.width}x${PROBE_SIZE.height}. Return ONLY JSON {"bbox":[x1,y1,x2,y2]} for the green button.`,
-          },
-        ],
-        VISION_CALL_MAX_TOKENS,
-      );
-      locateMs = a.ms;
-      locate = `locate ${fmtS(a.ms)}`;
-      const nums = (a.text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-      if (nums.length >= 2) {
-        const cx = PROBE_BUTTON.left + PROBE_BUTTON.width / 2;
-        if (Math.max(...nums.slice(0, 4)) < cx / 4) marks.push('locate answered in another scale');
-      }
-      if (a.ms > 15_000) {
-        if (status === 'ok') status = 'warn';
-        problems.push(`locate took ${fmtS(a.ms)}`);
-        fix ??= 'The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint';
-      }
-    } catch (e) {
-      status = 'fail';
-      problems.push(`locate call failed: ${errText(e)}`);
-      fix = visionFix(e, ep, base);
+/** Locate latency on a small synthetic screenshot (paid: one image). */
+async function visionLocatePart(d: CheckDeps, ep: VisionEndpoint, key: string | null): Promise<{ part: VisionPart; ms: number | null }> {
+  try {
+    const img = `data:image/png;base64,${probePng().toString('base64')}`;
+    const a = await chat(
+      d,
+      ep,
+      key,
+      [
+        { type: 'image_url', image_url: { url: img } },
+        {
+          type: 'text',
+          text: `This screenshot is ${PROBE_SIZE.width}x${PROBE_SIZE.height}. Return ONLY JSON {"bbox":[x1,y1,x2,y2]} for the green button.`,
+        },
+      ],
+      VISION_CALL_MAX_TOKENS,
+    );
+    const marks: string[] = [];
+    const nums = (a.text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+    if (nums.length >= 2) {
+      const cx = PROBE_BUTTON.left + PROBE_BUTTON.width / 2;
+      if (Math.max(...nums.slice(0, 4)) < cx / 4) marks.push('locate answered in another scale');
     }
+    if (a.ms <= 15_000) return { part: { status: 'ok', marks, problems: [], fix: null }, ms: a.ms };
+    const slowFix = 'The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint';
+    return { part: { status: 'warn', marks, problems: [`locate took ${fmtS(a.ms)}`], fix: slowFix }, ms: a.ms };
+  } catch (e) {
+    const locateFix = visionFix(e, ep, ep.base_url.replace(/\/$/, ''));
+    return {
+      part: { status: 'fail', marks: [], problems: [`locate call failed: ${errText(e)}`], fix: locateFix, override: true },
+      ms: null,
+    };
   }
-
-  if (activeAgents > ep.max_concurrent_agents) {
-    // Max parallel was lowered while jobs ran: running jobs finish, new ones wait.
-    if (status === 'ok') status = 'warn';
-    problems.push(`${activeAgents} jobs use it, Max parallel is ${ep.max_concurrent_agents}`);
-    fix ??=
-      'Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.';
-  }
-  const detail = [ep.model, ...marks, ...problems].join(' · ');
-  return {
-    status,
-    detail,
-    metric: [locate, slots].filter(Boolean).join(' · '),
-    fix: status === 'ok' ? null : fix,
-    facts: { reachable: true, latency_ms: locateMs ?? probe.latency_ms, context_tokens: context, thinking_detected: thinking, problems },
-  };
 }
 
 // ------------------------------------------------------------------------------------------- agents
@@ -484,7 +528,7 @@ export function checkHosts(d: CheckDeps): CheckResult {
   if (hosts.length === 0) return { status: 'ok', detail: 'no hosts added', metric: null };
   const online = hosts.filter((h) => h.status === 'online');
   const broken = hosts.filter((h) => h.status !== 'online');
-  const free = online.filter((h) => !h.draining).reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0);
+  const free = online.filter((h) => !h.draining).reduce((n, h) => n + freeSlots(h), 0);
   const metric = `${online.length}/${hosts.length} online${online.length ? ` · ${free} free slot${free === 1 ? '' : 's'}` : ''}`;
   if (broken.length === 0) return { status: 'ok', detail: hosts.map((h) => h.name).join(', '), metric };
   return {
@@ -557,60 +601,6 @@ export async function checkBrainToken(
             fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
           };
   return { result, cache: { hash, at: now, result } };
-}
-
-/** Default validator: one `claude -p` turn on the cheapest model, token only in the child's env. */
-export function cliTokenValidator(claudeBin: string, env: NodeJS.ProcessEnv = process.env): ClaudeTokenValidator {
-  return (token) =>
-    new Promise((resolve) => {
-      execFile(
-        claudeBin,
-        // No tools and only the project's settings: the CLI must not load hooks or plugins from control's home.
-        [
-          '-p',
-          'Reply with OK.',
-          '--model',
-          'haiku',
-          '--max-turns',
-          '1',
-          '--output-format',
-          'json',
-          '--tools',
-          '',
-          '--setting-sources',
-          'project',
-        ],
-        { timeout: 90_000, env: tokenCheckEnv(env, token), maxBuffer: 1024 * 1024 },
-        (err, stdout) => {
-          if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
-            resolve({ ok: null, detail: `not validated (no claude CLI on control; agents validate it at job start)` });
-            return;
-          }
-          try {
-            const j = JSON.parse(stdout) as { is_error?: boolean; result?: string };
-            if (j.is_error) resolve({ ok: false, detail: String(j.result ?? 'error').slice(0, 200) });
-            else resolve({ ok: true, detail: 'ok' });
-          } catch {
-            resolve({ ok: false, detail: (err?.message ?? 'no JSON output').split('\n')[0]!.slice(0, 200) });
-          }
-        },
-      );
-    });
-}
-
-/**
- * The token check's whole environment: never control's own (its encryption key and admin password live there).
- * Claude Code's memory is off, as for the brain (agent `claudeEnv`).
- */
-function tokenCheckEnv(env: NodeJS.ProcessEnv, token: string): NodeJS.ProcessEnv {
-  return {
-    PATH: env.PATH,
-    HOME: env.HOME,
-    CLAUDE_CODE_OAUTH_TOKEN: token,
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-    CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
-    DISABLE_AUTOUPDATER: '1',
-  };
 }
 
 // ------------------------------------------------------------------------------------------- target app
