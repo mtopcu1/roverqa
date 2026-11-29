@@ -15,6 +15,7 @@ import {
   checkVision,
   VISION_CALL_MAX_TOKENS,
 } from '../src/health/checks.js';
+import { visionProbeKey } from '../src/health/service.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl, VISION } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -378,6 +379,116 @@ describe('hosts check', () => {
     const r = checkAgents({ ...deps, isConnected: () => true });
     expect(r.status).toBe('warn');
     expect(r.fix).toBe("docker logs --tail 50 roverqa-agent-job_abc123   # agent agent-late misses heartbeats; run it on the agent's host");
+  });
+});
+
+describe('vision check cost', () => {
+  // The chat and image calls are paid on a cloud provider: periodic runs mostly reuse the last answer.
+  const counts = (f: ReturnType<typeof fakeFetch>) => ({
+    models: f.calls.filter((c) => c.url.endsWith('/models')).length,
+    images: f.calls.filter((c) => c.body?.includes('image_url')).length,
+    chats: f.calls.filter((c) => c.url.endsWith('/chat/completions')).length,
+  });
+  const row = () => t.ctl.health.report().checks.find((c) => c.id === 'vision:vep_localgpu')!;
+
+  it('10 periodic runs make one image call; an on-demand run makes one more; the hour refreshes it', async () => {
+    const { f, clock } = setup(vllm());
+    for (let i = 0; i < 10; i++) {
+      await t.ctl.health.run(null, false);
+      clock.advance(60_000);
+    }
+    expect(counts(f)).toEqual({ models: 10, images: 1, chats: 2 });
+    expect(row().status).toBe('ok');
+    expect(row().metric).toMatch(/locate .* · image check 9 min ago/);
+    await t.ctl.health.run();
+    expect(counts(f).images).toBe(2);
+    clock.advance(60 * 60_000);
+    await t.ctl.health.run(null, false);
+    expect(counts(f).images).toBe(3);
+  });
+
+  it('the free models probe still fails the row at once when the server goes away', async () => {
+    const routes = vllm();
+    const { f, clock } = setup(routes);
+    await t.ctl.health.run(null, false);
+    delete routes[`${BASE}/models`];
+    clock.advance(60_000);
+    await t.ctl.health.run(null, false);
+    expect(row().status).toBe('fail');
+    expect(counts(f).images).toBe(1);
+  });
+
+  it('a changed endpoint is checked in full on the next periodic run', async () => {
+    const { f, clock } = setup(vllm({ models: ['test-vl', 'other-vl'] }));
+    await t.ctl.health.run(null, false);
+    t.ctl.settings.update({ vision_endpoints: [{ ...VISION, model: 'other-vl' }] });
+    clock.advance(60_000);
+    await t.ctl.health.run(null, false);
+    expect(counts(f).images).toBe(2);
+  });
+
+  it('any write to the endpoint key runs the paid calls again on the next periodic run; other secrets do not', async () => {
+    const { f, clock, put } = setup(vllm());
+    put('VLLM_API_KEY', 'first-key-0001');
+    t.ctl.settings.update({ vision_endpoints: [{ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' }] });
+    const tick = async () => {
+      clock.advance(60_000);
+      await t.ctl.health.run(null, false);
+    };
+    await t.ctl.health.run(null, false);
+    expect(counts(f).images).toBe(1);
+    put('OTHER_KEY', 'unrelated');
+    await tick();
+    expect(counts(f).images).toBe(1);
+    put('VLLM_API_KEY', 'second-key-0002');
+    await tick();
+    expect(counts(f).images).toBe(2);
+    expect(f.calls.at(-1)!.auth).toBe('Bearer second-key-0002');
+    // The same value written again still counts as a change: the cache never compares key values.
+    put('VLLM_API_KEY', 'second-key-0002');
+    await tick();
+    expect(counts(f).images).toBe(3);
+    // A delete drops the cached probe too: a key set again from control's env is probed afresh.
+    t.ctl.secrets.deleteSecret('VLLM_API_KEY', true);
+    process.env.ROVERQA_SECRET_VLLM_API_KEY = 'env-key-0003';
+    try {
+      await tick();
+    } finally {
+      delete process.env.ROVERQA_SECRET_VLLM_API_KEY;
+    }
+    expect(counts(f).images).toBe(4);
+  });
+
+  it('the paid probe cache key is the endpoint, model and key reference only: nothing derived from the key', () => {
+    const ep = VisionEndpoint.parse({ ...VISION, api_key_ref: 'secret:VLLM_API_KEY' });
+    expect(JSON.parse(visionProbeKey(ep))).toEqual([ep.base_url, ep.model, 'secret:VLLM_API_KEY']);
+  });
+
+  it('a failed answer is retried after 10 min, not every minute', async () => {
+    const { f, clock } = setup(vllm({ reasoning: 'let me think' }));
+    for (let i = 0; i < 10; i++) {
+      await t.ctl.health.run(null, false);
+      clock.advance(60_000);
+    }
+    expect(row().status).toBe('fail');
+    expect(counts(f).chats).toBe(1);
+    clock.advance(60_000);
+    await t.ctl.health.run(null, false);
+    expect(counts(f).chats).toBe(2);
+  });
+
+  it('a job that used the endpoint in the last hour stands in for the hourly image call', async () => {
+    const { f, clock } = setup(vllm());
+    await t.ctl.health.run(null, false);
+    clock.advance(70 * 60_000);
+    t.ctl.db
+      .prepare(
+        "INSERT INTO usage_records (id, project_id, at, source, purpose, model, vision_endpoint_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, image_count, duration_ms) VALUES ('usg_job1', 'prj_taskboard', ?, 'vision', 'locate', 'test-vl', 'vep_localgpu', 1, 1, 0, 0, 1, 900)",
+      )
+      .run(new Date(clock.now().getTime() - 5 * 60_000).toISOString());
+    await t.ctl.health.run(null, false);
+    expect(counts(f).images).toBe(1);
+    expect(row().status).toBe('ok');
   });
 });
 
