@@ -1,7 +1,8 @@
 # TaskBoard sample app: one container, port 8080.
 # Build: docker build -t taskboard-sample examples/sample-app
 
-FROM node:22-alpine AS build
+# node:22-alpine, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -10,7 +11,8 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
-FROM node:22-alpine
+# node:22-alpine, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
 ENV NODE_ENV=production \
     PORT=8080 \
     HOST=0.0.0.0 \

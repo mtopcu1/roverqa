@@ -6,7 +6,8 @@
 ARG BASE_IMAGE=roverqa/agent
 
 # ---- build TaskBoard (React SPA + a Node server without runtime dependencies)
-FROM node:22-bookworm-slim AS taskboard
+# node:22-bookworm-slim, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS taskboard
 WORKDIR /src
 COPY examples/sample-app/package.json examples/sample-app/package-lock.json ./
 RUN npm ci --no-audit --no-fund
