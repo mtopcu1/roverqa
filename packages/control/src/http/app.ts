@@ -61,6 +61,8 @@ function routeTemplate(c: Context): string {
  * the body, the query or a credential. Other requests are logged at debug.
  */
 function requestLog(ctl: Control) {
+  // Agents retry a 507 (blob storage full) until there is room: one line a minute, with the count in between.
+  const full = { lastAt: Number.NEGATIVE_INFINITY, repeats: 0 };
   return async (c: Context, next: () => Promise<void>) => {
     const given = c.req.header('x-request-id');
     const id = given && REQUEST_ID.test(given) ? given : ulid();
@@ -74,8 +76,15 @@ function requestLog(ctl: Control) {
       (c.get('caller') as string | undefined) ??
       (c.req.header('authorization') ? 'bearer' : getCookie(c, 'roverqa_session') ? 'session' : 'anonymous');
     const extra = { request_id: id, method: c.req.method, route: routeTemplate(c), status, ms: Math.round(performance.now() - t0), caller };
-    if (level === 'debug') ctl.log('debug', 'request', extra);
-    else ctl.log(level, 'request failed', { ...extra, error: (c.get('errorMessage') as string | undefined) ?? null });
+    if (level === 'debug') return ctl.log('debug', 'request', extra);
+    const failed = { ...extra, error: (c.get('errorMessage') as string | undefined) ?? null };
+    if (status !== 507) return ctl.log(level, 'request failed', failed);
+    full.repeats++;
+    const now = ctl.clock.now().getTime();
+    if (now - full.lastAt < 60_000) return;
+    ctl.log(level, 'request failed', { ...failed, repeats: full.repeats });
+    full.lastAt = now;
+    full.repeats = 0;
   };
 }
 
