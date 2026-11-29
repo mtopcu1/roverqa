@@ -261,6 +261,11 @@ export const Job = named(
      * null: none (queued, App inside the agent, or a job without a browser). Missing on jobs from older controls.
      */
     app_instance: JobAppInstance.nullable().optional(),
+    /**
+     * The last output of the job's agent container (redacted, at most 4 KB, cut at a line start), kept when the
+     * container exited; null when it printed nothing or never ran in a container. Only on `GET /jobs/{job_id}`.
+     */
+    output_tail: z.string().nullable().optional(),
   }),
 );
 export type Job = z.infer<typeof Job>;
