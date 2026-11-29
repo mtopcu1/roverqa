@@ -33,7 +33,7 @@ jobs:
       # pending). The merge queue always runs everything. See scripts/ci/docs-only.sh.
       - name: Docs-only change?
         id: scope
-        run: printf 'docs/quickstart.md\n' | bash scripts/ci/docs-only.sh --classify && echo skip=true >> "$GITHUB_OUTPUT" # TEMPORARY: times the docs-only path
+        run: bash scripts/ci/docs-only.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.scope.outputs.skip != 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -86,7 +86,7 @@ jobs:
       # pending). The merge queue always runs everything. See scripts/ci/docs-only.sh.
       - name: Docs-only change?
         id: scope
-        run: printf 'docs/quickstart.md\n' | bash scripts/ci/docs-only.sh --classify && echo skip=true >> "$GITHUB_OUTPUT" # TEMPORARY: times the docs-only path
+        run: bash scripts/ci/docs-only.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.scope.outputs.skip != 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
