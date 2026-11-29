@@ -9,10 +9,9 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 const LIVE_FLUSH_MS = 1000;
 
 /** Queries that are costly for control and change slowly enough to refresh less often than every `LIVE_FLUSH_MS`. */
-const LIVE_SLOW_MS: Partial<Record<OperationId, number>> = {
-  getUsageSummary: 30_000,
-  listUsageRecords: 10_000,
-};
+const LIVE_SLOW_MS = new Map<unknown, number>(
+  Object.entries({ getUsageSummary: 30_000, listUsageRecords: 10_000 } satisfies Partial<Record<OperationId, number>>),
+);
 
 export interface LiveRefresher {
   /** Mark the queries under `key` stale; they refetch with the next flush. */
@@ -55,7 +54,7 @@ export function createLiveRefresher(qc: QueryClient, opts: LiveRefresherOptions 
 
   return {
     stale(key) {
-      const ms = LIVE_SLOW_MS[key[0] as OperationId] ?? LIVE_FLUSH_MS;
+      const ms = LIVE_SLOW_MS.get(key[0]) ?? LIVE_FLUSH_MS;
       const keys = pending.get(ms) ?? new Map<string, QueryKey>();
       pending.set(ms, keys);
       keys.set(JSON.stringify(key), key);
