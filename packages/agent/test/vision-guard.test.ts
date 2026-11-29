@@ -66,7 +66,15 @@ describe('Rover vision client', () => {
   it('gives up after the retries and does not retry other errors', async () => {
     let calls = 0;
     const always = (status: number) =>
-      new VisionClient(endpoint, new JobSecrets([], {}), (async () => (calls++, busy(status))) as typeof fetch, async () => {});
+      new VisionClient(
+        endpoint,
+        new JobSecrets([], {}),
+        (async () => {
+          calls++;
+          return busy(status);
+        }) as typeof fetch,
+        async () => {},
+      );
     await expect(always(429).call(Buffer.from('png'), 'q')).rejects.toThrow('vision endpoint 429');
     expect(calls).toBe(1 + VISION_RETRY_WAITS_MS.length);
     calls = 0;

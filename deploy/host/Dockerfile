@@ -3,7 +3,8 @@
 # Build (repo root):  docker build -f deploy/host/Dockerfile -t roverqa/host .
 # Run: see deploy/host/README.md.
 
-FROM node:22-bookworm-slim AS base
+# node:22-bookworm-slim, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /app
@@ -26,7 +27,8 @@ COPY packages/host/package.json packages/host/
 RUN pnpm install --frozen-lockfile --prod --filter @roverqa/host...
 
 # ---- runtime
-FROM node:22-bookworm-slim AS host
+# node:22-bookworm-slim, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS host
 ENV NODE_ENV=production ROVERQA_STATE_DIR=/var/lib/roverqa-host
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules

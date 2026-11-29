@@ -48,6 +48,7 @@ function control(clock: ManualClock, failures: (() => Error)[]) {
     github: { repo: 'acme/app', evidence_branch: 'rover-evidence', labels: ['rover'], token_ref: 'env:GITHUB_TOKEN', auto_file: true },
   });
   const calls: string[] = [];
+  // biome-ignore lint/complexity/useLiteralKeys: reaches the private filer to stub it; bracket access is allowed for private members.
   const filer = t.ctl.findingsFlow['d'].filer;
   filer.file = (async (_p: unknown, f: Finding) => {
     calls.push(f.id);
@@ -86,7 +87,7 @@ async function confirmedFinding(t: ReturnType<typeof testControl>, clock: Manual
   };
   const j = t.ctl.store.job(job.id);
   t.ctl.store.putJob({ ...j, status: 'running', agent_id: null, started_at: clock.now().toISOString() });
-  for (let i = 0; i < t.ctl.findingsFlow['d'].policy().repro_attempts; i++)
+  for (let i = 0; i < t.ctl.settings.get().findings.repro_attempts; i++)
     await t.ctl.findings.storeReproResult(f.id, {
       id: `rep_${job.id.slice(-8)}${i}`,
       job_id: job.id,
