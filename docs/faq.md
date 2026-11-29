@@ -74,6 +74,10 @@ Yes. Dialogs and side sheets (Launch, Edit persona, Add host, the issue result) 
 | Tab, Shift+Tab | Stay inside the dialog until it closes |
 | Esc | Closes it; focus goes back to the button that opened it |
 
+## How fresh is the dashboard during a run?
+
+Views refresh at most about once a second while a run streams events; the usage summary refreshes every 30 seconds. A browser tab in the background sends no requests and catches up when you switch back to it. Several open tabs therefore cost control little.
+
 ## Where do I start?
 
 [Quickstart](quickstart.md), then [Add your own app](add-your-app.md). All docs: [index.md](index.md).
