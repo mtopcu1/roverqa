@@ -4,7 +4,6 @@ import type {
   AgentSession,
   Claim,
   Derivation,
-  Finding,
   Flow,
   Job,
   MapCorrection,
@@ -353,70 +352,6 @@ export const pairFromRow = (r: RowOf<'uncertain_pairs'>): UncertainPair => ({
 });
 
 // ---------------------------------------------------------------- findings, claims, usage
-
-export function findingFromRow(db: Db, r: RowOf<'findings'>): Finding {
-  const history = all<Row>(db, 'SELECT * FROM finding_events WHERE finding_id = ? ORDER BY id', r.id).map((e) => ({
-    at: e.at,
-    from: e.from_status,
-    to: e.to_status,
-    actor: e.actor,
-    note: e.note,
-  }));
-  const attempts = all<Row>(
-    db,
-    "SELECT * FROM repro_attempts WHERE finding_id = ? AND purpose = 'confirm' ORDER BY started_at, id",
-    r.id,
-  ).map((a) => ({
-    id: a.id,
-    job_id: a.job_id,
-    started_at: a.started_at,
-    ended_at: a.ended_at,
-    outcome: a.outcome,
-    failed_at_step: a.failed_at_step,
-    vision_check: j<Finding['repro_attempts'][number]['vision_check']>(a.vision_check_json),
-    ...(a.attempt_index != null ? { index: a.attempt_index } : {}),
-    ...(a.mode ? { mode: a.mode } : {}),
-    ...(a.note != null ? { note: a.note } : {}),
-    ...(a.response_json ? { response: j<Finding['repro_attempts'][number]['response']>(a.response_json) } : {}),
-    ...(a.reason != null ? { reason: a.reason } : {}),
-  }));
-  const hasVec = one<{ rowid: number }>(db, 'SELECT rowid FROM vec_findings WHERE rowid = ?', r.rowid);
-  return {
-    id: r.id,
-    project_id: r.project_id,
-    status: r.status as Finding['status'],
-    title: r.title,
-    severity: r.severity as Finding['severity'],
-    expected: r.expected,
-    actual: r.actual,
-    reported_steps: r.reported_steps,
-    symptom_check: r.symptom_check,
-    screen_id: r.screen_id,
-    reported_step_id: r.reported_step_id,
-    reported_session_id: r.reported_session_id,
-    reported_at: r.reported_at,
-    dedupe_key: r.dedupe_key,
-    dedupe_embedding: hasVec ? { table: 'vec_findings', rowid: r.rowid, model: 'unknown', dims: 384 } : null,
-    duplicate_of: r.duplicate_of,
-    occurrences: r.occurrences ?? 1,
-    gate: r.gate_json ? j(r.gate_json) : null,
-    ...(r.kind && r.kind !== 'bug' ? { kind: r.kind as Finding['kind'] } : {}),
-    ...(r.timing_json ? { timing: j<Finding['timing']>(r.timing_json) } : {}),
-    evidence: j(r.evidence_json),
-    repro_path: j(r.repro_path_json),
-    repro_attempts: attempts,
-    ...(r.repro_analysis_json ? { repro_analysis: j<Finding['repro_analysis']>(r.repro_analysis_json) } : {}),
-    issue: j(r.issue_json),
-    history,
-    updated_at: r.updated_at,
-    ...(r.symptom_kind ? { symptom_kind: r.symptom_kind as Finding['symptom_kind'] } : {}),
-    ...(r.sightings_json ? { sightings: j<NonNullable<Finding['sightings']>>(r.sightings_json) } : {}),
-    ...(r.path_source ? { path_source: r.path_source as Finding['path_source'] } : {}),
-    ...(r.unmerged_from_json ? { unmerged_from: j<string[]>(r.unmerged_from_json) } : {}),
-    ...(r.inconclusive_reason ? { inconclusive_reason: r.inconclusive_reason } : {}),
-    ...(r.priority ? { priority: r.priority } : {}),
-  };
-}
 
 export const claimFromRow = (r: RowOf<'claims'>): Claim => ({
   id: r.id,

@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { errorMessage, MIN_VISION_CONTEXT_TOKENS, RECOMMENDED_VISION_CONTEXT_TOKENS, type VisionEndpoint } from '@roverqa/shared';
 import { CLAUDE_CLI_DOC } from './brain/find-cli.js';
 import { solidPng } from './image/png.js';
+import { JobSecrets } from './util/secrets.js';
 import { VisionClient } from './vision/client.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'skip';
@@ -136,7 +137,7 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
       );
       if (served) {
         try {
-          const r = await new VisionClient(v, i.env ?? process.env, f).call(
+          const r = await new VisionClient(v, new JobSecrets([], i.env ?? process.env), f).call(
             solidPng(64, 64, [255, 255, 255]),
             'Reply with the single word OK.',
             {

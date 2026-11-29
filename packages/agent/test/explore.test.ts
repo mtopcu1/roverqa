@@ -10,7 +10,7 @@ import { renderToolOutput } from '../src/mcp/render.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
-import { CANNED_DESCRIPTION, MockVision, type VisionRequest } from './helpers/mock-vision.js';
+import { areaName, CANNED_DESCRIPTION, MockVision, type VisionRequest } from './helpers/mock-vision.js';
 
 const ELEMENTS = [
   'New task|button|header|high',
@@ -25,7 +25,7 @@ let area = 0;
 function responder(req: VisionRequest): string {
   if (req.prompt.includes('STRUCTURE')) {
     area++;
-    return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: `Area ${area}`, elements: ELEMENTS, counters: ['Showing 1-16 of 41'] });
+    return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: areaName(area), elements: ELEMENTS, counters: ['Showing 1-16 of 41'] });
   }
   if (req.prompt.includes('yes/no question')) {
     const a = yesNo(req);

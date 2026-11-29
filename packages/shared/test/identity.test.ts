@@ -1,0 +1,55 @@
+// Screen identity rules shared by the agent and control (decision M2): content, theme words and plurals stay out.
+import { describe, expect, it } from 'vitest';
+import { areaBucket, canonicalText, identityKey, normaliseOverlay, normaliseTitle, overlaysMatch } from '../src/index.js';
+import type { ScreenDescription } from '../src/model/map.js';
+
+const d = (patch: Partial<ScreenDescription>): ScreenDescription => ({
+  app_area: 'Tasks',
+  screen_kind: 'list',
+  title: 'All tasks (12)',
+  nav_selected: 'Tasks',
+  overlay: null,
+  regions: ['Header', 'Main list'],
+  primary_controls: [],
+  anomalies: [],
+  scrollable: { vertical: false, horizontal: false },
+  more_content: { below: false, right: false },
+  elements: [],
+  counters: [],
+  occlusions: [],
+  ...patch,
+});
+
+describe('screen identity', () => {
+  it('normalises volatile title content', () => {
+    expect(normaliseTitle('November 2026')).toBe('#');
+    expect(normaliseTitle('Chat "hello world" (3)')).toBe('Chat "…" (#)');
+  });
+
+  it('keeps ids, quoted titles, separators and generic words out of overlay names', () => {
+    expect(normaliseOverlay('Edit WEB-1')).toBe('edit');
+    expect(normaliseOverlay('Delete "Launch copy" confirmation')).toBe('delete confirmation');
+    expect(normaliseOverlay('New task dialog')).toBe('new task');
+    expect(normaliseOverlay('Edit task: Write launch copy')).toBe('edit task');
+    expect(normaliseOverlay('#42')).toBe('overlay');
+  });
+
+  it('keys the area without theme words or a kind suffix', () => {
+    expect(identityKey(d({ app_area: 'Tasks (dark mode)' })).area).toBe('tasks');
+    expect(identityKey(d({ app_area: 'Tasks List' })).area).toBe('tasks');
+    expect(identityKey(d({ app_area: 'Acme', nav_selected: 'Board' }), { appNames: ['Acme staging'] }).area).toBe('board');
+  });
+
+  it('compares plurals and synonyms in bucket form', () => {
+    expect(areaBucket('Tasks')).toBe(areaBucket('Task'));
+    expect(areaBucket('Login')).toBe('sign in');
+    expect(overlaysMatch('Create task', 'New task dialog')).toBe(true);
+    expect(overlaysMatch(null, 'menu')).toBe(false);
+  });
+
+  it('builds the canonical text from the key and the structural fields', () => {
+    expect(canonicalText(d({}))).toBe(
+      'area: tasks; kind: list; title: all tasks (#); nav: tasks; overlay: none; regions: header, main list',
+    );
+  });
+});
