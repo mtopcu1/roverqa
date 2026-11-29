@@ -48,8 +48,11 @@ The describer's words are kept for display. Matching compares a normalised form.
 |---|---|---|
 | Area | Lowercase, every word singular, one name per synonym group | "Tasks" = "Task"; "Login" = "Sign In" = "authentication"; "Search Results" = "Search" |
 | Area | The app's name inside a longer area is dropped | "Sign in to Acme" → "sign in" |
+| Area | The app's own name as the whole area falls back to the selected nav item, then the title | "Acme" with "Settings" selected → "settings" |
 | Overlay | Singular, synonyms, one verb per meaning, noise words dropped | "Profile menu" = "user menu"; "Create task" = "New task"; "Remove member confirmation" = "delete member" |
 | Overlay | One name's words all inside the other's | "menu" = "profile menu" |
+
+The app's name is the project's name. Control's map and the agent build the same key context from it (`projectKeyContext`), so the agent's own screen keys (ledger, coverage, `exit`/`local`) agree with the map.
 
 > [!NOTE]
 > The area is a **hint**, not a filter. A screen in another area can still match: same layout, and the text at the grey-zone floor after `cross_area_penalty`.

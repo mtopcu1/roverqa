@@ -1,7 +1,8 @@
 // Screen identity (spec §22, decision M2): one set of rules for the agent and control.
 //
 // The identity key (area, kind, overlay) and the canonical text both come from the RAW description. The agent sends
-// the description as described and derives the same key locally (ledger, action coverage, setup chain). Control
+// the description as described and derives the same key locally (ledger, action coverage, setup chain), with the
+// same project context (`projectKeyContext`): the context is required, so no caller can derive a key without it. Control
 // re-derives both from the stored description, so a better normaliser fixes old data too: bump IDENTITY_VERSION,
 // and control re-derives every observation stored under an older version and rebuilds the map (spec §7.2).
 //
@@ -60,16 +61,21 @@ export function normaliseOverlay(overlay: string | null | undefined): string | n
 
 export interface KeyContext {
   /** Names of the app itself (the project name). An area made only of their words says nothing. */
-  appNames?: readonly string[];
+  readonly appNames: readonly string[];
+}
+
+/** The key context of a project: control's map and the agent build it the same way, from the project's name. */
+export function projectKeyContext(projectName: string | null | undefined): KeyContext {
+  return { appNames: projectName ? [projectName] : [] };
 }
 
 /** "sign in to" after the app's name is dropped. */
 const TRAILING_LINK_WORD = /\s+(to|for|of|at|on|with|the)$/;
 
 /** Area name: stripped, and never the app's own name or a generic word when a better field exists. */
-export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selected' | 'title'>, ctx: KeyContext = {}): string {
+export function normaliseArea(d: Pick<ScreenDescription, 'app_area' | 'nav_selected' | 'title'>, ctx: KeyContext): string {
   // "Acme" for a project named "Acme staging": an area made only of words from the app's name is the app's name.
-  const appWords = (ctx.appNames ?? []).map((a) => stripContent(a).split(' ').filter(Boolean));
+  const appWords = ctx.appNames.map((a) => stripContent(a).split(' ').filter(Boolean));
   // "Task Board" for "TaskBoard": compare without spaces too.
   const isAppName = (s: string) =>
     appWords.some((w) => s.split(' ').every((t) => w.includes(t)) || w.includes(s.replace(/ /g, '')) || w.join('') === s.replace(/ /g, ''));
@@ -153,7 +159,7 @@ export function overlaysMatch(a: string | null | undefined, b: string | null | u
 }
 
 /** The identity key of a raw description: the exact-match pre-filter (decision M2). */
-export function identityKey(d: ScreenDescription, ctx: KeyContext = {}): IdentityKey {
+export function identityKey(d: ScreenDescription, ctx: KeyContext): IdentityKey {
   return { area: normaliseArea(d, ctx), kind: d.screen_kind, overlay: normaliseOverlay(d.overlay) };
 }
 
@@ -182,7 +188,7 @@ export function normaliseTitle(title: string | null): string | null {
 }
 
 /** The string control embeds: the key plus the other structural fields (spike S0 `json_core`). */
-export function canonicalText(d: ScreenDescription, key: IdentityKey = identityKey(d)): string {
+export function canonicalText(d: ScreenDescription, key: IdentityKey): string {
   return [
     `area: ${normaliseField(key.area)}`,
     `kind: ${key.kind}`,
