@@ -63,6 +63,7 @@ import type { VisionCaller } from '../vision/client.js';
 import { canonicalText, type DescribeVocabulary, describeScreen, identityKey } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import type { ControlLink } from './link.js';
+import { SuspectReporter } from './suspects.js';
 
 type Location = McpToolOutput<'look'>['location'];
 type ScreenView = McpToolOutput<'look'>;
@@ -273,7 +274,11 @@ export class SessionHost {
     private readonly now: () => number = Date.now,
   ) {
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
+    this.suspects = new SuspectReporter(ctx, link);
   }
+
+  /** Sends `finding.suspect` frames with ids filled in and every text masked. */
+  private readonly suspects: SuspectReporter;
 
   private maskerInst: CredentialFieldMasker | null = null;
   /** Blurs credential fields in every screenshot before it is stored or described (spec §10). */
@@ -1849,8 +1854,7 @@ export class SessionHost {
     if (this.slowRaised.has(key)) return;
     this.slowRaised.add(key);
     this.count('slow_response_suspects');
-    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
-    const what = mask(instruction);
+    const what = this.suspects.mask(instruction);
     const ms = response.response_ms ?? 0;
     const screen = prevObs?.location.name ?? null;
     const secs = (n: number) => `${(n / 1000).toFixed(1)} s`;
@@ -1859,53 +1863,34 @@ export class SessionHost {
     for (const shot of [before, image, changed]) this.store(shot);
     const timing: FindingTiming = { element: what, screen_name: screen, discovery: response };
     this.journalSuspects.push(`Slow response: ${what}`.slice(0, 120));
-    this.link.sendDurable('finding.suspect', {
-      suspect: {
-        finding_id: newId('finding'),
-        project_id: this.ctx.projectId,
-        job_id: this.ctx.jobId,
-        session_id: this.ctx.sessionId,
-        step_id: stepId,
-        screen_id: prevObs?.location.screen_id ?? null,
-        kind: 'slow_response',
-        title: `Slow response: "${what.slice(0, 60)}" took ${secs(ms)}${screen ? ` on ${screen}` : ''}`,
-        severity: 'S4',
-        timing,
-        expected: `The screen reacts within ${secs(response.slow_response_ms)} of "${what}".`,
-        actual: `The first visible change came ${ms} ms after the action (checked every ${response.check_ms} ms).`,
-        reported_steps: what,
-        symptom_check: question,
-        evidence: [
-          { kind: 'screenshot', image: before.ref, step_id: stepId, caption: 'Before the click' },
-          ...(quiet ? [{ kind: 'screenshot' as const, image: quiet.ref, step_id: stepId, caption: 'After the click: no change yet' }] : []),
-          { kind: 'screenshot', image: changed.ref, step_id: stepId, caption: `First change after ${ms} ms` },
-          { kind: 'step', step_id: stepId, caption: 'Step that led here' },
-        ],
-        reported_at: nowIso(),
-        gate: {
-          act: { step_id: stepId, verification: this.lastActVerification!.verification },
-          // Confirmed by measurement, not by vision: the answer comes from the pixel checks.
-          symptom: {
-            question,
-            answer: 'yes',
-            explanation: `Measured: the first visible change came ${ms} ms after the action (threshold ${response.slow_response_ms} ms, checked every ${response.check_ms} ms). No vision check: slow responses are confirmed by measuring again.`,
-            image: image.ref,
-          },
+    this.suspects.send({
+      step_id: stepId,
+      screen_id: prevObs?.location.screen_id ?? null,
+      kind: 'slow_response',
+      title: `Slow response: "${what.slice(0, 60)}" took ${secs(ms)}${screen ? ` on ${screen}` : ''}`,
+      severity: 'S4',
+      timing,
+      expected: `The screen reacts within ${secs(response.slow_response_ms)} of "${what}".`,
+      actual: `The first visible change came ${ms} ms after the action (checked every ${response.check_ms} ms).`,
+      reported_steps: what,
+      symptom_check: question,
+      evidence: [
+        { kind: 'screenshot', image: before.ref, step_id: stepId, caption: 'Before the click' },
+        ...(quiet ? [{ kind: 'screenshot' as const, image: quiet.ref, step_id: stepId, caption: 'After the click: no change yet' }] : []),
+        { kind: 'screenshot', image: changed.ref, step_id: stepId, caption: `First change after ${ms} ms` },
+        { kind: 'step', step_id: stepId, caption: 'Step that led here' },
+      ],
+      gate: {
+        act: { step_id: stepId, verification: this.lastActVerification!.verification },
+        // Confirmed by measurement, not by vision: the answer comes from the pixel checks.
+        symptom: {
+          question,
+          answer: 'yes',
+          explanation: `Measured: the first visible change came ${ms} ms after the action (threshold ${response.slow_response_ms} ms, checked every ${response.check_ms} ms). No vision check: slow responses are confirmed by measuring again.`,
+          image: image.ref,
         },
       },
     });
-  }
-
-  /** The gate's vision answers can quote the screen: mask credential values in them. */
-  private maskGate(gate: NonNullable<SuspectReport['gate']>): NonNullable<SuspectReport['gate']> {
-    const creds = this.ctx.credentials;
-    return {
-      ...gate,
-      symptom: gate.symptom ? { ...gate.symptom, explanation: maskCredentials(gate.symptom.explanation, creds) } : gate.symptom,
-      act: gate.act
-        ? { ...gate.act, verification: { ...gate.act.verification, note: maskNullable(gate.act.verification.note, creds) } }
-        : gate.act,
-    };
   }
 
   /**
@@ -1918,30 +1903,23 @@ export class SessionHost {
     shot: ImageRef,
     error: string,
   ): McpToolOutput<'report_suspect'> {
-    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
     const act = this.lastActVerification;
-    this.link.sendDurable('finding.suspect', {
-      suspect: {
-        finding_id: findingId,
-        project_id: this.ctx.projectId,
-        job_id: this.ctx.jobId,
-        session_id: this.ctx.sessionId,
-        step_id: this.lastStepId!,
-        screen_id: this.lastObs?.location.screen_id ?? null,
-        title: mask(a.title),
-        severity: a.severity,
-        expected: mask(a.expected),
-        actual: mask(a.actual),
-        reported_steps: mask(a.steps),
-        symptom_check: mask(a.symptom_check),
-        symptom_kind: a.symptom_kind ?? 'static',
-        evidence: [
-          { kind: 'screenshot', image: shot, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
-          { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
-        ],
-        reported_at: nowIso(),
-        gate: this.maskGate({ act: act ? { step_id: act.stepId, verification: act.verification } : null, symptom: null }),
-      },
+    this.suspects.send({
+      finding_id: findingId,
+      step_id: this.lastStepId!,
+      screen_id: this.lastObs?.location.screen_id ?? null,
+      title: a.title,
+      severity: a.severity,
+      expected: a.expected,
+      actual: a.actual,
+      reported_steps: a.steps,
+      symptom_check: a.symptom_check,
+      symptom_kind: a.symptom_kind ?? 'static',
+      evidence: [
+        { kind: 'screenshot', image: shot, step_id: this.lastStepId, caption: 'Screen when the suspect was reported' },
+        { kind: 'step', step_id: this.lastStepId!, caption: 'Step that led here' },
+      ],
+      gate: { act: act ? { step_id: act.stepId, verification: act.verification } : null, symptom: null },
     });
     return {
       finding_id: findingId,
@@ -1955,7 +1933,7 @@ export class SessionHost {
     if (!this.lastStepId || !this.lastScreenshot) await this.look();
     const shot = this.lastScreenshot!;
     const findingId = newId('finding');
-    const mask = (s: string) => maskCredentials(s, this.ctx.credentials, 1);
+    const mask = (s: string) => this.suspects.mask(s);
     this.journalSuspects.push(mask(a.title).slice(0, 120));
     // Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification.
     let g: Awaited<ReturnType<typeof runSuspectGate>>;
@@ -2028,27 +2006,21 @@ export class SessionHost {
       ];
       timing = { element: mask(timed.instruction ?? ''), screen_name: timed.screenName ?? null, discovery: r };
     }
-    this.link.sendDurable('finding.suspect', {
-      suspect: {
-        finding_id: findingId,
-        project_id: this.ctx.projectId,
-        job_id: this.ctx.jobId,
-        session_id: this.ctx.sessionId,
-        step_id: stepId,
-        screen_id: this.lastObs?.location.screen_id ?? null,
-        ...(kind !== 'bug' ? { kind } : {}),
-        title: mask(a.title),
-        severity: a.severity,
-        ...(timing ? { timing } : {}),
-        expected: mask(a.expected),
-        actual: mask(a.actual),
-        reported_steps: mask(a.steps),
-        symptom_check: mask(a.symptom_check),
-        symptom_kind: a.symptom_kind ?? 'static',
-        evidence,
-        reported_at: nowIso(),
-        gate: this.maskGate(g.gate),
-      },
+    this.suspects.send({
+      finding_id: findingId,
+      step_id: stepId,
+      screen_id: this.lastObs?.location.screen_id ?? null,
+      ...(kind !== 'bug' ? { kind } : {}),
+      title: a.title,
+      severity: a.severity,
+      ...(timing ? { timing } : {}),
+      expected: a.expected,
+      actual: a.actual,
+      reported_steps: a.steps,
+      symptom_check: a.symptom_check,
+      symptom_kind: a.symptom_kind ?? 'static',
+      evidence,
+      gate: g.gate,
     });
     const hint = await this.offlineSafe('finding.dedupe_hint', () => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
       possible_duplicate: null,
