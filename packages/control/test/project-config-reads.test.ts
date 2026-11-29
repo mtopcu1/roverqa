@@ -4,8 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { type CheckDeps, checkVision } from '../src/health/checks.js';
-import { HealthService } from '../src/health/service.js';
+import { checkVision } from '../src/health/checks.js';
 import { seedFixtures } from '../src/seed.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -46,12 +45,11 @@ describe('project config reads', () => {
       const seen: number[] = [];
       vi.mocked(checkVision).mockImplementation(async (_d, _ep, n) => {
         seen.push(n);
-        return { status: 'ok', detail: '', fix: null };
+        const facts = { reachable: true, latency_ms: null, context_tokens: null, thinking_detected: null, problems: [] };
+        return { status: 'ok', detail: '', fix: null, facts };
       });
-      // No Runs.visionLoad: the service counts the active jobs itself.
-      const { visionActive: _, ...deps } = (t.ctl.health as unknown as { d: CheckDeps }).d;
-      const health = new HealthService(deps, t.ctl.store, t.ctl.bus);
-      await health.run(`vision:${fx.project.vision_roles.insight_endpoint_id}`);
+      // The count comes from Runs.visionLoad, the same one dispatch uses.
+      await t.ctl.health.run(`vision:${fx.project.vision_roles.insight_endpoint_id}`);
       expect(seen).toEqual([1]);
     } finally {
       t.close();
