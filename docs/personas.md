@@ -8,6 +8,12 @@ A persona is someone the agent pretends to be: a short prompt, plus habits the b
 
 Deeper: [reference/exploration.md](reference/exploration.md) (how the brain uses the persona while it explores).
 
+<img src="images/personas.png" width="800" alt="Personas page: the preset cast as cards with picture, name, style and habits">
+
+Open a persona, read its habits, edit it:
+
+<!-- clip:personas -->
+
 ## The preset cast
 
 | Persona | Id | Style | Screen | Habits |

@@ -101,7 +101,7 @@ flowchart LR
 
 ## Demo images and clips
 
-The README and docs show stills and short silent clips of the dashboard: the live feed, the map growing, a finding becoming an issue, Settings and the themes. [images/README.md](images/README.md) lists each one.
+The README and docs show stills and short silent clips of the dashboard, one per step of the README tour. [images/README.md](images/README.md) lists each one.
 
 | Rule | Value |
 |---|---|

@@ -37,7 +37,9 @@ flowchart LR
 
 <img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
 
-Clip: [from finding to issue](images/demo-finding-to-issue.mp4).
+Open a filed finding, follow it to its GitHub issue:
+
+<!-- clip:finding-to-issue -->
 
 ## How each repro attempt starts
 
@@ -181,7 +183,11 @@ flowchart LR
   L1 & L2 & L3 & U -- "≥ 2 of 3" --> W["confirmed<br/>with this path"]
 ```
 
-Rover tries the cheapest layer first and stops at the first one that confirms.
+Rover tries the cheapest layer first and stops at the first one that confirms. The finding shows the winning layer as a badge, the short path, and the full recorded path below it:
+
+<img src="images/finding-repro.png" width="800" alt="A confirmed finding: its repro layer badge, the short repro path and the full recorded path below it">
+
+<!-- clip:repro -->
 
 | Badge | Layer | What the short path is |
 |---|---|---|
@@ -248,6 +254,10 @@ Control builds the PDF on request and keeps the newest 16 in memory, keyed by a 
 ## Follow the pipeline
 
 Every finding goes through the same pipeline: triage, repro, the shortest-path layers, filing. **Queue** shows what runs now and what comes next; **Watch live** shows one repro as it happens.
+
+<img src="images/queue.png" width="800" alt="Queue page: running and queued repro jobs with their stage, layer and attempt">
+
+<!-- clip:queue -->
 
 ```mermaid
 flowchart LR
