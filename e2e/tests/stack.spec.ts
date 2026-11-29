@@ -3,7 +3,7 @@
 // then two jobs at once: each on its own app instance, each session on a freshly reset app.
 import { readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, request as pwRequest, test } from '@playwright/test';
-import { Finding, LiveEvent, MapSnapshot, Run, RunDetail, Step } from '@roverqa/shared';
+import { FindingSummary, LiveEvent, MapSnapshot, Run, RunDetail, Step } from '@roverqa/shared';
 import { z } from 'zod';
 
 const BASE = process.env.CONTROL_URL ?? 'http://localhost:18640';
@@ -282,14 +282,17 @@ test(`the map has at least ${MIN_SCREENS} screens and transitions`, async () => 
 
 test('the scripted suspect is recorded', async () => {
   await expect
-    .poll(async () => (await get(z.object({ items: z.array(Finding) }), `/projects/${projectId}/findings`)).items.map((f) => f.title), {
-      timeout: 30_000,
-    })
+    .poll(
+      async () => (await get(z.object({ items: z.array(FindingSummary) }), `/projects/${projectId}/findings`)).items.map((f) => f.title),
+      {
+        timeout: 30_000,
+      },
+    )
     .toContain('E2E scripted suspect');
 });
 
 test('the delayed History dialog is a slow response, the dead Watch button no reaction', async () => {
-  const findings = async () => (await get(z.object({ items: z.array(Finding) }), `/projects/${projectId}/findings`)).items;
+  const findings = async () => (await get(z.object({ items: z.array(FindingSummary) }), `/projects/${projectId}/findings`)).items;
   await expect.poll(async () => (await findings()).map((f) => f.kind ?? 'bug'), { timeout: 30_000 }).toContain('slow_response');
   const all = await findings();
   const slow = all.find((f) => f.kind === 'slow_response')!;

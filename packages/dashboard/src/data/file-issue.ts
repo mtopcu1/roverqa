@@ -1,14 +1,15 @@
 // Filing a confirmed finding as a GitHub issue: the cache patch that shows the issue at once, and the words the
 // result dialog uses when filing fails.
 
-import type { Finding } from '@roverqa/shared';
-import { errorMessage } from '@roverqa/shared';
+import type { Finding, FindingSummary } from '@roverqa/shared';
+import { errorMessage, findingSummary } from '@roverqa/shared';
 import { ApiRequestError } from './api.js';
 
-/** A findings page (listFindings) with `f` swapped in by id; other pages and findings stay as they are. */
-export function withFinding<P extends { items: Finding[] }>(page: P | undefined, f: Finding): P | undefined {
+/** A findings page (listFindings) with `f`'s summary swapped in by id; other pages and findings stay as they are. */
+export function withFinding<P extends { items: FindingSummary[] }>(page: P | undefined, f: Finding): P | undefined {
   if (!page?.items.some((x) => x.id === f.id)) return page;
-  return { ...page, items: page.items.map((x) => (x.id === f.id ? f : x)) };
+  const summary = findingSummary(f);
+  return { ...page, items: page.items.map((x) => (x.id === f.id ? summary : x)) };
 }
 
 export interface FileIssueHelp {

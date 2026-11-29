@@ -2,7 +2,7 @@
 // Filing a finding as a GitHub issue: the cache patch that shows the issue at once, and the failure dialog's advice.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { type ApiResponse, type Finding, FixtureBundle, FixtureFiles } from '@roverqa/shared';
+import { type ApiResponse, type Finding, FixtureBundle, FixtureFiles, findingSummary } from '@roverqa/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -27,22 +27,23 @@ const loadBundle = () =>
     ),
   );
 
-const finding = (id: string, issue: Finding['issue'] = null) => ({ id, issue }) as Finding;
+const finding = (id: string, issue: Finding['issue'] = null) => ({ id, issue, repro_path: [] }) as unknown as Finding;
 
 describe('withFinding', () => {
-  it('swaps the finding in by id and keeps the rest', () => {
-    const a = finding('fnd_a');
-    const b = finding('fnd_b');
+  it('swaps the finding in by id, as the list shows it, and keeps the rest', () => {
+    const a = findingSummary(finding('fnd_a'));
+    const b = findingSummary(finding('fnd_b'));
     const filed = finding('fnd_b', { number: 7 } as Finding['issue']);
     const page = { items: [a, b], next_cursor: 'c1' };
     const out = withFinding(page, filed)!;
-    expect(out.items).toEqual([a, filed]);
+    expect(out.items).toEqual([a, findingSummary(filed)]);
+    expect(out.items[1]).not.toHaveProperty('repro_path');
     expect(out.next_cursor).toBe('c1');
     expect(page.items[1]).toBe(b);
   });
 
   it('leaves a page without the finding, or no page, untouched', () => {
-    const page = { items: [finding('fnd_a')] };
+    const page = { items: [findingSummary(finding('fnd_a'))] };
     expect(withFinding(page, finding('fnd_x'))).toBe(page);
     expect(withFinding(undefined, finding('fnd_x'))).toBeUndefined();
   });
