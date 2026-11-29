@@ -44,7 +44,6 @@ export async function startToolBridge(
     if (!host) return send(200, { text: 'No session is running. End your turn.', isError: true });
     try {
       const out = await host.call(name, body.args ?? {});
-      failures?.succeeded();
       // Masked last, over the whole reply: screen texts, route names, recalled memory, errors.
       return send(200, { text: host.maskText(renderToolOutput(name, out)), isError: false });
     } catch (e) {

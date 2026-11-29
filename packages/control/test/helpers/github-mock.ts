@@ -47,6 +47,8 @@ export class GitHubMock {
     });
     for (const [k, s] of this.failOn) if (path.includes(k)) return reply(s, { message: 'injected failure' });
     if (init.headers.authorization !== 'Bearer test-token') return reply(401, { message: 'Bad credentials' });
+    // The repo itself (the status route and the Health check read it): issues on, write access.
+    if (init.method === 'GET' && /^\/repos\/[^/]+\/[^/]+$/.test(path)) return reply(200, { has_issues: true, permissions: { push: true } });
     const m = path.match(/^\/repos\/[^/]+\/[^/]+(\/.*)$/);
     if (!m) return reply(404);
     const p = m[1]!;

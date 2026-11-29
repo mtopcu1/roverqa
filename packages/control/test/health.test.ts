@@ -84,8 +84,9 @@ function setup(
     clock,
     log: (level, msg, extra) => logs.push({ level, msg, ...(extra ? { extra } : {}) }),
     fetch: f,
-    ...(app ? { githubFetch: app.fetch } : {}),
-    githubApi: 'https://gh.test',
+    // GitHub: repo reads answer from `routes`; with an app, its JWT and token-minting calls go to the app mock.
+    githubApiBase: 'https://gh.test',
+    githubFetch: (url, init) => (app && !/^https:\/\/gh\.test\/repos\/[^/]+\/[^/]+$/.test(url) ? app.fetch(url, init) : f(url, init)),
     validateClaudeToken: async (token, model) => {
       validations.push(token);
       return validate(token, model);

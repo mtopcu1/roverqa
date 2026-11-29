@@ -2,7 +2,6 @@
 // Plan → Locate → Action Space tasks, in order, with the screenshot each plan reasoned on.
 import type { Rect, SubStep } from '@roverqa/shared';
 import { toPng } from '../image/png.js';
-import { maskCredentials, maskDeep } from '../masking/credentials.js';
 
 /** Loose view of a Midscene task; the dump format is not a stable API, so every field is optional. */
 export interface MidsceneTaskLike {
@@ -27,6 +26,8 @@ export interface MappedSubSteps {
   substeps: SubStep[];
   /** PNG bytes of plan screenshots, keyed by sub-step index. Never sent to the brain. */
   planShots: Map<number, Buffer>;
+  /** Plan shots (by sub-step index) the credential hands blurred a typed credential field in. */
+  maskedShots?: ReadonlySet<number>;
   tokens: { input: number; output: number; calls: number };
 }
 
@@ -106,19 +107,13 @@ function statusOf(t: MidsceneTaskLike): SubStep['status'] {
 }
 
 /**
- * Map the executions recorded since `fromIndex` into SubSteps. `credentialValues` are masked back to their
- * `{{cred:name}}` references in every text field (typed text, thoughts, locate prompts, errors), so no credential
- * value is ever recorded.
+ * Map the executions recorded since `fromIndex` into SubSteps. Typed values come out as Midscene typed them: the
+ * credential hands (masking/hands.ts) mask them back to `{{cred:name}}` references before anyone else sees them.
  */
-export function mapExecutions(
-  executions: MidsceneExecutionLike[],
-  fromIndex = 0,
-  credentialValues: { name: string; value: string }[] = [],
-): MappedSubSteps {
+export function mapExecutions(executions: MidsceneExecutionLike[], fromIndex = 0): MappedSubSteps {
   const substeps: SubStep[] = [];
   const planShots = new Map<number, Buffer>();
   const tokens = { input: 0, output: 0, calls: 0 };
-  const mask = (s: string): string => maskCredentials(s, credentialValues, 1);
 
   for (const ex of executions.slice(fromIndex)) {
     for (const t of ex.tasks ?? []) {
@@ -179,9 +174,9 @@ export function mapExecutions(
         substeps.push({
           ...base,
           kind: 'plan',
-          thought: thought == null ? null : mask(String(thought)).slice(0, 2000),
-          output: out.output == null ? null : mask(String(out.output)).slice(0, 2000),
-          yaml_flow: yaml ? (JSON.parse(mask(JSON.stringify(yaml))) as Record<string, unknown>[]) : null,
+          thought: thought == null ? null : String(thought).slice(0, 2000),
+          output: out.output == null ? null : String(out.output).slice(0, 2000),
+          yaml_flow: yaml ? (JSON.parse(JSON.stringify(yaml)) as Record<string, unknown>[]) : null,
         });
       } else if (t.type === 'Action Space' || t.type === 'Action') {
         const param = (t.param ?? {}) as Record<string, unknown>;
@@ -198,7 +193,7 @@ export function mapExecutions(
           center: loc.center,
           rect: loc.rect,
           ...(end ? { to: end.center, to_locate_prompt: end.prompt } : {}),
-          typed_text: typeof param.value === 'string' ? mask(param.value) : null,
+          typed_text: typeof param.value === 'string' ? param.value : null,
           key_name: typeof param.keyName === 'string' ? param.keyName : null,
           scroll:
             t.subType === 'Scroll'
@@ -213,8 +208,7 @@ export function mapExecutions(
       }
     }
   }
-  // Errors and locate prompts can quote a typed value too ("Input \"…\" failed"): no string leaves unmasked.
-  return { substeps: maskDeep(substeps, credentialValues), planShots, tokens };
+  return { substeps, planShots, tokens };
 }
 
 /** Human-readable atomic actions for the brain ("Tap 'Save'", "Input 'abc' into 'Name'"). */

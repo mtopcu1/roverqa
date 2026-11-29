@@ -1,9 +1,9 @@
 // Brain runner: `claude -p` headless with stream-json, plus the continuation loop (SPEC §20). Headless sessions
 // end their turn every few tool calls, so the runner resumes the SAME session until done, the deadline, a stop,
 // too many idle continuations, or the context cutoff.
-import { spawn } from 'node:child_process';
 import type { BrainConfig } from '@roverqa/shared';
-import { type StreamEvent, StreamParser } from './stream.js';
+import { type ClaudePart, claudeArgs, startClaudePart } from './claude.js';
+import type { StreamEvent } from './stream.js';
 
 export type BrainEndReason = 'done' | 'timeout' | 'stopped' | 'idle' | 'context_cutoff' | 'error';
 
@@ -57,48 +57,8 @@ export interface BrainRunResult {
   error: string | null;
 }
 
-/** Argument list for one `claude -p` part. Exported for tests. */
-export function claudeArgs(
-  o: Pick<BrainRunnerOptions, 'model' | 'mcpConfigPath' | 'allowedTools' | 'systemPrompt'>,
-  resumeId: string | null,
-): string[] {
-  return [
-    '-p',
-    '--model',
-    o.model,
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--mcp-config',
-    o.mcpConfigPath,
-    '--strict-mcp-config',
-    '--tools',
-    '',
-    '--allowedTools',
-    o.allowedTools.join(','),
-    '--setting-sources',
-    'project',
-    '--permission-mode',
-    'bypassPermissions',
-    '--system-prompt',
-    o.systemPrompt,
-    ...(resumeId ? ['--resume', resumeId] : []),
-  ];
-}
-
-/** Environment for the brain: Claude Code's own memory OFF (SPEC §5.1). */
-export function claudeEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  return {
-    ...base,
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-    CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
-    DISABLE_AUTOUPDATER: '1',
-    ...extra,
-  };
-}
-
 export class BrainRunner {
-  private child: ReturnType<typeof spawn> | null = null;
+  private part: ClaudePart | null = null;
   private killed = false;
 
   constructor(private readonly o: BrainRunnerOptions) {}
@@ -106,17 +66,7 @@ export class BrainRunner {
   /** Hard-kill the current part (used after the stop grace period or at the deadline). */
   kill(): void {
     this.killed = true;
-    if (this.child) this.terminate(this.child);
-  }
-
-  /** SIGTERM, then SIGKILL if claude is still running after the kill grace. */
-  private terminate(child: ReturnType<typeof spawn>): void {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    child.kill('SIGTERM');
-    const t = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    }, this.o.killGraceMs ?? 5000);
-    child.once('close', () => clearTimeout(t));
+    this.part?.stop();
   }
 
   async run(): Promise<BrainRunResult> {
@@ -213,7 +163,7 @@ export class BrainRunner {
       await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, end - now()))));
   }
 
-  private runPart(
+  private async runPart(
     prompt: string,
     resumeId: string | null,
   ): Promise<{
@@ -227,91 +177,33 @@ export class BrainRunner {
     sawResult: boolean;
     error: string | null;
   }> {
-    return new Promise((resolve) => {
-      const parser = new StreamParser();
-      let sessionId: string | null = null;
-      let toolUses = 0;
-      let peakContext = 0;
-      let lastText: string | null = null;
-      const texts: string[] = [];
-      let sawResult = false;
-      let resultError: string | null = null;
-      let stderr = '';
-      const child = spawn(this.o.claudeBin, claudeArgs(this.o, resumeId), {
-        cwd: this.o.cwd,
-        env: this.o.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      this.child = child;
-      let deadlineTimer: NodeJS.Timeout | undefined;
-      if (this.o.deadline) {
-        const ms = this.o.deadline.getTime() - (this.o.now ?? Date.now)();
-        deadlineTimer = setTimeout(() => this.terminate(child), Math.max(0, ms));
-      }
-      // Watchdog: a part that writes nothing (a hung CLI, a stuck connection) is killed, so a job without a deadline
-      // can't hang forever.
-      const idleMs = this.o.idleTimeoutMs === undefined ? 10 * 60_000 : this.o.idleTimeoutMs;
-      let stalled: string | null = null;
-      let idleTimer: NodeJS.Timeout | undefined;
-      const armIdle = () => {
-        if (idleMs == null) return;
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          stalled = `claude sent nothing for ${+(idleMs / 1000).toFixed(1)} s; the part was stopped`;
-          this.o.onStderr?.(stalled);
-          this.terminate(child);
-        }, idleMs);
-      };
-      armIdle();
-      const handle = (events: StreamEvent[]) => {
-        for (const e of events) {
-          if (e.kind === 'init' && e.sessionId) sessionId = e.sessionId;
-          if (e.kind === 'tool_use') toolUses++;
-          if (e.kind === 'text') {
-            lastText = e.text;
-            texts.push(e.text);
-          }
-          if (e.kind === 'message_usage') peakContext = Math.max(peakContext, e.context);
-          if (e.kind === 'result') {
-            sawResult = true;
-            // e.g. an API or usage-limit error: claude ends the turn without tool calls or usage.
-            if (e.isError) resultError = (e.text ?? 'error result').slice(0, 500);
-            if (e.sessionId) sessionId = e.sessionId;
-          }
-          this.o.onEvent?.(e);
-        }
-      };
-      child.stdout?.setEncoding('utf8');
-      child.stdout?.on('data', (d: string) => {
-        armIdle();
-        handle(parser.push(d));
-      });
-      child.stderr?.setEncoding('utf8');
-      child.stderr?.on('data', (d: string) => {
-        stderr += d;
-        for (const l of d.split('\n')) if (l.trim()) this.o.onStderr?.(l);
-      });
-      child.on('error', (e) => {
-        stderr += e.message;
-      });
-      child.on('close', (code) => {
-        if (deadlineTimer) clearTimeout(deadlineTimer);
-        clearTimeout(idleTimer);
-        handle(parser.flush());
-        this.child = null;
-        resolve({
-          exitCode: code ?? 1,
-          sessionId,
-          toolUses,
-          peakContext,
-          lastText,
-          texts,
-          sawResult,
-          error: stalled ?? resultError ?? (stderr.trim().slice(-500) || null),
-        });
-      });
-      child.stdin?.end(prompt);
+    const part = startClaudePart({
+      claudeBin: this.o.claudeBin,
+      args: claudeArgs({ ...this.o, resumeId }),
+      prompt,
+      cwd: this.o.cwd,
+      env: this.o.env,
+      timeoutMs: this.o.deadline ? this.o.deadline.getTime() - (this.o.now ?? Date.now)() : null,
+      ...(this.o.idleTimeoutMs !== undefined ? { idleTimeoutMs: this.o.idleTimeoutMs } : {}),
+      ...(this.o.killGraceMs !== undefined ? { killGraceMs: this.o.killGraceMs } : {}),
+      ...(this.o.onEvent ? { onEvent: this.o.onEvent } : {}),
+      ...(this.o.onStderr ? { onStderr: this.o.onStderr } : {}),
     });
+    this.part = part;
+    // A kill that came while the part was starting.
+    if (this.killed) part.stop();
+    const r = await part.done;
+    this.part = null;
+    return {
+      exitCode: r.exitCode,
+      sessionId: r.sessionId,
+      toolUses: r.toolUses,
+      peakContext: r.peakContext,
+      lastText: r.texts.at(-1) ?? null,
+      texts: r.texts,
+      sawResult: r.results.length > 0,
+      error: r.error,
+    };
   }
 }
 
