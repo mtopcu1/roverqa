@@ -63,12 +63,24 @@ export interface HostCapacity {
   verifying: number;
 }
 
+/**
+ * Slots in use on a host: every container it holds for a job, starting, running or stopping until it is gone. That is
+ * what counts against max_agents, for dispatch, capacity and health alike. Older controls list no slots: their agents
+ * holding a job.
+ */
+export function slotsInUse(host: Pick<Host, 'agents_running' | 'slots'>): number {
+  return host.slots ? host.slots.length : host.agents_running;
+}
+
+/** Free slots on a host: max_agents minus the slots in use, never below 0. */
+export function freeSlots(host: Pick<Host, 'max_agents' | 'agents_running' | 'slots'>): number {
+  return Math.max(0, host.max_agents - slotsInUse(host));
+}
+
 /** A host's capacity from the hosts view. Agents started by hand (no supervisor) count as one slot each. */
 export function hostCapacity(host: Host): HostCapacity {
-  const slots = host.slots ?? [];
-  const verifying = slots.filter((s) => isVerification(s.kind)).length;
-  // Older controls list no slots: fall back to the agents holding a job.
-  const used = host.slots ? slots.length : host.agents_running;
+  const verifying = (host.slots ?? []).filter((s) => isVerification(s.kind)).length;
+  const used = slotsInUse(host);
   return {
     id: host.id,
     name: host.name,

@@ -85,7 +85,7 @@ An app can show a credential value again: a search page that repeats the query, 
 | The suspect gate's explanations | Findings and the issue text |
 | Every tool reply to Claude, errors included | The brain |
 
-Values shorter than 4 characters are not replaced in this text: they would match unrelated words and counters. Everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary) is masked at any length. Code: `agent/src/masking/credentials.ts`.
+Text the app or the vision model said is masked from 4 characters: shorter values would match unrelated words and counters. Text the agent wrote is masked at any length: a step's instruction and Claude's thought, a suspect report, and everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary). Code: `agent/src/masking/credentials.ts`.
 
 > [!NOTE]
 > The screenshots themselves still show a value the app displays outside the field it was typed into. Use test accounts only.
@@ -120,7 +120,7 @@ Every check in control's registry (`HealthService.defs()`) and the fix hints its
 | Check | id | Kind | Function | Fix hints (when warn or fail) |
 |---|---|---|---|---|
 | `Control` | `control` | `control` | `checkControl` | `docker compose restart control`<br>`du -sh <DATA_DIR>/*   # the data volume is full: free space or move the data dir to a bigger disk`<br>`docker compose logs control \| grep "periodic task failed"   # the error and its cause`<br>`du -sh <DATA_DIR>/*   # free disk space on the data volume, or lower ROVERQA_BLOB_MIN_FREE_GB in deploy/.env`<br>`set ROVERQA_BLOB_QUOTA_GB higher in deploy/.env, then: docker compose -f deploy/docker-compose.yml up -d`<br>`du -sh <DATA_DIR>/*   # then free space or move the data dir to a bigger disk` |
-| `Vision · <ENDPOINT_NAME>` | `vision:<ENDPOINT_ID>` | `vision` | `checkVision` | `Serve the instruct (non-thinking) variant of the model, e.g. <MODEL>`<br>`vllm serve <MODEL> --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`<br>`The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint`<br>`Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.`<br>`Replace the secret <API_KEY_REF> in Settings → Secrets with a valid key`<br>`vllm serve <MODEL> --max-model-len 32768   # or fix the model name in Settings → Vision models`<br>`curl -s <BASE>/models   # start the vision server, or fix the base URL` |
+| `Vision · <ENDPOINT_NAME>` | `vision:<ENDPOINT_ID>` | `vision` | `checkVision` | `Nothing to do: new jobs wait until fewer than Max parallel run. Raise Max parallel in Settings → Vision models if the server can take more.`<br>`vllm serve <MODEL> --max-model-len 32768   # Ollama: OLLAMA_CONTEXT_LENGTH=32768`<br>`Serve the instruct (non-thinking) variant of the model, e.g. <MODEL>`<br>`The server is slow or busy: check its GPU load, or lower max parallel agents for this endpoint`<br>`Replace the secret <API_KEY_REF> in Settings → Secrets with a valid key`<br>`vllm serve <MODEL> --max-model-len 32768   # or fix the model name in Settings → Vision models`<br>`curl -s <BASE>/models   # start the vision server, or fix the base URL` |
 | `Agents` | `agents` | `agents` | `checkAgents` | `Open Hosts and check the host menu.`<br>`Every online host is full or its agents have not connected yet: open Hosts, raise Max agents or wait for a job to end.` |
 | `Hosts` | `hosts` | `hosts` | `checkHosts` | — |
 | `Claude token` | `brain` | `brain` | `checkBrainToken` | `claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN`<br>`Store the token as a control secret: claude setup-token   # then add it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN` |
@@ -448,9 +448,16 @@ Off. Label and state sync polls every 10 minutes ([reference/findings.md](findin
 | `GET` | `/api/v1/health/checks` | Latest result of every check |
 | `POST` | `/api/v1/health/run` | Run all checks now, or one (`{"check_id": …}`) |
 | `GET` | `/api/v1/health/summary` | Worst status and problem rows (sidebar) |
+| `GET` | `/api/v1/metrics` | One JSON snapshot for monitoring: queue by wait reason, jobs active and ended in the last hour and day, every health check's status, database and blob sizes, agents and hosts by status |
 | `GET` | `/api/v1/settings/secrets` | List: name, kind, hint, age, expiry, `used_by` |
 | `PUT` | `/api/v1/settings/secrets/{name}` | Set or replace (`value`, `kind`, `description`, `label`, `expires_at`) |
 | `DELETE` | `/api/v1/settings/secrets/{name}` | Delete; `409` while config uses it, unless `?force=true` |
 | `GET/PUT/DELETE` | `/api/v1/projects/{project_id}/credentials[/{name}]` | Project test credentials (`{{cred:name}}`) |
+
+To poll control from a monitoring system without shell access, read `/api/v1/metrics` with an API token:
+
+```bash
+curl -s -H "Authorization: Bearer <API_TOKEN>" https://<CONTROL_HOST>/api/v1/metrics | jq '.queue, .health.summary'
+```
 
 The full route table is in [api.md](api.md), generated from `API_ROUTES` in `packages/shared/src/api.ts` (also published as `packages/shared/openapi.json`).

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import {
   type ControlConfig,
   ControlConfig as ControlConfigSchema,
+  freeSlots,
   HELLO_TIMEOUT_MS,
   type JobAssignment,
   type Logger,
@@ -30,8 +31,9 @@ import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
-import { type CheckDeps, type ClaudeTokenValidator, cliTokenValidator, type FetchFn } from './health/checks.js';
+import type { CheckDeps, ClaudeTokenValidator, FetchFn } from './health/checks.js';
 import { HealthService } from './health/service.js';
+import { cliTokenValidator } from './health/token-validator.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
 import { controlVersion } from './http/handlers.js';
@@ -322,7 +324,7 @@ export class Control {
       isConnected: (id) => this.hub.isConnected(id),
       hostSlots: () => {
         const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
-        return { hosts: online.length, free: online.reduce((n, h) => n + Math.max(0, h.max_agents - h.agents_running), 0) };
+        return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };
       },
       hosts: () => this.hosts.list(),
       blobRoom: () => this.blobs.room(),

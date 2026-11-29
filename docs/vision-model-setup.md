@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Vision model setup
@@ -108,6 +108,9 @@ Each endpoint in **Settings → Vision models** has two scheduling fields. Contr
 
 A hosted provider takes many parallel calls: raise **Max parallel** there (for example to the number of host slots). A second model on the same provider makes a good fallback.
 
+> [!IMPORTANT]
+> Max parallel caps the whole fleet, not one host: with the default of 2 and one endpoint, at most 2 agents run, however many hosts and slots you add.
+
 ## Check it works
 
 ```bash
@@ -117,6 +120,9 @@ curl -s <BASE_URL>/models -H "authorization: Bearer <KEY>" | head -c 400
 - `<KEY>`: your key (`none` for a self-hosted server).
 
 You should see your model's id in the list. Then open **Settings → Health** in the dashboard: the vision row shows `ok` (model served, no thinking output, context, a locate probe). The **System** card at the bottom of the sidebar summarises it.
+
+> [!NOTE]
+> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Run all checks** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour, or not at all while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`).
 
 ## Troubleshooting
 
@@ -131,7 +137,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK), or set a **Fallback endpoint**. |
 | Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |
-| Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. Fix the cause in the status (the rows above), check **Settings → Health → Vision**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |
+| Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. A repro job fails the same way, instead of ending with every attempt inconclusive. Fix the cause in the status (the rows above), check **Settings → Health → Vision**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |
 | Jobs stay queued while hosts have free slots | Every job's vision endpoint is at **Max parallel**. Raise it, or set a **Fallback endpoint**. |
 | Many missed clicks (`act_failed`) | Check locate accuracy with `roverqa-agent doctor`; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
 

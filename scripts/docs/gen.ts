@@ -222,7 +222,7 @@ function cli(): string {
 function placeholder(expr: string, consts: Map<string, string>): string {
   const e = expr.trim();
   if (consts.has(e)) return consts.get(e)!;
-  const chain = e.match(/^[\w$.!?[\]0-9]+/)?.[0] ?? e;
+  const chain = e.match(/^[\w$.!?[\]]+/)?.[0] ?? e;
   const last =
     chain
       .replace(/\[\d+\]|!|\?/g, '')
@@ -283,9 +283,9 @@ function fixHints(): Map<string, string[]> {
 function healthChecks(): string {
   const stubSettings = { get: () => ({ vision_endpoints: [{ id: '<ENDPOINT_ID>', name: '<ENDPOINT_NAME>' }] }) };
   const stubStore = { projects: () => [{ id: '<PROJECT_ID>', name: '<PROJECT_NAME>', github: { repo: '<OWNER>/<REPO>' } }] };
-  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings and projects; the bus is only tapped.
+  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings and projects; the bus and secrets are only hooked.
   const stubBus = { tap: () => () => {} };
-  const svc = new HealthService({ settings: stubSettings } as any, stubStore as any, stubBus as any);
+  const svc = new HealthService({ settings: stubSettings, secrets: {} } as any, stubStore as any, stubBus as any);
   const fnOf = (run: string) => run.match(/\b(check\w+)\(/)?.[1] ?? null;
   const hints = fixHints();
   const rows = svc.defs().map((d) => {

@@ -2,10 +2,12 @@
 // result per check and publishes `health.updated` to the live feed.
 
 import { createHash } from 'node:crypto';
-import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger } from '@roverqa/shared';
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
+import { secretName } from '../credentials/refs.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
+import { one } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
 import {
   type CheckDeps,
@@ -18,9 +20,19 @@ import {
   checkHosts,
   checkTarget,
   checkVision,
+  RANK,
   SETUP_TOKEN_FIX,
   type VisionFacts,
+  type VisionPaidProbe,
 } from './checks.js';
+
+/**
+ * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
+ * derived from it; a write to the referenced secret drops the cached probe instead (HealthService.secretWritten).
+ */
+export function visionProbeKey(ep: VisionEndpoint): string {
+  return JSON.stringify([ep.base_url, ep.model, ep.api_key_ref]);
+}
 
 export const HEALTH_INTERVAL_MS = 60_000;
 /** Periodic runs validate the Claude token at most this often; an on-demand run at most every 10 minutes. */
@@ -30,6 +42,14 @@ const BRAIN_CACHE_PERIODIC_MS = 3600_000;
  * validate the token itself in the shipped image (no claude CLI), so a job failing this way is the signal.
  */
 export const BRAIN_AUTH_FAILURE = /^Claude token missing or invalid\b/;
+/** How an agent words a job stopped by the plan's usage limit or by a rate limit / overload (agent `brainErrorDetail`). */
+const BRAIN_USAGE_LIMIT = /^Claude usage limit reached\b/;
+const BRAIN_RATE_LIMIT = /^Claude rate limit or overload\b/;
+/** A usage limit without a reset time, and a rate limit or overload, show on the row this long. */
+const BRAIN_LIMIT_SHOW_MS = 60 * 60_000;
+const BRAIN_OVERLOAD_SHOW_MS = 15 * 60_000;
+const BRAIN_LIMIT_FIX =
+  'Start the run again after the reset. To stop new jobs before the limit, lower the caps in Settings → Limits & usage caps.';
 
 /** An agent ended a job because it has no Claude CLI (agent `claudeCliMissingDetail` in brain/find-cli.ts). */
 const CLAUDE_CLI_MISSING = /^Claude CLI not found\b/;
@@ -48,8 +68,18 @@ interface BrainFailure {
   at: string;
   /** sha256 of the token control resolved when the job failed (null: none set). Replacing the token clears it. */
   tokenHash: string | null;
+  /** auth: the row fails until a step or a new token. limit: it warns until `until`, a step or a new token. */
+  kind: 'auth' | 'limit';
+  until: number | null;
 }
 const BRAIN_CACHE_ON_DEMAND_MS = 10 * 60_000;
+/**
+ * The vision check's paid calls (a chat call and an image locate) run on demand, when the endpoint changes, and
+ * otherwise at most this often; `GET /models` runs every time. A job that used the endpoint since stands in for them.
+ */
+export const VISION_PAID_PERIODIC_MS = 3600_000;
+/** After a paid probe that wasn't ok, periodic runs try again after this long. */
+const VISION_PAID_RETRY_MS = 10 * 60_000;
 const CHECK_TIMEOUT_MS = 90_000;
 
 interface CheckDef {
@@ -58,8 +88,6 @@ interface CheckDef {
   name: string;
   run: (onDemand: boolean) => Promise<CheckResult> | CheckResult;
 }
-
-const RANK: Record<HealthStatus, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
 
 export class HealthService {
   private results = new Map<string, HealthCheck>();
@@ -70,10 +98,12 @@ export class HealthService {
   private brainFailure: BrainFailure | null = null;
   /** The last job that failed for want of the Claude CLI: shown on the Agents row until an agent makes a step. */
   private cliMissing: CliMissing | null = null;
-  /** Last status logged per check: the log gets a line when a row changes, not on every run. */
-  private logged = new Map<string, HealthStatus>();
+  /** Last status and detail logged per check: the log gets a line when a row changes, not on every run. */
+  private logged = new Map<string, { status: HealthStatus; detail: string }>();
   /** What the last vision check of each endpoint measured (Settings → Vision **Test**). */
   private visionFacts = new Map<string, { facts: VisionFacts; active: number }>();
+  /** The last paid vision probe per endpoint, with the endpoint config it ran against. */
+  private visionPaid = new Map<string, { config: string; keyRef: string; probe: VisionPaidProbe }>();
 
   constructor(
     private d: CheckDeps,
@@ -81,10 +111,13 @@ export class HealthService {
     private bus: EventBus,
     private log: Logger = () => {},
   ) {
+    d.secrets.onWrite = (name) => this.secretWritten(name);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
-      if (e.type === 'job.updated' && e.job.status === 'failed' && BRAIN_AUTH_FAILURE.test(e.job.outcome_summary ?? ''))
-        this.noteBrainFailure(e.job.outcome_summary!, e.job.id);
+      const outcome = e.type === 'job.updated' && e.job.status === 'failed' ? (e.job.outcome_summary ?? '') : '';
+      if (e.type === 'job.updated' && BRAIN_AUTH_FAILURE.test(outcome)) this.noteBrainFailure(outcome, e.job.id);
+      else if (e.type === 'job.updated' && (BRAIN_USAGE_LIMIT.test(outcome) || BRAIN_RATE_LIMIT.test(outcome)))
+        this.noteBrainLimit(outcome, e.job.id);
       else if (e.type === 'job.updated' && e.job.status === 'failed' && CLAUDE_CLI_MISSING.test(e.job.outcome_summary ?? ''))
         this.noteCliMissing(e.job.outcome_summary!, e.job.id);
       else if (e.type === 'step.created') {
@@ -100,6 +133,13 @@ export class HealthService {
   }
 
   private brainFailureResult(f: BrainFailure): CheckResult {
+    if (f.kind === 'limit')
+      return {
+        status: 'warn',
+        detail: `job ${f.jobId} failed at ${f.at}: ${f.detail}`,
+        metric: 'reported by an agent',
+        fix: BRAIN_LIMIT_FIX,
+      };
     return {
       status: 'fail',
       detail: `job ${f.jobId} failed at ${f.at}: ${f.detail}`,
@@ -110,12 +150,43 @@ export class HealthService {
 
   /** A job failed because claude refused the token: show it on the Claude token row until a step or a new token. */
   noteBrainFailure(detail: string, jobId: string): void {
-    this.brainFailure = { detail: detail.slice(0, 400), jobId, at: this.d.clock.now().toISOString(), tokenHash: this.tokenHash() };
+    this.setBrainFailure({
+      detail: detail.slice(0, 400),
+      jobId,
+      at: this.d.clock.now().toISOString(),
+      tokenHash: this.tokenHash(),
+      kind: 'auth',
+      until: null,
+    });
     this.brainCache = null;
+    this.log('warn', 'Claude token: a job failed on the token; the Claude token health check now fails', { job_id: jobId });
+  }
+
+  /** A job stopped on the plan's usage limit or an overload: the row warns until the reset (or a while), a step or a new token. */
+  private noteBrainLimit(detail: string, jobId: string): void {
+    if (this.brainFailure?.kind === 'auth') return; // a token failure says more
+    const now = this.d.clock.now().getTime();
+    const reset = BRAIN_USAGE_LIMIT.test(detail) ? Date.parse(/\(resets ([^)]+)\)/.exec(detail)?.[1] ?? '') : Number.NaN;
+    const until = Number.isFinite(reset) ? reset : now + (BRAIN_USAGE_LIMIT.test(detail) ? BRAIN_LIMIT_SHOW_MS : BRAIN_OVERLOAD_SHOW_MS);
+    this.setBrainFailure({
+      detail: detail.slice(0, 400),
+      jobId,
+      at: new Date(now).toISOString(),
+      tokenHash: this.tokenHash(),
+      kind: 'limit',
+      until,
+    });
+    this.log('warn', 'Claude token: a job stopped on a Claude usage limit or overload; the Claude token health check now warns', {
+      job_id: jobId,
+      until: new Date(until).toISOString(),
+    });
+  }
+
+  private setBrainFailure(f: BrainFailure): void {
+    this.brainFailure = f;
     const def = this.defs().find((x) => x.id === 'brain');
     if (!def) return;
-    this.record(def, this.brainFailureResult(this.brainFailure), 0);
-    this.log('warn', 'Claude token: a job failed on the token; the Claude token health check now fails', { job_id: jobId });
+    this.record(def, this.brainFailureResult(f), 0);
     this.publish();
   }
 
@@ -160,11 +231,13 @@ export class HealthService {
           id: `vision:${ep.id}`,
           kind: 'vision',
           name: `Vision · ${ep.name}`,
-          run: async () => {
+          run: async (onDemand) => {
             const n = active(ep.id);
-            const r = await checkVision(this.d, ep, n);
+            const config = visionProbeKey(ep);
+            const r = await checkVision(this.d, ep, n, onDemand ? null : this.reusablePaidProbe(ep.id, config));
             this.visionFacts.set(ep.id, { facts: r.facts, active: n });
-            const { facts: _, ...result } = r;
+            if (r.paid) this.visionPaid.set(ep.id, { config, keyRef: ep.api_key_ref, probe: r.paid });
+            const { facts: _, paid: __, ...result } = r;
             return result;
           },
         }),
@@ -184,7 +257,8 @@ export class HealthService {
         run: async (onDemand) => {
           const f = this.brainFailure;
           // What a job saw wins until the token changes: control often can't validate it itself.
-          if (f && f.tokenHash === this.tokenHash()) return this.brainFailureResult(f);
+          if (f && f.tokenHash === this.tokenHash() && (f.until === null || this.d.clock.now().getTime() < f.until))
+            return this.brainFailureResult(f);
           this.brainFailure = null;
           const r = await checkBrainToken(this.d, this.brainCache, onDemand ? BRAIN_CACHE_ON_DEMAND_MS : BRAIN_CACHE_PERIODIC_MS);
           this.brainCache = r.cache;
@@ -199,6 +273,32 @@ export class HealthService {
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
       { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
     ];
+  }
+
+  /** A write to a global secret: paid vision probes that ran with it are stale, so the next run pays for new ones. */
+  secretWritten(name: string): void {
+    for (const [endpointId, last] of this.visionPaid) if (secretName(last.keyRef) === name) this.visionPaid.delete(endpointId);
+  }
+
+  /** The last paid vision probe, if a periodic run may show it instead of paying for new calls. */
+  private reusablePaidProbe(endpointId: string, config: string): VisionPaidProbe | null {
+    const last = this.visionPaid.get(endpointId);
+    if (!last || last.config !== config) return null;
+    const p = last.probe;
+    const ok = RANK[p.chat.status] < RANK.warn && (!p.locate || RANK[p.locate.status] < RANK.warn);
+    const age = this.d.clock.now().getTime() - Date.parse(p.at);
+    if (age < (ok ? VISION_PAID_PERIODIC_MS : VISION_PAID_RETRY_MS)) return p;
+    // A job made vision calls through this endpoint within the period: it works, no need to pay for a probe.
+    return ok && this.visionUsedSince(endpointId, this.d.clock.now().getTime() - VISION_PAID_PERIODIC_MS) ? p : null;
+  }
+
+  private visionUsedSince(endpointId: string, since: number): boolean {
+    return !!one(
+      this.d.db,
+      "SELECT 1 AS used FROM usage_records WHERE source = 'vision' AND vision_endpoint_id = ? AND at >= ? LIMIT 1",
+      endpointId,
+      new Date(since).toISOString(),
+    );
   }
 
   private async runDef(def: CheckDef, onDemand: boolean): Promise<HealthCheck> {
@@ -270,16 +370,20 @@ export class HealthService {
   private logChanges(checks: HealthCheck[]): void {
     for (const c of checks) {
       if (!this.results.has(c.id)) continue;
-      const previous = this.logged.get(c.id) ?? 'ok';
-      this.logged.set(c.id, c.status);
-      if (c.status === previous) continue;
+      const before = this.logged.get(c.id);
+      const previous = before?.status ?? 'unknown';
+      this.logged.set(c.id, { status: c.status, detail: c.detail });
       const bad = c.status === 'warn' || c.status === 'fail';
+      // A failing row whose cause changed (a 429 that became a 401) is news too; an ok row's detail is not.
+      const newCause = bad && c.status === previous && before?.detail !== c.detail;
+      if (c.status === previous && !newCause) continue;
       this.log(bad ? 'warn' : 'info', 'health check changed', {
         check_id: c.id,
         name: c.name,
         status: c.status,
         previous,
         detail: c.detail,
+        ...(newCause ? { previous_detail: before?.detail ?? null } : {}),
         ...(c.fix ? { fix: c.fix } : {}),
       });
     }

@@ -383,7 +383,13 @@ const sentence = (s: string) => {
   const t = s.trim();
   return t ? `${t[0]!.toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}` : t;
 };
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n+/g, ' ');
+/**
+ * Text that stays in one table cell. GitHub splits a row at every pipe that isn't escaped, and a backslash escapes
+ * the next character: so a pipe after an odd run of backslashes is already escaped, and one after an even run
+ * (none included) gets one more backslash. Text that mdEscape() already escaped keeps its look, and code spans,
+ * where a backslash is literal, are never split.
+ */
+const cell = (s: string) => s.replace(/(?<!\\)((?:\\\\)*)\|/g, '$1\\|').replace(/\n+/g, ' ');
 
 /** The check that confirmed the symptom: the first reproduced attempt's, else the gate's. */
 function keyCheck(f: Finding) {

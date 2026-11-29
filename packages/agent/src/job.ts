@@ -2,7 +2,15 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type AgentSession, errorMessage, type JobAssignment, MCP_TOOL_NAMES, type UsageRecord } from '@roverqa/shared';
+import {
+  type AgentSession,
+  boundedMs,
+  errorMessage,
+  type JobAssignment,
+  MAX_STOP_GRACE_MS,
+  MCP_TOOL_NAMES,
+  type UsageRecord,
+} from '@roverqa/shared';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { claudeEnv } from './brain/claude.js';
 import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
@@ -17,9 +25,11 @@ import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
 import { closeWithin, type Hands } from './runtime/hands.js';
+import { graceElapsed } from './timeouts.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
+import { jobUsageScope, usageRecord } from './util/usage.js';
 import type { VisionCaller } from './vision/client.js';
 import { VisionOutageGuard } from './vision/outage.js';
 
@@ -60,6 +70,11 @@ export interface JobResult {
   steps: number;
   /** What the brain said in its done() call, if it made one. */
   done?: { outcome: string; summary: string } | null;
+}
+
+/** Agent log lines that explain a failure, so they also go to control's log: the container is gone after the job. */
+export function forwardsToControl(line: string): boolean {
+  return /^(warning|job failed|claude:|control error|control refused)/i.test(line);
 }
 
 /** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
@@ -119,7 +134,8 @@ export class JobRunner {
   private readonly vision: VisionOutageGuard;
 
   constructor(private readonly d: JobRunnerDeps) {
-    this.vision = new VisionOutageGuard(d.vision, (reason) => {
+    // A repro's brain attempt is handed the repro job's guard: it counts on, and an outage stops the outer job.
+    this.vision = VisionOutageGuard.once(d.vision, (reason) => {
       this.failure ??= reason;
       this.log(`job ends: ${reason}`);
       this.stop(d.assignment.timeouts.stop_grace_ms);
@@ -135,7 +151,7 @@ export class JobRunner {
   private log(m: string): void {
     this.d.log?.(m);
     // Lines that explain a failure also go to control: the container, and its stderr, are gone after the job.
-    if (/^(warning|job failed|claude:)/i.test(m)) this.toControl(m);
+    if (forwardsToControl(m)) this.toControl(m);
   }
 
   get currentHost(): SessionHost | null {
@@ -144,13 +160,14 @@ export class JobRunner {
 
   /** Graceful stop: tools refuse new work, the brain ends its turn; hard kill after the grace period. */
   stop(graceMs: number): void {
+    const grace = boundedMs(graceMs, 0, MAX_STOP_GRACE_MS);
     this.stopped = true;
     this.host?.requestStop();
-    for (const r of this.inner) r.stop(graceMs);
+    for (const r of this.inner) r.stop(grace);
     const t = setTimeout(() => {
       this.brain?.kill();
-      this.graceOver(graceMs);
-    }, graceMs);
+      this.graceOver(grace);
+    }, grace);
     t.unref?.();
   }
 
@@ -178,7 +195,7 @@ export class JobRunner {
       const fence = fencedLink(link, (m) => this.log(m));
       let finished = false;
       const repro = runReproJob(
-        { ...this.d, link: fence.link },
+        { ...this.d, vision: this.vision, link: fence.link },
         () => this.stopped,
         (r) => this.adopt(r),
       ).finally(() => {
@@ -271,7 +288,7 @@ export class JobRunner {
     } finally {
       // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.
       this.host?.requestStop();
-      await Promise.race([this.host?.idle(), new Promise((r) => setTimeout(r, a.timeouts.stop_grace_ms).unref())]);
+      await Promise.race([this.host?.idle(), graceElapsed(a.timeouts.stop_grace_ms)]);
       if (hands) this.log(`vision stats: ${JSON.stringify(hands.stats())}`);
       if (hands) await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
       await bridge.close();
@@ -387,27 +404,18 @@ export class JobRunner {
       model: string | null,
       durationMs: number,
       cost: number | null,
-    ): UsageRecord => ({
-      id: newId('usage'),
-      project_id: a.job.project_id,
-      at: nowIso(),
-      source: 'brain',
-      purpose: 'brain_turn',
-      model: model ?? brainModel,
-      agent_id: this.d.agentId,
-      job_id: a.job.id,
-      session_id: sessionId,
-      persona_id: a.persona.id,
-      step_id: null,
-      vision_endpoint_id: null,
-      input_tokens: usage.input,
-      output_tokens: usage.output,
-      cache_read_tokens: usage.cacheRead,
-      cache_write_tokens: usage.cacheWrite,
-      image_count: 0,
-      duration_ms: Math.max(0, Math.round(durationMs)),
-      cost_usd: cost === null ? null : Math.round(cost * 1e6) / 1e6,
-    });
+    ): UsageRecord =>
+      usageRecord(jobUsageScope(a, this.d.agentId, sessionId), {
+        source: 'brain',
+        purpose: 'brain_turn',
+        model: model ?? brainModel,
+        input: usage.input,
+        output: usage.output,
+        cacheRead: usage.cacheRead,
+        cacheWrite: usage.cacheWrite,
+        ms: durationMs,
+        costUsd: cost,
+      });
     const flushUsage = () => {
       const p = meter.flush();
       if (p) link.sendDurable('usage', { records: [brainRecord(p.usage, p.model, 0, null)] });

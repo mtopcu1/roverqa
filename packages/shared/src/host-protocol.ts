@@ -83,6 +83,22 @@ export const HostRuntimeConfig = named(
 );
 export type HostRuntimeConfig = z.infer<typeof HostRuntimeConfig>;
 
+/** Heartbeat interval bounds: control's `heartbeat_interval_ms` is kept within them (default 15 s). See decision H14. */
+export const HEARTBEAT_MIN_MS = 1_000;
+export const HEARTBEAT_MAX_MS = 300_000;
+/** The longest stop grace an agent or a supervisor waits for before it kills (default 60 s). See decision H14. */
+export const MAX_STOP_GRACE_MS = 600_000;
+
+/**
+ * A duration from control, kept within [min, max] before it reaches a timer. A delay over 2^31 - 1 ms fires after
+ * 1 ms in Node, and a tiny interval floods control. NaN takes the minimum.
+ */
+export function boundedMs(ms: number, min: number, max: number): number {
+  if (!(ms >= min)) return min;
+  if (ms > max) return max;
+  return ms;
+}
+
 /** One agent the supervisor must start for one job. */
 export const AgentLaunch = named(
   'AgentLaunch',

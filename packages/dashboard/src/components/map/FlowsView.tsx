@@ -9,6 +9,7 @@ import { Link } from 'react-router';
 import { FINDING_UI, findingGroup, journeyLanes, loopLevels, personaName, reproBadge, screenLabel } from '../../data/derive.js';
 import { useM, useManySessionSteps, usePipeline, useProjectId, useQ } from '../../data/hooks.js';
 import { entryOfFinding, findingStatusLine } from '../../data/pipeline-view.js';
+import { pageCount } from '../../data/run-number.js';
 import { FullPath } from '../repro/FullPath.js';
 import { ReproBadge } from '../repro/ReproBadge.js';
 import { Empty, ErrorNote } from '../ui.js';
@@ -88,7 +89,7 @@ export function FlowsView({
     layer: parseChips(filters.layer),
     repo: parseChips(filters.repo),
   };
-  const counts = chipCounts(findingItems, sel);
+  const counts = countLabels(chipCounts(findingItems, sel), findings.data);
   const repos = reposOf(findingItems);
   const shown = picked ? [picked] : filterByChips(findingItems, sel);
   const lanes: FindingLane[] = shown.map((f) => findingLane(f, pathsById.get(f.id), known, nameOf));
@@ -103,7 +104,7 @@ export function FlowsView({
             Findings
           </h2>
           <span className="muted" data-testid="flow-findings-count">
-            {lanes.length} of {findingItems.length}
+            {lanes.length} of {pageCount(findingItems.length, findings.data)}
           </span>
           <span className="spacer" />
           <FindingPicker findings={findingItems} value={picked} onPick={(id) => onFilter({ finding: id, run: null })} />
@@ -160,6 +161,12 @@ export function FlowsView({
 
 // ------------------------------------------------------------------ chips
 
+/** Chip counts as they read: "12+" when they come from the first page of a longer findings list. */
+function countLabels(counts: ReturnType<typeof chipCounts>, list: Parameters<typeof pageCount>[1]) {
+  const label = (c: Record<string, number>) => Object.fromEntries(Object.entries(c).map(([k, n]) => [k, pageCount(n, list)]));
+  return { status: label(counts.status), layer: label(counts.layer), repo: label(counts.repo) };
+}
+
 function ChipRow({
   label,
   dim,
@@ -172,7 +179,7 @@ function ChipRow({
   dim: string;
   chips: { key: string; label: string }[];
   selected: readonly string[];
-  counts: Record<string, number>;
+  counts: Record<string, string>;
   onChange: (next: string[]) => void;
 }) {
   return (
@@ -192,7 +199,7 @@ function ChipRow({
               data-chip={c.key}
             >
               {c.label}
-              <span className="chip-count">{counts[c.key] ?? 0}</span>
+              <span className="chip-count">{counts[c.key] ?? '0'}</span>
             </button>
           );
         })}
