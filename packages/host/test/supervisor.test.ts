@@ -836,6 +836,30 @@ describe('frame ordering', () => {
     expect(docker.byJob(JOB_A)).toBeUndefined();
   });
 
+  it('a stop grace past the timer limit does not kill the container at once (CodeQL js/resource-exhaustion)', async () => {
+    // setTimeout fires a delay over 2^31 - 1 ms after 1 ms: the "grace" would end before docker stop even started.
+    const { docker, connect, logs } = setup({ stopSlackMs: 10 });
+    const { ws } = await connect(undefined, [JOB_A]);
+    docker.add({ Labels: agentLabels(JOB_A) });
+    docker.stopHangs.add(JOB_A);
+    ws.deliver('agents.stop', { job_ids: [JOB_A], grace_ms: 2 ** 31 });
+    await until(() => docker.calls.some((c) => c.endsWith('/stop')));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(docker.calls.filter((c) => c.endsWith('/kill'))).toEqual([]);
+    expect(logs.join('\n')).not.toContain('did not stop');
+  });
+
+  it('a heartbeat interval under a second from control is read as one second', async () => {
+    // Control drops a host after 3 missed heartbeats, and so does the host: 3 × 1 ms would drop a healthy socket.
+    const { connect, sup, clock } = setup();
+    const { ws } = await connect();
+    ws.deliver('host.config', { config: { ...config, heartbeat_interval_ms: 1 } });
+    await sup.idle();
+    clock.ms += 100;
+    sup.heartbeat();
+    expect(ws.terminated).toBe(false);
+  });
+
   it('a docker stop that hangs holds no other job, and the container is killed after grace plus slack', async () => {
     const { docker, connect, sup } = setup({ stopSlackMs: 10 });
     docker.images.add(IMAGE);

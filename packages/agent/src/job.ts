@@ -17,6 +17,7 @@ import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
 import { closeWithin, type Hands } from './runtime/hands.js';
+import { boundedMs, MAX_STOP_GRACE_MS } from './timeouts.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
@@ -144,13 +145,14 @@ export class JobRunner {
 
   /** Graceful stop: tools refuse new work, the brain ends its turn; hard kill after the grace period. */
   stop(graceMs: number): void {
+    const grace = boundedMs(graceMs, 0, MAX_STOP_GRACE_MS);
     this.stopped = true;
     this.host?.requestStop();
-    for (const r of this.inner) r.stop(graceMs);
+    for (const r of this.inner) r.stop(grace);
     const t = setTimeout(() => {
       this.brain?.kill();
-      this.graceOver(graceMs);
-    }, graceMs);
+      this.graceOver(grace);
+    }, grace);
     t.unref?.();
   }
 
@@ -271,7 +273,10 @@ export class JobRunner {
     } finally {
       // A brain killed at the deadline may leave a tool call running: let it finish before the browser closes.
       this.host?.requestStop();
-      await Promise.race([this.host?.idle(), new Promise((r) => setTimeout(r, a.timeouts.stop_grace_ms).unref())]);
+      await Promise.race([
+        this.host?.idle(),
+        new Promise((r) => setTimeout(r, boundedMs(a.timeouts.stop_grace_ms, 0, MAX_STOP_GRACE_MS)).unref()),
+      ]);
       if (hands) this.log(`vision stats: ${JSON.stringify(hands.stats())}`);
       if (hands) await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
       await bridge.close();

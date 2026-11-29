@@ -49,6 +49,25 @@ export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
  */
 export const START_DEADLINE_MS = 150_000;
 const STOP_SLACK_MS = 30_000;
+/** Bounds for durations from control: heartbeat interval (default 15 s) and stop grace (default 60 s). */
+export const HEARTBEAT_MIN_MS = 1_000;
+export const HEARTBEAT_MAX_MS = 300_000;
+export const MAX_STOP_GRACE_MS = 600_000;
+
+/**
+ * A duration from control, kept within [min, max] before it reaches a timer. A delay over 2^31 - 1 ms fires after
+ * 1 ms in Node, and a tiny interval floods control. NaN takes the minimum.
+ */
+function boundedMs(ms: number, min: number, max: number): number {
+  if (!(ms >= min)) return min;
+  if (ms > max) return max;
+  return ms;
+}
+
+const withBoundedHeartbeat = (c: HostRuntimeConfig): HostRuntimeConfig => ({
+  ...c,
+  heartbeat_interval_ms: boundedMs(c.heartbeat_interval_ms, HEARTBEAT_MIN_MS, HEARTBEAT_MAX_MS),
+});
 
 /** Rejects with `message` after `ms`; `p` goes on (and its rejection stays handled). */
 function withDeadline<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
@@ -446,7 +465,7 @@ export class Supervisor {
       case 'agents.stop': {
         const jobs = msg.payload.job_ids.filter((j) => !this.stopping.has(j));
         if (jobs.length === 0) return;
-        const grace = msg.payload.grace_ms;
+        const grace = boundedMs(msg.payload.grace_ms, 0, MAX_STOP_GRACE_MS);
         for (const j of jobs) this.stopping.add(j);
         this.forJobs(jobs, async () => {
           try {
@@ -545,7 +564,7 @@ export class Supervisor {
   private async onFrame(msg: HostControlMessage): Promise<void> {
     switch (msg.type) {
       case 'host.welcome':
-        this.config = msg.payload.config;
+        this.config = withBoundedHeartbeat(msg.payload.config);
         this.log('info', 'connected to control', { host_id: msg.payload.host_id, max_agents: this.config.max_agents });
         await this.gc(msg.payload.keep_job_ids);
         await this.sendStatus();
@@ -554,7 +573,7 @@ export class Supervisor {
         this.log('error', `control rejected this host: ${msg.payload.message}`, { code: msg.payload.code });
         return;
       case 'host.config':
-        this.config = msg.payload.config;
+        this.config = withBoundedHeartbeat(msg.payload.config);
         return;
       case 'agents.start':
       case 'agents.stop':
