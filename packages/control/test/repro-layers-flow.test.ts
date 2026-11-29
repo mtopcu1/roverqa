@@ -76,8 +76,26 @@ const api = async (method: string, path: string, body?: unknown) => {
   return { status: res.status, body: (await res.json()) as any };
 };
 
-/** Resolves when `pred` holds for the finding (event-driven, no polling). */
+/**
+ * What "done" means, the same for every ending of an analysis: it has ended, nothing is left to try, the step count is
+ * the short path's, and "unexplained" always means the full recorded path.
+ */
+function expectClosed(a: ReproAnalysis): void {
+  expect(a.ended_at).not.toBeNull();
+  expect(a.hypotheses.filter((h) => h.status === 'pending' || h.status === 'running')).toEqual([]);
+  expect(a.metrics.steps_after).toBe(a.short_path.length);
+  if (a.layer === 'unexplained') expect(a.short_path).toEqual(a.full_path);
+}
+
+/** Resolves when `pred` holds for the finding (event-driven, no polling); a done analysis is checked by `expectClosed`. */
 function waitFor(id: string, pred: (f: Finding) => boolean): Promise<Finding> {
+  return waitForRaw(id, pred).then((f) => {
+    if (f.repro_analysis?.status === 'done') expectClosed(f.repro_analysis);
+    return f;
+  });
+}
+
+function waitForRaw(id: string, pred: (f: Finding) => boolean): Promise<Finding> {
   const ctl = srv.control;
   return new Promise((resolve) => {
     const check = () => {

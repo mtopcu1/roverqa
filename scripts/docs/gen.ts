@@ -222,7 +222,7 @@ function cli(): string {
 function placeholder(expr: string, consts: Map<string, string>): string {
   const e = expr.trim();
   if (consts.has(e)) return consts.get(e)!;
-  const chain = e.match(/^[\w$.!?[\]0-9]+/)?.[0] ?? e;
+  const chain = e.match(/^[\w$.!?[\]]+/)?.[0] ?? e;
   const last =
     chain
       .replace(/\[\d+\]|!|\?/g, '')

@@ -204,3 +204,18 @@ describe('blob quota', () => {
     expect(failed()[1]!.extra).toMatchObject({ status: 507, repeats: 20 });
   });
 });
+
+describe('request log', () => {
+  it('a refused request names the client address', async () => {
+    const lines: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+    const srv = await serverControl({ log: (level, msg, extra) => lines.push({ level, msg, extra }) });
+    try {
+      const res = await fetch(`${srv.url}/api/v1/settings`, { headers: { authorization: 'Bearer nope' } });
+      expect(res.status).toBe(401);
+      const line = lines.find((l) => l.msg === 'request failed');
+      expect(line?.extra?.client).toMatch(/127\.0\.0\.1/);
+    } finally {
+      await srv.cleanup();
+    }
+  });
+});
