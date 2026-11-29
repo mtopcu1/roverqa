@@ -83,12 +83,13 @@ Change a baseline on purpose, for example after fixing a cycle, splitting a big 
 
 #### Dependency gates
 
-These run in the `Supply chain` workflow when a pull request changes dependencies, and nightly. They check against an allowlist or a severity rule, not a baseline.
+These run in the `Supply chain` workflow when a pull request changes dependencies, and nightly; dependency review runs on every pull request. They check against an allowlist or a severity rule, not a baseline.
 
 | Gate | Command (bash, repo root) | Fails when | Allowlist or exceptions |
 |---|---|---|---|
 | Licences | `pnpm gate:licences` | A production dependency (transitively, from `pnpm-lock.yaml`) has a licence that isn't permissive, LGPL or MPL: GPL-only, third-party AGPL, SSPL, BUSL, or none or unknown | `scripts/ci/licence-policy.json` |
 | Vulnerabilities | `pnpm gate:osv` (needs [`osv-scanner`](https://google.github.io/osv-scanner/) on the `PATH`) | `pnpm-lock.yaml` has a high or critical vulnerability (CVSS 7.0 or more, or the advisory says so) with a fixed version. The nightly run reports every one and never fails | `osv-scanner.toml` |
+| Dependency review (pull requests, `Dependency review` workflow) | none: runs on GitHub from the dependency graph | The pull request adds a runtime (or unknown-scope) dependency with a known high or critical vulnerability, fixed or not, or one whose licence isn't on the licences allowlist | The licence gate's allowlist: `allow`, plus `reviewed` and our own packages skipped |
 
 Change an allowlist or add an exception:
 
@@ -199,7 +200,9 @@ Stryker changes the code of the decision modules one small edit (a *mutant*) at 
 | Run | When | What | Fails |
 |---|---|---|---|
 | `gate` | A pull request changes one of the modules | Only the changed lines, incremental per branch | When a target's score is under its threshold: 90 for the finding gate and timing rules, 70 for the rest |
+| `gate` | A pull request changes a target package's tests | The whole target, re-running only the mutants whose tests changed since the nightly | When a file's score drops (see `ratchet`) |
 | `nightly` | Every night, or by hand from the Actions tab | Every mutant, one job per target | Never; the HTML report is an artifact |
+| `ratchet` | After `nightly` | Each file's score | When a file is under its floor (`stryker/floors.json`, else its target's threshold) or dropped more than 2 points since the last passing night |
 
 1. Run the gate on your branch before you push (bash, repo root):
 
@@ -231,6 +234,8 @@ Add a test for each surviving mutant that changes an outcome. When a mutant can'
 | `There were failed tests in the initial test run` | The package's tests fail without any mutant. Run `pnpm --filter <PACKAGE> test` and fix them first. |
 | Files changed after a stopped run | Check `git diff`, then `git restore <FILE>` for each file Stryker left changed. The originals are also in `.stryker-tmp/<TARGET>/`. |
 | `no changed line, skipped` for every target | Your branch doesn't change a module, or `origin/main` is stale: `git fetch origin main`. |
+| `ratchet`: `<FILE>: <SCORE> dropped …` or `is under the floor` | A test that killed mutants was removed or weakened. Open the target's report, add tests for the new survivors and re-run the nightly. Never lower a floor to get green. |
+| `tests changed, but there are no nightly results` | No nightly has passed yet, so the gate can't compare; the next nightly checks it. |
 
 ## Pull requests
 

@@ -182,9 +182,23 @@ export function withNote(body: string, note: string | null): string {
   return note ? body.replace('\n<details>', `\n> ${note.replace(/\n/g, '\n> ')}\n\n<details>`) : body;
 }
 
-/** The note a person added when filing, read back from the issue body (the quote right above the first `<details>`). */
+/**
+ * The note a person added when filing, read back from the issue body (the quote right above the first `<details>`):
+ * the `> ` lines that end the head, after a blank line. Read line by line, not with one regex: the body is anyone's
+ * text, and a regex over a run of `> ` backtracks exponentially.
+ */
 export function filingNote(body: string): string | null {
-  const head = body.split('\n<details>')[0] ?? '';
-  const m = /\n\n((?:> [^\n]*\n?)+)\s*$/.exec(head);
-  return m ? m[1]!.trimEnd().replace(/^> /gm, '') : null;
+  const lines = (body.split('\n<details>')[0] ?? '').split('\n');
+  const line = (i: number) => lines[i] ?? '';
+  let end = lines.length;
+  while (end > 0 && !line(end - 1).trim()) end--;
+  let start = end;
+  while (start > 0 && line(start - 1).startsWith('> ')) start--;
+  // A blank line right before the quote, and a line break before that blank line.
+  if (start === end || start < 2 || line(start - 1) !== '') return null;
+  return lines
+    .slice(start, end)
+    .map((l) => l.slice(2))
+    .join('\n')
+    .trimEnd();
 }
