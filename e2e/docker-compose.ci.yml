@@ -1,16 +1,15 @@
-# CI only: reuse Docker layers between runs through the GitHub Actions cache (needs docker/setup-buildx-action and
-# the Actions runtime token, see the e2e job in .github/workflows/ci.yml). e2e/run.sh adds this file when
-# E2E_COMPOSE_EXTRA points to it.
+# CI only: read Docker layers from the GitHub Actions cache (needs docker/setup-buildx-action and the Actions runtime
+# token, see the e2e job in .github/workflows/ci.yml). e2e/run.sh adds this file when E2E_COMPOSE_EXTRA names it.
+# Only main writes the cache (.github/workflows/e2e-cache.yml with e2e/docker-compose.ci-cache.yml): a pull request
+# or merge-queue run can read caches of its own branch and of main, never another pull request's, so a cache written
+# here would never be read again. See docs/reference/decisions/CI1.md.
 services:
   control:
     build:
       cache_from: ["type=gha,scope=e2e-control"]
-      cache_to: ["type=gha,scope=e2e-control,mode=max"]
   taskboard:
     build:
       cache_from: ["type=gha,scope=e2e-taskboard"]
-      cache_to: ["type=gha,scope=e2e-taskboard,mode=max"]
   agent-base:
     build:
       cache_from: ["type=gha,scope=e2e-agent"]
-      cache_to: ["type=gha,scope=e2e-agent,mode=max"]
