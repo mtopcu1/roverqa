@@ -10,7 +10,7 @@
     "packages/control/src/map/engine.ts": 1441,
     "packages/control/src/runs/runs.ts": 876,
     "packages/dashboard/src/data/derive.ts": 908,
-    "packages/dashboard/src/data/fixtures.ts": 1111,
+    "packages/dashboard/src/data/fixtures.ts": 1110,
     "packages/host/src/supervisor.ts": 1014,
     "packages/shared/src/api.ts": 1378,
     "packages/shared/src/model/findings.ts": 841
@@ -32,7 +32,6 @@
     "packages/control/src/seed.ts :: seedFixtures": 252,
     "packages/control/src/seed.ts :: seedFixtures > db.transaction(…) #2": 134,
     "packages/control/src/steering/steering.ts :: Steering.computeRunMetrics": 101,
-    "packages/control/src/usage/usage.ts :: Usage.summary": 106,
     "packages/dashboard/src/components/launch/LaunchSheet.tsx :: LaunchSheet": 220,
     "packages/dashboard/src/components/launch/LaunchSheet.tsx :: WhatSection": 143,
     "packages/dashboard/src/components/map/FlowsView.tsx :: AgentJourneys": 139,

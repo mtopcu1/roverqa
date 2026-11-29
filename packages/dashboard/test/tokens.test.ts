@@ -90,11 +90,44 @@ describe('themes', () => {
     }
     // A selected row uses the accent tint; its meta text switches to text-secondary.
     expect(contrast(t['text-secondary']!, t['accent-subtle']!), 'text-secondary on accent-subtle').toBeGreaterThanOrEqual(4.5);
+    // The selected adversarial persona style uses the danger tint.
+    expect(contrast(t['text-secondary']!, t['status-danger-subtle']!), 'text-secondary on status-danger-subtle').toBeGreaterThanOrEqual(
+      4.5,
+    );
     expect(contrast(t['text-on-accent']!, t['accent-default']!), 'button text on accent').toBeGreaterThanOrEqual(4.5);
   });
 
   it('the contrast helper matches known values', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5);
     expect(contrast('#777777', '#777777')).toBe(1);
+  });
+});
+
+describe('dimmed and selected text in app.css', () => {
+  const CSS = readFileSync(join(SRC, 'styles/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selectors: m[1]!.replace(/^[\s\S]*\{/, '').trim(),
+    body: m[2]!,
+  }));
+  // Opacity under 1 lowers the contrast of every line of text inside, below what the token checks prove. Allowed only
+  // where WCAG doesn't ask for contrast or where the text comes back on focus.
+  const EXEMPT = [
+    /:disabled/, // inactive controls
+    /react-flow__edge|flow-track|react-flow__attribution|slot-squares/, // graphics and the library's attribution
+    /^(0%|50%|100%|from|to)$/, // keyframes
+    /^\.evidence-step\.dim$/, // steps off the trigger's path: full opacity on hover and keyboard focus
+  ];
+
+  it('no text is dimmed with opacity outside the exempt cases', () => {
+    const dimmed = rules
+      .filter((r) => /(^|;|\s)opacity:\s*0?\.\d+/.test(r.body))
+      .filter((r) => !EXEMPT.some((re) => re.test(r.selectors)))
+      .map((r) => r.selectors);
+    expect(dimmed, 'use a text token (text-secondary) instead of opacity').toEqual([]);
+  });
+
+  it('meta text on a selected persona style uses text-secondary, which the token checks prove on the tints', () => {
+    const on = rules.filter((r) => r.selectors.split(',').some((s) => /^\.persona-style[.\w-]*\.on \.meta$/.test(s.trim())));
+    expect(on.map((r) => r.body).join(';')).toMatch(/color:\s*var\(--text-secondary\)/);
   });
 });
