@@ -10,7 +10,7 @@ export function outputTail(output: string): string {
   if (bytes.length <= OUTPUT_TAIL_MAX) return output;
   // Cut on a UTF-8 character start (not a 10xxxxxx continuation byte), then at the next line if one is left.
   let start = bytes.length - OUTPUT_TAIL_MAX;
-  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
+  while (start < bytes.length && (bytes.readUInt8(start) & 0xc0) === 0x80) start++;
   const tail = bytes.subarray(start).toString();
   const nl = tail.indexOf('\n');
   return nl >= 0 && nl < tail.length - 1 ? tail.slice(nl + 1) : tail;
