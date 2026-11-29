@@ -8,8 +8,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # TEMPORARY (measuring on the draft PR): remove before review.
-  pull_request:
 
 permissions:
   contents: read
@@ -28,12 +26,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Same reason as in ci.yml's e2e job: an uncached build doesn't fit on the runner's disk otherwise.
-      - name: Free disk space
+      # An uncached build of all images takes about 12 GB: deletes preinstalled SDKs only when less than 30 GB is free.
+      - name: Free disk space if short
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      # Docker's own builder, as in ci.yml's e2e job (containerd image store). Exposes the Actions cache to `docker compose build` (cache_to type=gha).
+          bash scripts/ci/free-disk.sh start
+          bash scripts/ci/free-disk.sh wait
+      # Exposes the Actions cache to `docker compose build` (cache_to type=gha). Docker's own builder, as in ci.yml's
+      # e2e job: the runners' Docker uses the containerd image store, which can write it.
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Build the e2e images and write the cache
         env:

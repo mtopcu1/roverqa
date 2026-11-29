@@ -8,8 +8,6 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
-  # TEMPORARY (measuring on the draft PR): remove before review.
-  pull_request:
 
 permissions:
   contents: read
@@ -27,11 +25,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # An uncached build of all images doesn't fit on the runner's disk otherwise (see ci.yml's e2e job).
-      - name: Free disk space
+      # An uncached build of all images takes about 12 GB: deletes preinstalled SDKs only when less than 30 GB is free.
+      - name: Free disk space if short
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          bash scripts/ci/free-disk.sh start
+          bash scripts/ci/free-disk.sh wait
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

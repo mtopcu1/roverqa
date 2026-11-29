@@ -38,7 +38,6 @@ BUILD_FLAGS=()
 if [ "${E2E_FRESH:-0}" = "1" ]; then BUILD_FLAGS=(--pull --no-cache); fi
 "${COMPOSE[@]}" build "${BUILD_FLAGS[@]}"
 echo "images built in $(( $(date +%s) - start ))s"
-df -h / # TEMPORARY (measuring on the draft PR)
 # E2E_BUILD_ONLY=1: stop after the build (CI's cache build on main, .github/workflows/e2e-cache.yml).
 if [ "${E2E_BUILD_ONLY:-0}" = "1" ]; then exit 0; fi
 # --no-build: the images were just built. Without it, compose builds the pull_policy: build services a second time.
