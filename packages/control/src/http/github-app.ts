@@ -18,19 +18,17 @@ import {
   errorMessage,
   type GitHubAppDisconnect,
   type GitHubAppManifest,
-  type GitHubAppManifestRequest,
   type GitHubAppStatus,
   type GitHubTestIssue,
 } from '@roverqa/shared';
 import type { Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
-import type { z } from 'zod';
 import { bearer, SESSION_COOKIE } from '../auth.js';
 import type { Control } from '../context.js';
 import { APP_SECRETS, clearAppCredentials, readAppCredentials, redactPem, writeAppSecret } from '../github/app/credentials.js';
 import { appSettingsUrl, buildManifest, defaultAppName, installUrl, manifestActionUrl } from '../github/app/manifest.js';
 import { FlowStates, sessionBinding } from '../github/app/state.js';
-import { GitHubClient, githubFetch } from '../github/client.js';
+import { githubFetch } from '../github/client.js';
 import { ControlError } from '../util/errors.js';
 import type { Handlers, Req } from './app.js';
 
@@ -139,7 +137,7 @@ function callerBinding(ctl: Control, c: Context): string {
 export const githubAppHandlers = {
   startGitHubApp: (ctl: Control, { c, body }: Req<'startGitHubApp'>): GitHubAppManifest => {
     const who = callerBinding(ctl, c);
-    const b = body as z.output<typeof GitHubAppManifestRequest>;
+    const b = body;
     const origin = new URL(b.origin).origin;
     const project = b.project_id ? ctl.store.projects().find((p) => p.id === b.project_id) : ctl.store.projects()[0];
     const name = b.name ?? defaultAppName(project?.name ?? 'control');
@@ -148,7 +146,7 @@ export const githubAppHandlers = {
   },
 
   getGitHubAppStatus: async (ctl: Control, { query }: Req<'getGitHubAppStatus'>): Promise<GitHubAppStatus> => {
-    const pid = (query as { project_id?: string }).project_id;
+    const pid = query.project_id;
     const project = pid ? ctl.store.projects().find((p) => p.id === pid) : ctl.store.projects()[0];
     if (pid && !project) throw new ControlError('not_found', `project ${pid} not found`);
     const app = ctl.githubTokens.app();
@@ -172,15 +170,14 @@ export const githubAppHandlers = {
       return out;
     }
     try {
-      const auth = await ctl.githubTokens.getGitHubToken(project!);
+      // The transport every GitHub call uses: a rejected installation token is minted again once.
+      const { auth, res } = await ctl.githubTokens.request(gh, 'GET', `/repos/${gh.repo}`);
       out.mode = auth.kind;
-      const { fetch, apiBase } = ctl.githubTokens.http();
-      const r = await githubFetch(fetch, `${apiBase}/repos/${gh.repo}`, { method: 'GET', token: auth.token });
       out.token = {
-        ok: r.ok,
+        ok: res.ok,
         kind: auth.kind,
         expires_at: auth.expires_at,
-        detail: r.ok ? 'token valid' : r.status === 401 ? 'token rejected' : `no access to ${gh.repo} (HTTP ${r.status})`,
+        detail: res.ok ? 'token valid' : res.status === 401 ? 'token rejected' : `no access to ${gh.repo} (HTTP ${res.status})`,
         note: auth.note,
       };
     } catch (e) {
@@ -204,13 +201,12 @@ export const githubAppHandlers = {
   },
 
   fileGitHubTestIssue: async (ctl: Control, { body }: Req<'fileGitHubTestIssue'>): Promise<GitHubTestIssue> => {
-    const { project_id } = body as { project_id: string };
+    const { project_id } = body;
     const project = ctl.store.projects().find((p) => p.id === project_id);
     if (!project) throw new ControlError('not_found', `project ${project_id} not found`);
     if (!project.github) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
     const auth = await ctl.githubTokens.getGitHubToken(project);
-    const { fetch, apiBase } = ctl.githubTokens.http();
-    const client = new GitHubClient(auth.token, project.github.repo, fetch, apiBase);
+    const client = ctl.githubTokens.client(project.github);
     const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${project.github.token_ref}`;
     const issue = await client.createIssue({
       title: TEST_ISSUE_TITLE,

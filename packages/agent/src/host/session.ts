@@ -49,8 +49,8 @@ import {
   verifyAct,
 } from '../explore/verify.js';
 import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
-import { maskCredentials, maskDescription, maskNullable, maskOutcome, substituteCredentials } from '../masking/credentials.js';
-import { CredentialFieldMasker } from '../masking/index.js';
+import { maskCredentials, maskDescription, maskNullable } from '../masking/credentials.js';
+import { type CredentialHands, credentialHands } from '../masking/index.js';
 import { type RecordedStep, runSuspectGate } from '../repro/gate.js';
 import { describeActions } from '../runtime/dump.js';
 import type { ActOutcome, Hands } from '../runtime/hands.js';
@@ -265,7 +265,7 @@ export class SessionHost {
 
   constructor(
     readonly ctx: SessionContext,
-    private readonly hands: Hands,
+    hands: Hands,
     private readonly vision: VisionCaller,
     private readonly link: ControlLink,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -273,14 +273,15 @@ export class SessionHost {
     private readonly now: () => number = Date.now,
   ) {
     this.recentShots = new RecentShots(ctx.cost.reuse_recent_descriptions ?? 4);
+    this.hands = credentialHands(hands, ctx.credentials);
   }
 
-  private maskerInst: CredentialFieldMasker | null = null;
-  /** Blurs credential fields in every screenshot before it is stored or described (spec §10). */
-  private get masker(): CredentialFieldMasker {
-    this.maskerInst ??= new CredentialFieldMasker(this.ctx.credentials);
-    return this.maskerInst;
-  }
+  /**
+   * The browser behind the credential seam (spec §10): instructions go in with `{{cred:name}}` references, outcomes
+   * come back with references, and every screenshot has typed credential fields blurred before it is stored or
+   * described.
+   */
+  private readonly hands: CredentialHands;
 
   get lastStepSeq(): number {
     return this.stepSeq;
@@ -480,7 +481,7 @@ export class SessionHost {
 
   private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
     const t0 = Date.now();
-    const { png, masked } = this.masker.shot(await this.hands.screenshot());
+    const { png, masked } = await this.hands.maskedShot();
     const ref = imageRefFor(png, { masked });
     this.link.putBlob(ref.sha256, png, ref.mime);
     return { png, ref, ms: Date.now() - t0 };
@@ -488,7 +489,7 @@ export class SessionHost {
 
   /** A masked screenshot kept in memory only (grace-period checks): stored as a blob only if a report uses it. */
   private async peek(): Promise<{ png: Buffer; ref: ImageRef }> {
-    const { png, masked } = this.masker.shot(await this.hands.screenshot());
+    const { png, masked } = await this.hands.maskedShot();
     return { png, ref: imageRefFor(png, { masked }) };
   }
 
@@ -865,11 +866,6 @@ export class SessionHost {
     return this.view(o, draft.seq);
   }
 
-  /** Substitute {{cred:name}} with values at typing time (SPEC §10). Unknown names stay as they are. */
-  private substituteCredentials(text: string): string {
-    return substituteCredentials(text, this.ctx.credentials);
-  }
-
   /** A view of the current screen without a new step (or a look() when there is none yet). */
   private async currentView(): Promise<ScreenView> {
     if (!this.lastObs || this.stepSeq === 0) return this.look();
@@ -899,8 +895,8 @@ export class SessionHost {
     const passed: Location[] = [];
     const planIdx = [...mapped.planShots.keys()].sort((a, b) => a - b);
     for (const idx of planIdx) {
-      const { png, masked } = this.masker.planShot(idx + offset, mapped.planShots.get(idx)!);
-      const ref = imageRefFor(png, { masked });
+      const png = mapped.planShots.get(idx)!;
+      const ref = imageRefFor(png, { masked: !!mapped.maskedShots?.has(idx) });
       this.link.putBlob(ref.sha256, png, ref.mime);
       const sub = mapped.substeps[idx]!;
       sub.screenshot = ref;
@@ -979,8 +975,7 @@ export class SessionHost {
     if (loginCheck) this.usage(draft, 'symptom_check', loginCheck.tokens, loginCheck.ms);
     const before = await this.capture();
     const beforeHash = perceptualHash(before.png);
-    const actOpts = { timeoutMs: this.ctx.timeouts.act_ms, credentials: this.ctx.credentials };
-    const text = this.substituteCredentials(instruction);
+    const actOpts = { timeoutMs: this.ctx.timeouts.act_ms };
 
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
     let actStart = this.now();
@@ -988,25 +983,20 @@ export class SessionHost {
       ? await this.browserAct(browser)
       : run.replay?.length
         ? await this.hands.replay(run.replay, actOpts)
-        : await this.hands.act(text, actOpts);
+        : await this.hands.act(instruction, actOpts);
     // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
     if (run.replay?.length && outcome.status === 'failed') {
       actStart = this.now();
-      outcome = await this.hands.act(text, actOpts);
+      outcome = await this.hands.act(instruction, actOpts);
     }
-    // Whatever the hands adapter reports carries references, never values (errors and locate prompts included).
-    outcome = maskOutcome(outcome, this.ctx.credentials);
     // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
     // idle after an action before it returns, and planShots below may call the vision model.
     const actReturned = this.now();
     const zero = inputMoment(outcome, actStart, actReturned);
     const substeps = [...outcome.mapped.substeps];
-    this.masker.beginAct(outcome.mapped.substeps, before.png);
     let actMs = outcome.ms;
     if (outcome.mapped.tokens.calls) this.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
     let { passed: passedThrough, refHash } = await this.planShots(draft, outcome.mapped, beforeHash, 0);
-
-    this.masker.endAct();
     const actEnd = this.now();
     if (this.ctx.timeouts.settle_ms > 0) await this.sleep(this.ctx.timeouts.settle_ms);
     let after: { png: Buffer; ref: ImageRef; ms: number } = await this.capture();
@@ -1059,15 +1049,13 @@ export class SessionHost {
     if (change === 'none' && timed) {
       retried = true;
       const firstAfter = quiet ?? { png: after.png, ref: after.ref };
-      const second = maskOutcome(await this.hands.act(text, { ...actOpts, deepLocate: true }), this.ctx.credentials);
+      const second = await this.hands.act(instruction, { ...actOpts, deepLocate: true });
       const offset = substeps.length;
       for (const sub of second.mapped.substeps) substeps.push({ ...sub, index: sub.index + offset });
       actMs += second.ms;
       if (second.mapped.tokens.calls) this.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
       const shifted = { ...second.mapped, substeps: substeps.slice(offset) };
-      this.masker.beginAct(shifted.substeps, before.png);
       const more = await this.planShots(draft, shifted, refHash, offset);
-      this.masker.endAct();
       passedThrough = [...passedThrough, ...more.passed];
       refHash = more.refHash;
       outcome = { ...second, mapped: { ...second.mapped, substeps } };

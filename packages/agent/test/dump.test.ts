@@ -1,7 +1,8 @@
 import { SubStep } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { describeActions, mapExecutions } from '../src/runtime/dump.js';
-import { SCREENS } from './helpers/fixtures.js';
+import { credentialHands } from '../src/masking/index.js';
+import { describeActions, type MappedSubSteps, mapExecutions } from '../src/runtime/dump.js';
+import { FakeHands, SCREENS } from './helpers/fixtures.js';
 
 const shot = (png: Buffer) => ({ screenshot: { base64: `data:image/png;base64,${png.toString('base64')}` } });
 
@@ -54,9 +55,17 @@ const executions = [
   },
 ];
 
+/** A dump as callers get it: reported by hands behind the credential seam (masking/hands.ts). */
+async function throughSeam(mapped: MappedSubSteps): Promise<MappedSubSteps> {
+  const hands = credentialHands(new FakeHands(SCREENS.list, [{ after: SCREENS.list, mapped }]), [
+    { name: 'demo-user', value: 's3cret-pass' },
+  ]);
+  return (await hands.act('type {{cred:demo-user}}', { timeoutMs: 1000 })).mapped;
+}
+
 describe('Midscene dump → SubSteps', () => {
   it('maps plan / locate / action tasks in order with screenshots and tokens', () => {
-    const m = mapExecutions(executions, 1, [{ name: 'demo-user', value: 's3cret-pass' }]);
+    const m = mapExecutions(executions, 1);
     expect(m.substeps.map((s) => s.kind)).toEqual(['plan', 'locate', 'action', 'plan', 'action', 'action', 'plan']);
     for (const s of m.substeps) expect(SubStep.parse(s)).toEqual(s);
     expect([...m.planShots.keys()]).toEqual([0, 3]);
@@ -69,7 +78,7 @@ describe('Midscene dump → SubSteps', () => {
       center: [810, 697],
       rect: { left: 448, top: 680, width: 724, height: 33 },
     });
-    expect(input).toMatchObject({ action_type: 'Input', typed_text: '{{cred:demo-user}}', locate_prompt: 'the password field' });
+    expect(input).toMatchObject({ action_type: 'Input', typed_text: 's3cret-pass', locate_prompt: 'the password field' });
     expect(key).toMatchObject({ action_type: 'KeyboardPress', key_name: 'Enter' });
     expect(scroll).toMatchObject({ status: 'failed', error: 'boom', scroll: { direction: 'down', distance_px: 500 } });
     expect(last!.output).toBe('Message sent');
@@ -122,13 +131,14 @@ describe('Midscene dump → SubSteps', () => {
     expect(describeActions(m.substeps)).toEqual([`Drag 'the "Write tests" card' to 'the Done column'`]);
   });
 
-  it('never records credential values', () => {
-    const m = mapExecutions(executions, 0, [{ name: 'demo-user', value: 's3cret-pass' }]);
+  it('never records credential values once the dump has passed the credential hands', async () => {
+    expect(JSON.stringify(mapExecutions(executions, 0).substeps)).toContain('s3cret-pass');
+    const m = await throughSeam(mapExecutions(executions, 0));
     expect(JSON.stringify(m.substeps)).not.toContain('s3cret-pass');
   });
 
-  it('renders atomic actions for the brain', () => {
-    const m = mapExecutions(executions, 1, [{ name: 'demo-user', value: 's3cret-pass' }]);
+  it('renders atomic actions for the brain', async () => {
+    const m = await throughSeam(mapExecutions(executions, 1));
     expect(describeActions(m.substeps)).toEqual(["Input '{{cred:demo-user}}' into 'the password field'", 'Press Enter', 'Scroll down']);
   });
 });

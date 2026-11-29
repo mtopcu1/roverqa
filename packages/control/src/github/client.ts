@@ -1,15 +1,19 @@
 // Minimal GitHub REST client: just what the findings flow needs (git data API for the evidence branch, issues,
 // comments, labels). `fetch` is injectable, so tests run against a mocked API with no network.
 
+export interface FetchResult {
+  status: number;
+  ok: boolean;
+  /** Response headers; the global fetch has them, small test mocks may not. */
+  headers?: { get(name: string): string | null };
+  json(): Promise<unknown>;
+  text(): Promise<string>;
+}
+
 export type FetchLike = (
   url: string,
   init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
-) => Promise<{
-  status: number;
-  ok: boolean;
-  json(): Promise<unknown>;
-  text(): Promise<string>;
-}>;
+) => Promise<FetchResult>;
 
 /**
  * Every GitHub request gives up after this long. Without a bound, a GitHub that accepts the connection and never

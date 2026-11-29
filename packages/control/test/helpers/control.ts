@@ -30,7 +30,6 @@ function baseOpts(extra: ControlOptions = {}): ControlOptions & { dir: string } 
     log: () => {},
     // Never the real GitHub: a closed local port, unless a test brings its own mock.
     githubApiBase: NO_GITHUB,
-    githubApi: NO_GITHUB,
     ...extra,
     config: { data_dir: dir, vision_endpoints: [VISION], ...extra.config },
   };

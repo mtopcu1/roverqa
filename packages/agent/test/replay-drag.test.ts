@@ -21,27 +21,19 @@ describe.skipIf(!hasChromium)('drag-and-drop replay', () => {
             dragging = false;
           });
         </script></body>`);
-      await performOnPage(
-        page,
-        {
-          action_type: 'DragAndDrop',
-          center: [100, 70],
-          to: [600, 200],
-          text: null,
-          key: null,
-          scroll: null,
-          locate_prompt: 'Card',
-          to_locate_prompt: 'Done column',
-        },
-        [],
-      );
+      await performOnPage(page, {
+        action_type: 'DragAndDrop',
+        center: [100, 70],
+        to: [600, 200],
+        text: null,
+        key: null,
+        scroll: null,
+        locate_prompt: 'Card',
+        to_locate_prompt: 'Done column',
+      });
       expect(await page.evaluate('window.drops')).toEqual(['done']);
       await expect(
-        performOnPage(
-          page,
-          { action_type: 'DragAndDrop', center: [100, 70], text: null, key: null, scroll: null, locate_prompt: null },
-          [],
-        ),
+        performOnPage(page, { action_type: 'DragAndDrop', center: [100, 70], text: null, key: null, scroll: null, locate_prompt: null }),
       ).rejects.toThrow(/start and end/);
     } finally {
       await browser.close();

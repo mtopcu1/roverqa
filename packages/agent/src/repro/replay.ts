@@ -2,16 +2,16 @@
 // Works on any Hands that can also `perform` a raw action; BrowserHands gets it through its Playwright page.
 import type { ReplayAction } from '@roverqa/shared';
 import type { Page } from 'playwright';
-import { substituteCredentials } from '../masking/credentials.js';
 import type { Hands, ScrollAmount, ScrollDirection } from '../runtime/hands.js';
 import { typeIntoDateLike } from '../runtime/typed-value.js';
 
 export interface ReplayDriver extends Hands {
-  /** Perform one recorded action exactly. Throws when the action type can't be replayed. */
-  perform(a: ReplayAction, credentials: { name: string; value: string }[]): Promise<void>;
+  /**
+   * Perform one recorded action exactly. Throws when the action type can't be replayed. Credential values are
+   * already substituted (masking/hands.ts).
+   */
+  perform(a: ReplayAction): Promise<void>;
 }
-
-export { substituteCredentials } from '../masking/credentials.js';
 
 /** `scroll <direction> <amount>` instructions recorded by the scroll tool. */
 export function parseScrollInstruction(s: string): { direction: ScrollDirection; amount: ScrollAmount } | null {
@@ -22,13 +22,7 @@ export function parseScrollInstruction(s: string): { direction: ScrollDirection;
 /** Midscene key names that differ from Playwright's. */
 const KEY_ALIASES: Record<string, string> = { Esc: 'Escape', Return: 'Enter', Del: 'Delete', Space: ' ', Ctrl: 'Control', Cmd: 'Meta' };
 
-export async function performOnPage(
-  page: Page,
-  a: ReplayAction,
-  credentials: { name: string; value: string }[],
-  settleMs = 0,
-  onTypedMismatch?: (message: string) => void,
-): Promise<void> {
+export async function performOnPage(page: Page, a: ReplayAction, settleMs = 0, onTypedMismatch?: (message: string) => void): Promise<void> {
   const at = a.center;
   switch (a.action_type) {
     case 'Tap':
@@ -50,7 +44,7 @@ export async function performOnPage(
     case 'Input': {
       // A date / time input gets the value the text means and is read back (keyboard typing into its segments can
       // put every digit into one of them).
-      const text = substituteCredentials(a.text ?? '', credentials);
+      const text = a.text ?? '';
       const typed = at && text ? await typeIntoDateLike(page, at, text) : { kind: 'not_date_like' as const };
       if (typed.kind === 'mismatch') onTypedMismatch?.(typed.message);
       if (typed.kind !== 'not_date_like') break;
@@ -58,7 +52,7 @@ export async function performOnPage(
       if (at) await page.mouse.click(at[0], at[1]);
       await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.press('Backspace');
-      if (a.text) await page.keyboard.type(substituteCredentials(a.text, credentials));
+      if (a.text) await page.keyboard.type(a.text);
       break;
     }
     case 'ClearInput':
@@ -114,6 +108,6 @@ export function asReplayDriver(h: Hands, settleMs = 0): ReplayDriver {
   const noted: string[] = [];
   d.noteTypedMismatch ??= (m) => void noted.push(m);
   d.takeTypedMismatches ??= () => noted.splice(0);
-  d.perform = (a, creds) => performOnPage(page, a, creds, settleMs, (m) => d.noteTypedMismatch!(m));
+  d.perform = (a) => performOnPage(page, a, settleMs, (m) => d.noteTypedMismatch!(m));
   return d;
 }

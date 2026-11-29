@@ -120,6 +120,7 @@ To rotate the key without changing anything else: **Reconnect** creates a new ap
 | Card: "the GitHub App … is not installed on `<OWNER>/<REPO>`" | Click **Install the app on …** and add that repo to the installation. |
 | Health: "app lacks issues: write" | On GitHub: the app → **Permissions & events**, set Issues and Contents to **Read and write**, then accept the change on the installation. |
 | Health: "GitHub rejected the app" | The app was deleted on GitHub or its key revoked. **Reconnect**. |
+| Status or test issue: "token rejected" | Every GitHub call already mints a new installation token once when GitHub rejects the cached one. If it still says so, the app lost access: **Reconnect**. |
 | Health warns "… using the personal token" | The app can't reach the repo, so the token is used. Install the app on the repo. |
 | `503 no GitHub credentials for …` | Neither an app nor a token. Connect GitHub, or save a token. |
 | `GitHub: can't reach api.github.com (…)` | Control got no answer from GitHub: DNS, proxy, TLS, or no answer within 30 s (`GitHub did not answer within 30 s`). From the control container: `curl -sI https://api.github.com`. |
