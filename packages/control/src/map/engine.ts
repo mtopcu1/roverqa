@@ -684,16 +684,16 @@ export class MapEngine {
     const visits = this.visits(screen.id);
     const pair = st.pairs.get(observationId);
     if (pair && member.method === 'grey_zone' && !hint?.grey_choice) {
-      const vec = st.vecs.get(observationId) ?? this.vecOf(observationId)!;
-      const cfg = this.d.embedderConfig();
-      const key = st.keys.get(observationId) ?? this.keyOf(observationId);
-      const candidates = [...st.screens.values()]
-        .filter((s) => st.inBucket(s, key) && sameKey(s.key, key))
-        .map((s) => ({ s, sim: st.similarity(s, vec) }))
-        .filter((x) => x.sim >= cfg.grey_zone_floor)
-        .sort((a, b) => b.sim - a.sim)
-        .slice(0, cfg.grey_zone_candidates)
-        .map((x) => ({ screen_id: x.s.id, name: x.s.name, canonical_text: this.canonicalTextOf(x.s), similarity: x.sim }));
+      // The same candidates `decide` weighed (`MatchState.greyZoneCandidates`), against the current screens.
+      const input = {
+        key: st.keys.get(observationId) ?? this.keyOf(observationId),
+        vec: st.vecs.get(observationId) ?? this.vecOf(observationId)!,
+        visual: st.visuals.get(observationId) ?? this.visualOf(observationId),
+      };
+      const candidates = st.greyZoneCandidates(input, this.d.embedderConfig()).flatMap((c) => {
+        const s = st.screens.get(c.screen_id);
+        return s ? [{ screen_id: s.id, name: s.name, canonical_text: this.canonicalTextOf(s), similarity: c.similarity }] : [];
+      });
       return { outcome: 'grey_zone', screen: null, similarity: member.similarity, candidates, unexpected };
     }
     const isNew = screen.canonicals[0] === observationId && (member.method === 'new' || member.method === 'grey_zone');

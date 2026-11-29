@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-27
+reviewed: 2026-11-29
 ---
 
 # App modes
@@ -119,7 +119,7 @@ In **App inside the agent**, your app runs next to the agent in one container. T
 | Secrets in its environment | Yes | No: the entrypoint removes them before it starts the app |
 | Can read the other's `/proc/<pid>/environ`, signal or trace it | No | No |
 | Capabilities, `no_new_privs` | None, set | None, set |
-| Agent buffer (`/var/lib/roverqa/buffer`) and `/home/node` | Its own, mode `0700` | No access |
+| Agent buffer (`/var/lib/roverqa/buffer`), Midscene logs (`/var/lib/roverqa/midscene`) and `/home/node` | Its own, mode `0700` | No access |
 
 The image starts as root only to split the two users. Both entrypoints then drop root for good.
 
