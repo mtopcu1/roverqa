@@ -75,6 +75,8 @@ describe('fixture adapter: contract', () => {
     const res = await api.call(op as OperationId, args as never);
     const parsed = schemaOf(op as OperationId).safeParse(res);
     expect(parsed.success, parsed.success ? '' : parsed.error.message).toBe(true);
+    // What control sends is the parsed result: defaults filled, unknown keys dropped.
+    expect(res).toEqual(parsed.data);
   });
 
   it('mutations answer with schema-valid responses and change the data', async () => {
@@ -238,5 +240,40 @@ describe('usage summary in the demo', () => {
     const sum = await api.call('getUsageSummary', { query: { from: h(0), to: h(6), bucket: 'hour' } });
     expect(sum.account).toHaveLength(3);
     expect(sum.forecast.seven_day_pct_per_hour).toBe(2);
+  });
+});
+
+describe('requests are checked like control checks them', () => {
+  const mode = { kind: 'mission', goal: 'try the filters' } as const;
+  const persona_id = bundle.project.personas[0]!.id;
+  const fleet = (count: number) => [{ persona_id, mode, count }];
+
+  it('rejects a body that breaks the route schema with 400 and the field', async () => {
+    const { api } = make();
+    const err = await api.call('startRun', { params: { project_id: P }, body: { fleet: fleet(999) } }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400, code: 'bad_request', fields: [expect.objectContaining({ path: 'fleet.0.count' })] });
+    expect((await api.call('listRuns', { params: { project_id: P } })).items.some((r) => r.status === 'queued')).toBe(false);
+  });
+
+  it('rejects an unknown body key with 400, as control does for dashboard routes', async () => {
+    const { api } = make();
+    const body = { fleet: fleet(1), fleeet: [] } as never;
+    await expect(api.call('startRun', { params: { project_id: P }, body })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('fills body defaults before the handler sees them', async () => {
+    const { api } = make();
+    const run = await api.call('startRun', { params: { project_id: P }, body: { fleet: [{ persona_id, mode }] } });
+    expect(run.fleet[0]!.count).toBe(1);
+    expect(run.fleet[0]!.mode).toMatchObject({ timeout_minutes: 30, no_timeout_acknowledged: false });
+    expect(run.build_id).toBeNull();
+  });
+
+  it('rejects a project PATCH whose result is not a valid project', async () => {
+    const { api } = make();
+    await api.call('updateProject', { params: { project_id: P }, body: { github: null } });
+    const err = api.call('updateProject', { params: { project_id: P }, body: { github: { auto_file: false } } });
+    await expect(err).rejects.toMatchObject({ status: 400, code: 'bad_request' });
+    expect((await api.call('getProject', { params: { project_id: P } })).github).toBeNull();
   });
 });

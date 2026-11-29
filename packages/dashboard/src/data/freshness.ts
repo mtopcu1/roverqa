@@ -1,7 +1,8 @@
 // Cache freshness in one place: which queries a successful write makes stale. Every mutation reads this table (through
 // `useM` or `invalidateAfter`), so the same operation refreshes the same views on every page. Adding a write route to
-// the contract without an entry here is a type error.
-import type { ApiRoute, OperationId } from '@roverqa/shared';
+// the contract without an entry here is a type error. `LIVE_AFFECTS` does the same for changes control and agents make,
+// which reach the dashboard as live events: each event names the write it stands for, so both paths refresh the same views.
+import type { ApiRoute, LiveEventType, OperationId } from '@roverqa/shared';
 import type { QueryClient } from '@tanstack/react-query';
 
 /** Operation ids of the routes that change something (every method but GET). */
@@ -10,7 +11,8 @@ export type WriteOp = Extract<ApiRoute, { method: 'post' | 'put' | 'patch' | 'de
 const FINDINGS = ['listFindings', 'listFindingPaths', 'getFinding', 'getProject', 'getPipeline'] as const;
 const HEALTH = ['getHealthSummary', 'getHealthChecks'] as const;
 const HOSTS = ['listHosts', 'getHost', 'listAgents', ...HEALTH] as const;
-const MAP = ['getMap', 'getScreen', 'listUncertainPairs', 'listCorrections'] as const;
+// Observations come back with their current screen assignment, which a correction or a recompute changes.
+const MAP = ['getMap', 'getScreen', 'listUncertainPairs', 'listCorrections', 'listObservations'] as const;
 const PERSONAS = ['getProject', 'listProjects', 'listPersonaStats'] as const;
 
 export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
@@ -71,6 +73,27 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   // Called by agents and hosts, not by the dashboard.
   agentPutBlob: [],
   hostJoin: [],
+};
+
+/**
+ * The queries a live event makes stale, beyond what `applyLiveEvent` patches in place from the event's payload (steps,
+ * the event's job, the pipeline, hosts, the health summary). Where an event reports the same change as a dashboard
+ * write, its entry is that write's: a finding control moved (issue sync, a repro verdict) refreshes what the user's own
+ * finding action refreshes. Adding an event to the contract without an entry here is a type error.
+ */
+export const LIVE_AFFECTS: Record<LiveEventType, readonly OperationId[]> = {
+  'step.created': [],
+  'run.updated': AFFECTS.stopRun,
+  // `getJob` and `listJobSessions` of the event's job only: see `applyLiveEvent`.
+  'job.updated': ['getRun', 'listAgents', 'getPipeline'],
+  'finding.updated': AFFECTS.findingAction,
+  'agent.updated': AFFECTS.commandAgent,
+  'map.updated': AFFECTS.recomputeMap,
+  'usage.recorded': ['getUsageSummary', 'listUsageRecords'],
+  'health.updated': ['getHealthChecks'],
+  'usage.cap': ['getUsageCaps', 'listUsageCapEvents'],
+  'pipeline.updated': [],
+  'host.updated': ['listAgents'],
 };
 
 /** The queries a write to `op` makes stale, plus any `extra` ones (deduplicated). */

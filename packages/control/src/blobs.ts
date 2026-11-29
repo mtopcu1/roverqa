@@ -34,10 +34,24 @@ export interface BlobLimits {
   minFreeBytes: number;
 }
 
-const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+const KB = 1024;
+const MB = 1024 * KB;
+
+/** Sizes for messages and Health: GB from 1 GB, KB under 1 MB, else whole MB. */
+export const fmtBytes = (n: number) =>
+  n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : n > 0 && n < MB ? `${(n / KB).toFixed(1)} KB` : `${Math.round(n / MB)} MB`;
+
+/** What the Control health row shows about blob storage (BlobStore.room). */
+export interface BlobRoom {
+  usedBytes: number;
+  quotaBytes: number;
+  /** The last upload refused for room (507), until a later upload is stored. */
+  refused: { at: string; message: string } | null;
+}
 
 export class BlobStore {
   private storedBytes: number;
+  private refused: BlobRoom['refused'] = null;
 
   constructor(
     private db: Db,
@@ -53,28 +67,29 @@ export class BlobStore {
     return this.storedBytes;
   }
 
+  room(): BlobRoom {
+    return { usedBytes: this.storedBytes, quotaBytes: this.limits.quotaBytes, refused: this.refused };
+  }
+
   /** Refuse a new blob that would pass the quota or leave the disk with less than the free-space floor (507). */
   private checkRoom(bytes: number): void {
+    const msg = this.noRoom(bytes);
+    if (!msg) return;
+    this.refused = { at: this.clock.now().toISOString(), message: msg };
+    throw new ControlError('unavailable', msg, undefined, 507);
+  }
+
+  private noRoom(bytes: number): string | null {
     const { quotaBytes, minFreeBytes } = this.limits;
     if (quotaBytes > 0 && this.storedBytes + bytes > quotaBytes)
-      throw new ControlError(
-        'unavailable',
-        `blob storage is full: ${gb(this.storedBytes)} of ${gb(quotaBytes)} used. Raise ROVERQA_BLOB_QUOTA_GB or delete old data`,
-        undefined,
-        507,
-      );
-    if (minFreeBytes > 0) {
-      mkdirSync(this.dir, { recursive: true });
-      const fs = statfsSync(this.dir);
-      const free = fs.bavail * fs.bsize;
-      if (free - bytes < minFreeBytes)
-        throw new ControlError(
-          'unavailable',
-          `disk almost full: ${gb(free)} free on the data volume, control keeps at least ${gb(minFreeBytes)} (ROVERQA_BLOB_MIN_FREE_GB)`,
-          undefined,
-          507,
-        );
-    }
+      return `blob storage is full: ${fmtBytes(this.storedBytes)} of ${fmtBytes(quotaBytes)} used. Raise ROVERQA_BLOB_QUOTA_GB or delete old data`;
+    if (minFreeBytes <= 0) return null;
+    mkdirSync(this.dir, { recursive: true });
+    const fs = statfsSync(this.dir);
+    const free = fs.bavail * fs.bsize;
+    return free - bytes < minFreeBytes
+      ? `disk almost full: ${fmtBytes(free)} free on the data volume, control keeps at least ${fmtBytes(minFreeBytes)} (ROVERQA_BLOB_MIN_FREE_GB)`
+      : null;
   }
 
   path(sha: string): string {
@@ -122,6 +137,7 @@ export class BlobStore {
       .prepare('INSERT OR REPLACE INTO blobs (sha256, mime, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(sha, kind, data.length, dims?.width ?? null, dims?.height ?? null, this.clock.now().toISOString());
     this.storedBytes += data.length - prev;
+    this.refused = null;
     return { stored: true, image };
   }
 }
