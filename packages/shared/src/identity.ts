@@ -157,6 +157,15 @@ export function identityKey(d: ScreenDescription, ctx: KeyContext = {}): Identit
   return { area: normaliseArea(d, ctx), kind: d.screen_kind, overlay: normaliseOverlay(d.overlay) };
 }
 
+/**
+ * One string per screen for the agent's own ledgers when control gave no map id: the key in bucket form. Equal
+ * strings are the same screen by the map's rule (same area and overlay bucket; the kind counts only without an
+ * overlay). The map also matches an overlay whose words sit inside the other's, which one string cannot do.
+ */
+export function keyBucket(key: IdentityKey): string {
+  return `${areaBucket(key.area)}|${key.overlay == null ? key.kind : ''}|${overlayBucket(key.overlay) ?? ''}`;
+}
+
 /** Lowercased and collapsed; null or empty is "none". */
 export const normaliseField = (v: string | null): string => (v == null || v === '' ? 'none' : collapse(v.toLowerCase()));
 

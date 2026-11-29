@@ -225,9 +225,11 @@ The checklist, action-type coverage, the setup-chain hint and the act-outcome ch
 | Control answered `screen.identify` | Per-screen key |
 |---|---|
 | Yes | The map's screen id |
-| No (offline, grey zone, new) | The identity key from the description: area, kind, overlay |
+| No (offline, grey zone, new) | The identity key from the description, in the map's bucket form: area, kind, overlay |
 
 The identity key comes from `@roverqa/shared` (`identity.ts`), the same rules control applies, so the agent and the map agree on what is one screen. Theme words, ids, quoted titles, text after `:` or ` - `, and kind words in the area ("Tasks List") stay out of the key. Details: [screen-identity.md](screen-identity.md#normalised-names).
+
+The agent compares keys in the bucket form the map matches with (`keyBucket`): singular words and one name per synonym group, so "Task" and "Tasks", or "Login" and "Sign in", share one checklist and one coverage count, and a move between them is a change in place, not another screen. The map also matches an overlay whose name sits inside another's ("menu" in "profile menu"); the agent's single key does not.
 
 The agent sends the description as the describer gave it (the overlay too), so control can re-derive the key from the stored text when the rules improve.
 

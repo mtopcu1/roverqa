@@ -13,6 +13,7 @@ import {
   GRACE_CHECK_MS,
   type ImageRef,
   type InteractivityConfidence,
+  keyBucket,
   MCP_TOOLS,
   type McpToolInput,
   type McpToolName,
@@ -808,17 +809,10 @@ export class SessionHost {
     return { location: this.lastObs.location, description: this.lastObs.description, unchanged: true, step_seq: this.steps.count };
   }
 
-  /** Ledger key of a screen: its map id, else its identity key. */
+  /** Ledger key of a screen: its map id, else its identity key in the map's bucket form ("Task" = "Tasks"). */
   private screenKey(o: { location: Location; description: ScreenDescription } | null): string {
     if (!o) return 'unknown';
-    if (o.location.screen_id) return o.location.screen_id;
-    const k = identityKey(o.description);
-    return `${k.area}|${k.kind}|${k.overlay ?? ''}`;
-  }
-
-  private keyString(d: ScreenDescription): string {
-    const k = identityKey(d);
-    return `${k.area}|${k.kind}|${k.overlay ?? ''}`;
+    return o.location.screen_id || keyBucket(identityKey(o.description));
   }
 
   /** Identify navigating plan screenshots (SPEC §20) and attach them to their sub-steps. */
@@ -1046,8 +1040,8 @@ export class SessionHost {
       change,
       prevObs && o
         ? {
-            beforeKey: this.keyString(prevObs.description),
-            afterKey: this.keyString(o.observation.description),
+            beforeKey: keyBucket(identityKey(prevObs.description)),
+            afterKey: keyBucket(identityKey(o.observation.description)),
             beforeScreen: prevObs.location.screen_id,
             afterScreen: o.location.screen_id,
           }
