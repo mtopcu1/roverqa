@@ -5,7 +5,6 @@
 // from the break on; if that breaks too, an optional brain-guided attempt (signed in first) reproduces from the
 // reported steps. An attempt that never reaches the trigger is `inconclusive` with a reason, never `not_reproduced`.
 
-import { execFile } from 'node:child_process';
 import {
   errorMessage,
   GRACE_CHECK_MS,
@@ -19,6 +18,7 @@ import {
   type UsageRecord,
 } from '@roverqa/shared';
 import type { z } from 'zod';
+import { defaultResetApp } from '../app-reset.js';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
@@ -26,7 +26,6 @@ import type { MaskResult } from '../masking/fields.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
 import { closeWithin, type Hands } from '../runtime/hands.js';
 import { inputMoment, watchForChange } from '../runtime/response-probe.js';
-import { APP_RESET_TIMEOUT_MS } from '../timeouts.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import { jobUsageScope, usageRecord } from '../util/usage.js';
@@ -131,25 +130,6 @@ export interface ReproJobResult {
   status: 'completed' | 'failed' | 'cancelled';
   attempts: Attempt[];
   detail: string;
-}
-
-/** Reset the app by URL (POST, or GET when POST is not allowed) or command; both give up after `timeoutMs`. */
-export async function defaultResetApp(reset: Plan['reset'], timeoutMs = APP_RESET_TIMEOUT_MS): Promise<void> {
-  if (reset.url) {
-    const signal = AbortSignal.timeout(timeoutMs);
-    try {
-      let res = await fetch(reset.url, { method: 'POST', signal });
-      if (res.status === 405) res = await fetch(reset.url, { signal });
-      if (!res.ok) throw new Error(`app reset ${reset.url} answered ${res.status}`);
-    } catch (e) {
-      if (signal.aborted) throw new Error(`app reset ${reset.url}: no answer within ${timeoutMs / 1000} s`);
-      throw e;
-    }
-  } else if (reset.command) {
-    await new Promise<void>((resolve, reject) =>
-      execFile('/bin/sh', ['-c', reset.command!], { timeout: timeoutMs }, (e) => (e ? reject(e) : resolve())),
-    );
-  }
 }
 
 /** A path break: the step that couldn't run, or the trigger's screen check (`wrongScreen`). */
