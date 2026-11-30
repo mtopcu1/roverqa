@@ -15,5 +15,13 @@
 # Don't add a USER line: the entrypoint starts as root to run the app as `app` and the agent as `node`.
 #
 # Build (repo root):  docker build -f deploy/agent-app.Dockerfile -t roverqa-agent-sample .
-ARG BASE_IMAGE=roverqa/agent
+# BASE_IMAGE: the agent base image this one builds on.
+# - Default: the published release base (stage `release-base` below), pinned by digest. Dependabot (docker, weekly)
+#   bumps its tag and digest together after each release.
+# - The base built from your checkout: --build-arg BASE_IMAGE=roverqa/agent (any image name works). The compose stacks
+#   do this and point `roverqa/agent` at their agent-base service with `additional_contexts`.
+# BuildKit only pulls `release-base` when BASE_IMAGE leaves it as the default.
+ARG BASE_IMAGE=release-base
+FROM ghcr.io/mtopcu1/roverqa/agent:0.1.0@sha256:1ec2f968de39f0a462f3225af5caa16ab3270338960f231f490e7145a3a96d53 AS release-base
+
 FROM ${BASE_IMAGE}
