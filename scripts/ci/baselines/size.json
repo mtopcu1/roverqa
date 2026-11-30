@@ -17,7 +17,7 @@
   "functions": {
     "packages/agent/src/agent.ts :: runAgent": 181,
     "packages/agent/src/brain/claude.ts :: startClaudePart": 107,
-    "packages/agent/src/doctor.ts :: runDoctor": 168,
+    "packages/agent/src/doctor.ts :: runDoctor": 113,
     "packages/agent/src/job.ts :: JobRunner.run": 128,
     "packages/agent/src/job.ts :: JobRunner.runSession": 177,
     "packages/control/src/context.ts :: Control.constructor": 197,
