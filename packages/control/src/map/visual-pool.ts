@@ -10,7 +10,7 @@ import { errorMessage } from '@roverqa/shared';
 import { visualSignature } from './visual.js';
 
 export interface VisualPoolOptions {
-  /** Worker threads (default: half the CPUs minus one, 1 to 2). */
+  /** Worker threads (default: half the CPUs minus one, 1 to 2). 0 decodes on the calling thread (tests). */
   threads?: number;
   /** Signatures memoised by image hash (default 512; each is 1.4 KB). */
   memo?: number;
@@ -40,7 +40,7 @@ export class VisualPool {
   decoded = 0;
 
   constructor(private opts: VisualPoolOptions = {}) {
-    this.threads = Math.max(1, opts.threads ?? Math.min(2, Math.floor(availableParallelism() / 2) - 1));
+    this.threads = opts.threads === 0 ? 0 : Math.max(1, opts.threads ?? Math.min(2, Math.floor(availableParallelism() / 2) - 1));
     this.memoSize = opts.memo ?? 512;
   }
 
@@ -84,7 +84,7 @@ export class VisualPool {
   }
 
   private slot(): Slot | null {
-    if (this.inline || this.closed) return null;
+    if (this.inline || this.closed || this.threads === 0) return null;
     const idle = this.slots.find((s) => s.tasks.size === 0);
     if (idle) return idle;
     if (this.slots.length < this.threads) {

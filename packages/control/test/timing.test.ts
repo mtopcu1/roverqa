@@ -69,12 +69,19 @@ describe('gate: no reaction', () => {
   });
 
   it('passes an unverified act when nothing changed for the grace period, also after a second click', () => {
-    const g = evaluateGate({ act: act(discovery({ reaction: 'none', response_ms: null })), symptom });
+    const a = act(discovery({ reaction: 'none', response_ms: null }));
+    const g = evaluateGate({ act: a, symptom });
     expect(g.passed).toBe(true);
+    // The passed gate keeps the act it judged (the finding shows it).
+    expect(g.act).toEqual(a);
   });
 
   it('still rejects other unverified acts (a missed click)', () => {
-    expect(evaluateGate({ act: act(null), symptom }).passed).toBe(false);
+    const missed = evaluateGate({ act: act(null), symptom });
+    expect(missed.passed).toBe(false);
+    expect(missed.reason).toBe(
+      `the act in step ${b.steps[0]!.id} was not verified (inert, pixel, after a retry: nothing changed); likely a missed click`,
+    );
     expect(evaluateGate({ act: act(discovery({ reaction: 'retry_elsewhere', response_ms: null })), symptom }).passed).toBe(false);
   });
 });
@@ -147,6 +154,18 @@ describe('repro measurement and confirmation', () => {
     // Flag says not busy: a reason that happens to start with "host busy" doesn't count.
     const notBusy = { ...flagged, reason: 'host busy? no', response: { ...flagged.response, host_busy: false } };
     expect(roundSignals([notBusy])).toEqual({ conflicts: 0, busy: 0 });
+    // Only replays that were not counted (inconclusive) are signals: a counted replay's flags change nothing.
+    const counted = { ...flagged, response: { ...flagged.response, conflict: 'disagreed' } };
+    expect(
+      roundSignals([
+        { ...counted, outcome: 'reproduced' },
+        { ...counted, outcome: 'not_reproduced' },
+      ]),
+    ).toEqual({
+      conflicts: 0,
+      busy: 0,
+    });
+    expect(roundSignals([counted])).toEqual({ conflicts: 1, busy: 1 });
   });
 
   it('dedupes timing findings by kind and element, not by the measured time', () => {

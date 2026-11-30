@@ -25,6 +25,7 @@ type Outcome = 'reproduced' | 'not_reproduced' | 'error' | 'inconclusive';
 
 const SESSION = 'ses_deadend01';
 const blob = (sha: string) => readFileSync(join(sharedFixturesDir(), 'blobs', `${sha}.png`));
+/** Time for late results to be handled. Only a wrong "no job queued" pass can come from it, never a spurious failure. */
 const settle = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
 describe('verification over the real protocol', () => {
@@ -214,8 +215,8 @@ describe('verification over the real protocol', () => {
     expect(override.body.status).toBe('repro_queued');
     // Layer 1 reproduces 3/3: the finding must be confirmed.
     await playReplay(['reproduced', 'reproduced', 'reproduced']);
-    await settle();
-    const f = srv.control.findings.get(s.finding_id);
+    // Waits for the verdict itself (no fixed sleep): a finding that never concludes fails on the test timeout.
+    const f = await waitStatus(s.finding_id, 'confirmed', 'flaky', 'not_reproduced', 'inconclusive');
     expect(f.status).toBe('confirmed');
   });
 
