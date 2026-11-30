@@ -11,6 +11,9 @@ coverage/
 e2e/test-results/
 e2e/playwright-report/
 
+# Claude Code: personal overrides of .claude/settings.json (CONTRIBUTING.md#working-with-claude-code)
+.claude/settings.local.json
+
 # Stryker mutation testing (stryker/)
 reports/
 .stryker-tmp/

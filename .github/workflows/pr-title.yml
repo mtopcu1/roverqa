@@ -55,6 +55,7 @@ jobs:
             site
             deps
             release
+            claude
           # No subjectPattern: summaries are plain sentences, so any case is fine (the action has no case rule
           # of its own).
           # release-please's own PR (`chore(main): release 0.x.y`, label `autorelease: pending`) keeps its title.
