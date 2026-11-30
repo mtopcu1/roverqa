@@ -53,19 +53,6 @@ export class HashEmbedder implements Embedder {
   }
 }
 
-/** Embedder that returns fixed vectors for known texts (tests that need exact similarities). */
-export class TableEmbedder implements Embedder {
-  readonly model = 'test/table-embedder';
-  constructor(
-    private table: Map<string, Float32Array>,
-    readonly dims = 384,
-    private fallback = new HashEmbedder(384),
-  ) {}
-  async embed(texts: string[]): Promise<Float32Array[]> {
-    return texts.map((t) => this.table.get(t) ?? this.fallback.embedOne(t));
-  }
-}
-
 type Extractor = (texts: string[], opts: { pooling: 'mean'; normalize: boolean }) => Promise<{ tolist(): number[][] }>;
 
 /** multilingual-e5-small via transformers.js. The model downloads once into `cacheDir`, then runs offline. */
