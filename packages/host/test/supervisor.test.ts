@@ -40,6 +40,7 @@ function setup(
     joinTokenFile?: string;
     startDeadlineMs?: number;
     stopSlackMs?: number;
+    dockerProbeMs?: number;
     /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
     onSocket?: (s: FakeSocket) => void;
   } = {},
@@ -87,6 +88,7 @@ function setup(
       resources: () => resources,
       ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
       ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
+      ...(opts.dockerProbeMs ? { dockerProbeMs: opts.dockerProbeMs } : {}),
       now: () => NOW,
       clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
@@ -975,6 +977,70 @@ const DOCTOR_TABLE = [
   'WARN   memory      1.5 GB free                 Give the container 2 GB or more.',
   'SKIP   vision      no endpoint configured      ',
 ].join('\n');
+
+describe('docker state in status and hello', () => {
+  it('Docker down: host.status says unreachable with the error and lists no containers', async () => {
+    const { docker, connect, sup } = setup();
+    docker.add({ Labels: agentLabels(JOB_A), State: 'running', Image: IMAGE });
+    const { ws } = await connect();
+    docker.down = true;
+    sup.heartbeat();
+    await sup.idle();
+    const status = ws.of('host.status').at(-1)!.payload;
+    expect(status.docker).toMatchObject({ reachable: false, version: null, error: expect.stringMatching(/ENOENT/) });
+    expect(status.containers).toEqual([]);
+  });
+
+  it('a container list that fails marks Docker unreachable, not reachable with no containers', async () => {
+    const { docker, connect, sup } = setup();
+    docker.add({ Labels: agentLabels(JOB_A), State: 'running', Image: IMAGE });
+    const { ws } = await connect();
+    docker.fails.add('list');
+    sup.heartbeat();
+    await sup.idle();
+    const status = ws.of('host.status').at(-1)!.payload;
+    expect(status.docker).toMatchObject({ reachable: false, error: expect.stringMatching(/list failed/) });
+    expect(status.containers).toEqual([]);
+  });
+
+  it.each(['version', 'list', 'inspect'] as const)(
+    'a Docker daemon that stops answering (%s) is reported as unreachable, and the next hello still goes out',
+    async (route) => {
+      const { docker, connect, sup, sockets } = setup({ dockerProbeMs: 20 });
+      docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 0, Image: IMAGE });
+      const { ws, done } = await connect(sup, [JOB_A]);
+      docker.hangs.add(route);
+      sup.heartbeat();
+      await sup.idle();
+      expect(ws.of('host.status').at(-1)!.payload.docker).toMatchObject({
+        reachable: false,
+        error: expect.stringMatching(/did not answer within/),
+      });
+      ws.serverClose(1001);
+      await done;
+      void sup.connect();
+      await until(() => sockets.length === 2);
+      sockets[1]!.open();
+      await sup.idle();
+      const hello = sockets[1]!.of('host.hello');
+      expect(hello).toHaveLength(1);
+      expect(hello[0]!.payload.docker).toMatchObject({ reachable: false, error: expect.stringMatching(/did not answer within/) });
+    },
+  );
+
+  it('a hello goes out when only GET /info hangs', async () => {
+    const { docker, sup, sockets } = setup({ dockerProbeMs: 20 });
+    await sup.credential();
+    docker.hangs.add('info');
+    void sup.connect();
+    await until(() => sockets.length === 1);
+    sockets[0]!.open();
+    await sup.idle();
+    const hello = sockets[0]!.of('host.hello');
+    expect(hello).toHaveLength(1);
+    expect(hello[0]!.payload).toMatchObject({ hostname: 'unknown', docker: { reachable: true } });
+  });
+});
 
 describe('doctor', () => {
   it('parses the agent doctor table', () => {

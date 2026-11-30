@@ -31,6 +31,19 @@ export function muxed(text: string): Buffer {
   return Buffer.concat([head, data]);
 }
 
+/** The read-only Docker calls behind a status or hello. */
+export type ReadRoute = 'version' | 'info' | 'list' | 'inspect' | 'logs';
+
+function readRoute(method: string, path: string): ReadRoute | null {
+  if (method !== 'GET') return null;
+  if (path === '/version') return 'version';
+  if (path === '/info') return 'info';
+  if (path === '/containers/json') return 'list';
+  if (/^\/containers\/[^/]+\/json$/.test(path)) return 'inspect';
+  if (/^\/containers\/[^/]+\/logs$/.test(path)) return 'logs';
+  return null;
+}
+
 export class FakeDocker {
   images = new Set<string>();
   containers = new Map<string, FakeContainer>();
@@ -59,6 +72,10 @@ export class FakeDocker {
   /** What `roverqa-agent doctor` prints in a doctor container, and its exit code. */
   doctorOutput = '';
   doctorExit = 0;
+  /** Read-only calls that never answer (a hung daemon: it accepts the request and says nothing). */
+  hangs = new Set<ReadRoute>();
+  /** Read-only calls that fail with a daemon error (500). */
+  fails = new Set<ReadRoute>();
   private n = 0;
   /** Pending `wait` calls on agent containers: they return when the container exits, like the real API. */
   private waiters = new Map<string, ((code: number) => void)[]>();
@@ -116,6 +133,9 @@ export class FakeDocker {
     const query = new URLSearchParams(qs ?? '');
     this.calls.push(`${method} ${p}`);
     if (this.down) throw new Error('connect ENOENT /var/run/docker.sock');
+    const route = readRoute(method, p);
+    if (route && this.hangs.has(route)) await new Promise(() => {});
+    if (route && this.fails.has(route)) return json(500, { message: `${route} failed: daemon error` });
     const image = /^\/images\/(.+)\/json$/.exec(p);
     const container = /^\/containers\/([^/]+)(\/\w+)?$/.exec(p);
     if (method === 'GET' && p === '/version') return json(200, { Version: '27.3.1' });
