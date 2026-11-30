@@ -84,7 +84,7 @@ function fieldErrors(details: unknown): FieldError[] {
 }
 
 /** The error for a non-2xx answer: control's `ApiError` body when it sent one, else the bare status. */
-function responseError(op: OperationId, status: number, json: unknown): ApiRequestError {
+export function responseError(op: OperationId, status: number, json: unknown): ApiRequestError {
   const parsed = ApiError.safeParse(json);
   if (!parsed.success) return new ApiRequestError(status, status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${status}`);
   const { code, message, details, request_id } = parsed.data.error;
@@ -228,7 +228,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
   };
 }
 
-function safeJson(text: string): unknown {
+export function safeJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
