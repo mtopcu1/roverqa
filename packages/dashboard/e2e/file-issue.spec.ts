@@ -56,7 +56,7 @@ test('a failed filing shows the error, what to do, and Retry', async ({ page }) 
   await expect(dialog.getByRole('heading')).toHaveText('Could not create the issue');
   await expect(dialog.getByTestId('file-issue-error')).toHaveText(/^GitHub: no access to example-org\/taskboard \(404 while writing/);
   await expect(dialog.getByTestId('file-issue-hint')).toContainText(
-    'Check the issue repository and GitHub access in Settings, then retry.',
+    'Do what the message says, or check the issue repository and GitHub access in Settings, then retry.',
   );
   await expect(dialog.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings/github');
   await expect(dialog.getByRole('link', { name: 'Open issue' })).toHaveCount(0);

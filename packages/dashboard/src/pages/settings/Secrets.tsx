@@ -4,7 +4,7 @@ import type { SecretMeta } from '@roverqa/shared';
 import { useState } from 'react';
 import { Empty, ErrorNote } from '../../components/ui.js';
 import { useM, useNow, useQ } from '../../data/hooks.js';
-import { isSecretName, secretAge, secretUsage } from '../../data/settings-view.js';
+import { isSecretName, secretAge, secretInUse, secretUsage } from '../../data/settings-view.js';
 import { Section, SettingsPage } from './common.js';
 
 export function SecretsSection() {
@@ -23,6 +23,9 @@ export function SecretsCard({ compact = false }: { compact?: boolean }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const del = useM('deleteSecret');
+  // Only control's "still in use" answer for this secret offers a forced delete; any other failure retries a plain one.
+  const inUse = secretInUse(del.error);
+  const forceFor = (name: string) => inUse !== null && del.variables?.params?.name === name;
   const secrets = list.data ?? [];
   return (
     <Section
@@ -65,13 +68,13 @@ export function SecretsCard({ compact = false }: { compact?: boolean }) {
                       del.mutate(
                         {
                           params: { name: s.name },
-                          query: { force: del.error && del.variables?.params?.name === s.name ? 'true' : 'false' },
+                          query: { force: forceFor(s.name) ? 'true' : 'false' },
                         },
                         { onSuccess: () => setDeleting(null) },
                       )
                     }
                   >
-                    {del.error && del.variables?.params?.name === s.name ? 'Delete anyway' : 'Delete'}
+                    {forceFor(s.name) ? 'Delete anyway' : 'Delete'}
                   </button>
                   <button
                     type="button"
@@ -100,7 +103,7 @@ export function SecretsCard({ compact = false }: { compact?: boolean }) {
           );
         })}
       </div>
-      <ErrorNote error={list.error ?? del.error} />
+      <ErrorNote error={list.error ?? inUse ?? del.error} />
     </Section>
   );
 }
