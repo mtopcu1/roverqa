@@ -7,6 +7,7 @@ import { HashEmbedder } from '../../src/embedder/index.js';
 import { createApp } from '../../src/http/app.js';
 import { type RunningControl, startControl } from '../../src/server.js';
 import { fixtures } from './env.js';
+import { sharedVisualPool } from './visual-pool.js';
 
 export const VISION = VisionEndpoint.parse({
   id: 'vep_localgpu',
@@ -30,6 +31,7 @@ function baseOpts(extra: ControlOptions = {}): ControlOptions & { dir: string } 
     log: () => {},
     // Never the real GitHub: a closed local port, unless a test brings its own mock.
     githubApiBase: NO_GITHUB,
+    visualPool: sharedVisualPool(),
     ...extra,
     config: { data_dir: dir, vision_endpoints: [VISION], ...extra.config },
   };
