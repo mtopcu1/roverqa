@@ -1,16 +1,34 @@
 // "Download all as PDF": the finding's repro as one file (a cover, one page per step of the direct path, the full path
-// in an appendix). Against control it is the
-// auth'd route GET /api/v1/findings/{id}/repro.pdf (same-origin session, cached there by evidence hash). In fixture
-// mode there is no server, so the same builder runs in the browser on the sample data.
+// in an appendix). Against control it is fetched from the auth'd route GET /api/v1/findings/{id}/repro.pdf
+// (same-origin session, cached there by evidence hash) and saved from a blob URL, so a failure is shown ("PDF failed:
+// …") instead of a silently cancelled download, and a 401 brings back the login form. In fixture mode there is no
+// server, so the same builder runs in the browser on the sample data.
 import { type AppendixStep, type EvidenceStep, errorMessage, type Finding, reproPdfFileName } from '@roverqa/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { Api } from '../../data/api.js';
+import { type Api, ApiRequestError, responseError, safeJson } from '../../data/api.js';
+import { ME_KEY } from '../../data/query-client.js';
 import { DownloadIcon } from '../viewer/icons.js';
 
 /** URL of the repro PDF route, next to the blob route the API already knows. */
 function reproPdfRoute(api: Api, findingId: string): string {
   const base = api.blobUrl('x').replace(/\/api\/v1\/blobs\/x$/, '');
   return `${base}/api/v1/findings/${encodeURIComponent(findingId)}/repro.pdf`;
+}
+
+/** Against control: the PDF's bytes, or the same error a failed API call gives. */
+async function fetchControlPdf(api: Api, findingId: string): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(reproPdfRoute(api, findingId), { credentials: 'same-origin' });
+  } catch (e) {
+    throw new ApiRequestError(0, 'network', `Cannot reach control: ${errorMessage(e)}`);
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    throw responseError('getFindingReproPdf', res.status, text ? safeJson(text) : null);
+  }
+  return res.blob();
 }
 
 /** Fixture mode: build the PDF in the browser from the steps it already shows. */
@@ -62,23 +80,21 @@ export function ReproPdfButton({
   appendix?: readonly AppendixStep[] | null;
   cover: { area: string | null; screen: string | null; run: string | null };
 }) {
+  const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = reproPdfFileName(finding.id);
-  if (api.mode === 'api')
-    return (
-      <a className="btn" href={reproPdfRoute(api, finding.id)} download={name} data-testid="repro-pdf">
-        <DownloadIcon size={14} /> Download all as PDF
-      </a>
-    );
   const onClick = async () => {
     setBusy(true);
     setError(null);
     try {
-      const url = URL.createObjectURL(await buildFixturePdf(api, finding, steps, cover, appendix));
+      const pdf = api.mode === 'api' ? await fetchControlPdf(api, finding.id) : await buildFixturePdf(api, finding, steps, cover, appendix);
+      const url = URL.createObjectURL(pdf);
       save(url, name);
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
+      // The session ended: re-ask who is signed in, which brings back the login form (data/query-client.ts).
+      if (e instanceof ApiRequestError && e.status === 401) void qc.invalidateQueries({ queryKey: ME_KEY, exact: true });
       setError(errorMessage(e));
     } finally {
       setBusy(false);
