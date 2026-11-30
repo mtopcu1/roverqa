@@ -38,6 +38,7 @@
     "gate:size": "node scripts/ci/size.mjs",
     "gate:escapes": "node scripts/ci/escapes.mjs",
     "gate:test": "node --test 'scripts/ci/test/*.test.mjs'",
+    "hooks:test": "node --test '.claude/hooks/test/*.test.mjs'",
     "gate:licences": "node scripts/ci/licences.mjs",
     "gate:osv": "osv-scanner scan source --config osv-scanner.toml --lockfile pnpm-lock.yaml --format json --output-file reports/osv-report.json; node scripts/ci/osv.mjs reports/osv-report.json"
   },
