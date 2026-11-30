@@ -237,6 +237,46 @@ Add a test for each surviving mutant that changes an outcome. When a mutant can'
 | `ratchet`: `<FILE>: <SCORE> dropped …` or `is under the floor` | A test that killed mutants was removed or weakened. Open the target's report, add tests for the new survivors and re-run the nightly. Never lower a floor to get green. |
 | `tests changed, but there are no nightly results` | No nightly has passed yet, so the gate can't compare; the next nightly checks it. |
 
+### Property tests
+
+Files named `*.fuzz.test.ts` are property tests ([fast-check](https://fast-check.dev)). Each test generates many inputs and checks that a rule holds for all of them. They cover code that handles untrusted input: credential and secret masking, paths and URLs built from requests, and the parsing of HTTP bodies and WebSocket frames.
+
+| Run | When | Cases per property | Seed |
+|---|---|---|---|
+| `test` job (`ci.yml`) | Every pull request, with the other tests | 100 | Fixed (`20261130`): a run repeats exactly |
+| `fuzz` job (`e2e-nightly.yml`) | Every night, or by hand from the Actions tab | 5,000 | New each night, shown in the run summary |
+
+A failing property prints the seed, the path and the smallest input that breaks it (the *counterexample*):
+
+```text
+Property failed after 4 tests
+{ seed: 20261130, path: "3:0:0", endOnFailure: true }
+Counterexample: ["/%"]
+```
+
+1. Replay that one case (bash, repo root):
+
+   ```bash
+   FUZZ_SEED=<SEED> FUZZ_PATH=<PATH> pnpm --filter <PACKAGE> exec vitest run fuzz
+   ```
+
+   - `<SEED>`, `<PATH>`: from the failure message.
+   - `<PACKAGE>`: `@roverqa/shared`, `@roverqa/control` or `@roverqa/agent`.
+
+2. Run more cases from a new seed before you push a change to masking or parsing (bash, repo root):
+
+   ```bash
+   FUZZ_RUNS=5000 FUZZ_SEED=$RANDOM pnpm --filter <PACKAGE> exec vitest run fuzz
+   ```
+
+Every counterexample is a bug, or a rule written too broadly. Fix the code and add the counterexample as a plain test next to the code's other tests. Never weaken a property to get green.
+
+| Problem | Fix |
+|---|---|
+| A property fails only in the nightly | Replay it with the seed from the run summary and the path from the log (step 1). |
+| `Property failed … Got error: … no heartbeat.ack or close within 5000 ms` | A frame made a hub stop answering. Replay it and read control's log for that frame. |
+| A new property takes more than a few seconds at 100 cases | Generate smaller inputs (`maxLength`, `maxDepth`), or test the function instead of the whole server. |
+
 ## Pull requests
 
 - Target `main`. Keep a PR to one topic; small PRs get reviewed and merged faster.

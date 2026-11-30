@@ -4,6 +4,8 @@ name: e2e nightly
 # The merge queue's e2e job reuses cached layers (e2e-cache.yml), so a broken upstream base image or package that
 # only shows on a rebuild would otherwise go unnoticed until the next lockfile change. See
 # docs/reference/decisions/D12.md. A failure shows on the Actions tab and mails whoever last changed the schedule.
+# The `fuzz` job runs the property tests (*.fuzz.test.ts, fast-check) with 5,000 cases each from a new seed every
+# night; a pull request runs 100 from a fixed seed (CONTRIBUTING.md#property-tests).
 on:
   schedule:
     - cron: "23 2 * * *"
@@ -52,3 +54,24 @@ jobs:
             e2e/test-results/
             e2e/playwright-report/
           retention-days: 7
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      # A new seed each night (from the run id), so the nights together try far more cases than one fixed seed. The
+      # seed is in the summary; a failure also prints it with the counterexample's path, to replay it locally.
+      - name: Property tests, 5,000 cases each
+        run: |
+          seed=$(( GITHUB_RUN_ID % 2147483647 ))
+          echo "Property tests: 5,000 cases each, seed $seed. Replay: FUZZ_SEED=$seed FUZZ_RUNS=5000 pnpm --filter <package> exec vitest run fuzz" >> "$GITHUB_STEP_SUMMARY"
+          FUZZ_SEED=$seed FUZZ_RUNS=5000 pnpm --filter @roverqa/shared --filter @roverqa/control --filter @roverqa/agent --workspace-concurrency=1 exec vitest run fuzz
