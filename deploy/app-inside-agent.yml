@@ -3,8 +3,8 @@
 # localhost) and removes it when the job ends, up to ROVERQA_MAX_AGENTS at a time. Control keeps the queue.
 #   cp deploy/.env.example deploy/.env   # then fill in the values (compose refuses to start while they're empty)
 #   docker compose -f deploy/app-inside-agent.yml up -d --build
-# Capacity: ROVERQA_MAX_AGENTS in deploy/.env (default 3), or live per host in the dashboard (Settings › Hosts).
-# Another machine: Settings › Hosts › Add host, then run the command it shows there (docs/agent-hosts.md).
+# Capacity: ROVERQA_MAX_AGENTS in deploy/.env (default 3), or live per host in the dashboard (Settings › Agents & hosts).
+# Another machine: Settings › Agents & hosts › + Add host, then run the command it shows there (docs/agent-hosts.md).
 # Images: ${ROVERQA_IMAGE_PREFIX}/{control,agent,host}:${ROVERQA_VERSION} and ROVERQA_SAMPLE_AGENT_IMAGE (always built
 # here). Dashboard: http://localhost:8640 (sign in with ROVERQA_ADMIN_PASSWORD). See docs/quickstart.md.
 name: roverqa-inside

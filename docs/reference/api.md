@@ -2,6 +2,8 @@
 
 Every route control serves, for contributors, coding agents and anyone scripting Rover. How to get a token: [settings.md](../settings.md#get-an-api-token). Secrets, caps and metrics in context: [settings.md](settings.md#api).
 
+Two routes are not in the table or in `openapi.json`: `GET /api/github/app/callback` and `GET /api/github/app/setup`. GitHub sends the browser there during Connect GitHub ([github.md](../github.md)); nothing else calls them.
+
 ## Auth
 
 | Auth | How to send it |

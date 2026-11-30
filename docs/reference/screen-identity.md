@@ -122,12 +122,12 @@ flowchart LR
 - Your corrections replay as before. Screens you split apart, or reviewed as "different", are never merged.
 - It only merges. A screen v3 would split stays as it is; split it in the map.
 
-To run it by hand on a compose install (bash, in the directory with your `docker-compose.yml`):
+To run it by hand on a compose install (bash, in the repo; use the compose file you started with):
 
 1. Stop control (it keeps the map in memory):
 
    ```bash
-   docker compose stop control
+   docker compose -f deploy/docker-compose.yml stop control
    ```
 
 2. Back up its data volume:
@@ -141,13 +141,13 @@ To run it by hand on a compose install (bash, in the directory with your `docker
 3. Run the cleanup:
 
    ```bash
-   docker compose run --rm --no-deps control node packages/control/dist/cli/rebuild-map.js
+   docker compose -f deploy/docker-compose.yml run --rm --no-deps control node packages/control/dist/cli/rebuild-map.js
    ```
 
 4. Start control again:
 
    ```bash
-   docker compose start control
+   docker compose -f deploy/docker-compose.yml start control
    ```
 
 Check it works: step 3 printed one JSON line per project with `before` and after counts of screens and open pairs, and `merged_groups` (old screen names, survivor first). The map's corrections list shows the merges (`system:identity-v3`). `--force` repeats the cleanup on a project that had it; `--no-merge` only replays.
