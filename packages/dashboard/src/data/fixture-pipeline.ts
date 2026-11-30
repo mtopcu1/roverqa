@@ -1,21 +1,46 @@
 // Fixture mode: the pipeline (GET /projects/{id}/pipeline) derived from the sample data, and the finding priority
 // moves (POST …/priority), so the Queue view works without control.
-import type {
-  Agent,
-  Finding,
-  FindingPriorityRequest,
-  FindingSummary,
-  Job,
-  Pipeline,
-  PipelineFinding,
-  PipelineStage,
-  ReproProgress,
+import {
+  type Agent,
+  type Finding,
+  type FindingPriorityRequest,
+  type FindingSummary,
+  type Job,
+  type Pipeline,
+  type PipelineFinding,
+  type PipelineStage,
+  type PipelineState,
+  queueOrder,
+  type ReproProgress,
 } from '@roverqa/shared';
+import { ApiRequestError } from './api.js';
 
-const ACTIVE: Job['status'][] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
-const IN_PIPELINE: Finding['status'][] = ['repro_queued', 'repro_running', 'reproduced'];
+// The rules below are control's PipelineView (control/src/findings/pipeline.ts); test/fixture-rules.test.ts holds the
+// fixture to them. Only the stage of a finding with a job is the fixture's own, since the sample has no layer jobs.
+const OPEN: Job['status'][] = ['queued', 'assigned', 'starting', 'running', 'paused', 'stopping'];
+/** Finding statuses control works on without an agent: triage right after a report or a repro. */
+const CONTROL_SIDE: Finding['status'][] = ['suspect', 'reproduced'];
+const IN_REPRO: Finding['status'][] = ['repro_queued', 'repro_running'];
+const RANK: Record<PipelineState, number> = { running: 0, control: 1, waiting: 2, queued: 3 };
 
-/** The stage a fixture finding is in, from its analysis (layered repro) or its last attempt. */
+const blank = (kind: PipelineStage['kind'], stage: PipelineStage['stage']): PipelineStage => ({
+  kind,
+  stage,
+  action: null,
+  attempt: null,
+  hypothesis: null,
+  step: null,
+});
+
+/** The stage of a finding with no open job, as control says it. */
+function idleStage(f: Finding): PipelineStage {
+  if (CONTROL_SIDE.includes(f.status)) return blank('triage', null);
+  const a = f.repro_analysis;
+  if (a && (a.status === 'queued' || a.status === 'running')) return blank('analysis', a.stage);
+  return blank('repro', IN_REPRO.includes(f.status) ? 'full' : null);
+}
+
+/** The stage a fixture finding's job is in, from its analysis (layered repro) or its last attempt. */
 function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: ReproProgress | null = null): PipelineStage {
   const a = f.repro_analysis;
   const stage = a?.status === 'running' ? a.stage : 'direct';
@@ -35,9 +60,20 @@ function fixtureStage(f: Finding, attemptsOfJob: number, of: number, progress: R
   };
 }
 
-/** Order of the queued findings: priority first, then the oldest. */
-function queueOrder(a: Finding, b: Finding): number {
-  return (b.priority ?? 0) - (a.priority ?? 0) || a.reported_at.localeCompare(b.reported_at) || a.id.localeCompare(b.id);
+const jobState = (j: Job): PipelineState =>
+  j.status === 'queued' ? 'queued' : j.agent_id && j.status !== 'assigned' ? 'running' : 'waiting';
+
+/** The open jobs, the queued ones in queue order with their positions, and each finding's current job. */
+function openJobs(jobs: Job[]) {
+  const open = jobs.filter((j) => OPEN.includes(j.status));
+  const queued = open.filter((j) => j.status === 'queued').sort(queueOrder);
+  const position = new Map(queued.map((j, i) => [j.id, i + 1]));
+  // An active job wins over a queued one; the first in queue order otherwise.
+  const current = new Map<string, Job>();
+  for (const j of [...open.filter((x) => x.status !== 'queued'), ...queued]) {
+    if (j.finding_id && !current.has(j.finding_id)) current.set(j.finding_id, j);
+  }
+  return { open, queued, position, current };
 }
 
 export function fixturePipeline(
@@ -46,27 +82,23 @@ export function fixturePipeline(
   attempts = 3,
   progress: ReadonlyMap<string, ReproProgress> = FIXTURE_PROGRESS,
 ): Pipeline {
-  const open = data.findings.filter((f) => IN_PIPELINE.includes(f.status));
-  const running = open.filter((f) => f.status !== 'repro_queued');
-  const queued = open.filter((f) => f.status === 'repro_queued').sort(queueOrder);
-  const jobOf = (f: Finding) =>
-    data.jobs.filter((j) => j.finding_id === f.id && (j.status === 'queued' || ACTIVE.includes(j.status))).at(-1) ?? null;
-  const entry = (f: Finding, position: number | null): PipelineFinding => {
-    const job = jobOf(f);
-    const done = f.repro_attempts.filter((x) => x.job_id === job?.id);
-    const state = position !== null ? 'queued' : job?.agent_id ? 'running' : 'waiting';
+  const { open, position, current } = openJobs(data.jobs);
+  const entry = (f: Finding): PipelineFinding => {
+    const job = current.get(f.id) ?? null;
+    const done = job ? f.repro_attempts.filter((x) => x.job_id === job.id) : [];
+    const state: PipelineState = job ? jobState(job) : CONTROL_SIDE.includes(f.status) ? 'control' : 'waiting';
     return {
       finding_id: f.id,
       title: f.title,
       severity: f.severity,
       status: f.status,
       priority: f.priority ?? 0,
-      stage: fixtureStage(f, done.length, attempts, job ? (progress.get(job.id) ?? null) : null),
+      stage: job ? fixtureStage(f, done.length, attempts, progress.get(job.id) ?? null) : idleStage(f),
       state,
-      position,
+      position: job ? (position.get(job.id) ?? null) : null,
       job_id: job?.id ?? null,
-      agent_id: state === 'running' ? (job?.agent_id ?? null) : null,
-      queued_at: job?.created_at ?? f.updated_at,
+      agent_id: state === 'running' || state === 'waiting' ? (job?.agent_id ?? null) : null,
+      queued_at: job?.created_at ?? null,
       started_at: job?.started_at ?? null,
       attempts: done
         .filter((x) => x.ended_at)
@@ -77,46 +109,66 @@ export function fixturePipeline(
       })),
     };
   };
-  const otherJobs = data.jobs.filter((j) => !j.finding_id && (j.status === 'queued' || ACTIVE.includes(j.status)));
-  const queuedJobs = otherJobs.filter((j) => j.status === 'queued');
-  return {
-    project_id: data.project.id,
-    generated_at: nowIso,
-    findings: [...running.map((f) => entry(f, null)), ...queued.map((f, i) => entry(f, i + 1))],
-    jobs: otherJobs.map((j) => ({
+  const findings = data.findings
+    .filter((f) => current.has(f.id) || CONTROL_SIDE.includes(f.status) || IN_REPRO.includes(f.status))
+    .map(entry)
+    .sort(
+      (a, b) =>
+        RANK[a.state] - RANK[b.state] ||
+        (a.position ?? 0) - (b.position ?? 0) ||
+        (a.started_at ?? a.queued_at ?? '').localeCompare(b.started_at ?? b.queued_at ?? '') ||
+        a.finding_id.localeCompare(b.finding_id),
+    );
+  const jobs = open
+    .filter((j) => !j.finding_id)
+    .map((j) => ({
       job_id: j.id,
       kind: j.kind,
       run_id: j.run_id,
       persona_id: j.persona_id,
-      state: j.status === 'queued' ? 'queued' : j.agent_id ? 'running' : 'waiting',
-      position: j.status === 'queued' ? queued.length + queuedJobs.indexOf(j) + 1 : null,
+      state: jobState(j),
+      position: position.get(j.id) ?? null,
       agent_id: j.agent_id,
       created_at: j.created_at,
       started_at: j.started_at,
-    })),
-  };
+    }))
+    .sort((a, b) => RANK[a.state] - RANK[b.state] || (a.position ?? 0) - (b.position ?? 0) || a.created_at.localeCompare(b.created_at));
+  return { project_id: data.project.id, generated_at: nowIso, findings, jobs };
 }
 
 /**
- * Apply a priority move to the fixture findings, the way control does: `next` puts the finding ahead of every queued
- * one, `up` / `down` swap it with its neighbour (renumbering the queued findings), `default` resets it to 0.
+ * Apply a priority move the way control does: `next` puts the finding one above the highest queued priority, `up` /
+ * `down` swap it with the queued finding before / after it (renumbering the queued findings so the order sticks; a
+ * finding with no queued job is a conflict), `default` resets it to 0. The findings' queued jobs follow.
  */
-export function applyFixturePriority(findings: Finding[], findingId: string, position: FindingPriorityRequest['position']): void {
-  const f = findings.find((x) => x.id === findingId);
-  if (!f) throw new Error(`finding ${findingId} not found`);
-  const queued = findings.filter((x) => x.status === 'repro_queued').sort(queueOrder);
-  if (typeof position === 'number') f.priority = position;
-  else if (position === 'default') f.priority = 0;
-  else if (position === 'next') f.priority = Math.max(0, ...queued.filter((x) => x.id !== f.id).map((x) => x.priority ?? 0)) + 1;
+export function applyFixturePriority(
+  data: { findings: Finding[]; jobs: Job[] },
+  findingId: string,
+  position: FindingPriorityRequest['position'],
+): void {
+  const set = new Map<string, number>();
+  if (typeof position === 'number') set.set(findingId, position);
+  else if (position === 'default') set.set(findingId, 0);
   else {
-    const i = queued.indexOf(f);
-    const j = position === 'up' ? i - 1 : i + 1;
-    if (i < 0 || j < 0 || j >= queued.length) return;
-    [queued[i], queued[j]] = [queued[j]!, queued[i]!];
-    const floor = Math.min(...queued.map((x) => x.priority ?? 0));
-    queued.forEach((x, k) => {
-      x.priority = floor + queued.length - 1 - k;
-    });
+    const order = [...new Set(openJobs(data.jobs).queued.flatMap((j) => j.finding_id ?? []))].map((id) => ({
+      id,
+      priority: data.findings.find((f) => f.id === id)?.priority ?? 0,
+    }));
+    if (position === 'next') set.set(findingId, Math.max(0, ...order.filter((x) => x.id !== findingId).map((x) => x.priority)) + 1);
+    else {
+      const i = order.findIndex((x) => x.id === findingId);
+      if (i < 0) throw new ApiRequestError(409, 'conflict', `finding ${findingId} has no queued job to move ${position}`);
+      const j = position === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= order.length) return;
+      [order[i], order[j]] = [order[j]!, order[i]!];
+      const floor = Math.min(...order.map((x) => x.priority));
+      for (const [k, x] of order.entries()) set.set(x.id, floor + order.length - 1 - k);
+    }
+  }
+  for (const [id, p] of set) {
+    const f = data.findings.find((x) => x.id === id);
+    if (f) f.priority = p;
+    for (const j of data.jobs) if (j.finding_id === id && j.status === 'queued') j.priority = p;
   }
 }
 

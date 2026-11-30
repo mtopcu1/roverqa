@@ -939,7 +939,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getPipeline: () => fixturePipeline(data, iso()),
     setFindingPriority: (a) => {
       find(data.findings, a.params?.finding_id, 'finding');
-      applyFixturePriority(data.findings, a.params!.finding_id, a.body!.position);
+      applyFixturePriority(data, a.params!.finding_id, a.body!.position);
       return fixturePipeline(data, iso());
     },
     syncIssues: () => ({ checked: data.findings.filter((f) => f.status === 'filed').length, intended: 0, finished: 0, errors: [] }),
