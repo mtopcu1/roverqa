@@ -48,6 +48,20 @@ describe('GET /findings/{id}/repro.pdf', () => {
     expect(await pages(res)).toBe(want);
   });
 
+  it('names no credential anywhere: title, steps, expected and actual (the PDF is downloaded and committed to the issue repo)', () => {
+    const f = t.ctl.findings.get(F1);
+    const ref = '{{cred:admin_email}}';
+    const input = t.ctl.reproPdf.input({
+      ...f,
+      title: `Sign-in as ${ref} shows an empty board`,
+      expected: `The board for ${ref}`,
+      actual: `An empty board for ${ref}`,
+      symptom_check: `Is the board for ${ref} empty?`,
+    });
+    expect(input.finding.title).toBe('Sign-in as ‹secret› shows an empty board');
+    expect(JSON.stringify(input)).not.toMatch(/\{\{cred:|admin_email/);
+  });
+
   it('an unexplained finding (cause not found) shows its full path, with no appendix', async () => {
     const input = t.ctl.reproPdf.input(t.ctl.findings.get('fnd_tb0005'));
     expect(input.appendix).toBeNull();

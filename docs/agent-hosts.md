@@ -33,19 +33,28 @@ flowchart LR
 | You need | Check with |
 |---|---|
 | Docker 24 or newer on the host | `docker version` |
+| Control's URL as hosts reach it, set as `ROVERQA_PUBLIC_URL` on the control machine ([how](#add-another-machine-in-one-command), step 1). The default, `http://localhost:<ROVERQA_PORT>`, never works: a supervisor container can't reach `localhost`, even on the control machine | The **+ Add host** command shows `ROVERQA_CONTROL_URL='<CONTROL_URL>'` with that URL |
 | The host can reach control's URL | `curl <CONTROL_URL>/api/v1/health` |
 | An agent image the host can pull or already has, with the Claude CLI added ([which one](#set-the-agent-image)) | `docker run --rm --entrypoint claude <AGENT_IMAGE> --version` |
 | The Claude token and vision key in **Settings → Secrets** ([settings.md](settings.md)) | **Settings → Health** |
 
 ## Steps
 
-1. **Build the supervisor image** (bash, in a checkout of this repo, on the host or on a machine that pushes to your registry):
+1. **Pick the supervisor image.** The dashboard's command runs the image set in control's `ROVERQA_HOST_IMAGE`. Both compose stacks default it to `ghcr.io/mtopcu1/roverqa/host:<ROVERQA_VERSION>`, and the default `ROVERQA_VERSION=dev` has no published image. Pick one:
+
+   | Option | Do this in `deploy/.env` on the control machine, then run the stack's `up -d` again |
+   |---|---|
+   | A release | `ROVERQA_VERSION=<VERSION>`: the command pulls `ghcr.io/mtopcu1/roverqa/host:<VERSION>` |
+   | Built on the host | Build it there (below), then `ROVERQA_HOST_IMAGE=roverqa/host` |
+   | Your registry | Build it (below), tag and push it, then `ROVERQA_HOST_IMAGE=<REGISTRY>/roverqa/host:<VERSION>` |
+
+   To build it (bash, in a checkout of this repo, on the host or on a machine that pushes to your registry):
 
    ```bash
    docker build -f deploy/host/Dockerfile -t roverqa/host .
    ```
 
-   Using a registry: tag and push it, then start control with `ROVERQA_HOST_IMAGE=<REGISTRY>/roverqa/host:<VERSION>` so the dashboard's command uses that image.
+   Check: `docker run --rm roverqa/host version` prints `dev`.
 
 2. **Add the host in the dashboard.** Go to **Settings → Agents & hosts → + Add host**, pick **Docker host**, enter a name and the max agents, then **Create join token**. The dashboard shows a command with the token filled in. The token works **once** and expires after **60 minutes**.
 
@@ -57,10 +66,11 @@ flowchart LR
      -v roverqa-host:/var/lib/roverqa-host \
      -e ROVERQA_CONTROL_URL='<CONTROL_URL>' \
      -e ROVERQA_JOIN_TOKEN='<JOIN_TOKEN>' \
-     roverqa/host:latest
+     <HOST_IMAGE>
    ```
 
-   - `<CONTROL_URL>`: control's URL as this host reaches it, e.g. `http://control.example.internal:8640`.
+   - `<CONTROL_URL>`: control's URL as this host reaches it, e.g. `http://control.example.internal:8640`. If the dashboard shows `http://localhost:…` here, set `ROVERQA_PUBLIC_URL` ([Before you start](#before-you-start)), or edit the URL in the copied command.
+   - `<HOST_IMAGE>`: the image from step 1.
    - `<JOIN_TOKEN>`: the `rqj_…` token from step 2. On first start the supervisor swaps it for its own credential, kept in the `roverqa-host` volume.
 
 4. **Set the agent image** ([below](#set-the-agent-image)). Until then the host shows **degraded**: "no agent image is set".
@@ -139,9 +149,10 @@ Works only for a host on the machine that runs the compose stack. Agent hosts on
     -e ROVERQA_CONTROL_URL='http://control:8640' \
     -e ROVERQA_AGENT_NETWORK=roverqa_default \
     -e ROVERQA_JOIN_TOKEN='<JOIN_TOKEN>' \
-    roverqa/host:latest
+    <HOST_IMAGE>
   ```
   - `roverqa_default`: the compose stack's network (project `roverqa`). Check with `docker network ls`.
+  - `<HOST_IMAGE>`: the supervisor image from [Steps](#steps) step 1.
 - **Ready when this URL answers**: `http://myapp:<APP_PORT>`, as in [add-your-app.md](add-your-app.md#app-next-to-rover).
 
 ### App inside the agent
@@ -218,16 +229,17 @@ flowchart LR
 | App inside the agent stack | One machine, a fresh app per job | `deploy/app-inside-agent.yml` runs control and a supervisor for this machine ([quickstart](quickstart.md#recommended-a-fresh-app-for-every-job)) |
 | Compose agent | One machine, trying Rover | Already in the [quickstart](quickstart.md) |
 | Manual agent | You start containers yourself | **Add host → Manual** creates an agent token; run your agent image with `ROVERQA_CONTROL_URL`, `ROVERQA_AGENT_TOKEN`, `ROVERQA_APP_URL`. It shows up under the **manual** host |
-| Windows | Desktop apps on Windows | Planned. The dashboard lists it, but the native installer is not released yet |
+| Windows | Desktop apps on Windows | Planned. The dashboard lists it, but the native installer is not released yet and its command doesn't work: don't pick it |
 
 ## Troubleshooting
 
 | Error / symptom | Fix |
 |---|---|
-| `join failed: unknown or already used join token` | Each token works once. Get a new one (below) and run the command again. |
+| `join failed: unknown or already used join token` | Each token works once. Host still **pending**: get a new one (below) and run the command again. Host already joined once (the volume was deleted, or the old command ran again): **Revoke & remove** it, `docker volume rm roverqa-host`, then **+ Add host** again. |
 | `join failed: the join token expired` | Tokens last 60 minutes. Get a new one (below). |
-| `no host credential stored and no ROVERQA_JOIN_TOKEN set` | The `roverqa-host` volume is new or was deleted. Get a new join token (below) and run step 3 again. |
-| `the stored host credential was unreadable (moved to …)` | The credential file was cut short (for example by a power loss). With a join token the host joins again by itself. Without one: **Revoke & remove** the host and add it again. In the app-inside-agent stack, run `docker compose -f deploy/app-inside-agent.yml up bootstrap` instead. |
+| `no host credential stored and no ROVERQA_JOIN_TOKEN set` | The `roverqa-host` volume is new or was deleted. The host already joined, so a new join token is refused: **Revoke & remove** it in the dashboard, then **+ Add host** and run step 3 again. |
+| `the stored host credential was unreadable (moved to …)` | The credential file was cut short (for example by a power loss). A host started with the dashboard's command can't join again with its used token: **Revoke & remove** the host and add it again. In the app-inside-agent stack, run `docker compose -f deploy/app-inside-agent.yml up bootstrap` instead: it writes a fresh token. |
+| `could not save the host credential to … (is the disk full?)` | The host joined and keeps working, but its credential isn't on disk yet. Free space under the state dir (`df -h`); the supervisor saves it with the next heartbeat and logs `saved the host credential`. Don't restart it before that, or it has to be added again. |
 | `this host was revoked in the dashboard` | Remove the container and volume, then add the host again. |
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
 | **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
@@ -235,6 +247,7 @@ flowchart LR
 | **degraded**: "Claude CLI installed: claude not found" | The agent image has no `claude`: Rover's agent image does not include it. Build your image with it ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)), then [set it](#set-the-agent-image) as the agent image. |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |
 | The supervisor exits at start with `bad environment: <VARIABLE>: …` | A variable has a value the supervisor can't use, such as `ROVERQA_AGENT_SHM_MB=2g`. Fix that variable (see the [supervisor environment](reference/hosts.md#supervisor-environment)) and start the container again. |
+| **degraded**: "Docker is not reachable: Docker did not answer within 5 s" | The daemon is up but hung (for example a stuck storage driver, or a full `/var/lib/docker`). Check `timeout 10 docker ps` and `journalctl -u docker` on the host; restart Docker if it stays hung. |
 | Jobs fail with "Docker on this host has been unreachable for N min" | Docker on the host stopped answering for more than 6 min. Check `systemctl status docker` on the host. Restart with `"live-restore": true` in `/etc/docker/daemon.json` to keep agent containers through a daemon restart. |
 | Jobs, **Run doctor** or **Update** fail with "still being pulled after 150 s" | The first pull of a large image takes longer than control waits. The pull goes on in the background, and the next start, doctor run or update uses it. To avoid the wait, `docker pull <AGENT_IMAGE>` on the host first. |
 | Jobs fail with `control rejected the agent: protocol <N> is not supported` | The agent image doesn't match control's version. Rebuild your agent image `FROM` the `roverqa/agent` tag that matches control, then set it on the host ([Set the agent image](#set-the-agent-image)). Control logs `agent rejected` with the reason. |
@@ -251,7 +264,7 @@ flowchart LR
 | Jobs stay queued while hosts show free slots: "every vision endpoint it may use is at its Max parallel" | Raise **Max parallel** in **Settings → Vision models**, or set a fallback endpoint ([Max parallel](vision-model-setup.md#max-parallel-and-a-fallback-endpoint)). Free host slots don't help past it. |
 | Agent steps fail with vision `401` | The vision key isn't a secret yet. Store it in **Settings → Secrets** and pick it in **Settings → Vision models** ([settings.md](settings.md)). |
 
-New join token for an existing host (bash), or remove the host and add it again:
+New join token, only while the host is **pending** (it has never joined; control answers `409 the host is already enrolled` otherwise). For a host that joined before, **Revoke & remove** it and add it again. Bash:
 
 ```bash
 curl -s -X POST "<CONTROL_URL>/api/v1/hosts/<HOST_ID>/join-token" -H "authorization: Bearer <API_TOKEN>" | jq

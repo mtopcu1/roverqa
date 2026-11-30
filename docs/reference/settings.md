@@ -99,14 +99,14 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 | Control | `control` | Database query, DB and blob sizes, free disk in the data dir | Free disk space |
 | Vision | `vision:<endpoint id>` | `/models` reachable, model served, context ≥ 24 576 tokens (`MIN_VISION_CONTEXT_TOKENS`): every run. The paid calls (a chat call that checks for thinking output, a locate probe with the real output cap of 2048 tokens, latency) run on demand and when the endpoint's base URL, model or key reference changes; otherwise at most once an hour (`VISION_PAID_PERIODIC_MS`), or after 10 min when the last probe was not `ok`. A job's vision calls through the endpoint within the hour stand in for the probe. A write to the key's secret (matched by secret name) drops the stored probe. The paid calls are stored as usage records (purpose `health_check`, no project) and show in **Usage** (`health_calls`) and in the day vision-call cap | `vllm serve <MODEL> --max-model-len 32768`; top up a hosted account |
 | Agents | `agents` | Connected agents, heartbeat age; free host slots count as capacity. A job that ended with `Claude CLI not found …` turns the row `fail` until an agent makes a step | Start an agent or add a host; add the Claude CLI to the agent image or set `ROVERQA_CLAUDE_BIN` |
-| Hosts | `hosts` | Enrolled hosts online, free slots; `warn` when some hosts are not online, `fail` when none is | The host's own problem and fix, or the host menu on **Hosts** |
+| Hosts | `hosts` | Enrolled hosts online, free slots; `warn` when some hosts are not online, `fail` when none is | The host's own problem and fix, or the host menu in **Settings → Agents & hosts** |
 | Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every hour, or 10 min on demand, when control has the `claude` CLI; the shipped control image has none, so the row reads "not validated (no claude CLI on control; agents validate it at job start)"). The result is kept per token reference; a write to that secret clears it. A job that fails with `Claude token missing or invalid` turns the row `fail` until a job makes a step or the secret changes. A job stopped by `Claude usage limit reached` or `Claude rate limit or overload` turns it `warn` until the reset (1 h without a reset time, 15 min for an overload) | `claude setup-token`, then replace the secret |
 | Target app | `target:<project id>` | Ready URL answers; reset hook configured | `curl -i <URL>` on an agent host |
 | GitHub | `github:<project id>` | Which auth is used (app or personal token); token accepted; the app's permissions (issues and contents: write, metadata: read) or the token's write access and scope; issues on; expiry (a token's is stored on the secret; an app token renews hourly) | Install the app on the repo / fix its permissions / Reconnect; or a new fine-grained token |
 | Embedder | `embedder` | One embedding, time per screen | Give control network access once for the model download |
 
 > [!NOTE]
-> **Settings → Vision → Test** and the setup wizard's Claude token check run these same checks and update their rows here. They give the same verdict: an unset token is a warning, a rejected one fails.
+> **Settings → Vision models** → **Test connection** and the setup wizard's Claude token check run these same checks and update their rows here. They give the same verdict: an unset token is a warning, a rejected one fails.
 
 > [!NOTE]
 > The target app's URL is often reachable only from inside the agent container. Control then reports `warn` with "not reachable from control"; agents still check it at job start.
@@ -380,8 +380,8 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `vision_endpoints[].keep_warm` | `boolean` | `true` |
 | `vision_endpoints[].max_concurrent_agents` | `integer` | `2` |
 | `vision_endpoints[].max_context_tokens` | `integer` | `32768` |
-| `vision_endpoints[].max_image.height` | `integer` | `720` |
-| `vision_endpoints[].max_image.width` | `integer` | `1280` |
+| `vision_endpoints[].max_image.height` | `integer` | `1080` |
+| `vision_endpoints[].max_image.width` | `integer` | `1920` |
 | `vision_endpoints[].model` | `string` | required |
 | `vision_endpoints[].name` | `string` | required |
 | `vision_endpoints[].request_timeout_ms` | `integer` | `180000` |

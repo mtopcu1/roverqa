@@ -10,7 +10,7 @@
     "packages/control/src/map/engine.ts": 1398,
     "packages/control/src/runs/runs.ts": 874,
     "packages/dashboard/src/data/fixtures.ts": 1102,
-    "packages/host/src/supervisor.ts": 1002,
+    "packages/host/src/supervisor.ts": 974,
     "packages/shared/src/api.ts": 1320,
     "packages/shared/src/model/findings.ts": 827
   },

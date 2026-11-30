@@ -118,7 +118,7 @@ flowchart LR
 ## Check it works
 
 ```bash
-docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docker-compose.yml logs bootstrap agent | tail -n 20
+docker compose -f deploy/docker-compose.yml ps -a && docker compose -f deploy/docker-compose.yml logs bootstrap agent | tail -n 20
 ```
 
 You should see `control`, `taskboard`, `taskboard-verify` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
@@ -301,10 +301,10 @@ Use the compose file you started with. Check it works: `curl -s http://localhost
 
 ## Uninstall
 
-Stop everything and delete the data, the images and the repo (bash, in the repo). This deletes all runs, maps and secrets:
+Stop everything and delete the data, the images and the repo (bash, in the repo). This deletes all runs, maps and secrets. Agent containers aren't part of the compose project, and a running job's agent keeps running when the supervisor stops, so the command removes them first:
 
 ```bash
-docker compose -f deploy/app-inside-agent.yml down -v --rmi all && cd .. && rm -rf roverqa
+docker ps -aq --filter label=io.roverqa.kind=agent | xargs -r docker rm -f && docker compose -f deploy/app-inside-agent.yml down -v --rmi all && cd .. && rm -rf roverqa
 ```
 
 Use the compose file you started with. Check it works: `docker ps -a --filter label=io.roverqa.kind=agent` lists nothing. Base images (`node`, Playwright) and one unnamed volume can stay: `docker image prune -a` and `docker volume prune` remove unused ones, machine-wide.
@@ -342,7 +342,7 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_ADMIN_PASSWORD` | required | Dashboard login; bootstrap uses it for the API. Applied at every start: a new value replaces the password and signs every session out |
 | `ROVERQA_ENCRYPTION_KEY` | required | Secret-store key: encrypts secrets and test credentials at rest |
 | `ROVER_VISION_BASE_URL`, `ROVER_VISION_MODEL` | required | Vision endpoint (OpenAI-compatible) |
-| `ROVERQA_VISION_API_KEY` | `none` | The vision key. Bootstrap stores it as the secret `ROVERQA_VISION_API_KEY` on every `up`; agents get it per job |
+| `ROVERQA_VISION_API_KEY` | `none` | The vision key. Bootstrap stores it as the secret `ROVERQA_VISION_API_KEY` on every `up`; agents get it per job. `none` never replaces a key saved in the dashboard |
 | `ROVER_VISION_API_KEY_REF` | empty = `secret:ROVERQA_VISION_API_KEY` | Where agents find the key; `env:<VAR>` only for agents that have it in their own env |
 | `ROVER_VISION_FAMILY` | `qwen3-vl` | Midscene model family ([options](vision-model-setup.md#c-other-openai-compatible-endpoints)) |
 | `ROVER_VISION_CONTEXT` | `32768` | The server's context length, if it differs |
@@ -351,12 +351,13 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_START_RUN_MINUTES` | `0` | Start a discovery run of this length after bootstrap (needs the Claude token secret) |
 | `ROVERQA_PROJECT_NAME` | `TaskBoard sample` | Project bootstrap creates or updates |
 | `ROVERQA_CRED_EMAIL`, `ROVERQA_CRED_PASSWORD` | TaskBoard demo account | Test credentials, typed by the agent as `{{cred:email}}` / `{{cred:password}}` |
-| `ROVERQA_PUBLIC_URL` | `http://localhost:8640` | Control's URL as users and hosts reach it (used in **Add host** commands) |
+| `ROVERQA_PUBLIC_URL` | `http://localhost:<ROVERQA_PORT>` | Control's URL as users and hosts reach it (used in **Add host** commands). A supervisor container can't reach `localhost`: set it before adding hosts ([agent hosts](agent-hosts.md#before-you-start)) |
 | `ROVERQA_AGENT_NAME` | `compose-agent-1` | The compose agent's name in the dashboard |
 | `ROVERQA_AGENT_BASE` | the stack's own `agent-base` build | The image the stack's agent image builds on. Set it to your image with the Claude CLI ([add it](#add-the-claude-cli-to-the-agent-image)) or to a published release, `docker-image://ghcr.io/mtopcu1/roverqa/agent:<VERSION>` |
 | `ROVERQA_PORT`, `TASKBOARD_PORT` | `8640`, `8080` | Host ports |
 | `TASKBOARD_2_PORT` | `8081` | Host port of the second TaskBoard, with `-f deploy/two-agents.yml` |
-| `ROVERQA_APP_INSTANCES` | the sample TaskBoards | App instances, one job each at a time ([several instances](add-your-app.md#give-rover-several-app-instances)) |
+| `ROVERQA_APP_INSTANCES` | the sample TaskBoards | App instances, one job each at a time ([several instances](add-your-app.md#give-rover-several-app-instances)). Applied on every `up` when it lists the app URL; otherwise the dashboard's instances stay |
+| `ROVERQA_APP_MODE` | empty: the dashboard's mode stays (a new project starts as App next to Rover) | The [app mode](app-modes.md), applied on every `up` when set |
 | `ROVERQA_MAX_AGENTS` | `3` | App inside the agent stack: agent containers at once on this machine. Applied when it changes; the dashboard's value wins otherwise |
 | `ROVERQA_HOST_NAME` | `local` | App inside the agent stack: this machine's host name in the dashboard |
 | `ROVERQA_BIND` | `127.0.0.1` | Address the published ports listen on. Other machines that join as hosts need a private-network IP here |

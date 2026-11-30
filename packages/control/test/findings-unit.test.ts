@@ -1006,4 +1006,81 @@ describe('issue format after the repro cause analysis', () => {
       expect(gh.calls).toEqual([]);
     });
   });
+
+  describe('credential names stay out of everything filed', () => {
+    const project = { ...b.project, github: { ...b.project.github!, token_ref: 'env:T', labels: ['rover'] } };
+    // The name in any form the output may carry it: as written, or with `_` escaped for markdown.
+    const LEAK = /\{\{cred:|admin\\?_email|admin\\?_password/;
+    const ref = (name: string) => `{{cred:${name}}}`;
+    const leaky: Finding = {
+      ...analysed,
+      issue: null,
+      title: `Sign-in as ${ref('admin_email')} shows an empty board`,
+      expected: `The board for ${ref('admin_email')}`,
+      actual: `An empty board after typing ${ref('admin_password')}`,
+      reported_steps: `sign in with ${ref('admin_email')}`,
+      symptom_check: `Is the board for ${ref('admin_email')} empty?`,
+    };
+    const setup = () => {
+      const gh = new GitHubMock();
+      const pdfInputs: string[] = [];
+      const filer = new IssueFiler({
+        github: { client: (g) => new GitHubClient('test-token', g.repo, gh.fetch), forTarget: async () => ({}) as never },
+        readBlob: () => Buffer.from('png'),
+        now: () => new Date('2026-11-25T10:00:00.000Z'),
+        reproPdf: async (f) => {
+          pdfInputs.push(JSON.stringify(f));
+          return { bytes: new Uint8Array([1, 2, 3]) };
+        },
+      });
+      return { gh, filer, pdfInputs };
+    };
+    const ctx: IssueContext = { ...emptyContext(), screen: 'Board' };
+
+    it('the issue title', async () => {
+      const { gh, filer } = setup();
+      await filer.file(project, leaky, null, ctx);
+      expect(gh.issues).toHaveLength(1);
+      expect(gh.issues[0]!.title).toContain('‹secret›');
+      expect(gh.issues[0]!.title).not.toMatch(LEAK);
+      expect(issueTitle(leaky, 'Board')).not.toMatch(LEAK);
+    });
+
+    it('the issue body, the filing note and the report and replay files', async () => {
+      const { gh, filer } = setup();
+      await filer.file(project, leaky, `Also seen with ${ref('admin_password')}.`, ctx);
+      expect(gh.issues[0]!.body).toContain('‹secret›');
+      expect(gh.issues[0]!.body).not.toMatch(LEAK);
+      const files = gh.filesAt(gh.refs.get(project.github.evidence_branch)!);
+      for (const [path, content] of files)
+        if (!path.endsWith('.png') && !path.endsWith('.pdf')) expect(content.toString()).not.toMatch(LEAK);
+    });
+
+    it('the evidence commit messages', async () => {
+      const { gh, filer } = setup();
+      const link = await filer.file(project, leaky, null, ctx);
+      await filer.updateRepro(project, { ...leaky, issue: link }, ctx);
+      const messages = [...gh.commits.values()].map((c) => c.message);
+      expect(messages.length).toBeGreaterThanOrEqual(2);
+      for (const m of messages) expect(m).not.toMatch(LEAK);
+    });
+
+    it('the repro PDF committed with the evidence', async () => {
+      const { filer, pdfInputs } = setup();
+      await filer.file(project, leaky, null, ctx);
+      expect(pdfInputs).toHaveLength(1);
+      expect(pdfInputs[0]).not.toMatch(LEAK);
+    });
+
+    it('the "seen again" and shorter-path comments', async () => {
+      const { gh, filer } = setup();
+      const link = await filer.file(project, leaky, null, ctx);
+      await filer.updateRepro(project, { ...leaky, issue: link }, ctx);
+      await filer.seenAgain(project, { ...leaky, issue: link }, { ...leaky, id: 'fnd_dup00001' }, {
+        seen_again_throttle_hours: 24,
+      } as never);
+      expect(gh.comments).toHaveLength(2);
+      for (const c of gh.comments) expect(c.body).not.toMatch(LEAK);
+    });
+  });
 });

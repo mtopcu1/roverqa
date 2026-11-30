@@ -16,7 +16,7 @@ Problems with your app depend on where it runs: see [Your app](#your-app), group
 flowchart TD
   A["Something is wrong"] --> H["Open Settings → Health"]
   H -- "a row is red or orange" --> F["Copy that row's fix"]
-  H -- "all green" --> L["Read the logs:<br/>docker compose logs bootstrap agent"]
+  H -- "all green" --> L["Read the logs:<br/>docker compose -f deploy/docker-compose.yml logs bootstrap agent"]
 ```
 
 Every health row has a copyable fix. Most problems show up there first.
@@ -75,7 +75,7 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | Control exits with `migration <FILE> failed on <DB>: it sorts before <APPLIED>, which this database already applied` | The image has a migration numbered below one the database already ran, so it would run out of order. Nothing was changed. Go back to the previous control image and report the line; the migration needs a higher number. |
 | Control exits with `the disk holding … is full` | Free space on the data volume, or move the data dir to a bigger disk. |
 | Health: Control `fail` with `<TASK> failing since …` | A periodic task (queue tick, heartbeats, findings sweep) keeps failing; control stays up and retries. `SQLITE_FULL`: free disk space. Otherwise: `docker compose -f deploy/docker-compose.yml logs control \| grep "periodic task failed"`. |
-| Too few or too many lines in `docker compose logs control`, `docker compose logs agent` or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` when their status changes (`previous` is `unknown` on the first run), and a `warn` or `fail` row again when its detail changes (with `previous_detail`). The agent's startup errors are JSON lines too. |
+| Too few or too many lines in `docker compose -f deploy/docker-compose.yml logs control` (or `agent`) or `docker logs roverqa-host` | Set `ROVERQA_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) on that container and restart it. Each line is JSON with `component`; health rows log `health check changed` when their status changes (`previous` is `unknown` on the first run), and a `warn` or `fail` row again when its detail changes (with `previous_detail`). The agent's startup errors are JSON lines too. |
 | Health: Control `fail` with `uploads refused: blob storage is full`, `disk almost full` or `disk is full`; agent logs the same; screenshots missing | Free disk space on control's data volume, or raise `ROVERQA_BLOB_QUOTA_GB` in `deploy/.env` and run `docker compose -f deploy/docker-compose.yml up -d`. The agent retries the upload; screenshots still waiting when its job container ends are lost. Control logs one `request failed` line with status `507` a minute, with `repeats`. The row warns from 90 % of the quota. |
 | Agent logs `control refused blob <SHA> (HTTP <CODE>)`, one screenshot missing | Control will never accept that file (too large, malformed or of a type it doesn't store). The agent moves it to `blobs-rejected/` in its buffer volume and uploads the rest. Inspect or delete it there. |
 | Agent logs `blob upload: <N> waiting (upload of blob <SHA> timed out after 60 s)` | Control or the network to it is slow. Each upload gives up after 60 s, and the agent goes on with the next screenshot. It tries the rest again every 30 s. Screenshots still waiting when the agent stops are uploaded after its next start. |
@@ -95,7 +95,7 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | A job fails with `claude sent nothing for 600 s; the part was stopped` | The Claude CLI hung: no output for 10 minutes. The agent stopped it and resumed the session; after three such parts in a row, the job fails. Check the agent's network to Anthropic, then start the run again. |
 | Live feed says "No steps yet" | No run is going. Press **Launch** in the sidebar (or `L`). |
 | **Live updates paused: reconnecting to control…** at the top | The live feed lost control (restart, network drop, laptop sleep, a proxy error). The dashboard reconnects by itself, waiting up to 30 s between tries, then reloads what it shows. If it stays, check that control is running: `docker compose -f deploy/docker-compose.yml ps control`. When the session has expired, the sign-in form comes back instead. |
-| Health → Agents: "job `<JOB_ID>` on `<AGENT>`: no step for N min" | The agent is connected, but the job made no step for over 10 minutes (a hung brain or browser). Open Live to see the last step. Then stop the job on the Queue page, and read the agent log: `docker logs --tail 100 <AGENT_CONTAINER>`. |
+| Health → Agents: "job `<JOB_ID>` on `<AGENT>`: no step for N min" | The agent is connected, but the job made no step for over 10 minutes (a hung brain or browser). Open Live to see the last step. Then press **Stop agent** on Live feed (or **Stop run** on Overview), and read the agent log: `docker logs --tail 100 <AGENT_CONTAINER>`. |
 | The first step says "Unknown screen" | Control was still downloading the embedder (~470 MB, log line `embedder ready`). It's cached afterwards. |
 | Agent logs `control rejected this agent: bad_token: agent <ID>: resume token does not match` | Two agents use the same buffer volume, or one was copied. Give each agent its own buffer volume, or remove this agent's buffer volume and restart it: it registers as a new agent. |
 | An agent container exits with code 2; its log says `control rejected this agent (close <CODE>): <REASON>; exiting` | Control closed the agent's socket with a code reconnecting can't fix: `4001` bad token, `4002` unsupported version, `4005` token revoked. Give the agent a valid token (or update its image for `4002`), then start it again. |
@@ -151,7 +151,7 @@ Same for all three modes:
 | Symptom | Fix |
 |---|---|
 | Host **degraded**: "no agent image is set" | [Set the agent image](agent-hosts.md#set-the-agent-image). |
-| Jobs fail with "never connected" | The app in the image didn't start, so the agent didn't either: `docker run --rm <AGENT_IMAGE> doctor` on the host. |
+| Jobs fail with "never connected" | The app in the image didn't start, so the agent didn't either: `docker run --rm -e ROVERQA_AGENT_TOKEN=doctor-only -e ROVERQA_DOCTOR_PER_JOB=1 <AGENT_IMAGE> doctor` on the host. The placeholder token keeps it from waiting for a stack's token file. |
 | Health: target `warn` | Expected: control can't reach an app inside the agent. |
 | Log: `roverqa-app: WARNING: started as uid …, not root` | The app image has a `USER` line, so the app can read the agent's tokens. Remove it ([app modes](app-modes.md#how-the-app-and-the-agent-are-kept-apart)). |
 
@@ -159,7 +159,7 @@ Same for all three modes:
 
 | Symptom | Fix |
 |---|---|
-| Many `act_failed` (missed clicks) | Check locate accuracy with `roverqa-agent doctor` ([reference/exploration.md](reference/exploration.md#troubleshooting)). |
+| Many `act_failed` (missed clicks) | Check the `Vision · <NAME>` row in **Settings → Health**: it runs a locate probe. If it warns, use a larger vision model ([reference/exploration.md](reference/exploration.md#troubleshooting)). |
 | Findings stay `rejected_at_gate` | The click didn't land or the symptom wasn't visible. **Re-run repro** overrides ([findings.md](findings.md#troubleshooting)). |
 | Many `flaky` / `not_reproduced` | The app doesn't start from the same state: reset URL, frozen clock, data seed ([add-your-app.md](add-your-app.md#set-up-the-project)). |
 | Issues aren't filed | GitHub token secret, repo and permissions ([findings.md](findings.md#troubleshooting)). |
