@@ -1,10 +1,11 @@
 // The supervisor against a mocked Docker Engine API and a fake control socket. No network, no real Docker, no sleeps:
 // every step awaits the supervisor's own frame queue (`idle()`).
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CloseCode, type HostResources, imageRepository, HOST_CONTAINER_LABELS as L, splitImage } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CredentialIo } from '../src/credential-store.js';
 import { Docker, demuxLogs } from '../src/docker.js';
 import { parseDoctorJson, parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
@@ -41,6 +42,7 @@ function setup(
     startDeadlineMs?: number;
     stopSlackMs?: number;
     dockerProbeMs?: number;
+    credentialIo?: CredentialIo;
     /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
     onSocket?: (s: FakeSocket) => void;
   } = {},
@@ -89,6 +91,7 @@ function setup(
       ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
       ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
       ...(opts.dockerProbeMs ? { dockerProbeMs: opts.dockerProbeMs } : {}),
+      ...(opts.credentialIo ? { credentialIo: opts.credentialIo } : {}),
       now: () => NOW,
       clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
@@ -165,6 +168,28 @@ describe('enrollment', () => {
     const { sup } = setup({ joinStatus: 401 });
     await expect(sup.credential()).rejects.toThrow(FatalError);
     await expect(sup.credential()).rejects.toThrow(/already used/);
+  });
+
+  it('a credential that cannot be saved after a join (disk full) is kept in memory and saved once there is room', async () => {
+    const fault = { enospc: true };
+    const credentialIo: CredentialIo = {
+      writeAll(fd, data) {
+        if (fault.enospc) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+        writeSync(fd, data);
+      },
+    };
+    const { sup, make, joins, stateDir, logs, connect } = setup({ credentialIo });
+    await expect(sup.credential()).resolves.toMatchObject({ host_id: HOST });
+    expect(existsSync(join(stateDir, 'credential.json'))).toBe(false);
+    expect(logs.join('\n')).toMatch(/could not save the host credential.*ENOSPC/);
+    const { ws } = await connect(); // the join token is spent: the host works on the credential it holds
+    expect(ws.headers.authorization).toBe('Bearer rqh_secretcredential');
+    fault.enospc = false;
+    sup.heartbeat();
+    await sup.idle();
+    expect(JSON.parse(readFileSync(join(stateDir, 'credential.json'), 'utf8')).credential).toBe('rqh_secretcredential');
+    await make(null).credential(); // a restart finds it
+    expect(joins).toHaveLength(1);
   });
 
   it("a join that fails on control's side (5xx) is not fatal: the run loop retries it", async () => {

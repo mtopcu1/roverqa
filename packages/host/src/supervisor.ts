@@ -31,7 +31,7 @@ import {
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { CredentialStore, type StoredCredential } from './credential-store.js';
+import { type CredentialIo, CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError } from './docker.js';
 import { DockerReads, type DockerSnapshot } from './docker-state.js';
 import { runHostDoctor } from './doctor.js';
@@ -101,6 +101,8 @@ export interface SupervisorOptions {
   startDeadlineMs?: number;
   /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
   stopSlackMs?: number;
+  /** How the credential file is written (tests: a full disk). */
+  credentialIo?: CredentialIo;
   /** How long the read-only Docker calls behind a status or hello may take (DOCKER_PROBE_MS, docker-state.ts). */
   dockerProbeMs?: number;
   now?: () => Date;
@@ -154,7 +156,7 @@ export class Supervisor {
 
   constructor(private o: SupervisorOptions) {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
-    this.store = new CredentialStore(this.stateDir);
+    this.store = new CredentialStore(this.stateDir, o.credentialIo);
     this.reads = new DockerReads(o.docker, o.dockerProbeMs);
   }
 
@@ -184,7 +186,10 @@ export class Supervisor {
    * set aside and treated as missing: the host joins again if it has a join token.
    */
   async credential(): Promise<Credential> {
-    if (this.cred) return this.cred;
+    if (this.cred) {
+      if (this.unsaved) this.saveCredential(this.unsaved);
+      return this.cred;
+    }
     const stored = this.store.read();
     let unreadable: string | null = null;
     if (stored.state === 'ok') {
@@ -226,11 +231,30 @@ export class Supervisor {
     }
     const j = HostJoinResponse.parse(body);
     const c: Credential = { host_id: j.host_id, host_name: j.host_name, credential: j.credential, control_url: this.o.controlUrl };
-    this.store.write(c);
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
+    this.saveCredential(c); // the join token is spent: a credential that can't be saved now is still used
     this.cred = c;
     this.joinedNow = true;
     return c;
+  }
+
+  /** A joined credential not on disk yet (a full disk): kept in memory, saved again on each connect and heartbeat. */
+  private unsaved: Credential | null = null;
+
+  private saveCredential(c: Credential): void {
+    try {
+      this.store.write(c);
+      if (this.unsaved) this.log('info', 'saved the host credential', { file: this.store.file });
+      this.unsaved = null;
+    } catch (e) {
+      if (!this.unsaved)
+        this.log(
+          'error',
+          `could not save the host credential to ${this.store.file} (is the disk full?); kept in memory, saving again with every heartbeat`,
+          { error: errorMessage(e) },
+        );
+      this.unsaved = c;
+    }
   }
 
   /** Set once this process exchanged a join token: a credential control rejects then is a real error. */
@@ -462,6 +486,7 @@ export class Supervisor {
    * `docker stop` waiting out its grace, a doctor run): control drops a host after a few missed heartbeats.
    */
   heartbeat(): void {
+    if (this.unsaved) this.saveCredential(this.unsaved);
     const ws = this.live;
     if (ws) {
       // Control answers every ping. Silence for as long as control itself allows (a hard power-off, a partition
