@@ -9,10 +9,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 type Held = { state: 'absent' } | { state: 'ok'; host_id: string } | { state: 'unreadable'; error: string };
 type Host = { id: string; enrolled_at: string | null; status: string };
 const path = new URL('../../../deploy/bootstrap.mjs', import.meta.url).href;
-const { heldCredential, mustReenroll, visionKeyRef } = (await import(path)) as {
+type AppEnv = { appUrl: string; appMode: string | null; newAppMode?: string | null; resetUrl: string | null; instances: unknown[] };
+const { heldCredential, mustReenroll, visionKeyRef, appInstances, projectTarget, storeVisionKey } = (await import(path)) as {
   heldCredential: (dir: string) => Held;
   mustReenroll: (host: Host | null, held: Held) => boolean;
   visionKeyRef: (custom: string | undefined, hasVisionKey: boolean) => { ref: string; label: string };
+  appInstances: (raw: string | undefined, appUrl: string, warn?: (m: string) => void) => { id: string; serves: string }[];
+  projectTarget: (app: AppEnv, isNew: boolean) => Record<string, unknown>;
+  storeVisionKey: (value: string | undefined, hasSecret: boolean) => boolean;
 };
 
 const HOST = { id: 'hst_01JHOSTAAAAAAAAAAAAAAAAAAA', enrolled_at: '2026-11-24T10:00:00.000Z', status: 'offline' };
@@ -100,5 +104,81 @@ describe('bootstrap: the vision key ref', () => {
     } catch (e) {
       expect(String((e as Error).message)).not.toContain(key.slice(8));
     }
+  });
+});
+
+// The sample stack's default ROVERQA_APP_INSTANCES (deploy/docker-compose.yml).
+const SAMPLE_INSTANCES = JSON.stringify([
+  { id: 'taskboard', url: 'http://taskboard:8080', reset_url: 'http://taskboard:8080/__reset', serves: 'discovery' },
+  {
+    id: 'taskboard-verify',
+    url: 'http://taskboard-verify:8080',
+    reset_url: 'http://taskboard-verify:8080/__reset',
+    serves: 'verification',
+  },
+]);
+
+describe('bootstrap: the project target', () => {
+  it('ignores the sample instances when the app URL is another app, and says so', () => {
+    const warnings: string[] = [];
+    expect(appInstances(SAMPLE_INSTANCES, 'http://myapp:3000', (m) => warnings.push(m))).toEqual([]);
+    expect(warnings.join('\n')).toMatch(/doesn't list ROVERQA_APP_URL/);
+    expect(appInstances(SAMPLE_INSTANCES, 'http://taskboard:8080').map((i) => i.id)).toEqual(['taskboard', 'taskboard-verify']);
+    expect(appInstances('', 'http://taskboard:8080')).toEqual([]);
+  });
+
+  it('creates a new project with the whole target', () => {
+    const t = projectTarget(
+      { appUrl: 'http://taskboard:8080', appMode: null, newAppMode: 'next_to_rover', resetUrl: null, instances: [] },
+      true,
+    );
+    expect(t).toMatchObject({
+      platform: 'web',
+      ready: { kind: 'url', url: 'http://taskboard:8080' },
+      app_mode: 'next_to_rover',
+      instances: [],
+    });
+  });
+
+  it('on an existing project sends only what the env sets, so dashboard settings survive every up', () => {
+    const instances = appInstances(SAMPLE_INSTANCES, 'http://myapp:3000', () => {});
+    const t = projectTarget({ appUrl: 'http://myapp:3000', appMode: null, newAppMode: 'next_to_rover', resetUrl: null, instances }, false);
+    expect(t).toEqual({ ready: { kind: 'url', url: 'http://myapp:3000' } });
+    for (const k of ['instances', 'app_mode', 'start_command', 'reset_command', 'reset_url', 'platform']) expect(t).not.toHaveProperty(k);
+  });
+
+  it('on an existing project still applies what the env does set', () => {
+    const instances = appInstances(SAMPLE_INSTANCES, 'http://taskboard:8080');
+    const t = projectTarget(
+      {
+        appUrl: 'http://taskboard:8080',
+        appMode: 'at_url',
+        newAppMode: 'next_to_rover',
+        resetUrl: 'http://taskboard:8080/__reset',
+        instances,
+      },
+      false,
+    );
+    expect(t).toMatchObject({ app_mode: 'at_url', reset_url: 'http://taskboard:8080/__reset' });
+    expect((t.instances as unknown[]).length).toBe(2);
+  });
+});
+
+describe('bootstrap: the vision key secret', () => {
+  it('stores a real key on every up', () => {
+    expect(storeVisionKey('sk-test', true)).toBe(true);
+    expect(storeVisionKey('sk-test', false)).toBe(true);
+  });
+
+  it('never replaces a stored key with the "none" placeholder or an empty value', () => {
+    expect(storeVisionKey('none', true)).toBe(false);
+    expect(storeVisionKey(' none ', true)).toBe(false);
+    expect(storeVisionKey('', true)).toBe(false);
+    expect(storeVisionKey(undefined, true)).toBe(false);
+  });
+
+  it('stores the placeholder when there is no key yet (local servers take any value)', () => {
+    expect(storeVisionKey('none', false)).toBe(true);
+    expect(storeVisionKey('', false)).toBe(false);
   });
 });
