@@ -710,6 +710,42 @@ describe('suspect gate: symptom kinds', () => {
     expect(v.prompts[0]).not.toContain('Image 1 (LEFT) is the screen BEFORE');
   });
 
+  // The legacy crop-first order (decision not on the full screen): each crop asked counts, and each crop that did not
+  // answer "yes" counts as a fallback to the full screen. The counts of the first-try frame and the current one add up.
+  it('legacy crop-first: counts the crops asked and the fallbacks to the full screen', async () => {
+    const targetRect = { left: 0, top: 0, width: 10, height: 10 };
+    const yes = await runSuspectGate({
+      vision: vision(['yes']),
+      png: detail,
+      shot: imageRefFor(detail),
+      question: 'Does the dialog show an error?',
+      lastAct: { stepId: 'stp_test0001', verification, before: null, targetRect },
+      decisionOnFull: false,
+    });
+    expect(yes.symptom).toMatchObject({ crops: 1, cropFallbacks: 0 });
+    expect(yes.symptom.calls).toHaveLength(1);
+    expect(yes.gate.symptom).toMatchObject({
+      answer: 'yes',
+      explanation: 'said yes',
+      image: { crop_of: { sha256: imageRefFor(detail).sha256 } },
+    });
+
+    // First try: crop no, full no. Current screen: crop no, full yes, then the same question on the screen before
+    // (it differs from the current one): no, so the current "yes" stands.
+    const v = vision(['no', 'no', 'no', 'yes', 'no']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: detail,
+      shot: imageRefFor(detail),
+      question: 'Does the dialog show an error?',
+      lastAct: { stepId: 'stp_test0001', verification, before: shot(list), firstTry: shot(list), targetRect },
+      decisionOnFull: false,
+    });
+    expect(g.symptom).toMatchObject({ crops: 2, cropFallbacks: 2 });
+    expect(g.symptom.calls).toHaveLength(5);
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', image: { sha256: imageRefFor(detail).sha256 } });
+  });
+
   // The relational question, as the brain asked it in the acceptance run.
   const pagination = "Is the upper number in 'Showing X–Y of Z' larger than Z?";
   const shot = (png: Buffer) => ({ png, ref: imageRefFor(png) });
@@ -901,6 +937,20 @@ describe('repro helpers', () => {
     expect(symptomCrop({ left: 1200, top: 700, width: 40, height: 20 }, { width: 1280, height: 720 })).toEqual({
       left: 640,
       top: 360,
+      width: 640,
+      height: 360,
+    });
+    // A large element: twice its width and three times its height, centred on it.
+    expect(symptomCrop({ left: 900, top: 500, width: 400, height: 150 }, { width: 1920, height: 1080 })).toEqual({
+      left: 700,
+      top: 350,
+      width: 800,
+      height: 450,
+    });
+    // Near the top left corner: the minimum size, clamped to the image.
+    expect(symptomCrop({ left: 10, top: 10, width: 20, height: 20 }, { width: 1920, height: 1080 })).toEqual({
+      left: 0,
+      top: 0,
       width: 640,
       height: 360,
     });
