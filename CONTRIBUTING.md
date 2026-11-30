@@ -307,6 +307,94 @@ flowchart LR
 
 This keeps parallel work rebasing onto one agreed contract instead of several competing ones.
 
+## Working with Claude Code
+
+The repo ships project settings for [Claude Code](https://code.claude.com/docs/en/settings) sessions in `.claude/`. They let routine commands run without a permission prompt and block the dangerous ones.
+
+| File | What it does |
+|---|---|
+| `.claude/settings.json` | Allow list, ask list and deny list (below), and the two hooks |
+| `.claude/hooks/permission-request.mjs` | Answers prompts a static list can't. It allows the allow list's commands in compound form (`pnpm lint && pnpm test`, `git log \| head`). It denies the dangerous patterns however they are spelled (quotes, `bash -c`, `$(…)`). Everything else gets the normal prompt |
+| `.claude/hooks/notify-boss.mjs` | Optional: posts a small event when a session waits at a prompt. Sends nothing unless `ROVER_BOSS_WEBHOOK_URL` is set |
+
+```mermaid
+flowchart LR
+  C[Tool call] --> D{Deny list}
+  D -- match --> X[Blocked]
+  D -- no --> A{Allow list}
+  A -- match --> R[Runs]
+  A -- no --> H{PermissionRequest hook}
+  H -- allow --> R
+  H -- deny + reason --> X
+  H -- no decision --> P[Prompt] --> N[Notification hook]
+```
+
+### What runs without a prompt
+
+| Allowed | Examples |
+|---|---|
+| Install, build, checks | `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm knip`, `pnpm docs:*`, `pnpm gate:*` (not `gate:osv`) |
+| One package | `pnpm --filter @roverqa/<PACKAGE> test`, `… exec vitest run`, `… exec playwright test` |
+| Local git | `status`, `diff`, `log`, `show`, `add`, `commit`, `fetch`, `switch -c`, `checkout -b`, `rebase origin/main`, `merge origin/main` |
+| Pushing | `git push -u origin claude/<BRANCH>` only |
+| GitHub CLI | `gh pr view/diff/checks/create/edit/comment/list`, `gh run list/view`, `gh issue view/list` |
+| Docker, read-only | `docker compose ps`, `logs`, `config --services` (plain `config` prints secrets, so it prompts) |
+
+### What is always blocked
+
+> [!WARNING]
+> Sessions never merge to `main` and never release: a maintainer does both. The deny list holds even if an allow rule is too wide.
+
+| Blocked | Why |
+|---|---|
+| Force pushes (`--force`, `-f`, `--force-with-lease`, `+ref`, `--mirror`), any push to `main`, `git reset --hard origin/main` | They rewrite shared history or throw away work |
+| `gh pr merge`, `gh release`, `gh workflow run`, `gh repo delete`, `gh api` DELETE | Merging, releasing and deleting are for maintainers |
+| Reading `.env*`, `*.key`, `*.pem` and the maintainer's secrets directory | Secrets stay out of the transcript |
+| `curl …` or `wget …` piped into a shell | Downloaded scripts get read before they run |
+| `rm -r` outside the working tree, or of the whole tree | Only paths inside the repository can be deleted |
+
+`git add -f` and `git push --no-verify` always ask first. Anything not listed prompts as usual.
+
+### Override settings for yourself
+
+1. Create `.claude/settings.local.json` (git ignores it) with the rules you want on top of the project's (any shell):
+
+   ```json
+   {
+     "permissions": {
+       "allow": ["Bash(<COMMAND> *)"]
+     }
+   }
+   ```
+
+   - `<COMMAND>`: the command to allow, e.g. `bash e2e/run.sh`. Lists merge with the project's, and the project's deny list still wins.
+
+2. Check it works (bash, repo root): the hook tests pass and the file is ignored.
+
+   ```bash
+   pnpm hooks:test && git check-ignore .claude/settings.local.json
+   ```
+
+   The last line prints `.claude/settings.local.json`.
+
+### Get notified when a session waits
+
+The notification hook is off unless you set the variables. Nothing leaves your machine without them.
+
+| Variable | Meaning |
+|---|---|
+| `ROVER_BOSS_WEBHOOK_URL` | Where to POST `{event: "permission_wait", session, repo, branch, message}`. `https://`, or `http://` to localhost only |
+| `ROVER_BOSS_WEBHOOK_TOKEN` | Optional: sent as `Authorization: Bearer <TOKEN>` |
+
+The message is cut to 500 characters, and anything that looks like a token or key is replaced by `[redacted]`. The hook gives up after 5 seconds, prints nothing and never fails the session.
+
+| Problem | Fix |
+|---|---|
+| A routine command still prompts | It isn't on the allow list in this exact form. Run it in the listed form, or add it to `.claude/settings.local.json`. |
+| `Force pushes are blocked in this repo` (or another deny reason) | Do what the reason says. A maintainer handles merges, releases and history rewrites. |
+| No webhook event arrives | Check that `ROVER_BOSS_WEBHOOK_URL` is set where Claude Code runs and uses `https://`. The hook fires only after a prompt has waited a few seconds. |
+| `pnpm hooks:test` fails after you change `.claude/settings.json` | An allow rule overlaps the deny list, or the hook doesn't allow a new allow rule. Update `.claude/hooks/permission-request.mjs` to match. |
+
 ## Public repo, generic content
 
 This repository is public and must stay generic.
