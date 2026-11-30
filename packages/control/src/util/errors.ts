@@ -31,6 +31,12 @@ export class ControlError extends Error {
   }
 }
 
+/** A setup mistake that stops control (or one of its CLIs) from starting. The message is the user-facing line, fix included. */
+export class StartupError extends Error {}
+
+/** A wrong command-line flag: the CLI prints it with its usage and exits 2. */
+export class UsageError extends StartupError {}
+
 export const notFound = (what: string, id: string) => new ControlError('not_found', `${what} ${id} not found`);
 export const badRequest = (message: string, details?: unknown) => new ControlError('bad_request', message, details);
 export const conflict = (message: string, details?: unknown) => new ControlError('conflict', message, details);

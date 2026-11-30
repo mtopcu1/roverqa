@@ -48,6 +48,7 @@ import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
 import { type Clock, systemClock } from './util/clock.js';
+import { StartupError } from './util/errors.js';
 import { logLifecycle } from './util/lifecycle-log.js';
 import { PeriodicTasks } from './util/periodic.js';
 import { AgentHub } from './ws/hub.js';
@@ -465,7 +466,10 @@ export function lockDataDir(dir: string): DataDirLock {
     stale.db.close();
     heldLocks.delete(key);
   }
-  const inUse = () => new Error(`data dir ${dir} is in use by another control process (lock ${file})`);
+  const inUse = () =>
+    new StartupError(
+      `data dir ${dir} is in use by another control process (lock ${file}). Stop the other control (only one may use a data dir), then start again.`,
+    );
   if (heldLocks.has(key)) throw inUse();
   const db = new Database(file, { timeout: 0 });
   try {
@@ -503,6 +507,6 @@ function blobLimits(opts: ControlOptions, env: NodeJS.ProcessEnv): BlobLimits {
 
 function gbFromEnv(name: string, raw: string | undefined, fallback: number): number {
   const gb = raw === undefined || raw.trim() === '' ? fallback : Number(raw);
-  if (!Number.isFinite(gb) || gb < 0) throw new Error(`${name} must be a number of GB (0 = no limit), got "${raw}"`);
+  if (!Number.isFinite(gb) || gb < 0) throw new StartupError(`${name} must be a number of GB (0 = no limit), got "${raw}"`);
   return Math.round(gb * 1024 ** 3);
 }

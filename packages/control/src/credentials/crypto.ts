@@ -3,6 +3,7 @@
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseSecretRef } from '@roverqa/shared';
+import { StartupError } from '../util/errors.js';
 
 export const KEY_ENV = 'ROVER_SECRET_KEY';
 export const KEY_FILE_ENV = 'ROVER_SECRET_KEY_FILE';
@@ -11,7 +12,7 @@ then set it as ${KEY_ENV}=<key> (or put it in a file outside the data dir and se
 Keep it: without it the stored secrets can't be read.`;
 
 /** Thrown when no usable key is configured, or the key doesn't match the database. Message is user-facing. */
-export class SecretKeyError extends Error {}
+export class SecretKeyError extends StartupError {}
 
 const VERSION = 1;
 const NONCE = 12;

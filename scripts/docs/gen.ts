@@ -128,9 +128,9 @@ function cli(): string {
   const sources: { file: string; line: RegExp }[] = [
     { file: 'packages/agent/src/cli.ts', line: /^\s+(roverqa-agent [a-z].*)$/gm },
     { file: 'packages/host/src/cli.ts', line: /^\s+(roverqa-host(?: .*)?)$/gm },
-    { file: 'packages/control/src/cli/start.ts', line: /Usage: (control [a-z-]+.*?)['"]\)/g },
-    { file: 'packages/control/src/cli/seed.ts', line: /Usage: (control [a-z-]+.*?)['"]\)/g },
-    { file: 'packages/control/src/cli/rebuild-map.ts', line: /Usage: (control [a-z-]+.*?)['"]\)/g },
+    { file: 'packages/control/src/cli/start.ts', line: /Usage: (control [a-z-]+.*?)['"][);]/g },
+    { file: 'packages/control/src/cli/seed.ts', line: /Usage: (control [a-z-]+.*?)['"][);]/g },
+    { file: 'packages/control/src/cli/rebuild-map.ts', line: /Usage: (control [a-z-]+.*?)['"][);]/g },
   ];
   const rows: string[][] = [];
   for (const { file, line } of sources) {
