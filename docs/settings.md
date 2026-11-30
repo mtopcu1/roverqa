@@ -189,7 +189,7 @@ The dashboard follows these rules in every theme:
 curl -s "<CONTROL_URL>/api/v1/settings/secrets" -H "authorization: Bearer <API_TOKEN>" | jq '.[] | {name, hint, used_by}'
 ```
 
-You should see each secret with a masked `hint` (`••••<last 4>`) and `used_by` (e.g. `Brain (Claude)`). There is never a `value` field. **Settings → Health** shows the Claude token row as `ok` once it validated.
+You should see each secret with a masked `hint` (`••••<last 4>`) and `used_by` (e.g. `Brain (Claude)`). There is never a `value` field. **Settings → Health** shows the Claude token row as `ok` once it validated. The compose stack's control has no Claude CLI, so there the row stays `unknown` ("not validated (no claude CLI on control…)"): agents validate the token at job start.
 
 ## Troubleshooting
 

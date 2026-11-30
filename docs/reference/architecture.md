@@ -86,7 +86,7 @@ Config never holds a value, only a ref: `secret:NAME` (control's store) or `env:
 
 ## Dashboard API
 
-The route table `API_ROUTES` in `shared/src/api.ts` drives control's handlers, the dashboard client and `packages/shared/openapi.json`. All routes are under `/api/v1`. They cover auth and tokens, projects/personas/credentials/settings, runs/jobs/sessions/steps, agents, map (snapshot, screen detail, observations, corrections, uncertain pairs, recompute), findings, usage (records + chart summary), blobs, and the SSE live feed (`LiveEvent`).
+The route table `API_ROUTES` in `shared/src/api.ts` drives control's handlers, the dashboard client and `packages/shared/openapi.json`. All routes are under `/api/v1`, except Connect GitHub, under `/api/github`. They cover auth and tokens, projects/personas/credentials/settings, runs/jobs/sessions/steps, agents, map (snapshot, screen detail, observations, corrections, uncertain pairs, recompute), findings, usage (records + chart summary), blobs, and the SSE live feed (`LiveEvent`).
 
 ## Fixtures
 

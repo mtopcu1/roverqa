@@ -118,7 +118,7 @@ flowchart LR
 ## Check it works
 
 ```bash
-docker compose -f deploy/docker-compose.yml ps && docker compose -f deploy/docker-compose.yml logs bootstrap agent | tail -n 20
+docker compose -f deploy/docker-compose.yml ps -a && docker compose -f deploy/docker-compose.yml logs bootstrap agent | tail -n 20
 ```
 
 You should see `control`, `taskboard`, `taskboard-verify` and `agent` as `healthy`, `bootstrap` exited with code 0, and in the logs:
@@ -301,10 +301,10 @@ Use the compose file you started with. Check it works: `curl -s http://localhost
 
 ## Uninstall
 
-Stop everything and delete the data, the images and the repo (bash, in the repo). This deletes all runs, maps and secrets:
+Stop everything and delete the data, the images and the repo (bash, in the repo). This deletes all runs, maps and secrets. Agent containers aren't part of the compose project, and a running job's agent keeps running when the supervisor stops, so the command removes them first:
 
 ```bash
-docker compose -f deploy/app-inside-agent.yml down -v --rmi all && cd .. && rm -rf roverqa
+docker ps -aq --filter label=io.roverqa.kind=agent | xargs -r docker rm -f && docker compose -f deploy/app-inside-agent.yml down -v --rmi all && cd .. && rm -rf roverqa
 ```
 
 Use the compose file you started with. Check it works: `docker ps -a --filter label=io.roverqa.kind=agent` lists nothing. Base images (`node`, Playwright) and one unnamed volume can stay: `docker image prune -a` and `docker volume prune` remove unused ones, machine-wide.
