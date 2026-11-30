@@ -35,8 +35,6 @@ flowchart LR
 | Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. To act now, use **Re-run repro** or **Dismiss** on the finding. On the Map it is under **Not reproduced**. |
 | Sync | Every 10 minutes, and when you open **Findings**, Rover reads its issues' labels and state. |
 
-<img src="images/findings.png" width="800" alt="Findings page: a confirmed finding with its three repro attempts and the GitHub issue it became">
-
 Open a filed finding, follow it to its GitHub issue:
 
 <a href="images/demo-finding-to-issue.mp4"><img src="images/demo-finding-to-issue.gif" width="800" alt="Clip: a filed finding with its lifecycle, then the GitHub issue Rover filed for it"></a>
@@ -185,8 +183,6 @@ flowchart LR
 
 Rover tries the cheapest layer first and stops at the first one that confirms. The finding shows the winning layer as a badge, the short path, and the full recorded path below it:
 
-<img src="images/finding-repro.png" width="800" alt="A confirmed finding: its repro layer badge, the short repro path and the full recorded path below it">
-
 <a href="images/demo-repro.mp4"><img src="images/demo-repro.gif" width="800" alt="Clip: a confirmed finding, its repro layer badge and direct path, then the full recorded path opened"></a>
 
 | Badge | Layer | What the short path is |
@@ -254,8 +250,6 @@ Control builds the PDF on request and keeps the newest 16 in memory, keyed by a 
 ## Follow the pipeline
 
 Every finding goes through the same pipeline: triage, repro, the shortest-path layers, filing. **Queue** shows what runs now and what comes next; **Watch live** shows one repro as it happens.
-
-<img src="images/queue.png" width="800" alt="Queue page: running and queued repro jobs with their stage, layer and attempt">
 
 <a href="images/demo-queue.mp4"><img src="images/demo-queue.gif" width="800" alt="Clip: the Queue page, repro jobs running now and the ones waiting, row by row"></a>
 
