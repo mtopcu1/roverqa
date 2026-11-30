@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { seesChips, shotFor } from '../data/derive.js';
 import { fmtClock, showCredRefs, stepLabel, stepTiming, substepText, toolCall, visibleSubsteps } from '../data/format.js';
 import { useApi, useProjectId, useQ } from '../data/hooks.js';
-import { BlobImg, Card, Empty } from './ui.js';
+import { BlobImg, Card, chipToggle, Empty } from './ui.js';
 
 function ShotCard({ step, subIndex }: { step: Step | null; subIndex: number | null }) {
   const api = useApi();
@@ -22,20 +22,10 @@ function ShotCard({ step, subIndex }: { step: Step | null; subIndex: number | nu
         <span className="secondary">{step.screen_at_capture.name ?? 'Unknown screen'}</span>
         <span style={{ flex: 1 }} />
         <span className="chips">
-          <button
-            type="button"
-            className={`chip ${view === 'action' ? 'active' : ''}`}
-            onClick={() => setView('action')}
-            data-testid="shot-view-action"
-          >
+          <button type="button" {...chipToggle(view === 'action')} onClick={() => setView('action')} data-testid="shot-view-action">
             Action
           </button>
-          <button
-            type="button"
-            className={`chip ${view === 'after' ? 'active' : ''}`}
-            onClick={() => setView('after')}
-            data-testid="shot-view-after"
-          >
+          <button type="button" {...chipToggle(view === 'after')} onClick={() => setView('after')} data-testid="shot-view-after">
             After
           </button>
         </span>
@@ -191,6 +181,7 @@ export function StepList({
                       type="button"
                       key={x.index}
                       className={`sub ${x.kind === 'action' && x.index === subIndex ? 'selected' : ''} ${x.status === 'failed' || x.kind === 'error' ? 'err' : ''}`}
+                      aria-current={x.kind === 'action' && x.index === subIndex ? 'true' : undefined}
                       onClick={() => {
                         if (x.kind === 'action') onSelect(s.id, x.index);
                       }}

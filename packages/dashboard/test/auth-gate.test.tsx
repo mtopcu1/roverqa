@@ -23,6 +23,21 @@ function api(getMe: () => Promise<unknown>): Api {
   } as unknown as Api;
 }
 
+/** Control answers 401 to getMe (signed out); login does what `login` does. */
+function signedOut(login: () => Promise<unknown>): Api {
+  return {
+    mode: 'api',
+    call: async (op: string) => {
+      if (op === 'getMe') throw new ApiRequestError(401, 'unauthorized', 'Sign in first');
+      if (op === 'login') return login();
+      throw new ApiRequestError(404, 'not_found', `${op} not stubbed`);
+    },
+    blobUrl: () => '',
+    subscribe: () => () => {},
+    now: () => Date.now(),
+  } as unknown as Api;
+}
+
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -76,6 +91,35 @@ describe('AuthGate', () => {
     await act(async () => retry.click());
     await act(async () => vi.advanceTimersByTime(20));
     expect(calls).toBe(2);
+  });
+
+  it('the sign-in form is a named main region with a heading, and focuses the password', async () => {
+    await render(signedOut(async () => ({ ok: true })));
+    await flush();
+    expect(host.querySelector('main h1')?.textContent).toMatch(/Sign in/);
+    expect(host.querySelector('main form')).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('input[type="password"]'));
+  });
+
+  it('a wrong password is announced and marks the field invalid', async () => {
+    await render(
+      signedOut(async () => {
+        throw new ApiRequestError(401, 'unauthorized', 'Wrong password');
+      }),
+    );
+    await flush();
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    expect(input.getAttribute('aria-invalid')).not.toBe('true');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'nope');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    await flush();
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toMatch(/Wrong password/);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe(alert?.id);
   });
 
   it('renders the app once signed in', async () => {
