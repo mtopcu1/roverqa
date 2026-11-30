@@ -1,6 +1,6 @@
 // Agent scoping: an agent may only write to and read from its own jobs. Another agent's token (or an agent whose
 // target app hijacked it) must not plant steps, findings, sessions or usage in someone else's job, nor read its memory.
-import type { AgentMessage, AgentSession, ControlMessage, Step, SuspectReport, UsageRecord } from '@roverqa/shared';
+import type { AgentMessage, AgentSession, ControlMessage, RpcParams, Step, SuspectReport, UsageRecord } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedFixtures } from '../src/seed.js';
 import { AgentScope } from '../src/ws/scope.js';
@@ -281,6 +281,51 @@ describe('agent scoping', () => {
 
     await victim.close();
     await rogue.close();
+  });
+
+  it("refuses project-wide writes and reads once the agent's job in that project has ended", async () => {
+    await startDiscoveryRun();
+    const agent = new FakeAgent({ url: srv.url, token: srv.agentToken, name: 'scoped' });
+    await agent.connect();
+    const a = await jobOf(agent);
+    agent.durable('job.accepted', { job_id: a.job.id });
+    await agent.acked(agent.durable('session.started', { session: session('ses_scoped0001', a.job.id, agent.agentId!) }));
+
+    const db = srv.control.db;
+    let now = Date.now();
+    const scope = new AgentScope(db, () => now);
+    const refused = /is not part of this agent's jobs/;
+    const P = a.job.project_id;
+    const observation = { project_id: P, session_id: 'ses_scoped0001' };
+    const durable = (type: string, payload: unknown) => () => scope.durable(agent.agentId!, { type, payload } as unknown as AgentMessage);
+    const identify = () =>
+      scope.rpc(agent.agentId!, 'screen.identify', { observation, predicted_screen_id: null } as unknown as RpcParams<'screen.identify'>);
+    const projectUsage = { records: [{ ...usage(a, agent.agentId!), job_id: null }] };
+    const jobUsage = { records: [usage(a, agent.agentId!)] };
+
+    // While the job runs, all of these are the agent's own.
+    expect(durable('observation', { observation })).not.toThrow();
+    expect(durable('usage', projectUsage)).not.toThrow();
+    expect(identify).not.toThrow();
+
+    // The job ends.
+    db.prepare("UPDATE jobs SET status = 'completed', ended_at = ? WHERE id = ?").run(new Date(now).toISOString(), a.job.id);
+
+    // Right after: the agent's outbox may still hold messages it wrote during the job, so durables are kept; a live
+    // call (RPC) about the project is refused at once.
+    now += 60_000;
+    expect(durable('observation', { observation })).not.toThrow();
+    expect(durable('usage', projectUsage)).not.toThrow();
+    expect(identify).toThrow(refused);
+
+    // Long after: project-wide durables are refused too. Usage of the agent's own (ended) job is still accounted.
+    now += 24 * 60 * 60_000;
+    expect(durable('observation', { observation })).toThrow(refused);
+    expect(durable('usage', projectUsage)).toThrow(refused);
+    expect(identify).toThrow(refused);
+    expect(durable('usage', jobUsage)).not.toThrow();
+
+    await agent.close();
   });
 
   it("refuses an agent that claims another agent's id with the same token", async () => {

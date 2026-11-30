@@ -103,7 +103,7 @@ export class AgentHub implements AgentLink {
 
   constructor(private d: HubDeps) {
     d.runs.link = this;
-    this.scope = new AgentScope(d.db);
+    this.scope = new AgentScope(d.db, () => d.clock.now().getTime());
     this.rpcHandlers = rpcHandlers(d);
     this.markAllOffline();
   }
