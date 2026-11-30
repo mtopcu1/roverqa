@@ -1,6 +1,6 @@
 {
   "name": "@roverqa/agent",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Rover QA agent: brain runner (claude -p), MCP server, Midscene runtime, control client.",

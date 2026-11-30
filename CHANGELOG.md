@@ -2,6 +2,30 @@
 
 What changed in each Rover QA release, newest first. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version (0.2.0) can change behaviour or settings, so read its notes before you upgrade. Images: `ghcr.io/mtopcu1/roverqa/{control,agent,host}:<VERSION>`.
 
+## 0.1.0 (2026-11-30)
+
+
+### Bug fixes
+
+* **agent:** change symptom check uses the screen after the first try ([#719](https://github.com/mtopcu1/roverqa/issues/719)) ([095d4ff](https://github.com/mtopcu1/roverqa/commit/095d4ff86a9ccf0ee8bbcde749feaf6980384aee))
+* **agent:** tool errors send the brain a message, not a stack trace ([#689](https://github.com/mtopcu1/roverqa/issues/689)) ([c780aec](https://github.com/mtopcu1/roverqa/commit/c780aec8c157014d89986edb87d418c7459b20eb))
+* **control:** health checks key on the secret name, not a hash of the token ([#711](https://github.com/mtopcu1/roverqa/issues/711)) ([987769b](https://github.com/mtopcu1/roverqa/commit/987769bf86d81e5fca4eb868995cc767066cf9f2))
+* **control:** usage counts the paid calls the vision health check makes ([#688](https://github.com/mtopcu1/roverqa/issues/688)) ([26d78ae](https://github.com/mtopcu1/roverqa/commit/26d78ae6665f7ca0c12af9bd7bdaa50a8dfebc93))
+
+
+### Performance
+
+* **control:** an act step regroups only the flows it changed, not every flow of the project ([#639](https://github.com/mtopcu1/roverqa/issues/639)) ([4b8e6e6](https://github.com/mtopcu1/roverqa/commit/4b8e6e62c98a154a3ae97ae534fd0dbab068b571))
+
+
+### Documentation
+
+* **docs:** a README tour from launching a run to usage ([#718](https://github.com/mtopcu1/roverqa/issues/718)) ([1bc4fa5](https://github.com/mtopcu1/roverqa/commit/1bc4fa512cd8b86fbea68e9cfcb0afc6b28636bc))
+* **docs:** new demo stills and clips for 0.1.0 ([#725](https://github.com/mtopcu1/roverqa/issues/725)) ([12bd903](https://github.com/mtopcu1/roverqa/commit/12bd903faafac0b43d713d0a58090272f97e3f42))
+* **docs:** PR titles, release flow and the squash commit format ([#706](https://github.com/mtopcu1/roverqa/issues/706)) ([e227e49](https://github.com/mtopcu1/roverqa/commit/e227e49c80141f1e2e1ff4bd60fdaa6ef96f200c))
+* **docs:** SECURITY.md links the private vulnerability report form ([#696](https://github.com/mtopcu1/roverqa/issues/696)) ([f537de5](https://github.com/mtopcu1/roverqa/commit/f537de5c2a818efe9d2ead1fb34d0f58536e8f5a))
+* **docs:** the demo recorder covers launch, agent view, personas, queue, repro and usage ([#716](https://github.com/mtopcu1/roverqa/issues/716)) ([462515a](https://github.com/mtopcu1/roverqa/commit/462515a4735d371b306a7218a2bc0c9c138e2eb9))
+
 ### 0.1.0 at a glance: what Rover QA can do (M1 stable)
 
 The first release. Rover QA runs AI agents that use your web app the way a person does, and files the bugs they can reproduce as GitHub issues.
