@@ -1,6 +1,6 @@
 {
   "name": "roverqa",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "A vision-only AI tester with memory that explores your app like a user and reports bugs as GitHub issues.",
