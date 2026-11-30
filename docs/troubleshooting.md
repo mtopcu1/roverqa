@@ -104,7 +104,8 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 
 | Symptom | Fix |
 |---|---|
-| `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name. Use the IP ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
+| `fetch failed (getaddrinfo ENOTFOUND <GPU_HOST>)` | The containers can't resolve that name. Use the IP ([vision-model-setup.md](vision-model-setup.md#troubleshooting)). |
+| `fetch failed (connect ECONNREFUSED <HOST>:<PORT>)` | Nothing listens there. Check that the vision server runs and that the endpoint's base URL has its port. |
 | `401` from the vision endpoint | The key isn't in **Settings → Secrets**, or the endpoint doesn't point at it. |
 | `402 … requires more credits` | Top up the hosted account. |
 | `429 … rate-limited upstream` | The provider is busy; Rover retries. |
