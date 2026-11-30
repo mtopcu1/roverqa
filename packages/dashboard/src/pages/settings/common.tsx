@@ -1,11 +1,12 @@
 // Shared pieces of the Settings section: the page frame with its sub-nav, section cards, copy buttons and the
 // secret reference picker.
-import { type ReactNode, useEffect, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { NavLink } from 'react-router';
 import { ErrorNote, PageHead } from '../../components/ui.js';
+import { ApiRequestError, type FieldError } from '../../data/api.js';
 import type { Tone } from '../../data/derive.js';
 import { useQ } from '../../data/hooks.js';
-import { secretNameOf } from '../../data/settings-view.js';
+import { fieldSummary, plainFieldMessage, secretNameOf } from '../../data/settings-view.js';
 
 const SECTIONS = [
   ['health', 'Health'],
@@ -159,6 +160,32 @@ export function SecretRefSelect({ value, onChange, label }: { value: string; onC
   );
 }
 
+/** One form's rejected fields (from control's 400) and the labels its fields registered under their API paths. */
+interface FieldScopeValue {
+  fields: readonly FieldError[];
+  labels: Map<string, string>;
+}
+const FieldScopeContext = createContext<FieldScopeValue | null>(null);
+
+/**
+ * Wraps one form: a field with a `path` that control rejected in `error` is marked with the reason, and the form's
+ * SaveRow names the rejected fields by their labels instead of their API paths.
+ */
+export function FieldScope({ error, children }: { error: unknown; children: ReactNode }) {
+  const labels = useRef(new Map<string, string>()).current;
+  const fields = error instanceof ApiRequestError ? error.fields : [];
+  return <FieldScopeContext.Provider value={{ fields, labels }}>{children}</FieldScopeContext.Provider>;
+}
+
+/** The rejection of the field at `path` in the enclosing FieldScope, registering its label for the summary. */
+function useFieldError(path: string | undefined, label: string): string | null {
+  const scope = useContext(FieldScopeContext);
+  if (!path || !scope) return null;
+  scope.labels.set(path, label);
+  const f = scope.fields.find((x) => x.path === path);
+  return f ? plainFieldMessage(f.message) : null;
+}
+
 /**
  * Save button with a short "Saved" confirmation and the mutation error. The confirmation sits in a status region that is
  * always there (a live region added together with its text is often not read) and the error is an alert. With nothing
@@ -179,6 +206,8 @@ export function SaveRow({
   error: unknown;
   children?: ReactNode;
 }) {
+  const scope = useContext(FieldScopeContext);
+  const summary = scope ? fieldSummary(error, scope.labels) : null;
   return (
     <>
       <div className="row section-actions">
@@ -197,7 +226,7 @@ export function SaveRow({
           {saved && !dirty ? 'Saved' : ''}
         </span>
       </div>
-      <ErrorNote error={error} />
+      <ErrorNote error={summary ?? error} />
     </>
   );
 }
@@ -223,6 +252,8 @@ export function NumField({
   placeholder,
   nullable,
   hint,
+  path,
+  name,
 }: {
   label: string;
   value: number | null;
@@ -234,13 +265,21 @@ export function NumField({
   placeholder?: string;
   nullable?: boolean;
   hint?: ReactNode;
+  /** The value's dotted path in the save request (`usage_caps.run_max_vision_calls`): marks it when control rejects it. */
+  path?: string;
+  /** The field's name in an error summary when `label` alone is ambiguous on the page ("Vision calls per run"). */
+  name?: string;
 }) {
+  const rejected = useFieldError(path, name ?? label);
+  const errorId = useId();
   return (
     <label className="field">
       {label}
       <input
         className="input"
         type="number"
+        aria-invalid={rejected ? true : undefined}
+        aria-describedby={rejected ? errorId : undefined}
         min={min}
         max={max}
         step={step}
@@ -252,6 +291,11 @@ export function NumField({
           onChange(max !== undefined && n > max ? max : n);
         }}
       />
+      {rejected && (
+        <span id={errorId} className="field-hint c-danger">
+          {rejected}
+        </span>
+      )}
       {hint && <span className="field-hint">{hint}</span>}
     </label>
   );

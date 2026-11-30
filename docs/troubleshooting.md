@@ -184,7 +184,12 @@ Same for all three modes:
 | A page says **Couldn't load …** with the reason and **Retry** | Control answered with an error or didn't answer. Press **Retry**; if it fails again, read control's log: `docker compose -f deploy/docker-compose.yml logs control`. The page never shows "no data" for a failed request. |
 | The window says **Cannot reach control.** with **Retry** | Control's first answer was an error, not a login prompt: control is down, restarting, or a proxy in front of it fails. Check `docker compose -f deploy/docker-compose.yml logs control`, then press **Retry**. |
 | The login form comes back while you work, on any page | Your session ended: it expired, you signed out in another tab, or control restarted with a new secret key. Sign in again; the page you were on stays open. |
-| A red note under a button, e.g. `stopRun failed with HTTP 500` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. |
+| A red note under a button, e.g. `internal error (ref 01J…)` | That action failed; nothing changed. The note gives control's reason. Fix it, then press the button again. For an `internal error`, look up the ref in control's log. |
+| `Control did not answer (HTTP 502 from a proxy)` | A reverse proxy answered because control is down or restarting. Check `docker compose -f deploy/docker-compose.yml ps` and control's log, then retry. |
+| `Got a web page instead of control's answer` | A proxy or login page in front of control answered. Open the dashboard on control's address, or let the proxy forward `/api`. Reload, then check that your last change was saved. |
+| `Control's answer didn't match this dashboard version: reload the page.` | The page is older than control (control was updated). Reload the page. |
+| **Settings** marks a field red and **Not saved. Check the marked fields** | Control refused that value. Change the marked field as its note says, then press **Save** again. |
+| Deleting a secret says **Still used by …** and offers **Delete anyway** | Config still refers to the secret. Pick another secret in those settings first, or press **Delete anyway**: they then fail until you pick another one. |
 | **Something went wrong** with an error message instead of a page | The page hit a bug while drawing. Press **Back to Overview** or **Reload**, and report the message shown. |
 | A button you expect is missing (**Stop run**, **Export**, **Run doctor**, …) | It shows only when it can work: a run is going, the map has screens, the host is connected. With no project, the sidebar shows **Create a project** instead of **Launch**. |
 

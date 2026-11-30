@@ -12,6 +12,7 @@ import {
   type VisionHealth,
 } from '@roverqa/shared';
 import type { z } from 'zod';
+import { ApiRequestError } from './api.js';
 import type { Tone } from './derive.js';
 import { fmtSpan, toMs } from './format.js';
 
@@ -61,6 +62,53 @@ const KIND_LABEL: Record<SecretMeta['kind'], string> = { api_key: 'API key', tok
 export function secretUsage(s: Pick<SecretMeta, 'kind' | 'used_by'>): string {
   const uses = [...new Set(s.used_by.map((u) => u.label))];
   return `${KIND_LABEL[s.kind]} · ${uses.length ? `used by ${uses.join(', ')}` : 'not used yet'}`;
+}
+
+/**
+ * Control refused a delete because config still uses the secret (409): what uses it, in dashboard words. Null for any
+ * other failure (a network blip, a server error), which says nothing about its use and must never lead to a forced delete.
+ */
+export function secretInUse(error: unknown): string | null {
+  if (!(error instanceof ApiRequestError) || error.status !== 409) return null;
+  const d = error.details;
+  const usedBy = d && typeof d === 'object' && 'used_by' in d && Array.isArray(d.used_by) ? d.used_by : [];
+  const labels = [
+    ...new Set(
+      usedBy.flatMap((u: unknown) => (u && typeof u === 'object' && 'label' in u && typeof u.label === 'string' ? [u.label] : [])),
+    ),
+  ];
+  const what = labels.length ? `Still used by ${labels.join(', ')}.` : 'Still in use.';
+  return `${what} Delete anyway removes it; what uses it then fails until you pick another secret there.`;
+}
+
+const BOUND_WORDS = new Map([
+  ['<=', 'At most'],
+  ['<', 'Less than'],
+  ['>=', 'At least'],
+  ['>', 'More than'],
+]);
+
+/** Control's validation text for one field ("Too big: expected number to be <=100") in plain words ("At most 100"). */
+export function plainFieldMessage(message: string): string {
+  const bound = /expected \w+ to (?:be|have) ([<>]=?)\s*(-?[\d.]+)/.exec(message);
+  const words = BOUND_WORDS.get(bound?.[1] ?? '');
+  if (bound && words) return `${words} ${bound[2]}`;
+  if (/expected int\b/.test(message)) return 'Must be a whole number';
+  const text = message.replace(/^Invalid input:\s*/, '');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * The summary of a rejected save: each field by the label the form shows for it (`labels`: API path → label), not by its
+ * API path. Null when the error has no field details.
+ */
+export function fieldSummary(error: unknown, labels: ReadonlyMap<string, string>): string | null {
+  if (!(error instanceof ApiRequestError) || !error.fields.length) return null;
+  const parts = error.fields.map((f) => {
+    const label = labels.get(f.path) ?? f.path;
+    return label ? `${label}: ${plainFieldMessage(f.message)}` : plainFieldMessage(f.message);
+  });
+  return `Not saved. Check the marked fields: ${parts.join('; ')}`;
 }
 
 /** Is `name` a valid secret name (the contract's SecretName)? */

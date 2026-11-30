@@ -658,9 +658,9 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       const name = a.params!.name;
       const i = secrets.findIndex((x) => x.name === name);
       if (i < 0) notFound('secret');
-      const uses = secretUses(name);
-      if (uses.length && a.query?.force !== 'true')
-        throw new ApiRequestError(409, 'conflict', `${name} is still used by ${uses.map((u) => u.label).join(', ')}`);
+      const used = { used_by: secretUses(name) };
+      if (used.used_by.length && a.query?.force !== 'true')
+        throw new ApiRequestError(409, 'conflict', `${name} is still in use`, [], undefined, used);
       secrets.splice(i, 1);
       return { ok: true };
     },

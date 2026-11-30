@@ -66,6 +66,8 @@ export class ApiRequestError extends Error {
     readonly fields: FieldError[] = [],
     /** Control's id for the request; a server error shows it as "(ref …)" so it can be found in control's logs. */
     readonly requestId?: string,
+    /** The error body's `details` as control sent them, e.g. `used_by` of a secret or `github_status` of a GitHub failure. */
+    readonly details?: unknown,
   ) {
     const text = fields.length ? `${message}: ${fields.map((f) => (f.path ? `${f.path}: ${f.message}` : f.message)).join('; ')}` : message;
     super(requestId && status >= 500 ? `${text} (ref ${requestId})` : text);
@@ -83,12 +85,41 @@ function fieldErrors(details: unknown): FieldError[] {
   );
 }
 
-/** The error for a non-2xx answer: control's `ApiError` body when it sent one, else the bare status. */
-function responseError(op: OperationId, status: number, json: unknown): ApiRequestError {
+/**
+ * The error for a non-2xx answer: control's `ApiError` body when it sent one. Without one, the answer came from
+ * something in front of control (a reverse proxy's 502 while control restarts): say that, never the operation's name.
+ */
+function responseError(status: number, json: unknown): ApiRequestError {
   const parsed = ApiError.safeParse(json);
-  if (!parsed.success) return new ApiRequestError(status, status === 401 ? 'unauthorized' : 'internal', `${op} failed with HTTP ${status}`);
+  if (!parsed.success) {
+    if (status === 502 || status === 503 || status === 504)
+      return new ApiRequestError(
+        status,
+        'network',
+        `Control did not answer (HTTP ${status} from a proxy). Check that it is running, then retry.`,
+      );
+    if (status === 401) return new ApiRequestError(status, 'unauthorized', 'Sign in again (HTTP 401).');
+    return new ApiRequestError(
+      status,
+      'internal',
+      `Got HTTP ${status} without control's answer: a proxy may be in the way. Retry; if it repeats, check the dashboard's address.`,
+    );
+  }
   const { code, message, details, request_id } = parsed.data.error;
-  return new ApiRequestError(status, code, message, fieldErrors(details), request_id);
+  return new ApiRequestError(status, code, message, fieldErrors(details), request_id, details);
+}
+
+/** A 2xx answer that isn't what control sends: a page in front of control, or a dashboard older than control. */
+function contractError(op: OperationId, status: number, json: unknown, detail: string): ApiRequestError {
+  // The validation detail is for developers: the console keeps it, the user gets what to do.
+  console.warn(`${op}: response does not match the contract: ${detail}`);
+  return new ApiRequestError(
+    status,
+    'internal',
+    json === null || typeof json !== 'object'
+      ? "Got a web page instead of control's answer: a proxy or login page may be in the way. Reload the page; check that a change was saved."
+      : "Control's answer didn't match this dashboard version: reload the page.",
+  );
 }
 
 /** Fill `{name}` placeholders of an OpenAPI-style path. Throws on a missing parameter. */
@@ -148,12 +179,11 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
       }
       const text = await res.text();
       const json: unknown = text ? safeJson(text) : null;
-      if (!res.ok) throw responseError(op, res.status, json);
+      if (!res.ok) throw responseError(res.status, json);
       const schema = route.response as z.ZodType | null;
       if (!schema || !validate) return json as ApiResponse<typeof op>;
       const parsed = schema.safeParse(json);
-      if (!parsed.success)
-        throw new ApiRequestError(res.status, 'internal', `${op}: response does not match the contract: ${parsed.error.message}`);
+      if (!parsed.success) throw contractError(op, res.status, json, parsed.error.message);
       return parsed.data as ApiResponse<typeof op>;
     },
     blobUrl: (sha256) => `${base}/api/v1/blobs/${sha256}`,
