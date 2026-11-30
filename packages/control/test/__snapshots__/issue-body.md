@@ -39,7 +39,7 @@ The message under the Title field reads "{title} is required".
 **Checks**
 - Vision check (before vs after): "Does the dialog show the text "{title} is required" with literal curly braces?" → **yes** (1/1)
 - Act check: no act before the symptom (seen on the screen as it was)
-- Duplicates: none
+- Duplicates: 2 more reports of the same bug, merged into this one
 
 </details>
 
