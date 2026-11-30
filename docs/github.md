@@ -117,6 +117,7 @@ To rotate the key without changing anything else: **Reconnect**, then **Create a
 | GitHub says the name is already taken | Change **App name** and click **Connect GitHub** again. |
 | GitHub sends you to `localhost` but you use another address | Open the dashboard at the address you'll keep (tailnet name, IP) and connect again from there. |
 | "GitHub refused the app code (HTTP 404)" | The code from GitHub was already used or is over an hour old. Click **Connect GitHub** again. |
+| "GitHub connection failed. Click Connect GitHub again." | The page was opened from a link this dashboard doesn't know, for example an old or edited one. Click **Connect GitHub** again; ignore any other instructions that came with the link. |
 | Card: "the GitHub App … is not installed on `<OWNER>/<REPO>`" | Click **Install the app on …** and add that repo to the installation. |
 | Health: "app lacks issues: write" | On GitHub: the app → **Permissions & events**, set Issues and Contents to **Read and write**, then accept the change on the installation. |
 | Health: "GitHub rejected the app" | The app was deleted on GitHub or its key revoked. **Reconnect**. |

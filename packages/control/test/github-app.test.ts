@@ -54,8 +54,10 @@ async function setup() {
 }
 
 const location = (r: Response) => r.headers.get('location') ?? '';
-/** The message in a /settings/github?github_error=… redirect. */
-const errorOf = (r: Response) => new URLSearchParams(location(r).split('?')[1] ?? '').get('github_error') ?? '';
+/** The params of a /settings/github?github_error=… redirect. */
+const paramsOf = (r: Response) => new URLSearchParams(location(r).split('?')[1] ?? '');
+/** The short code in a /settings/github?github_error=… redirect: never prose, the dashboard words it. */
+const errorOf = (r: Response) => paramsOf(r).get('github_error') ?? '';
 
 describe('manifest', () => {
   it('asks for exactly issues: write, contents: write, metadata: read, with no webhook', () => {
@@ -122,6 +124,7 @@ describe('callback', () => {
       const r = await browser(`/api/github/app/callback?code=${code}${q}`, cookie ? { cookie } : {});
       expect(r.status).toBe(302);
       expect(location(r)).toMatch(/^\/settings\/github\?github_error=/);
+      expect(errorOf(r)).toMatch(/^[a-z_]+$/);
     };
     await bad('');
     await bad('&state=made-up');
@@ -142,7 +145,8 @@ describe('callback', () => {
   it('reports a refused code without storing anything', async () => {
     const { start, browser, secretNames } = await setup();
     const r = await browser(`/api/github/app/callback?code=code-used&state=${(await start()).body.state}`);
-    expect(errorOf(r)).toContain('GitHub refused the app code (HTTP 404)');
+    expect(errorOf(r)).toBe('refused');
+    expect(paramsOf(r).get('github_status')).toBe('404');
     expect(secretNames()).toEqual([]);
   });
 });
@@ -165,12 +169,12 @@ describe('install (setup) callback', () => {
   it('looks the installation up when GitHub sent none, and refuses a foreign id', async () => {
     const { browser, ctl, gh } = await connected();
     const foreign = await browser('/api/github/app/setup?installation_id=999');
-    expect(errorOf(foreign)).toContain('does not belong to rover-qa-test');
+    expect(errorOf(foreign)).toBe('foreign_installation');
     const r = await browser('/api/github/app/setup');
     expect(location(r)).toBe('/settings/github?github=connected');
     expect(ctl.secrets.resolve(`secret:${APP_SECRETS.installationId}`)).toBe('777');
     expect(gh.calls.some((c) => c.path === '/app/installations')).toBe(true);
-    expect((await browser('/api/github/app/setup', { cookie: null })).headers.get('location')).toContain('github_error');
+    expect(errorOf(await browser('/api/github/app/setup', { cookie: null }))).toBe('login');
   });
 });
 

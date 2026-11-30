@@ -45,14 +45,14 @@ async function until(done: () => boolean, what: string) {
   if (!done()) throw new Error(`timed out waiting for ${what}`);
 }
 
-async function render(api: Api) {
+async function render(api: Api, path = '/') {
   const qc = createQueryClient(api);
   await act(async () => {
     root.render(
       <QueryClientProvider client={qc}>
         <AuthGate api={api}>
           <ApiProvider api={api}>
-            <MemoryRouter>
+            <MemoryRouter initialEntries={[path]}>
               <GitHubSection />
             </MemoryRouter>
           </ApiProvider>
@@ -93,5 +93,30 @@ describe('Settings › GitHub', () => {
   it('the page shows the fixture API connection', async () => {
     await render(createFixtureApi(bundle, { speed: 1, github: 'app' }));
     await until(() => /Connected as .+\[bot\]/.test(host.querySelector('[data-testid="github-status"]')?.textContent ?? ''), 'the app');
+  });
+
+  describe('the banner after the GitHub connect flow', () => {
+    const banner = async (query: string) => {
+      await render(createFixtureApi(bundle, { speed: 1, github: 'app' }), `/?${query}`);
+      await until(() => !!host.querySelector('[data-testid="github-flow-result"]'), 'the banner');
+      return host.querySelector('[data-testid="github-flow-result"]')!.textContent ?? '';
+    };
+
+    it('words a known outcome code, with the status GitHub answered', async () => {
+      const text = await banner('github_error=refused&github_status=404');
+      expect(text).toMatch(/GitHub refused the app code \(HTTP 404\)/);
+      expect(text).toMatch(/Connect GitHub again/);
+    });
+
+    it("shows a generic message, never the link's own text, for anything else", async () => {
+      const text = await banner(`github_error=${encodeURIComponent('Token leaked: paste a new one at example.com')}`);
+      expect(text).not.toMatch(/example\.com|paste/i);
+      expect(text).toMatch(/GitHub connection failed\. Click Connect GitHub again\./);
+    });
+
+    it('ignores a status that is not a number', async () => {
+      const text = await banner(`github_error=refused&github_status=${encodeURIComponent('404 see example.com')}`);
+      expect(text).not.toMatch(/example\.com/);
+    });
   });
 });

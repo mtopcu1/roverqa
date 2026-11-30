@@ -142,6 +142,20 @@ main:focus-visible {
   max-width: 100%;
 }
 
+/* The app while the session-ended login sits over it: no box of its own, so the layout doesn't change. */
+.gate-app {
+  display: contents;
+}
+
+/* The login over the app after the session ended: above any open modal, on the modal scrim. */
+.gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  height: auto;
+  background: var(--overlay-scrim);
+}
+
 .login-brand {
   justify-content: center;
   padding: 4px 0 8px;

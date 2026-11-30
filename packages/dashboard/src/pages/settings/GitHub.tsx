@@ -27,6 +27,28 @@ function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'dan
   return { tone: 'neutral', label: 'Not connected', text: `Not connected${repo}` };
 }
 
+/** The connect flow's outcome codes (control's `github_error`, http/github-app.ts) in words. */
+const FLOW_ERRORS: Record<string, (status: string | null) => string> = {
+  expired: () => 'The GitHub sign-up link expired or was not started from this browser. Click Connect GitHub again.',
+  no_code: () => 'GitHub sent no app code. Click Connect GitHub again.',
+  unreachable: () => "Control could not reach GitHub to finish creating the app. Check control's network, then click Connect GitHub again.",
+  refused: (status) =>
+    `GitHub refused the app code${status ? ` (HTTP ${status})` : ''}; codes are single use and expire after an hour. Click Connect GitHub again.`,
+  incomplete: () => 'GitHub returned an incomplete app. Click Connect GitHub again.',
+  login: () => 'Log in to Rover QA, then open Settings → GitHub & issues again.',
+  install_expired: () => 'The install link expired. Reload and check the status.',
+  no_app: () => 'No GitHub App is connected. Click Connect GitHub.',
+  foreign_installation: () => 'That installation does not belong to the connected GitHub App. Install the app shown below.',
+  not_installed: () => 'The GitHub App is not installed yet. Install it, then reload.',
+  install_unreachable: () => 'Control could not reach GitHub to confirm the installation. Reload to try again.',
+};
+
+/** Only known codes are worded: the banner never shows text taken from the link itself. */
+function flowErrorText(code: string, status: string | null): string {
+  const word = Object.hasOwn(FLOW_ERRORS, code) ? FLOW_ERRORS[code] : undefined;
+  return word ? word(status && /^\d{3}$/.test(status) ? status : null) : 'GitHub connection failed. Click Connect GitHub again.';
+}
+
 function FlowBanner() {
   const [params, setParams] = useSearchParams();
   const ok = params.get('github') === 'connected';
@@ -36,11 +58,12 @@ function FlowBanner() {
     const next = new URLSearchParams(params);
     next.delete('github');
     next.delete('github_error');
+    next.delete('github_status');
     setParams(next, { replace: true });
   };
   return (
     <div className={`notice ${ok ? 'ok' : 'warn'} row`} data-testid="github-flow-result">
-      <span>{ok ? 'GitHub App installed. Rover now files issues as the app.' : err}</span>
+      <span>{ok ? 'GitHub App installed. Rover now files issues as the app.' : flowErrorText(err ?? '', params.get('github_status'))}</span>
       <button type="button" className="btn sm" onClick={dismiss}>
         Dismiss
       </button>
