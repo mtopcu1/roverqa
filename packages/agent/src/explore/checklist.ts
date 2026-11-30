@@ -5,7 +5,7 @@ import { INPUT_CLASSES } from '@roverqa/shared';
 
 type InputClass = (typeof INPUT_CLASSES)[number];
 
-export interface ScreenLedger {
+interface ScreenLedger {
   tried: Set<string>;
   inputs: Map<string, Set<InputClass>>;
   escapeBack: boolean;
@@ -16,6 +16,9 @@ export interface ScreenLedger {
 }
 
 const TEXT_INPUT = new Set(['input']);
+/** Typed text this long or longer is "long" for the checklist, the action coverage and the hint text. */
+export const LONG_TEXT_CHARS = 120;
+/** The one key of an element's label in the ledger: any case, any spacing. */
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** Elements a user could act on (text and plain rows with low confidence are not candidates). */
@@ -26,7 +29,7 @@ export function candidateElements(d: ScreenDescription): ScreenElement[] {
 export class ExplorationLedger {
   private readonly screens = new Map<string, ScreenLedger>();
 
-  of(screenKey: string): ScreenLedger {
+  private of(screenKey: string): ScreenLedger {
     let l = this.screens.get(screenKey);
     if (!l) {
       l = { tried: new Set(), inputs: new Map(), escapeBack: false, doubleClick: false, confidence: new Map(), hovered: new Set() };
@@ -41,6 +44,27 @@ export class ExplorationLedger {
 
   wasTried(screenKey: string, label: string): boolean {
     return this.of(screenKey).tried.has(norm(label));
+  }
+
+  markHovered(screenKey: string, label: string): void {
+    this.of(screenKey).hovered.add(norm(label));
+  }
+
+  wasHovered(screenKey: string, label: string): boolean {
+    return this.of(screenKey).hovered.has(norm(label));
+  }
+
+  hoveredCount(screenKey: string): number {
+    return this.of(screenKey).hovered.size;
+  }
+
+  /** The confidence the hover pre-check found for a label, if it checked it. */
+  confidenceOf(screenKey: string, label: string): InteractivityConfidence | undefined {
+    return this.of(screenKey).confidence.get(norm(label));
+  }
+
+  setConfidence(screenKey: string, label: string, confidence: InteractivityConfidence): void {
+    this.of(screenKey).confidence.set(norm(label), confidence);
   }
 
   /**
@@ -102,7 +126,7 @@ function rank(c: InteractivityConfidence): number {
 export function safeInputClass(text: string): InputClass | null {
   const t = text.trim();
   if (t === '') return 'empty';
-  if (t.length >= 120) return 'long';
+  if (t.length >= LONG_TEXT_CHARS) return 'long';
   if (/[<>{}$%&\\"`;|]|[^\u0020-\u007E]/.test(t)) return 'special';
   if (/^[-+]?\d+([.,]\d+)?$/.test(t) || /^@|@$|@@/.test(t) || /^\s*-\d/.test(t)) return 'invalid';
   return null;
