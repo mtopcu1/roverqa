@@ -58,6 +58,15 @@ flowchart LR
 | [security/review-2026-11.md](security/review-2026-11.md) | Admins, contributors | What the November 2026 security review found, how bad each finding is, and what is fixed |
 | [../SPEC.md](../SPEC.md) | Contributors | The full product spec |
 
+## Proposals
+
+Specs and plans for work that is not built yet. They describe what is proposed, not what `main` does.
+
+| Doc | For | Answers |
+|---|---|---|
+| [specs/mcp-server.md](specs/mcp-server.md) | Maintainers, contributors | What would an MCP server for coding agents do, and what does control need for it? |
+| [superpowers/plans/mcp-server.md](superpowers/plans/mcp-server.md) | Contributors, coding agents | In which tasks, with which tests first, would it be built? |
+
 ## Writing docs
 
 [STYLE.md](STYLE.md): how every doc here is written.
