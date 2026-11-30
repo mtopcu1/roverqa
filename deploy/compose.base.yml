@@ -11,7 +11,10 @@ services:
       # No defaults on purpose: compose stops with this message while either is unset or empty.
       ROVERQA_ADMIN_PASSWORD: ${ROVERQA_ADMIN_PASSWORD:?set ROVERQA_ADMIN_PASSWORD in deploy/.env (no default password; e.g. openssl rand -base64 24)}
       ROVERQA_ENCRYPTION_KEY: ${ROVERQA_ENCRYPTION_KEY:?set ROVERQA_ENCRYPTION_KEY in deploy/.env (no default key; e.g. openssl rand -hex 32)}
-      ROVERQA_PUBLIC_URL: ${ROVERQA_PUBLIC_URL:-http://localhost:8640}
+      # Control's URL as browsers and agent hosts reach it: links, and the control URL in the dashboard's "Add host"
+      # command. A supervisor container never reaches localhost, even on this machine: set it to an address hosts reach
+      # (docs/agent-hosts.md).
+      ROVERQA_PUBLIC_URL: ${ROVERQA_PUBLIC_URL:-http://localhost:${ROVERQA_PORT:-8640}}
       ROVERQA_EMBEDDER: ${ROVERQA_EMBEDDER:-e5}
       # Blob storage limits (screenshots): total size, and free disk to keep on the data volume. 0 = no limit.
       ROVERQA_BLOB_QUOTA_GB: ${ROVERQA_BLOB_QUOTA_GB:-50}

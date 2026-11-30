@@ -36,8 +36,10 @@ const ENDPOINT_ID = env.ROVER_VISION_ENDPOINT_ID ?? 'vep_compose0001';
 const PERSONA_ID = env.ROVERQA_PERSONA_ID ?? 'per_admin';
 const PROJECT_NAME = env.ROVERQA_PROJECT_NAME ?? 'Sample app';
 const APP_URL = env.ROVERQA_APP_URL ?? 'http://taskboard:8080';
-// App at a URL (default), App next to Rover or App inside the agent.
+// App at a URL (default), App next to Rover or App inside the agent. Applied on every `up` only when set; otherwise
+// a project bootstrap creates gets ROVERQA_NEW_PROJECT_APP_MODE and keeps whatever mode the dashboard sets later.
 const APP_MODE = env.ROVERQA_APP_MODE || null;
+const NEW_APP_MODE = env.ROVERQA_NEW_PROJECT_APP_MODE || null;
 const APP_RESET_URL = env.ROVERQA_APP_RESET_URL || null;
 
 const CURIOUS_FIRST_TIME_USER = `You are a curious first-time user of this app. You have never seen it before and nobody showed you around.
@@ -124,8 +126,8 @@ function visionEndpoint(keyRef) {
  * one for verification. Ignored, with a warning, when it doesn't list ROVERQA_APP_URL: then ROVERQA_APP_URL was
  * pointed at another app (e.g. your own, in my-app.yml) and these instances belong to the sample app.
  */
-function appInstances() {
-  const raw = env.ROVERQA_APP_INSTANCES?.trim();
+export function appInstances(raw = env.ROVERQA_APP_INSTANCES, appUrl = APP_URL, warn = log) {
+  raw = raw?.trim();
   if (!raw) return [];
   let list;
   try {
@@ -138,8 +140,8 @@ function appInstances() {
     const x = new URL(u);
     return `${x.protocol}//${x.host}`.toLowerCase();
   };
-  if (!list.some((i) => key(i.url) === key(APP_URL))) {
-    log(`warning: ROVERQA_APP_INSTANCES doesn't list ROVERQA_APP_URL (${APP_URL}); ignoring it: one app, one job at a time`);
+  if (!list.some((i) => key(i.url) === key(appUrl))) {
+    warn(`warning: ROVERQA_APP_INSTANCES doesn't list ROVERQA_APP_URL (${appUrl}); ignoring it`);
     return [];
   }
   return list.map((i) => ({
@@ -149,6 +151,44 @@ function appInstances() {
     reset_command: i.reset_command ?? null,
     serves: i.serves ?? 'all',
   }));
+}
+
+/**
+ * The project's target app as bootstrap sends it. A new project gets the whole target. An existing one gets only what
+ * the env sets (the ready URL, and the reset URL, app mode and instances when given): the project PATCH deep-merges,
+ * so app instances, an app mode or a reset URL set in the dashboard survive every `up`.
+ */
+export function projectTarget({ appUrl, appMode, newAppMode = null, resetUrl, instances }, isNew) {
+  const ready = { kind: 'url', url: appUrl };
+  if (isNew) {
+    const mode = appMode ?? newAppMode;
+    return {
+      platform: 'web',
+      start_command: null,
+      ready,
+      reset_url: resetUrl,
+      reset_command: null,
+      ...(mode ? { app_mode: mode } : {}),
+      instances,
+    };
+  }
+  return {
+    ready,
+    ...(resetUrl ? { reset_url: resetUrl } : {}),
+    ...(appMode ? { app_mode: appMode } : {}),
+    ...(instances.length ? { instances } : {}),
+  };
+}
+
+/**
+ * Whether bootstrap writes ROVERQA_VISION_API_KEY into Settings → Secrets. A real key: always (deploy/.env is where
+ * the compose stack keeps it). The "none" placeholder (the default) or nothing: only while no key is stored, so a key
+ * set in the dashboard is never replaced by the placeholder.
+ */
+export function storeVisionKey(value, hasSecret) {
+  const v = value?.trim();
+  if (!v) return false;
+  return v !== 'none' || !hasSecret;
 }
 
 async function main() {
@@ -163,7 +203,8 @@ async function main() {
   });
 
   // 1. vision key → Settings → Secrets, vision endpoint (+ brain model)
-  if (env.ROVERQA_VISION_API_KEY) {
+  const storedVisionKey = (await api('get', '/settings/secrets')).some((x) => x.name === VISION_SECRET);
+  if (storeVisionKey(env.ROVERQA_VISION_API_KEY, storedVisionKey)) {
     await api('put', `/settings/secrets/${VISION_SECRET}`, {
       value: env.ROVERQA_VISION_API_KEY.trim(),
       kind: 'api_key',
@@ -171,7 +212,7 @@ async function main() {
       mask_in_screenshots: true,
     });
     log(`secret ${VISION_SECRET} stored (Settings → Secrets)`);
-  }
+  } else if (storedVisionKey) log(`secret ${VISION_SECRET} kept (ROVERQA_VISION_API_KEY is "none" or empty)`);
   const hasVisionKey = (await api('get', '/settings/secrets')).some((x) => x.name === VISION_SECRET);
   const key = visionKeyRef(env.ROVER_VISION_API_KEY_REF, hasVisionKey);
   const settings = await api('get', '/settings');
@@ -196,36 +237,29 @@ async function main() {
     timezone: 'UTC',
     brain_model: null,
   };
-  const instances = appInstances();
-  const target = {
-    platform: 'web',
-    start_command: null,
-    ready: { kind: 'url', url: APP_URL },
-    reset_url: APP_RESET_URL,
-    reset_command: null,
-    ...(APP_MODE ? { app_mode: APP_MODE } : {}),
-    instances,
-  };
+  const app = { appUrl: APP_URL, appMode: APP_MODE, newAppMode: NEW_APP_MODE, resetUrl: APP_RESET_URL, instances: appInstances() };
   const visionRoles = { insight_endpoint_id: ep.id, locate_endpoint_id: null };
   if (!project) {
     project = await api('post', '/projects', {
       name: PROJECT_NAME,
-      target,
+      target: projectTarget(app, true),
       personas: [], // empty → control seeds its ten preset personas
       vision_roles: visionRoles,
       known_limits: [],
     });
     log(`created project ${project.id} (${PROJECT_NAME}) with personas: ${project.personas.map((p) => p.id).join(', ') || 'none'}`);
   } else {
-    project = await api('patch', `/projects/${project.id}`, { target, vision_roles: visionRoles });
+    project = await api('patch', `/projects/${project.id}`, { target: projectTarget(app, false), vision_roles: visionRoles });
     log(`project ${project.id} (${PROJECT_NAME}) exists`);
   }
+  // What the project has now: the env's values plus whatever the dashboard set and the env leaves alone.
+  const t = project.target;
   log(
-    APP_MODE === 'inside_agent'
+    t.app_mode === 'inside_agent'
       ? `app inside the agent at ${APP_URL}: every job gets its own fresh copy`
-      : instances.length
-        ? `app instances: ${instances.map((i) => `${i.id} (${i.serves})`).join(', ')}`
-        : `one app at ${APP_URL}: one job at a time${APP_RESET_URL ? '' : ' (no reset URL: sessions start on the app as it is)'}`,
+      : t.instances?.length
+        ? `app instances: ${t.instances.map((i) => `${i.id} (${i.serves})`).join(', ')}`
+        : `one app at ${APP_URL}: one job at a time${t.reset_url ? '' : ' (no reset URL: sessions start on the app as it is)'}`,
   );
   if (!project.personas.some((p) => p.id === PERSONA_ID)) {
     await api('put', `/projects/${project.id}/personas/${PERSONA_ID}`, fallbackPersona);
@@ -255,7 +289,7 @@ async function main() {
     log(`secret ${CLAUDE_SECRET} stored (Settings → Secrets)`);
   }
   const hasClaudeToken = (await api('get', '/settings/secrets')).some((x) => x.name === CLAUDE_SECRET);
-  if (!hasClaudeToken) log(`no ${CLAUDE_SECRET} secret yet: add it in Settings → Secrets (docs/quickstart.md step 5)`);
+  if (!hasClaudeToken) log(`no ${CLAUDE_SECRET} secret yet: add it in Settings → Secrets (docs/quickstart.md steps 2 and 6)`);
 
   const previous = readState();
 

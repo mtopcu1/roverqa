@@ -16,8 +16,9 @@ const hasCompose = (() => {
 })();
 
 type Service = { environment?: Record<string, string>; [k: string]: unknown };
-function render(file: string): Record<string, Service> {
+function render(file: string, extra: Record<string, string> = {}): Record<string, Service> {
   const env = {
+    ...extra,
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '/tmp',
     ROVERQA_ADMIN_PASSWORD: 'p',
@@ -45,6 +46,7 @@ describe.skipIf(!hasCompose)('compose stacks', () => {
   it('render the same bootstrap settings, apart from how the app is reached', () => {
     const perStack = new Set([
       'ROVERQA_APP_MODE',
+      'ROVERQA_NEW_PROJECT_APP_MODE',
       'ROVERQA_APP_URL',
       'ROVERQA_APP_RESET_URL',
       'ROVERQA_APP_INSTANCES',
@@ -59,5 +61,21 @@ describe.skipIf(!hasCompose)('compose stacks', () => {
     const { environment: _a, volumes: _va, ...restA } = plain.bootstrap!;
     const { environment: _b, volumes: _vb, ...restB } = inside.bootstrap!;
     expect(restB).toEqual(restA);
+  });
+
+  it("default the public URL (the Add host command's control URL) to the published port", () => {
+    expect(plain.control!.environment!.ROVERQA_PUBLIC_URL).toBe('http://localhost:8640');
+    for (const file of ['docker-compose.yml', 'app-inside-agent.yml'])
+      expect(render(file, { ROVERQA_PORT: '9000' }).control!.environment!.ROVERQA_PUBLIC_URL, file).toBe('http://localhost:9000');
+    expect(
+      render('docker-compose.yml', { ROVERQA_PORT: '9000', ROVERQA_PUBLIC_URL: 'http://10.0.0.5:9000' }).control!.environment!
+        .ROVERQA_PUBLIC_URL,
+    ).toBe('http://10.0.0.5:9000');
+  });
+
+  it('pass ROVERQA_APP_MODE to bootstrap only when it is set, so a mode chosen in the dashboard stays', () => {
+    expect(plain.bootstrap!.environment!.ROVERQA_APP_MODE).toBe('');
+    expect(plain.bootstrap!.environment!.ROVERQA_NEW_PROJECT_APP_MODE).toBe('next_to_rover');
+    expect(render('docker-compose.yml', { ROVERQA_APP_MODE: 'at_url' }).bootstrap!.environment!.ROVERQA_APP_MODE).toBe('at_url');
   });
 });
