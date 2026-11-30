@@ -3,17 +3,33 @@
 // by an older matcher it also merges the duplicate screens the current matcher finds, as merge corrections
 // (`system:identity-v3`, undoable in the map), once per project; --force repeats that, --no-merge only replays.
 // Run it while control is stopped: control caches the map in memory.
-import { Control } from '../context.js';
-import { controlOptions, parse } from './options.js';
+import { Control, type ControlOptions } from '../context.js';
+import { StartupError } from '../util/errors.js';
+import { controlOptions, exitOnSetupError, parse } from './options.js';
 
-const { values } = parse({ project: { type: 'string' }, 'no-merge': { type: 'boolean' }, force: { type: 'boolean' } });
-if (values.help) {
-  console.log('Usage: control rebuild-map [--project ID] [--data-dir DIR] [--embedder e5|hash] [--no-merge] [--force]');
-  process.exit(0);
-}
-const ctl = new Control(controlOptions(values));
+const USAGE = 'Usage: control rebuild-map [--project ID] [--data-dir DIR] [--embedder e5|hash] [--no-merge] [--force]';
+let opts: ControlOptions | undefined;
+let ctl: Control | undefined;
 try {
-  const ids = values.project ? [values.project] : ctl.store.projects().map((p) => p.id);
+  const { values } = parse({ project: { type: 'string' }, 'no-merge': { type: 'boolean' }, force: { type: 'boolean' } });
+  if (values.help) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  opts = controlOptions(values);
+  ctl = new Control(opts);
+  const projects = ctl.store.projects().map((p) => p.id);
+  if (values.project && !projects.includes(values.project))
+    throw new StartupError(`project ${values.project} not found; known: ${projects.join(', ') || 'none'}`);
+  await rebuild(ctl, values.project ? [values.project] : projects, values);
+} catch (e) {
+  ctl?.close();
+  exitOnSetupError(e, USAGE, opts);
+  throw e;
+}
+ctl.close();
+
+async function rebuild(ctl: Control, ids: string[], values: { 'no-merge'?: boolean; force?: boolean }): Promise<void> {
   for (const id of ids) {
     const started = Date.now();
     const n = (t: string, where = '') =>
@@ -37,6 +53,4 @@ try {
       }),
     );
   }
-} finally {
-  ctl.close();
 }

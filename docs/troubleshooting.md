@@ -51,7 +51,7 @@ An agent's own output is gone once its container is removed, so the lines that e
 docker compose -f deploy/docker-compose.yml logs control | grep '"agent: '
 ```
 
-On a host, the supervisor also reads the last 40 lines an agent container printed before it removes the container. When the job fails, its outcome ends with `last output: <the agent's last line>`. Control keeps the lines on the job as `output_tail` (at most 4 KB) and logs them as `agent container output` with the host and job ids. Stored credential values are replaced everywhere. To read them without access to control's log:
+On a host, the supervisor also reads the last 40 lines an agent container printed before it removes the container. When the job fails, its outcome ends with `last output: <MESSAGE>`: the agent's last error or warning (only its message), or its last line when it printed none. Control keeps the lines on the job as `output_tail` (at most 4 KB) and logs them as `agent container output` with the host and job ids. Stored credential values are replaced everywhere. To read them without access to control's log:
 
 ```bash
 curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKEN>' | jq -r .output_tail
@@ -67,6 +67,9 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
 | Agent exits with `run: agent config (<FILE>): <FIELD>: <PROBLEM>` | The `--config` file is missing, isn't valid JSON, or has a wrong value. Fix the field it names. Without `--config`, the same message names the `ROVERQA_*` variables instead. |
 | `data dir <DIR> is in use by another control process` | Another control already runs on that data dir (a second `docker compose` project, or a service plus a manual start). Stop the other one: `docker ps --filter name=control`. |
+| Control exits with `port <PORT> on <HOST> is already in use (EADDRINUSE)` | Another process listens on that port. Stop it, or set `ROVERQA_PORT=<FREE_PORT>` (or `--port`) for control. |
+| Control exits with `<VARIABLE> must be …` or `invalid config: <KEY> (<VARIABLE>): <PROBLEM>` | A variable, flag or config file key has a wrong value. Fix the one the line names, then start control again. |
+| Control exits with `Unknown option '<FLAG>'` and the usage | Use one of the flags the usage line lists ([commands](reference/commands.md#cli-commands)). |
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
 | Dashboard actions fail with `cross-site request refused` behind a reverse proxy | The proxy rewrites the `Host` header. Set `ROVERQA_PUBLIC_URL` to the address you open in the browser, or pass `Host` through. |
 | First sign-in fails with `first start: set the admin password from localhost` | Set `ROVERQA_ADMIN_PASSWORD`, or open the dashboard on `localhost` or `ROVERQA_PUBLIC_URL` for the first sign-in. |

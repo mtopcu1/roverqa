@@ -106,7 +106,7 @@ Check it works: `curl -s http://localhost:8640/api/v1/health`. The container als
 
 ## Recompute the map
 
-The derived map (screens, transitions, flows, uncertain pairs) can always be rebuilt from raw data:
+The derived map (screens, transitions, flows, uncertain pairs) can always be rebuilt from raw data. Stop control first: `rebuild-map` opens the data dir itself, and only one process may use it.
 
 ```bash
 ROVERQA_DATA_DIR=<DATA_DIR> pnpm --filter @roverqa/control rebuild-map
@@ -166,7 +166,8 @@ The tests use a deterministic hash embedder, so they need no network and no mode
 | Agent closes with 4006 `seq gap` | The agent lost part of its buffer. Its next connect resends from `welcome.last_agent_seq`; if it keeps happening, the agent's outbox is corrupt. |
 | `503 GitHub token … is not set` on File issue | Add the secret named in the project's `github.token_ref` (the dashboard uses `secret:GITHUB_TOKEN`) in **Settings → Secrets**. An `env:` ref needs the variable on control and a restart. |
 | `409 … only confirmed findings can be filed` | Only `confirmed` findings can be filed; wait for the repro job or use Retry repro. |
-| Map in the dashboard looks stale after `rebuild-map` | The running server caches the matching state. With the server up, recompute through the API instead: `POST /api/v1/projects/<PROJECT_ID>/map/recompute`. |
+| `rebuild-map` exits with `data dir <DIR> is in use by another control process` | `rebuild-map` needs control stopped. Stop control first, or keep it running and recompute through the API instead: `POST /api/v1/projects/<PROJECT_ID>/map/recompute`. |
+| `rebuild-map` exits with `project <PROJECT_ID> not found; known: …` | Use one of the project ids the line lists, or leave out `--project` to rebuild every project. |
 
 ## Reference
 

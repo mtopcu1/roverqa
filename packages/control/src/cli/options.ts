@@ -1,9 +1,12 @@
-// Shared CLI option parsing: config file + env overrides.
+// Shared CLI option parsing: config file + env overrides, and the one error handler every control CLI uses.
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ControlConfig } from '@roverqa/shared';
 import type { ControlOptions } from '../context.js';
 import { HashEmbedder } from '../embedder/index.js';
+import { StartupError, UsageError } from '../util/errors.js';
+import { startupFailure } from '../util/periodic.js';
 
 export const COMMON_OPTIONS = {
   config: { type: 'string', short: 'c' },
@@ -12,8 +15,25 @@ export const COMMON_OPTIONS = {
   help: { type: 'boolean', short: 'h' },
 } as const;
 
-export function parse<O extends Record<string, { type: 'string' | 'boolean'; short?: string }>>(options: O) {
-  return parseArgs({ options: { ...COMMON_OPTIONS, ...options }, allowPositionals: true, strict: true });
+export function parse<O extends Record<string, { type: 'string' | 'boolean'; short?: string }>>(
+  options: O,
+  args: string[] = process.argv.slice(2),
+) {
+  try {
+    return parseArgs({ args, options: { ...COMMON_OPTIONS, ...options }, allowPositionals: true, strict: true });
+  } catch (e) {
+    // Node's own text names the flag; drop its hint about positionals starting with '-'.
+    if (e instanceof Error && 'code' in e && String(e.code).startsWith('ERR_PARSE_ARGS'))
+      throw new UsageError(e.message.split('. To specify')[0]);
+    throw e;
+  }
+}
+
+/** A port from a flag or a variable: a whole number from 1 to 65535. */
+function port(raw: string, source: string, Err: typeof StartupError): number {
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || n < 1 || n > 65535) throw new Err(`${source} must be a port number from 1 to 65535, got "${raw}"`);
+  return n;
 }
 
 /**
@@ -25,13 +45,19 @@ export function controlOptions(values: Record<string, string | boolean | undefin
   const file = (values.config as string | undefined) ?? process.env.ROVERQA_CONFIG;
   let config: Partial<ControlConfig> = {};
   if (file) {
-    if (!existsSync(file)) throw new Error(`config file not found: ${file}`);
-    config = JSON.parse(readFileSync(file, 'utf8'));
+    if (!existsSync(file)) throw new StartupError(`config file not found: ${file}`);
+    try {
+      config = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (e) {
+      throw new StartupError(`config file ${file} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   const env = process.env;
   const listen = { host: config.listen?.host ?? '0.0.0.0', port: config.listen?.port ?? 8640 };
   if (env.ROVERQA_HOST) listen.host = env.ROVERQA_HOST;
-  if (env.ROVERQA_PORT) listen.port = Number(env.ROVERQA_PORT);
+  if (env.ROVERQA_PORT) listen.port = port(env.ROVERQA_PORT, 'ROVERQA_PORT', StartupError);
+  // Before the public URL: hosts and agents get a URL on the port control listens on.
+  if (typeof values.port === 'string') listen.port = port(values.port, '--port', UsageError);
   config = {
     ...config,
     listen,
@@ -41,6 +67,18 @@ export function controlOptions(values: Record<string, string | boolean | undefin
   const opts: ControlOptions = { config, dashboardDir: env.ROVERQA_DASHBOARD_DIR ?? null };
   const embedder = (values.embedder as string | undefined) ?? env.ROVERQA_EMBEDDER;
   if (embedder === 'hash') opts.embedder = new HashEmbedder();
-  else if (embedder && embedder !== 'e5') throw new Error(`unknown embedder "${embedder}" (use e5 or hash)`);
+  else if (embedder && embedder !== 'e5') throw new StartupError(`unknown embedder "${embedder}" (use e5 or hash)`);
   return opts;
+}
+
+/**
+ * A control CLI's error handler. A setup mistake prints one `roverqa control:` line with the fix and exits 1 (2, with
+ * the usage, for a wrong flag). Anything else is a bug: it returns, and the caller rethrows it with its stack.
+ */
+export function exitOnSetupError(e: unknown, usage: string, opts?: ControlOptions): void {
+  const line = startupFailure(e, opts?.dbPath ?? join(opts?.config?.data_dir ?? '.', 'control.db'));
+  if (!line) return;
+  console.error(line);
+  if (e instanceof UsageError) console.error(usage);
+  process.exit(e instanceof UsageError ? 2 : 1);
 }

@@ -18,8 +18,16 @@ export async function startControl(
   const app = createApp(control);
   const host = opts.host ?? control.config.listen.host;
   const port = opts.port ?? control.config.listen.port;
-  const server = await new Promise<ReturnType<typeof serve>>((resolve) => {
-    const s = serve({ fetch: app.fetch, hostname: host, port }, () => resolve(s));
+  // A port in use or not allowed rejects (the CLI says which), and releases the data dir.
+  const server = await new Promise<ReturnType<typeof serve>>((resolve, reject) => {
+    const s = serve({ fetch: app.fetch, hostname: host, port }, () => {
+      s.off('error', reject);
+      resolve(s);
+    });
+    s.once('error', reject);
+  }).catch((e: unknown) => {
+    control.close();
+    throw e;
   });
   server.on('upgrade', (req, socket, head) => {
     if (!control.hub.handleUpgrade(req, socket, head) && !control.hostHub.handleUpgrade(req, socket, head)) socket.destroy();

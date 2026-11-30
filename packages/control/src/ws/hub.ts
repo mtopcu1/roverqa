@@ -563,7 +563,19 @@ export class AgentHub implements AgentLink {
       raw = await this.call(c.agentId!, method, params.data as RpcParams<typeof method>);
     } catch (e) {
       if (e instanceof ControlError) return reply({ code: rpcCode(e.code), message: e.message });
-      return reply({ code: 'internal', message: errorMessage(e) });
+      // A bug: the stack goes to control's log; the agent gets where to find it, not the error text.
+      this.log('error', 'rpc failed', {
+        ...ids,
+        request_id: requestId,
+        code: 'internal',
+        error: errorMessage(e),
+        stack: e instanceof Error ? e.stack : String(e),
+      });
+      return this.send(c, 'rpc.response', {
+        request_id: requestId,
+        ok: false,
+        error: { code: 'internal', message: `internal error (see control log, rpc ${requestId})` },
+      });
     }
     // Control's result: a contract failure here is control's bug, not the agent's.
     const result = spec.result.safeParse(raw);

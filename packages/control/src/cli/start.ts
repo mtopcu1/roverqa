@@ -1,20 +1,16 @@
 // pnpm --filter @roverqa/control start [--config roverqa-control.json] [--data-dir ./data] [--dashboard-dir <dir>]
-import { join } from 'node:path';
-import { SecretKeyError } from '../credentials/crypto.js';
+import type { ControlOptions } from '../context.js';
 import { controlVersion } from '../http/handlers.js';
-import { startControl } from '../server.js';
-import { startupFailure } from '../util/periodic.js';
-import { controlOptions, parse } from './options.js';
+import { type RunningControl, startControl } from '../server.js';
+import { controlOptions, exitOnSetupError, parse } from './options.js';
 
-const { values } = parse({ 'dashboard-dir': { type: 'string' }, port: { type: 'string' } });
-if (values.help) {
-  console.log('Usage: control start [--config FILE] [--data-dir DIR] [--dashboard-dir DIR] [--port N] [--embedder e5|hash]');
-  process.exit(0);
-}
-const opts = controlOptions(values);
-if (values['dashboard-dir']) opts.dashboardDir = values['dashboard-dir'];
-// Anything that still escapes (a bug): one JSON line with the stack, then exit, so the restart policy starts over.
+const USAGE = 'Usage: control start [--config FILE] [--data-dir DIR] [--dashboard-dir DIR] [--port N] [--embedder e5|hash]';
+let opts: ControlOptions | undefined;
+// A setup mistake (a wrong flag or variable, a busy port, a locked data dir, no secret-store key, a failed migration, a
+// full disk) is one line with the fix. Anything else is a bug: one JSON line with the stack, then exit, so the restart
+// policy starts over.
 const fatal = (kind: string) => (e: unknown) => {
+  exitOnSetupError(e, USAGE, opts);
   console.error(
     JSON.stringify({
       t: new Date().toISOString(),
@@ -28,18 +24,20 @@ const fatal = (kind: string) => (e: unknown) => {
 };
 process.on('uncaughtException', fatal('uncaught exception'));
 process.on('unhandledRejection', fatal('unhandled rejection'));
-const running = await startControl({ ...opts, ...(values.port ? { port: Number(values.port) } : {}) }).catch((e: unknown) => {
-  // No (or the wrong) secret-store key, a failed migration, a full disk: say what to do instead of a stack trace.
-  const line =
-    e instanceof SecretKeyError
-      ? `roverqa control: ${e.message}`
-      : startupFailure(e, opts.dbPath ?? join(opts.config?.data_dir ?? '.', 'control.db'));
-  if (line) {
-    console.error(line);
-    process.exit(1);
+let running: RunningControl;
+try {
+  const { values } = parse({ 'dashboard-dir': { type: 'string' }, port: { type: 'string' } });
+  if (values.help) {
+    console.log(USAGE);
+    process.exit(0);
   }
+  opts = controlOptions(values);
+  if (values['dashboard-dir']) opts.dashboardDir = values['dashboard-dir'];
+  running = await startControl(opts);
+} catch (e) {
+  fatal('start failed')(e);
   throw e;
-});
+}
 const ctl = running.control;
 const pw = process.env.ROVERQA_ADMIN_PASSWORD;
 // The env password wins: a new value replaces the stored one and signs every session out (docs/troubleshooting.md).

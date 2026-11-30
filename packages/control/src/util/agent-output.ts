@@ -16,14 +16,30 @@ export function outputTail(output: string): string {
   return nl >= 0 && nl < tail.length - 1 ? tail.slice(nl + 1) : tail;
 }
 
-/** The last non-empty line of an agent's output, cut to LAST_LINE_MAX characters (the job outcome is one line). */
+/**
+ * The line of an agent's output that says why it stopped, cut to LAST_LINE_MAX characters (the job outcome is one
+ * line): the last line that is plain text or a JSON log line at error or warn level, else the last line. Of a JSON
+ * log line only its `msg` is kept.
+ */
 export function lastLine(output: string): string | null {
-  const line = output
+  const lines = output
     .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .at(-1);
+    .map((l) => ({ text: l.trim(), log: logLine(l.trim()) }))
+    .filter((l) => l.text);
+  const line = lines.findLast((l) => !l.log || l.log.level === 'error' || l.log.level === 'warn') ?? lines.at(-1);
   if (!line) return null;
-  return line.length > LAST_LINE_MAX ? `${line.slice(0, LAST_LINE_MAX - 1)}…` : line;
+  const text = line.log?.msg ?? line.text;
+  return text.length > LAST_LINE_MAX ? `${text.slice(0, LAST_LINE_MAX - 1)}…` : text;
 }
 const LAST_LINE_MAX = 300;
+
+/** A JSON log line (`{"level":…,"msg":…}`, what the agent prints), or null for anything else. */
+function logLine(text: string): { level: string; msg: string } | null {
+  if (!text.startsWith('{')) return null;
+  try {
+    const v: unknown = JSON.parse(text);
+    if (typeof v === 'object' && v !== null && 'level' in v && 'msg' in v && typeof v.level === 'string' && typeof v.msg === 'string')
+      return { level: v.level, msg: v.msg };
+  } catch {}
+  return null;
+}
