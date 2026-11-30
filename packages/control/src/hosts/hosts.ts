@@ -44,6 +44,7 @@ import { newId, sha256Hex, ulid } from '../util/ids.js';
 import { wired } from '../util/wired.js';
 import type { AgentRejection } from '../ws/hub.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
+import { SelfUpdates } from './self-update.js';
 
 type HostControlType = HostControlMessage['type'];
 type HostControlPayload<T extends HostControlType> = Extract<HostControlMessage, { type: T }>['payload'];
@@ -160,9 +161,11 @@ export class Hosts {
 
   /** When this control started: hosts get HOST_LOST_MS from here to reconnect after a restart. */
   private readonly startedAt: number;
+  private readonly updates: SelfUpdates;
 
   constructor(private d: HostsDeps) {
     this.startedAt = d.clock.now().getTime();
+    this.updates = new SelfUpdates(d.db, this.startedAt, (level, msg, extra) => this.log(level, msg, extra));
     // Everything that can change a host's view ends with announce() (host.updated for what changed), on every path.
     const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
     for (const name of MUTATIONS) {
@@ -502,8 +505,7 @@ export class Hosts {
     const request_id = ulid(this.ms());
     this.updateRequests.set(hostId, request_id);
     const repo = imageRepository(this.d.supervisorImage ?? DEFAULT_SUPERVISOR_IMAGE);
-    const update = { requested_at: this.now(), requested_version: version, state: 'requested' as const, detail: null };
-    this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(update), hostId);
+    this.updates.save(hostId, { requested_at: this.now(), requested_version: version, state: 'requested', detail: null }, this.ms());
     const queued = wired(this.link, 'hosts.link').send(hostId, 'host.update', {
       request_id,
       agent_image: r.agent_image,
@@ -545,14 +547,8 @@ export class Hosts {
   onHello(hostId: string, p: HelloPayload): { config: HostRuntimeConfig; keep_job_ids: string[] } {
     const before = this.row(hostId);
     this.d.db.prepare('UPDATE hosts SET version = ?, hostname = ? WHERE id = ?').run(p.supervisor_version, p.hostname, hostId);
-    // A self-update ends with a new supervisor process connecting; the old one can't report `done`, and after
-    // `restarting` it never reconnects, so this hello is the new one even when the version string didn't change.
-    const upd = parse<NonNullable<Host['update']>>(before.update_json);
-    if (upd && upd.state === 'restarting') {
-      const detail = before.version !== p.supervisor_version ? `now ${p.supervisor_version}` : `restarted, still ${p.supervisor_version}`;
-      const done = { ...upd, state: 'done' as const, detail };
-      this.d.db.prepare('UPDATE hosts SET update_json = ? WHERE id = ?').run(JSON.stringify(done), hostId);
-    }
+    // A self-update ends with a supervisor connecting; after `restarting` the old process never reconnects.
+    this.updates.onHello(hostId, parse(before.update_json), before.version, p.supervisor_version, this.ms());
     this.saveStatus(hostId, p);
     this.reconcileUnlessDockerDown(hostId, p, false);
     const keep = this.slots(hostId).map((s) => s.job_id);
@@ -635,9 +631,7 @@ export class Hosts {
     const r = this.row(hostId);
     const cur = parse<NonNullable<Host['update']>>(r.update_json);
     if (!cur || (this.updateRequests.get(hostId) ?? p.request_id) !== p.request_id) return;
-    this.d.db
-      .prepare('UPDATE hosts SET update_json = ? WHERE id = ?')
-      .run(JSON.stringify({ ...cur, state: p.state, detail: p.detail }), hostId);
+    this.updates.save(hostId, { ...cur, state: p.state, detail: p.detail }, this.ms());
   }
 
   // ------------------------------------------------------------------------------------------- reconcile
@@ -838,6 +832,7 @@ export class Hosts {
       else if (age > 2 * grace) this.finalize(s);
     }
     this.requeueLost(now);
+    this.updates.tick(now);
   }
 
   /**
