@@ -56,6 +56,7 @@ flowchart LR
 | [reference/vision.md](reference/vision.md) | GPU owners | vLLM on Windows (WSL2), measurements, why the vision rules |
 | [reference/decisions.md](reference/decisions.md) | Contributors | Why things are built the way they are |
 | [security/review-2026-11.md](security/review-2026-11.md) | Admins, contributors | What the November 2026 security review found, how bad each finding is, and what is fixed |
+| [security/verify-a-release.md](security/verify-a-release.md) | Admins | Check that a release's images, source archive and SBOM were signed by the release workflow |
 | [../SPEC.md](../SPEC.md) | Contributors | The full product spec |
 
 ## Writing docs

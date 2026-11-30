@@ -9,6 +9,15 @@ name: Release images
 # ${ROVERQA_VERSION}, so users pin the full version.
 # Two ways in: release-please.yml calls this workflow in the run that creates the release tag (its GITHUB_TOKEN tag
 # doesn't trigger workflows), and a tag pushed by hand still triggers it directly.
+#
+# Signing (keyless Sigstore through GitHub's OIDC token: no key, no certificate to buy):
+# - image: every pushed image is signed by digest with cosign and gets a build provenance attestation, pushed to GHCR
+#   next to it.
+# - assets: the GitHub release gets roverqa-<version>.tar.gz (the tagged source), roverqa-<version>.cdx.json (CycloneDX
+#   SBOM of the production dependencies), a .sigstore.json bundle for each, and roverqa-<version>.intoto.jsonl
+#   (signed SLSA build provenance of both). How to check them: docs/security/verify-a-release.md.
+# A release that already exists without assets: Actions > Release images > Run workflow with the tag and "Assets only"
+# (no image rebuild). "Dry run" does everything except the upload, and keeps the files as a workflow artifact.
 
 on:
   push:
@@ -26,6 +35,16 @@ on:
         description: The release tag to build, e.g. v0.1.0
         required: true
         type: string
+      assets-only:
+        description: "Assets only: sign and attach the release assets, don't build or push images"
+        required: false
+        type: boolean
+        default: false
+      dry-run:
+        description: "Dry run: build, sign and attest the assets, but don't upload them to the release"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,11 +56,15 @@ concurrency:
 jobs:
   image:
     name: image (${{ matrix.image }})
+    if: ${{ !inputs.assets-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: read
       packages: write
+      # Keyless signing: the OIDC token for the Sigstore certificate, and the attestation store.
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +129,8 @@ jobs:
             org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.licenses=AGPL-3.0-only
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -122,3 +146,110 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=release-${{ matrix.image }}
           cache-to: type=gha,scope=release-${{ matrix.image }},mode=max
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # By digest, so the signature covers exactly what was pushed (every tag and both platforms).
+      - name: Sign the image
+        env:
+          IMAGE: ${{ steps.name.outputs.repo }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.repo }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          # Storage records exist only for organization-owned repositories.
+          create-storage-record: false
+
+  # Release assets, signed. Doesn't need the images, so `assets-only` can sign an existing release.
+  assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # upload to the release
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Version
+        id: v
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "::error::Not a version tag: $TAG"; exit 1; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # No cache in a release job: nothing restored from another run may reach a signed asset.
+          package-manager-cache: false
+
+      # The tagged tree only (git archive leaves out .git and untracked files), under roverqa-<version>/.
+      - name: Source archive and SBOM
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          git archive --format=tar.gz --prefix="roverqa-$VERSION/" -o "$RUNNER_TEMP/dist/roverqa-$VERSION.tar.gz" HEAD
+          pnpm sbom --sbom-format cyclonedx --lockfile-only --prod --sbom-type application \
+            --out "$RUNNER_TEMP/dist/roverqa-$VERSION.cdx.json"
+          cd "$RUNNER_TEMP/dist" && sha256sum ./* | tee "$GITHUB_STEP_SUMMARY"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the assets
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        working-directory: ${{ runner.temp }}/dist
+        run: |
+          for f in "roverqa-$VERSION.tar.gz" "roverqa-$VERSION.cdx.json"; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/dist/roverqa-${{ steps.v.outputs.version }}.tar.gz
+            ${{ runner.temp }}/dist/roverqa-${{ steps.v.outputs.version }}.cdx.json
+
+      # The attestation as a Sigstore bundle (signed in-toto SLSA provenance, one JSON document per line), named so
+      # verifiers and the OpenSSF Scorecard find it: gh attestation verify <file> --bundle <this> --repo <owner/repo>.
+      - name: Provenance file
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/dist/roverqa-$VERSION.intoto.jsonl"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ steps.v.outputs.version }}
+          path: ${{ runner.temp }}/dist/
+          retention-days: 30
+
+      # --clobber: running again for the same tag replaces the files instead of failing.
+      - name: Attach to the release
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.v.outputs.tag }}
+        working-directory: ${{ runner.temp }}/dist
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::No GitHub release for $TAG yet. Create it, then run this workflow with \"Assets only\"."
+            exit 1
+          fi
+          gh release upload "$TAG" ./* --clobber
