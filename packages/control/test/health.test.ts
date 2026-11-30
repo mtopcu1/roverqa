@@ -241,6 +241,22 @@ describe('vision check', () => {
       expect(models500.detail).toBe('GET /models failed: 500 internal');
     });
 
+    it('a rejected key fix fits where the key comes from: control env or a stored secret', async () => {
+      const envRef = VisionEndpoint.parse({ ...VISION, api_key_ref: 'env:VK' });
+      const secretRef = VisionEndpoint.parse({ ...VISION, api_key_ref: 'secret:VK' });
+      const models401 = { [`${BASE}/models`]: () => json({}, 401) };
+      for (const routes of [models401, failingChat(401, { error: { message: 'bad key' } })]) {
+        const env = await checkVision(setup(routes).deps, envRef, 0);
+        t.close();
+        expect(env.fix).not.toContain('Settings → Secrets');
+        expect(env.fix).toContain('VK');
+        expect(env.fix).toContain('restart control');
+        const secret = await checkVision(setup(routes).deps, secretRef, 0);
+        t.close();
+        expect(secret.fix).toContain('Replace the secret VK in Settings → Secrets');
+      }
+    });
+
     it('redacts secrets echoed by the provider', async () => {
       const { deps, put } = setup(failingChat(401, { error: { message: 'bad key vision-key-abcdef123456' } }));
       put('VLLM_API_KEY', 'vision-key-abcdef123456');
@@ -872,6 +888,21 @@ describe('GitHub check', () => {
       status: 'fail',
       detail: 'personal token secret:GITHUB_TOKEN: token rejected (invalid or expired)',
     });
+    expect((await checkGitHub(rejected.deps, p())).fix).toContain('Replace the secret GITHUB_TOKEN in Settings → Secrets');
+  });
+
+  it('an env: token ref is fixed in control environment, not in Settings → Secrets', async () => {
+    vi.stubEnv('RQ_TEST_GH_TOKEN', 'github_pat_abcdef123456');
+    try {
+      const { deps } = setup(repo({ message: 'Resource not accessible' }, {}, 403));
+      const r = await checkGitHub(deps, { ...p(), github: { ...p().github, token_ref: 'env:RQ_TEST_GH_TOKEN' } });
+      expect(r.status).toBe('fail');
+      expect(r.fix).not.toContain('Settings → Secrets');
+      expect(r.fix).toContain('RQ_TEST_GH_TOKEN');
+      expect(r.fix).toContain('restart control');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

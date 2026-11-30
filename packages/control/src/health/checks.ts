@@ -169,11 +169,9 @@ export interface VisionPaidCall {
 
 /** What to do about a failed vision call, by HTTP status (or timeout / connection error). */
 function visionFix(e: unknown, ep: VisionEndpoint, base: string): string {
-  const err = e as Error;
-  if (err instanceof ProviderError) {
-    const s = err.status;
-    if (s === 401 || s === 403)
-      return `Replace the secret ${ep.api_key_ref.replace(/^(secret|env):/, '')} in Settings → Secrets with a valid key`;
+  if (e instanceof ProviderError) {
+    const s = e.status;
+    if (s === 401 || s === 403) return keyFix(ep.api_key_ref);
     if (s === 402) return `Top up the vision provider account: real calls reserve up to ${VISION_CALL_MAX_TOKENS} output tokens each`;
     if (s === 429)
       return 'The provider rate-limits this model: add credit, pick a model with more providers, set a Fallback endpoint, or lower Max parallel (Settings → Vision models)';
@@ -429,6 +427,11 @@ export type ModelsProbe =
   | { ok: true; context: number | null; latency_ms: number }
   | { ok: false; reachable: boolean; latency_ms: number | null; detail: string; fix: string };
 
+const KEY_FIX = (name: string) => `Replace the secret ${name} in Settings → Secrets with a valid key`;
+const ENV_KEY_FIX = (name: string) => `Set ${name} in control's environment and restart control, or switch the ref to secret:${name}`;
+/** A rejected key: a `secret:` ref is replaced in Settings → Secrets, an `env:` ref only in control's environment. */
+const keyFix = (ref: string) => (parseSecretRef(ref)?.source === 'env' ? ENV_KEY_FIX(ref.slice(4)) : KEY_FIX(ref.replace(/^secret:/, '')));
+
 /**
  * `GET <base>/models` with the endpoint's API key (resolved by the caller through the secret store): reachable,
  * key accepted, model served, its context length. Shared by the vision health check and Settings → Vision **Test**.
@@ -448,7 +451,7 @@ export async function probeVisionModels(fetchFn: FetchFn, ep: VisionEndpoint, ke
         reachable: false,
         latency_ms,
         detail: `the server refused the API key (${res.status})`,
-        fix: `Replace the secret ${ep.api_key_ref.replace(/^secret:/, '')} in Settings → Secrets with a valid key`,
+        fix: keyFix(ep.api_key_ref),
       };
     if (!res.ok) {
       const e = await providerError(res, 'GET /models', key);
@@ -691,8 +694,8 @@ export async function checkTarget(d: CheckDeps, p: ProjectConfig): Promise<Check
 
 // ------------------------------------------------------------------------------------------- GitHub
 
-const TOKEN_FIX = (repo: string) =>
-  `Connect GitHub in Settings → GitHub & issues, or create a fine-grained token for ${repo} with Issues: read/write and Contents: read/write and replace the secret in Settings → Secrets`;
+const TOKEN_FIX = (repo: string, ref: string) =>
+  `Connect GitHub in Settings → GitHub & issues, or create a fine-grained token for ${repo} with Issues: read/write and Contents: read/write. ${keyFix(ref)}`;
 const APP_FIX = (slug: string, repo: string) =>
   `Install the app on ${repo} (https://github.com/apps/${slug}/installations/new) and allow Issues: write, Contents: write; or Reconnect in Settings → GitHub & issues`;
 /** Installation permissions the app needs (docs/github.md). */
@@ -705,9 +708,9 @@ export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<Check
     auth = await d.githubTokens.getGitHubToken(p);
   } catch (e) {
     const app = d.githubTokens.app();
-    return { status: 'fail', detail: errText(e), metric: null, fix: app ? APP_FIX(app.slug, gh.repo) : TOKEN_FIX(gh.repo) };
+    return { status: 'fail', detail: errText(e), metric: null, fix: app ? APP_FIX(app.slug, gh.repo) : TOKEN_FIX(gh.repo, gh.token_ref) };
   }
-  const fix = auth.app ? APP_FIX(auth.app.slug, gh.repo) : TOKEN_FIX(gh.repo);
+  const fix = auth.app ? APP_FIX(auth.app.slug, gh.repo) : TOKEN_FIX(gh.repo, gh.token_ref);
   const via = auth.app ? `GitHub App ${auth.app.bot}` : `personal token ${gh.token_ref}`;
   let res: FetchResult;
   try {
