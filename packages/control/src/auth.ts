@@ -103,8 +103,11 @@ export class Auth {
     // scrypt runs on whatever arrives: bound it before hashing.
     if (password.length > MAX_PASSWORD_LENGTH)
       throw new ControlError('bad_request', `password too long (at most ${MAX_PASSWORD_LENGTH} characters)`);
-    if (this.isFirstStart()) this.setPassword(password);
-    else if (!this.checkPassword(password)) throw new ControlError('unauthorized', 'wrong password');
+    if (this.isFirstStart()) {
+      if (password.length < MIN_ADMIN_PASSWORD_LENGTH)
+        throw new ControlError('bad_request', `password: at least ${MIN_ADMIN_PASSWORD_LENGTH} characters`);
+      this.setPassword(password);
+    } else if (!this.checkPassword(password)) throw new ControlError('unauthorized', 'wrong password');
     this.db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').run(this.now());
     const id = randomBytes(24).toString('base64url');
     const expires_at = new Date(this.clock.now().getTime() + SESSION_TTL_MS).toISOString();
