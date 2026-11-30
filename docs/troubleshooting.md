@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Troubleshooting
@@ -70,6 +70,7 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | `No secret-store key: control won't start without one.` | Set `ROVERQA_ENCRYPTION_KEY` ([settings.md](settings.md#before-you-start)). |
 | Dashboard actions fail with `cross-site request refused` behind a reverse proxy | The proxy rewrites the `Host` header. Set `ROVERQA_PUBLIC_URL` to the address you open in the browser, or pass `Host` through. |
 | First sign-in fails with `first start: set the admin password from localhost` | Set `ROVERQA_ADMIN_PASSWORD`, or open the dashboard on `localhost` or `ROVERQA_PUBLIC_URL` for the first sign-in. |
+| `403` with `creating a token needs a dashboard session, not an API token` (or `revoking a token`, `signing every session out`) | These need a session from the admin password, not an API token. Sign in first, as in [get an API token](settings.md#get-an-api-token). |
 | `413` with `request body too large` | Control caps request bodies: 64 KB without credentials (sign-in, host join), 1 MB for other API calls, 64 MB for an agent's screenshot upload. A bigger body is a bug or an attack. Behind a proxy, check it doesn't merge requests. |
 | Control exits with `migration <FILE> failed on <DB>: …` | The upgrade's migration failed; the database was not changed. Go back to the previous control image, or restore the data dir from a backup, and report the line. |
 | Control exits with `migration <FILE> failed on <DB>: it sorts before <APPLIED>, which this database already applied` | The image has a migration numbered below one the database already ran, so it would run out of order. Nothing was changed. Go back to the previous control image and report the line; the migration needs a higher number. |
@@ -90,7 +91,7 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | A job `failed`: `Claude usage limit reached (resets …)` or `Claude rate limit or overload` | The Claude plan's limit was hit mid-job. The job stopped early and is not a full run. Health → Claude token shows `warn` until the reset (15 min for an overload). Start it again after the reset time. To stop new jobs earlier, lower the caps in **Settings → Limits & usage caps**. |
 | Jobs stay `queued`, agents idle | A usage cap is active, or no agent is connected. Check **Settings → Limits & usage caps** and **Settings → Agents & hosts**. |
 | A job fails with `job setup failed: <REASON>` or `agent error: <REASON>` | The agent couldn't prepare or run the job, often a full disk or a temp dir it can't write in its container. Free space on the agent's volumes, then start the run again. The agent takes the next job meanwhile. |
-| A job fails with `agent error: agent disk full: <PATH> (ENOSPC)` | The agent's buffer volume is full. Free space on it (or give the agent container a bigger volume), then start the run again. The job's failed status was written from a small reserve the agent keeps for this. |
+| A job fails with `agent error: agent disk full: could not write <PATH> (ENOSPC)` | The agent's buffer volume is full. Free space on it (or give the agent container a bigger volume), then start the run again. The job's failed status was written from a small reserve the agent keeps for this. |
 | Agent log: `outbox: <DIR>/state.json was unreadable; moved to … and rebuilt` | The agent's outbox state was cut off by a crash or a power cut. Nothing to do: the agent rebuilt it from its frame log and resends what control doesn't have. The moved-aside file can be deleted. |
 | A job fails with `claude sent nothing for 600 s; the part was stopped` | The Claude CLI hung: no output for 10 minutes. The agent stopped it and resumed the session; after three such parts in a row, the job fails. Check the agent's network to Anthropic, then start the run again. |
 | A job fails with `the brain stopped after <N> steps: claude failed 3 times in a row (claude said: "<REASON>")` | The job made progress, then the Claude CLI failed three parts in a row. `<REASON>` is its last error. Fix what it names (often the agent's network to Anthropic), then start the run again: the map keeps what the first steps found. |
@@ -176,7 +177,7 @@ Same for all three modes:
 | Join token rejected or expired | Tokens work once, for 60 minutes ([agent-hosts.md](agent-hosts.md#troubleshooting)). |
 | Jobs fail with "never connected" | Agent containers can't reach control: `ROVERQA_AGENT_NETWORK` or `ROVERQA_AGENT_CONTROL_URL`. |
 | Host **degraded** | Docker socket not mounted, or the agent image isn't set or isn't on the host ([set it](agent-hosts.md#set-the-agent-image)). |
-| Host **degraded**: `Claude CLI installed: claude not found` | The host's agent image has no `claude`. Build one with it ([how](quickstart.md#add-the-claude-cli-to-the-agent-image)) and set it as the host's agent image. |
+| Host **degraded**: `agent: Claude CLI installed: claude not found` | The host's agent image has no `claude`. Build one with it ([how](quickstart.md#add-the-claude-cli-to-the-agent-image)) and set it as the host's agent image. |
 
 ## Dashboard
 
