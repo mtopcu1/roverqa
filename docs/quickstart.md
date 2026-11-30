@@ -319,7 +319,7 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | **Settings → Health**, embedder row: `ENOTFOUND huggingface.co` or `fetch failed` | Control downloads the embedder from `huggingface.co` on first start. Allow that host, then restart control. |
 | `docker compose up` stops with `required variable ROVER_VISION_BASE_URL is missing a value` (or `ROVER_VISION_MODEL`) | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL` in `deploy/.env`. |
 | `bootstrap` exits 1 with `ROVER_VISION_API_KEY_REF must be env:NAME or secret:NAME` | That variable points at the key; it isn't the key. Leave it empty and put the key in `ROVERQA_VISION_API_KEY`. |
-| Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
+| Agent steps fail with `fetch failed (getaddrinfo ENOTFOUND <GPU_HOST>)` | The containers can't resolve that name (VPN or `.local` names often only work on the host). Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
 | Vision calls fail with `401` | Wrong or missing key: set `ROVERQA_VISION_API_KEY` in `deploy/.env` and run step 6 again. |
 | Job fails with `Claude CLI not found on this agent`, no steps; **Settings → Health → Agents** fails with the same reason | The agent image has no `claude`. [Add the Claude CLI to the agent image](#add-the-claude-cli-to-the-agent-image), then run `up -d --build` again. |
 | `pull access denied` for `roverqa-agent-claude` during `up --build` | Your Docker builder can't see local images (a `docker-container` builder). Run `docker buildx use default`, then build again. |

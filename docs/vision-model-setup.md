@@ -128,7 +128,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 
 | Error | Fix |
 |---|---|
-| Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name. Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
+| Agent steps fail with `fetch failed (getaddrinfo ENOTFOUND <GPU_HOST>)` | The containers can't resolve that name. Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
 | Health: `context <N> < 24576` | Raise the server's context (vLLM `--max-model-len 32768`, Ollama `OLLAMA_CONTEXT_LENGTH=32768`). |
 | Health: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
 | Health: `context length not reported` | Ollama doesn't report it. Set `OLLAMA_CONTEXT_LENGTH=32768`; the row stays `warn` (can't verify). |
