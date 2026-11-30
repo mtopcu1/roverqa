@@ -37,6 +37,7 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/pngjs": "^6.0.5",
     "@types/ws": "^8.18.2",
+    "fast-check": "^4.11.0",
     "pdf-lib": "^1.17.1"
   }
 }
