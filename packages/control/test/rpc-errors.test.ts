@@ -45,4 +45,27 @@ describe('RPC error codes', () => {
       agent.close();
     }
   });
+
+  it('a handler that throws a plain error: the agent gets a reference, not the text; control logs the stack', async () => {
+    vi.spyOn(srv.control.blobs, 'missing').mockImplementation(() => {
+      throw new TypeError("Cannot read properties of undefined (reading 'sha256')");
+    });
+    const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    await agent.connect();
+    try {
+      const err = (await agent.rpc('blob.missing', { sha256: [] }).catch((e: unknown) => e)) as { code: string; message: string };
+      expect(err.code).toBe('internal');
+      expect(err.message).not.toContain('Cannot read');
+      expect(err.message).toMatch(/^internal error \(see control log, rpc \S+\)$/);
+      const errors = logs.filter((l) => l.level === 'error');
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.msg).toBe('rpc failed');
+      const extra = errors[0]!.extra as { request_id: string; error: string; stack: string };
+      expect(err.message).toContain(extra.request_id);
+      expect(extra.error).toContain('Cannot read');
+      expect(extra.stack).toMatch(/TypeError[^\n]*\n\s+at /);
+    } finally {
+      agent.close();
+    }
+  });
 });
