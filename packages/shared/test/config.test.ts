@@ -9,7 +9,9 @@ import {
   FindingsPolicy,
   GitHubTarget,
   Persona,
+  parseStrict,
   SecretRef,
+  Settings,
   SuspectReport,
   VisionEndpoint,
 } from '../src/index.js';
@@ -19,8 +21,19 @@ describe('config', () => {
     const c = ControlConfig.parse({ public_url: 'https://control.example.test' });
     expect(c.brain.session_cutoff_tokens).toBe(170_000);
     expect(c.embedder.match_threshold).toBe(0.985);
-    expect(c.vision_cost.max_images_per_call).toBe(1);
     expect(c.usage_caps.pause_fleet_seven_day_pct).toBe(60);
+  });
+
+  it('still accepts the retired brain.claude_memory and vision_cost.max_images_per_call keys', () => {
+    // Settings stored or sent before the keys were retired keep loading; the values are ignored.
+    const stored = Settings.parse(ControlConfig.parse({ public_url: 'https://control.example.test' }));
+    const old = {
+      ...stored,
+      brain: { ...stored.brain, claude_memory: false },
+      vision_cost: { ...stored.vision_cost, max_images_per_call: 1 },
+    };
+    expect(() => parseStrict(Settings, old)).not.toThrow();
+    expect(parseStrict(Settings, stored)).toEqual(stored);
   });
 
   it('keeps secrets out of config: only env:/secret: references', () => {
