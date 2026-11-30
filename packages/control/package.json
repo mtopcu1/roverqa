@@ -1,6 +1,6 @@
 {
   "name": "@roverqa/control",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Rover QA control: HTTP API, agent WebSocket hub, memory (SQLite + sqlite-vec), screen map, job queue, blob store.",
