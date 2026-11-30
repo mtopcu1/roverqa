@@ -2,7 +2,7 @@
 
 import type { ImageRef } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
@@ -43,6 +43,15 @@ export function Card({
       )}
       {children}
     </section>
+  );
+}
+
+/** A data table. On narrow screens it scrolls sideways inside its own box instead of widening the page. */
+export function Table({ className, ...props }: ComponentProps<'table'>) {
+  return (
+    <div className="table-scroll">
+      <table className={className ? `table ${className}` : 'table'} {...props} />
+    </div>
   );
 }
 

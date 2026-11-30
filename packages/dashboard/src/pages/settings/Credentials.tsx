@@ -1,7 +1,7 @@
 // Test credentials of a project (Settings › Target app and the setup wizard): names agents reference as {{cred:name}},
 // with write-only values.
 import { useState } from 'react';
-import { Card, ErrorNote } from '../../components/ui.js';
+import { Card, ErrorNote, Table } from '../../components/ui.js';
 import { useM, useQ } from '../../data/hooks.js';
 
 export function Credentials({ projectId }: { projectId: string }) {
@@ -12,7 +12,7 @@ export function Credentials({ projectId }: { projectId: string }) {
   const [value, setValue] = useState('');
   return (
     <Card title="Test credentials" right={<span className="meta">referenced as {'{{cred:name}}'} · values are write-only</span>}>
-      <table className="table">
+      <Table>
         <tbody>
           {(list.data ?? []).map((c) => (
             <tr key={c.name}>
@@ -27,7 +27,7 @@ export function Credentials({ projectId }: { projectId: string }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div className="row" style={{ marginTop: 12 }}>
         <input className="input mono" placeholder="name, e.g. admin.password" value={name} onChange={(e) => setName(e.target.value)} />
         <input className="input" type="password" placeholder="value" value={value} onChange={(e) => setValue(e.target.value)} />

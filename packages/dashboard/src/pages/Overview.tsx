@@ -1,7 +1,7 @@
 import type { FindingSummary } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState, Table } from '../components/ui.js';
 import {
   agentBadge,
   coverageByArea,
@@ -115,7 +115,7 @@ export function Overview() {
         <div className="overview-grid">
           <div className="overview-left">
             <Card title="Agents" testId="agents-table">
-              <table className="table">
+              <Table>
                 <thead>
                   <tr>
                     <th style={{ width: '14%' }}>Agent</th>
@@ -181,7 +181,7 @@ export function Overview() {
                     </tr>
                   )}
                 </tbody>
-              </table>
+              </Table>
             </Card>
 
             <Card
