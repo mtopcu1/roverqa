@@ -108,8 +108,6 @@ flowchart LR
 
 7. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
 
-   <img src="images/agent-view.png" width="800" alt="Live feed for one agent: the step list, the screenshot after the action and the agent's note on what it saw">
-
    <a href="images/demo-agent.mp4"><img src="images/demo-agent.gif" width="800" alt="Clip: one agent watched live in the Live feed, the Action and After views, an older step, then Follow live"></a>
 
    Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and the **Claude token** row in **Settings → Health** warns.
@@ -189,8 +187,6 @@ Press **Launch** in the sidebar (or `L` anywhere outside a text field). A side s
 | **Who** | Tick personas and how many agents of each. The sheet remembers your last choice. **+ Add line** adds another persona doing something else in the same run |
 | **Where** | Each agent host with its free slots ([slot squares](agent-hosts.md#slots-in-the-launch-sheet)). Agents that don't fit wait in the queue |
 | **More options** | Build label, filing confirmed bugs to GitHub, keeping a slot free for verification ([reserved slots](agent-hosts.md#reserved-slots)) |
-
-<img src="images/launch.png" width="800" alt="The Launch sheet: a mission in plain text, two personas ticked, and the agent hosts with their free slots">
 
 <a href="images/demo-launch.mp4"><img src="images/demo-launch.gif" width="800" alt="Clip: Launch, a mission typed in, a second persona ticked, the hosts and their slots, then the new run on Runs"></a>
 
