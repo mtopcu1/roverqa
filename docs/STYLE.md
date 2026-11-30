@@ -104,6 +104,19 @@ Steps that depend on where the app runs use the three mode names and sub-heading
 
 Relative links only, with anchors where they help. CI checks every link offline (`links` job): a moved file or renamed heading fails the build.
 
+## Words in the UI
+
+One term for each thing, in the dashboard and in the docs. `packages/dashboard/test/wording.test.ts` fails when a dashboard label, or a bold UI term in the docs, uses a word from the last column.
+
+| Thing | Say | Don't say |
+|---|---|---|
+| Start a run | **Launch**. On a past run: **Launch again** | `New run`, `Run again` |
+| Try a connection or a setting | **Test …**: **Test Claude CLI**, **Test token**, **Test connection**. On Health: **Test all**. While it runs: **Testing…** | `Check`, `Check Claude CLI`, `Check token`, `Run all checks`, `Checking…` |
+| Add an item to a list | **+ Add …**: **+ Add host**, **+ Add instance** | `Add instance`, `Add credential` |
+| Open another settings page | Name the page, then "settings": **Issue repo settings** | `Settings: issue repo` |
+| A screen's name | Its parts joined with ›: Tasks › Detail | a middle dot between the parts |
+| A finding in a label | Its title as it is: Move View all tasks up | quotes added around the title |
+
 ## Check the docs
 
 CI runs these on every PR that touches the docs (`.github/workflows/docs.yml`). Run them locally first (bash, repo root):

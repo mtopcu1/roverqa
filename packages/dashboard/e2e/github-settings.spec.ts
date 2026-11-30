@@ -40,7 +40,7 @@ test('personal token: connect form and the token fallback', async ({ page }) => 
   await pat.getByText('Use a personal access token instead').click();
   const link = pat.getByRole('link', { name: 'Create a fine-grained token on GitHub' });
   await expect(link).toHaveAttribute('href', /issues=write&contents=write&metadata=read&target_name=example-org/);
-  await expect(pat.getByRole('button', { name: 'Check token' })).toBeVisible();
+  await expect(pat.getByRole('button', { name: 'Test token' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

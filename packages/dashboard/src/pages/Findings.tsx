@@ -121,7 +121,7 @@ export function FindingsPage() {
               </button>
             )}
             <button type="button" className="btn" onClick={() => navigate('/setup?step=target')}>
-              Settings: issue repo
+              Issue repo settings
             </button>
           </>
         }

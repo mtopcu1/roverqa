@@ -152,7 +152,7 @@ export function Usage() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            <div className="meta">Rover's own calls, from per-call token records.</div>
+            <ShareNote from={from} to={to} bucket={r.bucket} />
           </Card>
         </div>
         <div className="two-col" style={{ marginBottom: 16 }}>
@@ -277,5 +277,25 @@ export function Usage() {
         </div>
       </QueryState>
     </>
+  );
+}
+
+/**
+ * Under Rover's share: where the numbers come from, and the paid calls control's health checks made (the vision chat
+ * and locate probes). Control records those with no project, so they come from the summary over all projects.
+ */
+function ShareNote({ from, to, bucket }: { from: number; to: number; bucket: 'hour' | 'day' }) {
+  const all = useQ('getUsageSummary', { query: { from: new Date(from).toISOString(), to: new Date(to).toISOString(), bucket } });
+  const calls = all.data?.buckets.reduce((n, b) => n + b.health_calls, 0);
+  return (
+    <div className="meta">
+      Rover's own calls, from per-call token records.
+      {calls != null && (
+        <span data-testid="usage-health-calls">
+          {' '}
+          Health checks: {calls ? `${calls} paid call${calls === 1 ? '' : 's'}` : 'no paid calls'} in this range, all projects.
+        </span>
+      )}
+    </div>
   );
 }

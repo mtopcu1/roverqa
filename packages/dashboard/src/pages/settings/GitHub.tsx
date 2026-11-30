@@ -245,7 +245,7 @@ function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: stri
             disabled={run.isPending}
             onClick={() => run.mutate({ body: { check_id: `github:${project.id}` } })}
           >
-            {run.isPending ? 'Checking…' : 'Check token'}
+            {run.isPending ? 'Testing…' : 'Test token'}
           </button>
           {check && (
             <span className={check.status === 'ok' ? 'c-accent' : 'c-warn'} data-testid="github-token-check">
