@@ -8,7 +8,6 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
   CloseCode,
-  errorMessage,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
@@ -20,9 +19,9 @@ import {
   SUPPORTED_HOST_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
-import { ZodError } from 'zod';
 import type { Clock } from '../util/clock.js';
 import { ulid } from '../util/ids.js';
+import { closeConn, errorText, markClosed, type TransportConn, upgradeAt } from '../ws/transport.js';
 import type { HostLink, Hosts } from './hosts.js';
 
 export interface HostHubDeps {
@@ -33,13 +32,10 @@ export interface HostHubDeps {
   log?: Logger;
 }
 
-interface Conn {
-  ws: WebSocket;
+interface Conn extends TransportConn {
   hostId: string;
   hello: boolean;
   lastSeen: number;
-  helloTimer: NodeJS.Timeout | null;
-  closed: boolean;
 }
 
 export class HostHub implements HostLink {
@@ -58,11 +54,7 @@ export class HostHub implements HostLink {
 
   /** Node `upgrade` handler. Returns false when the path isn't the host socket. */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const path = (req.url ?? '').split('?')[0];
-    if (path !== HOST_WS_PATH) return false;
-    const secret = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim() ?? null;
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws, secret));
-    return true;
+    return upgradeAt(this.wss, HOST_WS_PATH, req, socket, head, (ws, secret) => this.onConnection(ws, secret));
   }
 
   private frame(type: string, payload: unknown): string {
@@ -93,13 +85,12 @@ export class HostHub implements HostLink {
   }
 
   private close(c: Conn, code: number, reason: string): void {
-    if (c.closed) return;
-    c.closed = true;
-    if (c.helloTimer) clearTimeout(c.helloTimer);
-    c.ws.close(code, reason.slice(0, 120));
+    closeConn(c, code, reason);
   }
 
   private reject(c: Conn, code: RejectCode, message: string, close: number): void {
+    // Without this an operator sees a host that never connects, and nothing in control's log says why.
+    this.log('warn', 'host rejected', { code, message, host_id: c.hostId || null });
     this.sendTo(c, 'host.reject', { code, message, supported_versions: [...SUPPORTED_HOST_PROTOCOL_VERSIONS] });
     this.close(c, close, message);
   }
@@ -124,7 +115,7 @@ export class HostHub implements HostLink {
       try {
         this.onFrame(c, data.toString());
       } catch (e) {
-        const message = e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
+        const message = errorText(e);
         this.log('warn', 'host protocol error', { host_id: c.hostId, message });
         this.close(c, CloseCode.protocolError, message);
       }
@@ -132,8 +123,7 @@ export class HostHub implements HostLink {
   }
 
   private onClose(c: Conn): void {
-    c.closed = true;
-    if (c.helloTimer) clearTimeout(c.helloTimer);
+    markClosed(c);
     this.all.delete(c);
     if (!this.shuttingDown && c.hello && this.conns.get(c.hostId) === c) {
       this.conns.delete(c.hostId);
