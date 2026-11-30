@@ -377,7 +377,7 @@ function BrainStep() {
           Save
         </button>
         <button type="button" className="btn" disabled={check.isFetching} onClick={() => check.refetch()}>
-          {check.isFetching ? 'Checking…' : 'Check Claude CLI'}
+          {check.isFetching ? 'Testing…' : 'Test Claude CLI'}
         </button>
       </div>
       <div className="stack" style={{ marginTop: 12, gap: 8 }}>
@@ -580,7 +580,7 @@ export function Credentials({ projectId }: { projectId: string }) {
             )
           }
         >
-          Add credential
+          + Add credential
         </button>
       </div>
       <div style={{ marginTop: 8 }}>

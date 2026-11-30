@@ -27,13 +27,16 @@ describe('screen labels', () => {
     expect(screenLabel({ name: 'Settings › Settings', identity_key: key('settings', 'settings') }).full).toBe('Settings');
     expect(screenLabel({ name: 'Board › Dashboard (2)', identity_key: key('board', 'dashboard') }).main).toBe('Dashboard (2)');
   });
+  it('joins the parts with › like the screen names control gives (UX-13)', () => {
+    expect(screenLabel({ name: 'Tasks › Detail › Comments', identity_key: key('tasks', 'detail') }).full).toBe('Tasks › Detail › Comments');
+  });
   it('a specific kind keeps the area as a chip', () => {
     expect(screenLabel({ name: 'Projects › Detail', identity_key: key('projects', 'detail') })).toEqual({
       chip: 'Projects',
       main: 'Detail',
-      full: 'Projects · Detail',
+      full: 'Projects › Detail',
     });
-    expect(screenLabel({ name: 'Projects › Error', identity_key: key('projects', 'error') }).full).toBe('Projects · Error');
+    expect(screenLabel({ name: 'Projects › Error', identity_key: key('projects', 'error') }).full).toBe('Projects › Error');
   });
   it('custom names stay; the chip only when the name does not start with the area', () => {
     expect(screenLabel({ name: 'Board overview', identity_key: key('board', 'dashboard') })).toEqual({
@@ -42,7 +45,7 @@ describe('screen labels', () => {
       full: 'Board overview',
     });
     expect(screenLabel({ name: 'Sign in', identity_key: key('sign in', 'auth') }).full).toBe('Sign in');
-    expect(screenLabel({ name: 'Home', identity_key: key('board', 'dashboard') }).full).toBe('Board · Home');
+    expect(screenLabel({ name: 'Home', identity_key: key('board', 'dashboard') }).full).toBe('Board › Home');
   });
   it('overlays label as badges and drop the overlay from the parent label', () => {
     expect(overlayLabel({ name: 'Board › Dashboard › new task', identity_key: key('board', 'dashboard', 'new task') })).toBe('+ New task');

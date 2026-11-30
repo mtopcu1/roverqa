@@ -52,7 +52,7 @@ curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/run-metrics" -H "authorizati
 ```
 - `<CONTROL_URL>`, `<API_TOKEN>`, `<PROJECT_ID>`: see [Get an API token](settings.md#get-an-api-token).
 
-You should see each recent run's steps per hour, vision calls and token counts. In the dashboard, **Runs → Run metrics** shows steps per hour and vision calls per run; **Usage → Usage per run** charts the tokens. **Usage** also counts the vision health check's paid probes: one chat and one locate call per endpoint. They run at most once an hour, and not at all while jobs use the endpoint ([details](vision-model-setup.md#check-it-works)).
+You should see each recent run's steps per hour, vision calls and token counts. In the dashboard, **Runs → Run metrics** shows steps per hour and vision calls per run; **Usage → Usage per run** charts the tokens. Under **Usage → Rover's share**, **Health checks** counts the vision health check's paid probes in the range, over all projects: one chat and one locate call per endpoint. They run at most once an hour, and not at all while jobs use the endpoint ([details](vision-model-setup.md#check-it-works)).
 
 ## Keep costs down
 

@@ -1,4 +1,4 @@
-// Launch sheet on the sample dataset: open it with `L`, launch a mission, see the run; Run again prefills.
+// Launch sheet on the sample dataset: open it with `L`, launch a mission, see the run; Launch again prefills.
 import { expect, test } from '@playwright/test';
 
 test('L opens the Launch sheet, a mission launches and the run appears', async ({ page }) => {
@@ -42,10 +42,10 @@ test('Esc and the scrim close the sheet', async ({ page }) => {
   await expect(sheet).toBeHidden();
 });
 
-test('Run again prefills the sheet with that run', async ({ page }) => {
+test('Launch again prefills the sheet with that run', async ({ page }) => {
   await page.goto('/runs');
   const row = page.getByTestId('runs-table').locator('tbody tr', { hasText: '#2' });
-  await row.getByRole('button', { name: 'Run again' }).click();
+  await row.getByRole('button', { name: 'Launch again' }).click();
   const sheet = page.getByTestId('launch-sheet');
   await expect(sheet).toBeVisible();
   await expect(page).toHaveURL(/launch=run%3Arun_tb0002|launch=run:run_tb0002/);

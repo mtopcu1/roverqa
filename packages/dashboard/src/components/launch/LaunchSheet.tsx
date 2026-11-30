@@ -144,7 +144,7 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
           <h2 id="launch-title">Launch</h2>
           {recent.length > 0 && (
             <span className="row sheet-again">
-              <span className="meta">Run again:</span>
+              <span className="meta">Launch again:</span>
               {recent.map((r: Run) => (
                 <button
                   key={r.id}
