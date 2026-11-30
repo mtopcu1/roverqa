@@ -27,6 +27,7 @@ import {
 } from '@roverqa/shared';
 import { trimToStateChanges } from '../findings/repro-plan.js';
 import type { EvidenceFile } from './client.js';
+import { shortFinding } from './short-finding.js';
 
 /** Recorded step screenshots committed at most (the last ones, nearest the symptom). */
 export const MAX_STEP_SHOTS = 12;
@@ -183,7 +184,7 @@ export function buildEvidence(
   if (pdf && extra.pdf) files.push({ path: pdf, content: Buffer.from(extra.pdf) });
   files.push({ path: `${dir}/replay.json`, content: Buffer.from(replayScript(f)) });
   files.push({ path: `${dir}/replay.yaml`, content: Buffer.from(replayYaml(f, ctx)) });
-  files.push({ path: `${dir}/report.md`, content: Buffer.from(issueBody(f, ctx, images, (p) => p.slice(dir.length + 1), null, pdf)) });
+  files.push({ path: `${dir}/report.md`, content: Buffer.from(fullIssueBody(f, ctx, images, (p) => p.slice(dir.length + 1), pdf)) });
   return { files, images, pdf };
 }
 
@@ -277,13 +278,20 @@ export function issueTitle(f: Pick<Finding, 'title' | 'severity'>, screen: strin
 
 export const severityLabel = (s: Severity) => `severity:${s}`;
 
-/** `area:<area>` with the area lower-cased and spaces turned into dashes. */
+/** GitHub refuses a label name longer than this. */
+const LABEL_MAX = 50;
+
+/** `area:<area>` with the area lower-cased, any run of other characters than letters and digits a dash, ≤ 50 characters. */
 export function areaLabel(area: string): string {
-  return `area:${area
+  const name = area
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')}`;
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-|-$/g, '');
+  return `area:${[...name]
+    .slice(0, LABEL_MAX - 'area:'.length)
+    .join('')
+    .replace(/-$/, '')}`;
 }
 
 export function issueLabels(base: readonly string[], f: Finding | Pick<Finding, 'severity'>, area: string | null = null): string[] {
@@ -533,10 +541,20 @@ function actCheckLine(f: Finding): string {
   return 'Act check: not verified';
 }
 
+/** GitHub refuses an issue body over this many characters. */
+export const GITHUB_BODY_LIMIT = 65_536;
+/** The issue body is shortened to stay under this, leaving room for the filing note. */
+export const ISSUE_BODY_MAX = 60_000;
+
+/** How much of the finding the body shows: all of it, shortened text, or also without the long collapsed sections. */
+type Fit = 'full' | 'short' | 'compact';
+
 /**
  * The issue body (docs/issue-format.md). `link(path)` turns an evidence path into a URL: `raw/<sha>/<path>` for the
  * issue, a relative path for report.md. `evidence` is `<branch>@<sha>` once the evidence is committed. `pdf` is the
- * path of the repro PDF on the evidence branch, linked at the top of the collapsed evidence.
+ * path of the repro PDF on the evidence branch, linked at the top of the collapsed evidence. A body over
+ * ISSUE_BODY_MAX is shortened (long text clipped, then the full path and the replay left out); report.md on the
+ * evidence branch keeps everything (`fullIssueBody`).
  */
 export function issueBody(
   f: Finding,
@@ -546,20 +564,51 @@ export function issueBody(
   evidence: string | null = null,
   pdf: string | null = null,
 ): string {
+  let out = '';
+  for (const fit of ['full', 'short', 'compact'] as const) {
+    out = renderBody(fit === 'full' ? f : shortFinding(maskFinding(f)), ctx, images, link, evidence, pdf, fit);
+    if (out.length <= ISSUE_BODY_MAX) break;
+  }
+  return out;
+}
+
+/** The screen the headline adds, unless the title already names it ("… took 3.2 s on Tasks › New task"). */
+function headlineWhere(f: Finding, screen: string | null): string {
+  return screen && !f.title.toLowerCase().includes(screen.toLowerCase()) ? ` on ${screen}` : '';
+}
+
+/** The whole issue body, never shortened: report.md on the evidence branch. */
+export function fullIssueBody(
+  f: Finding,
+  ctx: IssueContext,
+  images: readonly EvidenceImage[],
+  link: (path: string) => string,
+  pdf: string | null,
+): string {
+  return renderBody(f, ctx, images, link, null, pdf, 'full');
+}
+
+function renderBody(
+  f: Finding,
+  ctx: IssueContext,
+  images: readonly EvidenceImage[],
+  link: (path: string) => string,
+  evidence: string | null,
+  pdf: string | null,
+  fit: Fit,
+): string {
   const { reproduced, attempts } = reproSummary(f);
-  const check = keyCheck(f);
   const env = ctx.environment;
   const found = [ctx.run ? `run #${ctx.run.number}` : null, ctx.persona ? `persona "${ctx.persona}"` : null, f.reported_at.slice(0, 10)]
     .filter(Boolean)
     .join(' · ');
-  const where = ctx.screen ? ` on ${ctx.screen}` : '';
   const key =
     images.find((im) => im.role === 'symptom') ??
     images.find((im) => im.role === 'repro') ??
     [...images].reverse().find((im) => im.role === 'step');
 
   const out = [
-    `**${mdEscape(sentence(`${maskSecrets(f.title).trim().replace(/[.]+$/, '')}${where}`))}**`,
+    `**${mdEscape(sentence(`${maskSecrets(f.title).trim().replace(/[.]+$/, '')}${headlineWhere(f, ctx.screen)}`))}**`,
     '',
     '| | |',
     '|---|---|',
@@ -579,14 +628,31 @@ export function issueBody(
     '### Actual',
     mdEscape(sentence(maskSecrets(f.actual))),
   ];
+  if (fit !== 'full')
+    out.push(
+      '',
+      `_Shortened to fit GitHub's size limit: the full text, every step and the replay are in [report.md](${link(`${evidenceDir(f)}/report.md`)}) and the repro PDF._`,
+    );
   const response = responseSection(f);
   if (response) out.push('', ...response);
   if (key) out.push('', `![${cell(mdEscape(key.caption))}](${link(key.path)})`);
-  const full = fullPathSection(f);
+  const full = fit === 'compact' ? null : fullPathSection(f);
   if (full) out.push('', ...full);
+  out.push('', ...evidenceSection(f, ctx, images, link, pdf), ...agentSection(f, ctx, evidence, fit !== 'compact'));
+  return `${out.join('\n')}\n`;
+}
 
-  // Evidence (collapsed)
-  out.push('', '<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', '');
+/** "Evidence" (collapsed): all screenshots and the checks. */
+function evidenceSection(
+  f: Finding,
+  ctx: IssueContext,
+  images: readonly EvidenceImage[],
+  link: (path: string) => string,
+  pdf: string | null,
+): string[] {
+  const { reproduced, attempts } = reproSummary(f);
+  const check = keyCheck(f);
+  const out = ['<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', ''];
   if (pdf) out.push(`**[Full repro as PDF](${link(pdf)})**: a cover and one page per step, with its screenshot`, '');
   const steps = images.filter((im) => im.role === 'step');
   if (steps.length) {
@@ -618,11 +684,35 @@ export function issueBody(
       `- Vision check${check.before_image ? ' (before vs after)' : ''}: "${cell(mdEscape(check.question))}" → **${check.answer}**${attempts ? ` (${reproduced}/${attempts})` : ''}`,
     );
   out.push(`- ${actCheckLine(f)}`);
-  out.push('- Duplicates: none');
+  out.push(`- Duplicates: ${duplicatesText(f.occurrences ?? 1)}`);
   out.push('', '</details>', '');
+  return out;
+}
 
-  // For agents (collapsed)
-  out.push('<details>', '<summary><b>For agents</b>: replay, trace and environment</summary>', '');
+/** Later reports of the same bug are merged into the filed finding and counted in `occurrences`. */
+function duplicatesText(occurrences: number): string {
+  const more = occurrences - 1;
+  return more > 0 ? `${plural(more, 'more report')} of the same bug, merged into this one` : 'none';
+}
+
+/** "For agents" (collapsed): the replay, sub-steps and environment (left out when `detail` is false), then the Ids. */
+function agentSection(f: Finding, ctx: IssueContext, evidence: string | null, detail: boolean): string[] {
+  const out = ['<details>', '<summary><b>For agents</b>: replay, trace and environment</summary>', ''];
+  if (detail) out.push(...agentDetail(f, ctx));
+  const ids = [
+    issueMarker(f).slice('**Ids**: '.length),
+    ctx.run ? `run \`${ctx.run.id}\`` : null,
+    ctx.job_id ? `job \`${ctx.job_id}\`` : null,
+    `dedupe key \`${f.dedupe_key}\``,
+    evidence ? `evidence \`${evidence}\`` : null,
+  ].filter(Boolean);
+  out.push(`**Ids**: ${ids.join(' · ')}`, '', '</details>', '', '---', FOOTER);
+  return out;
+}
+
+function agentDetail(f: Finding, ctx: IssueContext): string[] {
+  const env = ctx.environment;
+  const out: string[] = [];
   const yaml = replayYaml(f, ctx).trimEnd();
   const fence = '`'.repeat(Math.max(3, ...(yaml.match(/`+/g) ?? []).map((m) => m.length + 1)));
   out.push('**Replay** (Rover replay format):', `${fence}yaml`, yaml, fence, '');
@@ -649,15 +739,7 @@ export function issueBody(
       '',
     );
   }
-  const ids = [
-    issueMarker(f).slice('**Ids**: '.length),
-    ctx.run ? `run \`${ctx.run.id}\`` : null,
-    ctx.job_id ? `job \`${ctx.job_id}\`` : null,
-    `dedupe key \`${f.dedupe_key}\``,
-    evidence ? `evidence \`${evidence}\`` : null,
-  ].filter(Boolean);
-  out.push(`**Ids**: ${ids.join(' · ')}`, '', '</details>', '', '---', FOOTER);
-  return `${out.join('\n')}\n`;
+  return out;
 }
 
 /** The start of the Ids line: names the finding an issue was filed for (a filing retry finds its issue by it). */
