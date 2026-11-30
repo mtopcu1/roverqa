@@ -1,5 +1,6 @@
 // The Queue view and Watch live on the sample dataset's queue demo: one finding in its layer-1 repro on a repro
-// agent, three queued. Screenshots go to $MAP_SHOTS when set; they are not committed.
+// agent, three queued, and the sample's suspect finding in triage on control. Screenshots go to $MAP_SHOTS when set;
+// they are not committed.
 import { expect, type Page, test } from '@playwright/test';
 
 const SHOTS = process.env.MAP_SHOTS;
@@ -25,9 +26,11 @@ const queuedOrder = (page: Page) =>
 test('the queue shows running first, then queued in order; up, down and Run next reorder it', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/queue');
+  // Running: the repro on the repro agent, then the sample's suspect, which control is triaging (no agent).
   const running = page.getByTestId('queue-running').getByTestId('queue-row');
-  await expect(running).toHaveCount(1);
-  await expect(running.getByTestId('status-line')).toContainText('Repro · layer 1 · attempt 2/3 · running on repro-agent-1');
+  await expect(running).toHaveCount(2);
+  await expect(running.first().getByTestId('status-line')).toContainText('Repro · layer 1 · attempt 2/3 · running on repro-agent-1');
+  await expect(running.nth(1).getByTestId('status-line')).toContainText('Checking duplicates');
   await expect(page.getByTestId('queue-queued').getByTestId('queue-row')).toHaveCount(3);
   expect(await queuedOrder(page)).toEqual(['fnd_tbq002', 'fnd_tbq003', 'fnd_tbq004']);
   await expect(page.getByTestId('queue-queued').getByTestId('queue-position')).toHaveText(['1', '2', '3']);
