@@ -26,7 +26,7 @@ async function fetchControlPdf(api: Api, findingId: string): Promise<Blob> {
   }
   if (!res.ok) {
     const text = await res.text();
-    throw responseError('getFindingReproPdf', res.status, text ? safeJson(text) : null);
+    throw responseError(res.status, text ? safeJson(text) : null);
   }
   return res.blob();
 }

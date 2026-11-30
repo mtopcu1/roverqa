@@ -100,6 +100,56 @@ describe('HTTP client', () => {
     const api = createHttpApi({ fetch: (async () => json(200, { id: 'nope' })) as never });
     await expect(api.call('getFinding', { params: { finding_id: 'fnd_tb0001' } })).rejects.toBeInstanceOf(ApiRequestError);
   });
+  it('keeps the details of an error body, such as what still uses a secret', async () => {
+    const details = { used_by: [{ ref: 'secret:GH', path: 'github.token_ref', label: 'GitHub · sample' }] };
+    const api = createHttpApi({
+      fetch: (async () => json(409, { error: { code: 'conflict', message: 'secret GH is still used', details } })) as never,
+    });
+    await expect(api.call('deleteSecret', { params: { name: 'GH' }, query: { force: 'false' } })).rejects.toMatchObject({
+      status: 409,
+      code: 'conflict',
+      details,
+    });
+  });
+  it.each([502, 503, 504])('reads a proxy page with HTTP %i as control not answering, without internal names', async (status) => {
+    const page = new Response('<html><body><h1>Bad Gateway</h1></body></html>', { status, headers: { 'content-type': 'text/html' } });
+    const api = createHttpApi({ fetch: (async () => page) as never });
+    const err = (await api
+      .call('putPersona', { params: { project_id: 'prj_x1234', persona_id: 'per_x1234' }, body: {} as never })
+      .catch((e) => e)) as ApiRequestError;
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect(err.code).toBe('network');
+    expect(err.status).toBe(status);
+    expect(err.message).not.toMatch(/[a-z]+[A-Z]\w*/);
+    expect(err.message).toContain(`HTTP ${status}`);
+    expect(err.message).toMatch(/retry/i);
+  });
+  it('names no internal operation for another status without an error body', async () => {
+    const api = createHttpApi({ fetch: (async () => new Response('nope', { status: 418 })) as never });
+    const err = (await api.call('getHealth').catch((e) => e)) as ApiRequestError;
+    expect(err.code).toBe('internal');
+    expect(err.message).toContain('HTTP 418');
+    expect(err.message).not.toMatch(/getHealth/);
+  });
+  it('says a web page came back instead of control’s answer, without the validation dump', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const page = new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    const api = createHttpApi({ fetch: (async () => page) as never });
+    const err = (await api.call('getMe').catch((e) => e)) as ApiRequestError;
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect(err.message).not.toMatch(/invalid_type|"code"|getMe/);
+    expect(err.message).toMatch(/web page.*proxy or login page/);
+    warn.mockRestore();
+  });
+  it('asks for a reload when control’s answer doesn’t match this dashboard, and keeps the detail in the console', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = createHttpApi({ fetch: (async () => json(200, { id: 'nope' })) as never });
+    const err = (await api.call('getFinding', { params: { finding_id: 'fnd_tb0001' } }).catch((e) => e)) as ApiRequestError;
+    expect(err.message).toMatch(/didn't match this dashboard version: reload the page/);
+    expect(err.message).not.toMatch(/invalid_type|getFinding/);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/getFinding.*invalid_type/s));
+    warn.mockRestore();
+  });
   it('reports network failures', async () => {
     const api = createHttpApi({
       fetch: (async () => {

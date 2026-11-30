@@ -73,7 +73,8 @@ You should see all Vitest tests pass, then `28 passed` from Playwright in well u
 |---|---|
 | Blank page, console says `Cannot reach control` | Control isn't running on port 8640. Start it, or use `dev:fixtures`. |
 | A login form appears | Control wants the admin password set at first start. Sign in, or use `dev:fixtures`. |
-| `response does not match the contract` | Control and dashboard were built from different contracts. Rebuild both from the same commit. |
+| `Control's answer didn't match this dashboard version: reload the page.` (the console has `response does not match the contract`) | Control and dashboard were built from different contracts. Rebuild both from the same commit. |
+| `Got a web page instead of control's answer` | Something in front of control (a proxy or a login page) answered. Open the dashboard on control's own address, or let the proxy pass `/api` through. |
 | Playwright: `Executable doesn't exist` | Install the browser: `pnpm --filter @roverqa/dashboard exec playwright install chromium`. |
 | Playwright: `port 4179 is already in use` | Stop the other `vite preview`, or let the test reuse it (it does outside CI). |
 | Live feed stays on "No steps yet" | No agent has a running job. Start one with **Runs → Launch**. |
@@ -87,7 +88,7 @@ You should see all Vitest tests pass, then `28 passed` from Playwright in well u
 |---|---|
 | Never render an action the user can't use now. Hide it, or show what to do instead. Don't grey it out with no reason. | **Stop run** appears only while a run is going. With no project, the sidebar shows **Create a project** instead of **Launch**. |
 | A button may be disabled only while its own request runs, or while its form isn't valid yet. | **Save** while saving; **+ Add credential** until name and value are set. |
-| A failed action shows control's message next to it. | `stopRun failed with HTTP 500` under the page head. |
+| A failed action shows control's message next to it, never an internal operation name. | `internal error (ref 01J…)` under the page head. |
 | Don't dim text with `opacity`. Use a text colour token, so contrast is checked in every theme. | An offline host keeps its name in `--text-secondary`; only its slot squares fade. |
 
 ## Reference

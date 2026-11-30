@@ -19,7 +19,7 @@ import {
   shortImage,
 } from '../../data/settings-view.js';
 import { AddHostDialog } from './AddHost.js';
-import { CopyButton, Dot, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
+import { CopyButton, Dot, FieldScope, NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
 export function HostsSection() {
   const [adding, setAdding] = useState(false);
@@ -54,22 +54,26 @@ function ReserveSlots() {
   if (!project.data || n === undefined) return null;
   return (
     <Section title="Slots kept for verification" testId="reserve-form">
-      <div className="form-grid">
-        <NumField
-          label="Free slots discovery and missions leave alone"
-          value={n}
-          min={0}
-          onChange={(v) => setN(Math.max(0, Math.min(16, v ?? 0)))}
-          hint="Replays and cause analysis take them first. 0 = off; no reserve below 2 slots in total. Also in Launch › More options."
+      <FieldScope error={update.error}>
+        <div className="form-grid">
+          <NumField
+            label="Free slots discovery and missions leave alone"
+            path="reserve_verification_slots"
+            name="Slots kept for verification"
+            value={n}
+            min={0}
+            onChange={(v) => setN(Math.max(0, Math.min(16, v ?? 0)))}
+            hint="Replays and cause analysis take them first. 0 = off; no reserve below 2 slots in total. Also in Launch › More options."
+          />
+        </div>
+        <SaveRow
+          dirty={dirty}
+          pending={update.isPending}
+          saved={update.isSuccess}
+          error={update.error}
+          onSave={() => update.mutate({ params: { project_id: project.data!.id }, body: { reserve_verification_slots: n } })}
         />
-      </div>
-      <SaveRow
-        dirty={dirty}
-        pending={update.isPending}
-        saved={update.isSuccess}
-        error={update.error}
-        onSave={() => update.mutate({ params: { project_id: project.data!.id }, body: { reserve_verification_slots: n } })}
-      />
+      </FieldScope>
     </Section>
   );
 }
