@@ -9,7 +9,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Card, ErrorNote, Loading, PageHead } from '../components/ui.js';
+import { Card, ErrorNote, Loading, PageHead, Table } from '../components/ui.js';
 import { fmtDateTime, relTime } from '../data/format.js';
 import { invalidateAfter } from '../data/freshness.js';
 import { useApi, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
@@ -119,7 +119,7 @@ function ControlStep() {
         )}
       </Card>
       <Card title="Agent tokens" right={<span className="meta">{agents.data?.length ?? 0} agents connected</span>}>
-        <table className="table">
+        <Table>
           <thead>
             <tr>
               <th>Name</th>
@@ -148,7 +148,7 @@ function ControlStep() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
         <div className="row" style={{ marginTop: 12 }}>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} aria-label="Token name" />
           <button
@@ -545,7 +545,7 @@ export function Credentials({ projectId }: { projectId: string }) {
   const [value, setValue] = useState('');
   return (
     <Card title="Test credentials" right={<span className="meta">referenced as {'{{cred:name}}'} · values are write-only</span>}>
-      <table className="table">
+      <Table>
         <tbody>
           {(list.data ?? []).map((c) => (
             <tr key={c.name}>
@@ -560,7 +560,7 @@ export function Credentials({ projectId }: { projectId: string }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div className="row" style={{ marginTop: 12 }}>
         <input className="input mono" placeholder="name, e.g. admin.password" value={name} onChange={(e) => setName(e.target.value)} />
         <input className="input" type="password" placeholder="value" value={value} onChange={(e) => setValue(e.target.value)} />

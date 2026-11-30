@@ -1,23 +1,23 @@
 // Loads the sample dataset from @roverqa/shared for tests (validated by the contract's FixtureBundle schema).
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { FixtureBundle, FixtureFiles, type Host, HostFixtureFiles, SettingsFixtureFiles } from '@roverqa/shared';
 import type { SettingsFixtures } from '../src/data/fixtures.js';
 
-const read = (k: string): unknown =>
-  JSON.parse(readFileSync(new URL(`../../shared/fixtures/taskboard/${k}.json`, import.meta.url), 'utf8'));
+// From the package directory (where vitest runs), not import.meta.url: happy-dom tests give that no file path.
+const file = (k: string) => resolve(process.cwd(), `../shared/fixtures/taskboard/${k}.json`);
+const read = (k: string): unknown => JSON.parse(readFileSync(file(k), 'utf8'));
 
 export function loadBundle(): FixtureBundle {
   const raw: Record<string, unknown> = {};
   for (const k of Object.keys(FixtureFiles)) {
-    raw[k] = JSON.parse(readFileSync(new URL(`../../shared/fixtures/taskboard/${k}.json`, import.meta.url), 'utf8'));
+    raw[k] = read(k);
   }
   return FixtureBundle.parse(raw);
 }
 
 export function loadHosts(): Host[] {
-  return HostFixtureFiles.hosts.parse(
-    JSON.parse(readFileSync(new URL('../../shared/fixtures/taskboard/hosts.json', import.meta.url), 'utf8')),
-  );
+  return HostFixtureFiles.hosts.parse(read('hosts'));
 }
 
 export function loadSettings(): SettingsFixtures {
