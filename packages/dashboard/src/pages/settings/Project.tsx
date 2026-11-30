@@ -3,11 +3,11 @@
 import type { ProjectConfig } from '@roverqa/shared';
 import { Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { useM, useProjectId, useQ } from '../../data/hooks.js';
-import { Credentials } from '../Setup.js';
 import { AppInstancesEditor, AppInstancesLive } from './AppInstances.js';
+import { Credentials } from './Credentials.js';
 import { SaveRow, Section, SettingsPage, useDraft } from './common.js';
 
-type Target = Pick<ProjectConfig, 'name' | 'target' | 'pinning' | 'known_limits'>;
+export type Target = Pick<ProjectConfig, 'name' | 'target' | 'pinning' | 'known_limits'>;
 
 function useProject() {
   const projectId = useProjectId();
@@ -29,88 +29,7 @@ export function TargetSection() {
       {d && t && p && (
         <>
           <Section title={p.name} testId="target-form">
-            <div className="form-grid">
-              <label className="field">
-                Project name
-                <input className="input" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
-              </label>
-              <label className="field">
-                Platform
-                <select
-                  className="select"
-                  value={t.platform}
-                  onChange={(e) => setT({ platform: e.target.value as Target['target']['platform'] })}
-                >
-                  <option value="web">Web</option>
-                  <option value="linux-desktop">Linux desktop</option>
-                  <option value="windows-desktop">Windows desktop</option>
-                </select>
-              </label>
-              <label className="field">
-                Start command (APP_START)
-                <input
-                  className="input mono"
-                  value={t.start_command ?? ''}
-                  onChange={(e) => setT({ start_command: e.target.value || null })}
-                />
-              </label>
-              <label className="field">
-                {t.ready.kind === 'url' ? 'Ready when this URL answers' : 'Ready when this window title appears'}
-                <input
-                  className="input mono"
-                  value={t.ready.kind === 'url' ? t.ready.url : t.ready.title}
-                  onChange={(e) =>
-                    setT({
-                      ready:
-                        t.ready.kind === 'url' ? { kind: 'url', url: e.target.value } : { kind: 'window_title', title: e.target.value },
-                    })
-                  }
-                />
-              </label>
-              <label className="field">
-                Reset command (native installs)
-                <input
-                  className="input mono"
-                  value={t.reset_command ?? ''}
-                  onChange={(e) => setT({ reset_command: e.target.value || null })}
-                />
-              </label>
-              <label className="field">
-                Frozen app clock (ISO, optional)
-                <input
-                  className="input mono"
-                  value={d.pinning.frozen_clock ?? ''}
-                  placeholder="2026-01-15T09:00:00.000Z"
-                  onChange={(e) => setD({ ...d, pinning: { ...d.pinning, frozen_clock: e.target.value || null } })}
-                />
-              </label>
-              <label className="field">
-                Data seed (optional)
-                <input
-                  className="input mono"
-                  value={d.pinning.data_seed ?? ''}
-                  onChange={(e) => setD({ ...d, pinning: { ...d.pinning, data_seed: e.target.value || null } })}
-                />
-              </label>
-              <label className="field">
-                Expected to vary (one per line)
-                <textarea
-                  className="textarea"
-                  rows={2}
-                  value={d.pinning.expected_to_vary.join('\n')}
-                  onChange={(e) => setD({ ...d, pinning: { ...d.pinning, expected_to_vary: lines(e.target.value) } })}
-                />
-              </label>
-              <label className="field full">
-                Known limits (one per line; matching suspects are never filed)
-                <textarea
-                  className="textarea"
-                  rows={3}
-                  value={d.known_limits.join('\n')}
-                  onChange={(e) => setD({ ...d, known_limits: lines(e.target.value) })}
-                />
-              </label>
-            </div>
+            <TargetFields value={d} onChange={setD} />
             <h3 className="sub-head">App instances · one job per instance at a time</h3>
             <AppInstancesEditor target={t} onChange={setT} />
             <SaveRow
@@ -126,6 +45,83 @@ export function TargetSection() {
         </>
       )}
     </SettingsPage>
+  );
+}
+
+/** The target app fields, shared by Settings › Target app and the setup wizard. */
+export function TargetFields<T extends Target>({ value: d, onChange: setD }: { value: T; onChange: (v: T) => void }) {
+  const t = d.target;
+  const setT = (patch: Partial<Target['target']>) => setD({ ...d, target: { ...t, ...patch } as Target['target'] });
+  return (
+    <div className="form-grid" data-testid="target-fields">
+      <label className="field">
+        Project name
+        <input className="input" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
+      </label>
+      <label className="field">
+        Platform
+        <select className="select" value={t.platform} onChange={(e) => setT({ platform: e.target.value as T['target']['platform'] })}>
+          <option value="web">Web</option>
+          <option value="linux-desktop">Linux desktop</option>
+          <option value="windows-desktop">Windows desktop</option>
+        </select>
+      </label>
+      <label className="field">
+        Start command (APP_START)
+        <input className="input mono" value={t.start_command ?? ''} onChange={(e) => setT({ start_command: e.target.value || null })} />
+      </label>
+      <label className="field">
+        {t.ready.kind === 'url' ? 'Ready when this URL answers' : 'Ready when this window title appears'}
+        <input
+          className="input mono"
+          value={t.ready.kind === 'url' ? t.ready.url : t.ready.title}
+          onChange={(e) =>
+            setT({
+              ready: t.ready.kind === 'url' ? { kind: 'url', url: e.target.value } : { kind: 'window_title', title: e.target.value },
+            })
+          }
+        />
+      </label>
+      <label className="field">
+        Reset command (native installs)
+        <input className="input mono" value={t.reset_command ?? ''} onChange={(e) => setT({ reset_command: e.target.value || null })} />
+      </label>
+      <label className="field">
+        Frozen app clock (ISO, optional)
+        <input
+          className="input mono"
+          value={d.pinning.frozen_clock ?? ''}
+          placeholder="2026-01-15T09:00:00.000Z"
+          onChange={(e) => setD({ ...d, pinning: { ...d.pinning, frozen_clock: e.target.value || null } })}
+        />
+      </label>
+      <label className="field">
+        Data seed (optional)
+        <input
+          className="input mono"
+          value={d.pinning.data_seed ?? ''}
+          onChange={(e) => setD({ ...d, pinning: { ...d.pinning, data_seed: e.target.value || null } })}
+        />
+      </label>
+      <label className="field">
+        Expected to vary (one per line)
+        <textarea
+          className="textarea"
+          rows={2}
+          value={d.pinning.expected_to_vary.join('\n')}
+          onChange={(e) => setD({ ...d, pinning: { ...d.pinning, expected_to_vary: lines(e.target.value) } })}
+        />
+      </label>
+      <label className="field full">
+        Known limits (one per line; matching suspects are never filed)
+        <textarea
+          className="textarea"
+          rows={3}
+          value={d.known_limits.join('\n')}
+          onChange={(e) => setD({ ...d, known_limits: lines(e.target.value) })}
+        />
+      </label>
+    </div>
   );
 }
 

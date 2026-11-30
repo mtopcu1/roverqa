@@ -47,14 +47,16 @@ const newEndpoint = (n: number): VisionEndpoint => ({
   keep_warm: true,
 });
 
-/** Editor for one endpoint (`endpointId` null = a new one). */
+/** Editor for one endpoint (`endpointId` null = a new one), in Settings, Health and the setup wizard. */
 export function VisionEndpointCard({
   endpointId,
   compact = false,
+  title,
   onDone,
 }: {
   endpointId: string | null;
   compact?: boolean;
+  title?: string;
   onDone?: () => void;
 }) {
   const settings = useQ('getSettings', {});
@@ -86,7 +88,7 @@ export function VisionEndpointCard({
 
   return (
     <Section
-      title={compact ? 'Vision endpoint' : endpointId === null ? 'New endpoint' : ep.name}
+      title={title ?? (compact ? 'Vision endpoint' : endpointId === null ? 'New endpoint' : ep.name)}
       testId="vision-endpoint"
       right={badge && <Badge tone={badge[1] as 'accent'}>{badge[0]}</Badge>}
     >
@@ -160,23 +162,7 @@ export function VisionEndpointCard({
         {ep.max_context_tokens < MIN_VISION_CONTEXT_TOKENS && (
           <div className="notice danger">Context below {MIN_VISION_CONTEXT_TOKENS} tokens overflows on Midscene re-planning.</div>
         )}
-        {h && (
-          <div className="last-test" data-testid="vision-test">
-            <span className="meta">Last test</span>
-            <div className="test-items">
-              {visionTestItems(h).map((t) => (
-                <span key={t.label} className={t.ok == null ? 'muted' : t.ok ? 'c-accent' : 'c-danger'}>
-                  {t.ok == null ? '?' : t.ok ? '✓' : '✗'} {t.label}
-                </span>
-              ))}
-            </div>
-            {h.problems.map((p) => (
-              <div key={p} className="c-danger meta">
-                {p}
-              </div>
-            ))}
-          </div>
-        )}
+        {h && <LastTest health={h} />}
         <ErrorNote error={save.error ?? health.error} />
         <div className="row section-actions">
           {saved ? (
@@ -189,7 +175,7 @@ export function VisionEndpointCard({
           <button type="button" className="btn primary" disabled={!dirty || save.isPending} onClick={() => persist()}>
             Save
           </button>
-          {endpointId === null && (
+          {endpointId === null && onDone && (
             <button type="button" className="btn" onClick={onDone}>
               Cancel
             </button>
@@ -197,6 +183,27 @@ export function VisionEndpointCard({
         </div>
       </div>
     </Section>
+  );
+}
+
+/** The result of the endpoint's last "Test connection". */
+function LastTest({ health: h }: { health: Parameters<typeof visionTestItems>[0] }) {
+  return (
+    <div className="last-test" data-testid="vision-test">
+      <span className="meta">Last test</span>
+      <div className="test-items">
+        {visionTestItems(h).map((t) => (
+          <span key={t.label} className={t.ok == null ? 'muted' : t.ok ? 'c-accent' : 'c-danger'}>
+            {t.ok == null ? '?' : t.ok ? '✓' : '✗'} {t.label}
+          </span>
+        ))}
+      </div>
+      {h.problems.map((p) => (
+        <div key={p} className="c-danger meta">
+          {p}
+        </div>
+      ))}
+    </div>
   );
 }
 
