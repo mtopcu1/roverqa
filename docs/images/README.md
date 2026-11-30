@@ -75,7 +75,7 @@ flowchart LR
 - `scripts/demos/record.mjs` drives the dashboard in Chromium at 1600×900, draws a cursor and moves it smoothly, and writes one frame per change with its duration. Masked secret hints are blurred.
 - The join token in the Add host clip is replaced with a placeholder before it reaches the page.
 - `scripts/demos/issue-page.mjs` renders the issue the way GitHub does (GitHub's Markdown API, the evidence images downloaded with your `gh` login), so a private scratch repo works.
-- `scripts/make-demos.sh` runs the recorder, then encodes: H.264 MP4 with a 0.3 s fade at both ends, a GIF fallback, and quantised PNGs.
+- `scripts/make-demos.sh` runs the recorder, then encodes: H.264 MP4 with a 0.3 s fade at both ends, a GIF fallback (ffmpeg, then `gifsicle`), and quantised PNGs (`pngquant` when installed).
 
 ## Regenerate them
 
@@ -150,7 +150,7 @@ Open `/tmp/sheet.png`. Each GIF must stay under 2 MB, all assets together under 
 | Error | Fix |
 |---|---|
 | `set ROVERQA_ADMIN_PASSWORD` | Export the admin password from `deploy/.env` in the same command. |
-| `no findings yet` | The `finding` scene needs a confirmed finding with an issue. Let the run go on, or start a longer one. |
+| `no filed finding yet` | The `finding` scene needs a filed finding. Let the run go on, or start a longer one. |
 | `set DEMO_ISSUE_URL …` | The `finding` and `issue` scenes need the URL of a filed issue. |
 | `no confirmed finding yet` | The `repro` scene needs a confirmed finding. Let the run go on. |
 | `locator.waitFor: Timeout 15000ms exceeded` | The UI changed under that scene: look for the `data-testid` it names in `packages/dashboard/src`. |

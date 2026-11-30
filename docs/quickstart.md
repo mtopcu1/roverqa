@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Quickstart: Rover QA with Docker Compose
@@ -104,13 +104,13 @@ flowchart LR
    Bootstrap saves it as the secret `CLAUDE_CODE_OAUTH_TOKEN` in control. Later starts don't need it: run `docker compose -f deploy/docker-compose.yml up -d`. The first build takes a few minutes. Later starts take seconds.
 
    > [!TIP]
-   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → Add**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start a run with **Launch** ([start a run](#start-a-run)).
+   > You can also skip the token here and add it in the dashboard (**Settings → Secrets → + Add secret**, name `CLAUDE_CODE_OAUTH_TOKEN`). Bootstrap doesn't start the run from `ROVERQA_START_RUN_MINUTES` until the secret exists. Once it's saved, start a run with **Launch** ([start a run](#start-a-run)).
 
 7. Open the dashboard at `http://localhost:8640` and sign in with `<ADMIN_PASSWORD>`. Go to **Live feed**.
 
    <a href="images/demo-agent.mp4"><img src="images/demo-agent.gif" width="800" alt="Clip: one agent watched live in the Live feed, the Action and After views, an older step, then Follow live"></a>
 
-   Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and the **Claude token** row in **Settings → Health** warns.
+   Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Settings → Agents & hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and the **Claude token** row in **Settings → Health** warns.
 
 > [!WARNING]
 > Never put the Claude token in `deploy/.env`, a compose file or an image. It belongs in **Settings → Secrets** only. `deploy/.env` still holds the admin password and encryption key: it is git-ignored, so never commit it.
@@ -314,7 +314,7 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | Error | Fix |
 |---|---|
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | You skipped step 3/4: create `deploy/.env` from `deploy/.env.example`. |
-| `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` (or `401 … wrong password`) | The password was changed in the dashboard after control started. Run `docker compose -f deploy/docker-compose.yml up -d --force-recreate control`: control applies the `deploy/.env` value at start, then run `up -d` again. |
+| `bootstrap` exits 1 with `control rejected ROVERQA_ADMIN_PASSWORD` | The password was changed in the dashboard after control started. Run `docker compose -f deploy/docker-compose.yml up -d --force-recreate control`: control applies the `deploy/.env` value at start, then run `up -d` again. |
 | Build fails with `self-signed certificate in certificate chain` or apt can't reach its mirrors | Your network re-signs or filters HTTPS (corporate proxy). Build on a network without it, or skip the heaviest build: in [Add the Claude CLI](#add-the-claude-cli-to-the-agent-image), skip step 1 and write `FROM ghcr.io/mtopcu1/roverqa/agent:<VERSION>` in step 2. |
 | **Settings → Health**, embedder row: `ENOTFOUND huggingface.co` or `fetch failed` | Control downloads the embedder from `huggingface.co` on first start. Allow that host, then restart control. |
 | `docker compose up` stops with `required variable ROVER_VISION_BASE_URL is missing a value` (or `ROVER_VISION_MODEL`) | Fill in both `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL` in `deploy/.env`. |
@@ -351,7 +351,10 @@ More: [troubleshooting.md](troubleshooting.md).
 | `ROVERQA_START_RUN_MINUTES` | `0` | Start a discovery run of this length after bootstrap (needs the Claude token secret) |
 | `ROVERQA_PROJECT_NAME` | `TaskBoard sample` | Project bootstrap creates or updates |
 | `ROVERQA_CRED_EMAIL`, `ROVERQA_CRED_PASSWORD` | TaskBoard demo account | Test credentials, typed by the agent as `{{cred:email}}` / `{{cred:password}}` |
-| `ROVERQA_PUBLIC_URL` | `http://localhost:<ROVERQA_PORT>` | Control's URL as users and hosts reach it (used in **Add host** commands). A supervisor container can't reach `localhost`: set it before adding hosts ([agent hosts](agent-hosts.md#before-you-start)) |
+| `ROVERQA_PUBLIC_URL` | `http://localhost:<ROVERQA_PORT>` | Control's URL as users and hosts reach it (used in **+ Add host** commands). A supervisor container can't reach `localhost`: set it before adding hosts ([agent hosts](agent-hosts.md#before-you-start)) |
+| `ROVERQA_IMAGE_PREFIX` | `ghcr.io/mtopcu1/roverqa` | Registry the `control`, `agent` and `host` images come from |
+| `ROVERQA_HOST_IMAGE` | `<ROVERQA_IMAGE_PREFIX>/host:<ROVERQA_VERSION>` | Supervisor image in the **+ Add host** command ([pick it](agent-hosts.md#steps)) |
+| `ROVERQA_SAMPLE_AGENT_IMAGE` | `roverqa/agent-taskboard:<ROVERQA_VERSION>` | App inside the agent stack: the per-job agent image with TaskBoard inside, always built from the checkout |
 | `ROVERQA_AGENT_NAME` | `compose-agent-1` | The compose agent's name in the dashboard |
 | `ROVERQA_AGENT_BASE` | the stack's own `agent-base` build | The image the stack's agent image builds on. Set it to your image with the Claude CLI ([add it](#add-the-claude-cli-to-the-agent-image)) or to a published release, `docker-image://ghcr.io/mtopcu1/roverqa/agent:<VERSION>` |
 | `ROVERQA_PORT`, `TASKBOARD_PORT` | `8640`, `8080` | Host ports |

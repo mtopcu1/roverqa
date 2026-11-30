@@ -13,12 +13,16 @@ Two routes are not in the table or in `openapi.json`: `GET /api/github/app/callb
 | agent token | `authorization: Bearer <AGENT_TOKEN>`: an agent-scope token, only for the agent transport |
 | host credential | The supervisor's credential from the host join, only for the supervisor WebSocket |
 
+Three routes need the dashboard session even though the table says `session or API token`: `createToken`, `revokeToken` and `logoutAll`. An API token gets `403 forbidden` (`… needs a dashboard session, not an API token`); it can still list tokens.
+
 ## Request bodies
 
 > [!WARNING]
 > A request body or query with a key the route doesn't know is refused with `400 validation failed`. `details` names the key and the object that holds it, for example `{"path": "github", "message": "Unrecognized key: \"lables\""}`. Check the spelling against `openapi.json`.
 
 The agent and host transport routes accept unknown keys, so a newer agent or supervisor can talk to an older control.
+
+Bodies have a size cap: 64 KB on the routes without auth, 64 MB for `PUT /api/v1/agent/blobs/{sha256}`, 1 MB on every other route. A bigger body gets `413 request body too large` (decision C16 in [decisions.md](decisions.md)). A blob upload that would pass `ROVERQA_BLOB_QUOTA_GB` or leave less than `ROVERQA_BLOB_MIN_FREE_GB` free, or that hits a full disk, gets `507`; the agent keeps the blob and uploads it later.
 
 ## Routes
 

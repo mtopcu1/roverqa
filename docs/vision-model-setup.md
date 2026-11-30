@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Vision model setup
@@ -19,7 +19,7 @@ Deeper: [reference/vision.md](reference/vision.md) (tested vLLM recipe on Window
 | Rule | Why |
 |---|---|
 | Use an **instruct** (non-thinking) VL model | Thinking variants are several times slower per call |
-| Server context **≥ 24 576 tokens** (32k recommended). The **Test** button and Settings → Health check the same limit | A screenshot plus Midscene's re-planning overflows 16k. Many servers default to 4k |
+| Server context **≥ 24 576 tokens** (32k recommended). **Test connection** and Settings → Health check the same limit | A screenshot plus Midscene's re-planning overflows 16k. Many servers default to 4k |
 | Keep the model loaded during runs | A cold load can take over a minute |
 
 Rover stores four values per endpoint:
@@ -70,10 +70,7 @@ No GPU needed. OpenRouter serves many vision models behind one key.
    ROVER_VISION_MODEL=qwen/qwen3-vl-8b-instruct
    ROVERQA_VISION_API_KEY=<OPENROUTER_KEY>
    ```
-   - `<OPENROUTER_KEY>`: your `sk-or-…` key. Bootstrap copies it into **Settings → Secrets** on every `up`, and agents get it from there.
-
-   > [!WARNING]
-   > With the compose stack, keep this line in `deploy/.env` (it is git-ignored). Without it, bootstrap stores the default `none` over the secret on the next `up`.
+   - `<OPENROUTER_KEY>`: your `sk-or-…` key. Bootstrap copies it into **Settings → Secrets** on every `up`, and agents get it from there. Left at `none`, it keeps a key you saved in the dashboard.
 
    Already running? Apply it with `docker compose -f deploy/docker-compose.yml up -d --force-recreate bootstrap`.
 
@@ -133,7 +130,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | Health: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
 | Health: `context length not reported` | Ollama doesn't report it. Set `OLLAMA_CONTEXT_LENGTH=32768`; the row stays `warn` (can't verify). |
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
-| **Test**: `the server refused the API key (401)` | The endpoint got the key and refused it. For an **API key** `secret:<NAME>`, replace the secret `<NAME>` in **Settings → Secrets**. For `env:<NAME>`, set `<NAME>` in control's environment and restart control. |
+| **Test connection**: `the server refused the API key (401)` | The endpoint got the key and refused it. For an **API key** `secret:<NAME>`, replace the secret `<NAME>` in **Settings → Secrets**. For `env:<NAME>`, set `<NAME>` in control's environment and restart control. |
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK), or set a **Fallback endpoint**. |
 | Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |

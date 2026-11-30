@@ -194,7 +194,7 @@ Run metrics count the layers under `repro_layers` (generated table in [settings.
 
 ### Issue
 
-The filer shows `issueView(finding)`: the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path.
+The filer shows `issueView(finding)`: the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path. A body over 60,000 characters is shortened and links to `report.md` ([issue-format.md](../issue-format.md#rules)).
 
 ### Direct path in every view
 
@@ -257,7 +257,7 @@ Per-finding GitHub errors are returned, not thrown. No webhooks are needed.
 | `findings.seen_again_throttle_hours` | settings | 24 | At most one "seen again" comment per issue in this window |
 | `findings.known_limit_threshold` | settings | 0.9 | Embedding cosine for known-limit matches |
 | `findings.timing_max_host_load` | settings | 1 | Highest host load (1-minute load average per CPU) a timing reproduction may be measured at; above it the replay is `inconclusive` ("host busy") |
-| `findings.repro_layers.enabled` | settings | `true` | Run the repro cause analysis after confirmation |
+| `findings.repro_layers.enabled` | settings | `true` | Verify through layers 1–3 before the full path; off: only the full recorded path is replayed |
 | `findings.repro_layers.max_candidates` | settings | 2 | Layer 2: candidate paths replayed |
 | `findings.repro_layers.max_hypotheses` | settings | 3 | Layer 3: hypotheses replayed at most (a count, not a time) |
 | `findings.repro_layers.inferred` | settings | `true` | Try layer 3; off: what layers 1 and 2 can't shorten is `unexplained` |
@@ -268,7 +268,7 @@ Committed through the git data API (blobs → tree → commit → ref), so the t
 
 | Path | Content |
 |---|---|
-| `rover/<finding_id>/report.md` | The issue body with relative image links |
+| `rover/<finding_id>/report.md` | The whole issue body, never shortened, with relative image links |
 | `rover/<finding_id>/repro.pdf` | The full repro as one PDF: a cover and one page per step ([issue-format.md](../issue-format.md#repro-pdf)) |
 | `rover/<finding_id>/replay.json` | The repro path in Rover's replay format (`roverqa-replay/1`), exact actions |
 | `rover/<finding_id>/replay.yaml` | The short replay shown in the issue's "For agents" section |

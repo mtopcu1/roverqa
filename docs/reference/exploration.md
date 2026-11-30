@@ -88,7 +88,7 @@ Questions are rejected the same way: `act()` does things, `look()` finds things 
 `route_to(screen)` and every `pick_target` on another screen replay the known shortest path from control's memory:
 
 1. Each hop replays its recorded Midscene flow: one locate per action, no planning call. A recorded flow that no longer runs falls back to planning the hop's action once.
-2. Intermediate stops are confirmed with one yes/no vision question instead of a full describe.
+2. Intermediate stops are confirmed with one yes/no vision question instead of a full describe (`vision_cost.skip_on_route_prediction`, default on). Off: every stop is described and identified.
 3. The final stop is described and identified as usual.
 4. A hop that lands elsewhere is sent as `route.edge_broken` and the replay stops there.
 

@@ -24,10 +24,11 @@ sequenceDiagram
 
 - The supervisor dials out and never listens. It keeps the host credential in `ROVERQA_STATE_DIR` (mode 0600), written atomically. A credential file it can't read is renamed to `credential.json.unreadable-<ms>` and treated as missing: the supervisor joins again if it has a join token. The compose bootstrap re-adds the host only when that file is missing and the host is not online.
 - The host socket is not durable: every `host.status` carries the full container list, and control reconciles: a container that exited or vanished fails its job; a slot whose container never appeared within 3 min, or failed to start, sends its job back to the queue as an executor loss (the job fails after 3 losses: `lost its agent 3 times: …`); containers control doesn't know are stopped. A host offline more than 3 min (`HOST_LOST_MS`) sends its jobs back to the queue the same way.
-- A Docker daemon that accepts requests but doesn't answer within 5 s (a hung daemon) counts as unreachable: the status and the hello still go out, so the host stays online and shows the error.
+- The credential remembers which control it is for. URLs are compared in one spelling (scheme and host lower case, default port and trailing slash dropped). A credential for another control, with no join token, stops the supervisor with `the stored credential is for <OLD>, but ROVERQA_CONTROL_URL is <NEW>`. A join URL that doesn't answer like control (a path, a proxy page, the wrong port) fails with `join failed: … did not answer like Rover control (HTTP <STATUS>, <CONTENT_TYPE>)`.
+- A Docker daemon that accepts requests but doesn't answer within 5 s (a hung daemon) counts as unreachable: the status and the hello still go out, so the host stays online and shows the error. The supervisor logs `Docker is not reachable` once, with the socket and a fix, and `Docker is reachable again` when it is back.
 - If the credential can't be written right after the join (a full disk), the supervisor keeps it in memory, logs `could not save the host credential to …`, and saves it again with every heartbeat until there is room.
 - While a host reports Docker unreachable (a daemon restart or upgrade), control doesn't reconcile: the host shows the error and its jobs keep running. If Docker is still unreachable after 6 min (`DOCKER_DOWN_GRACE_MS`), the host's jobs fail with "Docker on this host has been unreachable for N min".
-- Both ends watch the socket. Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute. A reconnect never waits for work still running: an image pull, a container stop or a doctor run goes on and sends its result on the next connection. Doctor and update pulls run beside the other frames, so a config change never waits behind them.
+- Both ends watch the socket. The supervisor keeps the heartbeat interval control sends within 1 s to 5 min, and a stop grace within 10 min (decision H14). Control drops a supervisor after 3 heartbeat intervals without a frame. The supervisor pings control with every heartbeat and reconnects after 3 intervals without a pong or frame, so a half-open connection lasts under a minute. A reconnect never waits for work still running: an image pull, a container stop or a doctor run goes on and sends its result on the next connection. Doctor and update pulls run beside the other frames, so a config change never waits behind them.
 - On SIGTERM or SIGINT (`docker stop`, Ctrl-C) the supervisor closes its socket with a normal close and exits 0 at once. Agent containers keep running; the next supervisor takes them over after its welcome.
 - Job data and secrets never pass through the supervisor. Agents connect to control themselves with a per-job agent token.
 
@@ -43,6 +44,8 @@ sequenceDiagram
 | control → supervisor | `host.config` | Max agents, agent image, draining |
 | control → supervisor | `agents.start`, `agents.stop` | Start one container per job; stop with a grace period |
 | control → supervisor | `doctor.run`, `host.update` | Run the doctor; pull images and replace the supervisor (best effort) |
+
+A self-update ends with the supervisor's next `host.hello` (`control/src/hosts/self-update.ts`). A hello on a new version is `done`. A hello still on the old version after a version was asked for is `failed` (`update to <V> rolled back: still <OLD>`); a tag that is no version, such as `latest`, can't be checked and stays `done`. No hello within 10 min of `restarting` is `failed` too.
 
 ## Host status
 
@@ -71,7 +74,7 @@ stateDiagram-v2
 | `/dev/shm` | `ROVERQA_AGENT_SHM_MB`, default 1024 MB |
 | Network | `ROVERQA_AGENT_NETWORK`, default Docker's bridge |
 | Start timeout | 3 min (`START_TIMEOUT_MS`): a container that never appears sends its job back to the queue (an executor loss). A container that runs but whose agent never says hello fails its job (`control rejected the agent: …` or `… never connected to control: …`) and is stopped |
-| Start deadline | 2.5 min on the host (`START_DEADLINE_MS`): a start still waiting for its image pull is reported as failed and its container is never created. The pull goes on, so the next start uses the image |
+| Start deadline | 2.5 min on the host (`START_DEADLINE_MS`): a start still waiting for its image pull is reported as failed and its container is never created; its job goes back to the queue (an executor loss). The pull goes on, so the next start uses the image |
 | Order | Starts and stops are ordered per job. Different jobs run side by side: a slow pull or stop of one job doesn't hold another. A stop for a job that is already stopping joins it |
 | Stop | `docker stop` with the grace control sends. If it fails or hasn't returned after grace + 30 s, the supervisor runs `docker kill` |
 
