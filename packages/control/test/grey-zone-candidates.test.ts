@@ -1,9 +1,10 @@
 // The grey-zone candidates the agent is asked about are the ones the matcher weighed: one rule, in `MatchState`.
 import { projectKeyContext, type ScreenDescription, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { normalise, TableEmbedder } from '../src/embedder/index.js';
+import { normalise } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
 import { deriveCanonicalText, deriveIdentityKey } from '../src/memory/identity.js';
+import { TableEmbedder } from './helpers/embedder.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 import { detail, list, shot } from './helpers/shots.js';
 import { inlineVisualPool } from './helpers/visual-pool.js';

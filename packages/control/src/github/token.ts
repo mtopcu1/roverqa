@@ -63,10 +63,6 @@ export class GitHubTokenProvider {
     return readAppCredentials(this.d.secrets, this.d.redactor);
   }
 
-  appConnected(): boolean {
-    return this.app() !== null;
-  }
-
   /** Token for a project's repo: installation token, else PAT, else `unavailable`. */
   async getGitHubToken(project: Pick<ProjectConfig, 'github'> & { id?: string }): Promise<GitHubAuth> {
     const gh = project.github;
