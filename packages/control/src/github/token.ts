@@ -15,11 +15,19 @@ import type { Redactor } from '../credentials/redact.js';
 import { ControlError } from '../util/errors.js';
 import { type AppCredentials, type AppSecretStore, readAppCredentials } from './app/credentials.js';
 import { appJwt } from './app/jwt.js';
-import { type FetchLike, type FetchResult, GitHubClient, githubFetch } from './client.js';
-import { noGitHubRepo } from './errors.js';
+import {
+  type FetchLike,
+  type FetchResult,
+  GITHUB_TIMEOUT_MS,
+  type GitHubAuthKind,
+  GitHubClient,
+  githubFetch,
+  redactTokens,
+} from './client.js';
+import { forbiddenAdvice, GITHUB_SETTINGS, noGitHubRepo } from './errors.js';
 
 export interface GitHubAuth {
-  kind: 'app' | 'pat';
+  kind: GitHubAuthKind;
   /** Never log or return this through the API. */
   token: string;
   /** Installation tokens expire after an hour; null for a PAT (its expiry comes from GitHub's response headers). */
@@ -45,6 +53,24 @@ export const REFRESH_MARGIN_MS = 5 * 60_000;
 const INSTALLATION_TTL_MS = 60 * 60_000;
 /** What a client built by `client()` carries instead of a token; the transport puts the real one in. */
 const PLACEHOLDER = 'roverqa-github-app:';
+
+/**
+ * An app request GitHub answered with a status we have no special case for: GitHub's own reason, what to do, and
+ * `github_status` so a 5xx or 429 counts as temporary (auto-filing retries it).
+ */
+function appFailure(status: number, data: unknown, doing: string, repo: string): ControlError {
+  const m = data && typeof data === 'object' && 'message' in data ? data.message : null;
+  const said = typeof m === 'string' && m ? redactTokens(m) : '';
+  const next =
+    status >= 500 || status === 429 || /rate limit/i.test(said)
+      ? 'GitHub is busy or down: retry in a minute'
+      : status === 403
+        ? forbiddenAdvice(said, repo, 'app')
+        : `check the app's installation on GitHub, or reconnect GitHub in ${GITHUB_SETTINGS}`;
+  return new ControlError('unavailable', `GitHub answered ${status} ${doing}${said ? ` (${said})` : ''}: ${next}`, {
+    github_status: status,
+  });
+}
 
 export class GitHubTokenProvider {
   private tokens = new Map<string, GitHubAuth & { expires_ms: number }>();
@@ -94,7 +120,7 @@ export class GitHubTokenProvider {
     if (appError) throw appError;
     throw new ControlError(
       'unavailable',
-      `no GitHub credentials for ${gh.repo}: connect GitHub in Settings → GitHub & issues, or set ${gh.token_ref}`,
+      `no GitHub credentials for ${gh.repo}: connect GitHub in ${GITHUB_SETTINGS}, or set ${gh.token_ref}`,
     );
   }
 
@@ -127,15 +153,14 @@ export class GitHubTokenProvider {
     if (r.status === 401)
       throw new ControlError(
         'unavailable',
-        `GitHub rejected the app ${app.slug} (deleted, or its key was revoked): reconnect GitHub in Settings → GitHub & issues`,
+        `GitHub rejected the app ${app.slug} (deleted, or its key was revoked): reconnect GitHub in ${GITHUB_SETTINGS}`,
       );
     if (r.status === 404)
       throw new ControlError(
         'unavailable',
         `the GitHub App ${app.slug} is not installed on ${repo}: install it at https://github.com/apps/${app.slug}/installations/new`,
       );
-    if (r.status >= 300 || !r.data?.id)
-      throw new ControlError('unavailable', `GitHub answered ${r.status} looking up the app installation for ${repo}`);
+    if (r.status >= 300 || !r.data?.id) throw appFailure(r.status, r.data, `looking up the app installation for ${repo}`, repo);
     const id = String(r.data.id);
     this.installs.set(repo, { id, at: this.d.now() });
     return id;
@@ -163,14 +188,13 @@ export class GitHubTokenProvider {
     );
     if (r.status === 401 || r.status === 404) this.installs.delete(repo);
     if (r.status === 401)
-      throw new ControlError('unavailable', `GitHub rejected the app ${app.slug}: reconnect GitHub in Settings → GitHub & issues`);
+      throw new ControlError('unavailable', `GitHub rejected the app ${app.slug}: reconnect GitHub in ${GITHUB_SETTINGS}`);
     if (r.status === 404 || r.status === 422)
       throw new ControlError(
         'unavailable',
         `the GitHub App ${app.slug} has no access to ${repo}: add the repo to the app's installation on GitHub`,
       );
-    if (r.status !== 201 && r.status !== 200)
-      throw new ControlError('unavailable', `GitHub answered ${r.status} creating an installation token`);
+    if (r.status !== 201 && r.status !== 200) throw appFailure(r.status, r.data, `creating an installation token for ${repo}`, repo);
     if (!r.data?.token) throw new ControlError('unavailable', 'GitHub returned no installation token');
     const expiresMs = Date.parse(r.data.expires_at);
     const auth = {
@@ -197,7 +221,11 @@ export class GitHubTokenProvider {
    * check all reach GitHub through this.
    */
   client(gh: Target): GitHubClient {
-    return new GitHubClient(`${PLACEHOLDER}${gh.token_ref}`, gh.repo, this.transport(gh), this.d.apiBase);
+    let kind: GitHubAuthKind | null = null;
+    const transport = this.transport(gh, (a) => {
+      kind = a.kind;
+    });
+    return new GitHubClient(`${PLACEHOLDER}${gh.token_ref}`, gh.repo, transport, this.d.apiBase, GITHUB_TIMEOUT_MS, () => kind);
   }
 
   /** One request to `path` (under the API base) for a repo, through the same transport; with the auth it used. */

@@ -416,9 +416,9 @@ describe('findings flow', () => {
 
   it.each([
     [401, 'unavailable', /token for .+ was rejected/],
-    [403, 'unavailable', /no permission on .+Contents and Issues/],
-    [404, 'unavailable', /no access to .+GitHub App is installed/],
-    [409, 'conflict', /refused the change/],
+    [403, 'unavailable', /no permission on .+the token needs Issues: read\/write and Contents: read\/write/],
+    [404, 'unavailable', /no access to .+the token can see this repo/],
+    [409, 'unavailable', /refused the change/],
     [422, 'unavailable', /rejected the request while creating the issue \(422/],
   ])('a GitHub %i while filing is a readable error, not "internal error"', async (status, code, message) => {
     const id = await confirmedManual();
