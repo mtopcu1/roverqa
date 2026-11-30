@@ -85,10 +85,13 @@ export class GitHubError extends Error {
 export const isEmptyRepoError = (e: unknown): e is GitHubError =>
   e instanceof GitHubError && e.status === 409 && /repository is empty/i.test(e.message);
 
-/** GitHub token shapes (classic, fine-grained, app installation, OAuth, refresh) and bearer headers. */
+/**
+ * GitHub token shapes (classic, fine-grained, app installation, OAuth, refresh) and bearer headers. The shapes match
+ * anywhere, not only between word boundaries: `token%3Dghs_…` (a URL-encoded query) has a letter right before one.
+ */
 export function redactTokens(s: string): string {
   return s
-    .replace(/\b(?:gh[opusr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|v1\.[0-9a-f]{40})\b/g, '‹token›')
+    .replace(/(?:gh[opusr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|v1\.[0-9a-f]{40})/g, '‹token›')
     .replace(/\b(bearer|token)\s+[A-Za-z0-9._-]{8,}/gi, '$1 ‹token›');
 }
 

@@ -38,12 +38,28 @@ export function substituteCredentials(text: string, credentials: readonly NamedV
  */
 export const MIN_MASKED_LENGTH = 4;
 
-/** Replace every credential value in `text` with its `{{cred:name}}` reference. Longer values go first. */
+/**
+ * Replace every credential value in `text` with its `{{cred:name}}` reference. Longer values go first. References
+ * (in the text, or written by an earlier value) are never searched: a short value such as `admin` or `c` would
+ * otherwise rewrite `{{cred:admin_password}}` into a reference to another credential.
+ */
 function maskCredentials(text: string, credentials: readonly NamedValue[], minLength = MIN_MASKED_LENGTH): string {
   if (!text) return text;
   let out = text;
-  for (const c of byLength(credentials, minLength)) if (out.includes(c.value)) out = out.split(c.value).join(`{{cred:${c.name}}}`);
+  for (const c of byLength(credentials, minLength))
+    if (out.includes(c.value)) out = outsideRefs(out, (s) => s.split(c.value).join(`{{cred:${c.name}}}`));
   return out;
+}
+
+/** `text` with `f` applied to each stretch between `{{cred:name}}` references; the references stay as they are. */
+function outsideRefs(text: string, f: (s: string) => string): string {
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(credRefs())) {
+    out += f(text.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + f(text.slice(last));
 }
 
 /** Text the agent wrote: masked at any length, a short PIN included. */

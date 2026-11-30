@@ -1,7 +1,7 @@
 // One credential module: `{{cred:name}}` substitution at typing time and value → reference masking of everything a
 // Hands adapter reports (applied once, by the credential hands), so no string in an ActOutcome (errors and locate prompts included) carries a value.
 import { describe, expect, it } from 'vitest';
-import { carriesCredential, maskDeep, maskOutcome, substituteCredentials } from '../src/masking/credentials.js';
+import { carriesCredential, maskAgentText, maskAppText, maskDeep, maskOutcome, substituteCredentials } from '../src/masking/credentials.js';
 import { credentialHands } from '../src/masking/index.js';
 import { describeActions, mapExecutions } from '../src/runtime/dump.js';
 import type { ActOutcome } from '../src/runtime/hands.js';
@@ -80,5 +80,20 @@ describe('credential module', () => {
     expect(m.error).toBe('Input "{{cred:demo-user}}" failed');
     // Typed-text grammar: values of any length (the 2-character PIN too).
     expect(maskDeep({ t: 'pin 42' }, CREDS)).toEqual({ t: 'pin {{cred:pin}}' });
+  });
+
+  // Found by masking.fuzz.test.ts: a short value that is also part of a credential name, or of `{{cred:`, was
+  // replaced inside the references already in the text (and the ones masking had just written), so the reference
+  // named another credential and a second pass changed the text again.
+  it('leaves references alone: a value inside a credential name stays part of the name', () => {
+    const creds = [
+      { name: 'admin', value: 'admin' },
+      { name: 'admin_password', value: 'hunter22' },
+      { name: 'code', value: 'c' },
+    ];
+    const once = maskAgentText('logged in as admin with hunter22, then typed {{cred:admin}}', creds);
+    expect(once).toBe('logged in as {{cred:admin}} with {{cred:admin_password}}, then typed {{cred:admin}}');
+    expect(maskAgentText(once, creds)).toBe(once);
+    expect(maskAppText('user admin, password hunter22', creds)).toBe('user {{cred:admin}}, password {{cred:admin_password}}');
   });
 });
