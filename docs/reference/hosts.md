@@ -120,5 +120,5 @@ The supervisor talks to the Docker Engine API directly and negotiates the API ve
 |---|---|
 | `docker` | Supported |
 | `manual` | Agents you start yourself with an agent token; shown under the **manual** pseudo-host |
-| `windows-native` | Planned. The dashboard shows the option (1 agent per machine), but the native installer is not released yet |
+| `windows-native` | Planned. The dashboard shows the option (1 agent per machine), but the native installer is not released yet: its command doesn't work and the host stays pending. Don't pick it |
 | `linux-native` | Planned |
