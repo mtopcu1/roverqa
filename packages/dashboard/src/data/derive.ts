@@ -313,15 +313,6 @@ export function runKindLabel(run: Pick<Run, 'fleet'>): string {
   return kinds.has('mission') ? 'Mission run' : 'Discovery run';
 }
 
-export interface AgentRow {
-  agent: Agent;
-  persona: string;
-  mode: string;
-  nowOn: string;
-  stepsPerHour: number | null;
-  badge: { label: string; tone: Tone };
-}
-
 export function agentBadge(agent: Pick<Agent, 'status'>, job: Pick<Job, 'kind'> | null): { label: string; tone: Tone } {
   switch (agent.status) {
     case 'busy':
