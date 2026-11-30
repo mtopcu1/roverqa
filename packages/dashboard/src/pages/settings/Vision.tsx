@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Badge, ErrorNote, Loading } from '../../components/ui.js';
 import { useM, useProjectId, useQ } from '../../data/hooks.js';
 import { visionTestItems } from '../../data/settings-view.js';
-import { NumField, SecretRefSelect, Section, SettingsPage } from './common.js';
+import { Field, FieldScope, FormError, NumField, SecretRefSelect, Section, SettingsPage, TextField } from './common.js';
 
 export function VisionSection() {
   const settings = useQ('getSettings', {});
@@ -69,6 +69,7 @@ export function VisionEndpointCard({
   const health = useQ('getVisionHealth', saved ? { params: { endpoint_id: saved.id } } : null);
   if (!ep) return null;
   const set = <K extends keyof VisionEndpoint>(k: K, v: VisionEndpoint[K]) => setDraft({ ...ep, [k]: v });
+  const index = `vision_endpoints.${saved ? all.indexOf(saved) : all.length}`;
 
   const persist = (then?: () => void) =>
     save.mutate(
@@ -92,97 +93,114 @@ export function VisionEndpointCard({
       testId="vision-endpoint"
       right={badge && <Badge tone={badge[1] as 'accent'}>{badge[0]}</Badge>}
     >
-      <div className="vision-form">
-        {!compact && (
-          <label className="field">
-            Name
-            <input className="input" value={ep.name} onChange={(e) => set('name', e.target.value)} />
-          </label>
-        )}
-        <label className="field">
-          Base URL
-          <input className="input mono" value={ep.base_url} onChange={(e) => set('base_url', e.target.value)} />
-        </label>
-        <label className="field">
-          Model
-          <input className="input mono" value={ep.model} onChange={(e) => set('model', e.target.value)} />
-        </label>
-        <div className="field">
-          API key
-          <SecretRefSelect label="API key" value={ep.api_key_ref} onChange={(v) => set('api_key_ref', v)} />
+      <FieldScope error={save.error}>
+        <div className="vision-form">
+          <EndpointFields ep={ep} set={set} others={all.filter((x) => x.id !== ep.id)} compact={compact} at={index} />
+          <div role="status">{h && <LastTest health={h} />}</div>
+          <FormError error={save.error ?? health.error} />
+          <div className="row section-actions">
+            {saved ? (
+              <button type="button" className="btn" disabled={testing} onClick={test}>
+                {testing ? 'Testing…' : dirty ? 'Save & test' : 'Test connection'}
+              </button>
+            ) : (
+              <span className="meta">Save to test the connection.</span>
+            )}
+            <button type="button" className="btn primary" disabled={!dirty || save.isPending} onClick={() => persist()}>
+              Save
+            </button>
+            {endpointId === null && onDone && (
+              <button type="button" className="btn" onClick={onDone}>
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
-        <div className="form-grid">
-          <label className="field">
-            Family
-            <select className="select mono" value={ep.family} onChange={(e) => set('family', e.target.value)}>
+      </FieldScope>
+    </Section>
+  );
+}
+
+/** The endpoint's fields; `at` is its path in the saved list (`vision_endpoints.0`) so a rejected value is marked. */
+function EndpointFields({
+  ep,
+  set,
+  others,
+  compact,
+  at,
+}: {
+  ep: VisionEndpoint;
+  set: <K extends keyof VisionEndpoint>(k: K, v: VisionEndpoint[K]) => void;
+  others: readonly VisionEndpoint[];
+  compact: boolean;
+  at: string;
+}) {
+  return (
+    <>
+      {!compact && <TextField label="Name" path={`${at}.name`} value={ep.name} onChange={(v) => set('name', v)} />}
+      <TextField label="Base URL" path={`${at}.base_url`} mono value={ep.base_url} onChange={(v) => set('base_url', v)} />
+      <TextField label="Model" path={`${at}.model`} mono value={ep.model} onChange={(v) => set('model', v)} />
+      <Field label="API key" path={`${at}.api_key_ref`} group>
+        {(a11y) => <SecretRefSelect label="API key" a11y={a11y} value={ep.api_key_ref} onChange={(v) => set('api_key_ref', v)} />}
+      </Field>
+      <div className="form-grid">
+        <Field label="Family" path={`${at}.family`}>
+          {(a11y) => (
+            <select className="select mono" {...a11y} value={ep.family} onChange={(e) => set('family', e.target.value)}>
               {[...new Set([...KNOWN_MODEL_FAMILIES, ep.family])].map((f) => (
                 <option key={f} value={f}>
                   {f}
                 </option>
               ))}
             </select>
-          </label>
-          <NumField
-            label="Max parallel"
-            min={1}
-            value={ep.max_concurrent_agents}
-            onChange={(v) => set('max_concurrent_agents', v ?? 1)}
-            hint="Jobs on this endpoint at once; more wait in the queue or use the fallback"
-          />
-          {!compact && (
-            <>
-              <NumField
-                label="Server context (tokens)"
-                min={1}
-                value={ep.max_context_tokens}
-                onChange={(v) => set('max_context_tokens', v ?? MIN_VISION_CONTEXT_TOKENS)}
-                hint={`≥ ${MIN_VISION_CONTEXT_TOKENS} required, ${RECOMMENDED_VISION_CONTEXT_TOKENS} recommended`}
-              />
-              <label className="field">
-                Fallback endpoint
+          )}
+        </Field>
+        <NumField
+          label="Max parallel"
+          path={`${at}.max_concurrent_agents`}
+          min={1}
+          value={ep.max_concurrent_agents}
+          onChange={(v) => set('max_concurrent_agents', v ?? 1)}
+          hint="Jobs on this endpoint at once; more wait in the queue or use the fallback"
+        />
+        {!compact && (
+          <>
+            <NumField
+              label="Server context (tokens)"
+              path={`${at}.max_context_tokens`}
+              min={1}
+              value={ep.max_context_tokens}
+              onChange={(v) => set('max_context_tokens', v ?? MIN_VISION_CONTEXT_TOKENS)}
+              hint={`≥ ${MIN_VISION_CONTEXT_TOKENS} required, ${RECOMMENDED_VISION_CONTEXT_TOKENS} recommended`}
+            />
+            <Field
+              label="Fallback endpoint"
+              path={`${at}.fallback_endpoint_id`}
+              hint="New jobs use it while this endpoint fails its health check or is full"
+            >
+              {(a11y) => (
                 <select
                   className="select"
+                  {...a11y}
                   value={ep.fallback_endpoint_id ?? ''}
                   onChange={(e) => set('fallback_endpoint_id', e.target.value || null)}
                 >
                   <option value="">None</option>
-                  {all
-                    .filter((x) => x.id !== ep.id)
-                    .map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.name}
-                      </option>
-                    ))}
+                  {others.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
                 </select>
-                <span className="field-hint">New jobs use it while this endpoint fails its health check or is full</span>
-              </label>
-            </>
-          )}
-        </div>
-        {ep.max_context_tokens < MIN_VISION_CONTEXT_TOKENS && (
-          <div className="notice danger">Context below {MIN_VISION_CONTEXT_TOKENS} tokens overflows on Midscene re-planning.</div>
+              )}
+            </Field>
+          </>
         )}
-        <div role="status">{h && <LastTest health={h} />}</div>
-        <ErrorNote error={save.error ?? health.error} />
-        <div className="row section-actions">
-          {saved ? (
-            <button type="button" className="btn" disabled={testing} onClick={test}>
-              {testing ? 'Testing…' : dirty ? 'Save & test' : 'Test connection'}
-            </button>
-          ) : (
-            <span className="meta">Save to test the connection.</span>
-          )}
-          <button type="button" className="btn primary" disabled={!dirty || save.isPending} onClick={() => persist()}>
-            Save
-          </button>
-          {endpointId === null && onDone && (
-            <button type="button" className="btn" onClick={onDone}>
-              Cancel
-            </button>
-          )}
-        </div>
       </div>
-    </Section>
+      {ep.max_context_tokens < MIN_VISION_CONTEXT_TOKENS && (
+        <div className="notice danger">Context below {MIN_VISION_CONTEXT_TOKENS} tokens overflows on Midscene re-planning.</div>
+      )}
+    </>
   );
 }
 
@@ -216,50 +234,45 @@ function RolesCard() {
   const eps = settings.data?.vision_endpoints ?? [];
   if (!project || eps.length < 2) return null;
   const roles = project.vision_roles;
+  const setRoles = (patch: Partial<typeof roles>) =>
+    update.mutate({ params: { project_id: project.id }, body: { vision_roles: { ...roles, ...patch } } });
+  const options = eps.map((x) => (
+    <option key={x.id} value={x.id}>
+      {x.name}
+    </option>
+  ));
   return (
     <Section title={`Roles · ${project.name}`}>
-      <div className="form-grid">
-        <label className="field">
-          Screen descriptions (insight)
-          <select
-            className="select"
-            value={roles.insight_endpoint_id}
-            onChange={(e) =>
-              update.mutate({
-                params: { project_id: project.id },
-                body: { vision_roles: { ...roles, insight_endpoint_id: e.target.value } },
-              })
-            }
-          >
-            {eps.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Clicks (locate)
-          <select
-            className="select"
-            value={roles.locate_endpoint_id ?? ''}
-            onChange={(e) =>
-              update.mutate({
-                params: { project_id: project.id },
-                body: { vision_roles: { ...roles, locate_endpoint_id: e.target.value || null } },
-              })
-            }
-          >
-            <option value="">Same as insight</option>
-            {eps.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <ErrorNote error={update.error} />
+      <FieldScope error={update.error}>
+        <div className="form-grid">
+          <Field label="Screen descriptions (insight)" path="vision_roles.insight_endpoint_id">
+            {(a11y) => (
+              <select
+                className="select"
+                {...a11y}
+                value={roles.insight_endpoint_id}
+                onChange={(e) => setRoles({ insight_endpoint_id: e.target.value })}
+              >
+                {options}
+              </select>
+            )}
+          </Field>
+          <Field label="Clicks (locate)" path="vision_roles.locate_endpoint_id">
+            {(a11y) => (
+              <select
+                className="select"
+                {...a11y}
+                value={roles.locate_endpoint_id ?? ''}
+                onChange={(e) => setRoles({ locate_endpoint_id: e.target.value || null })}
+              >
+                <option value="">Same as insight</option>
+                {options}
+              </select>
+            )}
+          </Field>
+        </div>
+        <FormError error={update.error} />
+      </FieldScope>
     </Section>
   );
 }

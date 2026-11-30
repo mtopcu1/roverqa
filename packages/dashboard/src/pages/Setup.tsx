@@ -10,6 +10,7 @@ import { invalidateAfter } from '../data/freshness.js';
 import { useApi, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 import { BrainForm } from './settings/Brain.js';
 import { Credentials } from './settings/Credentials.js';
+import { FieldScope, FormError, TextField } from './settings/common.js';
 import { githubDefaults } from './settings/GitHub.js';
 import { type Target, TargetFields } from './settings/Project.js';
 import { VisionEndpointCard } from './settings/Vision.js';
@@ -242,38 +243,36 @@ function TargetStep({ project }: { project: ProjectConfig | null }) {
   return (
     <>
       <Card title="4 · Target app">
-        <TargetFields value={d} onChange={setD} />
-        <div className="form-grid" style={{ marginTop: 16 }}>
-          <label className="field">
-            GitHub repo for issues (owner/name)
-            <input
-              className="input"
+        <FieldScope error={update.error ?? create.error}>
+          <TargetFields value={d} onChange={setD} />
+          <div className="form-grid" style={{ marginTop: 16 }}>
+            <TextField
+              label="GitHub repo for issues (owner/name)"
+              path="github.repo"
               value={d.github?.repo ?? ''}
               placeholder="owner/name"
-              onChange={(e) => setD({ ...d, github: e.target.value ? { ...(d.github ?? githubDefaults()), repo: e.target.value } : null })}
+              onChange={(v) => setD({ ...d, github: v ? { ...(d.github ?? githubDefaults()), repo: v } : null })}
             />
-          </label>
-          {/* Evidence goes to a branch of the issue repo: only asked for once there is one. */}
-          {d.github && (
-            <label className="field">
-              Evidence branch
-              <input
-                className="input"
+            {/* Evidence goes to a branch of the issue repo: only asked for once there is one. */}
+            {d.github && (
+              <TextField
+                label="Evidence branch"
+                path="github.evidence_branch"
                 value={d.github.evidence_branch}
-                onChange={(e) => d.github && setD({ ...d, github: { ...d.github, evidence_branch: e.target.value } })}
+                onChange={(v) => d.github && setD({ ...d, github: { ...d.github, evidence_branch: v } })}
               />
-            </label>
-          )}
-        </div>
-        <div className="row" style={{ marginTop: 16 }}>
-          <button type="button" className="btn primary" disabled={update.isPending || create.isPending} onClick={save}>
-            {project ? 'Save project' : 'Create project'}
-          </button>
-          {(update.isSuccess || create.isSuccess) && <span className="c-accent">Saved</span>}
-        </div>
-        <div style={{ marginTop: 12 }}>
-          <ErrorNote error={update.error ?? create.error} />
-        </div>
+            )}
+          </div>
+          <div className="row" style={{ marginTop: 16 }}>
+            <button type="button" className="btn primary" disabled={update.isPending || create.isPending} onClick={save}>
+              {project ? 'Save project' : 'Create project'}
+            </button>
+            {(update.isSuccess || create.isSuccess) && <span className="c-accent">Saved</span>}
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <FormError error={update.error ?? create.error} />
+          </div>
+        </FieldScope>
       </Card>
       {project && <Credentials projectId={project.id} />}
     </>

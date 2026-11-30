@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Badge, ErrorNote, Loading } from '../../components/ui.js';
 import { useApi, useM, useProjectId, useQ } from '../../data/hooks.js';
-import { NumField, SaveRow, SecretRefSelect, Section, SettingsPage, useDraft } from './common.js';
+import { Field, FieldScope, NumField, SaveRow, SecretRefSelect, Section, SettingsPage, TextField, useDraft } from './common.js';
 import { fineGrainedTokenUrl, submitManifest } from './github-app.js';
 import { NoProject } from './Project.js';
 
@@ -27,6 +27,28 @@ function connectionSummary(s: GitHubAppStatus): { tone: 'accent' | 'warn' | 'dan
   return { tone: 'neutral', label: 'Not connected', text: `Not connected${repo}` };
 }
 
+/** The connect flow's outcome codes (control's `github_error`, http/github-app.ts) in words. */
+const FLOW_ERRORS: Record<string, (status: string | null) => string> = {
+  expired: () => 'The GitHub sign-up link expired or was not started from this browser. Click Connect GitHub again.',
+  no_code: () => 'GitHub sent no app code. Click Connect GitHub again.',
+  unreachable: () => "Control could not reach GitHub to finish creating the app. Check control's network, then click Connect GitHub again.",
+  refused: (status) =>
+    `GitHub refused the app code${status ? ` (HTTP ${status})` : ''}; codes are single use and expire after an hour. Click Connect GitHub again.`,
+  incomplete: () => 'GitHub returned an incomplete app. Click Connect GitHub again.',
+  login: () => 'Log in to Rover QA, then open Settings → GitHub & issues again.',
+  install_expired: () => 'The install link expired. Reload and check the status.',
+  no_app: () => 'No GitHub App is connected. Click Connect GitHub.',
+  foreign_installation: () => 'That installation does not belong to the connected GitHub App. Install the app shown below.',
+  not_installed: () => 'The GitHub App is not installed yet. Install it, then reload.',
+  install_unreachable: () => 'Control could not reach GitHub to confirm the installation. Reload to try again.',
+};
+
+/** Only known codes are worded: the banner never shows text taken from the link itself. */
+function flowErrorText(code: string, status: string | null): string {
+  const word = Object.hasOwn(FLOW_ERRORS, code) ? FLOW_ERRORS[code] : undefined;
+  return word ? word(status && /^\d{3}$/.test(status) ? status : null) : 'GitHub connection failed. Click Connect GitHub again.';
+}
+
 function FlowBanner() {
   const [params, setParams] = useSearchParams();
   const ok = params.get('github') === 'connected';
@@ -36,11 +58,12 @@ function FlowBanner() {
     const next = new URLSearchParams(params);
     next.delete('github');
     next.delete('github_error');
+    next.delete('github_status');
     setParams(next, { replace: true });
   };
   return (
     <div className={`notice ${ok ? 'ok' : 'warn'} row`} data-testid="github-flow-result">
-      <span>{ok ? 'GitHub App installed. Rover now files issues as the app.' : err}</span>
+      <span>{ok ? 'GitHub App installed. Rover now files issues as the app.' : flowErrorText(err ?? '', params.get('github_status'))}</span>
       <button type="button" className="btn sm" onClick={dismiss}>
         Dismiss
       </button>
@@ -271,11 +294,8 @@ export const githubDefaults = (repo = ''): NonNullable<ProjectConfig['github']> 
 export function GitHubSection() {
   const project = useProject();
   const p = project.data;
-  const settings = useQ('getSettings', {});
   const update = useM('updateProject');
-  const save = useM('updateSettings');
   const [gh, setGh, ghDirty] = useDraft<ProjectConfig['github']>(p ? p.github : undefined);
-  const [f, setF, fDirty] = useDraft<FindingsPolicy>(settings.data?.findings);
   const enable = () => setGh(githubDefaults());
   const validRepo = !gh || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(gh.repo);
   return (
@@ -285,121 +305,123 @@ export function GitHubSection() {
       {p && <ConnectCard project={p} />}
       {p && gh !== undefined && (
         <Section title={`Issues · ${p.name}`} testId="github-form">
-          {gh === null ? (
-            <div className="row">
-              <span className="secondary">Filing is off: confirmed findings stay in the dashboard.</span>
-              <button type="button" className="btn" onClick={enable}>
-                Connect a repo
-              </button>
-            </div>
-          ) : (
-            <div className="form-grid">
-              <label className="field">
-                Repository (owner/name)
-                <input
-                  className="input mono"
-                  value={gh.repo}
-                  placeholder="owner/name"
-                  onChange={(e) => setGh({ ...gh, repo: e.target.value.trim() })}
-                />
-                {!validRepo && <span className="field-hint c-warn">Use owner/name</span>}
-              </label>
-              <div className="field">
-                Personal token (used when no GitHub App is connected)
-                <SecretRefSelect label="GitHub token" value={gh.token_ref} onChange={(v) => setGh({ ...gh, token_ref: v })} />
+          <FieldScope error={update.error}>
+            {gh === null ? (
+              <div className="row">
+                <span className="secondary">Filing is off: confirmed findings stay in the dashboard.</span>
+                <button type="button" className="btn" onClick={enable}>
+                  Connect a repo
+                </button>
               </div>
-              <label className="field">
-                Evidence branch
-                <input
-                  className="input mono"
-                  value={gh.evidence_branch}
-                  onChange={(e) => setGh({ ...gh, evidence_branch: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                Labels (comma separated)
-                <input
-                  className="input"
-                  value={gh.labels.join(', ')}
-                  onChange={(e) =>
-                    setGh({
-                      ...gh,
-                      labels: e.target.value
-                        .split(',')
-                        .map((l) => l.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
-              </label>
-            </div>
-          )}
-          <SaveRow
-            dirty={ghDirty && validRepo}
-            pending={update.isPending}
-            saved={update.isSuccess}
-            error={update.error}
-            onSave={() => update.mutate({ params: { project_id: p.id }, body: { github: gh } })}
-          >
-            {gh !== null && (
-              <button type="button" className="btn" onClick={() => setGh(null)}>
-                Turn filing off
-              </button>
+            ) : (
+              <RepoFields gh={gh} onChange={setGh} validRepo={validRepo} />
             )}
-          </SaveRow>
+            <SaveRow
+              dirty={ghDirty && validRepo}
+              pending={update.isPending}
+              saved={update.isSuccess}
+              error={update.error}
+              onSave={() => update.mutate({ params: { project_id: p.id }, body: { github: gh } })}
+            >
+              {gh !== null && (
+                <button type="button" className="btn" onClick={() => setGh(null)}>
+                  Turn filing off
+                </button>
+              )}
+            </SaveRow>
+          </FieldScope>
         </Section>
       )}
       {p?.github && <PatCard project={p} tokenRef={p.github.token_ref} />}
-      {f && (
-        <Section title="Findings policy" testId="findings-policy">
-          <div className="form-grid">
-            <NumField
-              label="Repro attempts per suspect"
-              min={1}
-              value={f.repro_attempts}
-              onChange={(v) => setF({ ...f, repro_attempts: v ?? 1 })}
-            />
-            <NumField
-              label="Retry unconfirmed after (hours)"
-              min={1}
-              value={f.retry_unconfirmed_after_hours}
-              onChange={(v) => setF({ ...f, retry_unconfirmed_after_hours: v ?? 1 })}
-            />
-            <NumField
-              label="Drop after unconfirmed attempts"
-              min={1}
-              value={f.drop_after_unconfirmed_attempts}
-              onChange={(v) => setF({ ...f, drop_after_unconfirmed_attempts: v ?? 1 })}
-            />
-            <NumField
-              label="Same bug above similarity"
-              min={0}
-              step={0.01}
-              value={f.dedupe_threshold}
-              onChange={(v) => setF({ ...f, dedupe_threshold: v ?? 0 })}
-            />
-            <NumField
-              label="At most one “seen again” comment per (hours)"
-              min={1}
-              value={f.seen_again_throttle_hours}
-              onChange={(v) => setF({ ...f, seen_again_throttle_hours: v ?? 1 })}
-            />
-            <NumField
-              label="Dedupe against closed issues of the last (days)"
-              min={1}
-              value={f.dedupe_recent_closed_days}
-              onChange={(v) => setF({ ...f, dedupe_recent_closed_days: v ?? 1 })}
-            />
-          </div>
-          <SaveRow
-            dirty={fDirty}
-            pending={save.isPending}
-            saved={save.isSuccess}
-            error={save.error}
-            onSave={() => save.mutate({ body: { findings: f } })}
-          />
-        </Section>
-      )}
+      <FindingsPolicyForm />
     </SettingsPage>
+  );
+}
+
+type GitHubConfig = NonNullable<ProjectConfig['github']>;
+
+/** The issue repo fields, under `github.*` in the project update. */
+function RepoFields({ gh, onChange: setGh, validRepo }: { gh: GitHubConfig; onChange: (v: GitHubConfig) => void; validRepo: boolean }) {
+  return (
+    <div className="form-grid">
+      <TextField
+        label="Repository (owner/name)"
+        path="github.repo"
+        mono
+        value={gh.repo}
+        placeholder="owner/name"
+        onChange={(v) => setGh({ ...gh, repo: v.trim() })}
+        hint={!validRepo && <span className="c-warn">Use owner/name</span>}
+      />
+      <Field label="Personal token (used when no GitHub App is connected)" path="github.token_ref" name="Personal token" group>
+        {(a11y) => (
+          <SecretRefSelect label="GitHub token" a11y={a11y} value={gh.token_ref} onChange={(v) => setGh({ ...gh, token_ref: v })} />
+        )}
+      </Field>
+      <TextField
+        label="Evidence branch"
+        path="github.evidence_branch"
+        mono
+        value={gh.evidence_branch}
+        onChange={(v) => setGh({ ...gh, evidence_branch: v })}
+      />
+      <TextField
+        label="Labels (comma separated)"
+        path="github.labels"
+        value={gh.labels.join(', ')}
+        onChange={(v) =>
+          setGh({
+            ...gh,
+            labels: v
+              .split(',')
+              .map((l) => l.trim())
+              .filter(Boolean),
+          })
+        }
+      />
+    </div>
+  );
+}
+
+type PolicyNumber = { [K in keyof FindingsPolicy]: FindingsPolicy[K] extends number ? K : never }[keyof FindingsPolicy];
+const POLICY_FIELDS: readonly [PolicyNumber, string, number, number?][] = [
+  ['repro_attempts', 'Repro attempts per suspect', 1],
+  ['retry_unconfirmed_after_hours', 'Retry unconfirmed after (hours)', 1],
+  ['drop_after_unconfirmed_attempts', 'Drop after unconfirmed attempts', 1],
+  ['dedupe_threshold', 'Same bug above similarity', 0, 0.01],
+  ['seen_again_throttle_hours', 'At most one “seen again” comment per (hours)', 1],
+  ['dedupe_recent_closed_days', 'Dedupe against closed issues of the last (days)', 1],
+];
+
+function FindingsPolicyForm() {
+  const settings = useQ('getSettings', {});
+  const save = useM('updateSettings');
+  const [f, setF, dirty] = useDraft<FindingsPolicy>(settings.data?.findings);
+  if (!f) return null;
+  return (
+    <Section title="Findings policy" testId="findings-policy">
+      <FieldScope error={save.error}>
+        <div className="form-grid">
+          {POLICY_FIELDS.map(([key, label, min, step]) => (
+            <NumField
+              key={key}
+              label={label}
+              path={`findings.${key}`}
+              min={min}
+              step={step}
+              value={f[key]}
+              onChange={(v) => setF({ ...f, [key]: v ?? min })}
+            />
+          ))}
+        </div>
+        <SaveRow
+          dirty={dirty}
+          pending={save.isPending}
+          saved={save.isSuccess}
+          error={save.error}
+          onSave={() => save.mutate({ body: { findings: f } })}
+        />
+      </FieldScope>
+    </Section>
   );
 }

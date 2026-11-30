@@ -117,6 +117,7 @@ To rotate the key without changing anything else: **Reconnect**, then **Create a
 | GitHub says the name is already taken | Change **App name** and click **Connect GitHub** again. |
 | GitHub sends you to `localhost` but you use another address | Open the dashboard at the address you'll keep (tailnet name, IP) and connect again from there. |
 | "GitHub refused the app code (HTTP 404)" | The code from GitHub was already used or is over an hour old. Click **Connect GitHub** again. |
+| "GitHub connection failed. Click Connect GitHub again." | The page was opened from a link this dashboard doesn't know, for example an old or edited one. Click **Connect GitHub** again; ignore any other instructions that came with the link. |
 | Card: "the GitHub App … is not installed on `<OWNER>/<REPO>`" | Click **Install the app on …** and add that repo to the installation. |
 | Health: "app lacks issues: write" | On GitHub: the app → **Permissions & events**, set Issues and Contents to **Read and write**, then accept the change on the installation. |
 | Health: "GitHub rejected the app" | The app was deleted on GitHub or its key revoked. **Reconnect**. |
@@ -124,6 +125,14 @@ To rotate the key without changing anything else: **Reconnect**, then **Create a
 | Health warns "… using the personal token" | The app can't reach the repo, so the token is used. Install the app on the repo. |
 | `503 no GitHub credentials for …` | Neither an app nor a token. Connect GitHub, or save a token. |
 | `GitHub: can't reach api.github.com (…)` | Control got no answer from GitHub: DNS, proxy, TLS, or no answer within 30 s (`GitHub did not answer within 30 s`). From the control container: `curl -sI https://api.github.com`. |
+| `… the GitHub App's installation is suspended` | An owner suspended the app on GitHub. Unsuspend it on GitHub: in the account or organization settings, **GitHub Apps → Configure**. |
+| `… the organization enforces SAML single sign-on` | Authorize the personal token for the organization: **Settings → Developer settings → Personal access tokens → Configure SSO**. Or connect the GitHub App instead. |
+| `… the organization's IP allow list blocks control` | Add control's outgoing IP address to the organization's IP allow list (organization settings on GitHub, **Authentication security**). |
+| `… the token needs Issues: read/write and Contents: read/write on …` | Edit the fine-grained token on GitHub and give it those permissions on the repo, or create a new one. |
+| `… rate limit reached … wait <N> min and retry` | GitHub limits how fast one account can file. Wait the time shown; auto-filing retries by itself. |
+| `… answered 410 …: enable Issues in the repo's settings` | Issues are turned off for the repo. On GitHub: the repo → **Settings → General → Features → Issues**. |
+| `… rejected the request … (422 Validation Failed: <REASON>)` | GitHub names what it refused after the colon, for example a body that is too long or a label name it doesn't accept. |
+| `GitHub answered <STATUS> creating an installation token for …` | GitHub's reason follows in brackets. A 5xx is temporary: auto-filing retries it. Otherwise check the app's installation on GitHub, or **Reconnect**. |
 | `GitHub 200 on … unexpected response: the body is not JSON` | Something between control and GitHub answered instead of GitHub, often a proxy's login page. Let control reach `api.github.com` directly, or set the proxy up for it. |
 
 More: [findings.md](findings.md#troubleshooting), [troubleshooting.md](troubleshooting.md).

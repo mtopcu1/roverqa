@@ -29,6 +29,7 @@ import { APP_SECRETS, clearAppCredentials, readAppCredentials, redactPem, writeA
 import { appSettingsUrl, buildManifest, defaultAppName, installUrl, manifestActionUrl } from '../github/app/manifest.js';
 import { FlowStates, sessionBinding } from '../github/app/state.js';
 import { githubFetch } from '../github/client.js';
+import { githubControlError, withGitHubErrors } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
 import type { Handlers, Req } from './app.js';
 
@@ -55,33 +56,49 @@ function binding(ctl: Control, c: Context): string | null {
   return sid && ctl.auth.checkSession(sid) ? sessionBinding(sid) : null;
 }
 
-/** Back to the settings page with a short message (never a secret). */
+/**
+ * Why the browser flow failed, as a short code the dashboard turns into words (pages/settings/GitHub.tsx). Codes, not
+ * prose: the dashboard shows only messages it knows, so a crafted link can't put its own text in the settings banner.
+ */
+type FlowError =
+  | 'expired'
+  | 'no_code'
+  | 'unreachable'
+  | 'refused'
+  | 'incomplete'
+  | 'login'
+  | 'install_expired'
+  | 'no_app'
+  | 'foreign_installation'
+  | 'not_installed'
+  | 'install_unreachable';
+
+/** Back to the settings page with the outcome (never a secret). */
 const back = (c: Context, params: Record<string, string>) => c.redirect(`${SETTINGS_PAGE}?${new URLSearchParams(params)}`, 302);
+const fail = (c: Context, code: FlowError, extra: Record<string, string> = {}) => back(c, { github_error: code, ...extra });
 
 export function mountGitHubApp(app: Hono, ctl: Control): void {
   const P = '/api/github';
 
   app.get(`${P}/app/callback`, async (c) => {
     const flow = flows(ctl).consume(c.req.query('state'), binding(ctl, c), 'create');
-    if (!flow)
-      return back(c, { github_error: 'The GitHub sign-up link expired or was not started from this browser. Click Connect GitHub again.' });
+    if (!flow) return fail(c, 'expired');
     const code = c.req.query('code');
-    if (!code || !/^[A-Za-z0-9_-]{1,100}$/.test(code))
-      return back(c, { github_error: 'GitHub sent no app code. Click Connect GitHub again.' });
+    if (!code || !/^[A-Za-z0-9_-]{1,100}$/.test(code)) return fail(c, 'no_code');
     const { fetch, apiBase } = ctl.githubTokens.http();
     let res: Awaited<ReturnType<typeof fetch>>;
     try {
       res = await githubFetch(fetch, `${apiBase}/app-manifests/${code}/conversions`, { method: 'POST', token: null });
     } catch (e) {
       ctl.log('warn', 'GitHub app manifest conversion failed', { error: errorMessage(e) });
-      return back(c, { github_error: 'Control could not reach GitHub to finish creating the app.' });
+      return fail(c, 'unreachable');
     }
     if (res.status !== 201) {
       ctl.log('warn', 'GitHub app manifest conversion refused', { status: res.status });
-      return back(c, { github_error: `GitHub refused the app code (HTTP ${res.status}); codes are single use and expire after an hour.` });
+      return fail(c, 'refused', { github_status: String(res.status) });
     }
     const app = (await res.json()) as { id?: number; slug?: string; pem?: string; webhook_secret?: string | null };
-    if (!app.id || !app.slug || !app.pem) return back(c, { github_error: 'GitHub returned an incomplete app.' });
+    if (!app.id || !app.slug || !app.pem) return fail(c, 'incomplete');
     // Scrub the key from logs before anything else can log it.
     redactPem(ctl.redactor, app.pem);
     clearAppCredentials(ctl.secrets);
@@ -97,28 +114,27 @@ export function mountGitHubApp(app: Hono, ctl: Control): void {
 
   app.get(`${P}/app/setup`, async (c) => {
     const who = binding(ctl, c);
-    if (!who) return back(c, { github_error: 'Log in to Rover QA, then open Settings → GitHub & issues again.' });
+    if (!who) return fail(c, 'login');
     // GitHub passes the install `state` back when it has one; an install started on github.com has none, so the
     // installation id is checked against the app itself below instead.
     const state = c.req.query('state');
-    if (state && !flows(ctl).consume(state, who, 'install'))
-      return back(c, { github_error: 'The install link expired. Reload and check the status.' });
+    if (state && !flows(ctl).consume(state, who, 'install')) return fail(c, 'install_expired');
     const app = readAppCredentials(ctl.secrets, ctl.redactor);
-    if (!app) return back(c, { github_error: 'No GitHub App is connected. Click Connect GitHub.' });
+    if (!app) return fail(c, 'no_app');
     let id = c.req.query('installation_id') ?? null;
     if (id !== null && !/^\d{1,20}$/.test(id)) id = null;
     try {
       if (id) {
         const r = await ctl.githubTokens.appRequest(app, 'GET', `/app/installations/${id}`);
-        if (r.status !== 200) return back(c, { github_error: `That installation does not belong to ${app.slug}.` });
+        if (r.status !== 200) return fail(c, 'foreign_installation');
       } else {
         const r = await ctl.githubTokens.appRequest<{ id: number }[]>(app, 'GET', '/app/installations');
         id = r.status === 200 && r.data?.[0] ? String(r.data[0].id) : null;
-        if (!id) return back(c, { github_error: `${app.slug} is not installed yet. Install it, then reload.` });
+        if (!id) return fail(c, 'not_installed');
       }
     } catch (e) {
       ctl.log('warn', 'GitHub installation lookup failed', { error: errorMessage(e) });
-      return back(c, { github_error: 'Control could not reach GitHub to confirm the installation.' });
+      return fail(c, 'install_unreachable');
     }
     writeAppSecret(ctl.secrets, 'installationId', id);
     ctl.githubTokens.invalidate();
@@ -182,7 +198,13 @@ export const githubAppHandlers = {
       };
     } catch (e) {
       out.mode = app ? 'app' : 'none';
-      out.token = { ok: false, kind: null, expires_at: null, detail: errorMessage(e), note: null };
+      out.token = {
+        ok: false,
+        kind: null,
+        expires_at: null,
+        detail: githubControlError(e, gh.repo)?.message ?? errorMessage(e),
+        note: null,
+      };
     }
     return out;
   },
@@ -204,16 +226,20 @@ export const githubAppHandlers = {
     const { project_id } = body;
     const project = ctl.store.projects().find((p) => p.id === project_id);
     if (!project) throw new ControlError('not_found', `project ${project_id} not found`);
-    if (!project.github) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
-    const auth = await ctl.githubTokens.getGitHubToken(project);
-    const client = ctl.githubTokens.client(project.github);
-    const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${project.github.token_ref}`;
-    const issue = await client.createIssue({
-      title: TEST_ISSUE_TITLE,
-      body: `Rover QA filed this to check its connection to this repo (via ${via}) and closed it right away. You can delete it.`,
-      labels: [],
+    const gh = project.github;
+    if (!gh) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
+    // Any GitHub failure, no network included, is a readable 503: this route exists to diagnose the connection.
+    return withGitHubErrors(gh.repo, async () => {
+      const auth = await ctl.githubTokens.getGitHubToken(project);
+      const client = ctl.githubTokens.client(gh);
+      const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${gh.token_ref}`;
+      const issue = await client.createIssue({
+        title: TEST_ISSUE_TITLE,
+        body: `Rover QA filed this to check its connection to this repo (via ${via}) and closed it right away. You can delete it.`,
+        labels: [],
+      });
+      await client.closeIssue(issue.number);
+      return { url: issue.html_url, number: issue.number, via: auth.kind };
     });
-    await client.closeIssue(issue.number);
-    return { url: issue.html_url, number: issue.number, via: auth.kind };
   },
 } satisfies Partial<Handlers>;

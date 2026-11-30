@@ -272,6 +272,17 @@ describe('log redaction', () => {
     r.add('hunter2-secret');
     expect(r.value({ err: new Error('bad hunter2-secret'), n: 3, ok: 'fine' })).toEqual({ err: `bad ${REDACTED}`, n: 3, ok: 'fine' });
   });
+
+  // Found by redaction.fuzz.test.ts: past 8 levels the object was returned as it was, secret fields and values in it.
+  it('redacts a value nested deeper than it walks', () => {
+    const r = new Redactor();
+    r.add('hunter2-secret');
+    let v: unknown = { password: 'p4ss', note: 'hunter2-secret' };
+    for (let i = 0; i < 12; i++) v = { level: v };
+    const out = JSON.stringify(r.value(v));
+    expect(out).not.toContain('p4ss');
+    expect(out).not.toContain('hunter2-secret');
+  });
 });
 
 describe('job.assign secrets', () => {

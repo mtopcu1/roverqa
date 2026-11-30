@@ -1,5 +1,6 @@
 // Minimal GitHub REST client: just what the findings flow needs (git data API for the evidence branch, issues,
 // comments, labels). `fetch` is injectable, so tests run against a mocked API with no network.
+import { z } from 'zod';
 
 export interface FetchResult {
   status: number;
@@ -57,36 +58,89 @@ export async function githubFetch(
   }
 }
 
+/** How control authenticated to GitHub: the connected GitHub App, or a personal access token. */
+export type GitHubAuthKind = 'app' | 'pat';
+
 export class GitHubError extends Error {
   constructor(
     readonly status: number,
     readonly path: string,
     message: string,
+    extra: { auth?: GitHubAuthKind | null; retryAfterS?: number | null } = {},
   ) {
     super(`GitHub ${status} on ${path}: ${redactTokens(message)}`);
-    /** GitHub's own message (the `message` field of its JSON error body when there is one), tokens redacted. */
-    this.detail = redactTokens(githubMessage(message));
+    /** GitHub's own message (the `message` and `errors` of its JSON error body when there is one), tokens redacted. */
+    this.detail = redactTokens(githubMessage(message, status));
+    this.auth = extra.auth ?? null;
+    this.retryAfterS = extra.retryAfterS ?? null;
   }
   readonly detail: string;
+  /** The credential the request used, when known: the advice differs for an app and a token. */
+  readonly auth: GitHubAuthKind | null;
+  /** Seconds GitHub asked to wait (`retry-after`, or until `x-ratelimit-reset`), when it said. */
+  readonly retryAfterS: number | null;
 }
 
 /** The repo has no commits yet: GitHub answers git data calls with 409 "Git Repository is empty.". */
 export const isEmptyRepoError = (e: unknown): e is GitHubError =>
   e instanceof GitHubError && e.status === 409 && /repository is empty/i.test(e.message);
 
-/** GitHub token shapes (classic, fine-grained, app installation, OAuth, refresh) and bearer headers. */
+/**
+ * GitHub token shapes (classic, fine-grained, app installation, OAuth, refresh) and bearer headers. The shapes match
+ * anywhere, not only between word boundaries: `token%3Dghs_…` (a URL-encoded query) has a letter right before one.
+ */
 export function redactTokens(s: string): string {
   return s
-    .replace(/\b(?:gh[opusr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|v1\.[0-9a-f]{40})\b/g, '‹token›')
+    .replace(/(?:gh[opusr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|v1\.[0-9a-f]{40})/g, '‹token›')
     .replace(/\b(bearer|token)\s+[A-Za-z0-9._-]{8,}/gi, '$1 ‹token›');
 }
 
-function githubMessage(text: string): string {
+const STATUS_TEXT: Record<number, string> = {
+  500: 'Internal Server Error',
+  502: 'Bad Gateway',
+  503: 'Service Unavailable',
+  504: 'Gateway Timeout',
+};
+
+/** GitHub's JSON error body: `message`, and for a 422 the `errors` that say which field it rejected. */
+const ErrorBody = z.object({
+  message: z.string().min(1),
+  errors: z
+    .array(z.union([z.string(), z.object({ message: z.string(), resource: z.string(), field: z.string(), code: z.string() }).partial()]))
+    .catch([]),
+});
+
+/** One entry of a 422's `errors`: GitHub's message, else the resource, field and code ("Label name: invalid"). */
+function validationError(x: z.infer<typeof ErrorBody>['errors'][number]): string {
+  if (typeof x === 'string') return x;
+  if (x.message) return x.message;
+  const what = [x.resource, x.field].filter(Boolean).join(' ') || 'request';
+  return `${what}: ${(x.code ?? 'invalid').replace(/_/g, ' ')}`;
+}
+
+/** GitHub's reason from an error body: the JSON `message` plus each `errors` entry; an HTML page becomes its status. */
+function githubMessage(text: string, status: number): string {
+  let json: unknown = null;
   try {
-    const m = (JSON.parse(text) as { message?: unknown }).message;
-    if (typeof m === 'string' && m) return m;
+    json = JSON.parse(text);
   } catch {}
-  return text.trim() || 'no details';
+  const body = ErrorBody.safeParse(json);
+  if (body.success) {
+    const errors = body.data.errors.map(validationError);
+    return errors.length ? `${body.data.message}: ${errors.join('; ')}` : body.data.message;
+  }
+  // A proxy's or GitHub's own HTML error page: markup is no use in a message.
+  if (/<\s*(html|body|head|h1|!doctype)/i.test(text)) return STATUS_TEXT[status] ?? 'an error page instead of an answer';
+  return text.replace(/\s+/g, ' ').trim().slice(0, 300) || 'no details';
+}
+
+/** Seconds to wait from `retry-after` or `x-ratelimit-reset` (epoch seconds), or null when GitHub didn't say. */
+function retryAfterS(res: FetchResult, nowMs: number): number | null {
+  const after = Number(res.headers?.get('retry-after') ?? Number.NaN);
+  if (Number.isFinite(after) && after >= 0) return after;
+  const reset = Number(res.headers?.get('x-ratelimit-reset') ?? Number.NaN);
+  if (Number.isFinite(reset) && reset > 0) return Math.max(0, Math.ceil(reset - nowMs / 1000));
+  return null;
 }
 
 export interface EvidenceFile {
@@ -112,13 +166,18 @@ export class GitHubClient {
     private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
     private readonly apiBase = 'https://api.github.com',
     private readonly timeoutMs = GITHUB_TIMEOUT_MS,
+    /** The credential the last request used (app or personal token), for the advice in an error. */
+    private readonly authKind: () => GitHubAuthKind | null = () => null,
   ) {}
 
   private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<{ status: number; data: T }> {
     const res = await githubFetch(this.fetchImpl, `${this.apiBase}${path}`, { method, token: this.token, body }, this.timeoutMs);
     if (!res.ok && !okStatuses.includes(res.status)) {
       const text = (await res.text().catch(() => '')).split(this.token).join('‹token›');
-      throw new GitHubError(res.status, path, text.slice(0, 300));
+      throw new GitHubError(res.status, path, text.slice(0, 1000), {
+        auth: this.authKind(),
+        retryAfterS: retryAfterS(res, Date.now()),
+      });
     }
     if (res.status === 204) return { status: res.status, data: null as T };
     const data = (await res.json().catch(() => undefined)) as T | undefined;

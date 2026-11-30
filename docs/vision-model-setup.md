@@ -128,12 +128,12 @@ You should see your model's id in the list. Then open **Settings → Health** in
 
 | Error | Fix |
 |---|---|
-| Agent steps fail with `fetch failed` / `ENOTFOUND <GPU_HOST>` | The containers can't resolve that name. Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
+| Agent steps fail with `fetch failed (getaddrinfo ENOTFOUND <GPU_HOST>)` | The containers can't resolve that name. Use the IP, or add `extra_hosts: ["<GPU_HOST>:<IP>"]` to the `agent` service. |
 | Health: `context <N> < 24576` | Raise the server's context (vLLM `--max-model-len 32768`, Ollama `OLLAMA_CONTEXT_LENGTH=32768`). |
 | Health: `model produces thinking output` | Serve the instruct variant, or disable thinking on the server. |
 | Health: `context length not reported` | Ollama doesn't report it. Set `OLLAMA_CONTEXT_LENGTH=32768`; the row stays `warn` (can't verify). |
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
-| **Test**: `the server refused the API key (401)` | The endpoint got the key and refused it. Replace the secret the endpoint's **API key** points at in **Settings → Secrets**. |
+| **Test**: `the server refused the API key (401)` | The endpoint got the key and refused it. For an **API key** `secret:<NAME>`, replace the secret `<NAME>` in **Settings → Secrets**. For `env:<NAME>`, set `<NAME>` in control's environment and restart control. |
 | `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK), or set a **Fallback endpoint**. |
 | Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |

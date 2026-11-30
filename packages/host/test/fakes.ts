@@ -49,6 +49,8 @@ export class FakeDocker {
   containers = new Map<string, FakeContainer>();
   calls: string[] = [];
   down = false;
+  /** What a call fails with while `down` (a missing socket by default). */
+  downError = 'connect ENOENT /var/run/docker.sock';
   pullError: string | null = null;
   /** While set, pulls (and stops) hang until it resolves: a large image, a container that ignores SIGTERM. */
   slow: Promise<void> | null = null;
@@ -134,7 +136,7 @@ export class FakeDocker {
     const [p, qs] = path.split('?') as [string, string | undefined];
     const query = new URLSearchParams(qs ?? '');
     this.calls.push(`${method} ${p}`);
-    if (this.down) throw new Error('connect ENOENT /var/run/docker.sock');
+    if (this.down) throw new Error(this.downError);
     const route = readRoute(method, p);
     if (route && this.hangs.has(route)) await new Promise(() => {});
     if (route && this.fails.has(route)) return json(500, { message: `${route} failed: daemon error` });

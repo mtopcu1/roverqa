@@ -24,7 +24,8 @@
   },
   "devDependencies": {
     "@types/pngjs": "^6.0.5",
-    "@types/ws": "^8.18.2"
+    "@types/ws": "^8.18.2",
+    "fast-check": "^4.11.0"
   },
   "bin": {
     "roverqa-agent": "./bin/roverqa-agent.mjs"

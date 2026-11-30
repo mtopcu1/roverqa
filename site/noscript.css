@@ -1,0 +1,5 @@
+/* Loaded only without JavaScript: the card clips have no poster then, so their linked still (the <noscript> image) stands in
+   and the clip behind it is taken out of the tab order. */
+.clip video[data-poster] {
+  visibility: hidden;
+}

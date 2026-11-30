@@ -46,6 +46,7 @@ flowchart TD
 | Screenshots link as `https://github.com/<OWNER>/<REPO>/raw/<SHA>/<PATH>` | Pinned to the evidence commit, so images never change |
 | Credentials show as `‹secret›`, never their value or name | Issues are often public |
 | Short sentences | Easier to scan |
+| The body stays under 60,000 characters | GitHub refuses an issue over 65,536. A longer body is shortened: long text is cut, then **Full path** and the replay are left out, and a line links to `report.md` on the evidence branch, which keeps everything |
 
 ## Title and labels
 
@@ -65,7 +66,7 @@ flowchart TD
 |---|---|
 | `rover` | Every Rover issue (the project's `github.labels`) |
 | `severity:S1` … `severity:S4` | Always |
-| `area:<area>` | The map area of the screen, lower-case with dashes (`area:tasks`) |
+| `area:<area>` | The map area of the screen, lower-case with dashes (`area:tasks`, `area:paramètres-du-compte`), cut to GitHub's 50-character label limit |
 | `rover:performance` | A **Slow response**: the screen changed later than `timeouts.slow_response_ms` ([findings.md](findings.md#slow-response-and-no-reaction)) |
 | `rover:no-reaction` | A **No reaction**: nothing changed within `timeouts.grace_ms`, also not after a second click |
 | `rover:flaky` | Reproduced only 1 of 3 times, or the shortest path reproduced on some replays only |
@@ -121,7 +122,7 @@ The message under the Title field reads "{title} is required".
 **Checks**
 - Vision check: "Does the dialog show "{title} is required"?" → **yes** (3/3)
 - Act check: the trigger landed on its target (verified by screen_change)
-- Duplicates: none (closest: #7, similarity 0.41)
+- Duplicates: none
 
 </details>
 
@@ -248,4 +249,7 @@ The snapshot tests pass. After a change to the format, update the snapshots with
 | The issue's run number differs from the dashboard's | It shouldn't: both count the project's runs by creation time. Reload the dashboard. |
 | A label is missing | Rover creates labels on first use; the token needs **Issues** write access |
 | No `rover:repro-*` label yet | The shortest-path analysis is still running, or the finding was filed before it existed: **Analyse N older findings** on **Findings** |
+| **Checks** says `Duplicates: <COUNT> more reports of the same bug` | Rover saw the same bug `<COUNT>` more times; those reports were merged into this finding; **Reproduced** counts every sighting (`seen <TOTAL>×`) |
+| The issue says `Shortened to fit GitHub's size limit` | The finding's text was too long for one issue. The full text, every step and the replay are in the linked `report.md` and in the repro PDF |
+| Filing fails: `The issue text is too long for a GitHub issue` | The filing note makes the issue too long. Shorten the note to the length the message names, then file again |
 | The steps changed after filing | Rover found a shorter verified path; the comment on the issue says so, and the full path is under **Full path** |

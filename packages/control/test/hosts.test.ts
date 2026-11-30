@@ -405,6 +405,37 @@ describe('scheduling onto hosts', () => {
     expect(starts()).toHaveLength(1);
   });
 
+  it('the fix for an unreachable Docker follows the error: a permission problem, or a socket to mount at its path', async () => {
+    const { t, enroll } = setup();
+    const denied = await enroll('denied', 1, {
+      docker: { reachable: false, version: null, image_present: null, error: 'connect EACCES /var/run/docker.sock' },
+    });
+    const custom = await enroll('custom', 1, {
+      docker: { reachable: false, version: null, image_present: null, error: 'connect ENOENT /run/custom/docker.sock' },
+    });
+    const fix = async (id: string) => (await t.call('GET', `/api/v1/hosts/${id}`)).body.problem.fix as string;
+    expect(await fix(denied)).toMatch(/permission/i);
+    expect(await fix(denied)).not.toContain('-v /var/run/docker.sock');
+    expect(await fix(custom)).toContain('-v /var/run/docker.sock:/run/custom/docker.sock');
+  });
+
+  it('a container that did not start for a reason other than the image does not blame the image', async () => {
+    const { t, enroll, startRun, starts } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id;
+    t.ctl.hosts.onAgentsStarted(hostId, [
+      {
+        job_id: jobId,
+        container_id: null,
+        error: 'network roverqa not found. Set ROVERQA_AGENT_NETWORK on the host to an existing network',
+      },
+    ]);
+    const host = (await t.call('GET', `/api/v1/hosts/${hostId}`)).body;
+    expect(host.problem.message).toContain('ROVERQA_AGENT_NETWORK');
+    expect(host.problem.fix).not.toMatch(/check the agent image/i);
+  });
+
   it('a job whose container failed to start is placed on another host, and that host keeps its slot', async () => {
     const { t, link, enroll, startRun, starts, job, now } = setup();
     const a = await enroll('first', 2);

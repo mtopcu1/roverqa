@@ -1,15 +1,15 @@
 {
   "agent": {
     "any": 6,
-    "nonNull": 95,
-    "cast": 121,
+    "nonNull": 89,
+    "cast": 119,
     "biomeIgnore": 6,
     "tsComment": 0
   },
   "control": {
     "any": 0,
     "nonNull": 238,
-    "cast": 207,
+    "cast": 206,
     "biomeIgnore": 0,
     "tsComment": 0
   },

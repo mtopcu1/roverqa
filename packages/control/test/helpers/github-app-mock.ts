@@ -42,8 +42,13 @@ export class GitHubAppMock {
   calls: { method: string; path: string; auth: string; body: unknown }[] = [];
   /** Answer the JWT-authenticated endpoints with 401 (app deleted / key revoked). */
   rejectJwt = false;
+  /** Throw this from every call, as fetch() does when GitHub can't be reached. */
+  offline: Error | null = null;
+  /** Answer installation token requests with this status and body instead of a token. */
+  mintFails: { status: number; data: unknown } | null = null;
 
   readonly fetch: FetchLike = async (url, init) => {
+    if (this.offline) throw this.offline;
     const path = new URL(url).pathname;
     const auth = init.headers.authorization ?? '';
     const body = init.body ? JSON.parse(init.body) : undefined;
@@ -98,6 +103,7 @@ export class GitHubAppMock {
     if (m && init.method === 'POST') {
       if (!jwtOk()) return reply(401, { message: 'bad jwt' });
       if (Number(m[1]) !== this.installationId) return reply(404, { message: 'Not Found' });
+      if (this.mintFails) return reply(this.mintFails.status, this.mintFails.data);
       const names = (body?.repositories ?? []) as string[];
       if (names.some((n) => ![...this.installedOn].some((r) => r.endsWith(`/${n}`))))
         return reply(422, { message: 'repository not in installation' });

@@ -3,7 +3,14 @@
 # http://localhost:8080/__reset before each session. deploy/agent-app.Dockerfile is the template for your own app.
 # Build (repo root):  docker build -f deploy/agent-taskboard.Dockerfile -t roverqa/agent-taskboard .
 # Used by deploy/app-inside-agent.yml (docs/app-modes.md#app-inside-the-agent).
-ARG BASE_IMAGE=roverqa/agent
+# BASE_IMAGE: the agent base image this one builds on.
+# - Default: the published release base (stage `release-base` below), pinned by digest. Dependabot (docker, weekly)
+#   bumps its tag and digest together after each release.
+# - The base built from your checkout: --build-arg BASE_IMAGE=roverqa/agent (any image name works). The compose stacks
+#   do this and point `roverqa/agent` at their agent-base service with `additional_contexts`.
+# BuildKit only pulls `release-base` when BASE_IMAGE leaves it as the default.
+ARG BASE_IMAGE=release-base
+FROM ghcr.io/mtopcu1/roverqa/agent:0.1.0@sha256:1ec2f968de39f0a462f3225af5caa16ab3270338960f231f490e7145a3a96d53 AS release-base
 
 # ---- build TaskBoard (React SPA + a Node server without runtime dependencies)
 # node:22-bookworm-slim, pinned by digest; Dependabot (docker, weekly) bumps tag and digest together.

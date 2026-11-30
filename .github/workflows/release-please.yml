@@ -58,9 +58,13 @@ jobs:
   images:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
+    # The most release.yml's jobs ask for: contents write (release assets), packages write (images), and id-token
+    # plus attestations write (keyless signing and provenance).
     permissions:
-      contents: read
+      contents: write
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}

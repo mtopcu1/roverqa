@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fake `claude -p --output-format stream-json` for tests. Behaviour comes from FAKE_CLAUDE_PLAN (JSON array, one
-// entry per invocation): { tools: [{ name, args }], text, context, hang, exitCode, stderr }. Tool calls go to the real
+// entry per invocation): { tools: [{ name, args }], text, context, hang, noResult, exitCode, stderr }. Tool calls go to the real
 // Rover tool bridge named in the --mcp-config file, like the real CLI would through `roverqa-agent mcp`.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -76,6 +76,8 @@ out({
 // A real hang until killed: an unresolved await alone lets Node exit (code 13) once nothing else is pending, which
 // ended the part early and started the next one.
 if (part.hang) await new Promise(() => setInterval(() => {}, 60_000));
+// noResult: a CLI that dies before its result line (a crash, or a stalled part the agent stopped).
+if (part.noResult) process.exit(part.exitCode ?? 1);
 out({
   type: 'result',
   subtype: part.resultError ? 'error_during_execution' : 'success',

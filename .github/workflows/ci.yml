@@ -102,6 +102,10 @@ jobs:
       - name: Gate scripts' own tests
         if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:test
+      # The Claude Code project settings and hooks under .claude/ (CONTRIBUTING.md#working-with-claude-code).
+      - name: Claude Code settings and hooks tests
+        if: steps.scope.outputs.skip != 'true'
+        run: pnpm hooks:test
       - name: Import cycles and package boundaries
         if: steps.scope.outputs.skip != 'true'
         run: pnpm gate:deps

@@ -313,7 +313,7 @@ export const GitHubAppManifestRequest = named(
   'GitHubAppManifestRequest',
   z.object({
     /** The dashboard's origin (window.location.origin), so callbacks reach this control the way the browser does. */
-    origin: z.url().refine((u) => /^https?:$/.test(new URL(u).protocol), 'origin must be http(s)'),
+    origin: z.url().refine((u) => URL.canParse(u) && /^https?:$/.test(new URL(u).protocol), 'origin must be http(s)'),
     name: z.string().trim().min(1).max(34).optional(),
     /** Organization login to create the app under; omitted or empty = the user's own account. */
     org: z
