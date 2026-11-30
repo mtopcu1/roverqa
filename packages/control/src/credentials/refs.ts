@@ -24,3 +24,9 @@ export function secretName(ref: string): string | null {
   const p = parseSecretRef(ref);
   return p?.source === 'secret' ? p.name : null;
 }
+
+/** Text that depends on where a ref is read: `env:NAME` from control's environment, anything else from the secret NAME. */
+export function byRefSource<T>(ref: string, by: { secret: (name: string) => T; env: (name: string) => T }): T {
+  const p = parseSecretRef(ref);
+  return p?.source === 'env' ? by.env(p.name) : by.secret(p?.name ?? ref);
+}
