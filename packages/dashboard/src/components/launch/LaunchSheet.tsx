@@ -26,7 +26,7 @@ import {
   type WhatMode,
 } from '../../data/launch.js';
 import { runTag } from '../../data/run-number.js';
-import { Badge, ErrorNote, LoadError } from '../ui.js';
+import { Badge, chipToggle, ErrorNote, LoadError } from '../ui.js';
 import { useModal } from '../useModal.js';
 import { SlotLegend, Squares, useCapacity } from './Capacity.js';
 import type { LaunchRequest } from './open.js';
@@ -144,12 +144,12 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
           <h2 id="launch-title">Launch</h2>
           {recent.length > 0 && (
             <span className="row sheet-again">
-              <span className="meta">Run again:</span>
+              <span className="meta">Launch again:</span>
               {recent.map((r: Run) => (
                 <button
                   key={r.id}
                   type="button"
-                  className={`chip ${runId === r.id ? 'active' : ''}`}
+                  {...chipToggle(runId === r.id)}
                   onClick={() => {
                     initFor.current = null;
                     navigateLaunch(navigate, r.id);

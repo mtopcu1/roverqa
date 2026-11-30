@@ -113,7 +113,7 @@ test('settings health shows the warning with its fix, also in the sidebar', asyn
   await expect(warn).toHaveCount(1);
   await expect(warn.getByText(/^Fix: claude setup-token/)).toBeVisible();
   await expect(page.getByTestId('system-health')).toContainText('1 warning');
-  await page.getByRole('button', { name: 'Run all checks' }).click();
+  await page.getByRole('button', { name: 'Test all' }).click();
   await expect(page.getByText(/checked \d+ s ago/)).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -132,7 +132,7 @@ test('adding a secret is write-only and clears the Claude warning', async ({ pag
   await expect(row).toContainText('••••cdef');
   await expect(page.locator('body')).not.toContainText(value);
   await page.getByRole('link', { name: 'Health' }).click();
-  await page.getByRole('button', { name: 'Run all checks' }).click();
+  await page.getByRole('button', { name: 'Test all' }).click();
   await expect(page.getByTestId('system-health')).toContainText('All checks OK');
   expect(errors).toEqual([]);
 });
@@ -159,20 +159,31 @@ test('add host shows the join command and the live connection checklist', async 
   expect(errors).toEqual([]);
 });
 
-test('host row menu offers the host actions', async ({ page }) => {
+test('host row actions popup offers the host actions and Escape returns focus', async ({ page }) => {
   await page.goto('/settings/hosts');
-  await page.getByRole('button', { name: 'Actions for build-box-1' }).click();
+  const trigger = page.getByRole('button', { name: 'Actions for build-box-1' });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const popup = page.locator(`#${await trigger.getAttribute('aria-controls')}`);
   for (const name of ['Set max agents', 'Run doctor', 'Update', 'Drain', 'Revoke & remove']) {
-    await expect(page.getByRole('menuitem', { name })).toBeVisible();
+    await expect(popup.getByRole('button', { name })).toBeVisible();
   }
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(popup).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test('usage charts are named for screen readers', async ({ page }) => {
+  await page.goto('/usage');
+  const charts = page.locator('svg.recharts-surface[role="application"]');
+  await expect(charts.first()).toBeVisible();
+  for (const chart of await charts.all()) await expect(chart.locator('title')).not.toHaveText('');
 });
 
 test('brand: sidebar lockup, favicon and manifest are served', async ({ page, request }) => {
   await page.goto('/');
   await expect(page.getByRole('img', { name: 'Rover QA' })).toBeVisible();
-  await expect(page).toHaveTitle('Rover QA');
+  await expect(page).toHaveTitle('Overview · Rover QA');
   for (const href of ['/rover-favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/icon-512.png']) {
     const res = await request.get(href);
     expect(res.ok(), href).toBe(true);
@@ -222,7 +233,7 @@ test('target app lists app instances, checks one, and the Launch sheet says jobs
   const live = page.getByTestId('app-instances');
   await expect(live).toBeVisible();
   await expect(live.getByTestId('one-job-at-a-time')).toBeVisible();
-  const check = live.getByRole('button', { name: /^Check / }).first();
+  const check = live.getByRole('button', { name: /^Test / }).first();
   if (await check.isEnabled()) {
     await check.click();
     await expect(live.getByText(/demo data/)).toBeVisible();

@@ -1,9 +1,8 @@
 // Shared pieces of the Settings section: the page frame with its sub-nav, section cards, copy buttons and the
 // secret reference picker.
-import { errorMessage } from '@roverqa/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { NavLink } from 'react-router';
-import { PageHead } from '../../components/ui.js';
+import { ErrorNote, PageHead } from '../../components/ui.js';
 import type { Tone } from '../../data/derive.js';
 import { useQ } from '../../data/hooks.js';
 import { secretNameOf } from '../../data/settings-view.js';
@@ -105,7 +104,10 @@ export function Dot({ tone }: { tone: Tone }) {
   return <span className={`dot ${cls}`} />;
 }
 
-/** Copies `text`; says "Copied" for two seconds. Says "Copy failed" when the clipboard is blocked. */
+/**
+ * Copies `text`; says "Copied" for two seconds. Says "Copy failed" when the clipboard is blocked. A focused button's new
+ * name is often not read, so the outcome also goes to a status region.
+ */
 export function CopyButton({ text, label = 'Copy', className = 'btn sm' }: { text: string; label?: string; className?: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
@@ -113,19 +115,25 @@ export function CopyButton({ text, label = 'Copy', className = 'btn sm' }: { tex
     const t = setTimeout(() => setState('idle'), 2000);
     return () => clearTimeout(t);
   }, [state]);
+  const outcome = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : '';
   return (
-    <button
-      type="button"
-      className={className}
-      onClick={() =>
-        navigator.clipboard?.writeText(text).then(
-          () => setState('copied'),
-          () => setState('failed'),
-        ) ?? setState('failed')
-      }
-    >
-      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : label}
-    </button>
+    <>
+      <button
+        type="button"
+        className={className}
+        onClick={() =>
+          navigator.clipboard?.writeText(text).then(
+            () => setState('copied'),
+            () => setState('failed'),
+          ) ?? setState('failed')
+        }
+      >
+        {outcome || label}
+      </button>
+      <span className="sr-only" role="status">
+        {outcome}
+      </span>
+    </>
   );
 }
 
@@ -151,7 +159,11 @@ export function SecretRefSelect({ value, onChange, label }: { value: string; onC
   );
 }
 
-/** Save button with a short "Saved" confirmation and the mutation error. */
+/**
+ * Save button with a short "Saved" confirmation and the mutation error. The confirmation sits in a status region that is
+ * always there (a live region added together with its text is often not read) and the error is an alert. With nothing
+ * to save the button is aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
+ */
 export function SaveRow({
   onSave,
   pending,
@@ -171,12 +183,21 @@ export function SaveRow({
     <>
       <div className="row section-actions">
         {children}
-        <button type="button" className="btn primary" disabled={pending || !dirty} onClick={onSave}>
+        <button
+          type="button"
+          className="btn primary"
+          aria-disabled={pending || !dirty}
+          onClick={() => {
+            if (!pending && dirty) onSave();
+          }}
+        >
           {pending ? 'Saving…' : 'Save'}
         </button>
-        {saved && !dirty && <span className="c-accent meta">Saved</span>}
+        <span className="c-accent meta" role="status">
+          {saved && !dirty ? 'Saved' : ''}
+        </span>
       </div>
-      {error ? <div className="notice danger">{errorMessage(error)}</div> : null}
+      <ErrorNote error={error} />
     </>
   );
 }

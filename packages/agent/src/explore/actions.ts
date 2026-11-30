@@ -3,6 +3,7 @@
 // Element coverage (checklist.ts) asks "which controls"; this asks "which ways of using the screen". The diversity
 // brake is unchanged: it still counts areas.
 import type { ScreenDescription, SubStep } from '@roverqa/shared';
+import { LONG_TEXT_CHARS } from './checklist.js';
 
 export const ACTION_KINDS = ['back', 'escape', 'odd_chars', 'long_text', 'empty_submit', 'double_click', 'resize', 'theme_toggle'] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
@@ -12,7 +13,7 @@ const LABEL: Record<ActionKind, string> = {
   back: 'Back (act "go back": browser history)',
   escape: 'Escape (act "press Escape", not Cancel or ×)',
   odd_chars: 'odd characters in a field (c++, a&b, <b>x</b>, "quotes")',
-  long_text: 'very long text (300+ characters)',
+  long_text: `very long text (${LONG_TEXT_CHARS}+ characters)`,
   empty_submit: 'submitting with the fields empty',
   double_click: 'double-clicking a submit or save button',
   resize: 'a narrow window (act "resize the window to mobile width", later "restore the window size")',
@@ -82,7 +83,7 @@ export function actionKindsOf(instruction: string, substeps: readonly ActionStep
     if (s.action_type !== 'Input' || s.typed_text == null) continue;
     const typed = s.typed_text;
     if (/[+&<>"'`]/.test(typed)) kinds.add('odd_chars');
-    if (typed.length >= 120) kinds.add('long_text');
+    if (typed.length >= LONG_TEXT_CHARS) kinds.add('long_text');
   }
   const submits = /\b(submit|save|create|send|search|add|confirm|press enter|click)\b/.test(text);
   const empty = /\b(empty|blank|nothing|without (filling|entering|typing))\b/.test(text);

@@ -21,7 +21,7 @@ const fatal = (kind: string) => (e: unknown) => {
       level: 'error',
       msg: `control stopped: ${kind}`,
       error: String(e),
-      stack: (e as Error)?.stack,
+      stack: typeof e === 'object' && e !== null && 'stack' in e ? e.stack : undefined,
     }),
   );
   process.exit(1);

@@ -105,8 +105,9 @@ test('a finding with no direct path yet shows its status line instead', async ({
   await expect(detail.getByTestId('evidence-step')).toHaveCount(0);
   await expect(detail.getByTestId('full-path')).not.toHaveAttribute('open', '');
   await page.goto('/findings/fnd_tb0003');
+  // A suspect is in the pipeline, in triage on control: its line comes from the pipeline, as with control.
   await expect(page.getByTestId('finding-detail').getByTestId('direct-pending')).toHaveText(
-    'Direct path not computed yet · Suspect · waiting for the repro to be queued',
+    'Direct path not computed yet · Checking duplicates',
   );
   expect(errors).toEqual([]);
 });

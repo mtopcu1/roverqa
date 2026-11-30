@@ -1,9 +1,10 @@
 // Shown instead of a blank window when a page throws while rendering.
 import { Link, useRouteError } from 'react-router';
-import { errorText } from './ui.js';
+import { errorText, usePageTitle } from './ui.js';
 
 export function RouteError() {
   const error = useRouteError();
+  usePageTitle('Something went wrong');
   return (
     <main className="route-error" role="alert">
       <h1>Something went wrong</h1>

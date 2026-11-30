@@ -95,7 +95,7 @@ No webhooks: Rover checks your issues every 10 minutes instead.
 
 1. On **Settings → GitHub & issues**, open **Use a personal access token instead** (shown once a repo is connected) and click **Create a fine-grained token on GitHub**. The link pre-fills **Issues: Read and write**, **Contents: Read and write** and **Metadata: Read**. Under **Repository access**, pick the repo, then **Generate token**.
 2. Paste the token into the field below the link and click **Save token**. It's stored as the secret the project uses (`GITHUB_TOKEN` by default), write-only.
-3. Click **Check token**. You should see `… via personal token secret:GITHUB_TOKEN` and `token scope OK`.
+3. Click **Test token**. You should see `… via personal token secret:GITHUB_TOKEN` and `token scope OK`.
 
 When an app is connected, Rover uses the app. The token is the fallback, e.g. while the app isn't installed on the repo yet.
 

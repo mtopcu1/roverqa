@@ -1,7 +1,7 @@
 // Flows (decision M9): multi-action acts that cross at least two screens, grouped by screen sequence plus intent
 // similarity, in step order (the first matching flow wins). A group never spans two screen sequences.
 import type { Db } from '../db/migrate.js';
-import { blobToVec } from '../embedder/index.js';
+import { blobToVec, cosine } from '../embedder/index.js';
 import { all, json, one, type RowOf } from '../store/rows.js';
 import { hashId } from '../util/ids.js';
 
@@ -58,7 +58,7 @@ export function regroupFlows(db: Db, o: { projectId: string; drvId: string; mode
     const v = vec(c.intent);
     if (!v) continue;
     const sig = c.screens.join('>');
-    const hit = flows.find((f) => f.screens.join('>') === sig && cos(f.vec, v) >= threshold);
+    const hit = flows.find((f) => f.screens.join('>') === sig && cosine(f.vec, v) >= threshold);
     if (hit) {
       hit.times++;
       if (c.started_at > hit.last) hit.last = c.started_at;
@@ -118,10 +118,4 @@ export function regroupFlows(db: Db, o: { projectId: string; drvId: string; mode
       );
     }
   }
-}
-
-function cos(a: Float32Array, b: Float32Array): number {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += a[i]! * b[i]!;
-  return s;
 }

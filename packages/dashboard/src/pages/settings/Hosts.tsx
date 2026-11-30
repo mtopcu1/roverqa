@@ -1,10 +1,9 @@
 // Settings › Agents & hosts: summary cards, the hosts table with a row menu, and the Add host dialog.
 
 import type { Host } from '@roverqa/shared';
-import { errorMessage } from '@roverqa/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
+import { Badge, Empty, ErrorNote, Loading, Table } from '../../components/ui.js';
 import { fmtSpan } from '../../data/format.js';
 import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../../data/hooks.js';
 import {
@@ -82,7 +81,7 @@ function RunningJobs() {
   if (!busy.length) return null;
   return (
     <section className="card" data-testid="running-jobs">
-      <table className="table">
+      <Table>
         <thead>
           <tr>
             <th>Agent</th>
@@ -105,7 +104,7 @@ function RunningJobs() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </section>
   );
 }
@@ -149,7 +148,7 @@ function HostsTable() {
       {!hosts.data && (hosts.error ? <ErrorNote error={hosts.error} /> : <Loading what="Loading hosts" />)}
       {hosts.data && !list.length && <Empty>No hosts yet. Add one to run agents.</Empty>}
       {list.length > 0 && (
-        <table className="table hosts">
+        <Table className="hosts">
           <thead>
             <tr>
               <th>Host</th>
@@ -169,7 +168,7 @@ function HostsTable() {
               <HostRows key={h.id} h={h} now={now} />
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <div className="meta hosts-legend">
         Row menu: Set max agents · Run doctor · Update · Drain (finish jobs, accept no new ones) · Revoke & remove
@@ -281,8 +280,9 @@ type MenuMode = 'menu' | 'max' | 'remove' | null;
 
 function HostMenu({ h }: { h: Host }) {
   const [mode, setMode] = useState<MenuMode>(null);
-  const [max, setMax] = useState(h.max_agents);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const ids = useId();
   const update = useM('updateHost');
   const doctor = useM('runHostDoctor');
   const software = useM('updateHostSoftware');
@@ -290,13 +290,25 @@ function HostMenu({ h }: { h: Host }) {
   const remove = useM('removeHost');
   const connected = h.status === 'online' || h.status === 'degraded';
   const params = { host_id: h.id };
-  const close = () => setMode(null);
+  // Closing from inside (Escape, Cancel, a finished action) puts focus back on the button; the open item may be gone.
+  const close = () => {
+    setMode(null);
+    trigger.current?.focus();
+  };
+  // A choice that swaps the popup for a form moves focus into it: the number field, or Cancel before a removal.
+  useEffect(() => {
+    if (mode === 'max' || mode === 'remove') ref.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+  }, [mode]);
   useEffect(() => {
     if (!mode) return;
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setMode(null);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMode(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMode(null);
+      trigger.current?.focus();
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -317,99 +329,119 @@ function HostMenu({ h }: { h: Host }) {
   if (h.platform === 'manual') return null;
   return (
     <div className="menu-wrap" ref={ref}>
+      {/* A disclosure of plain buttons (Tab moves through them), not an ARIA menu: no arrow-key contract to keep. */}
       <button
+        ref={trigger}
         type="button"
         className="btn sm icon"
         aria-label={`Actions for ${h.name}`}
-        aria-haspopup="menu"
         aria-expanded={mode !== null}
-        onClick={() => {
-          setMax(h.max_agents);
-          setMode(mode ? null : 'menu');
-        }}
+        aria-controls={mode ? `${ids}-popup` : undefined}
+        onClick={() => setMode(mode ? null : 'menu')}
       >
         ⋯
       </button>
       {mode === 'menu' && (
-        <div className="menu" role="menu">
-          <button type="button" role="menuitem" onClick={() => setMode('max')}>
+        <div className="menu" id={`${ids}-popup`}>
+          <button type="button" onClick={() => setMode('max')}>
             Set max agents
           </button>
           {/* Doctor and update run on the host: only offered while it is connected. */}
           {connected && (
             <>
-              <button type="button" role="menuitem" onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
+              <button type="button" onClick={() => doctor.mutate({ params }, { onSuccess: close })}>
                 Run doctor
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}
-              >
+              <button type="button" onClick={() => software.mutate({ params, body: { version: null } }, { onSuccess: close })}>
                 Update
               </button>
             </>
           )}
           {h.status !== 'revoked' && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}
-            >
+            <button type="button" onClick={() => update.mutate({ params, body: { draining: !h.draining } }, { onSuccess: close })}>
               {h.draining ? 'Stop draining' : 'Drain'}
             </button>
           )}
-          <button type="button" role="menuitem" className="danger" onClick={() => setMode('remove')}>
+          <button type="button" className="danger" onClick={() => setMode('remove')}>
             Revoke & remove
           </button>
         </div>
       )}
       {mode === 'max' && (
-        <form
-          className="menu menu-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            update.mutate({ params, body: { max_agents: max } }, { onSuccess: close });
-          }}
-        >
-          <label className="field">
-            Max agents on {h.name}
-            <input
-              className="input"
-              type="number"
-              min={0}
-              max={h.platform === 'windows-native' ? 1 : 64}
-              value={max}
-              onChange={(e) => setMax(Number(e.target.value))}
-            />
-          </label>
-          <span className="meta">0 = take no jobs. Running agents finish first.</span>
-          <div className="row">
-            <button type="submit" className="btn sm primary" disabled={update.isPending}>
-              Set
-            </button>
-            <button type="button" className="btn sm" onClick={close}>
-              Cancel
-            </button>
-          </div>
-        </form>
+        <MaxAgentsForm
+          h={h}
+          id={`${ids}-popup`}
+          pending={update.isPending}
+          onSet={(max_agents) => update.mutate({ params, body: { max_agents } }, { onSuccess: close })}
+          onCancel={close}
+        />
       )}
       {mode === 'remove' && (
-        <div className="menu menu-form" role="alertdialog" aria-label={`Remove ${h.name}`}>
-          <span>
-            Revoke <b className="mono">{h.name}</b> and remove it? Its running jobs fail and it can never connect again.
-          </span>
-          <div className="row">
-            <button type="button" className="btn sm danger" disabled={revoke.isPending || remove.isPending} onClick={revokeAndRemove}>
-              Revoke & remove
-            </button>
-            <button type="button" className="btn sm" onClick={close}>
-              Cancel
-            </button>
-          </div>
-        </div>
+        <RemoveConfirm
+          h={h}
+          id={`${ids}-popup`}
+          pending={revoke.isPending || remove.isPending}
+          onRemove={revokeAndRemove}
+          onCancel={close}
+        />
       )}
-      {err && mode && <div className="menu-error notice danger">{errorMessage(err)}</div>}
+      {mode && <ErrorNote error={err} className="menu-error" />}
+    </div>
+  );
+}
+
+/** Max agents for one host; the number field gets focus when it opens (`data-autofocus`). */
+function MaxAgentsForm(p: { h: Host; id: string; pending: boolean; onSet: (max: number) => void; onCancel: () => void }) {
+  const [max, setMax] = useState(p.h.max_agents);
+  return (
+    <form
+      className="menu menu-form"
+      id={p.id}
+      onSubmit={(e) => {
+        e.preventDefault();
+        p.onSet(max);
+      }}
+    >
+      <label className="field">
+        Max agents on {p.h.name}
+        <input
+          className="input"
+          type="number"
+          data-autofocus
+          min={0}
+          max={p.h.platform === 'windows-native' ? 1 : 64}
+          value={max}
+          onChange={(e) => setMax(Number(e.target.value))}
+        />
+      </label>
+      <span className="meta">0 = take no jobs. Running agents finish first.</span>
+      <div className="row">
+        <button type="submit" className="btn sm primary" disabled={p.pending}>
+          Set
+        </button>
+        <button type="button" className="btn sm" onClick={p.onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Confirms revoke & remove; Cancel has focus first so Enter never removes a host by accident. */
+function RemoveConfirm(p: { h: Host; id: string; pending: boolean; onRemove: () => void; onCancel: () => void }) {
+  return (
+    <div className="menu menu-form" id={p.id} role="alertdialog" aria-label={`Remove ${p.h.name}`} aria-describedby={`${p.id}-text`}>
+      <span id={`${p.id}-text`}>
+        Revoke <b className="mono">{p.h.name}</b> and remove it? Its running jobs fail and it can never connect again.
+      </span>
+      <div className="row">
+        <button type="button" className="btn sm danger" disabled={p.pending} onClick={p.onRemove}>
+          Revoke & remove
+        </button>
+        <button type="button" className="btn sm" onClick={p.onCancel} data-autofocus>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

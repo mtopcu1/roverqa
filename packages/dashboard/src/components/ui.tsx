@@ -2,7 +2,7 @@
 
 import type { ImageRef } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
-import type { CSSProperties, ReactNode } from 'react';
+import { type ComponentProps, type CSSProperties, type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router';
 import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
@@ -46,11 +46,43 @@ export function Card({
   );
 }
 
+/** A data table. On narrow screens it scrolls sideways inside its own box instead of widening the page. */
+export function Table({ className, ...props }: ComponentProps<'table'>) {
+  return (
+    <div className="table-scroll">
+      <table className={className ? `table ${className}` : 'table'} {...props} />
+    </div>
+  );
+}
+
+/** Props of a toggle chip: the `active` look and aria-pressed always go together. */
+export const chipToggle = (on: boolean) => ({ className: `chip ${on ? 'active' : ''}`, 'aria-pressed': on });
+
+/** The link that opens a clickable table row's page: the row click is a mouse shortcut, this is the keyboard path. */
+export function RowLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link to={to} className="row-link" onClick={(e) => e.stopPropagation()}>
+      {children}
+    </Link>
+  );
+}
+
+/** The window title (tab, bookmark, history entry) names the page: "<title> · Rover QA". */
+export function usePageTitle(title: string) {
+  useEffect(() => {
+    document.title = `${title} · Rover QA`;
+  }, [title]);
+}
+
+/** The page heading. It takes focus (tabIndex -1) when a page change leaves focus behind: see Layout. */
 export function PageHead({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
+  usePageTitle(title);
   return (
     <header className="page-head">
       <div>
-        <h1 className="page-title">{title}</h1>
+        <h1 className="page-title" tabIndex={-1}>
+          {title}
+        </h1>
         {sub && <div className="page-sub">{sub}</div>}
       </div>
       {actions && <div className="actions">{actions}</div>}
@@ -147,10 +179,10 @@ export function QueryState({ q, what, children }: { q: QueryLike | readonly Quer
   );
 }
 
-export function ErrorNote({ error }: { error: unknown }) {
+export function ErrorNote({ error, className }: { error: unknown; className?: string }) {
   if (!error) return null;
   return (
-    <div className="notice danger" role="alert">
+    <div className={`notice danger${className ? ` ${className}` : ''}`} role="alert">
       {errorText(error)}
     </div>
   );

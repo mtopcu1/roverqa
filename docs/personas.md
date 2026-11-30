@@ -43,12 +43,12 @@ Open a persona, read its habits, edit it:
 | `act_granularity` | `coarse` | `coarse` = Explorer, `fine` = Adversarial |
 | `viewport` | 1280×720 | The browser window size (below) |
 | `locale`, `timezone` | `en-US`, `UTC` | The browser's language and time zone |
-| `brain_model` | project default | Another brain model for this persona |
+| `brain_model` | the global brain model (**Settings → Brain (Claude)**) | Another brain model for this persona |
 | `avatar` | `null` | A preset picture: `grandpa`, `toddler`, `teen`, `parent`, `power`, `admin`, `screenreader`, `student`, `saboteur`, `owner`. `null` shows initials |
 | `tagline` | `""` | The line under the name, e.g. `78 · Tech novice`. Display only: the brain never sees it |
 
 > [!WARNING]
-> **Screen sizes are window sizes only.** The editor offers **Tablet** (820×1180), **Phone** (390×844) and **Custom**. Tablet and Phone make the browser window that size, so the app shows its narrow layout. The browser is still a desktop browser: mouse clicks, no touch events, a desktop user agent. Apps that check the user agent or need touch won't show their mobile behaviour.
+> **Screen sizes are window sizes only.** The editor offers **Desktop** (1280×720), **Laptop** (1440×900), **Tablet** (820×1180), **Phone** (390×844) and **Custom**. Tablet and Phone make the browser window that size, so the app shows its narrow layout. The browser is still a desktop browser: mouse clicks, no touch events, a desktop user agent. Apps that check the user agent or need touch won't show their mobile behaviour.
 
 > [!NOTE]
 > **Screenshots have a size limit.** Control stores and reads screenshots up to 8192 px a side and 40 megapixels, and refuses bigger ones. The limit applies to the screenshot's pixels: the viewport times `device_scale_factor` on each side. Every preset (scale 1) is far below it. 3840×2160 works up to scale 2; at scale 3 its screenshots are refused and the agent logs `control refused blob`.

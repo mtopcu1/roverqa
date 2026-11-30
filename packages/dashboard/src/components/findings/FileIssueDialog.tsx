@@ -1,6 +1,6 @@
 // Result of "Create GitHub issue": the new issue with a link to it, or the error, what to do about it and Retry.
 import type { Finding } from '@roverqa/shared';
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Link } from 'react-router';
 import { fileIssueHelp } from '../../data/file-issue.js';
 import { useModal } from '../useModal.js';
@@ -29,6 +29,7 @@ export function FileIssueDialog({
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus the main button again when a retry turns failure into success
   useEffect(() => first.current?.focus(), [result.ok]);
   const help = result.ok ? null : fileIssueHelp(result.error, hasGithub);
+  const id = useId();
 
   return (
     <div className="modal-backdrop">
@@ -38,6 +39,7 @@ export function FileIssueDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="file-issue-title"
+        aria-describedby={result.ok ? `${id}-created` : `${id}-error ${id}-hint`}
         data-testid="file-issue-dialog"
         data-outcome={result.ok ? 'created' : 'failed'}
       >
@@ -45,15 +47,15 @@ export function FileIssueDialog({
           <h2 id="file-issue-title">{result.ok ? 'Issue created' : 'Could not create the issue'}</h2>
         </header>
         {result.ok ? (
-          <p data-testid="file-issue-created">
+          <p id={`${id}-created`} data-testid="file-issue-created">
             Issue #{result.issue.number} created in {result.issue.repo}
           </p>
         ) : (
           <>
-            <div className="notice danger" data-testid="file-issue-error">
+            <div className="notice danger" id={`${id}-error`} data-testid="file-issue-error">
               {help!.message}
             </div>
-            <p className="meta" data-testid="file-issue-hint">
+            <p className="meta" id={`${id}-hint`} data-testid="file-issue-hint">
               {help!.hint}
               {help!.settings && (
                 <>

@@ -3,7 +3,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { defaultResetApp } from '../src/repro/runner.js';
+import { defaultResetApp } from '../src/app-reset.js';
 
 let server: Server;
 let url: string;
@@ -18,7 +18,7 @@ afterAll(() => {
 });
 
 describe('app reset timeout', () => {
-  it('defaultResetApp (used by the repro runner) gives up after its timeout', async () => {
+  it('defaultResetApp (used by sessions and the repro runner) gives up after its timeout', async () => {
     const started = Date.now();
     await expect(defaultResetApp({ url, command: null }, 200)).rejects.toThrow(/no answer within 0\.2 s/);
     expect(Date.now() - started).toBeLessThan(5000);

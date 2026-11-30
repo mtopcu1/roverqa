@@ -78,7 +78,7 @@ export function Queue() {
                   <button
                     type="button"
                     className="btn sm"
-                    aria-label={`Move "${f.title}" up`}
+                    aria-label={`Move ${f.title} up`}
                     disabled={i === 0}
                     onClick={() => move(f.finding_id, 'up')}
                   >
@@ -87,7 +87,7 @@ export function Queue() {
                   <button
                     type="button"
                     className="btn sm"
-                    aria-label={`Move "${f.title}" down`}
+                    aria-label={`Move ${f.title} down`}
                     disabled={i === queued.length - 1}
                     onClick={() => move(f.finding_id, 'down')}
                   >

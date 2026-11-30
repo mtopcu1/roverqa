@@ -126,7 +126,7 @@ function blobRoomProblem(d: CheckDeps, room: BlobRoom | null, metric: string): C
       status: 'fail',
       detail: `uploads refused: ${r.message} (last ${r.at})`,
       metric,
-      fix: r.message.includes('ROVERQA_BLOB_MIN_FREE_GB') ? `du -sh ${d.dataDir}/*   # ${BLOB_FREE_FIX}` : BLOB_QUOTA_FIX,
+      fix: r.message.includes('ROVERQA_BLOB_QUOTA_GB') ? BLOB_QUOTA_FIX : `du -sh ${d.dataDir}/*   # ${BLOB_FREE_FIX}`,
     };
   if (room.quotaBytes > 0 && room.usedBytes >= room.quotaBytes * BLOB_QUOTA_WARN)
     return {

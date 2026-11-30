@@ -26,7 +26,7 @@ import {
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
-import { ZodError, type z } from 'zod';
+import type { ZodError, z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { BlobStore } from '../blobs.js';
 import type { Db } from '../db/migrate.js';
@@ -43,6 +43,7 @@ import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
 import { dispatchRpc, type RpcHandlers, rpcHandlers } from './rpc.js';
 import { AgentScope } from './scope.js';
+import { closeConn, errorText, markClosed, type TransportConn, upgradeAt } from './transport.js';
 
 /** Why control refused an agent's connection (AgentHub.lastReject). */
 export interface AgentRejection {
@@ -72,13 +73,10 @@ export interface HubDeps {
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
 
-interface Conn {
-  ws: WebSocket;
+interface Conn extends TransportConn {
   tokenId: string;
   agentId: string | null;
   queue: Promise<void>;
-  helloTimer: NodeJS.Timeout | null;
-  closed: boolean;
   /** Idle heartbeats in a row while control still has a running job on this agent (see onHeartbeat). */
   lostJobBeats?: number;
 }
@@ -103,7 +101,7 @@ export class AgentHub implements AgentLink {
 
   constructor(private d: HubDeps) {
     d.runs.link = this;
-    this.scope = new AgentScope(d.db);
+    this.scope = new AgentScope(d.db, () => d.clock.now().getTime());
     this.rpcHandlers = rpcHandlers(d);
     this.markAllOffline();
   }
@@ -132,11 +130,7 @@ export class AgentHub implements AgentLink {
 
   /** Node `upgrade` handler. Returns false when the path isn't the agent socket (let others handle it). */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const path = (req.url ?? '').split('?')[0];
-    if (path !== AGENT_WS_PATH) return false;
-    const secret = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim() ?? null;
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws, secret));
-    return true;
+    return upgradeAt(this.wss, AGENT_WS_PATH, req, socket, head, (ws, secret) => this.onConnection(ws, secret));
   }
 
   private frame(type: string, payload: unknown, seq?: number): string {
@@ -149,10 +143,7 @@ export class AgentHub implements AgentLink {
   }
 
   private close(c: Conn, code: number, reason: string): void {
-    if (c.closed) return;
-    c.closed = true;
-    if (c.helloTimer) clearTimeout(c.helloTimer);
-    c.ws.close(code, reason.slice(0, 120));
+    closeConn(c, code, reason);
   }
 
   private reject(c: Conn, code: AgentRejection['code'], message: string, close: number): void {
@@ -196,8 +187,7 @@ export class AgentHub implements AgentLink {
   }
 
   private onClose(c: Conn): void {
-    c.closed = true;
-    if (c.helloTimer) clearTimeout(c.helloTimer);
+    markClosed(c);
     this.all.delete(c);
     if (!this.shuttingDown && c.agentId && this.conns.get(c.agentId) === c) {
       this.conns.delete(c.agentId);
@@ -665,10 +655,6 @@ export function resumeTokenMatches(stored: string, presented: string | null): bo
 /** A durable frame that failed this many times (over at least DEAD_FRAME_MIN_MS) is parked in dead_frames. */
 export const DEAD_FRAME_MAX_FAILURES = 5;
 export const DEAD_FRAME_MIN_MS = 60_000;
-
-function errorText(e: unknown): string {
-  return e instanceof ZodError ? `invalid frame: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}` : errorMessage(e);
-}
 
 /** The job a durable frame belongs to: a `job_id` in its payload (or one level down), else its session's job. */
 function frameJobId(db: Db, msg: AgentMsg): string | null {

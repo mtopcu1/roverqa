@@ -17,9 +17,9 @@ Everything is in the dashboard under **Settings**:
 | **Health** | Nothing: a live check of every dependency, each with a copyable fix |
 | **Secrets** | Claude token, vision API key, GitHub token or GitHub App key. Write-only: a value is never shown again |
 | **Vision models** | Vision endpoints: base URL, model, family, API key (a secret), max parallel, context. See [vision-model-setup.md](vision-model-setup.md) |
-| **Brain (Claude)** | Claude model (`claude --model`), the setup token's secret, when a session hands over (tokens) and how headless sessions keep going. **Check Claude CLI** tests the CLI and the token. The agent image has no Claude CLI: [add it](quickstart.md#add-the-claude-cli-to-the-agent-image) |
+| **Brain (Claude)** | Claude model (`claude --model`), the setup token's secret, when a session hands over (tokens) and how headless sessions keep going. **Test Claude CLI** tests the CLI and the token. The agent image has no Claude CLI: [add it](quickstart.md#add-the-claude-cli-to-the-agent-image) |
 | **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
-| **Target app** | The app under test: platform, start command, ready check, reset command, clock and seed, known limits, app instances. The ready URL depends on the [app mode](app-modes.md); the reset URL is API-only for now. See [add-your-app.md](add-your-app.md#set-up-the-project) |
+| **Target app** | The app under test: platform, start command, ready check, reset command, clock and seed, known limits, app instances. The ready URL depends on the [app mode](app-modes.md). The reset URL, the app mode and the app instances are under **App instances** on this page. In the compose stack, bootstrap sets the ready URL on every `up`, and the others only when their variables are set. See [add-your-app.md](add-your-app.md#set-up-the-project) |
 | **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, **Send test issue**; the **Issues · …** card (followed by the project name) (repo, evidence branch, labels); the findings policy. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | Control's storage use and the screen embedder's thresholds. Retention is not configurable yet: control keeps every run, screenshot and finding until you delete the run |
@@ -44,7 +44,7 @@ flowchart LR
 ```
 
 > [!WARNING]
-> Secrets live in **Settings → Secrets** only. Never put the Claude token, the vision key or the GitHub token in `deploy/.env`, a compose file, an image or an agent's environment.
+> Secrets live in **Settings → Secrets** only. Never put the Claude token or the GitHub token in `deploy/.env`, a compose file, an image or an agent's environment. The one exception is the vision key in the compose stack: `ROVERQA_VISION_API_KEY` in `deploy/.env`, which bootstrap copies into **Settings → Secrets** on every `up`. Left at `none`, it never replaces a key saved in the dashboard.
 
 ## Before you start
 
@@ -189,7 +189,7 @@ The dashboard follows these rules in every theme:
 curl -s "<CONTROL_URL>/api/v1/settings/secrets" -H "authorization: Bearer <API_TOKEN>" | jq '.[] | {name, hint, used_by}'
 ```
 
-You should see each secret with a masked `hint` (`••••<last 4>`) and `used_by` (e.g. `Brain (Claude)`). There is never a `value` field. **Settings → Health** shows the Claude token row as `ok` once it validated.
+You should see each secret with a masked `hint` (`••••<last 4>`) and `used_by` (e.g. `Brain (Claude)`). There is never a `value` field. **Settings → Health** shows the Claude token row as `ok` once it validated. The compose stack's control has no Claude CLI, so there the row stays `unknown` ("not validated (no claude CLI on control…)"): agents validate the token at job start.
 
 ## Troubleshooting
 
@@ -208,7 +208,7 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | Job fails with `Claude token missing or invalid`, control's log has `agent: claude: …` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |
 | Jobs stay `queued`, agents idle | A cap is active: `GET /api/v1/usage/caps` shows `state` `paused` or `no_new_jobs`. Wait for the reset or raise the cap. |
 | Run ended with `end_reason: usage_cap` | A run cap was reached; `GET /api/v1/usage/cap-events` says which. |
-| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Run all checks**. |
+| After a save, a Health row or the secrets list still shows the old state | Every save refreshes the same views whichever page it was made on. If a row still looks old, the check itself hasn't run again yet: open **Settings › Health** and choose **Test all**. |
 | Job fails at once with `Claude CLI not found on this agent …`; **Settings → Health → Agents** fails with the same reason | The Rover agent image does not include the Claude CLI. [Add it to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image), or set `ROVERQA_CLAUDE_BIN` on the agent to its path, then start the run again. |
 | Health: Claude token `warn`: `Claude usage limit reached …` or `Claude rate limit or overload …` | A job stopped on the Claude plan's limit or an overload. The row warns until the reset (1 h when no reset time is given, 15 min for an overload). Start the run again after that; lower the caps to stop new jobs before the limit. |
 

@@ -2,7 +2,7 @@
 // control hands out (one job per copy at a time), and a live list with a Check that resets each copy.
 import type { AppInstance, AppInstanceCheck, AppMode, ProjectConfig } from '@roverqa/shared';
 import { useState } from 'react';
-import { Badge, ErrorNote } from '../../components/ui.js';
+import { Badge, ErrorNote, Table } from '../../components/ui.js';
 import { useM, useQ } from '../../data/hooks.js';
 import { Section } from './common.js';
 
@@ -63,7 +63,7 @@ export function AppInstancesEditor({ target: t, onChange }: { target: TargetApp;
             One job per instance at a time. Without instances the ready URL is the only one, so jobs run one at a time.
           </p>
           {list.length > 0 && (
-            <table className="table" aria-label="App instances">
+            <Table aria-label="App instances">
               <thead>
                 <tr>
                   <th style={{ width: '14%' }}>Name</th>
@@ -132,11 +132,11 @@ export function AppInstancesEditor({ target: t, onChange }: { target: TargetApp;
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           )}
           <div className="row">
             <button type="button" className="btn sm" onClick={add}>
-              Add instance
+              + Add instance
             </button>
           </div>
         </>
@@ -188,14 +188,14 @@ export function AppInstancesLive({ projectId }: { projectId: string }) {
         </p>
       )}
       {data && data.instances.length > 0 && (
-        <table className="table">
+        <Table>
           <thead>
             <tr>
               <th style={{ width: '14%' }}>Name</th>
               <th>URL</th>
               <th style={{ width: '14%' }}>Used for</th>
               <th style={{ width: '18%' }}>In use by</th>
-              <th>Check</th>
+              <th>Test</th>
             </tr>
           </thead>
           <tbody>
@@ -219,10 +219,10 @@ export function AppInstancesLive({ projectId }: { projectId: string }) {
                         className="btn sm"
                         disabled={!!job || pending === i.id}
                         title={job ? 'In use: a reset now would pull the app from under its agent' : 'Reset it, then load its URL'}
-                        aria-label={`Check ${i.id}`}
+                        aria-label={`Test ${i.id}`}
                         onClick={() => runCheck(i.id)}
                       >
-                        {pending === i.id ? 'Checking…' : 'Check'}
+                        {pending === i.id ? 'Testing…' : 'Test'}
                       </button>
                       {r && (
                         <span>
@@ -235,7 +235,7 @@ export function AppInstancesLive({ projectId }: { projectId: string }) {
               );
             })}
           </tbody>
-        </table>
+        </Table>
       )}
       {check.error && <ErrorNote error={check.error} />}
     </Section>

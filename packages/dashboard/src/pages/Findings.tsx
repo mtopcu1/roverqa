@@ -15,7 +15,19 @@ import { FileIssueDialog, type FileIssueResult } from '../components/findings/Fi
 import { FullPath } from '../components/repro/FullPath.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
-import { Badge, Card, Empty, ErrorNote, errorText, isNotFound, ListMore, NotFound, PageHead, QueryState } from '../components/ui.js';
+import {
+  Badge,
+  Card,
+  chipToggle,
+  Empty,
+  ErrorNote,
+  errorText,
+  isNotFound,
+  ListMore,
+  NotFound,
+  PageHead,
+  QueryState,
+} from '../components/ui.js';
 import {
   confirmedFirst,
   countByGroup,
@@ -121,7 +133,7 @@ export function FindingsPage() {
               </button>
             )}
             <button type="button" className="btn" onClick={() => navigate('/setup?step=target')}>
-              Settings: issue repo
+              Issue repo settings
             </button>
           </>
         }
@@ -129,12 +141,7 @@ export function FindingsPage() {
       <QueryState q={list} what="findings">
         <div className="chips" style={{ marginBottom: 20 }}>
           {FINDING_GROUPS.map((g) => (
-            <button
-              type="button"
-              key={g.key}
-              className={`chip ${group === g.key ? 'active' : ''}`}
-              onClick={() => setParams(query(g.key, repro))}
-            >
+            <button type="button" key={g.key} {...chipToggle(group === g.key)} onClick={() => setParams(query(g.key, repro))}>
               {g.label} {counts[g.key]}
             </button>
           ))}
@@ -237,6 +244,7 @@ const FindingRow = memo(function FindingRow({
       <Link
         to={to}
         className={`finding-row ${selected ? 'selected' : ''} ${f.status === 'confirmed' ? 'confirmed' : ''}`}
+        aria-current={selected ? 'true' : undefined}
         data-status={f.status}
       >
         <span className="row-badges">

@@ -17,8 +17,9 @@ import { ApiProvider } from '../src/data/hooks.js';
 import { FindingsPage } from '../src/pages/Findings.js';
 import { MapPage } from '../src/pages/MapPage.js';
 import { Overview } from '../src/pages/Overview.js';
-import { Credentials, Setup } from '../src/pages/Setup.js';
+import { Setup } from '../src/pages/Setup.js';
 import { AddHostDialog } from '../src/pages/settings/AddHost.js';
+import { Credentials } from '../src/pages/settings/Credentials.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -21,23 +21,22 @@ import {
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
-  type HostDocker,
   HostJoinResponse,
   type HostMessage,
   type HostPayload,
   type HostResources,
   type HostRuntimeConfig,
   hostFrame,
-  id,
   imageRepository,
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
-import { CredentialStore, type StoredCredential } from './credential-store.js';
+import { type CredentialIo, CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, type Docker, DockerError } from './docker.js';
+import { DockerReads, type DockerSnapshot } from './docker-state.js';
 import { runHostDoctor } from './doctor.js';
-import { type Exit, ExitLedger } from './exits.js';
-import { boundedGrace, withBoundedHeartbeat } from './timer-bounds.js';
+import { ExitLedger } from './exits.js';
+import { boundedGrace, withBoundedHeartbeat, withDeadline } from './timer-bounds.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
@@ -50,14 +49,6 @@ export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
  */
 export const START_DEADLINE_MS = 150_000;
 const STOP_SLACK_MS = 30_000;
-/** Rejects with `message` after `ms`; `p` goes on (and its rejection stays handled). */
-function withDeadline<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), Math.max(0, ms));
-  });
-  return Promise.race([p, late]).finally(() => clearTimeout(timer));
-}
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type Ctl = HostControlMessage;
@@ -110,6 +101,10 @@ export interface SupervisorOptions {
   startDeadlineMs?: number;
   /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
   stopSlackMs?: number;
+  /** How the credential file is written (tests: a full disk). */
+  credentialIo?: CredentialIo;
+  /** How long the read-only Docker calls behind a status or hello may take (DOCKER_PROBE_MS, docker-state.ts). */
+  dockerProbeMs?: number;
   now?: () => Date;
   /** Monotonic milliseconds for durations (default Date.now). */
   clock?: () => number;
@@ -144,15 +139,7 @@ export function measureResources(dir: string, now: Date): HostResources {
   };
 }
 
-interface Snapshot {
-  resources: HostResources;
-  docker: HostDocker;
-  containers: AgentContainer[];
-  /** Exited job containers with what inspect said about them. */
-  exited: Omit<Exit, 'output'>[];
-}
-
-const STATES = new Set<AgentContainer['state']>(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead']);
+type Snapshot = DockerSnapshot & { resources: HostResources };
 
 export class Supervisor {
   /** The socket once it is open, until it closes: frames go only here. */
@@ -165,10 +152,12 @@ export class Supervisor {
   replaced = false;
   private readonly stateDir: string;
   private readonly store: CredentialStore;
+  private readonly reads: DockerReads;
 
   constructor(private o: SupervisorOptions) {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
-    this.store = new CredentialStore(this.stateDir);
+    this.store = new CredentialStore(this.stateDir, o.credentialIo);
+    this.reads = new DockerReads(o.docker, o.dockerProbeMs);
   }
 
   private lastHeard = 0;
@@ -186,9 +175,6 @@ export class Supervisor {
       this.send('log', { level, message: `${msg}${detail}`.slice(0, 2000) });
     }
   }
-  get hostId(): string | null {
-    return this.cred?.host_id ?? null;
-  }
 
   // ------------------------------------------------------------------------------------------- enrollment
 
@@ -197,7 +183,10 @@ export class Supervisor {
    * set aside and treated as missing: the host joins again if it has a join token.
    */
   async credential(): Promise<Credential> {
-    if (this.cred) return this.cred;
+    if (this.cred) {
+      if (this.unsaved) this.saveCredential(this.unsaved);
+      return this.cred;
+    }
     const stored = this.store.read();
     let unreadable: string | null = null;
     if (stored.state === 'ok') {
@@ -219,9 +208,9 @@ export class Supervisor {
           : 'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
       );
     }
-    const docker = await this.dockerState(null);
+    const docker = await this.reads.state(null);
     const hostname = docker.reachable
-      ? await this.o.docker.info().then(
+      ? await this.reads.bounded(this.o.docker.info()).then(
           (i) => i.Name,
           () => 'unknown',
         )
@@ -239,11 +228,30 @@ export class Supervisor {
     }
     const j = HostJoinResponse.parse(body);
     const c: Credential = { host_id: j.host_id, host_name: j.host_name, credential: j.credential, control_url: this.o.controlUrl };
-    this.store.write(c);
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
+    this.saveCredential(c); // the join token is spent: a credential that can't be saved now is still used
     this.cred = c;
     this.joinedNow = true;
     return c;
+  }
+
+  /** A joined credential not on disk yet (a full disk): kept in memory, saved again on each connect and heartbeat. */
+  private unsaved: Credential | null = null;
+
+  private saveCredential(c: Credential): void {
+    try {
+      this.store.write(c);
+      if (this.unsaved) this.log('info', 'saved the host credential', { file: this.store.file });
+      this.unsaved = null;
+    } catch (e) {
+      if (!this.unsaved)
+        this.log(
+          'error',
+          `could not save the host credential to ${this.store.file} (is the disk full?); kept in memory, saving again with every heartbeat`,
+          { error: errorMessage(e) },
+        );
+      this.unsaved = c;
+    }
   }
 
   /** Set once this process exchanged a join token: a credential control rejects then is a real error. */
@@ -475,6 +483,7 @@ export class Supervisor {
    * `docker stop` waiting out its grace, a doctor run): control drops a host after a few missed heartbeats.
    */
   heartbeat(): void {
+    if (this.unsaved) this.saveCredential(this.unsaved);
     const ws = this.live;
     if (ws) {
       // Control answers every ping. Silence for as long as control itself allows (a hard power-off, a partition
@@ -526,8 +535,9 @@ export class Supervisor {
   }
 
   private async hello(): Promise<void> {
+    const host = this.reads.bounded(this.o.docker.info()).catch(() => null); // side by side: both within one probe time
     const { resources, docker, containers } = await this.snapshot();
-    const info = docker.reachable ? await this.o.docker.info().catch(() => null) : null;
+    const info = docker.reachable ? await host : null;
     // An exit not reported yet is listed as exited (with its code): control reconciles it. The frame follows the
     // welcome.
     this.send('host.hello', {
@@ -575,57 +585,16 @@ export class Supervisor {
   }
 
   private async agentContainers(): Promise<ContainerSummary[]> {
-    return this.o.docker.list({ label: this.agentLabels() });
-  }
-
-  private async dockerState(image: string | null): Promise<HostDocker> {
-    try {
-      const version = await this.o.docker.version();
-      return { reachable: true, version, image_present: image ? await this.o.docker.imageExists(image) : null, error: null };
-    } catch (e) {
-      return { reachable: false, version: null, image_present: null, error: errorMessage(e) };
-    }
+    return this.reads.agentContainers(this.agentLabels());
   }
 
   private resources(): HostResources {
     return this.o.resources?.() ?? measureResources(this.stateDir, this.now());
   }
 
-  /**
-   * Resources, docker state and the agent containers, read only: no frames, no removes. A container Docker can't
-   * inspect is still listed (without an exit code): one bad container never costs the whole status.
-   */
+  /** Resources, docker state and the agent containers, read only: no frames, no removes (docker-state.ts). */
   private async snapshot(): Promise<Snapshot> {
-    let docker = await this.dockerState(this.config?.agent_image ?? null);
-    const containers: AgentContainer[] = [];
-    const exited: Snapshot['exited'] = [];
-    if (docker.reachable) {
-      let list: ContainerSummary[] = [];
-      try {
-        list = await this.agentContainers();
-      } catch (e) {
-        docker = { ...docker, reachable: false, error: errorMessage(e) };
-      }
-      for (const c of list) {
-        // A label that is not a job id (not set by this supervisor) would make every status break the protocol.
-        const jobId = id('job').safeParse(c.Labels[HOST_CONTAINER_LABELS.job]).data ?? null;
-        const state = (STATES.has(c.State as AgentContainer['state']) ? c.State : 'dead') as AgentContainer['state'];
-        let exitCode: number | null = null;
-        if (state === 'exited' || state === 'dead') {
-          let detail: string | null;
-          try {
-            const i = await this.o.docker.inspect(c.Id);
-            exitCode = i?.State.ExitCode ?? null;
-            detail = i ? (i.State.OOMKilled ? 'out of memory' : i.State.Error || null) : 'the container disappeared';
-          } catch (e) {
-            detail = `exit code unknown: ${errorMessage(e)}`;
-          }
-          if (jobId) exited.push({ job_id: jobId, container_id: c.Id, exit_code: exitCode, detail });
-        }
-        containers.push({ container_id: c.Id, job_id: jobId, image: c.Image, state, exit_code: exitCode });
-      }
-    }
-    return { resources: this.resources(), docker, containers, exited };
+    return { resources: this.resources(), ...(await this.reads.snapshot(this.agentLabels(), this.config?.agent_image ?? null)) };
   }
 
   /** Exits of job containers, by container id, until control has them and the container is removed. */
@@ -692,7 +661,7 @@ export class Supervisor {
   /** The last lines an exited container printed, at most AGENT_OUTPUT_MAX_CHARS; null when none or unreadable. */
   private async lastOutput(containerId: string): Promise<string | null> {
     try {
-      const out = (await this.o.docker.logs(containerId, { tail: AGENT_OUTPUT_TAIL_LINES })).trimEnd();
+      const out = (await this.reads.bounded(this.o.docker.logs(containerId, { tail: AGENT_OUTPUT_TAIL_LINES }))).trimEnd();
       if (!out) return null;
       return out.length > AGENT_OUTPUT_MAX_CHARS ? out.slice(-AGENT_OUTPUT_MAX_CHARS) : out;
     } catch (e) {
@@ -707,7 +676,7 @@ export class Supervisor {
   /** After welcome: remove agent containers of jobs control no longer expects (orphans of a crash or restart). */
   private async gc(keep: string[]): Promise<void> {
     const keepSet = new Set(keep);
-    const docker = await this.dockerState(null);
+    const docker = await this.reads.state(null);
     if (!docker.reachable) return;
     for (const c of await this.agentContainers()) {
       const job = c.Labels[HOST_CONTAINER_LABELS.job];

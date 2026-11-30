@@ -1,8 +1,9 @@
 // The host hub on a real server, driven by a scripted supervisor: an agent container that exits fails its job and
 // frees the slot, a supervisor that stops sending frames is closed and shown offline, and a host credential can't say
 // hello as another host. The heartbeat check runs on the manual clock, called directly. No sleeps.
-import { CloseCode, type HostControlMessage, MISSED_HEARTBEATS_OFFLINE } from '@roverqa/shared';
+import { CloseCode, HOST_WS_PATH, type HostControlMessage, MISSED_HEARTBEATS_OFFLINE } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
 import { ManualClock } from '../src/util/clock.js';
 import { serverControl } from './helpers/control.js';
 import { FakeSupervisor, joinHost } from './helpers/fake-supervisor.js';
@@ -14,8 +15,14 @@ afterEach(async () => {
   cleanup = null;
 });
 
-async function connected(clock?: ManualClock) {
-  const srv = await serverControl({ helloTimeoutMs: 500, ...(clock ? { clock } : {}) });
+type LogLine = { level: string; msg: string; extra?: Record<string, unknown> };
+
+async function connected(clock?: ManualClock, logs?: LogLine[]) {
+  const srv = await serverControl({
+    helloTimeoutMs: 500,
+    ...(clock ? { clock } : {}),
+    ...(logs ? { log: (level: string, msg: string, extra?: Record<string, unknown>) => logs.push({ level, msg, extra }) } : {}),
+  });
   cleanup = srv.cleanup;
   const { hostId, credential } = await joinHost(srv.url, srv.apiToken, { name: 'buildbox', max_agents: 1, agent_image: IMAGE });
   const sup = new FakeSupervisor(srv.url, credential, hostId);
@@ -66,7 +73,8 @@ describe('host hub', () => {
   });
 
   it("refuses a hello that names another host than the credential's", async () => {
-    const { srv, credential, hostId } = await connected();
+    const logs: LogLine[] = [];
+    const { srv, credential, hostId } = await connected(undefined, logs);
     const other = await joinHost(srv.url, srv.apiToken, { name: 'other', max_agents: 1, agent_image: IMAGE });
     const imposter = new FakeSupervisor(srv.url, credential, other.hostId);
     const reply = await imposter.connect();
@@ -75,5 +83,38 @@ describe('host hub', () => {
     // The real host's connection is untouched; the other host never came online.
     expect(srv.control.hosts.get(hostId).status).toBe('online');
     expect(srv.control.hosts.get(other.hostId).status).not.toBe('online');
+    // Control's log says why, not only the supervisor, and names the host the credential belongs to.
+    expect(logs.filter((l) => l.msg === 'host rejected')).toEqual([
+      expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ code: 'bad_token', host_id: hostId }) }),
+    ]);
+  });
+
+  it('logs a host that connects with a bad credential', async () => {
+    const logs: LogLine[] = [];
+    const { srv, hostId } = await connected(undefined, logs);
+    const bad = new FakeSupervisor(srv.url, 'not-a-host-credential', hostId);
+    expect((await bad.connect()).type).toBe('host.reject');
+    expect(await bad.waitClose()).toBe(CloseCode.badToken);
+    // No credential matched, so no host is named.
+    expect(logs.filter((l) => l.msg === 'host rejected')).toEqual([
+      expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ code: 'bad_token', host_id: null }) }),
+    ]);
+  });
+
+  it('a supervisor that hangs up before its hello is not rejected later by the hello timeout', async () => {
+    const logs: LogLine[] = [];
+    const srv = await serverControl({
+      helloTimeoutMs: 50,
+      log: (level: string, msg: string, extra?: Record<string, unknown>) => logs.push({ level, msg, extra }),
+    });
+    cleanup = srv.cleanup;
+    const { hostId, credential } = await joinHost(srv.url, srv.apiToken, { name: 'buildbox', max_agents: 1, agent_image: IMAGE });
+    const ws = new WebSocket(srv.url.replace(/^http/, 'ws') + HOST_WS_PATH, { headers: { authorization: `Bearer ${credential}` } });
+    await new Promise((r) => ws.once('open', r));
+    ws.close();
+    await expect.poll(() => srv.control.hostHub.isConnected(hostId)).toBe(false);
+    // Past the hello timeout: a timer left running would reject (and log) the closed connection.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(logs.filter((l) => l.msg === 'host rejected')).toEqual([]);
   });
 });

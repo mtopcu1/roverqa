@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeRunMetrics, ProjectPatch, RunMetrics, severityFromLegacy } from '../src/index.js';
+import { computeRunMetrics, ProjectPatch, RunMetrics } from '../src/index.js';
 
 describe('run metrics', () => {
   it('computes rates, shares and finding counts from raw facts', () => {
@@ -53,11 +53,7 @@ describe('run metrics', () => {
   });
 });
 
-describe('severity and project patch', () => {
-  it('maps the W1 scale to S1-S4', () => {
-    expect(['P0', 'P1', 'P2', 'P3', 'S2', 'X'].map(severityFromLegacy)).toEqual(['S1', 'S2', 'S3', 'S4', 'S2', null]);
-  });
-
+describe('project patch', () => {
   it('a project patch keeps omitted fields omitted (no defaults)', () => {
     expect(ProjectPatch.parse({})).toEqual({});
     expect(ProjectPatch.parse({ github: { auto_file: true } })).toEqual({ github: { auto_file: true } });
