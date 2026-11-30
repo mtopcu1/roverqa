@@ -62,6 +62,8 @@ export function fields(s: Json, prefix = '', inherited?: Record<string, unknown>
   const own = inherited ?? (isRecord(s.default) ? s.default : isRecord(obj.default) ? obj.default : undefined);
   for (const name of Object.keys(obj.properties).sort()) {
     const p = obj.properties[name]!;
+    // A retired key the schema still accepts (so stored settings load) is not a setting any more.
+    if (p.deprecated === true) continue;
     const path = prefix ? `${prefix}.${name}` : name;
     const inner = objectOf(p);
     const itemObj = p.type === 'array' && p.items ? objectOf(p.items) : null;

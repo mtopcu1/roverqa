@@ -47,3 +47,16 @@ describe('reference tables: defaults', () => {
     expect(page).toContain('| `vision_endpoints[].max_image.height` | `integer` | `1080` |');
   });
 });
+
+describe('reference tables: deprecated keys', () => {
+  it('leave out a key marked deprecated (still accepted, no longer a setting)', () => {
+    const Schema = z.object({ kept: z.boolean().default(true), old: z.literal(1).optional().meta({ deprecated: true }) });
+    expect(fields(toJsonSchema(z, Schema)).map((f) => f.path)).toEqual(['kept']);
+  });
+
+  it('no longer list the fixed brain.claude_memory and vision_cost.max_images_per_call in the settings reference', () => {
+    const page = readFileSync(join(ROOT, 'docs/reference/settings.md'), 'utf8');
+    expect(page).not.toContain('`brain.claude_memory`');
+    expect(page).not.toContain('`vision_cost.max_images_per_call`');
+  });
+});

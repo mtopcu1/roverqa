@@ -78,8 +78,11 @@ export const VisionCostPolicy = named(
     identical_phash_distance: z.number().int().min(0).max(64).default(2),
     /** Skip the describe call when the route predicts the screen and the cheap check confirms it. */
     skip_on_route_prediction: z.boolean().default(true),
-    /** Every vision call is stateless with exactly one image; Midscene re-planning history is capped to this. */
-    max_images_per_call: z.literal(1).default(1),
+    /**
+     * Retired: every vision call always sends exactly one image. Still accepted (and ignored) so settings saved with
+     * it keep loading; left out of the settings reference. Remove in a later release.
+     */
+    max_images_per_call: z.literal(1).optional().meta({ deprecated: true }),
     /** Crop to the known region for finding checks, new dialogs and deep-locate. */
     crop_when_region_known: z.boolean().default(true),
     /** Midscene screenshot shrink factor. 1 = full resolution; only lower it if click accuracy holds. */
@@ -144,8 +147,11 @@ export const BrainConfig = named(
         prompt: 'Continue. Use the tools; do not stop until the mission is done or you are told to stop.',
         max_idle_continuations: 3,
       }),
-    /** Claude Code's own memory is always off for agents; Rover's memory is the only long-term memory. */
-    claude_memory: z.literal(false).default(false),
+    /**
+     * Retired: Claude Code's own memory is always off for agents (Rover's memory is the only long-term memory). Still
+     * accepted (and ignored) so settings saved with it keep loading; left out of the settings reference.
+     */
+    claude_memory: z.literal(false).optional().meta({ deprecated: true }),
     /**
      * Restart the brain's Claude session with a compact brief (persona, shortlist, areas and screens visited, last
      * steps, open leads) once `after_steps` steps ran in it. With `at_area_change` the restart waits for the next
