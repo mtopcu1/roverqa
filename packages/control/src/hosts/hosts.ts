@@ -44,6 +44,7 @@ import { newId, sha256Hex, ulid } from '../util/ids.js';
 import { wired } from '../util/wired.js';
 import type { AgentRejection } from '../ws/hub.js';
 import { DEFAULT_SUPERVISOR_IMAGE, enrollCommand } from './command.js';
+import { dockerUnreachableFix } from './docker-fix.js';
 import { SelfUpdates } from './self-update.js';
 
 type HostControlType = HostControlMessage['type'];
@@ -223,7 +224,7 @@ export class Hosts {
     if (docker && !docker.reachable) {
       return {
         message: `Docker is not reachable${docker.error ? `: ${docker.error}` : ''}`,
-        fix: 'Start the supervisor with `-v /var/run/docker.sock:/var/run/docker.sock` and check that Docker runs.',
+        fix: dockerUnreachableFix(docker.error),
       };
     }
     if (!r.agent_image) {
@@ -242,7 +243,7 @@ export class Hosts {
     if (err && this.ms() - err.at < START_ERROR_HOLD_MS) {
       return {
         message: `an agent container did not start: ${err.message}`,
-        fix: 'Run doctor from the host menu and check the agent image.',
+        fix: 'Run doctor from the host menu: it checks Docker, the agent image and the network on the host.',
       };
     }
     return null;

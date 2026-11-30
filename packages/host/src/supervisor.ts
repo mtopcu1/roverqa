@@ -7,8 +7,7 @@
 //   a job container that exited → agent.exited, then removed once control answered after it (exits.ts)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
-import { existsSync, readFileSync, statfsSync } from 'node:fs';
-import { cpus, freemem, loadavg, totalmem } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   AGENT_OUTPUT_MAX_CHARS,
   AGENT_OUTPUT_TAIL_LINES,
@@ -17,11 +16,9 @@ import {
   CloseCode,
   errorMessage,
   HOST_CONTAINER_LABELS,
-  HOST_JOIN_PATH,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
-  HostJoinResponse,
   type HostMessage,
   type HostPayload,
   type HostResources,
@@ -32,10 +29,13 @@ import {
 } from '@roverqa/shared';
 import WebSocket from 'ws';
 import { type CredentialIo, CredentialStore, type StoredCredential } from './credential-store.js';
-import { type ContainerSummary, type Docker, DockerError } from './docker.js';
+import { type ContainerSummary, DEFAULT_DOCKER_SOCKET, type Docker, DockerError } from './docker.js';
+import { dockerProblem, dockerUnreachableFix } from './docker-advice.js';
 import { DockerReads, type DockerSnapshot } from './docker-state.js';
 import { runHostDoctor } from './doctor.js';
 import { ExitLedger } from './exits.js';
+import { FatalError, joinControl, noCredentialError, normalControlUrl } from './join.js';
+import { measureResources } from './resources.js';
 import { boundedGrace, withBoundedHeartbeat, withDeadline } from './timer-bounds.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
@@ -85,6 +85,8 @@ export interface SupervisorOptions {
   joinTokenFile?: string | null;
   stateDir?: string;
   docker: Docker;
+  /** The Docker socket `docker` talks to (ROVERQA_DOCKER_SOCKET), named in the fix when Docker is unreachable. */
+  dockerSocket?: string;
   version: string;
   /**
    * Docker network for agent containers (e.g. the one control runs in). Default: Docker's default bridge.
@@ -115,29 +117,7 @@ export interface SupervisorOptions {
 
 type Credential = StoredCredential;
 
-/** Fatal: retrying won't help (revoked, bad credential, used join token). */
-export class FatalError extends Error {}
-
-export function measureResources(dir: string, now: Date): HostResources {
-  const n = Math.max(1, cpus().length);
-  let disk = { total: 0, free: 0 };
-  try {
-    const s = statfsSync(dir);
-    disk = { total: Math.round((s.blocks * s.bsize) / 1048576), free: Math.round((s.bavail * s.bsize) / 1048576) };
-  } catch {
-    // unknown
-  }
-  const mb = (b: number) => Math.round(b / 1048576);
-  return {
-    cpu_count: n,
-    cpu_load_pct: Math.min(100, Math.max(0, Math.round(((loadavg()[0] ?? 0) / n) * 100))),
-    mem_total_mb: mb(totalmem()),
-    mem_used_mb: mb(totalmem() - freemem()),
-    disk_total_mb: disk.total,
-    disk_free_mb: disk.free,
-    measured_at: now.toISOString(),
-  };
-}
+export { FatalError };
 
 type Snapshot = DockerSnapshot & { resources: HostResources };
 
@@ -188,26 +168,22 @@ export class Supervisor {
       return this.cred;
     }
     const stored = this.store.read();
+    const joinToken = this.joinToken();
     let unreadable: string | null = null;
+    let storedFor: string | null = null;
     if (stored.state === 'ok') {
       const c = stored.credential;
-      if (c.control_url === this.o.controlUrl) {
+      if (normalControlUrl(c.control_url) === normalControlUrl(this.o.controlUrl)) {
         this.cred = c;
         return c;
       }
-      this.log('warn', 'stored credential is for another control URL; joining again', { stored: c.control_url });
+      storedFor = c.control_url;
+      if (joinToken) this.log('warn', 'stored credential is for another control URL; joining again', { stored: c.control_url });
     } else if (stored.state === 'corrupt') {
       unreadable = this.store.setAside();
       this.log('warn', 'the stored host credential is unreadable; set aside, joining again', { error: stored.error, moved_to: unreadable });
     }
-    const joinToken = this.joinToken();
-    if (!joinToken) {
-      throw new FatalError(
-        unreadable
-          ? `the stored host credential was unreadable (moved to ${unreadable}) and no join token is set. Create a new join token in the dashboard (Hosts → Add host) or remove the host and add it again.`
-          : 'no host credential stored and no ROVERQA_JOIN_TOKEN set. Create a join token in the dashboard (Hosts → Add host).',
-      );
-    }
+    if (!joinToken) throw noCredentialError(this.o.controlUrl, { unreadable, storedFor });
     const docker = await this.reads.state(null);
     const hostname = docker.reachable
       ? await this.reads.bounded(this.o.docker.info()).then(
@@ -215,18 +191,12 @@ export class Supervisor {
           () => 'unknown',
         )
       : 'unknown';
-    const res = await (this.o.fetch ?? fetch)(this.o.controlUrl.replace(/\/$/, '') + HOST_JOIN_PATH, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ join_token: joinToken, hostname, platform: 'docker', supervisor_version: this.o.version }),
+    const j = await joinControl(this.o.fetch ?? fetch, this.o.controlUrl, {
+      join_token: joinToken,
+      hostname,
+      platform: 'docker',
+      supervisor_version: this.o.version,
     });
-    const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-    if (!res.ok) {
-      const msg = body?.error?.message ?? `HTTP ${res.status}`;
-      if (res.status === 401 || res.status === 400) throw new FatalError(`join failed: ${msg}`);
-      throw new Error(`join failed: ${msg}`);
-    }
-    const j = HostJoinResponse.parse(body);
     const c: Credential = { host_id: j.host_id, host_name: j.host_name, credential: j.credential, control_url: this.o.controlUrl };
     this.log('info', 'joined control', { host_id: c.host_id, host_name: c.host_name });
     this.saveCredential(c); // the join token is spent: a credential that can't be saved now is still used
@@ -392,7 +362,7 @@ export class Supervisor {
           await this.connect();
         } catch (e) {
           if (e instanceof FatalError) throw e;
-          this.log('warn', 'connection failed', { error: errorMessage(e) });
+          this.log('warn', 'connection failed', { control_url: this.o.controlUrl, error: errorMessage(e) });
         }
         if (this.replaced || this.stopped) return;
         if (this.clock() - started > 60_000) delay = 1000;
@@ -594,7 +564,20 @@ export class Supervisor {
 
   /** Resources, docker state and the agent containers, read only: no frames, no removes (docker-state.ts). */
   private async snapshot(): Promise<Snapshot> {
-    return { resources: this.resources(), ...(await this.reads.snapshot(this.agentLabels(), this.config?.agent_image ?? null)) };
+    const snap = await this.reads.snapshot(this.agentLabels(), this.config?.agent_image ?? null);
+    this.noteDocker(snap.docker.error);
+    return { resources: this.resources(), ...snap };
+  }
+
+  /** Docker's last error (null: reachable). A change is logged once, so `docker logs` shows why the host is not ready. */
+  private dockerDown: string | null = null;
+
+  private noteDocker(error: string | null): void {
+    if (!error === !this.dockerDown) return;
+    this.dockerDown = error;
+    const socket = this.o.dockerSocket ?? DEFAULT_DOCKER_SOCKET;
+    if (error) this.log('warn', 'Docker is not reachable', { socket, error, fix: dockerUnreachableFix(error, socket) });
+    else this.log('info', 'Docker is reachable again', { socket });
   }
 
   /** Exits of job containers, by container id, until control has them and the container is removed. */
@@ -800,8 +783,10 @@ export class Supervisor {
         this.log('info', 'agent container started', { job_id: a.job_id, container_id: id.slice(0, 12) });
       } catch (e) {
         if (id) await this.o.docker.remove(id).catch(() => {});
-        results.push({ job_id: a.job_id, container_id: null, error: errorMessage(e) });
-        this.log('warn', 'agent container did not start', { job_id: a.job_id, error: errorMessage(e) });
+        const p = dockerProblem(e);
+        const error = p.fix ? `${p.detail}. ${p.fix}` : p.detail;
+        results.push({ job_id: a.job_id, container_id: null, error });
+        this.log('warn', 'agent container did not start', { job_id: a.job_id, error });
       }
     }
     this.send('agents.started', { request_id: p.request_id, results });
@@ -874,6 +859,7 @@ export class Supervisor {
     const report = await runHostDoctor(
       {
         docker: this.o.docker,
+        ...(this.o.dockerSocket ? { dockerSocket: this.o.dockerSocket } : {}),
         hostId: this.cred!.host_id,
         agentControlUrl: this.o.agentControlUrl ?? this.o.controlUrl,
         hostConfig: this.agentHostConfig(network),
