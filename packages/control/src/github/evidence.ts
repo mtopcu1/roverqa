@@ -90,6 +90,27 @@ export function maskSecrets(s: string): string {
   return maskCredRefs(s);
 }
 
+/**
+ * The finding with `maskSecrets` applied to every string in it: what the issue title, body, evidence files, commit
+ * messages, comments and the repro PDF are built from. Mask here, before formatting: markdown escaping (`_` → `\_`)
+ * would hide a name from a pass over the finished text.
+ */
+export function maskFinding<T>(f: T): T {
+  // An object shared in two places stays one object (the evidence compares vision checks by identity).
+  const seen = new Map<object, unknown>();
+  const mask = (v: unknown): unknown => {
+    if (typeof v === 'string') return maskSecrets(v);
+    if (!v || typeof v !== 'object') return v;
+    if (seen.has(v)) return seen.get(v);
+    let out: unknown = v;
+    if (Array.isArray(v)) out = v.map(mask);
+    else if (Object.getPrototypeOf(v) === Object.prototype) out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mask(x)]));
+    seen.set(v, out);
+    return out;
+  };
+  return mask(f) as T;
+}
+
 /** Rover's own replay format: the repro path with exact actions, readable and re-runnable by `roverqa`. */
 export function replayScript(f: Finding): string {
   return `${JSON.stringify(
@@ -245,7 +266,7 @@ const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() +
 
 /** `[S2] <Screen>: <what happens> when <action>`: one line, no ending period, ≤ 90 characters. */
 export function issueTitle(f: Pick<Finding, 'title' | 'severity'>, screen: string | null = null): string {
-  const what = f.title
+  const what = maskSecrets(f.title)
     .trim()
     .replace(/\s+/g, ' ')
     .replace(/[.。]+$/, '');
@@ -538,7 +559,7 @@ export function issueBody(
     [...images].reverse().find((im) => im.role === 'step');
 
   const out = [
-    `**${mdEscape(sentence(`${f.title.trim().replace(/[.]+$/, '')}${where}`))}**`,
+    `**${mdEscape(sentence(`${maskSecrets(f.title).trim().replace(/[.]+$/, '')}${where}`))}**`,
     '',
     '| | |',
     '|---|---|',
@@ -645,5 +666,5 @@ export function issueMarker(f: Pick<Finding, 'id'>): string {
 }
 
 export function seenAgainComment(dup: Finding, count: number): string {
-  return `Seen again by Rover QA (finding \`${dup.id}\`, ${count} occurrences so far): ${dup.title}`;
+  return `Seen again by Rover QA (finding \`${dup.id}\`, ${count} occurrences so far): ${maskSecrets(dup.title)}`;
 }
