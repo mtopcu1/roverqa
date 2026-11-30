@@ -14,8 +14,14 @@ afterEach(async () => {
   cleanup = null;
 });
 
-async function connected(clock?: ManualClock) {
-  const srv = await serverControl({ helloTimeoutMs: 500, ...(clock ? { clock } : {}) });
+type LogLine = { level: string; msg: string; extra?: Record<string, unknown> };
+
+async function connected(clock?: ManualClock, logs?: LogLine[]) {
+  const srv = await serverControl({
+    helloTimeoutMs: 500,
+    ...(clock ? { clock } : {}),
+    ...(logs ? { log: (level: string, msg: string, extra?: Record<string, unknown>) => logs.push({ level, msg, extra }) } : {}),
+  });
   cleanup = srv.cleanup;
   const { hostId, credential } = await joinHost(srv.url, srv.apiToken, { name: 'buildbox', max_agents: 1, agent_image: IMAGE });
   const sup = new FakeSupervisor(srv.url, credential, hostId);
@@ -66,7 +72,8 @@ describe('host hub', () => {
   });
 
   it("refuses a hello that names another host than the credential's", async () => {
-    const { srv, credential, hostId } = await connected();
+    const logs: LogLine[] = [];
+    const { srv, credential, hostId } = await connected(undefined, logs);
     const other = await joinHost(srv.url, srv.apiToken, { name: 'other', max_agents: 1, agent_image: IMAGE });
     const imposter = new FakeSupervisor(srv.url, credential, other.hostId);
     const reply = await imposter.connect();
@@ -75,5 +82,20 @@ describe('host hub', () => {
     // The real host's connection is untouched; the other host never came online.
     expect(srv.control.hosts.get(hostId).status).toBe('online');
     expect(srv.control.hosts.get(other.hostId).status).not.toBe('online');
+    // Control's log says why, not only the supervisor.
+    expect(logs.filter((l) => l.msg === 'host rejected')).toEqual([
+      expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ code: 'bad_token' }) }),
+    ]);
+  });
+
+  it('logs a host that connects with a bad credential', async () => {
+    const logs: LogLine[] = [];
+    const { srv, hostId } = await connected(undefined, logs);
+    const bad = new FakeSupervisor(srv.url, 'not-a-host-credential', hostId);
+    expect((await bad.connect()).type).toBe('host.reject');
+    expect(await bad.waitClose()).toBe(CloseCode.badToken);
+    expect(logs.filter((l) => l.msg === 'host rejected')).toEqual([
+      expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ code: 'bad_token' }) }),
+    ]);
   });
 });
