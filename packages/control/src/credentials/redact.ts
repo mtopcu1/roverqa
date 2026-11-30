@@ -7,6 +7,8 @@ const SECRET_KEY =
   /(^|[_-])(value|secret|secrets|token|password|passphrase|authorization|api[_-]?key|private[_-]?key|pem|credentials?|cookie)$/i;
 /** Values shorter than this aren't replaced inside strings (too many false hits); secret-named fields still are. */
 const MIN_LEN = 6;
+/** Objects deeper than this aren't walked (cycles, huge structures). */
+const MAX_DEPTH = 8;
 
 export class Redactor {
   private values = new Set<string>();
@@ -25,10 +27,14 @@ export class Redactor {
     return out;
   }
 
-  /** Deep copy with secret-named fields replaced and known values scrubbed from every string. */
+  /**
+   * Deep copy with secret-named fields replaced and known values scrubbed from every string. An object nested deeper
+   * than MAX_DEPTH (a cycle, or a huge structure) is replaced whole: it isn't walked, so it can't be shown.
+   */
   value(x: unknown, depth = 0): unknown {
     if (typeof x === 'string') return this.string(x);
-    if (x === null || typeof x !== 'object' || depth > 8) return x;
+    if (x === null || typeof x !== 'object') return x;
+    if (depth > MAX_DEPTH) return REDACTED;
     if (x instanceof Error) return this.string(x.message);
     if (Array.isArray(x)) return x.map((v) => this.value(v, depth + 1));
     return Object.fromEntries(

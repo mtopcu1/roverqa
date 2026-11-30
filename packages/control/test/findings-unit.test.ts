@@ -37,6 +37,7 @@ import {
   issueMarker,
   issueTitle,
   issueView,
+  maskFinding,
   maskSecrets,
   replayYaml,
   reproLine,
@@ -741,6 +742,12 @@ describe('evidence and issue formatting', () => {
     expect(body).toContain('rover-evidence@0123abcd');
     expect(body).toContain("Add the label `rover:intended` and Rover won't report it again.");
   });
+  // Found by redaction.fuzz.test.ts: an object without a prototype (Object.create(null), what some parsers build)
+  // was passed through unmasked.
+  it('masks objects without a prototype too', () => {
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { instruction: 'type {{cred:pin}}' });
+    expect(JSON.stringify(maskFinding({ steps: [bare] }))).not.toContain('{{cred:pin}}');
+  });
   it('secrets are masked everywhere', () => {
     expect(maskSecrets('type {{cred:admin_password}} into "Password"')).toBe('type ‹secret› into "Password"');
     const g: Finding = {
@@ -828,6 +835,11 @@ describe('evidence and issue formatting', () => {
     expect(redactTokens('x ghs_abcdefghijklmnop y github_pat_11ABCDEFG_xyz Bearer abc.def-123456')).toBe(
       'x ‹token› y ‹token› Bearer ‹token›',
     );
+    // Found by redaction.fuzz.test.ts: a token right after or before a letter or digit (a URL-encoded `=` is `%3D`)
+    // didn't match the word boundaries and went through whole.
+    expect(redactTokens('?access_token%3Dghs_abcdefghijklmnop&x=1')).toBe('?access_token%3D‹token›&x=1');
+    expect(redactTokens('id:ghp_abcdefghijklmnop_2')).toBe('id:‹token›_2');
+    expect(redactTokens(`v1.${'0a'.repeat(20)}0`)).not.toContain('0a'.repeat(20));
   });
   it('the client never puts its token into an error, even when GitHub echoes it', async () => {
     const token = 'plain-secret-value-123';

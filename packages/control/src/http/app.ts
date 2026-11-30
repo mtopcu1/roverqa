@@ -239,7 +239,13 @@ const MIME: Record<string, string> = {
 
 /** Serve the dashboard build; unknown paths fall back to index.html (client-side routing). */
 function serveStatic(c: Context, root: string): Response {
-  const rel = decodeURIComponent(c.req.path).replace(/^\/+/, '');
+  let rel: string;
+  try {
+    rel = decodeURIComponent(c.req.path).replace(/^\/+/, '');
+  } catch {
+    // A broken %-escape (`/%`, `/%zz`): no file has that name.
+    return c.text('not found', 404);
+  }
   let file = resolve(root, rel);
   if (file !== root && !file.startsWith(root + sep)) return c.text('not found', 404);
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(root, 'index.html');

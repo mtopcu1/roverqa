@@ -86,6 +86,12 @@ export function evidenceDir(f: Pick<Finding, 'id'>): string {
   return `rover/${f.id}`;
 }
 
+/** An object literal, or one without a prototype (`Object.create(null)`): walked by maskFinding. */
+function isPlainObject(v: object): boolean {
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
 /** `{{cred:name}}` → `‹secret›`: credentials never appear in an issue, not even their names. */
 export function maskSecrets(s: string): string {
   return maskCredRefs(s);
@@ -105,7 +111,7 @@ export function maskFinding<T>(f: T): T {
     if (seen.has(v)) return seen.get(v);
     let out: unknown = v;
     if (Array.isArray(v)) out = v.map(mask);
-    else if (Object.getPrototypeOf(v) === Object.prototype) out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mask(x)]));
+    else if (isPlainObject(v)) out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mask(x)]));
     seen.set(v, out);
     return out;
   };
