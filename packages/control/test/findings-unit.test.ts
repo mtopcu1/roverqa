@@ -758,7 +758,7 @@ describe('evidence and issue formatting', () => {
     const err = (status: number, body: string, path = '/repos/o/r/git/blobs') =>
       githubControlError(new GitHubError(status, path, body), 'o/r')!;
     expect(err(401, '{"message":"Bad credentials"}').message).toBe(
-      'GitHub: the token for o/r was rejected (401 Bad credentials): reconnect GitHub in Settings → Issue repo, or set a new token',
+      'GitHub: the token for o/r was rejected (401 Bad credentials): reconnect GitHub in Settings → GitHub & issues, or set a new token',
     );
     expect(err(403, '{"message":"Resource not accessible by integration"}').message).toContain(
       'no permission on o/r while writing the evidence branch',
@@ -766,7 +766,7 @@ describe('evidence and issue formatting', () => {
     expect(err(403, '{"message":"API rate limit exceeded"}').message).toContain('rate limit');
     expect(err(404, '{"message":"Not Found"}', '/repos/o/r/issues').message).toContain('no access to o/r (404 while creating the issue)');
     expect(err(409, '{"message":"Git Repository is empty."}').message).toContain('the repository o/r is empty');
-    expect(err(409, '{"message":"Git Repository is empty."}').code).toBe('conflict');
+    expect(err(409, '{"message":"Git Repository is empty."}').code).toBe('unavailable');
     expect(err(422, '{"message":"Validation Failed"}', '/repos/o/r/issues').message).toBe(
       'GitHub: o/r rejected the request while creating the issue (422 Validation Failed)',
     );

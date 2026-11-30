@@ -29,6 +29,7 @@ import { APP_SECRETS, clearAppCredentials, readAppCredentials, redactPem, writeA
 import { appSettingsUrl, buildManifest, defaultAppName, installUrl, manifestActionUrl } from '../github/app/manifest.js';
 import { FlowStates, sessionBinding } from '../github/app/state.js';
 import { githubFetch } from '../github/client.js';
+import { githubControlError, withGitHubErrors } from '../github/errors.js';
 import { ControlError } from '../util/errors.js';
 import type { Handlers, Req } from './app.js';
 
@@ -182,7 +183,13 @@ export const githubAppHandlers = {
       };
     } catch (e) {
       out.mode = app ? 'app' : 'none';
-      out.token = { ok: false, kind: null, expires_at: null, detail: errorMessage(e), note: null };
+      out.token = {
+        ok: false,
+        kind: null,
+        expires_at: null,
+        detail: githubControlError(e, gh.repo)?.message ?? errorMessage(e),
+        note: null,
+      };
     }
     return out;
   },
@@ -204,16 +211,20 @@ export const githubAppHandlers = {
     const { project_id } = body;
     const project = ctl.store.projects().find((p) => p.id === project_id);
     if (!project) throw new ControlError('not_found', `project ${project_id} not found`);
-    if (!project.github) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
-    const auth = await ctl.githubTokens.getGitHubToken(project);
-    const client = ctl.githubTokens.client(project.github);
-    const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${project.github.token_ref}`;
-    const issue = await client.createIssue({
-      title: TEST_ISSUE_TITLE,
-      body: `Rover QA filed this to check its connection to this repo (via ${via}) and closed it right away. You can delete it.`,
-      labels: [],
+    const gh = project.github;
+    if (!gh) throw new ControlError('unavailable', `project ${project.id} has no GitHub repo set`);
+    // Any GitHub failure, no network included, is a readable 503: this route exists to diagnose the connection.
+    return withGitHubErrors(gh.repo, async () => {
+      const auth = await ctl.githubTokens.getGitHubToken(project);
+      const client = ctl.githubTokens.client(gh);
+      const via = auth.app ? `the GitHub App ${auth.app.bot}` : `the personal token ${gh.token_ref}`;
+      const issue = await client.createIssue({
+        title: TEST_ISSUE_TITLE,
+        body: `Rover QA filed this to check its connection to this repo (via ${via}) and closed it right away. You can delete it.`,
+        labels: [],
+      });
+      await client.closeIssue(issue.number);
+      return { url: issue.html_url, number: issue.number, via: auth.kind };
     });
-    await client.closeIssue(issue.number);
-    return { url: issue.html_url, number: issue.number, via: auth.kind };
   },
 } satisfies Partial<Handlers>;
