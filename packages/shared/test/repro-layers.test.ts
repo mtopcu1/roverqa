@@ -2,7 +2,7 @@
 // fixture findings (one per layer) the dashboard builds against.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   AgentMessage,
   DURABLE_AGENT_MESSAGES,
@@ -15,7 +15,11 @@ import {
   REPRO_LAYER_UI,
   REPRO_LAYERS,
   REPRO_STATE_UI,
+  type ReproAnalysis,
   ReproAnalysisRequest,
+  type ReproCandidate,
+  type ReproHypothesis,
+  type ReproLogEntry,
   RunMetrics,
   reproLayerMetrics,
   reproLayerState,
@@ -273,5 +277,13 @@ describe('direct path, full path and the appendix', () => {
     expect(appendix.every((s) => !/\{\{cred:/.test(s.action))).toBe(true);
     expect(fullPathAppendix(f, f.repro_analysis!.full_path)).toBeNull();
     expect(fullPathAppendix(fnd('fnd_tb0006'), fnd('fnd_tb0006').repro_path)).toBeNull();
+  });
+});
+
+describe('repro schemas', () => {
+  it('the stored analysis, the brain candidate and the log export share one shape for causes, setup and metrics', () => {
+    expectTypeOf<ReproLogEntry['metrics']>().toEqualTypeOf<ReproAnalysis['metrics']>();
+    expectTypeOf<ReproCandidate['causes']>().toEqualTypeOf<ReproHypothesis['causes']>();
+    expectTypeOf<ReproCandidate['setup']>().toEqualTypeOf<ReproHypothesis['setup']>();
   });
 });

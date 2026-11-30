@@ -17,9 +17,11 @@ import {
   FindingStatus,
   type FindingSummary,
   HypothesisStatus,
+  ReproCause,
   ReproHypothesis,
   ReproLayer,
-  SetupAction,
+  ReproMetrics,
+  ReproSetupItem,
   Severity,
   SymptomKind,
 } from './model/findings.js';
@@ -133,8 +135,8 @@ export const ReproCandidate = named(
   'ReproCandidate',
   z.object({
     summary: z.string().min(1),
-    causes: z.array(z.object({ step_id: id('step'), reason: z.string() })).default([]),
-    setup: z.array(z.object({ before_step_id: id('step').nullable(), action: SetupAction })).default([]),
+    causes: z.array(ReproCause).default([]),
+    setup: z.array(ReproSetupItem).default([]),
   }),
 );
 export type ReproCandidate = z.infer<typeof ReproCandidate>;
@@ -164,12 +166,7 @@ export const ReproLogEntry = named(
     verified: z.boolean(),
     flaky: z.boolean(),
     cause: z.string().nullable(),
-    metrics: z.object({
-      replays: z.number().int().nonnegative(),
-      analyses: z.number().int().nonnegative(),
-      steps_before: z.number().int().nonnegative(),
-      steps_after: z.number().int().nonnegative(),
-    }),
+    metrics: ReproMetrics,
     hypotheses: z.array(ReproHypothesis),
   }),
 );

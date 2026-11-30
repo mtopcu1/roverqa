@@ -308,7 +308,6 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 |---|---|---|
 | `brain.action_coverage_hints` | `boolean` | `true` |
 | `brain.autopilot_obvious_steps` | `boolean` | `false` |
-| `brain.claude_memory` | `false` | `false` |
 | `brain.context_reset.after_steps` | `integer` | `20` |
 | `brain.context_reset.at_area_change` | `boolean` | `true` |
 | `brain.context_reset.enabled` | `boolean` | `false` |
@@ -366,7 +365,6 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `vision_cost.identical_match` | `"pixels" \| "phash"` | `"pixels"` |
 | `vision_cost.identical_max_changed_pixels` | `integer` | `0` |
 | `vision_cost.identical_phash_distance` | `integer` | `2` |
-| `vision_cost.max_images_per_call` | `1` | `1` |
 | `vision_cost.reuse_recent_descriptions` | `integer` | `4` |
 | `vision_cost.screenshot_scale` | `number` | `1` |
 | `vision_cost.skip_identical` | `boolean` | `true` |
