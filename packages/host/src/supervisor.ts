@@ -175,9 +175,6 @@ export class Supervisor {
       this.send('log', { level, message: `${msg}${detail}`.slice(0, 2000) });
     }
   }
-  get hostId(): string | null {
-    return this.cred?.host_id ?? null;
-  }
 
   // ------------------------------------------------------------------------------------------- enrollment
 

@@ -76,10 +76,6 @@ export class CredentialFieldMasker {
 
   constructor(private readonly credentials: MaskableCredential[]) {}
 
-  get enabled(): boolean {
-    return this.credentials.some((c) => c.mask_in_screenshots !== false);
-  }
-
   /** Call with an act's sub-steps (and its before-screenshot) before its plan screenshots are stored. */
   beginAct(substeps: SubStep[], before: Buffer | null = null): void {
     this.pending = credentialInputs(substeps, this.credentials);
