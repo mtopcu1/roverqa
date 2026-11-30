@@ -259,7 +259,7 @@ Each running job gets its own app instance: a copy of the app with its own URL, 
 
    For **App at a URL**, deploy the copies the way you deploy the app.
 
-2. **List them** under **Settings → Target app → App instances**: **Add instance** per copy, with its URL, its reset URL and what it's used for. Give the verification copy **Verification**, the others **Discovery**. **Save**.
+2. **List them** under **Settings → Target app → App instances**: **+ Add instance** per copy, with its URL, its reset URL and what it's used for. Give the verification copy **Verification**, the others **Discovery**. **Save**.
 
    Or set them with bootstrap, in the `bootstrap` service of `deploy/my-app.yml`:
 
@@ -274,7 +274,7 @@ Each running job gets its own app instance: a copy of the app with its own URL, 
 
 3. **Add agents.** One agent per discovery instance: copy the `agent-2` service from `deploy/two-agents.yml`, or add [agent hosts](agent-hosts.md).
 
-4. **Check each instance:** in **App instances**, press **Check** on each row. Control resets it and loads its URL. `ok` means both answered; `warn` "not reachable from control" is fine when only the agents reach the app.
+4. **Test each instance:** in **App instances**, press **Test** on each row. Control resets it and loads its URL. `ok` means both answered; `warn` "not reachable from control" is fine when only the agents reach the app.
 
 > [!WARNING]
 > Never list one app twice under two names, and never point two instances at apps that share a database. Agents would see each other's changes, and repros would fail for reasons that aren't bugs.
@@ -305,7 +305,7 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 |---|---|---|
 | All | Agents still test TaskBoard | The `agent` service didn't get the override. Pass both `-f` files on every compose command. |
 | All | Many `flaky` or `not_reproduced` findings | The app doesn't start from the same state. Set a reset URL, and pin the clock and data seed. |
-| All | Job fails: `app reset failed (…); the session did not start` | The reset URL or command failed or didn't answer in 2 minutes. Press **Check** on the instance under **Settings → Target app**, and call the reset URL from inside an agent container. |
+| All | Job fails: `app reset failed (…); the session did not start` | The reset URL or command failed or didn't answer in 2 minutes. Press **Test** on the instance under **Settings → Target app**, and call the reset URL from inside an agent container. |
 | All | Jobs stay queued; **App instances** shows "waiting for a free instance" | Every instance is in use. Add instances, or wait. With one app URL, jobs run one at a time. |
 | All | Repro jobs wait while discovery runs | Every instance that serves verification is held by a discovery job. Give one instance **Verification** so it stays free for repro jobs. (**Save** refuses a list with no instance for verification: `no app instance serves verification (repro) jobs`.) |
 | All | Save fails: `app instances "…" and "…" are the same app` | Two instances have the same scheme, host and port. Give each its own app. |

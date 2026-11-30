@@ -136,7 +136,7 @@ export function AppInstancesEditor({ target: t, onChange }: { target: TargetApp;
           )}
           <div className="row">
             <button type="button" className="btn sm" onClick={add}>
-              Add instance
+              + Add instance
             </button>
           </div>
         </>
@@ -195,7 +195,7 @@ export function AppInstancesLive({ projectId }: { projectId: string }) {
               <th>URL</th>
               <th style={{ width: '14%' }}>Used for</th>
               <th style={{ width: '18%' }}>In use by</th>
-              <th>Check</th>
+              <th>Test</th>
             </tr>
           </thead>
           <tbody>
@@ -219,10 +219,10 @@ export function AppInstancesLive({ projectId }: { projectId: string }) {
                         className="btn sm"
                         disabled={!!job || pending === i.id}
                         title={job ? 'In use: a reset now would pull the app from under its agent' : 'Reset it, then load its URL'}
-                        aria-label={`Check ${i.id}`}
+                        aria-label={`Test ${i.id}`}
                         onClick={() => runCheck(i.id)}
                       >
-                        {pending === i.id ? 'Checking…' : 'Check'}
+                        {pending === i.id ? 'Testing…' : 'Test'}
                       </button>
                       {r && (
                         <span>

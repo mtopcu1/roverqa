@@ -44,7 +44,7 @@ function RunList() {
         actions={
           projectId && (
             <button type="button" className="btn primary" onClick={() => openLaunch()}>
-              New run
+              Launch
             </button>
           )
         }
@@ -112,7 +112,7 @@ function RunList() {
                           openLaunch({ kind: 'run', runId: r.id });
                         }}
                       >
-                        Run again
+                        Launch again
                       </button>
                     </td>
                   </tr>

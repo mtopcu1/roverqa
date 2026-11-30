@@ -1,5 +1,5 @@
 // Settings › Health: one row per dependency with a status dot, detail, metric, Test button and a copyable fix.
-// Control re-runs the checks every 60 s; "Run all checks" re-runs them now.
+// Control re-runs the checks every 60 s; "Test all" re-runs them now.
 import type { HealthCheck } from '@roverqa/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Empty, ErrorNote, Loading } from '../../components/ui.js';
@@ -31,7 +31,7 @@ export function HealthSection() {
       section="health"
       actions={
         <button type="button" className="btn primary" disabled={checks.pending} onClick={() => checks.run(null)}>
-          {checks.target === 'all' ? 'Checking…' : 'Run all checks'}
+          {checks.target === 'all' ? 'Testing…' : 'Test all'}
         </button>
       }
     >
@@ -67,7 +67,7 @@ function SystemHealth({ checks }: { checks: ReturnType<typeof useRunChecks> }) {
       }
     >
       {!r && (report.error ? <ErrorNote error={report.error} /> : <Loading what="Checking" />)}
-      {r && !r.checks.length && <Empty>No checks have run yet. Press “Run all checks”.</Empty>}
+      {r && !r.checks.length && <Empty>No checks have run yet. Press “Test all”.</Empty>}
       <div className="health-list">
         {r?.checks.map((c) => (
           <HealthRow key={c.id} c={c} testing={checks.target === c.id || checks.target === 'all'} onTest={() => checks.run(c.id)} />

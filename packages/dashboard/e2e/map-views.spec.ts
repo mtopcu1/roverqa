@@ -34,7 +34,7 @@ test('screens view: one swimlane per area, no double nouns, hover shows routes i
   await shot(page, 'screens-hover-board');
   // An overlay badge opens the overlay's own screen (screenshot, visits) in the panel.
   await page.getByTestId('overlay-badge').filter({ hasText: 'Invite dialog' }).click();
-  await expect(page.getByTestId('screen-panel').getByText('Members › Invite dialog')).toBeVisible();
+  await expect(page.getByTestId('screen-panel').getByText('Members › Invite dialog', { exact: true })).toBeVisible();
   await shot(page, 'screens-overlay-selected');
   expect(errors).toEqual([]);
 });
