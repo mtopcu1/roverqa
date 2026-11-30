@@ -1,8 +1,8 @@
 // Fresh app at every session start (docs/app-modes.md#fresh-start): reset the job's app before a discovery or
 // mission session's first step, so every session (and every repro path cut from one) starts from the seeded state.
 // A configured reset that fails stops the job: never run a session on a dirty app.
+import { execFile } from 'node:child_process';
 import type { AppAssignment } from '@roverqa/shared';
-import { defaultResetApp } from './repro/runner.js';
 import { APP_RESET_TIMEOUT_MS } from './timeouts.js';
 import { nowIso } from './util/ids.js';
 
@@ -20,6 +20,25 @@ export interface FreshStart {
 }
 
 export class AppResetError extends Error {}
+
+/** Reset the app by URL (POST, or GET when POST is not allowed) or command; both give up after `timeoutMs`. */
+export async function defaultResetApp(reset: AppAssignment['reset'], timeoutMs = APP_RESET_TIMEOUT_MS): Promise<void> {
+  if (reset.url) {
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      let res = await fetch(reset.url, { method: 'POST', signal });
+      if (res.status === 405) res = await fetch(reset.url, { signal });
+      if (!res.ok) throw new Error(`app reset ${reset.url} answered ${res.status}`);
+    } catch (e) {
+      if (signal.aborted) throw new Error(`app reset ${reset.url}: no answer within ${timeoutMs / 1000} s`);
+      throw e;
+    }
+  } else if (reset.command) {
+    await new Promise<void>((resolve, reject) =>
+      execFile('/bin/sh', ['-c', reset.command!], { timeout: timeoutMs }, (e) => (e ? reject(e) : resolve())),
+    );
+  }
+}
 
 export function hasReset(app: AppAssignment | null | undefined): app is AppAssignment {
   return !!app && (app.reset.url !== null || app.reset.command !== null);
