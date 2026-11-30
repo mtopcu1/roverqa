@@ -479,7 +479,8 @@ main:focus-visible {
   background: var(--bg-hover);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -724,6 +725,15 @@ main:focus-visible {
 
 .table tr.clickable:hover td {
   background: var(--bg-hover);
+}
+
+/* The link that opens a clickable row's page: the keyboard and screen-reader path to it. */
+.table .row-link {
+  font-weight: 500;
+}
+
+.table .row-link:hover {
+  text-decoration: underline;
 }
 
 .sep-list > * + * {

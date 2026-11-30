@@ -2,7 +2,7 @@
 
 import type { ImageRef } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
-import type { ComponentProps, CSSProperties, ReactNode } from 'react';
+import { type ComponentProps, type CSSProperties, type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router';
 import { ApiRequestError } from '../data/api.js';
 import type { Tone } from '../data/derive.js';
@@ -55,11 +55,34 @@ export function Table({ className, ...props }: ComponentProps<'table'>) {
   );
 }
 
+/** Props of a toggle chip: the `active` look and aria-pressed always go together. */
+export const chipToggle = (on: boolean) => ({ className: `chip ${on ? 'active' : ''}`, 'aria-pressed': on });
+
+/** The link that opens a clickable table row's page: the row click is a mouse shortcut, this is the keyboard path. */
+export function RowLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link to={to} className="row-link" onClick={(e) => e.stopPropagation()}>
+      {children}
+    </Link>
+  );
+}
+
+/** The window title (tab, bookmark, history entry) names the page: "<title> · Rover QA". */
+export function usePageTitle(title: string) {
+  useEffect(() => {
+    document.title = `${title} · Rover QA`;
+  }, [title]);
+}
+
+/** The page heading. It takes focus (tabIndex -1) when a page change leaves focus behind: see Layout. */
 export function PageHead({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
+  usePageTitle(title);
   return (
     <header className="page-head">
       <div>
-        <h1 className="page-title">{title}</h1>
+        <h1 className="page-title" tabIndex={-1}>
+          {title}
+        </h1>
         {sub && <div className="page-sub">{sub}</div>}
       </div>
       {actions && <div className="actions">{actions}</div>}

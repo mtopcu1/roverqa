@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { WatchHeader } from '../components/pipeline/WatchHeader.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Empty, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
+import { chipToggle, Empty, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
 import { modeLabel, splitAgents } from '../data/derive.js';
 import { useAgentSessions, useM, useNow, usePipeline, useSessionSteps } from '../data/hooks.js';
 import { entryOfAgent, reproChipLabel } from '../data/pipeline-view.js';
@@ -86,7 +86,7 @@ export function LiveFeed() {
             <button
               type="button"
               key={a.id}
-              className={`chip ${active ? 'active' : ''}`}
+              {...chipToggle(active)}
               onClick={() => {
                 setPick(null);
                 setParams({ agent: a.id });
