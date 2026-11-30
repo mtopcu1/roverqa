@@ -113,6 +113,24 @@ describe.skipIf(!hasChromium)('route_to replay (real Chromium, test page)', () =
     expect(link.of('route.edge_broken')).toHaveLength(0);
   }, 60_000);
 
+  it('describes every stop when vision_cost.skip_on_route_prediction is off', async () => {
+    const link = linkFor([
+      { from: SCREEN.start, to: SCREEN.reports, tap: 'Reports' },
+      { from: SCREEN.reports, to: SCREEN.settings, tap: 'Settings' },
+    ]);
+    const ctx = sessionContext({ cost: VisionCostPolicy.parse({ skip_on_route_prediction: false }) });
+    const host = new SessionHost(ctx, hands, new VisionClient(visionEndpoint(vision.url)), link, async () => {});
+    const before = vision.requests.length;
+    const r = await host.call('route_to', { screen_id: SCREEN.settings });
+    expect(r.outcome).toBe('arrived');
+    expect(page().url()).toMatch(/#\/settings$/);
+    const prompts = vision.requests.slice(before).map((q) => q.prompt);
+    // No yes/no shortcut: each stop is described and identified.
+    expect(prompts.filter((p) => p.includes('yes/no question'))).toHaveLength(0);
+    expect(prompts.filter((p) => p.includes('STRUCTURE'))).toHaveLength(2);
+    expect(link.of('route.edge_broken')).toHaveLength(0);
+  }, 60_000);
+
   it('reports a broken edge when a stop is not the predicted screen', async () => {
     const link = linkFor([
       // Memory says tapping Reports leads to Settings: the app disagrees.
