@@ -105,10 +105,28 @@ export function plainFieldMessage(message: string): string {
 export function fieldSummary(error: unknown, labels: ReadonlyMap<string, string>): string | null {
   if (!(error instanceof ApiRequestError) || !error.fields.length) return null;
   const parts = error.fields.map((f) => {
-    const label = labels.get(f.path) ?? f.path;
+    const label = fieldLabel(f.path, labels);
     return label ? `${label}: ${plainFieldMessage(f.message)}` : plainFieldMessage(f.message);
   });
   return `Not saved. Check the marked fields: ${parts.join('; ')}`;
+}
+
+/** Does the error at `errorPath` belong to the field at `fieldPath` (the field itself or a part of it, e.g. one label)? */
+export const pathWithin = (errorPath: string, fieldPath: string) => errorPath === fieldPath || errorPath.startsWith(`${fieldPath}.`);
+
+/**
+ * The label a form registered for `path` (or for the field it is part of). A path no field registered still reads as
+ * words, never as an API path: `vision_endpoints.0.request_timeout_ms` → "Request timeout ms".
+ */
+function fieldLabel(path: string, labels: ReadonlyMap<string, string>): string {
+  for (const [p, label] of labels) if (pathWithin(path, p)) return label;
+  const last =
+    path
+      .split('.')
+      .filter((s) => !/^\d+$/.test(s))
+      .pop() ?? '';
+  const words = last.replaceAll('_', ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** Is `name` a valid secret name (the contract's SecretName)? */

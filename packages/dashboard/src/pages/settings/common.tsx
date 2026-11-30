@@ -6,7 +6,7 @@ import { ErrorNote, PageHead } from '../../components/ui.js';
 import { ApiRequestError, type FieldError } from '../../data/api.js';
 import type { Tone } from '../../data/derive.js';
 import { useQ } from '../../data/hooks.js';
-import { fieldSummary, plainFieldMessage, secretNameOf } from '../../data/settings-view.js';
+import { fieldSummary, pathWithin, plainFieldMessage, secretNameOf } from '../../data/settings-view.js';
 
 const SECTIONS = [
   ['health', 'Health'],
@@ -139,14 +139,24 @@ export function CopyButton({ text, label = 'Copy', className = 'btn sm' }: { tex
 }
 
 /** Pick a secret for a `*_ref` field. Keeps env: refs (and unknown names) as an extra option. */
-export function SecretRefSelect({ value, onChange, label }: { value: string; onChange: (ref: string) => void; label: string }) {
+export function SecretRefSelect({
+  value,
+  onChange,
+  label,
+  a11y,
+}: {
+  value: string;
+  onChange: (ref: string) => void;
+  label: string;
+  a11y?: FieldA11y;
+}) {
   const secrets = useQ('listSecrets', {});
   const names = (secrets.data ?? []).map((s) => s.name);
   const current = secretNameOf(value);
   const missing = current != null && secrets.data && !names.includes(current);
   return (
     <div className="ref-select">
-      <select className="select mono" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="select mono" aria-label={label} {...a11y} value={value} onChange={(e) => onChange(e.target.value)}>
         {!current && <option value={value}>{value} (environment)</option>}
         {missing && <option value={value}>{current} (missing)</option>}
         {names.map((n) => (
@@ -168,8 +178,8 @@ interface FieldScopeValue {
 const FieldScopeContext = createContext<FieldScopeValue | null>(null);
 
 /**
- * Wraps one form: a field with a `path` that control rejected in `error` is marked with the reason, and the form's
- * SaveRow names the rejected fields by their labels instead of their API paths.
+ * Wraps one form: a Field with a `path` that control rejected in `error` is marked with the reason, and the form's
+ * SaveRow or FormError names the rejected fields by their labels instead of their API paths.
  */
 export function FieldScope({ error, children }: { error: unknown; children: ReactNode }) {
   const labels = useRef(new Map<string, string>()).current;
@@ -177,13 +187,95 @@ export function FieldScope({ error, children }: { error: unknown; children: Reac
   return <FieldScopeContext.Provider value={{ fields, labels }}>{children}</FieldScopeContext.Provider>;
 }
 
-/** The rejection of the field at `path` in the enclosing FieldScope, registering its label for the summary. */
-function useFieldError(path: string | undefined, label: string): string | null {
+/** What a Field hands its input: marks it invalid and points it at the reason while control rejects its value. */
+export interface FieldA11y {
+  'aria-invalid'?: true;
+  'aria-describedby'?: string;
+}
+
+/**
+ * A labelled form field. With a `path` (the value's dotted path in the save request, e.g. `brain.model`) inside a
+ * FieldScope, a value control rejected marks the input and shows why under it, in plain words.
+ */
+export function Field({
+  label,
+  path,
+  name,
+  hint,
+  className = '',
+  group = false,
+  children,
+}: {
+  label: ReactNode;
+  path?: string;
+  /** The field's name in an error summary when `label` isn't plain text or is ambiguous on the page. */
+  name?: string;
+  hint?: ReactNode;
+  className?: string;
+  /** A div, not a label: the field holds a control with its own label (a secret picker). */
+  group?: boolean;
+  children: (a11y: FieldA11y) => ReactNode;
+}) {
   const scope = useContext(FieldScopeContext);
-  if (!path || !scope) return null;
-  scope.labels.set(path, label);
-  const f = scope.fields.find((x) => x.path === path);
-  return f ? plainFieldMessage(f.message) : null;
+  const errorId = useId();
+  const summaryName = name ?? (typeof label === 'string' ? label : undefined);
+  if (path && scope && summaryName) scope.labels.set(path, summaryName);
+  const f = path && scope ? scope.fields.find((x) => pathWithin(x.path, path)) : undefined;
+  const rejected = f ? plainFieldMessage(f.message) : null;
+  const a11y: FieldA11y = rejected ? { 'aria-invalid': true, 'aria-describedby': errorId } : {};
+  const Tag = group ? 'div' : 'label';
+  return (
+    <Tag className={`field${className ? ` ${className}` : ''}`}>
+      {label}
+      {children(a11y)}
+      {rejected && (
+        <span id={errorId} className="field-hint c-danger">
+          {rejected}
+        </span>
+      )}
+      {hint && <span className="field-hint">{hint}</span>}
+    </Tag>
+  );
+}
+
+/** A one-line text input in a Field; `mono` for URLs, commands and ids. */
+export function TextField({
+  label,
+  path,
+  value,
+  onChange,
+  mono = false,
+  placeholder,
+  hint,
+}: {
+  label: string;
+  path?: string;
+  value: string;
+  onChange: (v: string) => void;
+  mono?: boolean;
+  placeholder?: string;
+  hint?: ReactNode;
+}) {
+  return (
+    <Field label={label} path={path} hint={hint}>
+      {(a11y) => (
+        <input
+          className={mono ? 'input mono' : 'input'}
+          {...a11y}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </Field>
+  );
+}
+
+/** A form's error: inside a FieldScope, a rejected save names the fields by their labels, never by API paths. */
+export function FormError({ error }: { error: unknown }) {
+  const scope = useContext(FieldScopeContext);
+  const summary = scope ? fieldSummary(error, scope.labels) : null;
+  return <ErrorNote error={summary ?? error} />;
 }
 
 /**
@@ -206,8 +298,6 @@ export function SaveRow({
   error: unknown;
   children?: ReactNode;
 }) {
-  const scope = useContext(FieldScopeContext);
-  const summary = scope ? fieldSummary(error, scope.labels) : null;
   return (
     <>
       <div className="row section-actions">
@@ -226,7 +316,7 @@ export function SaveRow({
           {saved && !dirty ? 'Saved' : ''}
         </span>
       </div>
-      <ErrorNote error={summary ?? error} />
+      <FormError error={error} />
     </>
   );
 }
@@ -270,33 +360,25 @@ export function NumField({
   /** The field's name in an error summary when `label` alone is ambiguous on the page ("Vision calls per run"). */
   name?: string;
 }) {
-  const rejected = useFieldError(path, name ?? label);
-  const errorId = useId();
   return (
-    <label className="field">
-      {label}
-      <input
-        className="input"
-        type="number"
-        aria-invalid={rejected ? true : undefined}
-        aria-describedby={rejected ? errorId : undefined}
-        min={min}
-        max={max}
-        step={step}
-        placeholder={placeholder ?? (nullable ? 'off' : undefined)}
-        value={value ?? ''}
-        onChange={(e) => {
-          if (e.target.value === '') return onChange(nullable ? null : (min ?? 0));
-          const n = Number(e.target.value);
-          onChange(max !== undefined && n > max ? max : n);
-        }}
-      />
-      {rejected && (
-        <span id={errorId} className="field-hint c-danger">
-          {rejected}
-        </span>
+    <Field label={label} path={path} name={name} hint={hint}>
+      {(a11y) => (
+        <input
+          className="input"
+          type="number"
+          {...a11y}
+          min={min}
+          max={max}
+          step={step}
+          placeholder={placeholder ?? (nullable ? 'off' : undefined)}
+          value={value ?? ''}
+          onChange={(e) => {
+            if (e.target.value === '') return onChange(nullable ? null : (min ?? 0));
+            const n = Number(e.target.value);
+            onChange(max !== undefined && n > max ? max : n);
+          }}
+        />
       )}
-      {hint && <span className="field-hint">{hint}</span>}
-    </label>
+    </Field>
   );
 }

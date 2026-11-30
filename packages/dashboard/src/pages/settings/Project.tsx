@@ -5,7 +5,7 @@ import { Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { useM, useProjectId, useQ } from '../../data/hooks.js';
 import { AppInstancesEditor, AppInstancesLive } from './AppInstances.js';
 import { Credentials } from './Credentials.js';
-import { SaveRow, Section, SettingsPage, useDraft } from './common.js';
+import { Field, FieldScope, SaveRow, Section, SettingsPage, TextField, useDraft } from './common.js';
 
 export type Target = Pick<ProjectConfig, 'name' | 'target' | 'pinning' | 'known_limits'>;
 
@@ -29,16 +29,18 @@ export function TargetSection() {
       {d && t && p && (
         <>
           <Section title={p.name} testId="target-form">
-            <TargetFields value={d} onChange={setD} />
-            <h3 className="sub-head">App instances · one job per instance at a time</h3>
-            <AppInstancesEditor target={t} onChange={setT} />
-            <SaveRow
-              dirty={dirty}
-              pending={update.isPending}
-              saved={update.isSuccess}
-              error={update.error}
-              onSave={() => update.mutate({ params: { project_id: p.id }, body: d })}
-            />
+            <FieldScope error={update.error}>
+              <TargetFields value={d} onChange={setD} />
+              <h3 className="sub-head">App instances · one job per instance at a time</h3>
+              <AppInstancesEditor target={t} onChange={setT} />
+              <SaveRow
+                dirty={dirty}
+                pending={update.isPending}
+                saved={update.isSuccess}
+                error={update.error}
+                onSave={() => update.mutate({ params: { project_id: p.id }, body: d })}
+              />
+            </FieldScope>
           </Section>
           <AppInstancesLive projectId={p.id} />
           <Credentials projectId={p.id} />
@@ -54,73 +56,84 @@ export function TargetFields<T extends Target>({ value: d, onChange: setD }: { v
   const setT = (patch: Partial<Target['target']>) => setD({ ...d, target: { ...t, ...patch } as Target['target'] });
   return (
     <div className="form-grid" data-testid="target-fields">
-      <label className="field">
-        Project name
-        <input className="input" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
-      </label>
-      <label className="field">
-        Platform
-        <select className="select" value={t.platform} onChange={(e) => setT({ platform: e.target.value as T['target']['platform'] })}>
-          <option value="web">Web</option>
-          <option value="linux-desktop">Linux desktop</option>
-          <option value="windows-desktop">Windows desktop</option>
-        </select>
-      </label>
-      <label className="field">
-        Start command (APP_START)
-        <input className="input mono" value={t.start_command ?? ''} onChange={(e) => setT({ start_command: e.target.value || null })} />
-      </label>
-      <label className="field">
-        {t.ready.kind === 'url' ? 'Ready when this URL answers' : 'Ready when this window title appears'}
-        <input
-          className="input mono"
-          value={t.ready.kind === 'url' ? t.ready.url : t.ready.title}
-          onChange={(e) =>
-            setT({
-              ready: t.ready.kind === 'url' ? { kind: 'url', url: e.target.value } : { kind: 'window_title', title: e.target.value },
-            })
-          }
-        />
-      </label>
-      <label className="field">
-        Reset command (native installs)
-        <input className="input mono" value={t.reset_command ?? ''} onChange={(e) => setT({ reset_command: e.target.value || null })} />
-      </label>
-      <label className="field">
-        Frozen app clock (ISO, optional)
-        <input
-          className="input mono"
-          value={d.pinning.frozen_clock ?? ''}
-          placeholder="2026-01-15T09:00:00.000Z"
-          onChange={(e) => setD({ ...d, pinning: { ...d.pinning, frozen_clock: e.target.value || null } })}
-        />
-      </label>
-      <label className="field">
-        Data seed (optional)
-        <input
-          className="input mono"
-          value={d.pinning.data_seed ?? ''}
-          onChange={(e) => setD({ ...d, pinning: { ...d.pinning, data_seed: e.target.value || null } })}
-        />
-      </label>
-      <label className="field">
-        Expected to vary (one per line)
-        <textarea
-          className="textarea"
-          rows={2}
-          value={d.pinning.expected_to_vary.join('\n')}
-          onChange={(e) => setD({ ...d, pinning: { ...d.pinning, expected_to_vary: lines(e.target.value) } })}
-        />
-      </label>
-      <label className="field full">
-        Known limits (one per line; matching suspects are never filed)
-        <textarea
-          className="textarea"
-          rows={3}
-          value={d.known_limits.join('\n')}
-          onChange={(e) => setD({ ...d, known_limits: lines(e.target.value) })}
-        />
-      </label>
+      <TextField label="Project name" path="name" value={d.name} onChange={(v) => setD({ ...d, name: v })} />
+      <Field label="Platform" path="target.platform">
+        {(a11y) => (
+          <select
+            className="select"
+            {...a11y}
+            value={t.platform}
+            onChange={(e) => setT({ platform: e.target.value as T['target']['platform'] })}
+          >
+            <option value="web">Web</option>
+            <option value="linux-desktop">Linux desktop</option>
+            <option value="windows-desktop">Windows desktop</option>
+          </select>
+        )}
+      </Field>
+      <TextField
+        label="Start command (APP_START)"
+        path="target.start_command"
+        mono
+        value={t.start_command ?? ''}
+        onChange={(v) => setT({ start_command: v || null })}
+      />
+      <TextField
+        label={t.ready.kind === 'url' ? 'Ready when this URL answers' : 'Ready when this window title appears'}
+        path="target.ready"
+        mono
+        value={t.ready.kind === 'url' ? t.ready.url : t.ready.title}
+        onChange={(v) => setT({ ready: t.ready.kind === 'url' ? { kind: 'url', url: v } : { kind: 'window_title', title: v } })}
+      />
+      <TextField
+        label="Reset command (native installs)"
+        path="target.reset_command"
+        mono
+        value={t.reset_command ?? ''}
+        onChange={(v) => setT({ reset_command: v || null })}
+      />
+      <TextField
+        label="Frozen app clock (ISO, optional)"
+        path="pinning.frozen_clock"
+        mono
+        value={d.pinning.frozen_clock ?? ''}
+        placeholder="2026-01-15T09:00:00.000Z"
+        onChange={(v) => setD({ ...d, pinning: { ...d.pinning, frozen_clock: v || null } })}
+      />
+      <TextField
+        label="Data seed (optional)"
+        path="pinning.data_seed"
+        mono
+        value={d.pinning.data_seed ?? ''}
+        onChange={(v) => setD({ ...d, pinning: { ...d.pinning, data_seed: v || null } })}
+      />
+      <Field label="Expected to vary (one per line)" path="pinning.expected_to_vary">
+        {(a11y) => (
+          <textarea
+            className="textarea"
+            {...a11y}
+            rows={2}
+            value={d.pinning.expected_to_vary.join('\n')}
+            onChange={(e) => setD({ ...d, pinning: { ...d.pinning, expected_to_vary: lines(e.target.value) } })}
+          />
+        )}
+      </Field>
+      <Field
+        label="Known limits (one per line; matching suspects are never filed)"
+        path="known_limits"
+        name="Known limits"
+        className="full"
+      >
+        {(a11y) => (
+          <textarea
+            className="textarea"
+            {...a11y}
+            rows={3}
+            value={d.known_limits.join('\n')}
+            onChange={(e) => setD({ ...d, known_limits: lines(e.target.value) })}
+          />
+        )}
+      </Field>
     </div>
   );
 }
