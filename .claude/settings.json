@@ -116,13 +116,7 @@
       "Bash(docker compose config --images)",
       "Bash(docker compose config --quiet)"
     ],
-    "ask": [
-      "Bash(git push *--no-verify*)",
-      "Bash(git add -f *)",
-      "Bash(git add * -f)",
-      "Bash(git add * -f *)",
-      "Bash(git add *--force*)"
-    ],
+    "ask": ["Bash(git push *--no-verify*)", "Bash(git add -f *)", "Bash(git add * -f)", "Bash(git add * -f *)", "Bash(git add *--force*)"],
     "deny": [
       "Bash(git push *--force*)",
       "Bash(git push -f*)",
