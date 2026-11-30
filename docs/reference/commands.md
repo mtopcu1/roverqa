@@ -53,7 +53,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_BUFFER_DIR` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_CLAUDE_BIN` | agent, control | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/config.ts](../../packages/agent/src/config.ts)<br>[control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_CONFIG` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
-| `ROVERQA_CONTROL_URL` | agent, host | [agent/src/config.ts](../../packages/agent/src/config.ts)<br>[host/src/env.ts](../../packages/host/src/env.ts) |
+| `ROVERQA_CONTROL_URL` | agent, host | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/config.ts](../../packages/agent/src/config.ts)<br>[host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_DASHBOARD_DIR` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_DATA_DIR` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_DOCKER_SOCKET` | host | [host/src/env.ts](../../packages/host/src/env.ts) |

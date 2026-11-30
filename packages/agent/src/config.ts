@@ -12,14 +12,22 @@ export interface AgentRuntimeConfig {
   headless: boolean;
 }
 
+const problemList = (problems: { path: string; message: string }[]) =>
+  problems.map((p) => (p.path ? `${p.path}: ${p.message}` : p.message)).join('; ');
+
 /** A config that can't be used, with where it came from and what is wrong, field by field. */
 export class AgentConfigError extends Error {
   constructor(
     readonly source: string,
     readonly problems: { path: string; message: string }[],
   ) {
-    super(`agent config (${source}): ${problems.map((p) => (p.path ? `${p.path}: ${p.message}` : p.message)).join('; ')}`);
+    super(`agent config (${source}): ${problemList(problems)}`);
     this.name = 'AgentConfigError';
+  }
+
+  /** The problems alone, `<FIELD>: <PROBLEM>; …`, without the source. */
+  get problemText(): string {
+    return problemList(this.problems);
   }
 
   /** True when the only problem is a field that is missing (and could come from the environment). */
@@ -65,10 +73,21 @@ export function loadAgentConfig(file: string | null, env: NodeJS.ProcessEnv = pr
   return { agent, token, appUrl: env.ROVERQA_APP_URL ?? ready, headless: env.ROVERQA_HEADFUL !== '1' };
 }
 
-/** Vision endpoint from ROVERQA_VISION_* (doctor and local smoke runs; jobs bring their own from control). */
+/** The ROVERQA_VISION_* variable each endpoint field comes from, to name it in an error. */
+const VISION_ENV: Record<string, string> = {
+  base_url: 'ROVERQA_VISION_BASE_URL',
+  model: 'ROVERQA_VISION_MODEL',
+  family: 'ROVERQA_VISION_FAMILY',
+  max_context_tokens: 'ROVERQA_VISION_CONTEXT',
+};
+
+/**
+ * Vision endpoint from ROVERQA_VISION_* (doctor and local smoke runs; jobs bring their own from control). A value that
+ * is set but invalid throws an AgentConfigError naming the variable.
+ */
 export function visionFromEnv(env: NodeJS.ProcessEnv = process.env): VisionEndpoint | null {
   if (!env.ROVERQA_VISION_BASE_URL || !env.ROVERQA_VISION_MODEL) return null;
-  return VisionEndpoint.parse({
+  const r = VisionEndpoint.safeParse({
     id: 'vep_local0001',
     name: 'local',
     base_url: env.ROVERQA_VISION_BASE_URL,
@@ -77,4 +96,12 @@ export function visionFromEnv(env: NodeJS.ProcessEnv = process.env): VisionEndpo
     family: env.ROVERQA_VISION_FAMILY ?? 'qwen3-vl',
     ...(env.ROVERQA_VISION_CONTEXT ? { max_context_tokens: Number(env.ROVERQA_VISION_CONTEXT) } : {}),
   });
+  if (r.success) return r.data;
+  throw new AgentConfigError(
+    'ROVERQA_VISION_* environment variables',
+    r.error.issues.map((i) => {
+      const field = i.path.join('.');
+      return { path: VISION_ENV[field] ?? field, message: i.message };
+    }),
+  );
 }

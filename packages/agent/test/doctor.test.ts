@@ -112,6 +112,58 @@ describe('doctor', () => {
 });
 
 describe('doctor JSON', () => {
+  it('outside a checkout or per job, the missing-Chromium fix points at the agent image, not a dev command', async () => {
+    for (const opts of [
+      { perJob: true, inCheckout: true },
+      { perJob: false, inCheckout: false },
+    ]) {
+      const rows = await runDoctor({
+        vision: null,
+        claudeBin: 'claude',
+        controlUrl: null,
+        run: okRun,
+        chromiumPath: () => null,
+        env: {},
+        ...opts,
+      });
+      const row = rows.find((r) => r.check === 'Chromium present');
+      expect(row?.fix).toContain('FROM roverqa/agent');
+      expect(row?.fix).not.toContain('pnpm');
+    }
+    const dev = await runDoctor({
+      vision: null,
+      claudeBin: 'claude',
+      controlUrl: null,
+      run: okRun,
+      chromiumPath: () => null,
+      env: {},
+      inCheckout: true,
+    });
+    expect(dev.find((r) => r.check === 'Chromium present')?.fix).toContain('playwright install');
+  });
+
+  it('a vision or control setting that is set but invalid fails its row with the reason', async () => {
+    const rows = await runDoctor({
+      vision: null,
+      visionError: 'ROVERQA_VISION_BASE_URL: Invalid URL',
+      claudeBin: 'claude',
+      controlUrl: null,
+      controlUrlError: 'ROVERQA_CONTROL_URL is not a valid URL: notaurl',
+      run: okRun,
+      chromiumPath: () => '/x/chrome',
+      env: {},
+      perJob: true,
+    });
+    expect(rows.find((r) => r.check === 'Vision endpoint configured')).toMatchObject({
+      status: 'fail',
+      detail: 'ROVERQA_VISION_BASE_URL: Invalid URL',
+    });
+    expect(rows.find((r) => r.check === 'Control reachable')).toMatchObject({
+      status: 'fail',
+      detail: 'ROVERQA_CONTROL_URL is not a valid URL: notaurl',
+    });
+  });
+
   it('prints every row whole on one line, marked for the host supervisor', () => {
     const rows = [
       { check: 'Vision endpoint', status: 'fail' as const, detail: `answered 503 ${'x'.repeat(200)}`, fix: 'Check the endpoint.' },

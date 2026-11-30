@@ -77,8 +77,11 @@ export function forwardsToControl(line: string): boolean {
   return /^(warning|job failed|claude:|control error|control refused)/i.test(line);
 }
 
-/** A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. */
-export function brainErrorDetail(error: string): string {
+/**
+ * A brain error as a job detail that says what to do next. Auth errors point at the Claude token secret. `steps` is how
+ * many steps the job made: after real progress, a brain that kept failing stopped; it did not fail to start.
+ */
+export function brainErrorDetail(error: string, steps = 0): string {
   const said = error.trim().slice(0, 300);
   const kind = brainErrorKind(said);
   if (kind === 'usage_limit') {
@@ -91,6 +94,8 @@ export function brainErrorDetail(error: string): string {
     return `Claude rate limit or overload: the job stopped early, so it is not a full run (claude said: "${said}"). Start it again later.`;
   if (kind === 'auth' || /oauth/i.test(said))
     return `Claude token missing or invalid (claude said: "${said}"). Create one with \`claude setup-token\`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then start the run again.`;
+  if (steps > 0)
+    return `the brain stopped after ${steps} step${steps === 1 ? '' : 's'}: claude failed 3 times in a row (claude said: "${said}")`;
   return `the brain made no move (claude said: "${said}")`;
 }
 
@@ -100,7 +105,9 @@ export function jobDeadline(a: JobAssignment, start: Date, maxMinutes: number | 
   const mode = a.job.mode;
   if (mode?.kind === 'mission') minutes = mode.timeout_minutes;
   else if (mode?.kind === 'discovery' && mode.end.kind !== 'manual') minutes = mode.end.minutes;
-  if (maxMinutes != null) minutes = minutes == null ? maxMinutes : Math.min(minutes, maxMinutes);
+  // Only a positive cap counts: NaN would make an Invalid Date, which no clock ever reaches.
+  if (maxMinutes != null && Number.isFinite(maxMinutes) && maxMinutes > 0)
+    minutes = minutes == null ? maxMinutes : Math.min(minutes, maxMinutes);
   return minutes == null ? null : new Date(start.getTime() + minutes * 60_000);
 }
 
@@ -272,7 +279,7 @@ export class JobRunner {
         detail = 'stopped';
       } else if (end === 'error') {
         status = 'failed';
-        detail = brainResult?.error ? brainErrorDetail(brainResult.error) : 'brain failed';
+        detail = brainResult?.error ? brainErrorDetail(brainResult.error, steps) : 'brain failed';
       } else if (steps === 0 && brainResult?.toolCalls === 0 && brainResult.error) {
         // claude answered every turn with an error and never called a tool (no token: "Not logged in"). Not a
         // finished exploration: fail the job and say why, instead of reporting it completed with nothing done.
