@@ -70,6 +70,23 @@ describe('visual signatures off the main thread', () => {
     expect(pool.decoded).toBe(3);
   });
 
+  it('threads: 0 decodes on the calling thread, with the same signatures and memo', async () => {
+    const pool = new VisualPool({ threads: 0 });
+    pools.push(pool);
+    const png = bigShot(3);
+    let done = false;
+    const sig = pool.signature('sha3', png).then((s) => {
+      done = true;
+      return s;
+    });
+    // No worker to wait for: the signature is there before the next turn of the event loop.
+    await new Promise((r) => setImmediate(r));
+    expect(done).toBe(true);
+    expect(Buffer.from((await sig)!)).toEqual(Buffer.from(visualSignature(png)!));
+    await pool.signature('sha3', png);
+    expect(pool.decoded).toBe(1);
+  });
+
   it('ingesting full-HD screenshots leaves the event loop free', async () => {
     const env = mapEnv();
     seedParents(env);

@@ -8,6 +8,7 @@ import { visualSignature, visualSimilarity } from '../src/map/visual.js';
 import { areaBucket, deriveCanonicalText, deriveIdentityKey, overlayBucket, overlaysMatch } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 import { detail, list, type Page, shot } from './helpers/shots.js';
+import { inlineVisualPool } from './helpers/visual-pool.js';
 
 /** No project name: nothing in the area is the app's own name. */
 const NO_APP = projectKeyContext(null);
@@ -84,6 +85,7 @@ function setup(opts: { images?: boolean; env?: ReturnType<typeof mapEnv>; shots?
     bus: env.bus,
     embedderConfig: () => env.cfg,
     ...(opts.images === false ? {} : { readImage: (sha: string) => images.get(sha) ?? null }),
+    visualPool: inlineVisualPool(),
   });
   const base = fixtures().observations[0]!;
   let n = 0;

@@ -6,6 +6,7 @@ import { MapEngine } from '../src/map/engine.js';
 import { deriveCanonicalText, deriveIdentityKey } from '../src/memory/identity.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 import { detail, list, shot } from './helpers/shots.js';
+import { inlineVisualPool } from './helpers/visual-pool.js';
 
 const DIMS = 384;
 /** Unit vector from weights on the first axes. */
@@ -37,6 +38,7 @@ function setup() {
     bus: env.bus,
     embedderConfig: () => env.cfg,
     readImage: (sha) => images.get(sha) ?? null,
+    visualPool: inlineVisualPool(),
   });
   const base = fixtures().observations[0]!;
   let n = 0;
