@@ -6,7 +6,7 @@ Deeper: [brand.md](../brand.md#demo-images-and-clips) (where they're used, size 
 
 ## The assets
 
-All of them come from a real run on the TaskBoard sample app, with the Mission theme. Clips have no audio. The README and the docs show the stills, and each clip as a looping GIF that opens the MP4 when clicked ([clips in the docs](#clips-in-the-docs)).
+All of them come from a real run on the TaskBoard sample app, with the Mission theme. Clips have no audio. Where a section has a clip, the README and the docs show only the clip, as a looping GIF that opens the MP4 when clicked; the stills are for pages without a clip and for linking ([clips in the docs](#clips-in-the-docs)).
 
 ### Stills (PNG, 1600×900)
 

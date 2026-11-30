@@ -26,15 +26,11 @@ Everything is in the dashboard under **Settings**:
 | **Account** | **Admin password** (**Change password**) and **Sessions** (**Sign out all sessions…**). See [change the admin password](#change-the-admin-password) |
 | **Appearance** | The dashboard's colour theme (Mission, Mars, Signal or Terrain), in this browser only |
 
-<img src="images/settings-health.png" width="800" alt="Settings › Health: every check green, from control and the vision model to the target app and GitHub">
-
 Health, then **Add host** on Agents & hosts:
 
 <a href="images/demo-settings.mp4"><img src="images/demo-settings.gif" width="800" alt="Clip: Settings, Health with every check, then Agents & hosts, Add host and copying the join command"></a>
 
 The four themes in **Appearance**:
-
-<img src="images/appearance-themes.png" width="800" alt="The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain">
 
 <a href="images/demo-themes.mp4"><img src="images/demo-themes.gif" width="800" alt="Clip: Settings, Appearance switching from Mission to Mars, Signal and Terrain, then the Overview"></a>
 
