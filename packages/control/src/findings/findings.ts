@@ -19,7 +19,7 @@ import { findingFromRow } from '../store/findings.js';
 import { json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
-import { newId, sha256Hex } from '../util/ids.js';
+import { sha256Hex } from '../util/ids.js';
 import { evaluateGate } from './gate.js';
 import { timingDedupeText } from './timing.js';
 
@@ -299,9 +299,5 @@ export class Findings {
       f.id,
     );
     return { possible_duplicate: other ? { finding_id: other.id, title: other.title } : null };
-  }
-
-  newId(): string {
-    return newId('finding', this.clock.now().getTime());
   }
 }

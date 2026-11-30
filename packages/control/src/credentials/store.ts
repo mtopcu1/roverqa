@@ -247,10 +247,6 @@ export class SecretStore {
     this.db.prepare("DELETE FROM secrets WHERE project_id = ? AND kind = 'credential' AND name = ?").run(projectId, name);
   }
 
-  has(projectId: string, name: string): boolean {
-    return !!this.row({ project: projectId, kind: 'credential' }, name);
-  }
-
   /** Decrypted credential values for job.assign only (in memory, never logged). */
   values(projectId: string): JobAssignment['credentials'] {
     return all<SecretRow>(

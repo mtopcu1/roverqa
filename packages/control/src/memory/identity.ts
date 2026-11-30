@@ -20,8 +20,6 @@ export {
   stripContent,
 } from '@roverqa/shared';
 
-const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
-
 /** Element types whose label names a control (structure); rows, cards and text carry content. */
 const CONTROL_TYPES = new Set(['button', 'link', 'tab', 'input', 'select', 'checkbox', 'toggle', 'menu_item']);
 /** Element types that switch between screens: a title equal to one of their labels names the screen. */
@@ -61,14 +59,4 @@ export function deriveLayoutKey(d: ScreenDescription, key: IdentityKey): string 
     `regions: ${regions.join(', ')}`,
     `controls: ${[...labels].sort().join(', ')}`,
   ].join('; ');
-}
-
-/**
- * Variant note for an observation matched by layout: what tells it apart from the screen's canonical, e.g. the
- * project name in a filtered board's heading. null when the titles agree.
- */
-export function layoutVariant(d: Pick<ScreenDescription, 'title'>, canonical: Pick<ScreenDescription, 'title'>): string | null {
-  const a = collapse(d.title ?? '');
-  const b = collapse(canonical.title ?? '');
-  return a !== '' && a.toLowerCase() !== b.toLowerCase() ? a : null;
 }
