@@ -1,8 +1,8 @@
 {
   "agent": {
     "any": 6,
-    "nonNull": 95,
-    "cast": 121,
+    "nonNull": 89,
+    "cast": 119,
     "biomeIgnore": 6,
     "tsComment": 0
   },

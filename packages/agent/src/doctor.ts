@@ -28,7 +28,16 @@ export interface DoctorInput {
    * from control with each job, so their absence here is skipped, not a failure.
    */
   perJob?: boolean;
+  /** Why ROVERQA_VISION_* can't be used though it is set (`vision` is then null). */
+  visionError?: string | null;
+  /** Why the control URL can't be used though it is set (`controlUrl` is then null). */
+  controlUrlError?: string | null;
+  /** Running from a source checkout, where `pnpm` can install Chromium. Default: the workspace file is there. */
+  inCheckout?: boolean;
 }
+
+/** The repo's workspace file, two levels above this package's src/ or dist/; not in the agent image. */
+const inSourceCheckout = () => existsSync(new URL('../../../pnpm-workspace.yaml', import.meta.url));
 
 function defaultRun(cmd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -75,13 +84,99 @@ async function serverContext(
   }
 }
 
+/** The checks of a configured vision endpoint: reachable, model served, context length, instruct (no thinking). */
+async function endpointRows(v: VisionEndpoint, f: typeof fetch, env: NodeJS.ProcessEnv): Promise<CheckRow[]> {
+  const rows: CheckRow[] = [];
+  let models: { id?: string; max_model_len?: number }[] | null = null;
+  try {
+    const r = await f(`${v.base_url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    models = ((await r.json()) as { data?: { id?: string; max_model_len?: number }[] }).data ?? [];
+    rows.push({ check: 'Vision endpoint reachable', status: 'ok', detail: `${models.length} model(s) served`, fix: null });
+  } catch (e) {
+    rows.push({
+      check: 'Vision endpoint reachable',
+      status: 'fail',
+      detail: errorMessage(e),
+      fix: 'Start the model server and check the URL, port and firewall from this machine (curl <BASE_URL>/models).',
+    });
+  }
+  if (models) {
+    const served = models.some((m) => m.id === v.model);
+    rows.push({
+      check: 'Vision model served',
+      status: served ? 'ok' : 'fail',
+      detail: served ? v.model : `${v.model} not in ${models.map((m) => m.id).join(', ') || 'the list'}`,
+      fix: served ? null : 'Use the model name exactly as /v1/models lists it, or load the model on the server.',
+    });
+    const ctx = await serverContext(v, f, models);
+    rows.push(
+      ctx === null
+        ? {
+            check: `Vision context ≥ ${MIN_VISION_CONTEXT_TOKENS}`,
+            status: 'warn',
+            detail: 'server does not report its context length',
+            fix: `Make sure the server runs with ≥ ${RECOMMENDED_VISION_CONTEXT_TOKENS} tokens (vLLM --max-model-len, Ollama OLLAMA_CONTEXT_LENGTH).`,
+          }
+        : {
+            check: `Vision context ≥ ${MIN_VISION_CONTEXT_TOKENS}`,
+            status: ctx >= MIN_VISION_CONTEXT_TOKENS ? 'ok' : ctx >= 24_000 ? 'warn' : 'fail',
+            detail: `${ctx} tokens`,
+            fix:
+              ctx >= MIN_VISION_CONTEXT_TOKENS
+                ? null
+                : ctx >= 24_000
+                  ? `Works, but ${RECOMMENDED_VISION_CONTEXT_TOKENS} is recommended for long re-planning chains.`
+                  : `Raise the server context to ≥ ${RECOMMENDED_VISION_CONTEXT_TOKENS} (vLLM --max-model-len, Ollama OLLAMA_CONTEXT_LENGTH).`,
+          },
+    );
+    if (served) {
+      try {
+        const r = await new VisionClient(v, new JobSecrets([], env), f).call(
+          solidPng(64, 64, [255, 255, 255]),
+          'Reply with the single word OK.',
+          {
+            maxTokens: 300,
+          },
+        );
+        const thinks = !!r.reasoning || /<think>/i.test(r.text) || r.usage.output > 60;
+        rows.push({
+          check: 'Vision model is instruct (no thinking)',
+          status: thinks ? 'fail' : 'ok',
+          detail: thinks
+            ? `thinking output detected (${r.usage.output} output tokens)`
+            : `answered in ${r.ms} ms, ${r.usage.output} output tokens`,
+          fix: thinks
+            ? 'Serve an Instruct (non-thinking) VL model, e.g. a Qwen3-VL "Instruct" variant, or disable thinking on the server.'
+            : null,
+        });
+      } catch (e) {
+        rows.push({
+          check: 'Vision model is instruct (no thinking)',
+          status: 'fail',
+          detail: errorMessage(e).slice(0, 160),
+          fix: 'Check the server log; the model must accept one image per request.',
+        });
+      }
+    }
+  }
+  return rows;
+}
+
 export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
   const f = i.fetchImpl ?? fetch;
   const run = i.run ?? defaultRun;
   const rows: CheckRow[] = [];
 
   // --- vision endpoint
-  if (!i.vision && i.perJob) {
+  if (i.visionError) {
+    rows.push({
+      check: 'Vision endpoint configured',
+      status: 'fail',
+      detail: i.visionError,
+      fix: 'Fix the named variable: ROVERQA_VISION_BASE_URL is the endpoint URL ending in /v1, ROVERQA_VISION_MODEL the model name it serves.',
+    });
+  } else if (!i.vision && i.perJob) {
     rows.push({ check: 'Vision endpoint configured', status: 'skip', detail: 'control hands it out with each job', fix: null });
   } else if (!i.vision) {
     rows.push({
@@ -91,80 +186,7 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
       fix: 'Set ROVERQA_VISION_BASE_URL (ending in /v1) and ROVERQA_VISION_MODEL to the endpoint control hands out.',
     });
   } else {
-    const v = i.vision;
-    let models: { id?: string; max_model_len?: number }[] | null = null;
-    try {
-      const r = await f(`${v.base_url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(10_000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      models = ((await r.json()) as { data?: { id?: string; max_model_len?: number }[] }).data ?? [];
-      rows.push({ check: 'Vision endpoint reachable', status: 'ok', detail: `${models.length} model(s) served`, fix: null });
-    } catch (e) {
-      rows.push({
-        check: 'Vision endpoint reachable',
-        status: 'fail',
-        detail: errorMessage(e),
-        fix: 'Start the model server and check the URL, port and firewall from this machine (curl <BASE_URL>/models).',
-      });
-    }
-    if (models) {
-      const served = models.some((m) => m.id === v.model);
-      rows.push({
-        check: 'Vision model served',
-        status: served ? 'ok' : 'fail',
-        detail: served ? v.model : `${v.model} not in ${models.map((m) => m.id).join(', ') || 'the list'}`,
-        fix: served ? null : 'Use the model name exactly as /v1/models lists it, or load the model on the server.',
-      });
-      const ctx = await serverContext(v, f, models);
-      rows.push(
-        ctx === null
-          ? {
-              check: `Vision context ≥ ${MIN_VISION_CONTEXT_TOKENS}`,
-              status: 'warn',
-              detail: 'server does not report its context length',
-              fix: `Make sure the server runs with ≥ ${RECOMMENDED_VISION_CONTEXT_TOKENS} tokens (vLLM --max-model-len, Ollama OLLAMA_CONTEXT_LENGTH).`,
-            }
-          : {
-              check: `Vision context ≥ ${MIN_VISION_CONTEXT_TOKENS}`,
-              status: ctx >= MIN_VISION_CONTEXT_TOKENS ? 'ok' : ctx >= 24_000 ? 'warn' : 'fail',
-              detail: `${ctx} tokens`,
-              fix:
-                ctx >= MIN_VISION_CONTEXT_TOKENS
-                  ? null
-                  : ctx >= 24_000
-                    ? `Works, but ${RECOMMENDED_VISION_CONTEXT_TOKENS} is recommended for long re-planning chains.`
-                    : `Raise the server context to ≥ ${RECOMMENDED_VISION_CONTEXT_TOKENS} (vLLM --max-model-len, Ollama OLLAMA_CONTEXT_LENGTH).`,
-            },
-      );
-      if (served) {
-        try {
-          const r = await new VisionClient(v, new JobSecrets([], i.env ?? process.env), f).call(
-            solidPng(64, 64, [255, 255, 255]),
-            'Reply with the single word OK.',
-            {
-              maxTokens: 300,
-            },
-          );
-          const thinks = !!r.reasoning || /<think>/i.test(r.text) || r.usage.output > 60;
-          rows.push({
-            check: 'Vision model is instruct (no thinking)',
-            status: thinks ? 'fail' : 'ok',
-            detail: thinks
-              ? `thinking output detected (${r.usage.output} output tokens)`
-              : `answered in ${r.ms} ms, ${r.usage.output} output tokens`,
-            fix: thinks
-              ? 'Serve an Instruct (non-thinking) VL model, e.g. a Qwen3-VL "Instruct" variant, or disable thinking on the server.'
-              : null,
-          });
-        } catch (e) {
-          rows.push({
-            check: 'Vision model is instruct (no thinking)',
-            status: 'fail',
-            detail: errorMessage(e).slice(0, 160),
-            fix: 'Check the server log; the model must accept one image per request.',
-          });
-        }
-      }
-    }
+    rows.push(...(await endpointRows(i.vision, f, i.env ?? process.env)));
   }
 
   // --- claude CLI
@@ -212,11 +234,22 @@ export async function runDoctor(i: DoctorInput): Promise<CheckRow[]> {
     check: 'Chromium present',
     status: chromium ? 'ok' : 'fail',
     detail: chromium ?? 'Playwright Chromium not installed',
-    fix: chromium ? null : 'Run: pnpm --filter @roverqa/agent exec playwright install --with-deps chromium',
+    fix: chromium
+      ? null
+      : !i.perJob && (i.inCheckout ?? inSourceCheckout())
+        ? 'Run: pnpm --filter @roverqa/agent exec playwright install --with-deps chromium'
+        : "The agent image has no Chromium: build it FROM roverqa/agent, which ships it, and set it as the host's agent image (docs/agent-hosts.md#set-the-agent-image).",
   });
 
   // --- control
-  if (!i.controlUrl) {
+  if (i.controlUrlError) {
+    rows.push({
+      check: 'Control reachable',
+      status: 'fail',
+      detail: i.controlUrlError,
+      fix: 'Set ROVERQA_CONTROL_URL to the URL from setup, for example http://<CONTROL_HOST>:8640.',
+    });
+  } else if (!i.controlUrl) {
     rows.push({
       check: 'Control reachable',
       status: 'skip',
