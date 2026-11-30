@@ -64,7 +64,7 @@ Specs and plans for work that is not built yet. They describe what is proposed, 
 
 | Doc | For | Answers |
 |---|---|---|
-| [specs/mcp-server.md](specs/mcp-server.md) | Maintainers, contributors | What would an MCP server for coding agents do, and what does control need for it? |
+| [specs/mcp-server.md](specs/mcp-server.md) | Maintainers, contributors | What would an MCP server for coding agents do (tools, personas, asking the user, usage warnings), and what does control need for it? |
 | [superpowers/plans/mcp-server.md](superpowers/plans/mcp-server.md) | Contributors, coding agents | In which tasks, with which tests first, would it be built? |
 
 ## Writing docs
