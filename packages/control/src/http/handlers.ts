@@ -53,7 +53,7 @@ import {
   usageFromRow,
 } from '../store/rows.js';
 import { capHandlers } from '../usage/http.js';
-import { badRequest, notFound } from '../util/errors.js';
+import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { Handlers, ReqContext } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
@@ -91,6 +91,15 @@ const where = (conds: [string, unknown][]) => {
   const used = conds.filter(([, v]) => v !== undefined && v !== null);
   return { sql: used.length ? ` WHERE ${used.map(([c]) => c).join(' AND ')}` : '', args: used.map(([, v]) => v) };
 };
+
+/**
+ * Token management and signing the admin out need the dashboard session: an API token (e.g. one in a CI job) must
+ * not mint itself agent tokens (which receive job credentials and secrets) or new API tokens that outlive its
+ * revocation, nor sign the admin out.
+ */
+function sessionOnly(req: Pick<ReqContext, 'caller'>, what: string): void {
+  if (req.caller.via !== 'session') throw new ControlError('forbidden', `${what} needs a dashboard session, not an API token`);
+}
 
 function callerName(req: Pick<ReqContext, 'caller'>): string {
   return req.caller.via === 'token' ? `token:${req.caller.name}` : 'admin';
@@ -287,6 +296,7 @@ export const handlers: Handlers = {
     return { ok: true };
   },
   logoutAll: (ctl, { c, caller }) => {
+    sessionOnly({ caller }, 'signing every session out');
     const signed_out = ctl.auth.logoutAll();
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     ctl.log('info', 'all admin sessions signed out', { via: caller.via, signed_out });
@@ -294,8 +304,12 @@ export const handlers: Handlers = {
   },
   getMe: (ctl, { caller }) => ({ user: 'admin', via: caller.via === 'token' ? 'token' : 'session', first_start: ctl.auth.isFirstStart() }),
   listTokens: (ctl) => ctl.auth.tokens(),
-  createToken: (ctl, { body }) => ctl.auth.createToken(body.name, body.scope),
-  revokeToken: (ctl, { params }) => {
+  createToken: (ctl, { body, caller }) => {
+    sessionOnly({ caller }, 'creating a token');
+    return ctl.auth.createToken(body.name, body.scope);
+  },
+  revokeToken: (ctl, { params, caller }) => {
+    sessionOnly({ caller }, 'revoking a token');
     ctl.auth.revoke(params.token_id);
     ctl.hub.disconnectToken(params.token_id);
     return { ok: true };

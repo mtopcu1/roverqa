@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VisionEndpoint } from '@roverqa/shared';
+import { SESSION_COOKIE } from '../../src/auth.js';
 import { Control, type ControlOptions } from '../../src/context.js';
 import { HashEmbedder } from '../../src/embedder/index.js';
 import { createApp } from '../../src/http/app.js';
@@ -35,6 +36,15 @@ function baseOpts(extra: ControlOptions = {}): ControlOptions & { dir: string } 
     ...extra,
     config: { data_dir: dir, vision_endpoints: [VISION], ...extra.config },
   };
+}
+
+/**
+ * A dashboard session cookie (`roverqa_session=…`) for calls that need a session rather than an API token. Sets the
+ * admin password first when none is set yet.
+ */
+export function sessionCookie(ctl: Control, password = 'test-admin-password'): string {
+  if (ctl.auth.isFirstStart()) ctl.auth.applyEnvPassword(password);
+  return `${SESSION_COOKIE}=${ctl.auth.login(password).session_id}`;
 }
 
 /** In-process control (no socket) with the fixture project; `app.request()` drives the HTTP API. */

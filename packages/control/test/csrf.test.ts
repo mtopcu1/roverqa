@@ -99,7 +99,12 @@ describe('cross-site request guard', () => {
       'sec-fetch-site': 'same-origin',
     });
     expect(same.status).toBe(201);
-    const token = await t.call('POST', '/api/v1/tokens', { name: 'ci', scope: 'api' });
+    // A token client sends no Origin and no cookie: the guard lets it through (the route then decides).
+    const token = await t.call('POST', '/api/v1/projects', {
+      name: 'Via token',
+      target: { platform: 'web', ready: { kind: 'url', url: 'http://localhost:5173/' } },
+      vision_roles: { insight_endpoint_id: 'vep_localgpu' },
+    });
     expect(token.status).toBe(201);
   });
 
