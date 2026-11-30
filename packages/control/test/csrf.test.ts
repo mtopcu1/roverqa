@@ -13,7 +13,7 @@ afterEach(() => t.close());
 
 const HOST = 'localhost:8640';
 
-async function login(password = 'pw-1'): Promise<string> {
+async function login(password = 'a-good-password'): Promise<string> {
   const res = await t.app.request(`http://${HOST}/api/v1/auth/login`, {
     method: 'POST',
     body: JSON.stringify({ password }),
@@ -73,6 +73,76 @@ describe('cross-site request guard', () => {
     });
     expect(res.status).toBe(403);
     expect(t.ctl.auth.isFirstStart()).toBe(true);
+  });
+
+  describe('first-start login from the network', () => {
+    const PUBLIC = 'https://rover.example.com';
+    // The TCP peer as the node server reports it (in process there is no socket).
+    const from = (address: string) => ({ incoming: { socket: { remoteAddress: address } } });
+    const firstLogin = (peer: string, headers: Record<string, string> = {}, password = 'a-good-password') =>
+      t.app.request(
+        `http://192.0.2.10:8640/api/v1/auth/login`,
+        { method: 'POST', body: JSON.stringify({ password }), headers: { 'content-type': 'application/json', ...headers } },
+        from(peer),
+      );
+
+    beforeEach(() => {
+      t.close();
+      t = testControl({ config: { public_url: PUBLIC } });
+    });
+
+    it('refuses a client on another machine that sends no Origin', async () => {
+      const res = await firstLogin('192.0.2.7');
+      expect(res.status).toBe(403);
+      expect(t.ctl.auth.isFirstStart()).toBe(true);
+    });
+
+    it('refuses it with an Authorization header too', async () => {
+      const res = await firstLogin('192.0.2.7', { authorization: 'Bearer anything' });
+      expect(res.status).toBe(403);
+      expect(t.ctl.auth.isFirstStart()).toBe(true);
+    });
+
+    it('refuses an Origin of localhost from another machine', async () => {
+      const res = await firstLogin('192.0.2.7', { origin: 'http://localhost:8640' });
+      expect(res.status).toBe(403);
+      expect(t.ctl.auth.isFirstStart()).toBe(true);
+    });
+
+    it('accepts a client on this machine', async () => {
+      for (const peer of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+        t.close();
+        t = testControl({ config: { public_url: PUBLIC } });
+        expect((await firstLogin(peer)).status, peer).toBe(200);
+        expect(t.ctl.auth.isFirstStart()).toBe(false);
+      }
+    });
+
+    it('accepts a browser on the public URL', async () => {
+      const res = await firstLogin('192.0.2.7', { origin: PUBLIC, 'sec-fetch-site': 'same-origin' });
+      expect(res.status).toBe(200);
+      expect(t.ctl.auth.isFirstStart()).toBe(false);
+    });
+
+    it('logs where the first password was set from', async () => {
+      const lines: { level: string; msg: string; extra?: Record<string, unknown> }[] = [];
+      t.close();
+      t = testControl({ config: { public_url: PUBLIC }, log: (level, msg, extra) => lines.push({ level, msg, extra }) });
+      expect((await firstLogin('127.0.0.1')).status).toBe(200);
+      expect(lines).toContainEqual(expect.objectContaining({ level: 'warn', extra: expect.objectContaining({ client: '127.0.0.1' }) }));
+    });
+
+    it('needs a password of at least 12 characters', async () => {
+      const short = await firstLogin('127.0.0.1', {}, 'short');
+      expect(short.status).toBe(400);
+      expect(t.ctl.auth.isFirstStart()).toBe(true);
+      expect((await firstLogin('127.0.0.1', {}, 'twelve-chars')).status).toBe(200);
+    });
+
+    it('still checks a later login by its password alone', async () => {
+      t.ctl.auth.applyEnvPassword('the-admin-password');
+      expect((await firstLogin('192.0.2.7', {}, 'the-admin-password')).status).toBe(200);
+    });
   });
 
   it('refuses same-site and cross-site state changes with the session cookie', async () => {

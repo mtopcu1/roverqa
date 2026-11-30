@@ -58,6 +58,7 @@ import { newId } from '../util/ids.js';
 import type { Handlers, ReqContext } from './app.js';
 import { BODY_LIMITS, readBody } from './body.js';
 import { githubAppHandlers } from './github-app.js';
+import { clientAddress } from './peer.js';
 
 /** The version this control was built with (`1.2.3 (abc1234)`, or `dev`); read per call so tests can set it. */
 export const controlVersion = (): string => buildInfo(process.env).label;
@@ -276,7 +277,9 @@ export const handlers: Handlers = {
   // --- health & auth
   getHealth: () => ({ ok: true, version: controlVersion(), protocol_version: PROTOCOL_VERSION }),
   login: (ctl, { c, body }) => {
+    const first = ctl.auth.isFirstStart();
     const s = ctl.auth.login(body.password);
+    if (first) ctl.log('warn', 'first start: admin password set by the first sign-in', { client: clientAddress(c) });
     setCookie(c, SESSION_COOKIE, s.session_id, { httpOnly: true, sameSite: 'Lax', path: '/', expires: new Date(s.expires_at) });
     return { ok: true, expires_at: s.expires_at };
   },

@@ -49,7 +49,7 @@ describe('API contract', () => {
     expect(ApiError.parse(await anon.json()).error.details).toEqual({ first_start: true });
     const login = await t.app.request('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password: 'pw-1' }),
+      body: JSON.stringify({ password: 'first-password' }),
       headers: { 'content-type': 'application/json' },
     });
     covered.add('login');
@@ -66,8 +66,11 @@ describe('API contract', () => {
       body: { current_password: 'wrong', new_password: 'pw-2-long-enough' },
       expect: 403,
     });
-    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'short' }, expect: 400 });
-    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'pw-2-long-enough' } });
+    await op('changePassword', '/api/v1/auth/password', {
+      body: { current_password: 'first-password', new_password: 'short' },
+      expect: 400,
+    });
+    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'first-password', new_password: 'pw-2-long-enough' } });
     // Signing everyone out needs the session (an API token gets 403).
     await op('logoutAll', '/api/v1/auth/logout-all', { expect: 403 });
     const session = { authorization: '', cookie: sessionCookie(t.ctl, 'pw-2-long-enough') };
