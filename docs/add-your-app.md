@@ -218,7 +218,7 @@ Same for all three modes, except the reset URL in step 2.
 
    - `<RESET_PATH>`: your app's reset route. The TaskBoard sample uses `__reset` (with `RESET_ENABLED=1`).
 
-   Bootstrap sets it from `ROVERQA_APP_RESET_URL` on every `up`.
+   When `ROVERQA_APP_RESET_URL` is set, bootstrap sets it on every `up`. Without it, the value you save here stays.
 
 3. **Describe the app in the dashboard**, under **Settings → Target app** (or the setup wizard's **Target app** step, which opens with the current project's values):
 
@@ -272,6 +272,9 @@ Each running job gets its own app instance: a copy of the app with its own URL, 
    ```
    - The list must include `ROVERQA_APP_URL`, or bootstrap ignores it.
 
+   > [!NOTE]
+   > Bootstrap runs on every `up`, but it only changes what its variables set. A list from `ROVERQA_APP_INSTANCES` replaces the dashboard's list on every `up`. Without one, the instances you save in the dashboard stay, and so do the app mode (unless `ROVERQA_APP_MODE` is set), the start command and the reset command.
+
 3. **Add agents.** One agent per discovery instance: copy the `agent-2` service from `deploy/two-agents.yml`, or add [agent hosts](agent-hosts.md).
 
 4. **Check each instance:** in **App instances**, press **Check** on each row. Control resets it and loads its URL. `ok` means both answered; `warn` "not reachable from control" is fine when only the agents reach the app.
@@ -293,8 +296,8 @@ You should see `created project prj_… (<PROJECT_NAME>)` and one `credential {{
 
 | Mode | App line |
 |---|---|
-| App at a URL | `app instances: …`, or `one app at …: one job at a time` |
-| App next to Rover | `app instances: …` |
+| App at a URL | `app instances: …` once the project has instances, else `one app at …: one job at a time` |
+| App next to Rover | The same. On the first `up` without `ROVERQA_APP_INSTANCES`, a `warning: ROVERQA_APP_INSTANCES doesn't list ROVERQA_APP_URL …; ignoring it` comes first: that's the sample's list, and it's fine |
 | App inside the agent | `app inside the agent at http://localhost:<APP_PORT>: every job gets its own fresh copy` |
 
 In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "not reachable from control" when only agents reach the app (always so for **App inside the agent**).

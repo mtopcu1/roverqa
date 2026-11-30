@@ -48,7 +48,10 @@ services:
       ROVERQA_APP_URL: http://taskboard:8080
       # App next to Rover: one TaskBoard per agent slot plus one for verification, each reset at every session start.
       # Ignored when ROVERQA_APP_URL points at another app (see deploy/bootstrap.mjs).
-      ROVERQA_APP_MODE: ${ROVERQA_APP_MODE:-next_to_rover}
+      # A new project starts as App next to Rover. ROVERQA_APP_MODE (deploy/.env or an override) is applied on every
+      # `up`; unset, the mode chosen in the dashboard stays.
+      ROVERQA_NEW_PROJECT_APP_MODE: next_to_rover
+      ROVERQA_APP_MODE: ${ROVERQA_APP_MODE:-}
       ROVERQA_APP_INSTANCES: >-
         ${ROVERQA_APP_INSTANCES:-[
         {"id":"taskboard","url":"http://taskboard:8080","reset_url":"http://taskboard:8080/__reset","serves":"discovery"},
