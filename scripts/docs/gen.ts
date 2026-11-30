@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HealthService } from '@roverqa/control';
 import { API_ROUTES, type RouteDef, RunMetrics, Settings } from '@roverqa/shared';
 import { decisionProblems, loadDecisions, renderDecisions } from './decisions.ts';
+import { code, fields, type Json, toJsonSchema } from './schema-fields.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // zod is a dependency of the contract package, not of the repo root: load the copy the schemas use.
@@ -29,23 +30,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 
 // ------------------------------------------------------------------------------------------ helpers
 
-type Json = Record<string, unknown> & {
-  type?: string | string[];
-  properties?: Record<string, Json>;
-  required?: string[];
-  items?: Json;
-  additionalProperties?: Json | boolean;
-  anyOf?: Json[];
-  oneOf?: Json[];
-  enum?: unknown[];
-  const?: unknown;
-  default?: unknown;
-  format?: string;
-  pattern?: string;
-};
-
 const cell = (s: string) => s.replaceAll('|', '\\|').replaceAll('\n', ' ');
-const code = (s: string) => (s.includes('`') ? `\`\` ${s} \`\`` : `\`${s}\``);
 
 function table(head: string[], rows: string[][]): string {
   return [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join(
@@ -53,54 +38,7 @@ function table(head: string[], rows: string[][]): string {
   );
 }
 
-function jsonSchema(schema: import('zod').ZodType): Json {
-  return z.toJSONSchema(schema, { target: 'draft-2020-12', io: 'input', unrepresentable: 'any' }) as Json;
-}
-
-/** Short type label for a JSON schema node. */
-function typeOf(s: Json): string {
-  if (s.const !== undefined) return JSON.stringify(s.const);
-  if (s.enum) return s.enum.map((v) => JSON.stringify(v)).join(' | ');
-  const alts = s.anyOf ?? s.oneOf;
-  if (alts) return [...new Set(alts.map(typeOf))].join(' | ');
-  if (Array.isArray(s.type)) return s.type.join(' | ');
-  if (s.type === 'array') return `${s.items ? typeOf(s.items) : 'any'}[]`;
-  if (s.type === 'object' && !s.properties && s.additionalProperties && typeof s.additionalProperties === 'object')
-    return `record<${typeOf(s.additionalProperties)}>`;
-  if (s.type === 'string' && s.format) return `string (${s.format})`;
-  return s.type ?? 'any';
-}
-
-/** Object node with properties, looking through nullable/optional unions. */
-function objectOf(s: Json): Json | null {
-  if (s.properties) return s;
-  for (const alt of s.anyOf ?? s.oneOf ?? []) {
-    const o = objectOf(alt);
-    if (o) return o;
-  }
-  return null;
-}
-
-/** One row per leaf field: path, type, default. Arrays of objects recurse as `field[].sub`. */
-function fields(s: Json, prefix = ''): { path: string; type: string; def: string }[] {
-  const rows: { path: string; type: string; def: string }[] = [];
-  const obj = objectOf(s);
-  if (!obj?.properties) return rows;
-  for (const name of Object.keys(obj.properties).sort()) {
-    const p = obj.properties[name]!;
-    const path = prefix ? `${prefix}.${name}` : name;
-    const inner = objectOf(p);
-    const itemObj = p.type === 'array' && p.items ? objectOf(p.items) : null;
-    if (inner && Object.keys(inner.properties ?? {}).length > 0) rows.push(...fields(p, path));
-    else if (itemObj) rows.push(...fields(itemObj, `${path}[]`));
-    else {
-      const required = obj.required?.includes(name) ?? false;
-      const def = p.default !== undefined ? code(JSON.stringify(p.default)) : required ? 'required' : 'optional';
-      rows.push({ path, type: typeOf(p), def });
-    }
-  }
-  return rows;
-}
+const jsonSchema = (schema: import('zod').ZodType): Json => toJsonSchema(z, schema);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
