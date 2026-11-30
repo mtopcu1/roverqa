@@ -8,6 +8,7 @@ import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from '@roverqa/s
 import type { Db } from '../db/migrate.js';
 import { issueContext } from '../findings/issue-context.js';
 import { all, one, type RowOf } from '../store/rows.js';
+import { maskFinding } from './evidence.js';
 
 /** PDFs kept in memory (the newest; each is a few hundred KB to a few MB). */
 export const PDF_CACHE_SIZE = 16;
@@ -35,8 +36,12 @@ export class ReproPdfService {
 
   constructor(private readonly d: ReproPdfDeps) {}
 
-  /** Everything on the pages except the image bytes. */
-  input(f: Finding): Omit<ReproPdfInput, 'readImage'> {
+  /**
+   * Everything on the pages except the image bytes. Built from the masked finding: the PDF is downloaded and committed
+   * with the issue evidence, so it names no credential (evidence.ts `maskFinding`).
+   */
+  input(stored: Finding): Omit<ReproPdfInput, 'readImage'> {
+    const f = maskFinding(stored);
     const ctx = issueContext(this.d.db, this.d.project(f.project_id), f);
     const env = ctx.environment;
     const environment = env ? [env.build_id, `${env.viewport.width}×${env.viewport.height}`, env.locale].filter(Boolean).join(' · ') : null;
