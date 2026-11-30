@@ -113,7 +113,7 @@ test('settings health shows the warning with its fix, also in the sidebar', asyn
   await expect(warn).toHaveCount(1);
   await expect(warn.getByText(/^Fix: claude setup-token/)).toBeVisible();
   await expect(page.getByTestId('system-health')).toContainText('1 warning');
-  await page.getByRole('button', { name: 'Run all checks' }).click();
+  await page.getByRole('button', { name: 'Test all' }).click();
   await expect(page.getByText(/checked \d+ s ago/)).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -132,7 +132,7 @@ test('adding a secret is write-only and clears the Claude warning', async ({ pag
   await expect(row).toContainText('••••cdef');
   await expect(page.locator('body')).not.toContainText(value);
   await page.getByRole('link', { name: 'Health' }).click();
-  await page.getByRole('button', { name: 'Run all checks' }).click();
+  await page.getByRole('button', { name: 'Test all' }).click();
   await expect(page.getByTestId('system-health')).toContainText('All checks OK');
   expect(errors).toEqual([]);
 });
@@ -222,7 +222,7 @@ test('target app lists app instances, checks one, and the Launch sheet says jobs
   const live = page.getByTestId('app-instances');
   await expect(live).toBeVisible();
   await expect(live.getByTestId('one-job-at-a-time')).toBeVisible();
-  const check = live.getByRole('button', { name: /^Check / }).first();
+  const check = live.getByRole('button', { name: /^Test / }).first();
   if (await check.isEnabled()) {
     await check.click();
     await expect(live.getByText(/demo data/)).toBeVisible();

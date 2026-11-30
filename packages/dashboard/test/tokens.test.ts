@@ -113,7 +113,7 @@ describe('dimmed and selected text in app.css', () => {
   // where WCAG doesn't ask for contrast or where the text comes back on focus.
   const EXEMPT = [
     /:disabled/, // inactive controls
-    /react-flow__edge|flow-track|react-flow__attribution|slot-squares/, // graphics and the library's attribution
+    /react-flow__edge|flow-track|slot-squares/, // graphics
     /^(0%|50%|100%|from|to)$/, // keyframes
     /^\.evidence-step\.dim$/, // steps off the trigger's path: full opacity on hover and keyboard focus
   ];
@@ -129,5 +129,13 @@ describe('dimmed and selected text in app.css', () => {
   it('meta text on a selected persona style uses text-secondary, which the token checks prove on the tints', () => {
     const on = rules.filter((r) => r.selectors.split(',').some((s) => /^\.persona-style[.\w-]*\.on \.meta$/.test(s.trim())));
     expect(on.map((r) => r.body).join(';')).toMatch(/color:\s*var\(--text-secondary\)/);
+  });
+});
+
+describe('overlays on narrow screens', () => {
+  const VIEWER = readFileSync(join(SRC, 'components/viewer/viewer.css'), 'utf8');
+  it('the viewer (image viewer, pair review) hides the page behind it below 700 px', () => {
+    const narrow = VIEWER.split('@media (max-width: 700px)')[1] ?? '';
+    expect(narrow).toMatch(/\.viewer-scrim\s*\{[^}]*background:\s*var\(--bg-app\)/);
   });
 });

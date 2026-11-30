@@ -142,3 +142,15 @@ for (const theme of ['mission', 'mars', 'signal', 'terrain']) {
     expect(errors).toEqual([]);
   });
 }
+
+test.describe('phone width', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test('the review covers the page: nothing shows through behind the pair', async ({ page }) => {
+    await page.goto('/map');
+    await page.getByTestId('review-all').click();
+    const scrim = page.getByTestId('viewer-scrim');
+    await expect(scrim).toBeVisible();
+    const bg = await scrim.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bg, 'an opaque background').toMatch(/^rgb\(/);
+  });
+});
