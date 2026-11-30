@@ -696,6 +696,7 @@ export const AgentConfig = named(
     platform: z.enum(['linux-container', 'windows-native', 'linux-native']),
     /** Local buffer for steps/evidence while control is unreachable. */
     buffer_dir: z.string().default('./rover-buffer'),
+    /** Cap on screenshots waiting in buffer_dir for upload; past it new ones are dropped with a warning (steps are kept). */
     max_buffer_mb: z.number().int().positive().default(2048),
     /** X display or desktop session the agent drives. */
     display: z.string().nullable().default(null),
