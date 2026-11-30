@@ -30,13 +30,13 @@ Everything is in the dashboard under **Settings**:
 
 Health, then **Add host** on Agents & hosts:
 
-<!-- clip:settings -->
+<a href="images/demo-settings.mp4"><img src="images/demo-settings.gif" width="800" alt="Clip: Settings, Health with every check, then Agents & hosts, Add host and copying the join command"></a>
 
 The four themes in **Appearance**:
 
 <img src="images/appearance-themes.png" width="800" alt="The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain">
 
-<!-- clip:themes -->
+<a href="images/demo-themes.mp4"><img src="images/demo-themes.gif" width="800" alt="Clip: Settings, Appearance switching from Mission to Mars, Signal and Terrain, then the Overview"></a>
 
 ```mermaid
 flowchart LR
