@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { checkControl } from '../src/health/checks.js';
 import { BODY_LIMITS } from '../src/http/body.js';
 import { ManualClock } from '../src/util/clock.js';
-import { serverControl, testControl } from './helpers/control.js';
+import { serverControl, sessionCookie, testControl } from './helpers/control.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
 
@@ -116,7 +116,9 @@ describe('request body limits (in process)', () => {
 
   it('still accepts normal bodies', async () => {
     t = testControl();
-    expect((await t.call('POST', '/api/v1/tokens', { name: 'x', scope: 'api' })).status).toBe(201);
+    const cookie = sessionCookie(t.ctl, 'a-long-enough-password');
+    const created = await t.call('POST', '/api/v1/tokens', { name: 'x', scope: 'api' }, { authorization: '', cookie });
+    expect(created.status).toBe(201);
     const res = await t.app.request('/api/v1/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json', host: 'localhost' },

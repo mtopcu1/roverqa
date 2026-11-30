@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { RunUsageChart } from '../components/RunMetrics.js';
-import { Card, Empty, PageHead, QueryState } from '../components/ui.js';
+import { Card, chipToggle, Empty, PageHead, QueryState } from '../components/ui.js';
 import { fmtDateTime, fmtTokens, fmtUsd } from '../data/format.js';
 import { useNow, useProjectId, useQ } from '../data/hooks.js';
 
@@ -42,6 +42,9 @@ const tickTime = (bucket: 'hour' | 'day') => (t: number) => {
     ? `${String(d.getHours()).padStart(2, '0')}:00`
     : `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })}`;
 };
+
+/** The persona chart: one horizontal bar group per persona. */
+const PERSONA_BARS = { layout: 'vertical', barCategoryGap: '30%', margin: { top: 8, right: 16, bottom: 0, left: 8 }, barGap: 2 } as const;
 
 export function Usage() {
   const projectId = useProjectId();
@@ -87,7 +90,7 @@ export function Usage() {
         actions={
           <div className="chips">
             {RANGES.map((x) => (
-              <button type="button" key={x.key} className={`chip ${range === x.key ? 'active' : ''}`} onClick={() => setRange(x.key)}>
+              <button type="button" key={x.key} {...chipToggle(range === x.key)} onClick={() => setRange(x.key)}>
                 {x.label}
               </button>
             ))}
@@ -100,7 +103,7 @@ export function Usage() {
             {account.length ? (
               <div className="chart-box">
                 <ResponsiveContainer>
-                  <LineChart data={account} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                  <LineChart data={account} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} title="Account usage">
                     {GRID}
                     <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
                     <YAxis domain={[0, 100]} unit="%" {...AXIS} />
@@ -139,7 +142,7 @@ export function Usage() {
           >
             <div className="chart-box">
               <ResponsiveContainer>
-                <BarChart data={buckets} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+                <BarChart data={buckets} margin={{ top: 8, right: 8, bottom: 0, left: -8 }} title="Rover's share of brain tokens">
                   {GRID}
                   <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
                   <YAxis tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
@@ -152,7 +155,7 @@ export function Usage() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            <div className="meta">Rover's own calls, from per-call token records.</div>
+            <ShareNote from={from} to={to} bucket={r.bucket} />
           </Card>
         </div>
         <div className="two-col" style={{ marginBottom: 16 }}>
@@ -169,7 +172,7 @@ export function Usage() {
             {burn.length ? (
               <div className="chart-box">
                 <ResponsiveContainer>
-                  <LineChart data={burn} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                  <LineChart data={burn} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} title="Burn rate, 7-day window">
                     {GRID}
                     <XAxis
                       dataKey="t"
@@ -223,13 +226,7 @@ export function Usage() {
             {persona.length ? (
               <div className="chart-box">
                 <ResponsiveContainer>
-                  <BarChart
-                    data={persona}
-                    layout="vertical"
-                    barCategoryGap="30%"
-                    margin={{ top: 8, right: 16, bottom: 0, left: 8 }}
-                    barGap={2}
-                  >
+                  <BarChart data={persona} {...PERSONA_BARS} title="Usage per persona">
                     <CartesianGrid stroke="var(--border-default)" strokeDasharray="2 4" horizontal={false} />
                     <XAxis type="number" tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
                     <YAxis type="category" dataKey="name" width={150} {...AXIS} stroke="var(--text-secondary)" />
@@ -277,5 +274,25 @@ export function Usage() {
         </div>
       </QueryState>
     </>
+  );
+}
+
+/**
+ * Under Rover's share: where the numbers come from, and the paid calls control's health checks made (the vision chat
+ * and locate probes). Control records those with no project, so they come from the summary over all projects.
+ */
+function ShareNote({ from, to, bucket }: { from: number; to: number; bucket: 'hour' | 'day' }) {
+  const all = useQ('getUsageSummary', { query: { from: new Date(from).toISOString(), to: new Date(to).toISOString(), bucket } });
+  const calls = all.data?.buckets.reduce((n, b) => n + b.health_calls, 0);
+  return (
+    <div className="meta">
+      Rover's own calls, from per-call token records.
+      {calls != null && (
+        <span data-testid="usage-health-calls">
+          {' '}
+          Health checks: {calls ? `${calls} paid call${calls === 1 ? '' : 's'}` : 'no paid calls'} in this range, all projects.
+        </span>
+      )}
+    </div>
   );
 }

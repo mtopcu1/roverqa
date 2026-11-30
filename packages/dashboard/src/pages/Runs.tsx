@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Badge, Card, Empty, isNotFound, ListMore, NotFound, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, chipToggle, Empty, isNotFound, ListMore, NotFound, PageHead, QueryState, RowLink, Table } from '../components/ui.js';
 import { personaName, runKindLabel, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
 import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
@@ -44,14 +44,14 @@ function RunList() {
         actions={
           projectId && (
             <button type="button" className="btn primary" onClick={() => openLaunch()}>
-              New run
+              Launch
             </button>
           )
         }
       />
       <QueryState q={runs} what="runs">
         <Card testId="runs-table">
-          <table className="table">
+          <Table>
             <thead>
               <tr>
                 <th>Run</th>
@@ -76,7 +76,8 @@ function RunList() {
                 return (
                   <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
                     <td>
-                      {runTag(r, items, runs.data?.page.total)} <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                      <RowLink to={`/runs/${r.id}`}>{runTag(r, items, runs.data?.page.total)}</RowLink>{' '}
+                      <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
                     </td>
                     <td>
                       <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
@@ -112,34 +113,15 @@ function RunList() {
                           openLaunch({ kind: 'run', runId: r.id });
                         }}
                       >
-                        Run again
+                        Launch again
                       </button>
                     </td>
                   </tr>
                 );
               })}
-              {!items.length && !runs.isLoading && (
-                <tr>
-                  <td colSpan={11}>
-                    <div className="row empty-launch">
-                      {projectId ? (
-                        <>
-                          <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
-                          <button type="button" className="btn primary sm" onClick={() => openLaunch()}>
-                            ▶ Launch
-                          </button>
-                        </>
-                      ) : (
-                        <span className="muted">
-                          No runs yet. <Link to="/setup?step=target">Create a project</Link> to launch the first one.
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )}
+              {!items.length && !runs.isLoading && <NoRuns hasProject={!!projectId} onLaunch={() => openLaunch()} />}
             </tbody>
-          </table>
+          </Table>
           <ListMore
             shown={items.length}
             total={runs.data?.page.total}
@@ -152,6 +134,30 @@ function RunList() {
         <RunMetricsTable projectId={projectId} runs={items} runsTotal={runs.data?.page.total} />
       </QueryState>
     </>
+  );
+}
+
+/** The Runs table with no runs: launch the first one, or create a project first. */
+function NoRuns({ hasProject, onLaunch }: { hasProject: boolean; onLaunch: () => void }) {
+  return (
+    <tr>
+      <td colSpan={11}>
+        <div className="row empty-launch">
+          {hasProject ? (
+            <>
+              <span className="muted">No runs yet. Launch agents to explore the app, check a goal, or test release notes.</span>
+              <button type="button" className="btn primary sm" onClick={onLaunch}>
+                ▶ Launch
+              </button>
+            </>
+          ) : (
+            <span className="muted">
+              No runs yet. <Link to="/setup?step=target">Create a project</Link> to launch the first one.
+            </span>
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -245,7 +251,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
               <button
                 type="button"
                 key={s.id}
-                className={`chip ${s.id === sessionId ? 'active' : ''}`}
+                {...chipToggle(s.id === sessionId)}
                 onClick={() => setParams({ session: s.id })}
                 title={job?.outcome_summary ?? undefined}
               >

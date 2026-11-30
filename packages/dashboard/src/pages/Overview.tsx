@@ -1,7 +1,7 @@
-import type { FindingSummary } from '@roverqa/shared';
+import type { Agent, FindingSummary, Job, Persona, Step } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState, RowLink, Table } from '../components/ui.js';
 import {
   agentBadge,
   coverageByArea,
@@ -24,7 +24,6 @@ const HOUR = 3_600_000;
 export function Overview() {
   const projectId = useProjectId();
   const now = useNow(5000);
-  const navigate = useNavigate();
   const { runs, runsTotal, current, steps, detail, query: runsQ } = useCurrentRun();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const map = useQ('getMap', projectId ? { params: { project_id: projectId } } : null);
@@ -115,7 +114,7 @@ export function Overview() {
         <div className="overview-grid">
           <div className="overview-left">
             <Card title="Agents" testId="agents-table">
-              <table className="table">
+              <Table>
                 <thead>
                   <tr>
                     <th style={{ width: '14%' }}>Agent</th>
@@ -129,35 +128,8 @@ export function Overview() {
                 <tbody>
                   {listed.map((a) => {
                     const ctx = rows.find((r) => r.agentId === a.id);
-                    const job = ctx?.job ?? null;
                     const agentSteps = steps.filter((s) => s.session_id === ctx?.session?.id);
-                    const last = agentSteps.at(-1);
-                    const badge = agentBadge(a, job);
-                    const sph = a.status === 'busy' ? stepsPerHour(agentSteps, now) : null;
-                    return (
-                      <tr key={a.id} className="clickable" onClick={() => navigate(`/live?agent=${a.id}`)}>
-                        <td>{a.name}</td>
-                        <td className="ellipsis" style={{ maxWidth: 160 }}>
-                          {job ? personaName(personas, job.persona_id) : '—'}
-                        </td>
-                        <td className="ellipsis" style={{ maxWidth: 140 }}>
-                          {job ? modeLabel(job.mode, job.kind) : '—'}
-                          {job?.app_instance && (
-                            <span className="meta mono" title={job.app_instance.url} data-testid="job-app-instance">
-                              {' '}
-                              · app {job.app_instance.id}
-                            </span>
-                          )}
-                        </td>
-                        <td className="ellipsis" style={{ maxWidth: 160 }}>
-                          {a.status === 'busy' ? (last?.screen_at_capture.name ?? '—') : '—'}
-                        </td>
-                        <td>{sph ?? '—'}</td>
-                        <td>
-                          <Badge tone={badge.tone}>{badge.label}</Badge>
-                        </td>
-                      </tr>
-                    );
+                    return <AgentRow key={a.id} agent={a} job={ctx?.job ?? null} steps={agentSteps} personas={personas} now={now} />;
                   })}
                   {!agents.length && (
                     <tr>
@@ -181,7 +153,7 @@ export function Overview() {
                     </tr>
                   )}
                 </tbody>
-              </table>
+              </Table>
             </Card>
 
             <Card
@@ -253,5 +225,51 @@ function LatestFindings({ findings, now }: { findings: FindingSummary[]; now: nu
         </Link>
       ))}
     </>
+  );
+}
+
+/** One agent in Overview › Agents. The row opens its live feed; the name is the link for keyboard users. */
+function AgentRow({
+  agent: a,
+  job,
+  steps,
+  personas,
+  now,
+}: {
+  agent: Agent;
+  job: Job | null;
+  steps: readonly Step[];
+  personas: readonly Persona[];
+  now: number;
+}) {
+  const navigate = useNavigate();
+  const last = steps.at(-1);
+  const badge = agentBadge(a, job);
+  const sph = a.status === 'busy' ? stepsPerHour(steps, now) : null;
+  return (
+    <tr className="clickable" onClick={() => navigate(`/live?agent=${a.id}`)}>
+      <td>
+        <RowLink to={`/live?agent=${a.id}`}>{a.name}</RowLink>
+      </td>
+      <td className="ellipsis" style={{ maxWidth: 160 }}>
+        {job ? personaName(personas, job.persona_id) : '—'}
+      </td>
+      <td className="ellipsis" style={{ maxWidth: 140 }}>
+        {job ? modeLabel(job.mode, job.kind) : '—'}
+        {job?.app_instance && (
+          <span className="meta mono" title={job.app_instance.url} data-testid="job-app-instance">
+            {' '}
+            · app {job.app_instance.id}
+          </span>
+        )}
+      </td>
+      <td className="ellipsis" style={{ maxWidth: 160 }}>
+        {a.status === 'busy' ? (last?.screen_at_capture.name ?? '—') : '—'}
+      </td>
+      <td>{sph ?? '—'}</td>
+      <td>
+        <Badge tone={badge.tone}>{badge.label}</Badge>
+      </td>
+    </tr>
   );
 }

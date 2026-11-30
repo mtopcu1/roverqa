@@ -1,6 +1,7 @@
 // Entry point for repro jobs: wires ReproRunner to the job's deps, with a brain-guided fallback that reuses the
 // normal JobRunner as a short mission ("reproduce this, then call done") on the same browser.
 import type { JobAssignment } from '@roverqa/shared';
+import { defaultResetApp } from '../app-reset.js';
 import type { ControlLink } from '../host/link.js';
 import type { JobResult, JobRunnerDeps } from '../job.js';
 import { JobRunner } from '../job.js';
@@ -8,7 +9,7 @@ import type { Hands } from '../runtime/hands.js';
 import type { PayloadOf } from '../transport/outbox.js';
 import type { VisionOutageGuard } from '../vision/outage.js';
 import { runReproAnalysisJob } from './analysis.js';
-import { type BrainRepro, defaultResetApp, ReproRunner } from './runner.js';
+import { type BrainRepro, ReproRunner } from './runner.js';
 
 export { runReproAnalysisJob } from './analysis.js';
 export { runSuspectGate } from './gate.js';

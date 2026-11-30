@@ -22,7 +22,7 @@ import type { Db } from '../db/migrate.js';
 import { blobToVec, type Embedder, vecToBlob } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
 import { deriveLayoutKey } from '../memory/identity.js';
-import { all, derivationFromRow, json, observationToRow, one, type RowOf, screenFromRow, upsert } from '../store/rows.js';
+import { all, derivationFromRow, json, observationToRow, one, pairFromRow, type RowOf, screenFromRow, upsert } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { hashId, newId } from '../util/ids.js';
@@ -984,7 +984,7 @@ export class MapEngine {
     })();
     const out = one<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
     if (!out) throw notFound('uncertain pair', pairId);
-    return pairFromRowStrict(out);
+    return pairFromRow(out);
   }
 
   /** Undo a review decision: drop the resolution and undo the merge/split it created, so the pair is open again. */
@@ -1010,7 +1010,7 @@ export class MapEngine {
     }
     const out = one<RowOf<'uncertain_pairs'>>(this.db, 'SELECT * FROM uncertain_pairs WHERE observation_id = ?', p.observation_id);
     if (!out) throw notFound('uncertain pair', pairId);
-    return pairFromRowStrict(out);
+    return pairFromRow(out);
   }
 
   // ------------------------------------------------------------------------------------------- rebuild
@@ -1379,20 +1379,4 @@ export interface IdentityCleanup {
 
 function dedupeConsecutive(xs: string[]): string[] {
   return xs.filter((x, i) => i === 0 || xs[i - 1] !== x);
-}
-
-function pairFromRowStrict(r: RowOf<'uncertain_pairs'>): UncertainPair {
-  return {
-    id: r.id,
-    project_id: r.project_id,
-    observation_id: r.observation_id,
-    candidate_screen_id: r.candidate_screen_id,
-    assigned_screen_id: r.assigned_screen_id,
-    similarity: r.similarity,
-    grey_zone_choice: r.grey_zone_choice as UncertainPair['grey_zone_choice'],
-    status: r.status as UncertainPair['status'],
-    resolution_correction_id: r.resolution_correction_id,
-    created_at: r.created_at,
-    derivation_id: r.derivation_id,
-  };
 }

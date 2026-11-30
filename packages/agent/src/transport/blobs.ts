@@ -1,27 +1,30 @@
 // Blob upload over HTTPS (decision P5): content-addressed, idempotent PUTs. Blobs wait on disk until uploaded, so
 // screenshots taken while control is unreachable are uploaded later (principle 6: evidence is never lost).
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AGENT_BLOB_PATH, errorMessage } from '@roverqa/shared';
+import { sha256Hex } from '../image/png.js';
 
 const EXT_BY_MIME: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const MIME_BY_EXT: Record<string, string> = Object.fromEntries(Object.entries(EXT_BY_MIME).map(([m, e]) => [e, m]));
 const BLOB_NAME = /^([0-9a-f]{64})\.(\w+)$/;
-
-/**
- * A 4xx that retrying can't fix (malformed, too large, wrong type). 401/403 (token), 408 (timeout) and 429 (busy)
- * can pass, so those blobs stay for a later pass.
- */
-const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 
 export interface BlobUploaderOptions {
   /** One PUT may take this long before it is abandoned and retried on a later pass (default 60 s). */
   uploadTimeoutMs?: number;
   /** After a pass that left blobs behind, try again this much later (default 30 s; 0 = only on the next put). */
   retryMs?: number;
+  /**
+   * Cap on the bytes of blobs waiting for upload (agent.max_buffer_mb). A blob that would go over it is dropped with
+   * one warning per stretch over the cap: the step keeps its reference, the picture is missing. Default: no cap.
+   */
+  maxBytes?: number;
 }
 
+/**
+ * A 4xx that retrying can't fix (malformed, too large, wrong type). 401/403 (token), 408 (timeout) and 429 (busy)
+ * can pass, so those blobs stay for a later pass.
+ */
 const refusedForGood = (status: number): boolean => status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status);
 
 export class BlobUploader {
@@ -36,6 +39,12 @@ export class BlobUploader {
   refused = 0;
   /** What kept the last pass from uploading everything; null when it did. */
   lastError: string | null = null;
+  /** Blobs not stored because the waiting ones already filled agent.max_buffer_mb. */
+  dropped = 0;
+  /** Bytes of the blobs waiting in the queue. */
+  private waitingBytes = 0;
+  /** Warned about the cap since the queue was last under it. */
+  private overCap = false;
 
   constructor(
     bufferDir: string,
@@ -48,6 +57,7 @@ export class BlobUploader {
     this.dir = path.join(bufferDir, 'blobs');
     this.rejectedDir = path.join(bufferDir, 'blobs-rejected');
     mkdirSync(this.dir, { recursive: true });
+    for (const name of readdirSync(this.dir)) if (BLOB_NAME.test(name)) this.waitingBytes += statSync(path.join(this.dir, name)).size;
   }
 
   /** Store a blob locally (idempotent) and start uploading in the background. */
@@ -62,10 +72,28 @@ export class BlobUploader {
    */
   store(sha: string, bytes: Buffer, mime = 'image/png'): void {
     const file = path.join(this.dir, `${sha}.${EXT_BY_MIME[mime] ?? 'bin'}`);
-    if (existsSync(file) && sha256(readFileSync(file)) === sha) return;
+    if (existsSync(file) && sha256Hex(readFileSync(file)) === sha) return;
+    const cap = this.opts.maxBytes;
+    if (cap !== undefined && this.waitingBytes + bytes.length > cap) {
+      this.dropped++;
+      if (!this.overCap)
+        this.log(
+          `blob buffer full (${Math.round(this.waitingBytes / 1024)} KiB waiting, agent.max_buffer_mb ${Math.round(cap / 1048576)}): new screenshots are dropped until uploads catch up`,
+        );
+      this.overCap = true;
+      return;
+    }
+    if (existsSync(file)) this.forget(file);
     const tmp = path.join(this.dir, `.${sha}.${process.pid}.tmp`);
     writeFileSync(tmp, bytes);
     renameSync(tmp, file);
+    this.waitingBytes += bytes.length;
+  }
+
+  /** A waiting blob leaves the queue (uploaded, set aside or about to be rewritten). */
+  private forget(file: string): void {
+    this.waitingBytes = Math.max(0, this.waitingBytes - statSync(file).size);
+    if (this.overCap && this.waitingBytes < (this.opts.maxBytes ?? Number.POSITIVE_INFINITY)) this.overCap = false;
   }
 
   /** Drain, but give up waiting after `ms` (the pass goes on in the background). True when the queue was drained. */
@@ -114,7 +142,7 @@ export class BlobUploader {
       const file = path.join(this.dir, name);
       const url = this.controlUrl.replace(/\/$/, '') + AGENT_BLOB_PATH.replace('{sha256}', sha);
       const body = readFileSync(file);
-      if (sha256(body) !== sha) {
+      if (sha256Hex(body) !== sha) {
         // Torn on disk (a crash before atomic writes, a bad disk): control would refuse it anyway.
         this.log(`blob ${sha} on disk doesn't match its hash; moved to ${this.rejectedDir}`);
         this.setAside(file, name);
@@ -137,6 +165,7 @@ export class BlobUploader {
           continue;
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        this.forget(file);
         unlinkSync(file);
         this.uploaded++;
       } catch (e) {
@@ -153,6 +182,7 @@ export class BlobUploader {
 
   private setAside(file: string, name: string): void {
     mkdirSync(this.rejectedDir, { recursive: true });
+    this.forget(file);
     renameSync(file, path.join(this.rejectedDir, name));
     this.refused++;
   }

@@ -282,6 +282,87 @@ main:focus-visible {
   flex-direction: column;
 }
 
+/* Wide screens: the top bar and the drawer are plain parts of the sidebar column; the Menu button is not shown. */
+.sidebar-top,
+.sidebar-drawer {
+  display: contents;
+}
+
+.sidebar .menu-btn {
+  display: none;
+}
+
+/*
+ * Narrow screens (below 900 px, Layout.tsx SHELL_BREAKPOINT_PX): the sidebar becomes a top bar
+ * (brand + Menu) and the rest of it a drawer over the page. <main> takes the full width and the sheets the whole window.
+ */
+@media (max-width: 899.98px) {
+  :root {
+    --sidebar-width: 0px;
+    --content-padding: 16px;
+    --topbar-height: 52px;
+  }
+
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: relative;
+    z-index: 45;
+    padding: 0 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .sidebar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: var(--topbar-height);
+  }
+
+  .sidebar-top .brand {
+    margin-bottom: 0;
+  }
+
+  .sidebar .menu-btn {
+    display: inline-flex;
+  }
+
+  .sidebar-drawer {
+    display: none;
+  }
+
+  .sidebar.open .sidebar-drawer {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: var(--topbar-height);
+    left: 0;
+    bottom: 0;
+    width: min(300px, 85vw);
+    padding: 16px 12px;
+    overflow-y: auto;
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  .sidebar.open .sidebar-foot {
+    padding-top: 16px;
+  }
+
+  .drawer-backdrop {
+    position: fixed;
+    inset: var(--topbar-height) 0 0 0;
+    z-index: 44;
+    background: var(--overlay-scrim);
+  }
+}
+
 /* ------------------------------------------------------------------ page header */
 
 .page-head {
@@ -398,7 +479,8 @@ main:focus-visible {
   background: var(--bg-hover);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -643,6 +725,15 @@ main:focus-visible {
 
 .table tr.clickable:hover td {
   background: var(--bg-hover);
+}
+
+/* The link that opens a clickable row's page: the keyboard and screen-reader path to it. */
+.table .row-link {
+  font-weight: 500;
+}
+
+.table .row-link:hover {
+  text-decoration: underline;
 }
 
 .sep-list > * + * {
@@ -1710,7 +1801,6 @@ main:focus-visible {
 
 .react-flow .react-flow__attribution {
   background: transparent;
-  opacity: 0.4;
 }
 
 .react-flow .react-flow__attribution a {
@@ -2251,9 +2341,9 @@ button.finding-row.selected {
   border-color: var(--accent-default);
   background: var(--accent-subtle);
 }
-.type-card:focus-within {
-  outline: 2px solid var(--border-strong);
-  outline-offset: 1px;
+.type-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
 }
 .type-cards:disabled .type-card {
   cursor: default;
@@ -3852,4 +3942,64 @@ fieldset.seg {
   transform: translateX(-50%);
   z-index: 50;
   box-shadow: var(--shadow-popover);
+}
+
+/* ------------------------------------------------------------------ narrow screens: pages */
+
+/* Below the shell breakpoint (see the shell section): last in the file, so it wins over each page's own layout. */
+@media (max-width: 899.98px) {
+  .page-head {
+    flex-wrap: wrap;
+  }
+
+  /* Two-column pages stack: the main column first, the side column under it. */
+  .overview-grid,
+  .feed-grid,
+  .map-grid,
+  .findings-grid,
+  .wizard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .finding-list {
+    max-height: 50vh;
+  }
+
+  /* The map has no height of its own once stacked: give the canvas most of the window. */
+  .map-grid {
+    min-height: 0;
+  }
+
+  .map-canvas {
+    height: max(360px, 65vh);
+  }
+
+  .map-legend {
+    right: 16px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    overflow-wrap: normal;
+  }
+
+  .kpis {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  /* Rows of fields and buttons (an input and its Save button) wrap instead of running past the edge. */
+  .replay-bar,
+  form.row,
+  .row:has(> .input, > select, > textarea) {
+    flex-wrap: wrap;
+  }
+
+  /* Wide tables scroll inside their card instead of widening the page. */
+  .table-scroll {
+    position: relative;
+    overflow-x: auto;
+  }
+
+  /* Break cells between words only: the table grows and scrolls instead of splitting headers letter by letter. */
+  .table-scroll :is(th, td) {
+    overflow-wrap: normal;
+  }
 }

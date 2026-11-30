@@ -122,7 +122,7 @@ curl -s <BASE_URL>/models -H "authorization: Bearer <KEY>" | head -c 400
 You should see your model's id in the list. Then open **Settings → Health** in the dashboard: the vision row shows `ok` (model served, no thinking output, context, a locate probe). The **System** card at the bottom of the sidebar summarises it.
 
 > [!NOTE]
-> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Run all checks** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour. It skips them while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`). Each answered probe call is recorded as usage with no project: `GET /api/v1/usage/summary` without a project counts them in `health_calls` and adds their tokens to the vision columns.
+> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Test all** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour. It skips them while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`). Each answered probe call is recorded as usage with no project: `GET /api/v1/usage/summary` without a project counts them in `health_calls` and adds their tokens to the vision columns.
 
 ## Troubleshooting
 
@@ -139,6 +139,6 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |
 | Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. A repro job fails the same way, instead of ending with every attempt inconclusive. Fix the cause in the status (the rows above), check the `Vision · <NAME>` row in **Settings → Health**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |
 | Jobs stay queued while hosts have free slots | Every job's vision endpoint is at **Max parallel**. Raise it, or set a **Fallback endpoint**. |
-| Many missed clicks (`act_failed`) | Check locate accuracy with `roverqa-agent doctor`; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
+| Many missed clicks (`act_failed`) | Check the `Vision · <NAME>` row in **Settings → Health** (it runs a locate probe) and try a larger model if it warns; small targets need the deep-locate pass ([reference/exploration.md](reference/exploration.md#deep-locate)). |
 
 More: [troubleshooting.md](troubleshooting.md).

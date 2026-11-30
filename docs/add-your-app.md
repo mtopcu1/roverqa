@@ -218,7 +218,7 @@ Same for all three modes, except the reset URL in step 2.
 
    - `<RESET_PATH>`: your app's reset route. The TaskBoard sample uses `__reset` (with `RESET_ENABLED=1`).
 
-   Bootstrap sets it from `ROVERQA_APP_RESET_URL` on every `up`.
+   When `ROVERQA_APP_RESET_URL` is set, bootstrap sets it on every `up`. Without it, the value you save here stays.
 
 3. **Describe the app in the dashboard**, under **Settings → Target app** (or the setup wizard's **Target app** step, which opens with the current project's values):
 
@@ -259,7 +259,7 @@ Each running job gets its own app instance: a copy of the app with its own URL, 
 
    For **App at a URL**, deploy the copies the way you deploy the app.
 
-2. **List them** under **Settings → Target app → App instances**: **Add instance** per copy, with its URL, its reset URL and what it's used for. Give the verification copy **Verification**, the others **Discovery**. **Save**.
+2. **List them** under **Settings → Target app → App instances**: **+ Add instance** per copy, with its URL, its reset URL and what it's used for. Give the verification copy **Verification**, the others **Discovery**. **Save**.
 
    Or set them with bootstrap, in the `bootstrap` service of `deploy/my-app.yml`:
 
@@ -272,9 +272,12 @@ Each running job gets its own app instance: a copy of the app with its own URL, 
    ```
    - The list must include `ROVERQA_APP_URL`, or bootstrap ignores it.
 
+   > [!NOTE]
+   > Bootstrap runs on every `up`, but it only changes what its variables set. A list from `ROVERQA_APP_INSTANCES` replaces the dashboard's list on every `up`. Without one, the instances you save in the dashboard stay, and so do the app mode (unless `ROVERQA_APP_MODE` is set), the start command and the reset command.
+
 3. **Add agents.** One agent per discovery instance: copy the `agent-2` service from `deploy/two-agents.yml`, or add [agent hosts](agent-hosts.md).
 
-4. **Check each instance:** in **App instances**, press **Check** on each row. Control resets it and loads its URL. `ok` means both answered; `warn` "not reachable from control" is fine when only the agents reach the app.
+4. **Test each instance:** in **App instances**, press **Test** on each row. Control resets it and loads its URL. `ok` means both answered; `warn` "not reachable from control" is fine when only the agents reach the app.
 
 > [!WARNING]
 > Never list one app twice under two names, and never point two instances at apps that share a database. Agents would see each other's changes, and repros would fail for reasons that aren't bugs.
@@ -293,8 +296,8 @@ You should see `created project prj_… (<PROJECT_NAME>)` and one `credential {{
 
 | Mode | App line |
 |---|---|
-| App at a URL | `app instances: …`, or `one app at …: one job at a time` |
-| App next to Rover | `app instances: …` |
+| App at a URL | `app instances: …` once the project has instances, else `one app at …: one job at a time` |
+| App next to Rover | The same. On the first `up` without `ROVERQA_APP_INSTANCES`, a `warning: ROVERQA_APP_INSTANCES doesn't list ROVERQA_APP_URL …; ignoring it` comes first: that's the sample's list, and it's fine |
 | App inside the agent | `app inside the agent at http://localhost:<APP_PORT>: every job gets its own fresh copy` |
 
 In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "not reachable from control" when only agents reach the app (always so for **App inside the agent**).
@@ -305,7 +308,7 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 |---|---|---|
 | All | Agents still test TaskBoard | The `agent` service didn't get the override. Pass both `-f` files on every compose command. |
 | All | Many `flaky` or `not_reproduced` findings | The app doesn't start from the same state. Set a reset URL, and pin the clock and data seed. |
-| All | Job fails: `app reset failed (…); the session did not start` | The reset URL or command failed or didn't answer in 2 minutes. Press **Check** on the instance under **Settings → Target app**, and call the reset URL from inside an agent container. |
+| All | Job fails: `app reset failed (…); the session did not start` | The reset URL or command failed or didn't answer in 2 minutes. Press **Test** on the instance under **Settings → Target app**, and call the reset URL from inside an agent container. |
 | All | Jobs stay queued; **App instances** shows "waiting for a free instance" | Every instance is in use. Add instances, or wait. With one app URL, jobs run one at a time. |
 | All | Repro jobs wait while discovery runs | Every instance that serves verification is held by a discovery job. Give one instance **Verification** so it stays free for repro jobs. (**Save** refuses a list with no instance for verification: `no app instance serves verification (repro) jobs`.) |
 | All | Save fails: `app instances "…" and "…" are the same app` | Two instances have the same scheme, host and port. Give each its own app. |
@@ -315,7 +318,7 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 | App at a URL | Reachability check prints `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` with the `extra_hosts` line, make the app listen on `0.0.0.0`, and allow its port in the machine's firewall. |
 | App at a URL | Health: target `health URL not reachable from control … agents may still reach it` | Expected when only the agents' network reaches the app. Agents open it at job start. |
 | App next to Rover | `ENOTFOUND myapp` | The service isn't in the stack. Pass both `-f` files, and check `docker compose … ps myapp`. |
-| App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
+| App inside the agent | Jobs on the host fail with "never connected" | The app didn't start, so the agent didn't either. On the host, `docker run --rm -e ROVERQA_AGENT_TOKEN=doctor-only -e ROVERQA_DOCTOR_PER_JOB=1 <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
 | App inside the agent | Every job tests TaskBoard, not your app | The override isn't applied. Pass both `-f` files on every compose command, then check **Settings → Agents & hosts**: the host's agent image is `my-app-agent:dev`. |
 | App inside the agent | Log: `roverqa-app: WARNING: started as uid …, not root` | Your Dockerfile has a `USER` line, so the app can read the agent's tokens. Remove it and rebuild. |
 | App inside the agent | Exits with `ROVERQA_APP_USER=… must be an existing user other than root and node` | Unset `ROVERQA_APP_USER` to use `app`, or create that user in your Dockerfile. |

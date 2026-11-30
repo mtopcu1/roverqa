@@ -6792,7 +6792,7 @@
             "additionalProperties": false
           },
           "claude_memory": {
-            "default": false,
+            "deprecated": true,
             "type": "boolean",
             "const": false
           },
@@ -6846,7 +6846,6 @@
           "context_window_tokens",
           "session_cutoff_tokens",
           "continuation",
-          "claude_memory",
           "context_reset",
           "autopilot_obvious_steps",
           "action_coverage_hints",
@@ -7105,7 +7104,6 @@
                 "prompt": "Continue. Use the tools; do not stop until the mission is done or you are told to stop.",
                 "max_idle_continuations": 3
               },
-              "claude_memory": false,
               "context_reset": {
                 "enabled": false,
                 "after_steps": 20,
@@ -7129,7 +7127,6 @@
               "skip_identical": true,
               "identical_phash_distance": 2,
               "skip_on_route_prediction": true,
-              "max_images_per_call": 1,
               "crop_when_region_known": true,
               "screenshot_scale": 1,
               "describe_temperature": 0,
@@ -21648,7 +21645,7 @@
             "type": "boolean"
           },
           "max_images_per_call": {
-            "default": 1,
+            "deprecated": true,
             "type": "number",
             "const": 1
           },
@@ -21701,7 +21698,6 @@
           "skip_identical",
           "identical_phash_distance",
           "skip_on_route_prediction",
-          "max_images_per_call",
           "crop_when_region_known",
           "screenshot_scale",
           "describe_temperature",

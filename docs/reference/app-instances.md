@@ -80,7 +80,7 @@ Repro jobs reset per attempt in the repro runner, not here.
 
 ## Check
 
-`POST /api/v1/projects/{project_id}/app-instances/{instance_id}/check` (dashboard: **Check**) resets the instance from control, then loads its URL.
+`POST /api/v1/projects/{project_id}/app-instances/{instance_id}/check` (dashboard: **Test**) resets the instance from control, then loads its URL.
 
 | Status | When |
 |---|---|

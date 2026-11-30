@@ -1,10 +1,11 @@
 // The supervisor against a mocked Docker Engine API and a fake control socket. No network, no real Docker, no sleeps:
 // every step awaits the supervisor's own frame queue (`idle()`).
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CloseCode, type HostResources, imageRepository, HOST_CONTAINER_LABELS as L, splitImage } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CredentialIo } from '../src/credential-store.js';
 import { Docker, demuxLogs } from '../src/docker.js';
 import { parseDoctorJson, parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
@@ -40,6 +41,8 @@ function setup(
     joinTokenFile?: string;
     startDeadlineMs?: number;
     stopSlackMs?: number;
+    dockerProbeMs?: number;
+    credentialIo?: CredentialIo;
     /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
     onSocket?: (s: FakeSocket) => void;
   } = {},
@@ -87,6 +90,8 @@ function setup(
       resources: () => resources,
       ...(opts.startDeadlineMs ? { startDeadlineMs: opts.startDeadlineMs } : {}),
       ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
+      ...(opts.dockerProbeMs ? { dockerProbeMs: opts.dockerProbeMs } : {}),
+      ...(opts.credentialIo ? { credentialIo: opts.credentialIo } : {}),
       now: () => NOW,
       clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
@@ -163,6 +168,28 @@ describe('enrollment', () => {
     const { sup } = setup({ joinStatus: 401 });
     await expect(sup.credential()).rejects.toThrow(FatalError);
     await expect(sup.credential()).rejects.toThrow(/already used/);
+  });
+
+  it('a credential that cannot be saved after a join (disk full) is kept in memory and saved once there is room', async () => {
+    const fault = { enospc: true };
+    const credentialIo: CredentialIo = {
+      writeAll(fd, data) {
+        if (fault.enospc) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+        writeSync(fd, data);
+      },
+    };
+    const { sup, make, joins, stateDir, logs, connect } = setup({ credentialIo });
+    await expect(sup.credential()).resolves.toMatchObject({ host_id: HOST });
+    expect(existsSync(join(stateDir, 'credential.json'))).toBe(false);
+    expect(logs.join('\n')).toMatch(/could not save the host credential.*ENOSPC/);
+    const { ws } = await connect(); // the join token is spent: the host works on the credential it holds
+    expect(ws.headers.authorization).toBe('Bearer rqh_secretcredential');
+    fault.enospc = false;
+    sup.heartbeat();
+    await sup.idle();
+    expect(JSON.parse(readFileSync(join(stateDir, 'credential.json'), 'utf8')).credential).toBe('rqh_secretcredential');
+    await make(null).credential(); // a restart finds it
+    expect(joins).toHaveLength(1);
   });
 
   it("a join that fails on control's side (5xx) is not fatal: the run loop retries it", async () => {
@@ -976,6 +1003,70 @@ const DOCTOR_TABLE = [
   'SKIP   vision      no endpoint configured      ',
 ].join('\n');
 
+describe('docker state in status and hello', () => {
+  it('Docker down: host.status says unreachable with the error and lists no containers', async () => {
+    const { docker, connect, sup } = setup();
+    docker.add({ Labels: agentLabels(JOB_A), State: 'running', Image: IMAGE });
+    const { ws } = await connect();
+    docker.down = true;
+    sup.heartbeat();
+    await sup.idle();
+    const status = ws.of('host.status').at(-1)!.payload;
+    expect(status.docker).toMatchObject({ reachable: false, version: null, error: expect.stringMatching(/ENOENT/) });
+    expect(status.containers).toEqual([]);
+  });
+
+  it('a container list that fails marks Docker unreachable, not reachable with no containers', async () => {
+    const { docker, connect, sup } = setup();
+    docker.add({ Labels: agentLabels(JOB_A), State: 'running', Image: IMAGE });
+    const { ws } = await connect();
+    docker.fails.add('list');
+    sup.heartbeat();
+    await sup.idle();
+    const status = ws.of('host.status').at(-1)!.payload;
+    expect(status.docker).toMatchObject({ reachable: false, error: expect.stringMatching(/list failed/) });
+    expect(status.containers).toEqual([]);
+  });
+
+  it.each(['version', 'list', 'inspect'] as const)(
+    'a Docker daemon that stops answering (%s) is reported as unreachable, and the next hello still goes out',
+    async (route) => {
+      const { docker, connect, sup, sockets } = setup({ dockerProbeMs: 20 });
+      docker.add({ Labels: agentLabels(JOB_A), State: 'exited', ExitCode: 0, Image: IMAGE });
+      const { ws, done } = await connect(sup, [JOB_A]);
+      docker.hangs.add(route);
+      sup.heartbeat();
+      await sup.idle();
+      expect(ws.of('host.status').at(-1)!.payload.docker).toMatchObject({
+        reachable: false,
+        error: expect.stringMatching(/did not answer within/),
+      });
+      ws.serverClose(1001);
+      await done;
+      void sup.connect();
+      await until(() => sockets.length === 2);
+      sockets[1]!.open();
+      await sup.idle();
+      const hello = sockets[1]!.of('host.hello');
+      expect(hello).toHaveLength(1);
+      expect(hello[0]!.payload.docker).toMatchObject({ reachable: false, error: expect.stringMatching(/did not answer within/) });
+    },
+  );
+
+  it('a hello goes out when only GET /info hangs', async () => {
+    const { docker, sup, sockets } = setup({ dockerProbeMs: 20 });
+    await sup.credential();
+    docker.hangs.add('info');
+    void sup.connect();
+    await until(() => sockets.length === 1);
+    sockets[0]!.open();
+    await sup.idle();
+    const hello = sockets[0]!.of('host.hello');
+    expect(hello).toHaveLength(1);
+    expect(hello[0]!.payload).toMatchObject({ hostname: 'unknown', docker: { reachable: true } });
+  });
+});
+
 describe('doctor', () => {
   it('parses the agent doctor table', () => {
     expect(parseDoctorTable(DOCTOR_TABLE)).toEqual([
@@ -1137,6 +1228,27 @@ describe('update', () => {
       expect(docker.images.has(image)).toBe(false);
     },
   );
+
+  it.each([
+    ['create', 'no space left on device'],
+    ['start', 'port is already allocated'],
+  ] as const)('a new supervisor container that fails to %s is removed and this one gets its name back', async (step, error) => {
+    const SELF = 'self'.padEnd(64, 'f');
+    const { docker, connect, sup } = setup({ selfContainerId: SELF });
+    const self = docker.add({ Id: SELF, Name: 'roverqa-host', Image: 'roverqa/host:0.1.0', Labels: {} });
+    const { ws } = await connect();
+    if (step === 'start') docker.startError = error;
+    else docker.createError = error;
+    ws.deliver('host.update', { request_id: 'u1', agent_image: null, supervisor_image: 'roverqa/host:0.2.0' });
+    await sup.idle();
+    expect(ws.of('update.result').map((m) => m.payload.state)).toEqual(
+      step === 'start' ? ['pulling', 'restarting', 'failed'] : ['pulling', 'failed'],
+    );
+    expect(ws.of('update.result').at(-1)!.payload.detail).toContain(error);
+    expect(self.Name).toBe('/roverqa-host');
+    expect([...docker.containers.values()].map((c) => c.Name)).toEqual(['/roverqa-host']);
+    expect(sup.replaced).toBe(false);
+  });
 
   it('accepts the same repository by tag or digest, with or without the Docker Hub prefix', () => {
     expect(imageRepository('roverqa/host:0.2.0')).toBe(imageRepository('docker.io/roverqa/host@sha256:abc'));

@@ -245,7 +245,7 @@ function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: stri
             disabled={run.isPending}
             onClick={() => run.mutate({ body: { check_id: `github:${project.id}` } })}
           >
-            {run.isPending ? 'Checking…' : 'Check token'}
+            {run.isPending ? 'Testing…' : 'Test token'}
           </button>
           {check && (
             <span className={check.status === 'ok' ? 'c-accent' : 'c-warn'} data-testid="github-token-check">
@@ -260,6 +260,14 @@ function PatCard({ project, tokenRef }: { project: ProjectConfig; tokenRef: stri
   );
 }
 
+/** A new issue repo connection, as Settings and the setup wizard start it. */
+export const githubDefaults = (repo = ''): NonNullable<ProjectConfig['github']> => ({
+  repo,
+  evidence_branch: 'rover-evidence',
+  labels: ['rover-qa'],
+  token_ref: 'secret:GITHUB_TOKEN',
+});
+
 export function GitHubSection() {
   const project = useProject();
   const p = project.data;
@@ -268,7 +276,7 @@ export function GitHubSection() {
   const save = useM('updateSettings');
   const [gh, setGh, ghDirty] = useDraft<ProjectConfig['github']>(p ? p.github : undefined);
   const [f, setF, fDirty] = useDraft<FindingsPolicy>(settings.data?.findings);
-  const enable = () => setGh({ repo: '', evidence_branch: 'rover-evidence', labels: ['rover-qa'], token_ref: 'secret:GITHUB_TOKEN' });
+  const enable = () => setGh(githubDefaults());
   const validRepo = !gh || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(gh.repo);
   return (
     <SettingsPage section="github" sub="Where confirmed findings become issues, and how findings are confirmed and deduplicated.">

@@ -1,13 +1,16 @@
-// App shell: sidebar (brand, project switcher, nav, system health) + routed content.
-import { type ReactNode, useCallback, useEffect } from 'react';
-import { Link, Navigate, NavLink, Outlet, useSearchParams } from 'react-router';
+// App shell: sidebar (brand, project switcher, nav, system health) + routed content. Below the shell breakpoint
+// (900 px, SHELL_BREAKPOINT_PX) the sidebar is a top bar: the brand and a Menu button that opens the rest as a drawer.
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useApiCtx, useQ } from '../data/hooks.js';
 import { healthHeadline, healthTone } from '../data/settings-view.js';
+import { useShortcuts } from '../data/shortcuts.js';
 import { BrandLockup } from './Brand.js';
 import { CapacityStrip } from './launch/Capacity.js';
 import { LaunchSheet } from './launch/LaunchSheet.js';
 import { isTyping, LAUNCH_PARAM, parseLaunchParam, useOpenLaunch } from './launch/open.js';
 import { LoadError, Loading } from './ui.js';
+import { useModal } from './useModal.js';
 
 const NAV = [
   ['/', 'Overview'],
@@ -22,31 +25,56 @@ const NAV = [
 ] as const;
 
 export function Layout() {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const sidebar = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  useCloseOnNavigate(closeMenu);
+  useFocusOnNavigate(main);
   return (
     <div className="shell">
       {/* First Tab stop: jumps past the sidebar. The browser moves focus to <main> (tabIndex -1). */}
       <a href="#main" className="skip-link">
         Skip to main content
       </a>
-      <aside className="sidebar">
-        <Link to="/" className="brand" aria-label="Rover QA home">
-          <BrandLockup size={17} />
-        </Link>
-        <ProjectSwitcher />
-        <LaunchButton />
-        <nav className="nav">
-          {NAV.map(([to, label]) => (
-            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
-              <span className="nav-icon" />
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <SystemHealth />
+      <aside className={`sidebar${menuOpen ? ' open' : ''}`} ref={sidebar}>
+        <div className="sidebar-top">
+          <Link to="/" className="brand" aria-label="Rover QA home">
+            <BrandLockup size={17} />
+          </Link>
+          <button
+            type="button"
+            className="btn menu-btn"
+            aria-expanded={menuOpen}
+            aria-controls="sidebar-drawer"
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            Menu
+          </button>
+        </div>
+        <div className="sidebar-drawer" id="sidebar-drawer">
+          <ProjectSwitcher />
+          <LaunchButton />
+          <nav className="nav" aria-label="Main">
+            {NAV.map(([to, label]) => (
+              <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+                <span className="nav-icon" />
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="sidebar-foot">
+            <SystemHealth />
+          </div>
         </div>
       </aside>
-      <main className="main" id="main" tabIndex={-1}>
+      {menuOpen && (
+        <>
+          <MenuFocus box={sidebar} onClose={closeMenu} />
+          <div className="drawer-backdrop" data-testid="drawer-backdrop" aria-hidden="true" onClick={closeMenu} />
+        </>
+      )}
+      <main className="main" id="main" tabIndex={-1} ref={main}>
         <ProjectsGate>
           <Outlet />
         </ProjectsGate>
@@ -56,11 +84,63 @@ export function Layout() {
   );
 }
 
-/** Sidebar: the Launch button (shortcut `L` anywhere, not while typing) and the agent slots of the hosts. */
+/** Narrow screens: the drawer menu closes when a link or the Launch sheet changes the URL, or the window gets wide. */
+function useCloseOnNavigate(close: () => void) {
+  const { pathname, search } = useLocation();
+  const url = pathname + search;
+  // Adjusting state on a prop change while rendering (react.dev "storing information from previous renders").
+  const [seen, setSeen] = useState(url);
+  if (seen !== url) {
+    setSeen(url);
+    close();
+  }
+  useEffect(() => {
+    const wide = window.matchMedia?.(`(min-width: ${SHELL_BREAKPOINT_PX}px)`);
+    if (!wide) return;
+    const onChange = () => wide.matches && close();
+    wide.addEventListener('change', onChange);
+    return () => wide.removeEventListener('change', onChange);
+  }, [close]);
+}
+
+/**
+ * A screen reader says nothing when a client-side link changes the page. So when the path changes and focus is not on
+ * a control inside the page (it was on the sidebar, or the control that was focused is gone), move it to the new page's
+ * h1, or to <main> when the page has none yet. Not on first load, not after a redirect (/settings → /settings/health,
+ * which replaces the entry), and not while a dialog holds focus.
+ */
+function useFocusOnNavigate(main: RefObject<HTMLElement | null>) {
+  const { pathname } = useLocation();
+  const redirect = useNavigationType() === 'REPLACE';
+  const seen = useRef(pathname);
+  useEffect(() => {
+    if (seen.current === pathname) return;
+    seen.current = pathname;
+    if (redirect) return;
+    const box = main.current;
+    const active = document.activeElement;
+    if (!box || active?.closest('[role="dialog"]')) return;
+    if (active && active !== box && box.contains(active)) return;
+    (box.querySelector<HTMLElement>('h1') ?? box).focus({ preventScroll: true });
+  }, [pathname, main, redirect]);
+}
+
+/** The shell breakpoint of app.css (`max-width: 899.98px`): from this width up, the sidebar shows and Menu does not. */
+const SHELL_BREAKPOINT_PX = 900;
+
+/** While the drawer is open it behaves like a modal: focus moves in, Tab stays inside, Escape closes. */
+function MenuFocus({ box, onClose }: { box: RefObject<HTMLElement | null>; onClose: () => void }) {
+  useModal(box, onClose);
+  return null;
+}
+
+/** Sidebar: the Launch button (shortcut `L` anywhere, not while typing, unless turned off) and the hosts' agent slots. */
 function LaunchButton() {
   const open = useOpenLaunch();
   const { projectId } = useApiCtx();
+  const [shortcuts] = useShortcuts();
   useEffect(() => {
+    if (!shortcuts) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'l' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTyping(e.target)) return;
       if (document.querySelector('[role="dialog"]') || !projectId) return;
@@ -69,13 +149,13 @@ function LaunchButton() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, projectId]);
+  }, [open, projectId, shortcuts]);
   return (
     <div className="launch-block">
       {projectId ? (
         <button type="button" className="launch-btn" onClick={() => open()} data-testid="launch-button">
           <span>▶ Launch</span>
-          <kbd aria-label="shortcut L">L</kbd>
+          {shortcuts && <kbd aria-label="shortcut L">L</kbd>}
         </button>
       ) : (
         // Nothing to launch without a project: the first step is to create one.
@@ -115,6 +195,7 @@ function ProjectSwitcher() {
   return (
     <select
       className="project-select"
+      data-autofocus
       aria-label="Project"
       title={current}
       value={projectId ?? ''}

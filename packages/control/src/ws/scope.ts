@@ -1,7 +1,8 @@
 // Agent scoping: an agent token proves which agent is talking, not which data it may touch. Every id an agent sends
 // (job, session, finding, claim, observation, screen, project) must belong to a job control assigned to that agent,
 // so one agent (or a target app that hijacked it) cannot write steps, findings, usage or memory into another job or
-// project, or read another project's memory.
+// project, or read another project's memory. Project-wide checks need a job the agent holds now: once it has ended,
+// the agent can no longer write to or read that project's memory (its late outbox messages get a short grace).
 import type { AgentMessage as AgentMsg, RpcMethod, RpcParams } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { one } from '../store/rows.js';
@@ -15,8 +16,19 @@ interface OwnJob {
 
 const refuse = (what: string) => new ControlError('not_found', `${what} is not part of this agent's jobs`);
 
+/** Job states in which the agent holds the job (queued jobs have no agent; the others have ended). */
+const LIVE = `('assigned', 'starting', 'running', 'paused', 'stopping')`;
+/**
+ * How long after a job ends its agent may still send project-wide durable messages (observations, usage): its outbox
+ * can hold messages written during the job, sent after a reconnect. Live calls (RPCs) get no such grace.
+ */
+const LATE_DURABLE_MS = 15 * 60_000;
+
 export class AgentScope {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   /** The job, if control assigned it to this agent. */
   job(agentId: string, jobId: string): OwnJob {
@@ -25,10 +37,20 @@ export class AgentScope {
     return j;
   }
 
-  /** The project, if this agent was ever assigned a job in it. */
-  project(agentId: string, projectId: string): void {
-    if (!one(this.db, 'SELECT 1 FROM jobs WHERE agent_id = ? AND project_id = ? LIMIT 1', agentId, projectId))
-      throw refuse(`project ${projectId}`);
+  /**
+   * The project, if this agent holds a job in it now, or (with `lateMs`) held one that ended at most that long ago.
+   */
+  project(agentId: string, projectId: string, lateMs = 0): void {
+    const since = new Date(this.now() - lateMs).toISOString();
+    const held = one(
+      this.db,
+      `SELECT 1 FROM jobs WHERE agent_id = ? AND project_id = ? AND (status IN ${LIVE} OR (? > 0 AND ended_at >= ?)) LIMIT 1`,
+      agentId,
+      projectId,
+      lateMs,
+      since,
+    );
+    if (!held) throw refuse(`project ${projectId}`);
   }
 
   /** Live repro progress: the job must be this agent's, and the finding the one that job reproduces. */
@@ -91,7 +113,7 @@ export class AgentScope {
         return;
       case 'observation': {
         const o = msg.payload.observation;
-        this.project(agentId, o.project_id);
+        this.project(agentId, o.project_id, LATE_DURABLE_MS);
         this.sessionIn(o.session_id, o.project_id);
         return;
       }
@@ -121,7 +143,7 @@ export class AgentScope {
         for (const r of msg.payload.records) {
           if (r.agent_id !== null && r.agent_id !== agentId) throw refuse(`agent ${r.agent_id}`);
           if (r.job_id) this.jobWith(agentId, r.job_id, r.project_id);
-          else this.project(agentId, r.project_id);
+          else this.project(agentId, r.project_id, LATE_DURABLE_MS);
           // Accounting may arrive before its session row; only a session of another project is refused.
           if (r.session_id) this.sessionIn(r.session_id, r.project_id, true);
         }

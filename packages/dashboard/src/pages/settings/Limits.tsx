@@ -1,7 +1,7 @@
 // Settings › Limits & usage caps: account-level and per-run / per-day caps, their live state and recent trips,
 // plus the agent timeouts.
 import type { Timeouts, UsageCaps } from '@roverqa/shared';
-import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
+import { Badge, Empty, ErrorNote, Loading, Table } from '../../components/ui.js';
 import { relTime } from '../../data/format.js';
 import { useM, useNow, useQ } from '../../data/hooks.js';
 import { NumField, SaveRow, Section, SettingsPage, useDraft } from './common.js';
@@ -148,7 +148,7 @@ function CapEvents() {
       {!q.data && (q.error ? <ErrorNote error={q.error} /> : <Loading />)}
       {q.data && !items.length && <Empty>No cap was reached yet.</Empty>}
       {items.length > 0 && (
-        <table className="table">
+        <Table>
           <thead>
             <tr>
               <th>When</th>
@@ -173,7 +173,7 @@ function CapEvents() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
     </Section>
   );
