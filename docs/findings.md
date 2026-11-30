@@ -39,7 +39,7 @@ flowchart LR
 
 Open a filed finding, follow it to its GitHub issue:
 
-<!-- clip:finding-to-issue -->
+<a href="images/demo-finding-to-issue.mp4"><img src="images/demo-finding-to-issue.gif" width="800" alt="Clip: a filed finding with its lifecycle, then the GitHub issue Rover filed for it"></a>
 
 ## How each repro attempt starts
 
@@ -187,7 +187,7 @@ Rover tries the cheapest layer first and stops at the first one that confirms. T
 
 <img src="images/finding-repro.png" width="800" alt="A confirmed finding: its repro layer badge, the short repro path and the full recorded path below it">
 
-<!-- clip:repro -->
+<a href="images/demo-repro.mp4"><img src="images/demo-repro.gif" width="800" alt="Clip: a confirmed finding, its repro layer badge and direct path, then the full recorded path opened"></a>
 
 | Badge | Layer | What the short path is |
 |---|---|---|
@@ -257,7 +257,7 @@ Every finding goes through the same pipeline: triage, repro, the shortest-path l
 
 <img src="images/queue.png" width="800" alt="Queue page: running and queued repro jobs with their stage, layer and attempt">
 
-<!-- clip:queue -->
+<a href="images/demo-queue.mp4"><img src="images/demo-queue.gif" width="800" alt="Clip: the Queue page, repro jobs running now and the ones waiting, row by row"></a>
 
 ```mermaid
 flowchart LR
