@@ -204,6 +204,21 @@ describe('status, test issue, disconnect', () => {
     expect(((await r.json()) as { error: { message: string } }).error.message).toContain('no GitHub credentials');
   });
 
+  it('GitHub unreachable: the test issue and the status say so instead of "internal error" or "fetch failed"', async () => {
+    const { browser, gh } = await setup();
+    vi.stubEnv('GITHUB_TOKEN', 'test-token');
+    gh.offline = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.github.com'), { code: 'ENOTFOUND' }),
+    });
+    const r = await browser('/api/github/test-issue', { method: 'POST', body: { project_id: 'prj_taskboard' } });
+    expect(r.status).toBe(503);
+    const body = (await r.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe('unavailable');
+    expect(body.error.message).toMatch(/can't reach api\.github\.com/);
+    const st = (await (await browser('/api/github/app/status?project_id=prj_taskboard')).json()) as { token: { detail: string } };
+    expect(st.token.detail).toMatch(/can't reach api\.github\.com/);
+  });
+
   it('disconnect deletes every app secret and points at GitHub to uninstall', async () => {
     const { browser, secretNames, installState } = await connected();
     await browser(`/api/github/app/setup?installation_id=777&state=${installState}`);
