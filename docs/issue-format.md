@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Issue format
@@ -44,7 +44,7 @@ flowchart TD
 | No coordinates or ids above the fold | They mean nothing to a human; they live under **For agents** |
 | "Probably: …" when Rover is unsure about a cause | Rover sees the screen, not the code |
 | Screenshots link as `https://github.com/<OWNER>/<REPO>/raw/<SHA>/<PATH>` | Pinned to the evidence commit, so images never change |
-| Credentials show as `‹secret›`, never their value or name | Issues are often public |
+| Credentials show as `‹secret›`, never their value or name: in the title, body, comments, evidence files, commit messages and the PDF | Issues are often public |
 | Short sentences | Easier to scan |
 | The body stays under 60,000 characters | GitHub refuses an issue over 65,536. A longer body is shortened: long text is cut, then **Full path** and the replay are left out, and a line links to `report.md` on the evidence branch, which keeps everything |
 
@@ -64,7 +64,7 @@ flowchart TD
 
 | Label | When |
 |---|---|
-| `rover` | Every Rover issue (the project's `github.labels`) |
+| `rover-qa` | Every Rover issue: the project's `github.labels` (the form prefills `rover-qa`; the API default is `rover`) |
 | `severity:S1` … `severity:S4` | Always |
 | `area:<area>` | The map area of the screen, lower-case with dashes (`area:tasks`, `area:paramètres-du-compte`), cut to GitHub's 50-character label limit |
 | `rover:performance` | A **Slow response**: the screen changed later than `timeouts.slow_response_ms` ([findings.md](findings.md#slow-response-and-no-reaction)) |
@@ -173,6 +173,7 @@ expect_symptom: "Does the dialog show \"{title} is required\"?"
 | A verified shorter path | The short path; setup steps end with _(setup)_ | `_Shortest path, reproduced on every replay (Recorded cause: …): 4 steps instead of 6._` |
 | A path that reproduced only sometimes | The recorded path | `_A 4 steps path (…) reproduced only on some replays; …_` |
 | Cause not found | The recorded path | `_Cause not found: Rover could not shorten this path, …_` |
+| Nothing shorter than the recorded path | The recorded path | `_Repro layer: …. No shorter path than the one above._` |
 
 When the steps are the direct path, **Full path (N steps)** lists everything Rover did up to the trigger, collapsed:
 
@@ -208,12 +209,7 @@ Labels people added stay. An older `rover:repro-*` label is replaced.
 
 ## Repro PDF
 
-The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as **Download all as PDF** on the finding in the dashboard ([findings.md](findings.md#download-the-repro-as-pdf)).
-
-| Page | Content |
-|---|---|
-| Cover | Title, severity, status, area, screen, environment, run, date, link back to the finding, issue |
-| One per step | Step text above its screenshot; the symptom page shows expected, actual, and before / after side by side |
+The evidence commit also holds `rover/<FINDING_ID>/repro.pdf`, the same file as **Download all as PDF** on the finding in the dashboard. Its pages: [findings.md](findings.md#download-the-repro-as-pdf).
 
 Built by `packages/shared/src/repro-pdf.ts` (control runs it; the dashboard runs the same builder in fixture mode). If it can't be built, the issue is filed without the link.
 
@@ -251,5 +247,5 @@ The snapshot tests pass. After a change to the format, update the snapshots with
 | No `rover:repro-*` label yet | The shortest-path analysis is still running, or the finding was filed before it existed: **Analyse N older findings** on **Findings** |
 | **Checks** says `Duplicates: <COUNT> more reports of the same bug` | Rover saw the same bug `<COUNT>` more times; those reports were merged into this finding; **Reproduced** counts every sighting (`seen <TOTAL>×`) |
 | The issue says `Shortened to fit GitHub's size limit` | The finding's text was too long for one issue. The full text, every step and the replay are in the linked `report.md` and in the repro PDF |
-| Filing fails: `The issue text is too long for a GitHub issue` | The filing note makes the issue too long. Shorten the note to the length the message names, then file again |
+| Filing fails: `The issue text is too long for a GitHub issue` | The filing note makes the issue too long: shorten it to the length the message names, then file again. Without a note, the message says to download the repro PDF from the finding and file the issue by hand |
 | The steps changed after filing | Rover found a shorter verified path; the comment on the issue says so, and the full path is under **Full path** |
