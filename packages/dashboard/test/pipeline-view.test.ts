@@ -16,14 +16,18 @@ import {
 import { loadBundle, loadHosts } from './load.js';
 
 const P = 'prj_taskboard';
+/** The sample's one finding still in triage (status suspect). */
+const SUSPECT = 'fnd_tb0003';
 const api = () => createFixtureApi(loadBundle(), { clock: () => 0, speed: 1, hosts: loadHosts() });
 const ids = (p: Pipeline) => queuedFindings(p).map((f) => [f.finding_id, f.position]);
 
 describe('fixture queue demo', () => {
   it('has one finding running on a repro agent and three queued, valid against the contract', async () => {
     const p = Pipeline.parse(await api().call('getPipeline', { params: { project_id: P } }));
+    // The sample's suspect finding is in triage on control, as control lists it.
     expect(p.findings.map((f) => [f.finding_id, f.state])).toEqual([
       [QUEUE_DEMO.running, 'running'],
+      [SUSPECT, 'control'],
       ...QUEUE_DEMO.queued.map((id) => [id, 'queued']),
     ]);
     const run = p.findings[0]!;
@@ -37,7 +41,7 @@ describe('fixture queue demo', () => {
   it('can be turned off', async () => {
     const off = createFixtureApi(loadBundle(), { clock: () => 0, speed: 1, hosts: loadHosts(), queueDemo: false });
     const p = await off.call('getPipeline', { params: { project_id: P } });
-    expect(p.findings).toEqual([]);
+    expect(p.findings.map((f) => f.finding_id)).toEqual([SUSPECT]);
   });
 
   it('priority moves reorder the fixture queue the way control does', async () => {
