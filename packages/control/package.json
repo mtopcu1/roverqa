@@ -27,7 +27,7 @@
     "@huggingface/transformers": "^4.3.2",
     "@roverqa/shared": "workspace:*",
     "better-sqlite3": "^13.2.0",
-    "hono": "^4.13.22",
+    "hono": "^4.13.23",
     "pdf-lib": "^1.17.1",
     "pngjs": "^7.0.0",
     "sqlite-vec": "^0.1.9",
