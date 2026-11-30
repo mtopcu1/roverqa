@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Settings and secrets
@@ -24,9 +24,9 @@ Everything is in the dashboard under **Settings**:
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | Control's storage use and the screen embedder's thresholds. Retention is not configurable yet: control keeps every run, screenshot and finding until you delete the run |
 | **Account** | **Admin password** (**Change password**) and **Sessions** (**Sign out all sessions…**). See [change the admin password](#change-the-admin-password) |
-| **Appearance** | The dashboard's colour theme (Mission, Mars, Signal or Terrain), in this browser only |
+| **Appearance** | The dashboard's colour theme (Mission, Mars, Signal or Terrain) and whether the **L** key opens Launch, in this browser only |
 
-Health, then **Add host** on Agents & hosts:
+Health, then **+ Add host** on Agents & hosts:
 
 <a href="images/demo-settings.mp4"><img src="images/demo-settings.gif" width="800" alt="Clip: Settings, Health with every check, then Agents & hosts, Add host and copying the join command"></a>
 
@@ -90,7 +90,7 @@ curl -s -c rover.cookie -X POST "<CONTROL_URL>/api/v1/auth/login" -H 'content-ty
 - `<CONTROL_URL>`: control's URL, e.g. `http://localhost:8640`.
 - `<ADMIN_PASSWORD>`: the dashboard password.
 
-The printed value is `<API_TOKEN>`. It is shown only once.
+The printed value is `<API_TOKEN>`. It is shown only once. Creating and revoking tokens needs this signed-in session: an API token gets `403`.
 
 ## Change the admin password
 
@@ -123,7 +123,7 @@ Change it after it leaks, or when someone who knew it leaves. Every other browse
 
 ### Sign out every session
 
-**Settings → Account → Sessions → Sign out all sessions…**, then **Sign out everywhere**, signs out every browser, yours included. Open live feeds close within 15 seconds. API and agent tokens keep working: revoke them with `DELETE /api/v1/tokens/<TOKEN_ID>`.
+**Settings → Account → Sessions → Sign out all sessions…**, then **Sign out everywhere**, signs out every browser, yours included. Open live feeds close within 15 seconds. API and agent tokens keep working: revoke them on the **Setup** page under **Agent tokens** (**Revoke**).
 
 Do this after a cookie may have leaked, e.g. a shared or lost computer. Changing the password does it too.
 

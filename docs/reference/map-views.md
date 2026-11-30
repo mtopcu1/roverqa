@@ -34,7 +34,7 @@ flowchart LR
 
 ## Labels
 
-`screenLabel(screen)` in `packages/dashboard/src/data/derive.ts` splits the screen name (`<AREA> › <PART>`) into a chip and a main label. The side panel and tooltips use the full label, e.g. `Projects · Detail`.
+`screenLabel(screen)` in `packages/dashboard/src/data/derive.ts` splits the screen name (`<AREA> › <PART>`) into a chip and a main label. The side panel and tooltips use the full label, e.g. `Projects › Detail`.
 
 | Screen name | Chip (small, muted) | Main label |
 |---|---|---|

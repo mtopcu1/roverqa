@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Personas
@@ -98,3 +98,4 @@ You should see one entry per persona: its runs, confirmed bugs and whether it ru
 | The agent ignores the habits | Habits are hints, not rules. Put must-do behaviour in the prompt itself. |
 | The phone persona doesn't get the mobile site | The app picks it by user agent or touch support, which the agent doesn't fake. See the warning above. |
 | `400` with `avatar` in the message | Use one of the ten keys in the table above, or `null`. |
+| `400`: `must not be blank` or `must be an IANA time zone, e.g. Europe/Berlin` | Give the persona a name, and a time zone such as `Europe/Berlin` or `UTC`. |

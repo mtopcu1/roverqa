@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Findings and GitHub issues
@@ -85,6 +85,8 @@ Set the reset URL: [add-your-app.md](add-your-app.md#set-up-the-project).
    - `<CONTROL_URL>`, `<API_TOKEN>`: see [Get an API token](settings.md#get-an-api-token).
    - `<PROJECT_ID>`: the project id (`prj_…`).
 
+   A run launched with **File confirmed bugs to GitHub** on or off follows that choice instead of `auto_file`.
+
 ## What you can do with a finding
 
 Confirmed findings come first in **Findings**, with an accent border, and the page header counts them. A finding shows only the actions its status allows. Otherwise it says why, for example "Waiting for repro · attempt 2/3" or "Rejected at the gate: …".
@@ -102,9 +104,9 @@ Confirmed findings come first in **Findings**, with an accent border, and the pa
 
 The API (`POST /findings/{id}/actions`) allows the same actions, from the same table. Any other action answers `409`, with the statuses it needs.
 
-**Dismiss** during a repro stops it: queued repro jobs are cancelled, and results of a job already running are ignored.
+**Dismiss** on a queued finding stops its verification: its queued repro jobs are cancelled, and late results are ignored.
 
-**Download all as PDF** is always there. If filing fails, the message above the buttons says what GitHub refused and what to do.
+**Create GitHub issue** opens a dialog with the result: **Issue created** with **Open issue**, or **Could not create the issue** with control's message, what to do, and **Retry**. Without a connected repository the button is off, with a link to the settings. **Download all as PDF** is always there.
 
 ## Look at the evidence
 
@@ -189,7 +191,7 @@ Rover tries the cheapest layer first and stops at the first one that confirms. T
 |---|---|---|
 | **Direct** | 1 | Sign-in, the map's route to the screen, the trigger. The bug needs no history. |
 | **Recorded cause** | 2 | Up to 2 candidates: the recorded steps the brain picks as causes, map routes between them, the trigger. |
-| **Inferred cause** | 3 | A hypothesis with setup steps (a wait, a reload, a scroll) and its cause in one line, e.g. "needed: 60 s wait before the click". At most 3 hypotheses (`max_hypotheses`), never a time limit. |
+| **Inferred cause** | 3 | A hypothesis with setup steps (a wait, a reload, a scroll) and its cause in one line, e.g. "needed: 60 s wait before the click". At most 3 hypotheses (`findings.repro_layers.max_hypotheses`), never a time limit. |
 | **Cause not found: full path shown** | none | Only the full recorded path reproduced it. |
 | **Not analysed yet** | none | Confirmed before this feature existed, or the analysis stopped with an error. |
 
@@ -347,13 +349,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | A slow dialog was reported as "ignores the first click" | It opened after `grace_ms`. Raise `timeouts.grace_ms` above the slowest expected response. |
 | Finding stays `rejected_at_gate` | Read the gate reason on the finding. "not verified … missed click" means the click didn't land: nothing to file. **Re-run repro** overrides the gate. |
 | Confirmed finding says `Not filed: skipped: …` | Auto-filing was off for that run or project, or no repository is connected. The reason names which. Use **Create GitHub issue**, or turn on `auto_file` (above). |
-| `503 no GitHub credentials for …` | No GitHub App connected and no token. **Connect GitHub**, or save a token ([github.md](github.md)). |
-| "… is not installed on `<OWNER>/<REPO>`" | The GitHub App isn't installed on that repo. Add the repo to the installation ([github.md](github.md#troubleshooting)). |
-| `GitHub: the token for <OWNER>/<REPO> was rejected (401 …)` | The token expired or the app was removed. **Connect GitHub** again, or save a new token. |
-| `GitHub: no permission on <OWNER>/<REPO> … (403 …)` | The token or app lacks **Contents** and **Issues** write access. Grant both, then retry. |
-| `GitHub: no access to <OWNER>/<REPO> (404 …)` | Wrong repo name, or the app isn't installed on it. Fix the repo in **Settings**, or add it to the installation. |
-| `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
-| `GitHub: <OWNER>/<REPO> rejected the request … (422 …)` | GitHub's message says which field. Often a label name or the repo has issues turned off. |
+| `503 no GitHub credentials for …`, or any `GitHub: …` message when filing | The message ends with the fix. Each one is in [github.md](github.md#troubleshooting). |
 | Confirmed finding says `Not filed: filing failed (attempt N of 5): …` (history: `issue filing failed …`) | GitHub or the network failed while auto-filing. Rover retries after 10 min, then waits twice as long each time. After the 5th try, or when the note says `fix it`, fix the cause and press **Create GitHub issue**. |
 | `409 … file_issue needs one of: confirmed` | Wait for the repro job, or use **Re-run repro**. |
 | `409 … retry_repro needs one of: …` on a running repro | A repro that is running can't be restarted. Wait for it to end, then **Re-run repro**. |
@@ -368,21 +364,18 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | A finding stays **Finding the shortest path** | Its replay jobs wait for a free agent. **Runs** shows them as repro jobs. |
 | `409 the repro cause analysis is turned off` | `findings.repro_layers.enabled` is `false`. Turn it on in the settings. |
 | Many **Cause not found** findings | Usually a non-deterministic app: pin the clock and data seed. The hypothesis log shows what was tried. |
-| Agents older than this release | They fail analysis jobs, so layers 2 and 3 are skipped. Update the agents. |
 | Labelled `rover:intended` but still `filed` | Sync runs every 10 min (polling: no webhooks). Open **Findings** to sync now. The token needs **Issues** read access. |
 | Duplicate issues for one bug | Lower `findings.dedupe_threshold` (default 0.92, see [reference](reference/findings.md#settings)). Findings on different screens or after different kinds of steps never merge. |
 | An older finding is missing from the list | **Findings** loads 500 at a time and **Runs** 200. The line under the list says **Showing N of M**: click **Load more**. A link to a finding opens it even when it isn't loaded. The group counts cover the loaded findings only. A count that ends in **+** (for example **500+** open findings on the Overview) means more findings exist than were loaded. |
 | **Finding not found** or **Run not found** | The link points to an id that doesn't exist in this project. Click **All findings** or **All runs**, and check the link. |
 | Two different bugs merged | Open the merged finding and click **Unmerge**. It is verified on its own and never merged with that finding again. |
-| Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
 | `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. In the dashboard, the sign-in form comes back: sign in, then press **Download all as PDF** again. |
 | **PDF failed:** next to **Download all as PDF** | Control couldn't build or send the PDF; the note gives its reason, and a `ref` to find in control's log. Press the button again; if it repeats, look the ref up: `docker compose -f deploy/docker-compose.yml logs control \| grep <REF>`. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
-| Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
 | Queued with `no agent is connected and no host is online (see Hosts)` | Start a host or an agent: [agent-hosts.md](agent-hosts.md). Other reasons name their page. A usage cap: **Settings → Limits & usage caps**. Every instance in use: **App instances**. Every vision endpoint it may use at **Max parallel**: **Settings → Vision models**. |
 | `409` when moving a finding in **Queue** | Only queued findings move. It started meanwhile, or it isn't in the queue any more. |
 | A finding says **Direct path not computed yet** | The analysis hasn't finished, or never ran. Its status line says which; **Find shortest path** starts it. |
 | **Watch live** is missing on a running finding | Control works on it (no agent), or its agent hasn't started yet: the status line says `waiting for an agent`. |
 | **Find shortest path** is missing | Only `confirmed` and `filed` findings can be analysed, and not while an analysis runs. |
 
-More: [troubleshooting.md](troubleshooting.md).
+Problems with the issue itself: [issue-format.md](issue-format.md#troubleshooting). More: [troubleshooting.md](troubleshooting.md).

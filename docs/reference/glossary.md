@@ -27,7 +27,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Persona** | Who an agent pretends to be: name, a short prompt, habits (hints), viewport, locale (`per_…`). |
 | **Test credential** | A login or value for a test account, referenced as `{{cred:name}}`. Typed by the agent, never shown to the brain. |
 | **Known limit** | By-design behaviour, in plain words. Matching suspects are not reported. |
-| **Run** | One fleet start: a set of jobs with personas and modes (`run_…`). |
+| **Run** | One fleet start (**Launch**): a set of jobs with personas and modes (`run_…`). |
 | **Fleet** | The rows of a run: persona × mode × count. |
 | **Mission** | A mode with a plain-text goal and a timeout (default 30 min). |
 | **Discovery** | A mode that explores freely until a duration, a cron window or a manual stop. |
@@ -61,7 +61,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 |---|---|
 | **Shortlist** | About 5 scored targets control offers the brain, each with a reason. |
 | **Pick** | What the brain chose: `shortlist`, `random`, `override` or `free`. |
-| **Claim** | A soft lease on an area, so parallel agents spread out. Others may still enter it; steering ranks it lower. Leases expire unless renewed. |
+| **Claim** | A soft lease on a picked target, so parallel agents spread out. Other agents are never offered that target, and its area ranks lower for them. Leases expire unless renewed. |
 | **Diversity brake** | Leaves an area out of the shortlist once it holds too much of an agent's steps. |
 | **Route** | Replaying a known path from memory to reach a screen. |
 
@@ -74,7 +74,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Sighting** | One report of a bug. Sightings of the same bug form a cluster that is verified once; the others count as occurrences. |
 | **Gate** | The agent's check before a suspect is stored: did the last click land, is the symptom visible. |
 | **Repro** | Verifying a suspect on a fresh app: the layers (shortest path first), then the full recorded path, 3 attempts each by default. [findings.md](findings.md#repro) |
-| **Inconclusive** | A repro round where no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in, no route). Says nothing about the bug; retried. |
+| **Inconclusive** | A repro round that says nothing about the bug: no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in), or a timed replay ran on a busy host. Retried. |
 | **Repro layer** | What a bug needs, the path that verified the bug: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained` (only the full recorded path). [findings.md](findings.md#layers) |
 | **Short path / full path** | The shortest path that confirmed the bug (at least 2 of 3 replays by default) / everything the agent did up to the trigger. |
 | **Direct path** | The short path of the winning layer, shown first in every view. None while not computed, and none for **cause not found**. |
@@ -83,7 +83,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Watch live** | Opens the **Live feed** on the agent running a job, with the finding's stage, layer, hypothesis and attempt above the screenshots. [findings.md](../findings.md#watch-a-repro-live) |
 | **Hypothesis log** | Every candidate path the repro cause analysis tried, with its replay result. |
 | **Finding** | A suspect and its whole history: gate, repro, dedupe, issue (`fnd_…`). Statuses: [findings.md](findings.md#state-machine). |
-| **Duplicate** | A finding on the same screen with the same symptom as an earlier one. |
+| **Duplicate** | A finding with the same trigger screen, the same kind of trigger step and the same symptom as an earlier one ([dedupe rules](findings.md#dedupe-and-known-limits)). |
 | **Evidence branch** | An orphan branch in your repo (`rover-evidence`) holding the issue's screenshots. |
 | **`rover:intended`** | The GitHub label that turns a finding into a known limit. |
 
@@ -92,7 +92,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | Term | Meaning |
 |---|---|
 | **Secret** | An API key or token in control's encrypted store, referenced as `secret:NAME`. Set in **Settings → Secrets**. |
-| **Admin password** | Logs in to the dashboard. Set by `ROVERQA_ADMIN_PASSWORD` at every start, or in **Settings → Account**. |
+| **Admin password** | Logs in to the dashboard. Set at first start in the dashboard (opened on localhost or `ROVERQA_PUBLIC_URL`), by `ROVERQA_ADMIN_PASSWORD` at every start, or in **Settings → Account**. |
 | **API token** | A bearer token for scripts (`<API_TOKEN>`), see [Get an API token](../settings.md#get-an-api-token). |
 | **Agent token** | What an agent uses to connect to control. Compose writes it to a shared volume. |
 | **Join token** | A one-time, 60-minute token that enrolls an agent host. |

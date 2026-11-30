@@ -87,6 +87,8 @@ An app can show a credential value again: a search page that repeats the query, 
 
 Text the app or the vision model said is masked from 4 characters: shorter values would match unrelated words and counters. Text the agent wrote is masked at any length: a step's instruction and Claude's thought, a suspect report, and everything Midscene reports about an act (typed text, thoughts, locate prompts, errors, the summary). Code: `agent/src/masking/credentials.ts`.
 
+What goes to GitHub doesn't name the credentials either: control replaces every `{{cred:name}}` reference with `‹secret›` in the issue title and body, its comments, the evidence files and commit messages, and the repro PDF (`maskFinding` in `control/src/github/evidence.ts`).
+
 > [!NOTE]
 > The screenshots themselves still show a value the app displays outside the field it was typed into. Use test accounts only.
 
@@ -96,9 +98,9 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 
 | Check | id | What it tests | Typical fix |
 |---|---|---|---|
-| Control | `control` | Database query, DB and blob sizes, free disk in the data dir | Free disk space |
+| Control | `control` | Database query, DB and blob sizes, free disk in the data dir (`warn` under 1 GB, `fail` under 200 MB), blob storage against `ROVERQA_BLOB_QUOTA_GB` (`warn` from 90 %), blob uploads refused (`507`) in the last 10 min, failing periodic tasks | Free disk space, or raise `ROVERQA_BLOB_QUOTA_GB` |
 | Vision | `vision:<endpoint id>` | `/models` reachable, model served, context ≥ 24 576 tokens (`MIN_VISION_CONTEXT_TOKENS`): every run. The paid calls (a chat call that checks for thinking output, a locate probe with the real output cap of 2048 tokens, latency) run on demand and when the endpoint's base URL, model or key reference changes; otherwise at most once an hour (`VISION_PAID_PERIODIC_MS`), or after 10 min when the last probe was not `ok`. A job's vision calls through the endpoint within the hour stand in for the probe. A write to the key's secret (matched by secret name) drops the stored probe. The paid calls are stored as usage records (purpose `health_check`, no project) and show in **Usage** (`health_calls`) and in the day vision-call cap | `vllm serve <MODEL> --max-model-len 32768`; top up a hosted account |
-| Agents | `agents` | Connected agents, heartbeat age; free host slots count as capacity. A job that ended with `Claude CLI not found …` turns the row `fail` until an agent makes a step | Start an agent or add a host; add the Claude CLI to the agent image or set `ROVERQA_CLAUDE_BIN` |
+| Agents | `agents` | Connected agents, heartbeat age (`warn` after 2 intervals); free host slots count as capacity; a running job with no step for 10 min. A job that ended with `Claude CLI not found …` turns the row `fail` until an agent makes a step | Start an agent or add a host; add the Claude CLI to the agent image or set `ROVERQA_CLAUDE_BIN` |
 | Hosts | `hosts` | Enrolled hosts online, free slots; `warn` when some hosts are not online, `fail` when none is | The host's own problem and fix, or the host menu in **Settings → Agents & hosts** |
 | Claude token | `brain` | The token secret is set and valid (one short `claude -p` call, at most every hour, or 10 min on demand, when control has the `claude` CLI; the shipped control image has none, so the row reads "not validated (no claude CLI on control; agents validate it at job start)"). The result is kept per token reference; a write to that secret clears it. A job that fails with `Claude token missing or invalid` turns the row `fail` until a job makes a step or the secret changes. A job stopped by `Claude usage limit reached` or `Claude rate limit or overload` turns it `warn` until the reset (1 h without a reset time, 15 min for an overload) | `claude setup-token`, then replace the secret |
 | Target app | `target:<project id>` | Ready URL answers; reset hook configured | `curl -i <URL>` on an agent host |
@@ -268,9 +270,6 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | `describe_clipping`, `describe_low_contrast`, `check_clipping`, `check_low_contrast` | The describer / a suspect-gate check saw clipped content or hard-to-read text | `vision_cost.ask_clipping_contrast` |
 | `setup_chain_hints`, `preference_toggles` | The brain got the setup-chain hint / toggled a preference | `brain.setup_chain_hints` |
 
-> [!NOTE]
-> A counter appears once the agent change that feeds it is deployed. Until then the setting exists but does nothing.
-
 ### Round A switches
 
 All switches are fields of the global settings (`brain`, `vision_cost`). Defaults favour finding quality: the brain-cost switches are off until measured.
@@ -415,11 +414,11 @@ The app's `client_secret` is not stored.
 | 2 | Personal token | `github.token_ref` resolves. If an app is connected but can't serve the repo, the reason is reported as a note and the health check warns. |
 | 3 | `503 unavailable` | Neither: "no GitHub credentials for …". |
 
-The issue filer still calls a synchronous `resolveSecret(ref)`. While an app is connected, it gets a placeholder, and the filer's fetch swaps it for the real token (repo taken from the request path) right before the request leaves control. After a `401` it re-mints once.
+Every GitHub call for a project (issue filer, test issue, status route, Health check) goes through `client(target)` or `request(target, …)`. The token is resolved right before each request leaves control. After a `401` on an installation token, control mints a new one and sends the request once more.
 
 ### Routes
 
-Outside the `/api/v1` contract (two are redirects from github.com). All need an admin session or an API token.
+Under `/api/github`, not `/api/v1`. The two redirects from github.com (`callback`, `setup`) are not in `API_ROUTES`; the other four are. All need an admin session or an API token.
 
 | Method | Path | What |
 |---|---|---|

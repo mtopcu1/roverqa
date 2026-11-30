@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # FAQ
@@ -73,6 +73,8 @@ Yes, at any window width or zoom level. Dialogs, side sheets and the image viewe
 | Opening | Focus moves into the dialog |
 | Tab, Shift+Tab | Stay inside the dialog until it closes |
 | Esc | Closes it; focus goes back to the button that opened it |
+
+Outside a text field, **L** opens Launch. Speech input or a stray key can trigger it: turn it off in **Settings → Appearance** (**Keyboard shortcut L opens Launch**), per browser.
 
 ## How fresh is the dashboard during a run?
 
