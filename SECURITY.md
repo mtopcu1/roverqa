@@ -41,6 +41,10 @@ Rover QA runs with strong privileges by design. These are documented behaviours,
 
 Problems in those areas still count when they go beyond the documented behaviour, for example a way around the admin password, a secret leaking into logs, screenshots or issues, or an agent token that works for another job.
 
+## Verify a release
+
+Images and release assets are signed keyless with Sigstore and carry SLSA build provenance. To check a release before you run it, follow [docs/security/verify-a-release.md](docs/security/verify-a-release.md).
+
 ## Past reviews
 
 | Date | Report |
@@ -51,4 +55,4 @@ Problems in those areas still count when they go beyond the documented behaviour
 
 - Set a long random `ROVERQA_ADMIN_PASSWORD` and `ROVERQA_ENCRYPTION_KEY` (compose refuses to start without them).
 - Keep the published ports on `127.0.0.1` (the default). Reach control over a private network, an SSH tunnel or a TLS reverse proxy.
-- Pin an image version (`ROVERQA_VERSION`) and upgrade when a release fixes a security issue.
+- Pin an image version (`ROVERQA_VERSION`), [verify it](docs/security/verify-a-release.md), and upgrade when a release fixes a security issue.
