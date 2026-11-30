@@ -100,7 +100,7 @@ export function userActionAllowed(action: FindingUserAction, status: FindingStat
 /**
  * Issue severity (docs/issue-format.md): S1 data loss, crash, security or a core flow impossible; S2 a feature broken
  * (workaround exists or not core); S3 wrong but usable (misleading UI, wrong counter, broken layout); S4 cosmetic or
- * wording. Replaces the W1 scale P0-P3 (P0 → S1 … P3 → S4); `severityFromLegacy` maps stored values.
+ * wording. Replaces the W1 scale P0-P3 (P0 → S1 … P3 → S4); migration 0006 rewrote stored values.
  */
 export const SEVERITIES = ['S1', 'S2', 'S3', 'S4'] as const;
 export const Severity = named('Severity', z.enum(SEVERITIES));
@@ -113,13 +113,6 @@ export const SEVERITY_MEANING: Record<Severity, string> = {
   S3: 'wrong but usable',
   S4: 'cosmetic or wording',
 };
-
-/** P0-P3 (W1) → S1-S4; S values pass through. */
-export function severityFromLegacy(v: string): Severity | null {
-  const m = /^P([0-3])$/.exec(v);
-  if (m) return SEVERITIES[Number(m[1])]!;
-  return (SEVERITIES as readonly string[]).includes(v) ? (v as Severity) : null;
-}
 
 /**
  * What kind of problem a finding is (docs/findings.md#slow-response-and-no-reaction). `bug`: anything the brain
@@ -451,6 +444,21 @@ export type HypothesisStatus = z.infer<typeof HypothesisStatus>;
  * One entry of a finding's hypothesis log: a candidate path (layer 1 or 2) or a hypothesis (layer 3), why it was
  * tried, and what its replay did. The log is the dataset that shows which extra metadata Rover should record.
  */
+/** Layer 2: a recorded step picked as a cause, with one reason. Shared by the stored hypothesis and the brain's candidate. */
+export const ReproCause = z.object({ step_id: id('step'), reason: z.string() });
+/** Layer 3: a setup action and where it goes (`before_step_id` null = right before the trigger). */
+export const ReproSetupItem = z.object({ before_step_id: id('step').nullable(), action: SetupAction });
+/** What a repro cause analysis cost and how much it shortened the path. */
+export const ReproMetrics = z.object({
+  /** Repro attempts run for the analysis (all candidates). */
+  replays: z.number().int().nonnegative(),
+  /** Brain analysis calls (layer 2 and 3). */
+  analyses: z.number().int().nonnegative(),
+  /** Steps in the full recorded path and in the short path. */
+  steps_before: z.number().int().nonnegative(),
+  steps_after: z.number().int().nonnegative(),
+});
+
 export const ReproHypothesis = named(
   'ReproHypothesis',
   z.object({
@@ -461,9 +469,9 @@ export const ReproHypothesis = named(
     /** One line: what the candidate claims, e.g. "the counter keeps a task deleted while a search is active". */
     summary: z.string(),
     /** Layer 2: the recorded steps picked as causes, in recorded order, one reason each. */
-    causes: z.array(z.object({ step_id: id('step'), reason: z.string() })).default([]),
+    causes: z.array(ReproCause).default([]),
     /** Layer 3: the setup actions and where they go (`before_step_id` null = right before the trigger). */
-    setup: z.array(z.object({ before_step_id: id('step').nullable(), action: SetupAction })).default([]),
+    setup: z.array(ReproSetupItem).default([]),
     /** The path built for this candidate; [] while not built or when it couldn't be built (see `note`). */
     path: z.array(ReproStep),
     status: HypothesisStatus,
@@ -518,15 +526,7 @@ export const ReproAnalysis = named(
      */
     full_path: z.array(ReproStep),
     hypotheses: z.array(ReproHypothesis),
-    metrics: z.object({
-      /** Repro attempts run for the analysis (all candidates). */
-      replays: z.number().int().nonnegative(),
-      /** Brain analysis calls (layer 2 and 3). */
-      analyses: z.number().int().nonnegative(),
-      /** Steps in the full recorded path and in the short path. */
-      steps_before: z.number().int().nonnegative(),
-      steps_after: z.number().int().nonnegative(),
-    }),
+    metrics: ReproMetrics,
     note: z.string().nullable(),
     started_at: Timestamp,
     ended_at: Timestamp.nullable(),
