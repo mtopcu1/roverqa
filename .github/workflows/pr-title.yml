@@ -52,6 +52,7 @@ jobs:
             docs
             ci
             e2e
+            site
             deps
             release
           # No subjectPattern: summaries are plain sentences, so any case is fine (the action has no case rule

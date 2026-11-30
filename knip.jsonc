@@ -5,7 +5,8 @@
   "include": ["files", "dependencies", "unlisted"],
   // The sample app is a separate npm project, not a workspace.
   // .dependency-cruiser.cjs is read by dependency-cruiser through pnpm dlx (pnpm gate:deps), not imported.
-  "ignore": ["examples/**", ".dependency-cruiser.cjs"],
+  // site/ is the static landing page: the browser loads main.js with a <script> tag, nothing imports it.
+  "ignore": ["examples/**", ".dependency-cruiser.cjs", "site/**"],
   "workspaces": {
     ".": {
       "entry": ["scripts/**/*.{ts,mjs}", "stryker/**/*.mjs"],
