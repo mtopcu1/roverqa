@@ -15,7 +15,7 @@ import {
   userActionAllowed,
 } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HashEmbedder, TableEmbedder } from '../src/embedder/index.js';
+import { HashEmbedder } from '../src/embedder/index.js';
 import { noopFindingsFlow } from '../src/findings/findings.js';
 import { evaluateGate } from '../src/findings/gate.js';
 import { matchKnownLimit } from '../src/findings/known-limits.js';
@@ -42,6 +42,7 @@ import { filingNote, IssueFiler, withNote } from '../src/github/filer.js';
 import { ManualClock } from '../src/util/clock.js';
 import { ControlError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
+import { TableEmbedder } from './helpers/embedder.js';
 import { fixtures, seedParents } from './helpers/env.js';
 import { GitHubMock } from './helpers/github-mock.js';
 

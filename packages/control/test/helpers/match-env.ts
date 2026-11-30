@@ -1,8 +1,9 @@
 // A map engine on the table embedder, and observations whose embedding the test chooses (cosine to e0).
 import { type IdentityKey, projectKeyContext, type ScreenObservation } from '@roverqa/shared';
-import { normalise, TableEmbedder } from '../../src/embedder/index.js';
+import { normalise } from '../../src/embedder/index.js';
 import { MapEngine, type MapEngineDeps } from '../../src/map/engine.js';
 import { deriveCanonicalText, deriveIdentityKey } from '../../src/memory/identity.js';
+import { TableEmbedder } from './embedder.js';
 import { fixtures, mapEnv, seedParents } from './env.js';
 
 /** No project name: nothing in the area is the app's own name. */

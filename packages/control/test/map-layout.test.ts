@@ -3,10 +3,11 @@
 // the layout key (structure without title or content) keeps it on the board. Plus the one-time merge for old maps.
 import { projectKeyContext, type ScreenDescription, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { normalise, TableEmbedder } from '../src/embedder/index.js';
+import { normalise } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
 import { MatchState } from '../src/map/state.js';
-import { deriveCanonicalText, deriveIdentityKey, deriveLayoutKey, layoutVariant } from '../src/memory/identity.js';
+import { deriveCanonicalText, deriveIdentityKey, deriveLayoutKey } from '../src/memory/identity.js';
+import { TableEmbedder } from './helpers/embedder.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 
 /** No project name: nothing in the area is the app's own name. */
@@ -99,8 +100,6 @@ describe('layout key: filtered and query variants are one screen', () => {
     expect(deriveLayoutKey(settings('Profile'), deriveIdentityKey(settings('Profile'), NO_APP))).toBeNull();
     // Too thin to vouch for identity.
     expect(deriveLayoutKey({ ...a, primary_controls: [], elements: [] }, key)).toBeNull();
-    expect(layoutVariant(a, board('Board'))).toBe('Website redesign');
-    expect(layoutVariant(board('board'), board('Board'))).toBeNull();
   });
 
   it('the board filtered to another project joins the board instead of becoming "Board › Dashboard (2)"', async () => {

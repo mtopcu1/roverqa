@@ -60,12 +60,6 @@ export interface SteeringOptions {
   metrics_ttl_ms?: number;
 }
 
-/** Element candidates of one screen with their outcome history (spec §21 point 1). */
-export interface ScreenElements {
-  screen_id: string;
-  elements: FrontierElement[];
-}
-
 export class Steering {
   private readonly cfg: FrontierConfig;
   private readonly freeEvery: number;
