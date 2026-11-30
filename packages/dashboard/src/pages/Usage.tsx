@@ -43,6 +43,9 @@ const tickTime = (bucket: 'hour' | 'day') => (t: number) => {
     : `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })}`;
 };
 
+/** The persona chart: one horizontal bar group per persona. */
+const PERSONA_BARS = { layout: 'vertical', barCategoryGap: '30%', margin: { top: 8, right: 16, bottom: 0, left: 8 }, barGap: 2 } as const;
+
 export function Usage() {
   const projectId = useProjectId();
   const runList = useQ('listRuns', projectId ? { params: { project_id: projectId }, query: { limit: 200 } } : null);
@@ -100,7 +103,7 @@ export function Usage() {
             {account.length ? (
               <div className="chart-box">
                 <ResponsiveContainer>
-                  <LineChart data={account} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                  <LineChart data={account} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} title="Account usage">
                     {GRID}
                     <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
                     <YAxis domain={[0, 100]} unit="%" {...AXIS} />
@@ -139,7 +142,7 @@ export function Usage() {
           >
             <div className="chart-box">
               <ResponsiveContainer>
-                <BarChart data={buckets} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+                <BarChart data={buckets} margin={{ top: 8, right: 8, bottom: 0, left: -8 }} title="Rover's share of brain tokens">
                   {GRID}
                   <XAxis dataKey="t" type="number" scale="time" domain={[from, to]} tickFormatter={tickTime(r.bucket)} {...AXIS} />
                   <YAxis tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
@@ -169,7 +172,7 @@ export function Usage() {
             {burn.length ? (
               <div className="chart-box">
                 <ResponsiveContainer>
-                  <LineChart data={burn} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                  <LineChart data={burn} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} title="Burn rate, 7-day window">
                     {GRID}
                     <XAxis
                       dataKey="t"
@@ -223,13 +226,7 @@ export function Usage() {
             {persona.length ? (
               <div className="chart-box">
                 <ResponsiveContainer>
-                  <BarChart
-                    data={persona}
-                    layout="vertical"
-                    barCategoryGap="30%"
-                    margin={{ top: 8, right: 16, bottom: 0, left: 8 }}
-                    barGap={2}
-                  >
+                  <BarChart data={persona} {...PERSONA_BARS} title="Usage per persona">
                     <CartesianGrid stroke="var(--border-default)" strokeDasharray="2 4" horizontal={false} />
                     <XAxis type="number" tickFormatter={(v) => fmtTokens(v)} {...AXIS} />
                     <YAxis type="category" dataKey="name" width={150} {...AXIS} stroke="var(--text-secondary)" />
