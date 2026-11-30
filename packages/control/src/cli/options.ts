@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { ControlConfig } from '@roverqa/shared';
+import { type ControlConfig, errorMessage } from '@roverqa/shared';
 import type { ControlOptions } from '../context.js';
 import { HashEmbedder } from '../embedder/index.js';
 import { StartupError, UsageError } from '../util/errors.js';
@@ -49,7 +49,7 @@ export function controlOptions(values: Record<string, string | boolean | undefin
     try {
       config = JSON.parse(readFileSync(file, 'utf8'));
     } catch (e) {
-      throw new StartupError(`config file ${file} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+      throw new StartupError(`config file ${file} is not valid JSON: ${errorMessage(e)}`);
     }
   }
   const env = process.env;
