@@ -134,7 +134,9 @@ async function flushAndClose(
 
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log('warn', m));
-  const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token, fetch, (m) => o.log('warn', m));
+  const blobs = new BlobUploader(o.agent.buffer_dir, o.agent.control_url, o.token, fetch, (m) => o.log('warn', m), {
+    maxBytes: o.agent.max_buffer_mb * 1024 * 1024,
+  });
   let job: JobRunner | null = null;
   let hb: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null } = {
     sessionId: null,
