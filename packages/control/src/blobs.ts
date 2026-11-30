@@ -1,5 +1,5 @@
 // Content-addressed blob store (decision D9/P5): files under <data_dir>/blobs/<aa>/<sha256>, indexed in `blobs`.
-import { existsSync, mkdirSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ImageRef, imageSize, imageWithinLimits, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
@@ -7,6 +7,7 @@ import { one, type RowOf } from './store/rows.js';
 import type { Clock } from './util/clock.js';
 import { badRequest, ControlError } from './util/errors.js';
 import { sha256Hex } from './util/ids.js';
+import { isDiskFull } from './util/periodic.js';
 
 export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
@@ -75,6 +76,18 @@ export class BlobStore {
       : null;
   }
 
+  /** A failed file write as an API error: a full disk is a 507 like the room checks (and shows on Health). */
+  private writeFailed(e: unknown): ControlError {
+    const code = e instanceof Error && 'code' in e && typeof e.code === 'string' ? e.code : null;
+    const message = e instanceof Error ? e.message : String(e);
+    if (isDiskFull(code, message)) {
+      const msg = `disk is full: could not store the blob (${code ?? message}). Free space on the data volume or move the data dir to a bigger disk`;
+      this.refused = { at: this.clock.now().toISOString(), message: msg };
+      return new ControlError('unavailable', msg, undefined, 507);
+    }
+    return new ControlError('internal', `could not store the blob (${code ?? message})`);
+  }
+
   path(sha: string): string {
     return join(this.dir, sha.slice(0, 2), sha);
   }
@@ -114,13 +127,29 @@ export class BlobStore {
     const p = this.path(sha);
     mkdirSync(join(this.dir, sha.slice(0, 2)), { recursive: true });
     const tmp = `${p}.${process.pid}.tmp`;
-    writeFileSync(tmp, data);
-    renameSync(tmp, p);
+    try {
+      writeSynced(tmp, data);
+      renameSync(tmp, p);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw this.writeFailed(e);
+    }
     this.db
       .prepare('INSERT OR REPLACE INTO blobs (sha256, mime, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(sha, kind, data.length, dims?.width ?? null, dims?.height ?? null, this.clock.now().toISOString());
     this.storedBytes += data.length - prev;
     this.refused = null;
     return { stored: true, image };
+  }
+}
+
+/** Write a file and flush it to disk, so a crash after the rename can't leave a named blob with missing bytes. */
+function writeSynced(path: string, data: Buffer): void {
+  const fd = openSync(path, 'w');
+  try {
+    writeFileSync(fd, data);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
