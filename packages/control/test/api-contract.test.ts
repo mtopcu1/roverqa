@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { sharedFixturesDir } from '../src/fixtures.js';
 import { seedFixtures } from '../src/seed.js';
-import { testControl } from './helpers/control.js';
+import { sessionCookie, testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 
 type T = ReturnType<typeof testControl>;
@@ -49,7 +49,7 @@ describe('API contract', () => {
     expect(ApiError.parse(await anon.json()).error.details).toEqual({ first_start: true });
     const login = await t.app.request('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password: 'pw-1' }),
+      body: JSON.stringify({ password: 'first-password' }),
       headers: { 'content-type': 'application/json' },
     });
     covered.add('login');
@@ -66,18 +66,28 @@ describe('API contract', () => {
       body: { current_password: 'wrong', new_password: 'pw-2-long-enough' },
       expect: 403,
     });
-    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'short' }, expect: 400 });
-    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'pw-1', new_password: 'pw-2-long-enough' } });
-    expect(await op('logoutAll', '/api/v1/auth/logout-all')).toEqual({ ok: true, signed_out: 0 });
+    await op('changePassword', '/api/v1/auth/password', {
+      body: { current_password: 'first-password', new_password: 'short' },
+      expect: 400,
+    });
+    await op('changePassword', '/api/v1/auth/password', { body: { current_password: 'first-password', new_password: 'pw-2-long-enough' } });
+    // Signing everyone out needs the session (an API token gets 403).
+    await op('logoutAll', '/api/v1/auth/logout-all', { expect: 403 });
+    const session = { authorization: '', cookie: sessionCookie(t.ctl, 'pw-2-long-enough') };
+    expect(await op('logoutAll', '/api/v1/auth/logout-all', { headers: session })).toEqual({ ok: true, signed_out: 1 });
   });
 
   it('tokens', async () => {
-    const created = await op('createToken', '/api/v1/tokens', { body: { name: 'ci', scope: 'api' } });
+    // Creating and revoking tokens needs the session (an API token gets 403); listing works with either.
+    const session = { authorization: '', cookie: sessionCookie(t.ctl, 'pw-2-long-enough') };
+    await op('createToken', '/api/v1/tokens', { body: { name: 'ci', scope: 'api' }, expect: 403 });
+    const created = await op('createToken', '/api/v1/tokens', { body: { name: 'ci', scope: 'api' }, headers: session });
     expect(created.secret).toMatch(/^rqk_/);
     expect((await op('listTokens', '/api/v1/tokens')).map((x: { id: string }) => x.id)).toContain(created.token.id);
-    await op('revokeToken', `/api/v1/tokens/${created.token.id}`);
+    await op('revokeToken', `/api/v1/tokens/${created.token.id}`, { expect: 403 });
+    await op('revokeToken', `/api/v1/tokens/${created.token.id}`, { headers: session });
     await op('getMe', '/api/v1/auth/me', { headers: { authorization: `Bearer ${created.secret}` }, expect: 401 });
-    await op('revokeToken', '/api/v1/tokens/tok_doesnotexist', { expect: 404 });
+    await op('revokeToken', '/api/v1/tokens/tok_doesnotexist', { headers: session, expect: 404 });
   });
 
   it('projects, personas, credentials', async () => {

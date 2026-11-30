@@ -4,7 +4,6 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { getConnInfo } from '@hono/node-server/conninfo';
 import { API_PREFIX, API_ROUTES, type ApiHandlerTable, type ApiRoute, parseStrict } from '@roverqa/shared';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -20,6 +19,7 @@ import { BODY_LIMITS, readBody } from './body.js';
 import { csrfGuard } from './csrf.js';
 import { mountGitHubApp } from './github-app.js';
 import { handlers } from './handlers.js';
+import { clientAddress } from './peer.js';
 
 /** What the server adds to every parsed request. */
 export interface ReqContext {
@@ -90,15 +90,6 @@ function requestLog(ctl: Control) {
     full.lastAt = now;
     full.repeats = 0;
   };
-}
-
-/** The peer of the TCP connection (a reverse proxy's address when there is one); null in-process (tests). */
-function clientAddress(c: Context): string | null {
-  try {
-    return getConnInfo(c).remote.address ?? null;
-  } catch {
-    return null;
-  }
 }
 
 function errorResponse(c: Context, e: unknown, log: Control['log']): Response {

@@ -4,7 +4,7 @@ import { type AgentSession, CloseCode, type ControlMessage, type ScreenObservati
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sharedFixturesDir } from '../src/fixtures.js';
 import { FakeAgent } from './fake-agent.js';
-import { appPerAgent, serverControl } from './helpers/control.js';
+import { appPerAgent, serverControl, sessionCookie } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 
 type Srv = Awaited<ReturnType<typeof serverControl>>;
@@ -269,7 +269,12 @@ describe('agent WebSocket: handshake', () => {
     const agent = new FakeAgent({ url: srv.url, token: secret });
     expect((await agent.connect()).type).toBe('welcome');
     const closed = agent.waitClose();
-    expect((await api('DELETE', `/api/v1/tokens/${token.id}`)).status).toBe(200);
+    // Revoking needs the dashboard session (an API token can't revoke tokens).
+    const revoke = await fetch(`${srv.url}/api/v1/tokens/${token.id}`, {
+      method: 'DELETE',
+      headers: { cookie: sessionCookie(srv.control), 'content-type': 'application/json' },
+    });
+    expect(revoke.status).toBe(200);
     expect(await closed).toBe(CloseCode.revoked);
   });
 
