@@ -1,6 +1,6 @@
 {
   "name": "@roverqa/dashboard",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Rover QA dashboard (React + Vite), served by control. Runs standalone on the sample dataset with --mode fixtures.",
