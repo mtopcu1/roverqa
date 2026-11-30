@@ -47,8 +47,4 @@ export class RecentShots<T> {
     const [hit] = this.items.splice(i, 1);
     this.items.unshift({ img: hit!.img, value: update(hit!.value) });
   }
-
-  clear(): void {
-    this.items.length = 0;
-  }
 }

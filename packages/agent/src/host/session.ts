@@ -1013,7 +1013,8 @@ export class SessionHost {
       const last = await this.act(hop.action, 'route_to', hop.to_screen_id, {
         expect: { kind: 'screen', screenId: hop.to_screen_id, name },
         replay: hop.replay.length ? hop.replay : null,
-        cheapCheck: final ? null : { screenId: hop.to_screen_id, name },
+        // vision_cost.skip_on_route_prediction off: every stop is described, never confirmed by the yes/no shortcut.
+        cheapCheck: final || !this.ctx.cost.skip_on_route_prediction ? null : { screenId: hop.to_screen_id, name },
       });
       // Refused before acting (a credential off the sign-in form): nothing happened, so no edge is broken.
       if (last.rejected) return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: last.screen };
