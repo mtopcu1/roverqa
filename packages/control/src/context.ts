@@ -38,6 +38,7 @@ import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
 import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
+import type { VisualPool } from './map/visual-pool.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
 import { AppInstances } from './runs/app-instances.js';
@@ -89,6 +90,8 @@ export interface ControlOptions {
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
   validateClaudeToken?: ClaudeTokenValidator;
+  /** Where the map decodes screenshots (`MapEngineDeps.visualPool`); default: its own worker pool. Tests share one. */
+  visualPool?: VisualPool;
 }
 
 export class Control {
@@ -176,15 +179,7 @@ export class Control {
       redactor: this.redactor,
     });
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts, env));
-    this.map = new MapEngine({
-      db: this.db,
-      embedder: this.embedder,
-      clock: this.clock,
-      bus: this.bus,
-      embedderConfig: () => this.settings.get().embedder,
-      readImage: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
-      log: (msg) => this.log('warn', msg),
-    });
+    this.map = this.mapEngine(opts.visualPool);
     this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
@@ -402,6 +397,20 @@ export class Control {
       }, everyMs),
     );
     this.timers.at(-1)?.unref?.();
+  }
+
+  /** The screen map, reading screenshots from the blob store (built in the constructor, after `blobs`). */
+  private mapEngine(visualPool: VisualPool | undefined): MapEngine {
+    return new MapEngine({
+      db: this.db,
+      embedder: this.embedder,
+      clock: this.clock,
+      bus: this.bus,
+      embedderConfig: () => this.settings.get().embedder,
+      readImage: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+      log: (msg) => this.log('warn', msg),
+      visualPool,
+    });
   }
 
   private every(task: string, ms: number, fn: () => unknown): void {
