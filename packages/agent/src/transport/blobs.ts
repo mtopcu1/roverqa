@@ -1,19 +1,13 @@
 // Blob upload over HTTPS (decision P5): content-addressed, idempotent PUTs. Blobs wait on disk until uploaded, so
 // screenshots taken while control is unreachable are uploaded later (principle 6: evidence is never lost).
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AGENT_BLOB_PATH, errorMessage } from '@roverqa/shared';
+import { sha256Hex } from '../image/png.js';
 
 const EXT_BY_MIME: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const MIME_BY_EXT: Record<string, string> = Object.fromEntries(Object.entries(EXT_BY_MIME).map(([m, e]) => [e, m]));
 const BLOB_NAME = /^([0-9a-f]{64})\.(\w+)$/;
-
-/**
- * A 4xx that retrying can't fix (malformed, too large, wrong type). 401/403 (token), 408 (timeout) and 429 (busy)
- * can pass, so those blobs stay for a later pass.
- */
-const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 
 export interface BlobUploaderOptions {
   /** One PUT may take this long before it is abandoned and retried on a later pass (default 60 s). */
@@ -22,6 +16,10 @@ export interface BlobUploaderOptions {
   retryMs?: number;
 }
 
+/**
+ * A 4xx that retrying can't fix (malformed, too large, wrong type). 401/403 (token), 408 (timeout) and 429 (busy)
+ * can pass, so those blobs stay for a later pass.
+ */
 const refusedForGood = (status: number): boolean => status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status);
 
 export class BlobUploader {
@@ -62,7 +60,7 @@ export class BlobUploader {
    */
   store(sha: string, bytes: Buffer, mime = 'image/png'): void {
     const file = path.join(this.dir, `${sha}.${EXT_BY_MIME[mime] ?? 'bin'}`);
-    if (existsSync(file) && sha256(readFileSync(file)) === sha) return;
+    if (existsSync(file) && sha256Hex(readFileSync(file)) === sha) return;
     const tmp = path.join(this.dir, `.${sha}.${process.pid}.tmp`);
     writeFileSync(tmp, bytes);
     renameSync(tmp, file);
@@ -114,7 +112,7 @@ export class BlobUploader {
       const file = path.join(this.dir, name);
       const url = this.controlUrl.replace(/\/$/, '') + AGENT_BLOB_PATH.replace('{sha256}', sha);
       const body = readFileSync(file);
-      if (sha256(body) !== sha) {
+      if (sha256Hex(body) !== sha) {
         // Torn on disk (a crash before atomic writes, a bad disk): control would refuse it anyway.
         this.log(`blob ${sha} on disk doesn't match its hash; moved to ${this.rejectedDir}`);
         this.setAside(file, name);
