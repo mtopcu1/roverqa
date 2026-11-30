@@ -105,7 +105,10 @@ export function Dot({ tone }: { tone: Tone }) {
   return <span className={`dot ${cls}`} />;
 }
 
-/** Copies `text`; says "Copied" for two seconds. Says "Copy failed" when the clipboard is blocked. */
+/**
+ * Copies `text`; says "Copied" for two seconds. Says "Copy failed" when the clipboard is blocked. A focused button's new
+ * name is often not read, so the outcome also goes to a status region.
+ */
 export function CopyButton({ text, label = 'Copy', className = 'btn sm' }: { text: string; label?: string; className?: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
@@ -113,19 +116,25 @@ export function CopyButton({ text, label = 'Copy', className = 'btn sm' }: { tex
     const t = setTimeout(() => setState('idle'), 2000);
     return () => clearTimeout(t);
   }, [state]);
+  const outcome = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : '';
   return (
-    <button
-      type="button"
-      className={className}
-      onClick={() =>
-        navigator.clipboard?.writeText(text).then(
-          () => setState('copied'),
-          () => setState('failed'),
-        ) ?? setState('failed')
-      }
-    >
-      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : label}
-    </button>
+    <>
+      <button
+        type="button"
+        className={className}
+        onClick={() =>
+          navigator.clipboard?.writeText(text).then(
+            () => setState('copied'),
+            () => setState('failed'),
+          ) ?? setState('failed')
+        }
+      >
+        {outcome || label}
+      </button>
+      <span className="sr-only" role="status">
+        {outcome}
+      </span>
+    </>
   );
 }
 

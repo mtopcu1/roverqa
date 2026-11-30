@@ -2331,9 +2331,9 @@ button.finding-row.selected {
   border-color: var(--accent-default);
   background: var(--accent-subtle);
 }
-.type-card:focus-within {
-  outline: 2px solid var(--border-strong);
-  outline-offset: 1px;
+.type-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent-default);
+  outline-offset: 2px;
 }
 .type-cards:disabled .type-card {
   cursor: default;

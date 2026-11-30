@@ -162,7 +162,7 @@ export function VisionEndpointCard({
         {ep.max_context_tokens < MIN_VISION_CONTEXT_TOKENS && (
           <div className="notice danger">Context below {MIN_VISION_CONTEXT_TOKENS} tokens overflows on Midscene re-planning.</div>
         )}
-        {h && <LastTest health={h} />}
+        <div role="status">{h && <LastTest health={h} />}</div>
         <ErrorNote error={save.error ?? health.error} />
         <div className="row section-actions">
           {saved ? (
@@ -186,7 +186,7 @@ export function VisionEndpointCard({
   );
 }
 
-/** The result of the endpoint's last "Test connection". */
+/** The result of the endpoint's last "Test connection", inside an always-present status region so a new one is read out. */
 function LastTest({ health: h }: { health: Parameters<typeof visionTestItems>[0] }) {
   return (
     <div className="last-test" data-testid="vision-test">

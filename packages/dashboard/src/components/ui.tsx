@@ -156,10 +156,10 @@ export function QueryState({ q, what, children }: { q: QueryLike | readonly Quer
   );
 }
 
-export function ErrorNote({ error }: { error: unknown }) {
+export function ErrorNote({ error, className }: { error: unknown; className?: string }) {
   if (!error) return null;
   return (
-    <div className="notice danger" role="alert">
+    <div className={`notice danger${className ? ` ${className}` : ''}`} role="alert">
       {errorText(error)}
     </div>
   );

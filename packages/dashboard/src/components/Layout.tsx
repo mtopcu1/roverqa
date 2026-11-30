@@ -4,6 +4,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useStat
 import { Link, Navigate, NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { useApiCtx, useQ } from '../data/hooks.js';
 import { healthHeadline, healthTone } from '../data/settings-view.js';
+import { useShortcuts } from '../data/shortcuts.js';
 import { BrandLockup } from './Brand.js';
 import { CapacityStrip } from './launch/Capacity.js';
 import { LaunchSheet } from './launch/LaunchSheet.js';
@@ -109,11 +110,13 @@ function MenuFocus({ box, onClose }: { box: RefObject<HTMLElement | null>; onClo
   return null;
 }
 
-/** Sidebar: the Launch button (shortcut `L` anywhere, not while typing) and the agent slots of the hosts. */
+/** Sidebar: the Launch button (shortcut `L` anywhere, not while typing, unless turned off) and the hosts' agent slots. */
 function LaunchButton() {
   const open = useOpenLaunch();
   const { projectId } = useApiCtx();
+  const [shortcuts] = useShortcuts();
   useEffect(() => {
+    if (!shortcuts) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'l' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTyping(e.target)) return;
       if (document.querySelector('[role="dialog"]') || !projectId) return;
@@ -122,13 +125,13 @@ function LaunchButton() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, projectId]);
+  }, [open, projectId, shortcuts]);
   return (
     <div className="launch-block">
       {projectId ? (
         <button type="button" className="launch-btn" onClick={() => open()} data-testid="launch-button">
           <span>▶ Launch</span>
-          <kbd aria-label="shortcut L">L</kbd>
+          {shortcuts && <kbd aria-label="shortcut L">L</kbd>}
         </button>
       ) : (
         // Nothing to launch without a project: the first step is to create one.

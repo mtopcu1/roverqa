@@ -1,11 +1,13 @@
-// Settings › Appearance: the colour theme, one card per theme with a mini dashboard drawn in that theme's tokens.
+// Settings › Appearance: the colour theme (one card per theme, a mini dashboard drawn in its tokens) and the L shortcut.
 // The choice is stored in this browser only (localStorage), not in control.
 import { RoverMark } from '../../components/Brand.js';
+import { useShortcuts } from '../../data/shortcuts.js';
 import { THEMES, type ThemeId, useTheme } from '../../theme/theme.js';
 import { Section, SettingsPage } from './common.js';
 
 export function AppearanceSection() {
   const [theme, setTheme] = useTheme();
+  const [shortcuts, setShortcuts] = useShortcuts();
   return (
     <SettingsPage section="appearance" sub="How the dashboard looks in this browser.">
       <Section title="Theme" testId="theme-picker">
@@ -33,6 +35,13 @@ export function AppearanceSection() {
             </label>
           ))}
         </div>
+      </Section>
+      <Section title="Keyboard shortcuts" testId="shortcuts">
+        <label className="row">
+          <input type="checkbox" checked={shortcuts} onChange={(e) => setShortcuts(e.target.checked)} />
+          Keyboard shortcut L opens Launch
+        </label>
+        <p className="secondary">A single key, so speech input or a stray key press can trigger it. Stored in this browser only.</p>
       </Section>
     </SettingsPage>
   );
