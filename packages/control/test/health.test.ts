@@ -888,7 +888,7 @@ describe('GitHub check', () => {
       status: 'fail',
       detail: 'personal token secret:GITHUB_TOKEN: token rejected (invalid or expired)',
     });
-    expect((await checkGitHub(rejected.deps, p())).fix).toContain('Replace the secret GITHUB_TOKEN in Settings → Secrets');
+    expect((await checkGitHub(rejected.deps, p())).fix).toContain('replace the secret GITHUB_TOKEN in Settings → Secrets');
   });
 
   it('an env: token ref is fixed in control environment, not in Settings → Secrets', async () => {

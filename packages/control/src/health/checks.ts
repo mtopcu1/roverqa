@@ -13,7 +13,7 @@ import {
   type VisionEndpoint,
 } from '@roverqa/shared';
 import { type BlobRoom, fmtBytes } from '../blobs.js';
-import { secretName } from '../credentials/refs.js';
+import { byRefSource, secretName } from '../credentials/refs.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
@@ -422,16 +422,14 @@ async function visionLocatePart(
 
 // ------------------------------------------------------------------------------------------- agents
 
-// The probe lives below checkVision so the docs generator lists its fix hints under that check.
+// The probe and the key fixes (a secret: or env: key) live below checkVision: the docs list their hints under it.
 export type ModelsProbe =
   | { ok: true; context: number | null; latency_ms: number }
   | { ok: false; reachable: boolean; latency_ms: number | null; detail: string; fix: string };
 
 const KEY_FIX = (name: string) => `Replace the secret ${name} in Settings → Secrets with a valid key`;
 const ENV_KEY_FIX = (name: string) => `Set ${name} in control's environment and restart control, or switch the ref to secret:${name}`;
-/** A rejected key: a `secret:` ref is replaced in Settings → Secrets, an `env:` ref only in control's environment. */
-const keyFix = (ref: string) => (parseSecretRef(ref)?.source === 'env' ? ENV_KEY_FIX(ref.slice(4)) : KEY_FIX(ref.replace(/^secret:/, '')));
-
+const keyFix = (ref: string) => byRefSource(ref, { secret: (n) => KEY_FIX(n), env: (n) => ENV_KEY_FIX(n) });
 /**
  * `GET <base>/models` with the endpoint's API key (resolved by the caller through the secret store): reachable,
  * key accepted, model served, its context length. Shared by the vision health check and Settings → Vision **Test**.
@@ -694,8 +692,9 @@ export async function checkTarget(d: CheckDeps, p: ProjectConfig): Promise<Check
 
 // ------------------------------------------------------------------------------------------- GitHub
 
-const TOKEN_FIX = (repo: string, ref: string) =>
-  `Connect GitHub in Settings → GitHub & issues, or create a fine-grained token for ${repo} with Issues: read/write and Contents: read/write. ${keyFix(ref)}`;
+const NEW_TOKEN = 'Connect GitHub in Settings → GitHub & issues, or create a fine-grained token with Issues and Contents: read/write';
+const TOKEN_FIX = (name: string) => `${NEW_TOKEN} on the issue repo, then replace the secret ${name} in Settings → Secrets with it`;
+const ENV_TOKEN_FIX = (name: string) => `${NEW_TOKEN} on the issue repo, then set ${name} in control's environment and restart control`;
 const APP_FIX = (slug: string, repo: string) =>
   `Install the app on ${repo} (https://github.com/apps/${slug}/installations/new) and allow Issues: write, Contents: write; or Reconnect in Settings → GitHub & issues`;
 /** Installation permissions the app needs (docs/github.md). */
@@ -703,14 +702,15 @@ const APP_NEEDS: Record<string, 'read' | 'write'> = { issues: 'write', contents:
 
 export async function checkGitHub(d: CheckDeps, p: ProjectConfig): Promise<CheckResult> {
   const gh = p.github!;
+  const tokenFix = byRefSource(gh.token_ref, { secret: (n) => TOKEN_FIX(n), env: (n) => ENV_TOKEN_FIX(n) });
   let auth: GitHubAuth;
   try {
     auth = await d.githubTokens.getGitHubToken(p);
   } catch (e) {
     const app = d.githubTokens.app();
-    return { status: 'fail', detail: errText(e), metric: null, fix: app ? APP_FIX(app.slug, gh.repo) : TOKEN_FIX(gh.repo, gh.token_ref) };
+    return { status: 'fail', detail: errText(e), metric: null, fix: app ? APP_FIX(app.slug, gh.repo) : tokenFix };
   }
-  const fix = auth.app ? APP_FIX(auth.app.slug, gh.repo) : TOKEN_FIX(gh.repo, gh.token_ref);
+  const fix = auth.app ? APP_FIX(auth.app.slug, gh.repo) : tokenFix;
   const via = auth.app ? `GitHub App ${auth.app.bot}` : `personal token ${gh.token_ref}`;
   let res: FetchResult;
   try {
