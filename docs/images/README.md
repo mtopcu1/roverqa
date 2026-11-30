@@ -6,7 +6,7 @@ Deeper: [brand.md](../brand.md#demo-images-and-clips) (where they're used, size 
 
 ## The assets
 
-All of them come from a real run on the TaskBoard sample app, with the Mission theme. Clips have no audio. The README and the docs show the stills; each clip is uploaded to GitHub and linked where a `<!-- clip:<NAME> -->` marker sits (next section).
+All of them come from a real run on the TaskBoard sample app, with the Mission theme. Clips have no audio. The README and the docs show the stills, and each clip as a looping GIF that opens the MP4 when clicked ([clips in the docs](#clips-in-the-docs)).
 
 ### Stills (PNG, 1600×900)
 
@@ -27,7 +27,7 @@ All of them come from a real run on the TaskBoard sample app, with the Mission t
 
 ### Clips (MP4 1600×900 at 30 fps, GIF 960 px wide at 12 fps)
 
-Every clip is `demo-<NAME>.mp4` plus `demo-<NAME>.gif`. Its marker in the README and the docs is `<!-- clip:<NAME> -->`.
+Every clip is `demo-<NAME>.mp4` plus `demo-<NAME>.gif`, both committed here.
 
 | `<NAME>` | Shows | Scene |
 |---|---|---|
@@ -43,18 +43,22 @@ Every clip is `demo-<NAME>.mp4` plus `demo-<NAME>.gif`. Its marker in the README
 | `themes` | Settings › Appearance: Mission → Mars → Signal → Terrain, then the Overview | `themes` |
 | `usage` | Usage: the list price, the forecast, 7 days → 30 days, usage per persona | `usage` |
 
-### Clip markers
+### Clips in the docs
 
-GitHub shows no player for a video committed to the repo, so clips go up as attachments:
+GitHub shows no player for a video committed to the repo, so a page shows the clip's GIF inline, looping, and the GIF links to the MP4. In `README.md`:
 
-1. Drag `docs/images/demo-<NAME>.mp4` into a GitHub comment box (any issue or PR); don't post the comment.
-2. Copy the `https://github.com/user-attachments/assets/…` URL it inserts.
-3. Replace the line `<!-- clip:<NAME> -->` with that URL, alone on its line. GitHub turns it into a player.
+```html
+<a href="docs/images/demo-<NAME>.mp4"><img src="docs/images/demo-<NAME>.gif" width="800" alt="Clip: <WHAT_IT_SHOWS>"></a>
+```
 
-The markers sit in `README.md` and in `docs/quickstart.md`, `docs/findings.md`, `docs/personas.md` and `docs/settings.md`. List them (bash, repo root):
+- In `docs/*.md`, the paths are relative: `images/demo-<NAME>.mp4` and `images/demo-<NAME>.gif`.
+- `width="800"` for a clip on its own, `width="400"` for two side by side in a table.
+- `<WHAT_IT_SHOWS>`: one sentence on what the clip shows, for screen readers.
+
+The clips sit in `README.md` and in `docs/quickstart.md`, `docs/findings.md`, `docs/personas.md` and `docs/settings.md`. List them (bash, repo root):
 
 ```bash
-grep -rn -- '<!-- clip:' README.md docs
+grep -rn -- 'images/demo-' README.md docs
 ```
 
 ## How they're made
@@ -93,7 +97,7 @@ flowchart LR
    ROVERQA_URL=<CONTROL_URL> ROVERQA_ADMIN_PASSWORD=<ADMIN_PASSWORD> bash scripts/make-demos.sh themes settings
    ```
 
-4. Look at every still and at a contact sheet of every clip before you commit (next section), then upload the clips and replace the markers ([clip markers](#clip-markers)).
+4. Look at every still and at a contact sheet of every clip before you commit (next section), then commit the stills, the MP4s and the GIFs ([clips in the docs](#clips-in-the-docs)).
 
 | Variable | Default | What |
 |---|---|---|

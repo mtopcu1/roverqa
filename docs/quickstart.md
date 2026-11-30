@@ -110,7 +110,7 @@ flowchart LR
 
    <img src="images/agent-view.png" width="800" alt="Live feed for one agent: the step list, the screenshot after the action and the agent's note on what it saw">
 
-   <!-- clip:agent -->
+   <a href="images/demo-agent.mp4"><img src="images/demo-agent.gif" width="800" alt="Clip: one agent watched live in the Live feed, the Action and After views, an older step, then Follow live"></a>
 
    Without a Claude token, everything up to here works: sign-in, the setup wizard, projects and **Hosts**. A run needs the token: its job fails with `Claude token missing or invalid`, and the **Claude token** row in **Settings → Health** warns.
 
@@ -192,7 +192,7 @@ Press **Launch** in the sidebar (or `L` anywhere outside a text field). A side s
 
 <img src="images/launch.png" width="800" alt="The Launch sheet: a mission in plain text, two personas ticked, and the agent hosts with their free slots">
 
-<!-- clip:launch -->
+<a href="images/demo-launch.mp4"><img src="images/demo-launch.gif" width="800" alt="Clip: Launch, a mission typed in, a second persona ticked, the hosts and their slots, then the new run on Runs"></a>
 
 Then **Launch** (or `Ctrl+Enter`, `⌘+Enter` on a Mac). The run shows up in **Runs**. To repeat a run, press **Run again** on its row: the sheet opens with the same what and who.
 

@@ -14,7 +14,7 @@
 Rover QA runs AI agents that use your web app the way a person does: they look at screenshots and click and type. Claude Code plans what to try; a vision model you choose reads the screen. The agents share a map of the screens they have found. When one hits something that looks like a bug, Rover replays it on a fresh copy of the app. The ones that reproduce become GitHub issues with screenshots and replay steps.
 
 <p align="center">
-  <img src="docs/images/demo-live-feed.gif" width="800" alt="Clip: the dashboard's Live feed while an agent explores the TaskBoard sample app, with the screenshot it acted on, the click it made and what it saw">
+  <a href="docs/images/demo-live-feed.mp4"><img src="docs/images/demo-live-feed.gif" width="800" alt="Clip: the dashboard's Live feed while an agent explores the TaskBoard sample app, with the screenshot it acted on, the click it made and what it saw"></a>
 </p>
 
 > **Status:** early, v0.1, used by one maintainer. Web apps in a browser; Docker Compose or agent hosts on Linux. Expect rough edges.
@@ -36,7 +36,7 @@ Press **Launch**, write a mission or leave it empty to explore, tick the persona
 
 ![The Launch sheet: a mission in plain text, two personas ticked, and the agent hosts with their free slots](docs/images/launch.png)
 
-<!-- clip:launch -->
+<a href="docs/images/demo-launch.mp4"><img src="docs/images/demo-launch.gif" width="800" alt="Clip: Launch, a mission typed in, a second persona ticked, the hosts and their slots, then the new run on Runs"></a>
 
 ### 2. Watch the agent
 
@@ -44,7 +44,7 @@ Press **Launch**, write a mission or leave it empty to explore, tick the persona
 
 ![Live feed for one agent: the step list, the screenshot after the action and the agent's note on what it saw](docs/images/agent-view.png)
 
-<!-- clip:agent -->
+<a href="docs/images/demo-agent.mp4"><img src="docs/images/demo-agent.gif" width="800" alt="Clip: one agent watched live in the Live feed, the Action and After views, an older step, then Follow live"></a>
 
 ### 3. The map grows
 
@@ -52,7 +52,7 @@ The agents share one map of the screens they found and the transitions between t
 
 ![Map page: the screens of the sample app the agents found, joined by the transitions between them](docs/images/map.png)
 
-<!-- clip:map-grows -->
+<a href="docs/images/demo-map-grows.mp4"><img src="docs/images/demo-map-grows.gif" width="800" alt="Clip, time-lapse: the Map page during a run, the screens and transitions the agents found"></a>
 
 ### 4. The queue
 
@@ -60,7 +60,7 @@ The agents share one map of the screens they found and the transitions between t
 
 ![Queue page: running and queued repro jobs with their stage, layer and attempt](docs/images/queue.png)
 
-<!-- clip:queue -->
+<a href="docs/images/demo-queue.mp4"><img src="docs/images/demo-queue.gif" width="800" alt="Clip: the Queue page, repro jobs running now and the ones waiting, row by row"></a>
 
 ### 5. A finding with its repro layers
 
@@ -68,7 +68,7 @@ Each suspect is replayed on a fresh app, 3 attempts per layer, and the finding s
 
 ![A confirmed finding: its repro layer badge, the short repro path and the full recorded path below it](docs/images/finding-repro.png)
 
-<!-- clip:repro -->
+<a href="docs/images/demo-repro.mp4"><img src="docs/images/demo-repro.gif" width="800" alt="Clip: a confirmed finding, its repro layer badge and direct path, then the full recorded path opened"></a>
 
 ### 6. The GitHub issue
 
@@ -76,7 +76,7 @@ A confirmed finding becomes a GitHub issue with a summary, the replay steps and 
 
 ![A GitHub issue filed by Rover: summary, replay steps and the evidence screenshots](docs/images/issue.png)
 
-<!-- clip:finding-to-issue -->
+<a href="docs/images/demo-finding-to-issue.mp4"><img src="docs/images/demo-finding-to-issue.gif" width="800" alt="Clip: a filed finding with its lifecycle, then the GitHub issue Rover filed for it"></a>
 
 ### 7. Personas
 
@@ -84,7 +84,7 @@ New projects start with a preset cast of 10 personas, each with its own screen s
 
 ![Personas page: the preset cast as cards with picture, name, style and habits](docs/images/personas.png)
 
-<!-- clip:personas -->
+<a href="docs/images/demo-personas.mp4"><img src="docs/images/demo-personas.gif" width="800" alt="Clip: the persona cards, a habit chip, then one persona's edit sheet, closed without saving"></a>
 
 ### 8. Settings and health
 
@@ -92,7 +92,7 @@ New projects start with a preset cast of 10 personas, each with its own screen s
 
 ![Settings, Health: every check green, from control and the vision model to the target app and GitHub](docs/images/settings-health.png)
 
-<!-- clip:settings -->
+<a href="docs/images/demo-settings.mp4"><img src="docs/images/demo-settings.gif" width="800" alt="Clip: Settings, Health with every check, then Agents & hosts, Add host and copying the join command"></a>
 
 ### 9. Themes
 
@@ -100,7 +100,7 @@ New projects start with a preset cast of 10 personas, each with its own screen s
 
 ![The dashboard in its four themes side by side: Mission, Mars, Signal and Terrain](docs/images/appearance-themes.png)
 
-<!-- clip:themes -->
+<a href="docs/images/demo-themes.mp4"><img src="docs/images/demo-themes.gif" width="800" alt="Clip: Settings, Appearance switching from Mission to Mars, Signal and Terrain, then the Overview"></a>
 
 ### 10. Usage
 
@@ -108,7 +108,7 @@ New projects start with a preset cast of 10 personas, each with its own screen s
 
 ![Usage page: account usage, Rover's share of brain tokens, the burn rate and usage per persona](docs/images/usage.png)
 
-<!-- clip:usage -->
+<a href="docs/images/demo-usage.mp4"><img src="docs/images/demo-usage.gif" width="800" alt="Clip: the Usage page, the list price, the burn-rate forecast, 7 days to 30 days and usage per persona"></a>
 
 All stills and clips, and how to record them again: [docs/images](docs/images/README.md).
 
