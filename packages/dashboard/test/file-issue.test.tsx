@@ -73,6 +73,29 @@ describe('fileIssueHelp', () => {
     expect(hint('not_found').settings).toBe(false);
   });
 
+  it('reads a GitHub answer as a GitHub problem, not as the finding having changed', () => {
+    const msg = 'GitHub: the repository example-org/sample-app is empty (409): push any commit to it, then retry';
+    for (const code of ['conflict', 'unavailable'] as const) {
+      const h = fileIssueHelp(new ApiRequestError(409, code, msg, [], undefined, { github_status: 409 }), true);
+      expect(h.message).toBe(msg);
+      expect(h.hint).not.toMatch(/finding changed/);
+      expect(h.settings).toBe(true);
+    }
+  });
+
+  it('reads a control error as a control error, with its ref, and without Settings', () => {
+    const h = fileIssueHelp(new ApiRequestError(500, 'internal', 'internal error', [], '01REF'), true);
+    expect(h.hint).not.toMatch(/issue repository|finding changed/);
+    expect(h.hint).toMatch(/Control hit an error.*01REF.*control's log/);
+    expect(h.settings).toBe(false);
+  });
+
+  it('reads a proxy error page as control not answering', () => {
+    const h = fileIssueHelp(new ApiRequestError(502, 'network', 'Control did not answer (HTTP 502)'), true);
+    expect(h.hint).toMatch(/Control did not answer/);
+    expect(h.settings).toBe(false);
+  });
+
   it('reads a plain error', () => {
     expect(fileIssueHelp('boom', true).message).toBe('boom');
   });
