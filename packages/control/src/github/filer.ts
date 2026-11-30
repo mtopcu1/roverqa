@@ -14,6 +14,8 @@ import {
   issueView,
   labelColor,
   labelDescription,
+  maskFinding,
+  maskSecrets,
   REPRO_LABELS,
   reproLabel,
   seenAgainComment,
@@ -59,15 +61,15 @@ export class IssueFiler {
     ctx: IssueContext,
   ): Promise<IssueLink> {
     const gh = project.github!;
-    const shown = issueView(f);
-    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${f.title}`);
+    const shown = maskFinding(issueView(f));
+    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${shown.title}`);
     const labels = issueLabels(gh.labels, shown, ctx.area);
     await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
     // A retry after a lost answer (a gateway timeout after GitHub created the issue) finds that issue and brings it up
     // to date instead of opening a second one.
     const existing = await client.findRecentIssue(issueMarker(f));
     if (existing) await client.updateIssue(existing.number, { body: withNote(body, note), labels });
-    const issue = existing ?? (await client.createIssue({ title: issueTitle(f, ctx.screen), body: withNote(body, note), labels }));
+    const issue = existing ?? (await client.createIssue({ title: issueTitle(shown, ctx.screen), body: withNote(body, note), labels }));
     return {
       repo: gh.repo,
       number: issue.number,
@@ -109,7 +111,7 @@ export class IssueFiler {
     layer: string,
     ctx: IssueContext,
   ): Promise<IssueLink | null> {
-    const shown = issueView(f);
+    const shown = maskFinding(issueView(f));
     const current = await client.getIssue(link.number);
     // Our labels for this finding now, plus every label already on the issue except an older repro layer.
     const ours = issueLabels(project.github!.labels, shown, ctx.area);
@@ -124,7 +126,13 @@ export class IssueFiler {
       if (!same) await client.updateIssue(link.number, { body: current.body, labels });
       return null;
     }
-    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: shorter repro path for ${f.id}\n\n${f.title}`);
+    const { sha, body, files } = await this.evidence(
+      project,
+      client,
+      shown,
+      ctx,
+      `rover: shorter repro path for ${f.id}\n\n${shown.title}`,
+    );
     await client.updateIssue(link.number, { body: withNote(body, filingNote(current.body)), labels });
     const a = shown.repro_analysis!;
     await client.comment(
@@ -177,9 +185,9 @@ export class IssueFiler {
   }
 }
 
-/** The filing note goes as a quote right above the first collapsed section. */
+/** The filing note goes as a quote right above the first collapsed section, masked like the rest of the issue. */
 export function withNote(body: string, note: string | null): string {
-  return note ? body.replace('\n<details>', `\n> ${note.replace(/\n/g, '\n> ')}\n\n<details>`) : body;
+  return note ? body.replace('\n<details>', `\n> ${maskSecrets(note).replace(/\n/g, '\n> ')}\n\n<details>`) : body;
 }
 
 /**
