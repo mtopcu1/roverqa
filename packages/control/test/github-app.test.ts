@@ -26,7 +26,7 @@ async function setup() {
   const login = async () => {
     const r = await app.request('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password: 'pw-123456' }),
+      body: JSON.stringify({ password: 'pw-123456-long' }),
       headers: { 'content-type': 'application/json' },
     });
     return r.headers.get('set-cookie')!.split(';')[0]!;
