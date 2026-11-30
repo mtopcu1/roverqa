@@ -190,7 +190,7 @@ Press **Launch** in the sidebar (or `L` anywhere outside a text field). A side s
 
 <a href="images/demo-launch.mp4"><img src="images/demo-launch.gif" width="800" alt="Clip: Launch, a mission typed in, a second persona ticked, the hosts and their slots, then the new run on Runs"></a>
 
-Then **Launch** (or `Ctrl+Enter`, `⌘+Enter` on a Mac). The run shows up in **Runs**. To repeat a run, press **Run again** on its row: the sheet opens with the same what and who.
+Then **Launch** (or `Ctrl+Enter`, `⌘+Enter` on a Mac). The run shows up in **Runs**. To repeat a run, press **Launch again** on its row: the sheet opens with the same what and who.
 
 ## How long it takes
 

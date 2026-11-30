@@ -122,7 +122,7 @@ curl -s <BASE_URL>/models -H "authorization: Bearer <KEY>" | head -c 400
 You should see your model's id in the list. Then open **Settings → Health** in the dashboard: the vision row shows `ok` (model served, no thinking output, context, a locate probe). The **System** card at the bottom of the sidebar summarises it.
 
 > [!NOTE]
-> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Run all checks** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour. It skips them while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`). Each answered probe call is recorded as usage with no project: `GET /api/v1/usage/summary` without a project counts them in `health_calls` and adds their tokens to the vision columns.
+> The no-thinking and locate probes are paid calls on a cloud provider. Health makes them when you press **Test all** or a row's **Test**, when you change the endpoint, and otherwise at most once an hour. It skips them while jobs use the endpoint. Every minute it only reads `GET /models`, which is free. The row's metric says how old the last locate probe is (`image check 12 min ago`). Each answered probe call is recorded as usage with no project: `GET /api/v1/usage/summary` without a project counts them in `health_calls` and adds their tokens to the vision columns.
 
 ## Troubleshooting
 

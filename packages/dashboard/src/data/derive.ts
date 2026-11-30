@@ -417,7 +417,7 @@ export interface ScreenLabel {
   /** Muted area prefix chip; null when the main label already starts with the area. */
   chip: string | null;
   main: string;
-  /** One-line text for titles and accessible names, e.g. "Projects · Detail". */
+  /** One-line text for titles and accessible names, e.g. "Projects › Detail". */
   full: string;
 }
 
@@ -435,9 +435,9 @@ export function screenLabel(screen: Pick<Screen, 'name' | 'identity_key'>): Scre
   let rest = parts.length > 1 && lower(parts[0]!) === lower(area) ? parts.slice(1) : null;
   if (rest === null) {
     // A custom or single-part name ("Board overview", "Sign in"): chip only when it does not name the area itself.
-    const main = parts.join(' · ') || area;
+    const main = parts.join(' › ') || area;
     const chip = lower(main).startsWith(lower(area)) ? null : area;
-    return { chip, main, full: chip ? `${chip} · ${main}` : main };
+    return { chip, main, full: chip ? `${chip} › ${main}` : main };
   }
   // Overlay part is shown as a badge on the parent card, not in the label.
   if (screen.identity_key.overlay && rest.length > 1) rest = rest.slice(0, -1);
@@ -445,8 +445,8 @@ export function screenLabel(screen: Pick<Screen, 'name' | 'identity_key'>): Scre
   if (rest.length === 1 && (GENERIC_KINDS.has(first) || first === lower(area) || lower(area).includes(first))) {
     return { chip: null, main: area, full: area };
   }
-  const main = rest.join(' · ');
-  return { chip: area, main, full: `${area} · ${main}` };
+  const main = rest.join(' › ');
+  return { chip: area, main, full: `${area} › ${main}` };
 }
 
 /** Badge text of an overlay screen on its parent card: "+ New task dialog". */

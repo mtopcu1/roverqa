@@ -23,12 +23,12 @@ test('Overview lists online and recent agents; old offline ones collapse into +N
   for (const name of OLD) await expect(table.getByText(name)).toHaveCount(0);
 });
 
-test('Overview has Stop run but no New run; the sidebar Launch button opens the sheet', async ({ page }) => {
+test('Overview has Stop run but no Launch in its header; the sidebar Launch button opens the sheet', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('agents-table')).toBeVisible();
   const head = page.locator('.page-head');
   await expect(head.getByRole('button', { name: 'Stop run' })).toBeVisible();
-  await expect(head.getByRole('button', { name: 'New run' })).toHaveCount(0);
+  await expect(head.getByRole('button', { name: 'Launch', exact: true })).toHaveCount(0);
   await page.getByTestId('launch-button').click();
   await expect(page.getByTestId('launch-sheet')).toBeVisible();
 });

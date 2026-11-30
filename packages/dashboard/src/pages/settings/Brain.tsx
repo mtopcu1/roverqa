@@ -58,7 +58,7 @@ export function BrainSection() {
             onSave={() => save.mutate({ body: { brain: b } })}
           >
             <button type="button" className="btn" disabled={check.isFetching} onClick={() => check.refetch()}>
-              {check.isFetching ? 'Checking…' : 'Check Claude CLI'}
+              {check.isFetching ? 'Testing…' : 'Test Claude CLI'}
             </button>
           </SaveRow>
           {c && (

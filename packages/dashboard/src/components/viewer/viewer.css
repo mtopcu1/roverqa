@@ -204,6 +204,10 @@
   visibility: hidden;
 }
 @media (max-width: 700px) {
+  /* On a phone the page behind would show between the stacked images and the action bar: cover it. */
+  .viewer-scrim {
+    background: var(--bg-app);
+  }
   .viewer {
     padding: 10px 10px 12px;
   }
