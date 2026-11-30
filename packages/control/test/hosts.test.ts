@@ -768,6 +768,77 @@ describe('revoke and remove', () => {
   });
 });
 
+describe('a supervisor self-update that does not take', () => {
+  /** Ask for an update to `version`, the supervisor says restarting; returns a hello sender. */
+  async function updating(version: string | null) {
+    const s = setup();
+    const hostId = await s.enroll('buildbox', 1);
+    await s.t.call('POST', `/api/v1/hosts/${hostId}/update`, { version });
+    const req = s.link.of('host.update').at(-1)!.payload.request_id;
+    s.t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'restarting', detail: null });
+    const hello = (supervisor_version: string) =>
+      s.t.ctl.hosts.onHello(hostId, {
+        protocol_version: HOST_PROTOCOL_VERSION,
+        host_id: hostId,
+        supervisor_version,
+        platform: 'docker',
+        hostname: 'buildbox.local',
+        resources: resources(s.now()),
+        docker: dockerOk,
+        containers: [],
+      });
+    const update = async () => (await s.t.call('GET', `/api/v1/hosts/${hostId}`)).body.update;
+    return { ...s, hostId, hello, update };
+  }
+
+  it('fails when the supervisor comes back on the old version after a version was asked for', async () => {
+    const u = await updating('0.2.0');
+    u.hello('0.1.0');
+    expect(await u.update()).toMatchObject({ state: 'failed', detail: 'update to 0.2.0 rolled back: still 0.1.0' });
+  });
+
+  it('is done when the new supervisor reports the version asked for, with its commit or a v prefix', async () => {
+    const u = await updating('v0.2.0');
+    u.hello('0.2.0 (abc1234)');
+    expect(await u.update()).toMatchObject({ state: 'done', detail: 'now 0.2.0 (abc1234)' });
+  });
+
+  it('is done when asked for a tag that is not a version (it cannot tell), as before', async () => {
+    const u = await updating('latest');
+    u.hello('0.1.0');
+    expect(await u.update()).toMatchObject({ state: 'done', detail: 'restarted, still 0.1.0' });
+  });
+
+  it('fails when no supervisor says hello within 10 minutes of restarting', async () => {
+    const u = await updating('0.2.0');
+    u.clock.advance(9 * 60_000);
+    u.t.ctl.hosts.tick();
+    expect((await u.update()).state).toBe('restarting');
+    u.clock.advance(2 * 60_000);
+    u.t.ctl.hosts.tick();
+    expect(await u.update()).toMatchObject({
+      state: 'failed',
+      detail: 'no hello from the supervisor within 10 min of the update to 0.2.0',
+    });
+    // A supervisor that turns up later leaves the failed update as it is.
+    u.hello('0.2.0');
+    expect(await u.update()).toMatchObject({ state: 'failed' });
+  });
+
+  it('counts the 10 minutes from the restart, not from a long image pull before it', async () => {
+    const s = setup();
+    const hostId = await s.enroll('buildbox', 1);
+    await s.t.call('POST', `/api/v1/hosts/${hostId}/update`, { version: '0.2.0' });
+    const req = s.link.of('host.update').at(-1)!.payload.request_id;
+    s.t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'pulling', detail: null });
+    s.clock.advance(30 * 60_000);
+    s.t.ctl.hosts.onUpdateResult(hostId, { request_id: req, state: 'restarting', detail: null });
+    s.clock.advance(60_000);
+    s.t.ctl.hosts.tick();
+    expect((await s.t.call('GET', `/api/v1/hosts/${hostId}`)).body.update.state).toBe('restarting');
+  });
+});
+
 describe('supervisor update target', () => {
   it.each([
     ['ghcr.io/o/roverqa/host:0.1.0', 'ghcr.io/o/roverqa/host:0.2.0'],
