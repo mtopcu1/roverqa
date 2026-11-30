@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -185,6 +185,30 @@ describe('blob uploader', () => {
     await up.drain();
     expect(up.pending).toBe(0);
     expect(control.blobs.get(sha)?.toString()).toBe('png-bytes');
+  });
+
+  it('keeps the waiting blobs under agent.max_buffer_mb and warns once when it drops new ones', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const logs: string[] = [];
+    const MB = 1024 * 1024;
+    const down = new BlobUploader(dir, 'http://127.0.0.1:9', 'tok', fetch, (m) => logs.push(m), { maxBytes: MB, retryMs: 0 });
+    // 2 MB of screenshots while control is unreachable.
+    for (let i = 0; i < 8; i++) down.store(shaOf(`shot-${i}`.padEnd(MB / 4, `${i}`)), Buffer.from(`shot-${i}`.padEnd(MB / 4, `${i}`)));
+    const onDisk = readdirSync(path.join(dir, 'blobs')).reduce((n, f) => n + statSync(path.join(dir, 'blobs', f)).size, 0);
+    expect(onDisk).toBeLessThanOrEqual(MB);
+    expect(down.pending).toBe(4);
+    expect(down.dropped).toBe(4);
+    expect(logs.filter((m) => m.includes('max_buffer_mb'))).toHaveLength(1);
+  });
+
+  it('counts bytes already waiting from an earlier start towards agent.max_buffer_mb', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'agent-blob-'));
+    const first = new BlobUploader(dir, 'http://127.0.0.1:9', 'tok');
+    first.store(shaOf('a'.repeat(600)), Buffer.from('a'.repeat(600)));
+    const again = new BlobUploader(dir, 'http://127.0.0.1:9', 'tok', fetch, () => {}, { maxBytes: 1000 });
+    again.store(shaOf('b'.repeat(600)), Buffer.from('b'.repeat(600)));
+    expect(again.pending).toBe(1);
+    expect(again.dropped).toBe(1);
   });
 
   it('drops a blob control refuses for good and uploads the rest', async () => {
