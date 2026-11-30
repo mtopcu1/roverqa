@@ -880,7 +880,7 @@ export class SessionHost {
     if (!el) return;
     this.ledger.markTried(key, el.label);
     this.steering.tried(el.label);
-    const confidence = this.ledger.of(key).confidence.get(el.label.toLowerCase()) ?? el.confidence;
+    const confidence = this.ledger.confidenceOf(key, el.label) ?? el.confidence;
     // A confident-looking control that does nothing, even after the deep-locate retry, is a dead-control candidate.
     const kind: ElementOutcome['outcome'] =
       outcome === 'inert' && confidence === 'high' && verification.retried ? 'dead_control_candidate' : outcome;
@@ -1108,18 +1108,13 @@ export class SessionHost {
    */
   private async hoverPrecheck(obs: LastObservation): Promise<void> {
     const key = this.screenKey(obs);
-    const ledger = this.ledger.of(key);
     const unsure = obs.description.elements.filter(
-      (e) =>
-        e.confidence !== 'high' &&
-        e.type !== 'text' &&
-        !ledger.hovered.has(e.label.toLowerCase()) &&
-        !ledger.tried.has(e.label.toLowerCase()),
+      (e) => e.confidence !== 'high' && e.type !== 'text' && !this.ledger.wasHovered(key, e.label) && !this.ledger.wasTried(key, e.label),
     );
-    let budget = HOVER_PROBES_PER_SCREEN - [...ledger.hovered].length;
+    let budget = HOVER_PROBES_PER_SCREEN - this.ledger.hoveredCount(key);
     for (const e of unsure) {
       if (budget-- <= 0 || this.stopRequested) break;
-      ledger.hovered.add(e.label.toLowerCase());
+      this.ledger.markHovered(key, e.label);
       const loc = await this.hands
         .locate(`${e.label} (${e.type.replace('_', ' ')})${e.region ? ` in the ${e.region}` : ''}`)
         .catch(() => null);
@@ -1132,7 +1127,7 @@ export class SessionHost {
       const region = padRect(loc.rect, 48, this.hands.viewport);
       const feedback = classifyChange(pixelDiff(before, after, region)) !== 'none';
       const raised: InteractivityConfidence = feedback ? (e.confidence === 'low' ? 'medium' : 'high') : e.confidence;
-      ledger.confidence.set(e.label.toLowerCase(), raised);
+      this.ledger.setConfidence(key, e.label, raised);
       this.sendElementOutcome({
         step_id: this.steps.lastStepId,
         screen_id: obs.location.screen_id,

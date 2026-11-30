@@ -184,7 +184,7 @@ export class Control {
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
-    this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory);
+    this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory, this.periodic);
     this.appInstances = new AppInstances({
       db: this.db,
       store: this.store,
@@ -259,7 +259,7 @@ export class Control {
     this.usage.onChange = (what) => {
       if (what === 'limits') return this.runs.tick();
       this.caps.onUsage();
-      this.runs.scheduleTick();
+      this.runs.dispatch.soon();
     };
     this.hub = new AgentHub({
       db: this.db,
@@ -435,7 +435,7 @@ export class Control {
     if (this.closed) return;
     this.closed = true;
     this.stop();
-    this.runs.close();
+    this.runs.dispatch.close();
     this.pipeline.close();
     this.map.close();
     this.db.close();

@@ -22,6 +22,7 @@ export const TARGETS = [
       { path: 'src/findings/dedupe.ts' },
       { path: 'src/findings/known-limits.ts' },
       { path: 'src/runs/runs.ts' },
+      { path: 'src/runs/dispatcher.ts' },
       { path: 'src/findings/replay-verdict.ts', fn: 'replayVerdict' },
       { path: 'src/ws/scope.ts' },
       { path: 'src/auth.ts' },

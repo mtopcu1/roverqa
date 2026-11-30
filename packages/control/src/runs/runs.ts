@@ -32,7 +32,9 @@ import { agentFromRow, all, jobFromRow, one, type RowOf } from '../store/rows.js
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import type { PeriodicTasks } from '../util/periodic.js';
 import { wired } from '../util/wired.js';
+import { Dispatcher } from './dispatcher.js';
 
 type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -100,6 +102,8 @@ export class Runs {
   visionHealth: ((endpointId: string) => 'ok' | 'warn' | 'fail' | 'unknown' | null) | null = null;
   /** Jobs assigned to their project's fallback vision endpoint instead of the insight endpoint (in memory). */
   private visionChoice = new Map<string, string>();
+  /** Dispatch passes, one at a time (runs/dispatcher.ts). `tick()` runs one now; `dispatch.soon()` within 250 ms. */
+  readonly dispatch: Dispatcher;
 
   constructor(
     private db: Db,
@@ -109,7 +113,11 @@ export class Runs {
     private settings: SettingsStore,
     private secrets: SecretStore,
     private memory: Memory,
-  ) {}
+    /** Records a dispatch pass that throws; null: the throw escapes (unit tests). */
+    periodic: Pick<PeriodicTasks, 'wrap'> | null = null,
+  ) {
+    this.dispatch = new Dispatcher(() => this.pass(), periodic);
+  }
 
   private now() {
     return this.clock.now().toISOString();
@@ -309,25 +317,15 @@ export class Runs {
     return { total: Math.max(manual, idle.length) + hosts.total, free: idle.length + hosts.free };
   }
 
-  private tickTimer: ReturnType<typeof setTimeout> | null = null;
-
-  /** tick() soon: calls within 250 ms share one tick. For frequent events (usage reports) that need no instant dispatch. */
-  scheduleTick(): void {
-    if (this.tickTimer) return;
-    this.tickTimer = setTimeout(() => {
-      this.tickTimer = null;
-      this.tick();
-    }, 250);
-    this.tickTimer.unref?.();
-  }
-
-  close(): void {
-    if (this.tickTimer) clearTimeout(this.tickTimer);
-    this.tickTimer = null;
-  }
-
-  /** Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically. */
+  /**
+   * Assign queued jobs to idle connected agents, then enforce timeouts. Call on every relevant event and periodically.
+   * One pass at a time behind one error boundary (runs/dispatcher.ts): a call from inside a pass runs after it.
+   */
   tick(): void {
+    this.dispatch.run();
+  }
+
+  private pass(): void {
     this.caps?.evaluate();
     this.instances?.sweep();
     this.assignQueued();
