@@ -21,7 +21,7 @@ jobs:
       actions: write
       # Stores signatures on the cla-signatures branch.
       contents: write
-      # Comments on the pull request and locks it once merged.
+      # Comments on the pull request.
       pull-requests: write
       # Sets the CLA commit status.
       statuses: write
@@ -34,4 +34,6 @@ jobs:
           path-to-signatures: signatures/cla.json
           branch: cla-signatures
           allowlist: mtopcu1,dependabot[bot],mergify[bot],github-actions[bot]
+          # Locking a merged pull request stops release-please commenting on its release PR, which fails the release run.
+          lock-pullrequest-aftermerge: false
           custom-pr-sign-comment: I have read the CLA and I agree to it.

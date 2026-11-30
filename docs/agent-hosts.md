@@ -245,6 +245,8 @@ flowchart LR
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). |
 | `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |
 | Version column says `Update failed: …` | The supervisor couldn't pull or restart. The reason follows the colon; fix it (often `docker login <REGISTRY>` on the host), then run **Update** again. |
+| Version column says `Update failed: update to <VERSION> rolled back: still <OLD>` | The new supervisor started but didn't stay up, and the old one came back. Check the new supervisor's output: `docker logs roverqa-host`. Fix the cause, then run **Update** again. |
+| Version column says `Update failed: no hello from the supervisor within 10 min …` | No supervisor connected after the restart. On the host, check `docker ps -a` for the supervisor container and start it again, or set it up again with step 3. |
 | Version shows `dev` | The image was built locally, without a version. Release images show `<VERSION> (<COMMIT>)`. |
 | Jobs stay queued while hosts show free slots: "every vision endpoint it may use is at its Max parallel" | Raise **Max parallel** in **Settings → Vision models**, or set a fallback endpoint ([Max parallel](vision-model-setup.md#max-parallel-and-a-fallback-endpoint)). Free host slots don't help past it. |
 | Agent steps fail with vision `401` | The vision key isn't a secret yet. Store it in **Settings → Secrets** and pick it in **Settings → Vision models** ([settings.md](settings.md)). |

@@ -290,7 +290,7 @@ export class UsageCapService {
       if (t.cleared_at) this.log('info', `usage cap cleared: ${t.cap}`);
       else this.log('warn', `usage cap reached: ${t.reason} → ${t.action}`, { cap: t.cap, action: t.action });
     }
-    // Act after recording, so a re-entrant tick sees the cap as active and doesn't act twice.
+    // Act after recording, so the pass that acting asks for sees the cap as active and doesn't act twice.
     for (const t of tripped) {
       if (t.action === 'stop_run' && t.run_id) wired(this.actions, 'caps.actions').stopRunForCap(t.run_id, `usage cap: ${t.reason}`);
       if (t.action === 'pause_fleet') wired(this.actions, 'caps.actions').stopActiveForCap(`usage cap: ${t.reason}`);
