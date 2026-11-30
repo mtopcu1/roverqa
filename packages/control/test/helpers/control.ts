@@ -58,6 +58,8 @@ export function testControl(extra: ControlOptions = {}) {
     apiToken,
     agentToken,
     call,
+    /** The data dir (blobs, artifacts); removed by close(). */
+    dataDir: dir,
     close: () => {
       ctl.close();
       rmSync(dir, { recursive: true, force: true });

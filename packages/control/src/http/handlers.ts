@@ -589,7 +589,7 @@ export const handlers: Handlers = {
       let wake: (() => void) | null = null;
       let open = true;
       // Bounded: a client that stops reading is dropped (and reconnects) instead of queueing without limit.
-      const pending = new LiveQueue(ctl.bus, params.project_id!, {
+      const pending = new LiveQueue(ctl.bus, params.project_id, {
         onEvent: () => wake?.(),
         onOverflow: () => {
           open = false;
