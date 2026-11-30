@@ -1,7 +1,7 @@
 // Content-addressed blob store (decision D9/P5): files under <data_dir>/blobs/<aa>/<sha256>, indexed in `blobs`.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ImageRef, imageSize, imageWithinLimits, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from '@roverqa/shared';
+import { errorMessage, type ImageRef, imageSize, imageWithinLimits, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE } from '@roverqa/shared';
 import type { Db } from './db/migrate.js';
 import { one, type RowOf } from './store/rows.js';
 import type { Clock } from './util/clock.js';
@@ -79,7 +79,7 @@ export class BlobStore {
   /** A failed file write as an API error: a full disk is a 507 like the room checks (and shows on Health). */
   private writeFailed(e: unknown): ControlError {
     const code = e instanceof Error && 'code' in e && typeof e.code === 'string' ? e.code : null;
-    const message = e instanceof Error ? e.message : String(e);
+    const message = errorMessage(e);
     if (isDiskFull(code, message)) {
       const msg = `disk is full: could not store the blob (${code ?? message}). Free space on the data volume or move the data dir to a bigger disk`;
       this.refused = { at: this.clock.now().toISOString(), message: msg };
