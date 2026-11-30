@@ -27,7 +27,6 @@ export type RowWrite<T extends keyof TableRows> = Partial<Omit<RowOf<T>, 'rowid'
 const j = <T>(s: string | null | undefined): T => (s == null ? (null as T) : (JSON.parse(s) as T));
 const b = (x: number | null | undefined): boolean => x === 1;
 export const json = (x: unknown): string => JSON.stringify(x);
-export const bool = (x: boolean): number => (x ? 1 : 0);
 
 export function one<T>(db: Db, sql: string, ...params: unknown[]): T | undefined {
   return db.prepare(sql).get(...params) as T | undefined;

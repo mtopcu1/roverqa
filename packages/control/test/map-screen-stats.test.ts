@@ -1,8 +1,9 @@
 import { projectKeyContext, type ScreenObservation } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { normalise, TableEmbedder } from '../src/embedder/index.js';
+import { normalise } from '../src/embedder/index.js';
 import { MapEngine } from '../src/map/engine.js';
 import { deriveCanonicalText, deriveIdentityKey } from '../src/memory/identity.js';
+import { TableEmbedder } from './helpers/embedder.js';
 import { fixtures, mapEnv, seedParents } from './helpers/env.js';
 import { countSqlAsync } from './helpers/sql-count.js';
 

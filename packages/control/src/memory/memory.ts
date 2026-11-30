@@ -5,7 +5,7 @@ import { cosine, type Embedder } from '../embedder/index.js';
 import type { MapEngine } from '../map/engine.js';
 import type { SettingsStore } from '../settings.js';
 import { Steering } from '../steering/steering.js';
-import { all, claimFromRow, json, one, type RowOf, screenFromRow, transitionFromRow } from '../store/rows.js';
+import { all, claimFromRow, json, one, type RowOf, transitionFromRow } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -255,11 +255,6 @@ export class Memory {
     const start = this.startScreen(projectId);
     const path = start ? bfs(start) : null;
     return path ? { path: fmt(path), from_start: true } : null;
-  }
-
-  screen(id: string): Screen | null {
-    const r = one<RowOf<'screens'>>(this.db, 'SELECT * FROM screens WHERE id = ?', id);
-    return r ? screenFromRow(r) : null;
   }
 }
 
