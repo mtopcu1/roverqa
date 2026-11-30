@@ -2,6 +2,7 @@
 import { type DoctorCheck, errorMessage, HOST_CONTAINER_LABELS, type HostDoctorReport, worstStatus } from '@roverqa/shared';
 import { z } from 'zod';
 import type { Docker } from './docker.js';
+import { dockerProblem, dockerUnreachableFix } from './docker-advice.js';
 
 export const DOCTOR_TIMEOUT_MS = 120_000;
 const LOW_DISK_MB = 2048;
@@ -66,6 +67,8 @@ export function parseDoctorJson(text: string): DoctorCheck[] | null {
 
 export interface DoctorDeps {
   docker: Docker;
+  /** The Docker socket the supervisor uses (ROVERQA_DOCKER_SOCKET), named in the fix when Docker is unreachable. */
+  dockerSocket?: string;
   hostId: string;
   /** URL the agent container would dial. */
   agentControlUrl: string;
@@ -88,7 +91,7 @@ export async function runHostDoctor(d: DoctorDeps, image: string | null): Promis
       check: 'docker',
       status: 'fail',
       detail: errorMessage(e),
-      fix: 'Start the supervisor with -v /var/run/docker.sock:/var/run/docker.sock and check that Docker runs.',
+      fix: dockerUnreachableFix(errorMessage(e), d.dockerSocket),
     });
     return done();
   }
@@ -160,12 +163,13 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
       },
     ];
   } catch (e) {
+    const p = dockerProblem(e);
     return [
       {
         check: 'agent doctor',
         status: 'fail',
-        detail: errorMessage(e),
-        fix: 'Check that the agent image is built FROM roverqa/agent.',
+        detail: p.detail,
+        fix: p.fix ?? `Check that Docker runs and the agent image starts: docker run --rm ${image} doctor`,
       },
     ];
   } finally {

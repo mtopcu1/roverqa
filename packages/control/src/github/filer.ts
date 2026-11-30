@@ -1,11 +1,13 @@
 // Files confirmed findings: commit the evidence to the evidence branch, then open an issue that links to it with
 // raw/<commit-sha>/<path> images. Also posts throttled "seen again" comments for duplicates of filed findings.
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
+import { ControlError } from '../util/errors.js';
 import type { GitHubClient } from './client.js';
 import { noGitHubRepo, withGitHubErrors } from './errors.js';
 import {
   buildEvidence,
   emptyContext,
+  GITHUB_BODY_LIMIT,
   type IssueContext,
   issueBody,
   issueLabels,
@@ -62,14 +64,14 @@ export class IssueFiler {
   ): Promise<IssueLink> {
     const gh = project.github!;
     const shown = maskFinding(issueView(f));
-    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${shown.title}`);
+    const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${shown.title}`, note);
     const labels = issueLabels(gh.labels, shown, ctx.area);
     await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
     // A retry after a lost answer (a gateway timeout after GitHub created the issue) finds that issue and brings it up
     // to date instead of opening a second one.
     const existing = await client.findRecentIssue(issueMarker(f));
-    if (existing) await client.updateIssue(existing.number, { body: withNote(body, note), labels });
-    const issue = existing ?? (await client.createIssue({ title: issueTitle(shown, ctx.screen), body: withNote(body, note), labels }));
+    if (existing) await client.updateIssue(existing.number, { body, labels });
+    const issue = existing ?? (await client.createIssue({ title: issueTitle(shown, ctx.screen), body, labels }));
     return {
       repo: gh.repo,
       number: issue.number,
@@ -81,12 +83,30 @@ export class IssueFiler {
     };
   }
 
-  private async evidence(project: ProjectConfig, client: GitHubClient, shown: Finding, ctx: IssueContext, message: string) {
+  /**
+   * Commit the evidence and build the issue body (with the filing note) that links to it. The body is measured before
+   * the commit, so a body GitHub would refuse fails without leaving an evidence commit behind on every retry.
+   */
+  private async evidence(
+    project: ProjectConfig,
+    client: GitHubClient,
+    shown: Finding,
+    ctx: IssueContext,
+    message: string,
+    note: string | null,
+  ) {
     const gh = project.github!;
     const ev = buildEvidence(shown, this.d.readBlob, ctx, { pdf: await this.pdf(shown) });
+    const body = (sha: string) =>
+      withNote(
+        issueBody(shown, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf),
+        note,
+      );
+    // Any commit sha is 40 characters: the length before the commit is the length after.
+    const length = body('0'.repeat(40)).length;
+    if (length > GITHUB_BODY_LIMIT) throw tooLong(length, note);
     const sha = await client.commitFiles(gh.evidence_branch, ev.files, message);
-    const body = issueBody(shown, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf);
-    return { sha, body, files: ev.files.map((x) => x.path) };
+    return { sha, body: body(sha), files: ev.files.map((x) => x.path) };
   }
 
   /**
@@ -132,8 +152,9 @@ export class IssueFiler {
       shown,
       ctx,
       `rover: shorter repro path for ${f.id}\n\n${shown.title}`,
+      filingNote(current.body),
     );
-    await client.updateIssue(link.number, { body: withNote(body, filingNote(current.body)), labels });
+    await client.updateIssue(link.number, { body, labels });
     const a = shown.repro_analysis!;
     await client.comment(
       link.number,
@@ -183,6 +204,19 @@ export class IssueFiler {
     }
     return next;
   }
+}
+
+/** A body GitHub would refuse even shortened: the filing note is what makes it too long, or the finding itself. */
+function tooLong(length: number, note: string | null): ControlError {
+  const over = length - GITHUB_BODY_LIMIT;
+  const fix =
+    note && note.length > over
+      ? `shorten the note to ${note.length - over} characters or fewer, then retry`
+      : 'download the repro PDF from the finding and file the issue by hand';
+  return new ControlError(
+    'bad_request',
+    `The issue text is too long for a GitHub issue (${length} characters, GitHub takes ${GITHUB_BODY_LIMIT}): ${fix}`,
+  );
 }
 
 /** The filing note goes as a quote right above the first collapsed section, masked like the rest of the issue. */

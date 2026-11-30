@@ -89,7 +89,7 @@ function fieldErrors(details: unknown): FieldError[] {
  * The error for a non-2xx answer: control's `ApiError` body when it sent one. Without one, the answer came from
  * something in front of control (a reverse proxy's 502 while control restarts): say that, never the operation's name.
  */
-function responseError(status: number, json: unknown): ApiRequestError {
+export function responseError(status: number, json: unknown): ApiRequestError {
   const parsed = ApiError.safeParse(json);
   if (!parsed.success) {
     if (status === 502 || status === 503 || status === 504)
@@ -258,7 +258,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): Api {
   };
 }
 
-function safeJson(text: string): unknown {
+export function safeJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {

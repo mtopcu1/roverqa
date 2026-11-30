@@ -23,14 +23,18 @@ import { buildReproPath, MAX_REPRO_STEPS, replayActions, trimToStateChanges } fr
 import { GitHubClient, GitHubError, redactTokens } from '../src/github/client.js';
 import { githubControlError } from '../src/github/errors.js';
 import {
+  areaLabel,
   boldLabels,
   buildEvidence,
   codeSpan,
   emptyContext,
+  evidenceDir,
   fullPathSection,
+  ISSUE_BODY_MAX,
   type IssueContext,
   issueBody,
   issueLabels,
+  issueMarker,
   issueTitle,
   issueView,
   maskSecrets,
@@ -634,6 +638,54 @@ describe('evidence and issue formatting', () => {
   it('issue body matches the approved format (snapshot)', async () => {
     await expect(body).toMatchFileSnapshot('__snapshots__/issue-body.md');
   });
+  it('names the screen once in the headline when the title already ends with it', () => {
+    const slow = { ...sample, title: 'Slow response: "click Save" took 3.2 s on Tasks › New task' };
+    const head = issueBody(slow, ctxNames, images, (p) => p).split('\n')[0]!;
+    expect(head.split('Tasks › New task').length - 1).toBe(1);
+    expect(issueBody(sample, ctxNames, images, (p) => p).split('\n')[0]).toContain(' on Tasks › New task');
+  });
+  it('the Duplicates line counts the merged sightings', () => {
+    expect(body).not.toContain('Duplicates: none');
+    expect(body).toContain('- Duplicates: 2 more reports of the same bug, merged into this one');
+    expect(issueBody({ ...sample, occurrences: 1 }, ctxNames, images, (p) => p)).toContain('- Duplicates: none');
+  });
+  it('area labels keep non-Latin letters and fit GitHub label names (50 characters)', () => {
+    expect(areaLabel('Paramètres du compte')).toBe('area:paramètres-du-compte');
+    expect(areaLabel('Настройки')).toBe('area:настройки');
+    const long = areaLabel('Account settings and billing history for every workspace member');
+    expect(long.length).toBeLessThanOrEqual(50);
+    expect(long).not.toMatch(/-$/);
+  });
+  describe('a body too long for GitHub', () => {
+    const long = (n: number, word: string) => `${word} `.repeat(Math.ceil(n / (word.length + 1))).slice(0, n);
+    const huge: Finding = {
+      ...sample,
+      expected: long(8_000, 'expected'),
+      actual: long(70_000, 'actual'),
+      repro_path: Array.from({ length: 25 }, (_, i) => ({
+        ...sample.repro_path[1]!,
+        instruction: `click "Item ${i}" ${long(250, 'then')}`,
+        actions: Array.from({ length: 4 }, () => ({ ...sample.repro_path[1]!.actions![0]!, locate_prompt: long(250, 'button') })),
+      })),
+    };
+    const link = (p: string) => `https://github.com/example-org/sample-app/raw/${'0'.repeat(40)}/${p}`;
+    const out = issueBody(huge, ctxNames, images, link, 'rover-evidence@0123abcd', plan.pdf);
+
+    it('is shortened under the limit and still has the steps and the Ids marker', () => {
+      expect(out.length).toBeLessThanOrEqual(ISSUE_BODY_MAX);
+      expect(out).toContain('### Steps to reproduce');
+      expect(out).toContain(issueMarker(huge));
+      expect(out).toContain(`(${link(`${evidenceDir(huge)}/report.md`)})`);
+      expect(out).toMatch(/Shortened to fit GitHub's size limit/);
+    });
+    it('report.md on the evidence branch keeps the full text', () => {
+      const report = buildEvidence(huge, () => Buffer.from('png'), ctxNames).files.find((x) => x.path.endsWith('/report.md'))!;
+      expect(report.content.toString()).toContain(huge.actual.slice(10, 69_000));
+    });
+    it('a body that fits is not shortened', () => {
+      expect(body).not.toMatch(/Shortened/);
+    });
+  });
   it('a backslash before a pipe in app text cannot split a table cell (CodeQL js/incomplete-sanitization)', () => {
     // Pipes that end a cell, the way GitHub reads a table row: a `\` escapes the next character, `\\` is one backslash.
     const cellBreaks = (row: string) => (row.match(/\\.|\|/g) ?? []).filter((t) => t === '|').length;
@@ -758,7 +810,7 @@ describe('evidence and issue formatting', () => {
     const err = (status: number, body: string, path = '/repos/o/r/git/blobs') =>
       githubControlError(new GitHubError(status, path, body), 'o/r')!;
     expect(err(401, '{"message":"Bad credentials"}').message).toBe(
-      'GitHub: the token for o/r was rejected (401 Bad credentials): reconnect GitHub in Settings → Issue repo, or set a new token',
+      'GitHub: the token for o/r was rejected (401 Bad credentials): reconnect GitHub in Settings → GitHub & issues, or set a new token',
     );
     expect(err(403, '{"message":"Resource not accessible by integration"}').message).toContain(
       'no permission on o/r while writing the evidence branch',
@@ -766,7 +818,7 @@ describe('evidence and issue formatting', () => {
     expect(err(403, '{"message":"API rate limit exceeded"}').message).toContain('rate limit');
     expect(err(404, '{"message":"Not Found"}', '/repos/o/r/issues').message).toContain('no access to o/r (404 while creating the issue)');
     expect(err(409, '{"message":"Git Repository is empty."}').message).toContain('the repository o/r is empty');
-    expect(err(409, '{"message":"Git Repository is empty."}').code).toBe('conflict');
+    expect(err(409, '{"message":"Git Repository is empty."}').code).toBe('unavailable');
     expect(err(422, '{"message":"Validation Failed"}', '/repos/o/r/issues').message).toBe(
       'GitHub: o/r rejected the request while creating the issue (422 Validation Failed)',
     );
@@ -1064,6 +1116,21 @@ describe('issue format after the repro cause analysis', () => {
       const messages = [...gh.commits.values()].map((c) => c.message);
       expect(messages.length).toBeGreaterThanOrEqual(2);
       for (const m of messages) expect(m).not.toMatch(LEAK);
+    });
+
+    it('a long finding is filed with a body GitHub accepts', async () => {
+      const { gh, filer } = setup();
+      await filer.file(project, { ...leaky, actual: 'too much text '.repeat(6_000) }, null, ctx);
+      expect(gh.issues[0]!.body.length).toBeLessThanOrEqual(65_536);
+    });
+
+    it('a filing note too long for an issue fails before any evidence is committed', async () => {
+      const { gh, filer } = setup();
+      const err = await filer.file(project, leaky, 'note '.repeat(14_000), ctx).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ControlError);
+      expect((err as ControlError).message).toMatch(/too long for a GitHub issue.*shorten the note/);
+      expect(gh.commits.size).toBe(0);
+      expect(gh.issues).toHaveLength(0);
     });
 
     it('the repro PDF committed with the evidence', async () => {

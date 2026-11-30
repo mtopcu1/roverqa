@@ -30,21 +30,19 @@ const log = (msg: string) => logger(/^(warning|doctor):/.test(msg) ? 'warn' : 'e
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
-  const { values } = parseArgs({
-    args: rest,
-    options: {
-      config: { type: 'string' },
-      once: { type: 'boolean', default: false },
-      'max-minutes': { type: 'string' },
-      help: { type: 'boolean', default: false },
-      json: { type: 'boolean', default: false },
-    },
-    allowPositionals: false,
-  });
+  if (cmd === '--help' || cmd === '-h') {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
+  }
+  const values = parseFlags(rest);
+  if (typeof values === 'string') return usageError(values);
   if (!cmd || values.help || cmd === 'help') {
     process.stdout.write(`${USAGE}\n`);
     return cmd ? 0 : 2;
   }
+  const maxMinutes = values['max-minutes'];
+  if (maxMinutes !== undefined && !/^[1-9]\d*$/.test(maxMinutes.trim()))
+    return usageError(`--max-minutes must be a whole number of minutes (1 or more), got "${maxMinutes}"`);
 
   if (cmd === 'mcp') {
     // stdout belongs to the MCP transport.
@@ -61,19 +59,9 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const { cfg, error } = loadConfig(values.config ?? null);
-  if (cmd === 'doctor') {
-    if (error) log(`doctor: ${error}; checking without it`);
-    const rows = await runDoctor({
-      vision: visionFromEnv(),
-      claudeBin: cfg?.agent.claude_bin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude',
-      controlUrl: cfg?.agent.control_url ?? null,
-      perJob: process.env.ROVERQA_DOCTOR_PER_JOB === '1',
-    });
-    const json = values.json || process.env.ROVERQA_DOCTOR_JSON === '1';
-    process.stdout.write(`${json ? formatDoctorJson(rows) : formatDoctorTable(rows)}\n`);
-    return rows.some((r) => r.status === 'fail') ? 1 : 0;
-  }
+  const config = loadConfig(values.config ?? null);
+  const { cfg, error } = config;
+  if (cmd === 'doctor') return doctor(config, values.json);
 
   if (cmd === 'run') {
     if (error) {
@@ -109,7 +97,7 @@ async function main(argv: string[]): Promise<number> {
       // The brain starts this same program in `mcp` mode (same Node flags, so it also works from source via tsx).
       mcpCommand: { command: process.execPath, args: [...process.execArgv, process.argv[1]!, 'mcp'] },
       once: values.once ?? false,
-      maxMinutes: values['max-minutes'] ? Number(values['max-minutes']) : null,
+      maxMinutes: maxMinutes !== undefined ? Number(maxMinutes) : null,
       // One JSON line per entry with its level, like control and the host supervisor.
       log: logger,
       claudeVersion,
@@ -122,21 +110,79 @@ async function main(argv: string[]): Promise<number> {
     return result && result.status === 'failed' ? 1 : 0;
   }
 
-  process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`);
-  return 2;
+  return usageError(`unknown command: ${cmd}`);
+}
+
+/** `doctor`: every check as a row, with what is wrong in the config as failed rows instead of a crash. */
+async function doctor({ cfg, error, controlUrlError }: ReturnType<typeof loadConfig>, jsonFlag: boolean): Promise<number> {
+  if (error) log(`doctor: ${error}; checking without it`);
+  let vision: ReturnType<typeof visionFromEnv> = null;
+  let visionError: string | null = null;
+  try {
+    vision = visionFromEnv();
+  } catch (e) {
+    // A bad ROVERQA_VISION_* is a failed row of the table, not a crash before it.
+    visionError = e instanceof AgentConfigError ? e.problemText : errorMessage(e);
+  }
+  const rows = await runDoctor({
+    vision,
+    visionError,
+    claudeBin: cfg?.agent.claude_bin ?? process.env.ROVERQA_CLAUDE_BIN ?? 'claude',
+    controlUrl: cfg?.agent.control_url ?? null,
+    controlUrlError,
+    perJob: process.env.ROVERQA_DOCTOR_PER_JOB === '1',
+  });
+  const json = jsonFlag || process.env.ROVERQA_DOCTOR_JSON === '1';
+  process.stdout.write(`${json ? formatDoctorJson(rows) : formatDoctorTable(rows)}\n`);
+  return rows.some((r) => r.status === 'fail') ? 1 : 0;
 }
 
 /**
  * The config, or why it can't be used. Without a file, a missing control URL is the usual first-start case and gets
  * the short hint in `run`; every other problem (a file that is missing, not JSON, or has a wrong value) is explained.
  */
-function loadConfig(file: string | null): { cfg: ReturnType<typeof loadAgentConfig> | null; error: string | null } {
+function loadConfig(file: string | null): {
+  cfg: ReturnType<typeof loadAgentConfig> | null;
+  error: string | null;
+  /** The control URL is set but unusable: doctor fails its row with this instead of saying it is not set. */
+  controlUrlError: string | null;
+} {
   try {
-    return { cfg: loadAgentConfig(file), error: null };
+    return { cfg: loadAgentConfig(file), error: null, controlUrlError: null };
   } catch (e) {
-    if (e instanceof AgentConfigError && !file && e.onlyMissing('control_url')) return { cfg: null, error: null };
-    return { cfg: null, error: errorMessage(e) };
+    if (e instanceof AgentConfigError && !file && e.onlyMissing('control_url')) return { cfg: null, error: null, controlUrlError: null };
+    const bad = e instanceof AgentConfigError ? e.problems.find((p) => p.path === 'control_url') : undefined;
+    const fromEnv = !file && process.env.ROVERQA_CONTROL_URL;
+    const controlUrlError = !bad
+      ? null
+      : fromEnv
+        ? `ROVERQA_CONTROL_URL is not a valid URL: ${fromEnv}`
+        : `control_url in ${file ?? 'the config'}: ${bad.message}`;
+    return { cfg: null, error: errorMessage(e), controlUrlError };
   }
+}
+
+const FLAGS = {
+  config: { type: 'string' },
+  once: { type: 'boolean', default: false },
+  'max-minutes': { type: 'string' },
+  help: { type: 'boolean', short: 'h', default: false },
+  json: { type: 'boolean', default: false },
+} as const;
+
+/** The command's flags, or why they can't be read (an unknown flag, a missing value). */
+function parseFlags(args: string[]) {
+  try {
+    return parseArgs({ args, options: FLAGS, allowPositionals: false }).values;
+  } catch (e) {
+    return errorMessage(e);
+  }
+}
+
+/** A mistake on the command line: the problem and the usage, exit code 2 (like an unknown command). */
+function usageError(problem: string): number {
+  process.stderr.write(`${problem}\n${USAGE}\n`);
+  return 2;
 }
 
 main(process.argv.slice(2)).then(

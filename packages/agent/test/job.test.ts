@@ -38,6 +38,11 @@ describe('job deadline', () => {
     const start = new Date('2026-11-24T10:00:00.000Z');
     expect(jobDeadline(assignment('http://x/v1', { minutes: 10 }), start)?.toISOString()).toBe('2026-11-24T10:10:00.000Z');
     expect(jobDeadline(assignment('http://x/v1', { mission: 'm', minutes: 30 }), start, 5)?.toISOString()).toBe('2026-11-24T10:05:00.000Z');
+    // A cap that isn't a positive number is ignored, never an Invalid Date that disables the deadline.
+    expect(jobDeadline(assignment('http://x/v1', { mission: 'm', minutes: 30 }), start, Number.NaN)?.toISOString()).toBe(
+      '2026-11-24T10:30:00.000Z',
+    );
+    expect(jobDeadline(assignment('http://x/v1', { minutes: 10 }), start, 0)?.toISOString()).toBe('2026-11-24T10:10:00.000Z');
   });
 });
 
@@ -350,6 +355,34 @@ describe('job runner against a mock control', () => {
     expect(r.status).toBe('failed');
     expect(r.detail).toContain(`vision endpoint ${a.vision.insight.name} failing: fetch failed`);
   });
+  it('after real steps, a brain that keeps failing says how far it got, not that it made no move', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'job-brain-stops-'));
+    const link: ControlLink = {
+      sendDurable: () => {},
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      putBlob: async () => {},
+    };
+    // One part with a step, then parts that exit 1 with no output until the runner gives up.
+    const plan = [{ tools: [{ name: 'look' }] }, { noResult: true, exitCode: 1, stderr: 'connection reset' }];
+    const a = assignment(vision.url, { minutes: 5 });
+    const runner = new JobRunner({
+      assignment: a,
+      link,
+      agentId: 'agt_mock0006',
+      platform: 'linux-container',
+      appUrl: 'http://127.0.0.1:1/',
+      claudeBin: FAKE_CLAUDE,
+      mcpCommand: { command: 'unused', args: [] },
+      makeHands: async () => new FakeHands(SCREENS.list, []),
+      vision: new VisionClient(a.vision.insight),
+      env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
+    });
+    const r = await runner.run();
+    expect(r).toMatchObject({ status: 'failed', steps: 1 });
+    expect(r.detail).toMatch(/^the brain stopped after 1 step: claude failed 3 times in a row/);
+    expect(r.detail).not.toMatch(/made no move/);
+  });
+
   it('fails the job when Claude hits its usage limit mid-job, instead of reporting a clean run', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-usage-limit-'));
     const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
@@ -532,6 +565,14 @@ describe('brainErrorDetail', () => {
   it('points auth errors at the Claude token secret and keeps other errors as they are', () => {
     expect(brainErrorDetail('Invalid API key · Please run /login')).toMatch(/^Claude token missing or invalid .*claude setup-token/);
     expect(brainErrorDetail('API Error: 500 internal')).toBe('the brain made no move (claude said: "API Error: 500 internal")');
+  });
+
+  it('after real steps, says how many before the brain stopped', () => {
+    expect(brainErrorDetail('API Error: 500 internal', 12)).toBe(
+      'the brain stopped after 12 steps: claude failed 3 times in a row (claude said: "API Error: 500 internal")',
+    );
+    // Token and limit errors read the same however far the job got.
+    expect(brainErrorDetail('Invalid API key · Please run /login', 4)).toMatch(/^Claude token missing or invalid/);
   });
 
   it('names a usage limit and a rate limit, so a cut-short job never reads as a clean run', () => {

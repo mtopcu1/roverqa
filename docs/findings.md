@@ -375,7 +375,8 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | **Finding not found** or **Run not found** | The link points to an id that doesn't exist in this project. Click **All findings** or **All runs**, and check the link. |
 | Two different bugs merged | Open the merged finding and click **Unmerge**. It is verified on its own and never merged with that finding again. |
 | Images don't show in the issue | The evidence branch must be in the same repo, and the viewer needs read access. |
-| `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. |
+| `401` when downloading the PDF | The route needs the same login as the finding: a dashboard session or an API token. In the dashboard, the sign-in form comes back: sign in, then press **Download all as PDF** again. |
+| **PDF failed:** next to **Download all as PDF** | Control couldn't build or send the PDF; the note gives its reason, and a `ref` to find in control's log. Press the button again; if it repeats, look the ref up: `docker compose -f deploy/docker-compose.yml logs control \| grep <REF>`. |
 | A PDF page says "No screenshot for this step" | No screenshot was recorded for that step, or it is WebP (the PDF embeds PNG and JPEG only). |
 | Issue has no **Full repro as PDF** link | Building the PDF failed, so the issue was filed without it. Control's log has the reason. |
 | Queued with `no agent is connected and no host is online (see Hosts)` | Start a host or an agent: [agent-hosts.md](agent-hosts.md). Other reasons name their page. A usage cap: **Settings → Limits & usage caps**. Every instance in use: **App instances**. Every vision endpoint it may use at **Max parallel**: **Settings → Vision models**. |

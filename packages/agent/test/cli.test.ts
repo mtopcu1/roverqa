@@ -17,7 +17,7 @@ function cli(args: string[], env: Record<string, string> = {}) {
     encoding: 'utf8',
     timeout: 30_000,
   });
-  return { code: r.status, stderr: r.stderr };
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 function file(name: string, text: string): string {
@@ -61,5 +61,53 @@ describe('agent CLI config errors', () => {
     const line = JSON.parse(lines.at(-1)!);
     expect(line).toMatchObject({ level: 'error', component: 'agent' });
     expect(line.msg).toMatch(/^run: set ROVERQA_CONTROL_URL/);
+  }, 30_000);
+});
+
+describe('agent CLI usage errors', () => {
+  it('an unknown flag prints the problem and the usage, exit 2, no stack', () => {
+    const r = cli(['run', '--foo']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("Unknown option '--foo'");
+    expect(r.stderr).toContain('Usage:');
+    expect(r.stderr).not.toMatch(/\n\s+at /);
+  }, 30_000);
+
+  it('--help and -h print the usage, exit 0', () => {
+    for (const flag of ['--help', '-h']) {
+      const r = cli([flag]);
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain('Usage:');
+    }
+  }, 30_000);
+
+  it('--max-minutes must be a positive whole number', () => {
+    for (const v of ['abc', '0', '-5', '1.5']) {
+      const r = cli(['run', `--max-minutes=${v}`], { ROVERQA_CONTROL_URL: 'http://127.0.0.1:9' });
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain(`--max-minutes must be a whole number of minutes (1 or more), got "${v}"`);
+    }
+  }, 60_000);
+});
+
+describe('agent doctor with a bad environment', () => {
+  const base = { ROVERQA_CLAUDE_BIN: '/nonexistent/claude' };
+  const rows = (stdout: string) =>
+    (JSON.parse(stdout.trim().split('\n').at(-1)!) as { checks: { check: string; status: string; detail: string }[] }).checks;
+
+  it('names the bad vision variable in a failed row instead of crashing', () => {
+    const r = cli(['doctor', '--json'], { ...base, ROVERQA_VISION_BASE_URL: 'notaurl', ROVERQA_VISION_MODEL: 'x' });
+    expect(r.code).toBe(1);
+    expect(r.stderr).not.toMatch(/fatal|ZodError/);
+    const row = rows(r.stdout).find((c) => c.check === 'Vision endpoint configured');
+    expect(row).toMatchObject({ status: 'fail' });
+    expect(row?.detail).toMatch(/ROVERQA_VISION_BASE_URL/);
+  }, 30_000);
+
+  it('says the control URL is invalid, not that it is missing', () => {
+    const r = cli(['doctor', '--json'], { ...base, ROVERQA_CONTROL_URL: 'notaurl' });
+    expect(r.code).toBe(1);
+    const row = rows(r.stdout).find((c) => c.check === 'Control reachable');
+    expect(row).toMatchObject({ status: 'fail', detail: 'ROVERQA_CONTROL_URL is not a valid URL: notaurl' });
   }, 30_000);
 });

@@ -1,7 +1,8 @@
 # E2E override for deploy/app-inside-agent.yml: no network, no model, no Claude (see e2e/scale/README.md).
 # - control uses the deterministic hash embedder,
 # - a mock vision endpoint answers from e2e/scenario.json,
-# - the per-job agent image adds the fake brain (e2e/scale/agent.Dockerfile),
+# - the per-job agent image (TaskBoard inside the agent) builds on an agent base with the fake brain
+#   (e2e/scale/agent.Dockerfile),
 # - the test starts the run itself.
 # Paths are relative to deploy/ (the first compose file). Used by e2e/scale/run.sh.
 services:
@@ -28,25 +29,25 @@ services:
       ROVER_VISION_MAX_PARALLEL: "8"
       ROVERQA_START_RUN_MINUTES: "0"
       CLAUDE_CODE_OAUTH_TOKEN: e2e-fake-claude-token
-      ROVERQA_HOST_AGENT_IMAGE: ${E2E_AGENT_IMAGE:-roverqa/agent-taskboard-e2e:dev}
 
   host:
     depends_on:
-      agent-image-e2e:
-        condition: service_completed_successfully
       mock-vision:
         condition: service_healthy
 
-  agent-image-e2e:
+  # The agent base plus the fake brain; it never runs. agent-image (deploy/app-inside-agent.yml) builds TaskBoard on it.
+  agent-base-e2e:
+    scale: 0
     build:
       context: ..
       dockerfile: e2e/scale/agent.Dockerfile
+      args:
+        BASE_IMAGE: roverqa/agent
       additional_contexts:
-        roverqa/agent-taskboard: service:agent-image
-    image: ${E2E_AGENT_IMAGE:-roverqa/agent-taskboard-e2e:dev}
-    pull_policy: build
-    restart: "no"
-    depends_on:
-      agent-image:
-        condition: service_completed_successfully
-    entrypoint: ["roverqa-agent", "help"]
+        roverqa/agent: service:agent-base
+    image: ${ROVERQA_IMAGE_PREFIX:?run e2e/scale/run.sh}/agent-e2e:dev
+
+  agent-image:
+    build:
+      additional_contexts:
+        roverqa/agent: service:agent-base-e2e

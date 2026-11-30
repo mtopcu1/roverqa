@@ -2,6 +2,7 @@
 // client every GitHub call goes through. GitHub is mocked (helpers/github-app-mock.ts); no network.
 import type { ProjectConfig } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { transientFilingError } from '../src/findings/flow.js';
 import { writeAppSecret } from '../src/github/app/credentials.js';
 import { appJwt } from '../src/github/app/jwt.js';
 import { ManualClock } from '../src/util/clock.js';
@@ -103,6 +104,27 @@ describe('getGitHubToken: fallback order', () => {
     gh.rejectJwt = true;
     tokens.invalidate();
     await expect(tokens.getGitHubToken(project)).rejects.toThrow('GitHub rejected the app rover-qa-test');
+  });
+});
+
+describe('getGitHubToken: a failed installation token', () => {
+  it("keeps GitHub's reason and says what to do", async () => {
+    const { tokens, project, gh } = setup({ app: true, pat: null });
+    gh.mintFails = { status: 403, data: { message: 'This installation has been suspended' } };
+    const e = await tokens.getGitHubToken(project).catch((x) => x);
+    expect(e).toBeInstanceOf(ControlError);
+    expect(e.message).toContain('This installation has been suspended');
+    expect(e.message).toMatch(/unsuspend/);
+    expect(e.details).toMatchObject({ github_status: 403 });
+  });
+
+  it('a GitHub 5xx is a temporary failure that auto-filing retries', async () => {
+    const { tokens, project, gh } = setup({ app: true, pat: null });
+    gh.mintFails = { status: 500, data: { message: 'Server Error' } };
+    const e = await tokens.getGitHubToken(project).catch((x) => x);
+    expect(e.details).toMatchObject({ github_status: 500 });
+    expect(e.message).toMatch(/retry/);
+    expect(transientFilingError(e)).toBe(true);
   });
 });
 

@@ -27,6 +27,7 @@ import { errorMessage } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
+import { CREATE_ISSUE_BUTTON, GITHUB_SETTINGS } from '../github/errors.js';
 import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
@@ -438,7 +439,7 @@ export class FindingsPipeline implements FindingsFlow {
    */
   private autoFile(f: Finding): { file: true } | { file: false; why: string } {
     const project = this.d.store.project(f.project_id);
-    if (!project.github) return { file: false, why: 'no GitHub repository is connected (Settings → GitHub & issues)' };
+    if (!project.github) return { file: false, why: `no GitHub repository is connected (${GITHUB_SETTINGS})` };
     const run = one<{ file_issues: number | null }>(
       this.d.db,
       'SELECT r.file_issues FROM sessions s JOIN jobs j ON j.id = s.job_id JOIN runs r ON r.id = j.run_id WHERE s.id = ?',
@@ -446,9 +447,7 @@ export class FindingsPipeline implements FindingsFlow {
     );
     if (run && run.file_issues !== null)
       return run.file_issues === 1 ? { file: true } : { file: false, why: 'the run was launched with "File issues" off' };
-    return project.github.auto_file
-      ? { file: true }
-      : { file: false, why: 'auto-file is off for this project (Settings → GitHub & issues)' };
+    return project.github.auto_file ? { file: true } : { file: false, why: `auto-file is off for this project (${GITHUB_SETTINGS})` };
   }
 
   /**
@@ -477,9 +476,9 @@ export class FindingsPipeline implements FindingsFlow {
       const msg = errorMessage(e);
       this.log('warn', 'auto-filing failed; the finding stays confirmed', { finding_id: id, attempt, error: msg });
       let note: string;
-      if (!transientFilingError(e)) note = `issue filing failed: ${msg}; fix it, then use File issue`;
+      if (!transientFilingError(e)) note = `issue filing failed: ${msg}; fix it, then use ${CREATE_ISSUE_BUTTON}`;
       else if (attempt >= AUTO_FILE_ATTEMPTS)
-        note = `issue filing failed (attempt ${attempt} of ${AUTO_FILE_ATTEMPTS}): ${msg}; no more automatic retries: use File issue`;
+        note = `issue filing failed (attempt ${attempt} of ${AUTO_FILE_ATTEMPTS}): ${msg}; no more automatic retries: use ${CREATE_ISSUE_BUTTON}`;
       else
         note = `issue filing failed (attempt ${attempt} of ${AUTO_FILE_ATTEMPTS}): ${msg}; the sweep retries it in ${autoFileWaitMs(attempt) / 60_000} min`;
       this.f.note(id, 'control', note);
@@ -520,7 +519,7 @@ export class FindingsPipeline implements FindingsFlow {
     this.f.transition(f.id, 'confirmed', 'control', 'reproduced on a fresh app; no duplicate');
     const auto = this.autoFile(f);
     if (auto.file) await this.autoFileAttempt(f.id, 1);
-    else this.f.note(f.id, 'control', `auto-file skipped: ${auto.why}; use Create GitHub issue`);
+    else this.f.note(f.id, 'control', `auto-file skipped: ${auto.why}; use ${CREATE_ISSUE_BUTTON}`);
     // The layers that verified it already found the shortest path; only a finding verified without them (an older
     // job in flight at an upgrade) is analysed now, after confirmation and filing.
     try {

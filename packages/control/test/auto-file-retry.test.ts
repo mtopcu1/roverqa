@@ -140,7 +140,7 @@ describe('auto-filing failures', () => {
     const id = await confirmedFinding(t, clock);
     const f = t.ctl.findings.get(id);
     expect(f.status).toBe('confirmed');
-    expect(f.history.at(-1)!.note).toMatch(/^issue filing failed: GitHub: the token .*401.*; fix it, then use File issue$/);
+    expect(f.history.at(-1)!.note).toMatch(/^issue filing failed: GitHub: the token .*401.*; fix it, then use Create GitHub issue$/);
     clock.advance(60 * 60_000);
     await t.ctl.findingsFlow.sweep();
     expect(calls).toHaveLength(1);
@@ -157,6 +157,8 @@ describe('auto-filing failures', () => {
     expect(calls).toHaveLength(5);
     const f = t.ctl.findings.get(id);
     expect(f.status).toBe('confirmed');
-    expect(f.history.at(-1)!.note).toMatch(/^issue filing failed \(attempt 5 of 5\): .*; no more automatic retries: use File issue$/);
+    expect(f.history.at(-1)!.note).toMatch(
+      /^issue filing failed \(attempt 5 of 5\): .*; no more automatic retries: use Create GitHub issue$/,
+    );
   });
 });
