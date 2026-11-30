@@ -1229,6 +1229,27 @@ describe('update', () => {
     },
   );
 
+  it.each([
+    ['create', 'no space left on device'],
+    ['start', 'port is already allocated'],
+  ] as const)('a new supervisor container that fails to %s is removed and this one gets its name back', async (step, error) => {
+    const SELF = 'self'.padEnd(64, 'f');
+    const { docker, connect, sup } = setup({ selfContainerId: SELF });
+    const self = docker.add({ Id: SELF, Name: 'roverqa-host', Image: 'roverqa/host:0.1.0', Labels: {} });
+    const { ws } = await connect();
+    if (step === 'start') docker.startError = error;
+    else docker.createError = error;
+    ws.deliver('host.update', { request_id: 'u1', agent_image: null, supervisor_image: 'roverqa/host:0.2.0' });
+    await sup.idle();
+    expect(ws.of('update.result').map((m) => m.payload.state)).toEqual(
+      step === 'start' ? ['pulling', 'restarting', 'failed'] : ['pulling', 'failed'],
+    );
+    expect(ws.of('update.result').at(-1)!.payload.detail).toContain(error);
+    expect(self.Name).toBe('/roverqa-host');
+    expect([...docker.containers.values()].map((c) => c.Name)).toEqual(['/roverqa-host']);
+    expect(sup.replaced).toBe(false);
+  });
+
   it('accepts the same repository by tag or digest, with or without the Docker Hub prefix', () => {
     expect(imageRepository('roverqa/host:0.2.0')).toBe(imageRepository('docker.io/roverqa/host@sha256:abc'));
     expect(imageRepository('ghcr.io/o/roverqa/host:1')).toBe('ghcr.io/o/roverqa/host');

@@ -55,6 +55,8 @@ export class FakeDocker {
   /** Jobs whose container's `docker stop` fails (daemon error). */
   stopFails = new Set<string>();
   startError: string | null = null;
+  /** `docker create` fails with this daemon error. */
+  createError: string | null = null;
   /** Images whose pull hangs until the promise resolves (`repo:tag`). */
   slowImages = new Map<string, Promise<void>>();
   /** Jobs whose container's `docker stop` never returns (a hung daemon call). */
@@ -172,6 +174,7 @@ export class FakeDocker {
     }
     if (method === 'POST' && p === '/containers/create') {
       const name = query.get('name')!;
+      if (this.createError) return json(500, { message: this.createError });
       if (this.find(name)) return json(409, { message: `Conflict. The container name "/${name}" is already in use` });
       const spec = body as {
         Image: string;
