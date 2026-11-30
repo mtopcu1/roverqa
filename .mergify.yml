@@ -23,7 +23,10 @@ queue_rules:
       - check-success=check
       - check-success=private-terms
       - check-success=pr-title
-      - check-success=CodeQL
+      # CodeQL reports neutral when nothing it scans changed (lockfile-only PRs): that counts as passed.
+      - or:
+          - check-success=CodeQL
+          - check-neutral=CodeQL
     merge_conditions:
       - check-success=check
       - check-success=e2e
@@ -49,7 +52,10 @@ queue_rules:
       - check-success=check
       - check-success=private-terms
       - check-success=pr-title
-      - check-success=CodeQL
+      # CodeQL reports neutral when nothing it scans changed (lockfile-only PRs): that counts as passed.
+      - or:
+          - check-success=CodeQL
+          - check-neutral=CodeQL
     merge_conditions:
       - check-success=check
       - check-success=e2e
