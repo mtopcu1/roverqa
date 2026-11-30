@@ -38,4 +38,12 @@ describe('focus indicator', () => {
       expect(fallback![0].join(','), el).toContain(el);
     }
   });
+
+  it('a card around a hidden radio shows the accent ring only for keyboard focus', () => {
+    // A border-strong ring is too faint against the card; :focus-within also lights up on a mouse click.
+    const ring = all.find(([s]) => s.includes('.type-card:has(input:focus-visible)'));
+    expect(ring, '.type-card:has(input:focus-visible)').toBeDefined();
+    expect(ring![1]).toMatch(/outline:\s*2px solid var\(--accent-default\)/);
+    expect(all.some(([s]) => s.includes('.type-card:focus-within'))).toBe(false);
+  });
 });

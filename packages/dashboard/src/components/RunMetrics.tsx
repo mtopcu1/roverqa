@@ -108,7 +108,7 @@ export function RunUsageChart({
       {data.length ? (
         <div className="chart-box">
           <ResponsiveContainer>
-            <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+            <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -8 }} title="Usage per run">
               <CartesianGrid stroke="var(--border-default)" strokeDasharray="2 4" vertical={false} />
               <XAxis dataKey="name" {...AXIS} />
               <YAxis tickFormatter={(v) => fmtTokens(v)} {...AXIS} />

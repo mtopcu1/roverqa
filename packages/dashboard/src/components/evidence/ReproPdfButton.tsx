@@ -89,7 +89,11 @@ export function ReproPdfButton({
       <button type="button" className="btn" onClick={onClick} disabled={busy} data-testid="repro-pdf">
         <DownloadIcon size={14} /> {busy ? 'Building PDF…' : 'Download all as PDF'}
       </button>
-      {error && <span className="c-danger meta">PDF failed: {error}</span>}
+      {error && (
+        <span className="c-danger meta" role="alert">
+          PDF failed: {error}
+        </span>
+      )}
     </>
   );
 }

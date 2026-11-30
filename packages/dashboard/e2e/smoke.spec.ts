@@ -159,14 +159,25 @@ test('add host shows the join command and the live connection checklist', async 
   expect(errors).toEqual([]);
 });
 
-test('host row menu offers the host actions', async ({ page }) => {
+test('host row actions popup offers the host actions and Escape returns focus', async ({ page }) => {
   await page.goto('/settings/hosts');
-  await page.getByRole('button', { name: 'Actions for build-box-1' }).click();
+  const trigger = page.getByRole('button', { name: 'Actions for build-box-1' });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const popup = page.locator(`#${await trigger.getAttribute('aria-controls')}`);
   for (const name of ['Set max agents', 'Run doctor', 'Update', 'Drain', 'Revoke & remove']) {
-    await expect(page.getByRole('menuitem', { name })).toBeVisible();
+    await expect(popup.getByRole('button', { name })).toBeVisible();
   }
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(popup).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test('usage charts are named for screen readers', async ({ page }) => {
+  await page.goto('/usage');
+  const charts = page.locator('svg.recharts-surface[role="application"]');
+  await expect(charts.first()).toBeVisible();
+  for (const chart of await charts.all()) await expect(chart.locator('title')).not.toHaveText('');
 });
 
 test('brand: sidebar lockup, favicon and manifest are served', async ({ page, request }) => {
