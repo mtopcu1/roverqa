@@ -6,7 +6,7 @@ import { fmtTokens, fmtUsd } from '../data/format.js';
 import { useQ } from '../data/hooks.js';
 import { runTag } from '../data/run-number.js';
 import { AXIS, LEGEND, TIP } from '../pages/Usage.js';
-import { Card, Empty, ErrorNote } from './ui.js';
+import { Card, Empty, ErrorNote, Table } from './ui.js';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
@@ -29,7 +29,7 @@ export function RunMetricsTable({
     <Card title="Run metrics" testId="run-metrics" style={{ marginTop: 16 }}>
       <ErrorNote error={q.error} />
       {items.length ? (
-        <table className="table">
+        <Table>
           <thead>
             <tr>
               <th>Run</th>
@@ -49,7 +49,7 @@ export function RunMetricsTable({
               <MetricsRow key={m.run_id} m={m} runs={runs} runsTotal={runsTotal} />
             ))}
           </tbody>
-        </table>
+        </Table>
       ) : (
         <Empty>No metrics yet. They are written every few minutes while a run is active.</Empty>
       )}
