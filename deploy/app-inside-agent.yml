@@ -71,6 +71,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/agent-taskboard.Dockerfile
+      # Build on `roverqa/agent` below, not on the Dockerfile's default (the published release base).
+      args:
+        BASE_IMAGE: roverqa/agent
       additional_contexts:
         # FROM roverqa/agent resolves to agent-base, so one `up --build` builds both. To use the published base:
         #   ROVERQA_AGENT_BASE=docker-image://ghcr.io/mtopcu1/roverqa/agent:<VERSION>
