@@ -380,8 +380,8 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `vision_endpoints[].keep_warm` | `boolean` | `true` |
 | `vision_endpoints[].max_concurrent_agents` | `integer` | `2` |
 | `vision_endpoints[].max_context_tokens` | `integer` | `32768` |
-| `vision_endpoints[].max_image.height` | `integer` | `720` |
-| `vision_endpoints[].max_image.width` | `integer` | `1280` |
+| `vision_endpoints[].max_image.height` | `integer` | `1080` |
+| `vision_endpoints[].max_image.width` | `integer` | `1920` |
 | `vision_endpoints[].model` | `string` | required |
 | `vision_endpoints[].name` | `string` | required |
 | `vision_endpoints[].request_timeout_ms` | `integer` | `180000` |
