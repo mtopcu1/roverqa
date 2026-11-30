@@ -4,7 +4,7 @@
 // cannot be reached, with Retry. A 401 later on (session ended) brings the login back: see data/query-client.ts.
 import { errorMessage } from '@roverqa/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { BrandLockup } from '../components/Brand.js';
 import { type Api, ApiRequestError } from '../data/api.js';
 import { ME_KEY } from '../data/query-client.js';
@@ -14,6 +14,7 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
   const me = useQuery({ queryKey: ME_KEY, queryFn: () => api.call('getMe'), retry: false });
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
 
   // A refetch joins a request that is still pending, so Retry cancels the hung one first.
   const retry = () => qc.cancelQueries({ queryKey: ME_KEY }).then(() => me.refetch());
@@ -33,23 +34,41 @@ export function AuthGate({ api, children }: { api: Api; children: ReactNode }) {
     }
   };
   return (
-    <div className="gate">
-      <form className="card stack gate-card" onSubmit={submit}>
+    <main className="gate">
+      <form className="card stack gate-card" onSubmit={submit} aria-labelledby="gate-title">
         <div className="brand login-brand">
           <BrandLockup size={22} />
         </div>
+        <h1 id="gate-title" className="sr-only">
+          Sign in to Rover QA
+        </h1>
         <label className="field">
           Admin password
-          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input
+            className="input"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            ref={focusOnMount}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+          />
         </label>
-        {error && <div className="notice danger">{error}</div>}
+        {error && (
+          <div className="notice danger" role="alert" id={errorId}>
+            {error}
+          </div>
+        )}
         <button type="submit" className="btn primary" disabled={!password}>
           Sign in
         </button>
       </form>
-    </div>
+    </main>
   );
 }
+
+/** The password is the only field on the page: put the cursor there, as on any sign-in screen. */
+const focusOnMount = (el: HTMLInputElement | null) => el?.focus();
 
 function Unreachable({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const message = errorMessage(error);

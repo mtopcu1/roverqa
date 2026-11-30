@@ -1,7 +1,7 @@
 // App shell: sidebar (brand, project switcher, nav, system health) + routed content. Below the shell breakpoint
 // (900 px, SHELL_BREAKPOINT_PX) the sidebar is a top bar: the brand and a Menu button that opens the rest as a drawer.
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Navigate, NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useApiCtx, useQ } from '../data/hooks.js';
 import { healthHeadline, healthTone } from '../data/settings-view.js';
 import { BrandLockup } from './Brand.js';
@@ -27,7 +27,9 @@ export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const sidebar = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
   useCloseOnNavigate(closeMenu);
+  useFocusOnNavigate(main);
   return (
     <div className="shell">
       {/* First Tab stop: jumps past the sidebar. The browser moves focus to <main> (tabIndex -1). */}
@@ -71,7 +73,7 @@ export function Layout() {
           <div className="drawer-backdrop" data-testid="drawer-backdrop" aria-hidden="true" onClick={closeMenu} />
         </>
       )}
-      <main className="main" id="main" tabIndex={-1}>
+      <main className="main" id="main" tabIndex={-1} ref={main}>
         <ProjectsGate>
           <Outlet />
         </ProjectsGate>
@@ -98,6 +100,28 @@ function useCloseOnNavigate(close: () => void) {
     wide.addEventListener('change', onChange);
     return () => wide.removeEventListener('change', onChange);
   }, [close]);
+}
+
+/**
+ * A screen reader says nothing when a client-side link changes the page. So when the path changes and focus is not on
+ * a control inside the page (it was on the sidebar, or the control that was focused is gone), move it to the new page's
+ * h1, or to <main> when the page has none yet. Not on first load, not after a redirect (/settings → /settings/health,
+ * which replaces the entry), and not while a dialog holds focus.
+ */
+function useFocusOnNavigate(main: RefObject<HTMLElement | null>) {
+  const { pathname } = useLocation();
+  const redirect = useNavigationType() === 'REPLACE';
+  const seen = useRef(pathname);
+  useEffect(() => {
+    if (seen.current === pathname) return;
+    seen.current = pathname;
+    if (redirect) return;
+    const box = main.current;
+    const active = document.activeElement;
+    if (!box || active?.closest('[role="dialog"]')) return;
+    if (active && active !== box && box.contains(active)) return;
+    (box.querySelector<HTMLElement>('h1') ?? box).focus({ preventScroll: true });
+  }, [pathname, main, redirect]);
 }
 
 /** The shell breakpoint of app.css (`max-width: 899.98px`): from this width up, the sidebar shows and Menu does not. */

@@ -50,6 +50,7 @@ export function Setup() {
               type="button"
               key={k}
               className={`wizard-step ${k === step ? 'active' : ''} ${done[k] ? 'done' : ''}`}
+              aria-current={k === step ? 'step' : undefined}
               onClick={() => setParams({ step: k })}
             >
               <span className="num">{done[k] ? '✓' : i + 1}</span>

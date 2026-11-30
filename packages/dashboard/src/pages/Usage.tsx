@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { RunUsageChart } from '../components/RunMetrics.js';
-import { Card, Empty, PageHead, QueryState } from '../components/ui.js';
+import { Card, chipToggle, Empty, PageHead, QueryState } from '../components/ui.js';
 import { fmtDateTime, fmtTokens, fmtUsd } from '../data/format.js';
 import { useNow, useProjectId, useQ } from '../data/hooks.js';
 
@@ -87,7 +87,7 @@ export function Usage() {
         actions={
           <div className="chips">
             {RANGES.map((x) => (
-              <button type="button" key={x.key} className={`chip ${range === x.key ? 'active' : ''}`} onClick={() => setRange(x.key)}>
+              <button type="button" key={x.key} {...chipToggle(range === x.key)} onClick={() => setRange(x.key)}>
                 {x.label}
               </button>
             ))}
