@@ -54,11 +54,8 @@
     "packages/dashboard/src/pages/settings/GitHub.tsx :: ConnectCard": 119,
     "packages/dashboard/src/pages/settings/GitHub.tsx :: GitHubSection": 135,
     "packages/dashboard/src/pages/settings/Hosts.tsx :: HostMenu": 134,
-    "packages/dashboard/src/pages/settings/Project.tsx :: TargetSection": 114,
     "packages/dashboard/src/pages/settings/Secrets.tsx :: SecretForm": 101,
-    "packages/dashboard/src/pages/settings/Vision.tsx :: VisionEndpointCard": 151,
-    "packages/dashboard/src/pages/Setup.tsx :: TargetStep": 133,
-    "packages/dashboard/src/pages/Setup.tsx :: VisionForm": 111,
+    "packages/dashboard/src/pages/settings/Vision.tsx :: VisionEndpointCard": 137,
     "packages/dashboard/src/pages/Usage.tsx :: Usage": 236
   }
 }
