@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-29
+reviewed: 2026-11-30
 ---
 
 # Agent hosts
@@ -238,11 +238,15 @@ flowchart LR
 | `join failed: unknown or already used join token` | Each token works once. Host still **pending**: get a new one (below) and run the command again. Host already joined once (the volume was deleted, or the old command ran again): **Revoke & remove** it, `docker volume rm roverqa-host`, then **+ Add host** again. |
 | `join failed: the join token expired` | Tokens last 60 minutes. Get a new one (below). |
 | `no host credential stored and no ROVERQA_JOIN_TOKEN set` | The `roverqa-host` volume is new or was deleted. The host already joined, so a new join token is refused: **Revoke & remove** it in the dashboard, then **+ Add host** and run step 3 again. |
+| `the stored credential is for <OLD_URL>, but ROVERQA_CONTROL_URL is <NEW_URL>` | The host joined control at another URL. Set `ROVERQA_CONTROL_URL` back to `<OLD_URL>` (a trailing slash or upper case doesn't matter). Moved control for good: **Revoke & remove** the old host, then **+ Add host** and run the new command. |
+| `join failed: <URL>/api/v1/host/join did not answer like Rover control (HTTP …)` | `ROVERQA_CONTROL_URL` doesn't point at control: a path such as `/api`, the wrong port, or a login page in front of it. Use control's base URL, the one in the **Add host** command. |
 | `the stored host credential was unreadable (moved to …)` | The credential file was cut short (for example by a power loss). A host started with the dashboard's command can't join again with its used token: **Revoke & remove** the host and add it again. In the app-inside-agent stack, run `docker compose -f deploy/app-inside-agent.yml up bootstrap` instead: it writes a fresh token. |
 | `could not save the host credential to … (is the disk full?)` | The host joined and keeps working, but its credential isn't on disk yet. Free space under the state dir (`df -h`); the supervisor saves it with the next heartbeat and logs `saved the host credential`. Don't restart it before that, or it has to be added again. |
 | `this host was revoked in the dashboard` | Remove the container and volume, then add the host again. |
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
-| **degraded**: "Docker is not reachable" | Mount the socket (`-v /var/run/docker.sock:/var/run/docker.sock`); check `docker version` on the host. |
+| **degraded**: `Docker is not reachable: connect ENOENT <SOCKET>` | The socket isn't in the supervisor container. Mount it (`-v /var/run/docker.sock:<SOCKET>`); check `docker version` on the host. The supervisor logs `Docker is not reachable` with the same fix. |
+| **degraded**: `Docker is not reachable: connect EACCES <SOCKET>` | The supervisor may not use the socket. Run it as root, or add it to the socket's group (`--group-add $(stat -c %g /var/run/docker.sock)`); with rootless Docker, mount that user's socket. |
+| **degraded**: `agent doctor: network <NAME> not found`, or jobs fail with it | `ROVERQA_AGENT_NETWORK` names a network that doesn't exist on this host. Set it to one from `docker network ls`, or to `self` for the supervisor's own network. |
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "Claude CLI installed: claude not found" | The agent image has no `claude`: Rover's agent image does not include it. Build your image with it ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)), then [set it](#set-the-agent-image) as the agent image. |
 | **degraded**: "agent image … is not on this host" | `docker login <REGISTRY>` on the host so it can pull, or `docker pull` / `docker load` the image yourself. |

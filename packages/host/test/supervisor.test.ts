@@ -43,6 +43,7 @@ function setup(
     stopSlackMs?: number;
     dockerProbeMs?: number;
     credentialIo?: CredentialIo;
+    dockerSocket?: string;
     /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
     onSocket?: (s: FakeSocket) => void;
   } = {},
@@ -92,6 +93,7 @@ function setup(
       ...(opts.stopSlackMs ? { stopSlackMs: opts.stopSlackMs } : {}),
       ...(opts.dockerProbeMs ? { dockerProbeMs: opts.dockerProbeMs } : {}),
       ...(opts.credentialIo ? { credentialIo: opts.credentialIo } : {}),
+      ...(opts.dockerSocket ? { dockerSocket: opts.dockerSocket } : {}),
       now: () => NOW,
       clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
@@ -1277,5 +1279,146 @@ describe('docker client helpers', () => {
   it('demuxes multiplexed logs and passes plain text through', () => {
     expect(demuxLogs(Buffer.concat([muxed('one\n'), muxed('two\n')]))).toBe('one\ntwo\n');
     expect(demuxLogs(Buffer.from('plain'))).toBe('plain');
+  });
+});
+
+describe('enrollment and Docker messages an operator can act on', () => {
+  /** A supervisor with its own control URL, join token and join answer. */
+  function bare(o: { controlUrl: string; joinToken?: string | null; stateDir?: string; answer?: () => Response; fetchError?: Error }) {
+    const stateDir = o.stateDir ?? mkdtempSync(join(tmpdir(), 'roverqa-host-'));
+    dirs.push(stateDir);
+    const logs: string[] = [];
+    const urls: string[] = [];
+    const sup: Supervisor = new Supervisor({
+      controlUrl: o.controlUrl,
+      joinToken: o.joinToken ?? null,
+      joinTokenFile: null,
+      stateDir,
+      docker: new Docker(new FakeDocker().transport),
+      version: '0.1.0',
+      agentNetwork: 'roverqa',
+      selfContainerId: null,
+      fetch: (async (url: string) => {
+        urls.push(url);
+        if (o.fetchError) throw o.fetchError;
+        return o.answer?.() ?? Response.json({ host_id: HOST, host_name: 'buildbox', credential: 'rqh_secretcredential' });
+      }) as unknown as typeof fetch,
+      sleep: async () => sup.stop(),
+      log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
+    });
+    return { sup, logs, urls, stateDir };
+  }
+
+  it('a control URL spelled differently (trailing slash, case) keeps the stored credential', async () => {
+    const first = bare({ controlUrl: 'http://control.example:8640', joinToken: 'rqj_jointoken' });
+    await first.sup.credential();
+    for (const controlUrl of ['http://control.example:8640/', 'HTTP://Control.Example:8640']) {
+      const again = bare({ controlUrl, stateDir: first.stateDir });
+      await expect(again.sup.credential()).resolves.toMatchObject({ credential: 'rqh_secretcredential' });
+      expect(again.urls).toEqual([]);
+    }
+  });
+
+  it('a credential for another control URL and no join token names both URLs and the way out', async () => {
+    const first = bare({ controlUrl: 'http://control.example:8640', joinToken: 'rqj_jointoken' });
+    await first.sup.credential();
+    const err = await bare({ controlUrl: 'http://other.example:8640', stateDir: first.stateDir })
+      .sup.credential()
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FatalError);
+    expect(String(err)).toMatch(
+      /stored credential is for http:\/\/control\.example:8640, but ROVERQA_CONTROL_URL is http:\/\/other\.example:8640.*set it back.*join token/i,
+    );
+  });
+
+  it.each([
+    [
+      'a web page (200 HTML)',
+      () => new Response('<html>login</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      'HTTP 200, text/html',
+    ],
+    ['a 404', () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain' } }), 'HTTP 404, text/plain'],
+    ['JSON of another shape', () => Response.json({ hello: 'world' }), 'HTTP 200, application/json'],
+  ])('a join URL that answers %s says the URL is not control, without zod text', async (_name, answer, what) => {
+    const { sup } = bare({ controlUrl: 'http://control.example:8640/api', joinToken: 'rqj_jointoken', answer });
+    const err = await sup.credential().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    const msg = String(err);
+    expect(msg).toContain(`join failed: http://control.example:8640/api/api/v1/host/join did not answer like Rover control (${what})`);
+    expect(msg).toContain("Set ROVERQA_CONTROL_URL to control's base URL, without a path");
+    expect(msg).not.toMatch(/invalid_type|expected/);
+  });
+
+  it('a connection that fails names the control URL it tried', async () => {
+    const { sup, logs } = bare({
+      controlUrl: 'http://control.example:8640',
+      joinToken: 'rqj_jointoken',
+      fetchError: new TypeError('fetch failed'),
+    });
+    await sup.run({ status: false });
+    expect(logs.find((l) => l.startsWith('warn connection failed'))).toContain('"control_url":"http://control.example:8640"');
+  });
+
+  it('Docker going away is logged once, naming the socket, and its coming back once', async () => {
+    const { docker, connect, sup, logs } = setup({ dockerSocket: '/run/custom/docker.sock' });
+    await connect();
+    docker.downError = 'connect ENOENT /run/custom/docker.sock';
+    docker.down = true;
+    for (let i = 0; i < 3; i++) {
+      sup.heartbeat();
+      await sup.idle();
+    }
+    const down = logs.filter((l) => l.startsWith('warn Docker is not reachable'));
+    expect(down).toHaveLength(1);
+    expect(down[0]).toContain('/run/custom/docker.sock');
+    expect(down[0]).toContain('-v /var/run/docker.sock:/run/custom/docker.sock');
+    docker.down = false;
+    sup.heartbeat();
+    await sup.idle();
+    expect(logs.filter((l) => l.startsWith('info Docker is reachable again'))).toHaveLength(1);
+  });
+
+  it('a socket the supervisor may not use (EACCES) gets a permission fix, not "mount the socket"', async () => {
+    const { docker, connect, sup, logs } = setup();
+    const { ws } = await connect();
+    docker.downError = 'connect EACCES /var/run/docker.sock';
+    docker.down = true;
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    const check = ws.of('doctor.result')[0]!.payload.report.checks[0]!;
+    expect(check).toMatchObject({ check: 'docker', status: 'fail' });
+    expect(check.fix).toMatch(/permission/i);
+    expect(check.fix).not.toContain('-v /var/run/docker.sock');
+    sup.heartbeat();
+    await sup.idle();
+    expect(logs.find((l) => l.startsWith('warn Docker is not reachable'))).toMatch(/permission/i);
+  });
+
+  it('doctor: a missing agent network names ROVERQA_AGENT_NETWORK, without the Docker API path', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    const { ws } = await connect();
+    docker.createError = 'network roverqa not found';
+    ws.deliver('doctor.run', { request_id: 'd1', image: IMAGE });
+    await sup.idle();
+    const check = ws.of('doctor.result')[0]!.payload.report.checks.at(-1)!;
+    expect(check).toMatchObject({ check: 'agent doctor', status: 'fail', detail: 'network roverqa not found' });
+    expect(check.fix).toContain('ROVERQA_AGENT_NETWORK');
+    expect(check.fix).not.toContain('FROM roverqa/agent');
+  });
+
+  it('an agent container that cannot start on a missing network says how to fix it', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    const { ws } = await connect();
+    docker.createError = 'network roverqa not found';
+    ws.deliver('agents.start', {
+      request_id: 'r1',
+      image: IMAGE,
+      agents: [{ job_id: JOB_A, agent_name: 'a-1', agent_token: 'rqa_t', control_url: 'http://control:8640', env: {} }],
+    });
+    await sup.idle();
+    const [result] = ws.of('agents.started')[0]!.payload.results;
+    expect(result!.error).toMatch(/^network roverqa not found\. Set ROVERQA_AGENT_NETWORK/);
   });
 });

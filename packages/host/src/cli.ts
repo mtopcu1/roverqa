@@ -75,6 +75,7 @@ async function main(argv: string[]): Promise<number> {
     joinTokenFile: env.joinTokenFile,
     stateDir: env.stateDir,
     docker: new Docker(unixTransport(env.dockerSocket)),
+    dockerSocket: env.dockerSocket,
     version: version(),
     agentControlUrl: env.agentControlUrl,
     agentNetwork: env.agentNetwork,
