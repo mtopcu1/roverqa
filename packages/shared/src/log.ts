@@ -40,8 +40,24 @@ export function makeLogger(component: string, o: LoggerOptions = {}): Logger {
 /**
  * Text for anything thrown: an Error's message (its name when the message is empty), a string as is, the `message` of
  * an error-like object, else its JSON. Use this rather than casting to Error, whose message is `undefined` for a non-Error throw.
+ * An Error's `cause` (at most two levels) is added in brackets unless the message already says it, so a failed
+ * fetch reads `fetch failed (connect ECONNREFUSED 127.0.0.1:8640)` rather than just `fetch failed`.
  */
 export function errorMessage(e: unknown): string {
+  const text = ownText(e);
+  if (!(e instanceof Error)) return text;
+  const reasons: string[] = [];
+  let cause: unknown = e.cause;
+  for (let depth = 0; depth < 2 && cause !== undefined && cause !== null; depth++) {
+    const reason = causeText(cause);
+    const said = [reason, codeOf(cause)].filter(Boolean);
+    if (reason && ![text, ...reasons].some((t) => said.some((s) => t.includes(s)))) reasons.push(reason);
+    cause = cause instanceof Error ? cause.cause : undefined;
+  }
+  return reasons.length ? `${text} (${reasons.join(': ')})` : text;
+}
+
+function ownText(e: unknown): string {
   if (e instanceof Error) return e.message || e.name;
   if (typeof e === 'string') return e;
   if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') return (e as { message: string }).message;
@@ -52,4 +68,15 @@ export function errorMessage(e: unknown): string {
     // circular: fall through
   }
   return String(e);
+}
+
+/** A system error's code (`ECONNREFUSED`, `ENOTFOUND`, ...), or ''. */
+function codeOf(e: unknown): string {
+  return e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' ? e.code : '';
+}
+
+/** A cause's reason: its message, or its code when the message is empty (Node's AggregateError for a multi-address connect). */
+function causeText(c: unknown): string {
+  if (c instanceof Error) return c.message || codeOf(c);
+  return typeof c === 'string' ? c : '';
 }
