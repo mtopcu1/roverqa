@@ -3,7 +3,7 @@
 A proposal for M2: an MCP server so coding agents (Claude Code, Cursor and other MCP clients) can use Rover. The agent starts a mission or discovery run with the personas the user picked and waits for results. It reads findings with evidence and repro steps, re-checks a finding after a fix, reads the map and manages personas. For the maintainer to review; nothing here is built yet. The task list is in [the implementation plan](../superpowers/plans/mcp-server.md).
 
 > [!NOTE]
-> Status: **draft v2 for review**. It replaces v1 (PR #732) and applies the maintainer's feedback: personas, asking the user, fewer tools, cost warnings instead of budgets. Decisions come after review: this page proposes defaults and lists [open questions](#open-questions) at the end. It adds no decision file.
+> Status: **Deferred: draft input for after the Rave and VADE specs; not scheduled.** `verify_fix`, the finding fields and the map change with those contracts, so this page waits for them ([what has to be true before building](#what-has-to-be-true-before-building)). It is v2 of the draft (replaces PR #732), proposes defaults and lists [open questions](#open-questions). It adds no decision file.
 
 > [!WARNING]
 > Not to be confused with the **brain tools**: the MCP server inside every agent (`roverqa-agent mcp`, [`packages/shared/src/mcp.ts`](../../packages/shared/src/mcp.ts)) that the brain uses to drive one agent. This spec is a second, separate MCP server that talks to **control**, for coding agents outside Rover. Proposed name in the docs: **Rover for coding agents** ([Q12](#open-questions)).
@@ -19,6 +19,27 @@ A proposal for M2: an MCP server so coding agents (Claude Code, Cursor and other
 | Cost | Required `budget`, ceilings, per-run limits | A `usage` block with an estimate and warnings; enforcement is [later](#cost-guard-later) |
 | Scopes | `read`, `run` | `read`, `run`, `personas`, `hosts` |
 | Guided flows | None | MCP prompts: "write a persona", "set up a Rover host" |
+
+## What has to be true before building
+
+Nothing here is built until all of these hold:
+
+| # | Condition | Why |
+|---|---|---|
+| 1 | The Rave plan names its verdict and plan contract. `verify_fix` passes a finding in and returns the verdict with its reason. The failed-replay and frame-pair rules belong to Rave, not to this server | `rover_verify_fix`, `fix_check` and the T7 task follow that contract instead of the shape proposed here |
+| 2 | The VADE map contract is settled | `rover_map` and the screen and flow fields in `rover_findings` follow it |
+| 3 | Token scopes `read` and `run` exist in control | Every tool's access rule depends on them (T1, T2 in the plan) |
+
+How the rework touches each part:
+
+| Part | Affected by the Rave and VADE rework |
+|---|---|
+| `rover_verify_fix`, the fix check in `rover_run` | Yes: Rave's verdict contract |
+| `rover_findings` (finding fields, direct path, evidence) | Yes: Rave and VADE |
+| `rover_map` | Yes: VADE map contract |
+| `rover_personas` and the "write a persona" prompt | **No**: unaffected |
+| Host group (`rover_host_preflight`, `rover_host_join`, `rover_host_status`) and the "set up a Rover host" prompt | **No**: unaffected |
+| `rover_whoami`, `rover_projects`, `rover_start`, `rover_stop`, usage warnings | No, beyond the scopes in condition 3 |
 
 ## Goals
 

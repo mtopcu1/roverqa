@@ -3,7 +3,7 @@
 Bite-sized tasks to build the [Rover MCP server spec](../../specs/mcp-server.md) (v2). For contributors and coding agents. Each task names its files, the test to write first, what it depends on and which existing code it reuses.
 
 > [!NOTE]
-> Status: **draft v2 for review**, together with the spec. Tasks marked **Waits for Q1** (or another number) depend on that [open question](../../specs/mcp-server.md#open-questions); the plan builds the proposed default and the task changes only if the answer differs. The cost guard ([Q3](../../specs/mcp-server.md#cost-guard-later)) is **not** in this plan.
+> Status: **Deferred: draft input for after the Rave and VADE specs; not scheduled.** Start no task until the spec's [conditions](../../specs/mcp-server.md#what-has-to-be-true-before-building) hold; T7, T21, T22 and T23 then follow the Rave and VADE contracts. The persona tasks (T8–T10, T24, T25) and the host group (T32–T37) are unaffected by that rework. Tasks marked **Waits for Q1** (or another number) depend on that [open question](../../specs/mcp-server.md#open-questions); the plan builds the proposed default and the task changes only if the answer differs. The cost guard ([Q3](../../specs/mcp-server.md#cost-guard-later)) is **not** in this plan.
 
 ## How to work this plan
 
