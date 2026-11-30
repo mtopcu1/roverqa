@@ -69,6 +69,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/agent-app.Dockerfile
+      # Build on `roverqa/agent` below, not on the Dockerfile's default (the published release base).
+      args:
+        BASE_IMAGE: roverqa/agent
       additional_contexts:
         # FROM roverqa/agent resolves to the agent-base service, so one `up --build` builds both. To skip the long
         # base build and use the published base instead, set in deploy/.env:

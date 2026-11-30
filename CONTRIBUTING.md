@@ -303,7 +303,7 @@ type(scope): plain-words summary
 | `revert` | Undoing an earlier change | Reverts |
 | `refactor`, `test`, `ci`, `build`, `chore` | Everything else | Hidden (stays in git) |
 
-- **Scope** (optional): `control`, `agent`, `host`, `dashboard`, `shared`, `deploy`, `docs`, `ci`, `e2e`, `deps`, `release`.
+- **Scope** (optional): `control`, `agent`, `host`, `dashboard`, `shared`, `deploy`, `docs`, `ci`, `e2e`, `site` (the landing page), `deps`, `release`.
 - **Breaking change:** add `!` (`feat(control)!: …`) or a `BREAKING CHANGE: <what to do>` line at the end of the PR body.
 - **Body:** the first section of the PR body ("What and why") is 1-3 sentences for users. Mergify puts the title, `(#<number>)` and the body into the squash commit.
 - The `pr-title` check fails on any other title. Fix the title and the check re-runs; nothing to push.

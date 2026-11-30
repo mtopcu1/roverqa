@@ -17,10 +17,14 @@ updates:
       # Used for devDependencies too (no `prefix-development`, no `include: scope`, which would add `deps-dev`).
       prefix: "build(deps)"
 
+  # Every Dockerfile's FROM lines: node by tag and digest, and the published agent base
+  # (ghcr.io/mtopcu1/roverqa/agent, the default `release-base` stage of deploy/agent-app.Dockerfile,
+  # deploy/agent-taskboard.Dockerfile and e2e/scale/agent.Dockerfile), bumped after each release.
   - package-ecosystem: docker
     directories:
       - /deploy
       - /deploy/host
+      - /e2e/scale
       - /examples/sample-app
     schedule:
       interval: weekly
