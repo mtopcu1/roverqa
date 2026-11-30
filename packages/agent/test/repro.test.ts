@@ -687,6 +687,29 @@ describe('suspect gate: symptom kinds', () => {
     expect(v.prompts).toHaveLength(1);
   });
 
+  // No screen before the trigger to compare with: the gate asks the plain question on the current screen (the repro
+  // later refuses to judge a change without a before image). It must not try a before/after comparison with nothing.
+  it.each([
+    ['no act yet', null],
+    ['an act without a before screen', { stepId: 'stp_test0001', verification, before: null }],
+  ])('a change symptom with %s is checked on the current screen alone', async (_, lastAct) => {
+    const v = vision(['yes']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: detail,
+      shot: imageRefFor(detail),
+      question: 'Is the total task count the same as before?',
+      lastAct,
+      kind: 'change',
+    });
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', image: { sha256: imageRefFor(detail).sha256 } });
+    expect(g.gate.symptom?.kind).toBeUndefined();
+    expect(g.gate.symptom?.before_image).toBeUndefined();
+    expect(g.gate.act).toEqual(lastAct ? { step_id: 'stp_test0001', verification } : null);
+    expect(v.prompts).toHaveLength(1);
+    expect(v.prompts[0]).not.toContain('Image 1 (LEFT) is the screen BEFORE');
+  });
+
   // The relational question, as the brain asked it in the acceptance run.
   const pagination = "Is the upper number in 'Showing X–Y of Z' larger than Z?";
   const shot = (png: Buffer) => ({ png, ref: imageRefFor(png) });
