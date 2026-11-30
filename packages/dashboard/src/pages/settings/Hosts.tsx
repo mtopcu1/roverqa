@@ -4,7 +4,7 @@ import type { Host } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { Badge, Empty, ErrorNote, Loading } from '../../components/ui.js';
+import { Badge, Empty, ErrorNote, Loading, Table } from '../../components/ui.js';
 import { fmtSpan } from '../../data/format.js';
 import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../../data/hooks.js';
 import {
@@ -82,7 +82,7 @@ function RunningJobs() {
   if (!busy.length) return null;
   return (
     <section className="card" data-testid="running-jobs">
-      <table className="table">
+      <Table>
         <thead>
           <tr>
             <th>Agent</th>
@@ -105,7 +105,7 @@ function RunningJobs() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </section>
   );
 }
@@ -149,7 +149,7 @@ function HostsTable() {
       {!hosts.data && (hosts.error ? <ErrorNote error={hosts.error} /> : <Loading what="Loading hosts" />)}
       {hosts.data && !list.length && <Empty>No hosts yet. Add one to run agents.</Empty>}
       {list.length > 0 && (
-        <table className="table hosts">
+        <Table className="hosts">
           <thead>
             <tr>
               <th>Host</th>
@@ -169,7 +169,7 @@ function HostsTable() {
               <HostRows key={h.id} h={h} now={now} />
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <div className="meta hosts-legend">
         Row menu: Set max agents · Run doctor · Update · Drain (finish jobs, accept no new ones) · Revoke & remove

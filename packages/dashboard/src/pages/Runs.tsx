@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { Badge, Card, Empty, isNotFound, ListMore, NotFound, PageHead, QueryState } from '../components/ui.js';
+import { Badge, Card, Empty, isNotFound, ListMore, NotFound, PageHead, QueryState, Table } from '../components/ui.js';
 import { personaName, runKindLabel, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
 import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
@@ -51,7 +51,7 @@ function RunList() {
       />
       <QueryState q={runs} what="runs">
         <Card testId="runs-table">
-          <table className="table">
+          <Table>
             <thead>
               <tr>
                 <th>Run</th>
@@ -139,7 +139,7 @@ function RunList() {
                 </tr>
               )}
             </tbody>
-          </table>
+          </Table>
           <ListMore
             shown={items.length}
             total={runs.data?.page.total}
