@@ -21,4 +21,4 @@ docker build -f deploy/host/Dockerfile -t roverqa/host .
 docker run --rm roverqa/host version
 ```
 
-You should see the supervisor's version, e.g. `0.1.0`.
+You should see `dev` for a local build. A release image prints `<VERSION> (<COMMIT>)`.
