@@ -1,7 +1,9 @@
-// The map from the engine (docs/reference/engine-contract.md#map-routes). While the engine is enabled, every map
-// consumer (agent RPCs, steering, findings dedupe and issue text, the repro PDF, run coverage, the dashboard's map
-// views) reads the engine's map through this provider; with the engine off, every call goes to control's own map
-// (`fallback`) as before. The switch is read on every call, so turning the engine on or off needs no restart.
+// The map from the engine (docs/reference/engine-contract.md#map-routes). While the engine is enabled and offers the
+// `map` capability, every map consumer (agent RPCs, steering, findings dedupe and issue text, the repro PDF, run coverage, the dashboard's map
+// views) reads the engine's map through this provider; with the engine off, or an engine that doesn't offer the map
+// (an older one), every call goes to control's own map (`fallback`) as before, and the health row says why. The switch
+// is read on every call, so turning the engine on or off needs no restart. The steering feed is read only from an
+// engine that offers `steering` too; otherwise control's own steering ranks the engine's screens.
 //
 // Control's map reads are synchronous (they run inside SQLite transactions), so this provider answers them from the
 // engine's map as last read (engine/map-store.ts), never with a call per read. Calls to the engine:
@@ -45,7 +47,10 @@ import { EngineMapViews } from './map-views.js';
 
 type Log = (level: 'info' | 'warn' | 'error', msg: string, fields?: Record<string, unknown>) => void;
 
-export type EngineMapClient = Pick<EngineClient, 'enabled' | 'mapSnapshot' | 'identify' | 'steering' | 'edgeBroken' | 'findScreen'>;
+export type EngineMapClient = Pick<
+  EngineClient,
+  'enabled' | 'serves' | 'hello' | 'mapSnapshot' | 'identify' | 'steering' | 'edgeBroken' | 'findScreen'
+>;
 
 export interface EngineMapProviderDeps {
   db: Db;
@@ -68,6 +73,8 @@ export class EngineMapProvider implements MapProvider {
   private readonly steering: Steering;
   private readonly fb: MapProvider;
   private readonly log: Logger;
+  /** The last hello failed: logged once until one works. */
+  private helloFailing = false;
 
   constructor(private readonly d: EngineMapProviderDeps) {
     this.fb = d.fallback;
@@ -94,16 +101,34 @@ export class EngineMapProvider implements MapProvider {
     );
   }
 
-  /** Whether the engine serves the map now (engine.enabled, read on every call). */
+  /** Whether the engine serves the map now: enabled and offering `map` (read on every call). */
   get on(): boolean {
-    return this.d.engine.enabled;
+    return this.d.engine.serves('map');
   }
 
-  /** The periodic task while the engine is enabled: maps marked stale, a backfill batch, the running projects' feeds. */
+  /** Whether the shortlist comes from the engine's steering feed: the map from the engine, and `steering` offered. */
+  private get feedOn(): boolean {
+    return this.on && this.d.engine.serves('steering');
+  }
+
+  /**
+   * The periodic task while the engine is enabled: maps marked stale, a backfill batch, the running projects' feeds.
+   * Before the first hello it asks the engine what it offers, so the map can switch over.
+   */
   async sync(): Promise<void> {
+    if (this.d.engine.enabled && !this.on) {
+      // Answered from the agreed contract once there is one; a call only before that (or after the engine restarted).
+      try {
+        await this.d.engine.hello();
+        this.helloFailing = false;
+      } catch (e) {
+        if (!this.helloFailing) this.log('warn', 'engine map: hello failed; control keeps its own map', { error: errorMessage(e) });
+        this.helloFailing = true;
+      }
+    }
     if (!this.on) return;
     await this.store.sync();
-    await this.feed.refreshActive();
+    if (this.feedOn) await this.feed.refreshActive();
   }
 
   // identity
@@ -247,7 +272,8 @@ export class EngineMapProvider implements MapProvider {
   // steering feed
 
   shortlist(p: RpcParams<'steer.shortlist'>) {
-    return this.on ? this.feed.shortlist(p, (id) => this.resolveScreenId(id)) : this.fb.shortlist(p);
+    if (!this.on) return this.fb.shortlist(p);
+    return this.feedOn ? this.feed.shortlist(p, (id) => this.resolveScreenId(id)) : this.steering.shortlist(p);
   }
   pick(p: RpcParams<'steer.pick'>) {
     return this.on ? this.steering.pick(p) : this.fb.pick(p);
@@ -259,7 +285,7 @@ export class EngineMapProvider implements MapProvider {
     if (!this.on) return this.fb.brief(jobId);
     const b = this.steering.brief(jobId);
     const job = one<{ project_id: string }>(this.d.db, 'SELECT project_id FROM jobs WHERE id = ?', jobId);
-    return { ...b, gaps: job ? this.feed.gaps(job.project_id) : b.gaps };
+    return { ...b, gaps: job && this.feedOn ? this.feed.gaps(job.project_id) : b.gaps };
   }
   recordOutcome(o: ElementOutcome) {
     this.fb.recordOutcome(o);

@@ -61,7 +61,11 @@ export class FakeEngine {
   versions = [1];
   engineVersion = 'fake-1.0.0';
   status: EngineHealthState = 'ok';
-  capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports', 'something_newer'];
+  capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports', 'map', 'steering', 'plan_deadline', 'something_newer'];
+  /** plan_deadline: how long a plan runs when the request leaves its deadline out. */
+  planDeadlineMs = 45 * 60_000;
+  /** The engine's clock, for the deadlines it sets. */
+  now: () => string = () => new Date().toISOString();
   /** Facts by id, in the order they first arrived. */
   facts = new Map<string, ActionFact>();
   /** Every POST /facts batch, as the ids sent. */
@@ -242,7 +246,11 @@ export class FakeEngine {
     if (path === '/plans' && init.method === 'POST') {
       const req = CreatePlanRequest.parse(body);
       if (!this.planFor) return json(503, { error: { code: 'unavailable', message: 'no planner' } });
-      const plan = this.planFor(req, this.plans.size);
+      if (!req.limits.deadline_at && !this.capabilities.includes('plan_deadline'))
+        return json(400, { error: { code: 'bad_request', message: 'limits.deadline_at is required' } });
+      // plan_deadline: the engine sets the deadline the request left out.
+      const deadline_at = req.limits.deadline_at ?? new Date(Date.parse(this.now()) + this.planDeadlineMs).toISOString();
+      const plan = this.planFor({ ...req, limits: { ...req.limits, deadline_at } }, this.plans.size);
       this.plans.set(plan.id, { req, plan, attempts: [], rounds: [] });
       return json(201, plan);
     }
