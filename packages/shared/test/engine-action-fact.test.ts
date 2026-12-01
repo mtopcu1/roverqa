@@ -1,0 +1,60 @@
+// C2: the action fact, one before frame → act → settle → after frame, sent by the agent as a durable `action.fact`.
+import { describe, expect, it } from 'vitest';
+import { ActionFact, AgentMessage, DURABLE_AGENT_MESSAGES, PROTOCOL_VERSION, parseStrict, unknownKeys } from '../src/index.js';
+import { engineFixture } from './helpers/engine.js';
+
+const ts = '2026-11-24T10:00:00.000Z';
+const fact = () => engineFixture('action-fact') as Record<string, unknown>;
+
+describe('action fact (C2)', () => {
+  it('the sample fact parses strictly and round-trips', () => {
+    const parsed = parseStrict(ActionFact, fact());
+    expect(ActionFact.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+
+  it('is lenient: unknown keys from a newer agent are dropped, not refused', () => {
+    const newer = { ...fact(), added_later: 1, action: { ...(fact().action as object), extra: true } };
+    expect(ActionFact.safeParse(newer).success).toBe(true);
+    expect(unknownKeys(ActionFact, newer).map((u) => u.path)).toEqual(['', 'action']);
+  });
+
+  it('frames are blob refs (sha256), never bytes', () => {
+    const f = fact();
+    expect(ActionFact.safeParse({ ...f, before: { ...(f.before as object), sha256: 'not-a-hash' } }).success).toBe(false);
+  });
+
+  it('settle result and outcome class are closed sets', () => {
+    expect(ActionFact.safeParse({ ...fact(), settle: 'maybe' }).success).toBe(false);
+    for (const settle of ['settled', 'not_settled']) expect(ActionFact.safeParse({ ...fact(), settle }).success).toBe(true);
+    expect(ActionFact.safeParse({ ...fact(), outcome: 'teleported' }).success).toBe(false);
+  });
+
+  it('a reaction cannot come before the act, and a settle not before the reaction', () => {
+    const f = fact();
+    const t = f.timestamps as Record<string, string>;
+    expect(ActionFact.safeParse({ ...f, timestamps: { ...t, first_reaction_at: '2026-11-24T09:00:00.000Z' } }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, timestamps: { ...t, settled_at: t.acted_at } }).success).toBe(false);
+  });
+
+  it('no_reaction carries no first reaction', () => {
+    const f = fact();
+    expect(ActionFact.safeParse({ ...f, settle: 'no_reaction' }).success).toBe(false);
+    const t = { ...(f.timestamps as object), first_reaction_at: null };
+    expect(ActionFact.safeParse({ ...f, settle: 'no_reaction', timestamps: t, after: f.after }).success).toBe(true);
+  });
+
+  it('typed text keeps credential references only, listed by name', () => {
+    const f = fact();
+    const action = { ...(f.action as object), kind: 'type', input: { text: '{{cred:admin_password}}', key: null, scroll: null } };
+    expect(ActionFact.safeParse({ ...f, action }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, action: { ...action, credential_refs: ['admin_password'] } }).success).toBe(true);
+  });
+
+  it('travels as a durable action.fact frame; the step frame still works', () => {
+    expect(DURABLE_AGENT_MESSAGES).toContain('action.fact');
+    const frame = { v: PROTOCOL_VERSION, id: 'f1', ts, seq: 7, type: 'action.fact', payload: { fact: fact() } };
+    expect(AgentMessage.parse(frame).type).toBe('action.fact');
+    const { seq: _, ...noSeq } = frame;
+    expect(AgentMessage.safeParse(noSeq).success).toBe(false);
+  });
+});
