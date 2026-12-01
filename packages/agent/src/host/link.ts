@@ -47,10 +47,34 @@ export function fencedLink(link: ControlLink, log: (msg: string) => void): { lin
   };
 }
 
+/** Who the facts belong to; `buildId`: the run's build of the app (the facts' `app_version`), when known. */
+interface FactOwner {
+  projectId: string;
+  jobId: string;
+  buildId: string | null;
+}
+export interface FactIds extends FactOwner {
+  sessionId: string;
+}
+export interface ReplayFactIds extends FactOwner {
+  /** 0-based: the job's n-th fresh browser (an attempt, or its redo with AI-located steps). */
+  attempt: number;
+}
+
 /** A discovery session's action facts (C2), sent as durable `action.fact` frames after their `step`. */
-export function discoveryFacts(link: ControlLink, ids: { projectId: string; jobId: string; sessionId: string }): FactSink {
+export function discoveryFacts(link: ControlLink, ids: FactIds): FactSink {
+  return factSink(link, ids, { session_id: ids.sessionId, source: 'discovery' });
+}
+
+/** A repro job's facts: no session, keyed by job and attempt (`seq` from 1 per attempt); no plan (control's replays). */
+export function replayFacts(link: ControlLink, ids: ReplayFactIds): FactSink {
+  return factSink(link, ids, { session_id: null, attempt: ids.attempt, source: 'replay', plan_id: null });
+}
+
+function factSink(link: ControlLink, ids: FactOwner, key: Omit<FactSink['context'], 'project_id' | 'job_id'>): FactSink {
   return {
-    context: { project_id: ids.projectId, job_id: ids.jobId, session_id: ids.sessionId, source: 'discovery' },
+    context: { project_id: ids.projectId, job_id: ids.jobId, ...key },
+    appVersion: ids.buildId,
     send: (fact) => link.sendDurable('action.fact', { fact }),
     dropped: (error) => link.sendLog?.('warn', `action fact dropped: ${error}`.slice(0, 500), ids.jobId),
   };
