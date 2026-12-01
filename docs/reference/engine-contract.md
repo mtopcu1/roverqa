@@ -302,7 +302,7 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 | POST | `/engine/v1/map/coverage` | `EngineCoverageRequest` → `EngineCoverage` |
 | POST | `/engine/v1/map/steering` | `EngineSteeringRequest` → `EngineSteering`: ranked shortlist targets, each with its `source` and a one-line `why` |
 | POST | `/engine/v1/leads/{lead_id}/promote` | `PromoteLeadRequest` → the promoted `Lead`. A suspect is refused with `bad_request`, a lead of another project with `not_found`. |
-| POST | `/engine/v1/leads/{lead_id}/dismiss` | `DismissLeadRequest` → the dismissed `Lead`, never verified. Idempotent. A suspect or a promoted warning is refused with `bad_request`, a lead of another project with `not_found`. |
+| POST | `/engine/v1/leads/{lead_id}/dismiss` | `DismissLeadRequest` → the dismissed `Lead`, never verified. Idempotent. A suspect is refused with `bad_request`, a promoted warning with `conflict`, a lead of another project with `not_found`. |
 
 > [!NOTE]
 > Control answers its own map reads from the snapshot it pulls, never with one call per read. The other routes are called when an agent or a user asks.
@@ -362,7 +362,7 @@ While an engine with the `leads` capability is enabled, control reads each proje
 - **Order.** Control handles leads in the order the engine serves them.
 - **Suspects.** A lead that goes to verification (a `ruleset` or `intuition` suspect, or a promoted warning) becomes a `SuspectReport` with `lead` set. It is reported on the session and step of the fact it is about, and goes through the same path as an agent's suspect: gate, dedupe, triage, verification. Its frames are the evidence. The oracle's verdict is its symptom check, and `gate.facts` holds the fact. A lead without a severity is stored as `S3`.
 - **Warnings.** An open `app_vs_itself` lead is stored with status `warning` and is never verified. The dashboard lists it under **Unusual behaviour** (`listWarnings`). **File it** (`warningAction` `file`) calls `POST /leads/{lead_id}/promote` and handles the promoted copy like any lead, so it becomes a suspect. When the engine is unreachable, the call fails with `503` and the warning stays open. The engine reports a promotion made elsewhere as `status: promoted`.
-- **Dismissed.** A dismissed lead is stored and nothing else happens. A warning a user dismisses (`warningAction` `dismiss`) stays dismissed in control when the engine serves it again, until a user files it.
+- **Dismissed.** A dismissed lead is stored and nothing else happens. A warning a user dismisses (`warningAction` `dismiss`) stays dismissed in control when the engine serves it again, until a user files it. Control tells an engine with `warning_dismiss` at once (`POST /leads/{lead_id}/dismiss`). A failed call is kept on the warning (`Warning.dismissal`: `failed`, the attempts and the error) and tried again on the leads poll, after 10 s, doubling up to an hour. Without the capability the dismissal stays `pending` with the reason, and is sent once the engine offers it. Dismissing again tries again now. An engine that serves the lead dismissed counts as told.
 - **Same lead again.** Control stores every lead by its id and derives the finding id from it, so reading a lead twice makes one finding. A lead that is already a finding stays with the findings flow.
 - **Unmapped.** A lead about a fact control has no record of (it never forwarded the fact, or the fact is from a replay without a session) is stored as `unmapped` with the reason. Control tries it again on every poll for 7 days.
 
