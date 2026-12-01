@@ -77,15 +77,27 @@ const BROWSER_KIND: Record<BrowserAction, ActionKind> = {
   resize_restore: 'browser_resize',
 };
 
+const finished = (s: SubStep) => s.kind === 'action' && s.status === 'finished';
+
+/**
+ * Where the act's last finished action happened. An Input that names no field typed into the one the act clicked
+ * before it (Midscene plans "type into Email" as a Tap on the field, then an Input): that click's target and point.
+ */
+function targetOf(substeps: SubStep[], a: SubStep | null): SubStep | null {
+  if (!a || a.locate_prompt || a.action_type !== 'Input') return a;
+  const before = substeps.slice(0, substeps.indexOf(a));
+  return before.findLast((s) => finished(s) && s.action_type === 'Tap' && s.locate_prompt !== null) ?? a;
+}
+
 /** The act as it can be performed again: its last finished action, described by content, credential references only. */
 export function factAction(instruction: string | null, browser: BrowserAction | null, substeps: SubStep[]): FactAction {
-  const a = substeps.findLast((s) => s.kind === 'action' && s.status === 'finished') ?? null;
+  const a = substeps.findLast(finished) ?? null;
   const text = a?.typed_text ?? null;
   const refs = [...new Set([...(text ?? '').matchAll(CRED_REF_PATTERN)].flatMap((m) => (m[1] ? [m[1]] : [])))];
   return {
     kind: browser ? BROWSER_KIND[browser] : ((a?.action_type ? KIND[a.action_type] : undefined) ?? 'other'),
     instruction,
-    target: a?.locate_prompt ?? null,
+    target: targetOf(substeps, a)?.locate_prompt ?? null,
     input: {
       text,
       key: a?.key_name ?? null,
@@ -100,7 +112,7 @@ export function factAction(instruction: string | null, browser: BrowserAction | 
 export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFact {
   const iso = (ms: number) => new Date(ms).toISOString();
   const s = f.settle;
-  const a = f.substeps.findLast((x) => x.kind === 'action' && x.status === 'finished') ?? null;
+  const a = targetOf(f.substeps, f.substeps.findLast(finished) ?? null);
   const ok = f.status === 'ok';
   return ActionFact.parse({
     id: newId('actionFact'),
