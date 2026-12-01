@@ -116,6 +116,13 @@ export type EngineSteering = z.infer<typeof EngineSteering>;
 export const PromoteLeadRequest = named('PromoteLeadRequest', z.object({ project_id: project }));
 export type PromoteLeadRequest = z.infer<typeof PromoteLeadRequest>;
 
+/**
+ * A user dismissed a warning: the engine marks it dismissed (`status: dismissed`), so it never goes to verification
+ * and is served dismissed from then on. Safe to repeat. Suspects are refused; so is a warning already promoted.
+ */
+export const DismissLeadRequest = named('DismissLeadRequest', z.object({ project_id: project }));
+export type DismissLeadRequest = z.infer<typeof DismissLeadRequest>;
+
 export const ENGINE_MAP_ROUTES = [
   {
     method: 'post',
@@ -197,6 +204,16 @@ export const ENGINE_MAP_ROUTES = [
     tag: 'engine',
     params: z.object({ lead_id: EngineId }),
     body: PromoteLeadRequest,
+    response: Lead,
+  },
+  {
+    method: 'post',
+    path: e('/leads/{lead_id}/dismiss'),
+    operationId: 'engineDismissLead',
+    summary: 'Dismiss a warning so it is never verified',
+    tag: 'engine',
+    params: z.object({ lead_id: EngineId }),
+    body: DismissLeadRequest,
     response: Lead,
   },
 ] as const satisfies readonly EngineRouteDef[];

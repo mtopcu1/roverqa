@@ -1,6 +1,7 @@
 // C5: the verification plan, how to replay a lead on a fresh app and what to measure.
 import { describe, expect, it } from 'vitest';
 import {
+  CreatePlanRequest,
   isKnownCondition,
   JobAssignment,
   parseStrict,
@@ -39,6 +40,14 @@ describe('verification plan (C5)', () => {
     const limits = { ...(p.limits as Obj) };
     delete limits.max_steps;
     expect(ok({ ...older, target, trigger, limits })).toBe(true);
+  });
+
+  it('a plan request may leave the deadline to the engine; the plan always carries one', () => {
+    const p = plan();
+    const { deadline_at: _d, ...limits } = p.limits as Obj;
+    expect(CreatePlanRequest.shape.limits.safeParse(limits).success).toBe(true);
+    expect(CreatePlanRequest.shape.limits.safeParse(p.limits).success).toBe(true);
+    expect(ok({ ...p, limits })).toBe(false);
   });
 
   it('strategy order is data: any order parses, only the unshortened full_path is last', () => {

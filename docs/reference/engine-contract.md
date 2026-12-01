@@ -33,6 +33,7 @@ The engine, control and the agents ship on their own. Any of them can be newer t
 | A field it doesn't know | Drops it |
 | A durable agent frame type it doesn't know (control) | Acks it and drops it, keeps the connection |
 | A capability it doesn't know (`EngineHelloResponse.capabilities`) | Ignores it; the hello still passes |
+| No capability for a feature (an older engine) | Control doesn't call the engine for that feature |
 | A strategy kind, condition kind, match level, lead status or relation it doesn't know | Parses it. The agent replays an unknown strategy like any other (its `path`); an unknown condition is recorded with `met: null`, so the attempt can't be `reproduced` on it. |
 | A reason code it doesn't know | Reads it as `error` and keeps the code as sent in `reason_code_raw` |
 | A new oracle layer or lead kind | Refuses the lead. These are closed: adding one bumps `ENGINE_CONTRACT_VERSION`. |
@@ -254,8 +255,20 @@ How control and an engine agree on a version, check health and report errors.
 | `ENGINE_CONTRACT_HEADER` | `x-roverqa-engine-contract`, sent on every call after hello |
 
 1. Control sends `EngineHello`: its version, its supported list, its release.
-2. The engine answers `EngineHelloResponse`: the highest version both support (`negotiateEngineContract`), its own list, release and capabilities. Control keeps the capabilities it knows (`action_facts`, `leads`, `verify_plans`, `verify_reports`) and ignores the rest.
+2. The engine answers `EngineHelloResponse`: the highest version both support (`negotiateEngineContract`), its own list, release and capabilities. Control keeps the capabilities it knows (table below) and ignores the rest.
 3. With no common version the engine answers `EngineError` `version_unsupported` with `supported_versions`, and control treats the engine as down.
+
+Control uses a feature only when the engine lists its capability:
+
+| Capability | The engine |
+|---|---|
+| `action_facts` | Takes action facts (`POST /facts`) |
+| `leads` | Raises leads (`GET /leads`) and takes promoted warnings (`POST /leads/{lead_id}/promote`) |
+| `verify_plans`, `verify_reports` | Plans verifications and judges them into reports (`/plans`) |
+| `map` | Serves the map ([Map routes](#map-routes)). Without it control keeps its own map. |
+| `steering` | Serves the steering feed (`POST /map/steering`). Only read along with `map`. |
+| `warning_dismiss` | Takes dismissed warnings (`POST /leads/{lead_id}/dismiss`) |
+| `plan_deadline` | Sets a plan's `limits.deadline_at` itself when `CreatePlanRequest` leaves it out |
 
 `EngineHealth.status` is `ok`, `degraded` or `down`. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
@@ -267,7 +280,7 @@ How control and an engine agree on a version, check health and report errors.
 | GET | `/engine/v1/health` | → `EngineHealth` |
 | POST | `/engine/v1/facts` | `IngestFactsRequest` (1–500 facts) → `IngestFactsResponse`. Re-sent ids count as duplicates, so a retry is safe. |
 | GET | `/engine/v1/leads` | `project_id`, `cursor`, `limit` → `LeadPage` |
-| POST | `/engine/v1/plans` | `CreatePlanRequest` → `VerifyPlan` (201) |
+| POST | `/engine/v1/plans` | `CreatePlanRequest` → `VerifyPlan` (201). `limits.deadline_at` may be left out for an engine with `plan_deadline`; the plan always carries one. |
 | POST | `/engine/v1/plans/{plan_id}/attempts` | `VerifyAttempt` → `{ ok: true }` |
 | POST | `/engine/v1/plans/{plan_id}/rounds` | `RoundEndedRequest` → `PlanNextStep`: run another strategy, or done with the report |
 | GET | `/engine/v1/plans/{plan_id}/report` | → `VerifyReport` |
@@ -289,6 +302,7 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 | POST | `/engine/v1/map/coverage` | `EngineCoverageRequest` → `EngineCoverage` |
 | POST | `/engine/v1/map/steering` | `EngineSteeringRequest` → `EngineSteering`: ranked shortlist targets, each with its `source` and a one-line `why` |
 | POST | `/engine/v1/leads/{lead_id}/promote` | `PromoteLeadRequest` → the promoted `Lead`. A suspect is refused with `bad_request`, a lead of another project with `not_found`. |
+| POST | `/engine/v1/leads/{lead_id}/dismiss` | `DismissLeadRequest` → the dismissed `Lead`, never verified. Idempotent. A suspect or a promoted warning is refused with `bad_request`, a lead of another project with `not_found`. |
 
 > [!NOTE]
 > Control answers its own map reads from the snapshot it pulls, never with one call per read. The other routes are called when an agent or a user asks.
