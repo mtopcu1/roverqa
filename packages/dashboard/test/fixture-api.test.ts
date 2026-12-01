@@ -64,6 +64,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   getNavCounts: { params: { project_id: P } },
   listFindingPaths: { params: { project_id: P } },
   getFinding: { params: { finding_id: 'fnd_tb0001' } },
+  getFindingVerification: { params: { finding_id: 'fnd_tb0002' } },
   exportReproLog: { params: { project_id: P } },
   listUsageRecords: { params: { project_id: P }, query: { limit: 50 } },
   getUsageSummary: { query: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-25T00:00:00.000Z', bucket: 'day' } },
