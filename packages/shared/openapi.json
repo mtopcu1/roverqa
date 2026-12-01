@@ -9407,6 +9407,54 @@
           "verify_reports"
         ]
       },
+      "EngineCoverage": {
+        "type": "object",
+        "properties": {
+          "visited": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "discovered": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "flows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "visited",
+          "discovered",
+          "flows"
+        ],
+        "additionalProperties": false
+      },
+      "EngineCoverageRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "session_ids": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        },
+        "required": [
+          "project_id",
+          "session_ids"
+        ],
+        "additionalProperties": false
+      },
       "EngineError": {
         "type": "object",
         "properties": {
@@ -9450,6 +9498,97 @@
         },
         "required": [
           "error"
+        ],
+        "additionalProperties": false
+      },
+      "EngineFindScreenRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "query",
+          "limit",
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
+      "EngineFindScreenResponse": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "screen_id": {
+                  "type": "string",
+                  "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "area": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ScreenKind"
+                },
+                "visits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "last_seen_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Timestamp"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "has_unseen_scroll": {
+                  "type": "boolean"
+                },
+                "claimed_by_other": {
+                  "type": "boolean"
+                },
+                "score": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "screen_id",
+                "name",
+                "area",
+                "kind",
+                "visits",
+                "last_seen_at",
+                "has_unseen_scroll",
+                "claimed_by_other",
+                "score"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "matches"
         ],
         "additionalProperties": false
       },
@@ -9558,6 +9697,195 @@
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
+      "EngineIdentifyRequest": {
+        "type": "object",
+        "properties": {
+          "observation": {
+            "$ref": "#/components/schemas/ScreenObservation"
+          },
+          "predicted_screen_id": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "observation",
+          "predicted_screen_id"
+        ],
+        "additionalProperties": false
+      },
+      "EngineIdentifyResponse": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "new",
+              "grey_zone"
+            ]
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "screen_id": {
+                    "type": "string",
+                    "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "visits": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "screen_id",
+                  "name",
+                  "visits"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "similarity": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "screen_id": {
+                  "type": "string",
+                  "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "canonical_text": {
+                  "type": "string"
+                },
+                "similarity": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "screen_id",
+                "name",
+                "canonical_text",
+                "similarity"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unexpected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outcome",
+          "screen",
+          "similarity",
+          "candidates",
+          "unexpected"
+        ],
+        "additionalProperties": false
+      },
+      "EngineMapState": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "map_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "derivation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Derivation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Screen"
+            }
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Transition"
+            }
+          },
+          "flows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Flow"
+            }
+          },
+          "open_uncertain_pairs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "active_claims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Claim"
+            }
+          },
+          "start_screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "map_version",
+          "derivation",
+          "screens",
+          "transitions",
+          "flows",
+          "open_uncertain_pairs",
+          "active_claims",
+          "start_screen_id"
+        ],
+        "additionalProperties": false
+      },
       "EngineOk": {
         "type": "object",
         "properties": {
@@ -9568,6 +9896,269 @@
         },
         "required": [
           "ok"
+        ],
+        "additionalProperties": false
+      },
+      "EngineRecallRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "area": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
+      "EngineRecallResponse": {
+        "type": "object",
+        "properties": {
+          "screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "screen_id": {
+                  "type": "string",
+                  "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "area": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ScreenKind"
+                },
+                "visits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "last_seen_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Timestamp"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "has_unseen_scroll": {
+                  "type": "boolean"
+                },
+                "claimed_by_other": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "screen_id",
+                "name",
+                "area",
+                "kind",
+                "visits",
+                "last_seen_at",
+                "has_unseen_scroll",
+                "claimed_by_other"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "flows_tested": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "intent": {
+                  "type": "string"
+                },
+                "times_covered": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "intent",
+                "times_covered"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "open_findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "finding_id": {
+                  "type": "string",
+                  "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/FindingStatus"
+                },
+                "screen_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "finding_id",
+                "title",
+                "status",
+                "screen_name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "claimed_areas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "mine": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "area",
+                "mine"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "vocabulary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "screens",
+          "flows_tested",
+          "open_findings",
+          "claimed_areas",
+          "vocabulary",
+          "suggestions"
+        ],
+        "additionalProperties": false
+      },
+      "EngineRecorded": {
+        "type": "object",
+        "properties": {
+          "recorded": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "recorded"
+        ],
+        "additionalProperties": false
+      },
+      "EngineRouteRequest": {
+        "type": "object",
+        "properties": {
+          "from_screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_screen_id": {
+            "type": "string",
+            "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "from_screen_id",
+          "to_screen_id",
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
+      "EngineRouteResponse": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "transition_id": {
+                  "type": "string",
+                  "pattern": "^trn_[0-9A-Za-z]{4,40}$"
+                },
+                "from_screen_id": {
+                  "type": "string",
+                  "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                },
+                "to_screen_id": {
+                  "type": "string",
+                  "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "replay": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "required": [
+                "transition_id",
+                "from_screen_id",
+                "to_screen_id",
+                "action",
+                "replay"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "from_start": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "from_start"
         ],
         "additionalProperties": false
       },
@@ -9606,6 +10197,94 @@
           "enabled",
           "url",
           "token_ref"
+        ],
+        "additionalProperties": false
+      },
+      "EngineSteering": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineSteerItem"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "EngineSteeringRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "area": {
+            "type": "string",
+            "minLength": 1
+          },
+          "screen_id": {
+            "type": "string",
+            "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "project_id",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "EngineSteerItem": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/ShortlistTarget"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SteerSource"
+          },
+          "rule_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "element_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fact_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "source",
+          "rule_id",
+          "element_id",
+          "fact_id",
+          "why"
         ],
         "additionalProperties": false
       },
@@ -16128,6 +16807,19 @@
         },
         "additionalProperties": false
       },
+      "PromoteLeadRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
       "PutBlobResponse": {
         "type": "object",
         "properties": {
@@ -20287,6 +20979,24 @@
           "free_exploration"
         ],
         "additionalProperties": false
+      },
+      "SteerSource": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "revisit_new",
+              "untried",
+              "pair_untried",
+              "thin_pattern",
+              "stale"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "Step": {
         "type": "object",

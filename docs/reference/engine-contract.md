@@ -274,6 +274,25 @@ How control and an engine agree on a version, check health and report errors.
 
 A job that vanished ends its round with `job_end: lost`, which never counts as "not reproduced".
 
+### Map routes
+
+An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `packages/shared/src/engine/map-routes.ts`). They are kept apart from the core routes and are in `engine-openapi.json`. The answers reuse the shapes control's own map serves, so a map from the engine reads like control's.
+
+| Method | Path | Body → answer |
+|---|---|---|
+| POST | `/engine/v1/map/observations` | `EngineIdentifyRequest` → the `screen.identify` result |
+| GET | `/engine/v1/map/snapshot` | `project_id` → `EngineMapState`: a `MapSnapshot` plus `start_screen_id` |
+| POST | `/engine/v1/map/route` | `EngineRouteRequest` → the `memory.route` result |
+| POST | `/engine/v1/map/broken-edges` | `RouteEdgeBroken` → `{ recorded: true }` |
+| POST | `/engine/v1/map/recall` | `EngineRecallRequest` → the `memory.recall` result |
+| POST | `/engine/v1/map/find-screen` | `EngineFindScreenRequest` → the `memory.find_screen` result |
+| POST | `/engine/v1/map/coverage` | `EngineCoverageRequest` → `EngineCoverage` |
+| POST | `/engine/v1/map/steering` | `EngineSteeringRequest` → `EngineSteering`: ranked shortlist targets, each with its `source` and a one-line `why` |
+| POST | `/engine/v1/leads/{lead_id}/promote` | `PromoteLeadRequest` → the promoted `Lead`. A suspect is refused with `bad_request`, a lead of another project with `not_found`. |
+
+> [!NOTE]
+> Control answers its own map reads from the snapshot it pulls, never with one call per read. The other routes are called when an agent or a user asks.
+
 ## Settings
 
 `engine` in the control config, off by default:

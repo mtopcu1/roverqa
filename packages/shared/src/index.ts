@@ -7,6 +7,7 @@ export * from './config.js';
 export * from './credential-refs.js';
 export * from './engine/action-fact.js';
 export * from './engine/lead.js';
+export * from './engine/map-routes.js';
 export * from './engine/open.js';
 export * from './engine/routes.js';
 export * from './engine/service.js';
