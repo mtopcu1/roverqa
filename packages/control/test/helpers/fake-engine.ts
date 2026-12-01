@@ -58,6 +58,8 @@ export class FakeEngine {
     | ((planId: string, round: RoundEndedRequest) => { next: 'run_strategy'; strategy: number } | { next: 'done'; report: VerifyReport })
     | null = null;
   reports = new Map<string, VerifyReport>();
+  /** Facts the engine refuses as invalid (the whole batch gets bad_request). */
+  refuseFact: (f: ActionFact) => boolean = () => false;
 
   constructor(readonly baseUrl = 'http://engine.test:8700/base') {}
 
@@ -132,6 +134,8 @@ export class FakeEngine {
     if (path === '/facts' && init.method === 'POST') {
       const req = IngestFactsRequest.parse(body);
       this.batches.push(req.facts.map((f) => f.id));
+      const bad = req.facts.find((f) => this.refuseFact(f));
+      if (bad) return json(400, { error: { code: 'bad_request', message: `fact ${bad.id} is not valid` } });
       let accepted = 0;
       for (const f of req.facts)
         if (!this.facts.has(f.id)) {

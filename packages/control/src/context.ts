@@ -24,6 +24,7 @@ import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EngineClient } from './engine/client.js';
+import { EngineFacts } from './engine/facts.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
@@ -170,6 +171,8 @@ export class Control {
   readonly periodic: PeriodicTasks;
   /** The optional engine (ControlConfig.engine); every call fails with `disabled` while it is off. */
   readonly engine: EngineClient;
+  /** Action facts on their way to the engine (stored only while it is enabled). */
+  readonly engineFacts: EngineFacts;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
@@ -281,11 +284,9 @@ export class Control {
     // New usage → re-check caps and act now, not on the next tick.
     // A limit sample (rare) can trip or clear the account caps: tick now. Usage records (about two per agent step)
     // can only trip a vision-call cap: caps check that at once, and dispatch runs at most once per 250 ms.
-    this.usage.onChange = (what) => {
-      if (what === 'limits') return this.runs.tick();
-      this.caps.onUsage();
-      this.runs.dispatch.soon();
-    };
+    this.usage.onChange = (what) => this.onUsage(what);
+    this.engine = this.engineClient(opts.fetch);
+    this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -301,6 +302,7 @@ export class Control {
       helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
       log: this.log,
       reproProgress: (p) => this.pipeline.onProgress(p),
+      facts: this.engineFacts,
       outboxSecrets: {
         persist: (type, payload) => (type === 'job.assign' ? stripAssignmentSecrets(payload as JobAssignment) : payload),
         resend: (type, payload) => (type === 'job.assign' ? hydrateAssignmentSecrets(payload as JobAssignment, this.secrets) : payload),
@@ -334,7 +336,6 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
-    this.engine = this.engineClient(opts.fetch);
     this.healthDeps = {
       db: this.db,
       clock: this.clock,
@@ -372,6 +373,16 @@ export class Control {
       controlVersion: controlVersion(),
       log: this.log,
     });
+  }
+
+  /** New usage: a limit sample re-checks caps on a tick now; a usage record checks vision caps and dispatches soon. */
+  private onUsage(what: 'records' | 'limits'): void {
+    if (what === 'limits') {
+      this.runs.tick();
+      return;
+    }
+    this.caps.onUsage();
+    this.runs.dispatch.soon();
   }
 
   /** A run's final metrics (its Runs row); a failure is logged, never fatal to ending the run. */
@@ -441,6 +452,8 @@ export class Control {
     this.every('agents.heartbeats', heartbeatMs, () => this.hub.checkHeartbeats());
     this.every('hosts.heartbeats', heartbeatMs, () => this.hostHub.checkHeartbeats());
     this.every('hosts.tick', 5_000, () => this.hosts.tick());
+    // Action facts to the engine, in order (engine/facts.ts). Nothing to do while it is disabled.
+    if (this.config.engine.enabled) this.every('engine.facts', 2_000, () => this.engineFacts.flush());
     this.startFindingsSweep();
     // System health: all checks now and every 60 s (Settings → Health).
     if (opts.healthChecks !== false) this.health.start();
