@@ -5297,6 +5297,25 @@
                 "type": "null"
               }
             ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/FactRole"
+          },
+          "retry_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetryReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FactSignal"
+            }
           }
         },
         "required": [
@@ -12262,6 +12281,28 @@
           "credential_refs"
         ],
         "additionalProperties": false
+      },
+      "FactRole": {
+        "type": "string",
+        "enum": [
+          "act",
+          "retry"
+        ]
+      },
+      "FactSignal": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "repeated_input",
+              "first_input_no_reaction"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "FactTimings": {
         "type": "object",
@@ -20931,6 +20972,22 @@
           "slow_response_ms"
         ],
         "additionalProperties": false
+      },
+      "RetryReason": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "no_reaction",
+              "undone",
+              "missed_target"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "Revisit": {
         "type": "object",

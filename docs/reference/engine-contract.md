@@ -88,6 +88,12 @@ One act and what the screen did after it (`ActionFact`, id `afc_…`). Sent as t
 | `source` | `discovery` or `replay` (then `plan_id`) |
 | `action.element` | Optional. The element acted on, as the engine knows it: `element_id`, `match_score` 0–1 and `match_level` |
 | `session_id`, `attempt` | A replay has no session: `session_id` is null and `attempt` is the 0-based attempt within the job. Every other fact has a session. |
+| `role` | Optional. `act` or `retry`. One step (one instruction) can take several tries: the `act` is the inputs that got there, a `retry` is a try that didn't, kept as evidence. A step's retries come before its act in `seq` order. Missing on facts from older agents: then the fact is the act (`isActFact`). |
+| `retry_reason` | Optional, only with `role: retry`. `no_reaction` (nothing changed, the same target got another input), `undone` (a later input brought the screen back to where it was), `missed_target` (nothing changed, the next try hit another element). Open set. |
+| `signals` | Optional. Measured signals, not judgements: `repeated_input` (the same target got a second pointer input within one step), `first_input_no_reaction` (and the first one changed nothing). Open set. |
+
+> [!IMPORTANT]
+> A replay performs a step's `act` facts only. Replaying its retries would replay the fumbling (a dropdown opened and closed again) instead of the intent.
 
 | Match level | The element was found as |
 |---|---|

@@ -6,6 +6,7 @@ import {
   DURABLE_AGENT_MESSAGES,
   FactAction,
   factReplayActions,
+  isActFact,
   PROTOCOL_VERSION,
   parseStrict,
   ReproStep,
@@ -161,5 +162,31 @@ describe('action fact (C2)', () => {
     expect(ActionFact.safeParse({ ...f, timestamps: { ...t, first_look_at: '2026-11-24T09:00:00.000Z' } }).success).toBe(false);
     // The reaction can't be later than the look that first showed it.
     expect(ActionFact.safeParse({ ...f, timestamps: { ...t, first_look_at: t.acted_at } }).success).toBe(false);
+  });
+
+  it('a retry is kept as its own fact with a reason; a replay keeps only the act', () => {
+    const f = fact();
+    const retry = ActionFact.parse({
+      ...f,
+      role: 'retry',
+      retry_reason: 'no_reaction',
+      signals: ['repeated_input', 'first_input_no_reaction'],
+    });
+    expect([retry.role, retry.retry_reason, retry.signals]).toEqual([
+      'retry',
+      'no_reaction',
+      ['repeated_input', 'first_input_no_reaction'],
+    ]);
+    expect(isActFact(retry)).toBe(false);
+    expect(isActFact(ActionFact.parse({ ...f, role: 'act' }))).toBe(true);
+    // Facts from older agents carry no role: they are acts.
+    expect(isActFact(ActionFact.parse(f))).toBe(true);
+    // A reason goes only with a retry; roles are a closed set, reasons and signals are open.
+    expect(ActionFact.safeParse({ ...f, role: 'act', retry_reason: 'undone' }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, retry_reason: 'undone' }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, role: 'maybe' }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, role: 'retry', retry_reason: 'some_newer_reason', signals: ['some_newer_signal'] }).success).toBe(
+      true,
+    );
   });
 });
