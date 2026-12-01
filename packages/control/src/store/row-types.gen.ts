@@ -404,6 +404,18 @@ export interface TableRows {
     claim_id: string | null;
     created_at: string;
   };
+  project_rulesets: {
+    project_id: string;
+    version: number;
+    choices_json: string;
+    updated_at: string;
+    engine_version: number | null;
+    sync_state: string;
+    sync_attempts: number;
+    sync_error: string | null;
+    sync_tried_at: string | null;
+    synced_build: string | null;
+  };
   projects: {
     id: string;
     name: string;

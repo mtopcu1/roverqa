@@ -11,6 +11,7 @@ export * from './engine/map-routes.js';
 export * from './engine/open.js';
 export * from './engine/routes.js';
 export * from './engine/ruleset.js';
+export * from './engine/ruleset-routes.js';
 export * from './engine/service.js';
 export * from './engine/settings.js';
 export * from './engine/verify-plan.js';

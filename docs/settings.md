@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-01
 ---
 
 # Settings and secrets
@@ -20,6 +20,7 @@ Everything is in the dashboard under **Settings**:
 | **Brain (Claude)** | Claude model (`claude --model`), the setup token's secret, when a session hands over (tokens) and how headless sessions keep going. **Test Claude CLI** tests the CLI and the token. The agent image has no Claude CLI: [add it](quickstart.md#add-the-claude-cli-to-the-agent-image) |
 | **Agents & hosts** | Machines that run agents. The agent image depends on the [app mode](app-modes.md). See [agent-hosts.md](agent-hosts.md) |
 | **Target app** | The app under test: platform, start command, ready check, reset command, clock and seed, known limits, app instances. The ready URL depends on the [app mode](app-modes.md). The reset URL, the app mode and the app instances are under **App instances** on this page. In the compose stack, bootstrap sets the ready URL on every `up`, and the others only when their variables are set. See [add-your-app.md](add-your-app.md#set-up-the-project) |
+| **Ruleset** | Per project: the engine's shipped rules (a switch each, with hits, confirmed and false alarms), your own rules and the intuition judge. See [tune the ruleset](#tune-the-ruleset) |
 | **GitHub & issues** | **Connect GitHub** (your own GitHub App) or a personal token, **Send test issue**; the **Issues · …** card (followed by the project name) (repo, evidence branch, labels); the findings policy. See [github.md](github.md) |
 | **Limits & usage caps** | Caps per run, per day and on the Claude account; timeouts, including the [grace period](#set-the-grace-period-and-slow-response-limit) |
 | **Data & retention** | Control's storage use and the screen embedder's thresholds. Retention is not configurable yet: control keeps every run, screenshot and finding until you delete the run |
@@ -183,6 +184,28 @@ The dashboard follows these rules in every theme:
 | Screen readers | Card titles are headings one level under the page title, every table column has a name, and no button sits inside another |
 | Long text | Long titles, URLs and IDs wrap inside their card. Narrow cells (Runs › Build, the project picker) cut the value short; hover to see all of it |
 
+## Tune the ruleset
+
+The engine checks every action against rules. **Settings → Ruleset** sets them per project; every change is saved in control and sent to the engine.
+
+| Part | What you do there |
+|---|---|
+| **Shipped rules** | Turn each rule on or off, by group (Screen, Layout, Timing, Consistency, Action pairs). The rule itself is the engine's. Each shows its hits, how many were confirmed, and the false-alarm rate; **Noisy** at 50 % or more |
+| **Your rules** | **+ Add rule** builds a rule from blocks: where (any screen, picked screens, or a part of the screen name), what (text shown or never shown, a count, an element visible, response time) and the limit. **Test on last run** tries it on the last run's actions before you save. Each rule can be edited, switched off or deleted |
+| **Intuition judge** | Off by default. When on, the engine also judges actions against **How this app should behave**: plain sentences, up to 4000 characters |
+
+> [!NOTE]
+> Hits count leads raised by the rule. Confirmed: verified, confirmed or filed. False alarm: not reproduced, rejected, or a dismissed lead.
+
+Read the ruleset with the API (bash):
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/ruleset" -H "authorization: Bearer <API_TOKEN>" | jq '{version, sync, shipped: [.shipped[] | {id, enabled, noisy: .stats.noisy}]}'
+```
+- `<PROJECT_ID>`: the project's id, e.g. `prj_taskboard`.
+
+`sync.state` is `synced` once the engine has the saved `version`. Engine routes and the exact shapes: [reference/engine-contract.md](reference/engine-contract.md#ruleset-routes).
+
 ## Check it works
 
 ```bash
@@ -202,6 +225,9 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | `secret … can't be decrypted` in the log | The value was written with another key. Set it again. |
 | Signed out right after changing the password in the dashboard, and the new password fails after a restart | `ROVERQA_ADMIN_PASSWORD` is set and control applied it at start. Sign in with that value, and put the new password in `deploy/.env` ([change the admin password](#change-the-admin-password)). |
 | `403 current password is wrong` | Type the password you signed in with. If it was changed in `deploy/.env`, that value is the current one after control restarted. |
+| **Settings → Ruleset**: **Changed elsewhere** | Someone saved the ruleset after you opened it. Choose **Reload** and make the change again. |
+| **Settings → Ruleset**: `The engine doesn't take ruleset settings yet` | Upgrade the engine to one that lists the `ruleset` capability. The settings are kept and sent once it does. |
+| **Test on last run** can't be chosen: `No run with sessions yet` | Launch a run first; the rule is tried on the last run's actions. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
 | Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. If a job then fails on the token, the row turns `fail`. |
 | Health: Claude token `fail`: `job … failed … Claude token missing or invalid` | The token expired or was revoked. Run `claude setup-token` again and replace the secret. The row clears when you save the secret again (even with the same value) or the next job makes a step. |
