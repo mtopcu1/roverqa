@@ -272,11 +272,12 @@ export class ReproRunner {
     const first = await this.perform(h, s, ai, index);
     if (typeof first === 'string') return first;
     if (!check) return null;
-    const before = this.beforeTrigger!.png;
+    const shot = this.beforeTrigger!;
+    const before = shot.png;
     this.target = first.target ?? null;
     const response_ms = await this.measure(h, before, first.t0, check);
     // The trigger's fact: measured as above, before any second click (which is part of the same act, as in discovery).
-    await this.stepFact(h, this.beforeTrigger!, null, { responseMs: response_ms });
+    await this.stepFact(h, shot, null, { responseMs: response_ms });
     const m: ReproResponse = {
       response_ms,
       grace_ms: check.grace_ms,
@@ -381,9 +382,7 @@ export class ReproRunner {
         err = errorMessage(e);
       }
       if (err) {
-        // runStep set it (TS keeps the null assigned above).
-        const act = this.act as StepAct | null;
-        if (act?.failed && before) await this.stepFact(h, before, null, null);
+        if (this.actFailed() && before) await this.stepFact(h, before, null, null);
         return { ok: false, at: i, why: err };
       }
       if (s.trigger && this.measured) continue;
@@ -405,6 +404,11 @@ export class ReproRunner {
    * screen wait ended on (null: look now). `measured`: a measured trigger, whose first change (or none) is the
    * measurement. A failed step's fact has no after frame. No fact for a step that made no input (`act` null).
    */
+  /** Whether the step just run failed mid-act (runStep sets `act`; a method call keeps TS from narrowing it to null). */
+  private actFailed(): boolean {
+    return this.act?.failed === true;
+  }
+
   private async stepFact(h: Driver, before: Shot, after: Shot | null, measured: { responseMs: number | null } | null): Promise<void> {
     const act = this.act;
     this.act = null;
