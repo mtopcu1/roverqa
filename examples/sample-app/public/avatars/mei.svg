@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Mei</title>
+  <rect width="64" height="64" fill="#fce7f3"/>
+  <path d="M10 64c0-13 10-20 22-20s22 7 22 20z" fill="#db2777"/>
+  <circle cx="32" cy="27" r="13" fill="#f1d0b0"/>
+  <path d="M19 26c0-9 6-14 13-14s13 5 13 14c-3-5-8-7-13-7s-10 2-13 7z" fill="#222222"/>
+</svg>

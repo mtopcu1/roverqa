@@ -1,8 +1,33 @@
 import { Link, useParams } from 'react-router';
+import { api } from '../api.ts';
 import { Avatar } from '../components/Avatar.tsx';
+import { StarIcon } from '../components/StarIcon.tsx';
 import { useData } from '../data.tsx';
-import { STATUSES } from '../shared/types.ts';
+import { type Project, STATUSES } from '../shared/types.ts';
+import { useToast } from '../toast.tsx';
 import { isOverdue, plural } from '../util.ts';
+
+function StarButton({ project }: { project: Project }) {
+  const { data, upsertProject } = useData();
+  const toast = useToast();
+  const starred = project.starredBy.includes(data.me.id);
+
+  async function toggle() {
+    try {
+      upsertProject(starred ? await api.unstarProject(project.id) : await api.starProject(project.id));
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update the star.', 'error');
+    }
+  }
+
+  return (
+    <button type="button" className={starred ? 'btn star-btn starred' : 'btn star-btn'} aria-pressed={starred} onClick={toggle}>
+      <StarIcon filled={starred} />
+      {starred ? 'Starred' : 'Star'}
+      <span className="count">{project.starredBy.length}</span>
+    </button>
+  );
+}
 
 export function ProjectDetail() {
   const { id } = useParams();
@@ -36,6 +61,10 @@ export function ProjectDetail() {
           <p className="muted">{project.description}</p>
         </div>
         <div className="toolbar">
+          <StarButton project={project} />
+          <Link to={`/projects/${project.id}/settings`} className="btn">
+            Project settings
+          </Link>
           <Link to={`/board?project=${project.id}`} className="btn primary">
             Open board
           </Link>

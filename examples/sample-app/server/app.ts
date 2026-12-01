@@ -1,7 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize } from 'node:path';
-import type { Member } from '../src/shared/types.ts';
+import { DATE_FORMATS, type Member, type MemberSettings } from '../src/shared/types.ts';
+import { Mailer } from './mailer.ts';
 import { HttpError, Store } from './store.ts';
 
 export interface AppOptions {
@@ -10,6 +11,19 @@ export interface AppOptions {
   resetEnabled?: boolean;
   /** Folder with the built SPA (`dist`). Static serving is skipped when unset. */
   staticDir?: string;
+  mailer?: Mailer;
+}
+
+/** A handler result sent as a file download instead of JSON. */
+class FileResponse {
+  fileName: string;
+  contentType: string;
+  body: string;
+  constructor(file: { fileName: string; contentType: string; body: string }) {
+    this.fileName = file.fileName;
+    this.contentType = file.contentType;
+    this.body = file.body;
+  }
 }
 
 const MIME: Record<string, string> = {
@@ -51,6 +65,7 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 export function createApp(options: AppOptions = {}) {
   const store = options.store ?? new Store();
+  const mailer = options.mailer ?? new Mailer();
   const routes: [method: string, pattern: RegExp, handler: Handler][] = [];
   const route = (method: string, path: string, handler: Handler) => {
     routes.push([method, new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler]);
@@ -76,7 +91,33 @@ export function createApp(options: AppOptions = {}) {
     store.deleteTask(params[0]!);
     return { ok: true };
   });
+  route('POST', '/api/tasks/:id/restore', ({ params, me }) => {
+    me();
+    return store.restoreTask(params[0]!);
+  });
   route('POST', '/api/tasks/:id/comments', ({ params, body, me }) => store.addComment(params[0]!, me().id, body.body));
+  route('PATCH', '/api/projects/:id', ({ params, body, me }) => {
+    me();
+    return store.updateProject(params[0]!, body);
+  });
+  route('POST', '/api/projects/:id/star', ({ params, me }) => store.starProject(params[0]!, me()));
+  route('DELETE', '/api/projects/:id/star', ({ params, me }) => store.starProject(params[0]!, me()));
+  route('DELETE', '/api/projects/:id/completed', ({ params, me }) => {
+    me();
+    return { removed: store.clearCompleted(params[0]!) };
+  });
+  route('POST', '/api/exports', ({ body, me }) => {
+    me();
+    return store.startExport(body.format);
+  });
+  route('GET', '/api/exports/:id', ({ params, me }) => {
+    me();
+    return store.exportStatus(params[0]!);
+  });
+  route('GET', '/api/exports/:id/file', ({ params, me }) => {
+    me();
+    return new FileResponse(store.exportFile(params[0]!));
+  });
   route('POST', '/api/members', ({ body, me }) => {
     me();
     return store.invite(body.email, body.role);
@@ -97,9 +138,20 @@ export function createApp(options: AppOptions = {}) {
   });
   route('PUT', '/api/me', ({ body, me }) => store.updateProfile(me(), body));
   route('PUT', '/api/me/preferences', ({ body, me }) => store.updatePreferences(me(), body));
+  route('PUT', '/api/me/settings', async ({ body, me }) => {
+    const member = store.updateSettings(me(), body as Partial<MemberSettings>);
+    const format = DATE_FORMATS.find((f) => f.id === member.dateFormat)?.name;
+    await mailer.send({
+      to: member.email,
+      subject: 'Your TaskBoard preferences were changed',
+      text: `Date format: ${format}\nWeekly summary: ${member.weeklySummary ? 'on' : 'off'}`,
+    });
+    return member;
+  });
   if (options.resetEnabled) {
     route('POST', '/__reset', () => {
       store.reset();
+      mailer.outbox = [];
       return { ok: true };
     });
   }
@@ -134,6 +186,15 @@ export function createApp(options: AppOptions = {}) {
         const body = await readBody(req);
         const me = () => store.memberForToken(bearer(req));
         const result = await handler({ req, params: match.slice(1).map(decodeURIComponent), body, me });
+        if (result instanceof FileResponse) {
+          res.writeHead(200, {
+            'content-type': result.contentType,
+            'content-disposition': `attachment; filename="${result.fileName}"`,
+            'cache-control': 'no-store',
+          });
+          res.end(Buffer.from(result.body, 'latin1'));
+          return;
+        }
         send(res, method === 'POST' && url.pathname !== '/api/login' && !url.pathname.startsWith('/__') ? 201 : 200, result);
         return;
       }
@@ -153,7 +214,7 @@ export function createApp(options: AppOptions = {}) {
     }
   }
 
-  return { store, handle };
+  return { store, mailer, handle };
 }
 
 function bearer(req: IncomingMessage): string | undefined {

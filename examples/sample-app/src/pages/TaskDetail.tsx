@@ -4,11 +4,12 @@ import { ApiRequestError, api } from '../api.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { LabelChip } from '../components/LabelChip.tsx';
 import { Modal } from '../components/Modal.tsx';
+import { PriorityPicker } from '../components/PriorityPicker.tsx';
 import { TaskFormDialog } from '../components/TaskFormDialog.tsx';
 import { useData } from '../data.tsx';
 import type { Task } from '../shared/types.ts';
 import { useToast } from '../toast.tsx';
-import { formatDate, isOverdue, priorityName, statusName } from '../util.ts';
+import { estimateHours, formatDate, isOverdue, priorityName, statusName } from '../util.ts';
 
 /** Fixed delay before the History dialog opens: a known slow response for Rover's grace-period tests. */
 const HISTORY_DELAY_MS = 2000;
@@ -41,6 +42,7 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
   const [showHistory, setShowHistory] = useState(false);
   const [comment, setComment] = useState('');
   const [commentError, setCommentError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
   const project = data.projects.find((p) => p.id === task.projectId);
   const assignee = data.members.find((m) => m.id === task.assigneeId);
 
@@ -72,6 +74,29 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
     } catch (err) {
       setConfirmDelete(false);
       toast(err instanceof Error ? err.message : 'Could not delete the task.', 'error');
+    }
+  }
+
+  async function assignToMe() {
+    if (!project?.memberIds.includes(data.me.id)) return;
+    try {
+      upsertTask(await api.updateTask(task.id, { assigneeId: data.me.id }));
+      toast(`${task.key} is assigned to you`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not assign the task.', 'error');
+    }
+  }
+
+  async function saveDescription(e: FormEvent) {
+    e.preventDefault();
+    if (draft === null) return;
+    try {
+      await api.updateDescription(task.id, draft);
+      upsertTask({ ...task, description: draft });
+      setDraft(null);
+      toast('Description saved');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save the description.', 'error');
     }
   }
 
@@ -118,11 +143,32 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
       <div className="detail-grid">
         <div className="detail-main">
           <section className="card">
-            <h2>Description</h2>
-            <p className="description">{task.description || <span className="muted">No description.</span>}</p>
+            <div className="section-header">
+              <h2>Description</h2>
+              {draft === null && (
+                <button type="button" className="btn small" onClick={() => setDraft(task.description)}>
+                  Edit description
+                </button>
+              )}
+            </div>
+            {draft === null ? (
+              <p className="description">{task.description || <span className="muted">No description.</span>}</p>
+            ) : (
+              <form className="description-form" onSubmit={saveDescription}>
+                <textarea aria-label="Description" rows={4} value={draft} onChange={(e) => setDraft(e.target.value)} />
+                <div className="toolbar">
+                  <button type="button" className="btn small" onClick={() => setDraft(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn primary small">
+                    Save description
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
           <section className="card">
-            <h2>Comments ({task.comments.length})</h2>
+            <h2>Comments ({task.commentCount})</h2>
             {task.comments.length === 0 && <p className="muted">No comments yet.</p>}
             <ul className="comments">
               {task.comments.map((c) => {
@@ -163,16 +209,30 @@ function TaskView({ task, editing }: { task: Task; editing: boolean }) {
             </dd>
             <dt>Priority</dt>
             <dd>
-              <span className={`priority priority-${task.priority}`}>{priorityName(task.priority)}</span>
+              <PriorityPicker
+                task={task}
+                value={task.priority}
+                aria-label={`Priority: ${priorityName(task.priority)}`}
+                className={`inline-select priority priority-${task.priority}`}
+              />
             </dd>
             <dt>Assignee</dt>
-            <dd className="assignee">
-              <Avatar member={assignee} size={22} /> {assignee?.name ?? 'Unassigned'}
+            <dd>
+              <span className="assignee">
+                <Avatar member={assignee} size={22} /> {assignee?.name ?? 'Unassigned'}
+              </span>
+              {task.assigneeId !== data.me.id && (
+                <button type="button" className="btn link small assign-me" onClick={assignToMe}>
+                  Assign to me
+                </button>
+              )}
             </dd>
             <dt>Project</dt>
             <dd>{project ? <Link to={`/projects/${project.id}`}>{project.name}</Link> : '—'}</dd>
             <dt>Due date</dt>
             <dd className={isOverdue(task, data.today) ? 'overdue' : ''}>{formatDate(task.dueDate)}</dd>
+            <dt>Estimate</dt>
+            <dd>{estimateHours(task.estimate)} h</dd>
             <dt>Labels</dt>
             <dd className="chips">
               {task.labelIds.length === 0 && <span className="muted">None</span>}

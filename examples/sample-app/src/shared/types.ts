@@ -2,6 +2,13 @@ export type Status = 'todo' | 'in_progress' | 'review' | 'done';
 export type Priority = 'low' | 'medium' | 'high' | 'urgent';
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export type Theme = 'light' | 'dark';
+/** `dmy`: 4 Dec 2026, `ymd`: 2026-12-04. */
+export type DateFormat = 'dmy' | 'ymd';
+
+export const DATE_FORMATS: { id: DateFormat; name: string }[] = [
+  { id: 'dmy', name: 'Day first (4 Dec 2026)' },
+  { id: 'ymd', name: 'Year first (2026-12-04)' },
+];
 
 export const STATUSES: { id: Status; name: string }[] = [
   { id: 'todo', name: 'To do' },
@@ -31,6 +38,9 @@ export interface Member {
   title: string;
   role: Role;
   status: 'active' | 'invited';
+  avatarUrl?: string;
+  dateFormat?: DateFormat;
+  weeklySummary?: boolean;
 }
 
 export interface Project {
@@ -40,6 +50,7 @@ export interface Project {
   description: string;
   ownerId: string;
   memberIds: string[];
+  starredBy: string[];
 }
 
 export interface Label {
@@ -66,7 +77,10 @@ export interface Task {
   assigneeId: string | null;
   labelIds: string[];
   dueDate: string | null;
+  /** "4h", "30m" or "" when nobody has estimated the task yet. */
+  estimate: string;
   comments: Comment[];
+  commentCount: number;
 }
 
 export interface Preferences {
@@ -93,6 +107,23 @@ export interface TaskInput {
   assigneeId: string | null;
   labelIds: string[];
   dueDate: string | null;
+  estimate: string;
+}
+
+export interface MemberSettings {
+  dateFormat: DateFormat;
+  weeklySummary: boolean;
+}
+
+export type ExportFormat = 'csv' | 'pdf';
+
+export interface ExportJob {
+  id: string;
+  format: ExportFormat;
+  fileName: string;
+  status: 'running' | 'done';
+  /** 0-100 */
+  progress: number;
 }
 
 export interface ApiError {
