@@ -73,9 +73,14 @@ const LayerCounts = z.object({
   app_vs_itself: z.number().int().nonnegative(),
   intuition: z.number().int().nonnegative(),
 });
-const StatusCounts = z.object(
-  Object.fromEntries(LEAD_INBOX_STATUSES.map((s) => [s, z.number().int().nonnegative()])) as Record<LeadInboxStatus, z.ZodNumber>,
-);
+const count = () => z.number().int().nonnegative();
+const StatusCounts = z.object({
+  new: count(),
+  at_verification: count(),
+  confirmed: count(),
+  not_confirmed: count(),
+  dismissed: count(),
+}) satisfies z.ZodType<Record<LeadInboxStatus, number>>;
 
 export const LeadInbox = named(
   'LeadInbox',
