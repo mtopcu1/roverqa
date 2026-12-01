@@ -30,6 +30,7 @@ import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
 import { jobUsageScope, usageRecord } from './util/usage.js';
+import { isVerifyJob, runVerifyJob } from './verify/index.js';
 import type { VisionCaller } from './vision/client.js';
 import { VisionOutageGuard } from './vision/outage.js';
 
@@ -184,46 +185,58 @@ export class JobRunner {
     return () => this.inner.delete(r);
   }
 
+  /**
+   * A replay job (repro, verification) behind a fence: once the job has ended here, a late frame is dropped. A hung
+   * browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
+   */
+  private async fenced(what: string, run: (link: ControlLink) => Promise<JobResult>): Promise<JobResult> {
+    const a = this.d.assignment;
+    const { link } = this.d;
+    const fence = fencedLink(link, (m) => this.log(m));
+    let finished = false;
+    const job = run(fence.link).finally(() => {
+      finished = true;
+    });
+    const hard = this.afterGrace.then((graceMs): JobResult | null => {
+      if (finished) return null;
+      fence.shut();
+      this.abandoned = job.then(
+        () => {},
+        () => {},
+      );
+      const detail = `stopped, but the ${what} did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
+      this.log(`job failed: ${detail}`);
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+    });
+    const first = await Promise.race([job, hard]);
+    return first ?? job;
+  }
+
   async run(): Promise<JobResult> {
     const a = this.d.assignment;
     const { link } = this.d;
     const env = this.d.env ?? process.env;
+    // A verification job replays an engine's plan with the hands alone: no brain, so no Claude CLI needed.
+    if (isVerifyJob(a))
+      return this.fenced('verification', (l) => runVerifyJob({ ...this.d, vision: this.vision, link: l }, () => this.stopped));
     // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
-    // opens or the app resets. Every kind of job needs it (the brain of an exploration, a repro's brain-guided attempt,
-    // a repro analysis). Control shows the same reason on Settings → Health.
+    // opens or the app resets. Every other kind of job needs it (the brain of an exploration, a repro's brain-guided
+    // attempt, a repro analysis). Control shows the same reason on Settings → Health.
     if (!findClaudeCli(this.d.claudeBin, env)) {
       const detail = claudeCliMissingDetail(this.d.claudeBin);
       this.log(`job failed: ${detail}`);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
       return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
     }
-    if (a.job.kind === 'repro' || a.repro) {
-      // Everything the repro sends goes through a fence: once the job has ended here, a late frame is dropped.
-      const fence = fencedLink(link, (m) => this.log(m));
-      let finished = false;
-      const repro = runReproJob(
-        { ...this.d, vision: this.vision, link: fence.link },
-        () => this.stopped,
-        (r) => this.adopt(r),
-      ).finally(() => {
-        finished = true;
-      });
-      // A hung browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
-      const hard = this.afterGrace.then((graceMs): JobResult | null => {
-        if (finished) return null;
-        fence.shut();
-        this.abandoned = repro.then(
-          () => {},
-          () => {},
-        );
-        const detail = `stopped, but the repro did not stop within ${graceMs / 1000} s (a browser or brain call hung); the job ends here`;
-        this.log(`job failed: ${detail}`);
-        link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
-        return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
-      });
-      const first = await Promise.race([repro, hard]);
-      return first ?? repro;
-    }
+    if (a.job.kind === 'repro' || a.repro)
+      return this.fenced('repro', (l) =>
+        runReproJob(
+          { ...this.d, vision: this.vision, link: l },
+          () => this.stopped,
+          (r) => this.adopt(r),
+        ),
+      );
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 

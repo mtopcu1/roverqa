@@ -59,6 +59,8 @@ export interface FactIds extends FactOwner {
 export interface ReplayFactIds extends FactOwner {
   /** 0-based: the job's n-th fresh browser (an attempt, or its redo with AI-located steps). */
   attempt: number;
+  /** The engine's verification plan the replay runs; missing or null for control's own replays. */
+  planId?: string | null;
 }
 
 /** A discovery session's action facts (C2), sent as durable `action.fact` frames after their `step`. */
@@ -66,9 +68,9 @@ export function discoveryFacts(link: ControlLink, ids: FactIds): FactSink {
   return factSink(link, ids, { session_id: ids.sessionId, source: 'discovery' });
 }
 
-/** A repro job's facts: no session, keyed by job and attempt (`seq` from 1 per attempt); no plan (control's replays). */
+/** A repro or verification job's facts: no session, keyed by job and attempt (`seq` from 1 per attempt), and its plan. */
 export function replayFacts(link: ControlLink, ids: ReplayFactIds): FactSink {
-  return factSink(link, ids, { session_id: null, attempt: ids.attempt, source: 'replay', plan_id: null });
+  return factSink(link, ids, { session_id: null, attempt: ids.attempt, source: 'replay', plan_id: ids.planId ?? null });
 }
 
 function factSink(link: ControlLink, ids: FactOwner, key: Omit<FactSink['context'], 'project_id' | 'job_id'>): FactSink {

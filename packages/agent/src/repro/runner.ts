@@ -9,7 +9,6 @@ import {
   errorMessage,
   type JobAssignment,
   type LocatedAction,
-  type ReplayAction,
   type ReproAttempt,
   type ReproPhase,
   type ReproResponse,
@@ -19,28 +18,25 @@ import {
 import type { z } from 'zod';
 import { defaultResetApp } from '../app-reset.js';
 import {
-  asReplayDriver,
   type BrowserPort,
-  baselineMsFromEnv,
   type ClickTarget,
-  POINTER,
   parseScrollInstruction,
   type ReplayDriver,
   SAME_SCREEN_PHASH_DISTANCE,
-  SharedHands,
+  type SharedHands,
   type Shot,
   sameScreen,
 } from '../hands/index.js';
-import { type ControlLink, replayFacts } from '../host/link.js';
+import type { ControlLink } from '../host/link.js';
 import { hammingDistance, perceptualHash } from '../image/png.js';
-import { credentialHands } from '../masking/index.js';
 import { newId, nowIso } from '../util/ids.js';
 import { hostLoad } from '../util/load.js';
 import { jobUsageScope, usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
-import { recordedSubStep, type StepAct, sendReplayFact } from './facts.js';
+import { type StepAct, sendReplayFact } from './facts.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
+import { performStep, replayHands } from './step.js';
 
 type Attempt = z.infer<typeof ReproAttempt>;
 type Plan = NonNullable<JobAssignment['repro']>;
@@ -185,10 +181,6 @@ export class ReproRunner {
     this.d.log?.(`repro ${this.plan.finding_id}: ${m}`);
   }
 
-  private get creds() {
-    return this.d.assignment.credentials;
-  }
-
   /**
    * The brain-guided fallback, for confirmation repros only. A `shorten` job tests one candidate path of the repro
    * cause analysis: reproducing from the reported steps instead would prove nothing about that path.
@@ -204,33 +196,6 @@ export class ReproRunner {
 
   private get graceMs(): number {
     return this.d.assignment.timeouts.grace_ms ?? 0;
-  }
-
-  /**
-   * Can the step be replayed without a model planning it? Every pointer action needs a content description to locate
-   * (a drag also its drop target); a step that lacks one runs as an AI step from its instruction, never by position.
-   */
-  private static locatable(actions: ReplayAction[]): boolean {
-    return (
-      actions.length > 0 &&
-      actions.every((a) => !POINTER.has(a.action_type) || (!!a.locate_prompt && (a.action_type !== 'DragAndDrop' || !!a.to_locate_prompt)))
-    );
-  }
-
-  /**
-   * One recorded action at the place its description is found now (hands.act, a recorded action). Returns an error
-   * when the target isn't there, else its input moment (after the locate) and the located pointer action.
-   */
-  private async performLocated(h: Driver, a: ReplayAction, step: number): Promise<string | { inputAt: number; target: Target | null }> {
-    const r = await h.act({ kind: 'recorded', action: a, locateWithinMs: this.graceMs }, { timeoutMs: this.d.assignment.timeouts.act_ms });
-    this.act?.substeps.push(recordedSubStep(this.act.substeps.length, a, r.located, r.startedAt, r.returnedAt, r.error));
-    if (r.error) return r.error;
-    const at = r.located;
-    if (!at || !a.locate_prompt) return { inputAt: r.inputAt, target: null };
-    if (step >= 0)
-      this.located.push({ step, action_type: a.action_type, locate_prompt: a.locate_prompt, center: at.center, rect: at.rect });
-    const target = POINTER.has(a.action_type) ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect } : null;
-    return { inputAt: r.inputAt, target };
   }
 
   /**
@@ -308,39 +273,23 @@ export class ReproRunner {
   }
 
   /**
-   * A step's actions, located by description, or as an AI step. Returns the input moment of the last one (`t0`: a
-   * located action's, after its vision locate; an AI step's from its dump, see `inputMoment`), or an error.
+   * A step's actions, located by description, or as an AI step (repro/step.ts). Returns the input moment of the last
+   * one (`t0`: a located action's, after its vision locate; an AI step's from its dump, see `inputMoment`), or an error.
    */
   private async perform(h: Driver, s: ReproStep, ai: boolean, index: number): Promise<{ t0: number; target?: Target | null } | string> {
-    const actions = s.actions ?? [];
-    let t0 = this.now();
-    this.act = { zero: t0, instruction: s.instruction, substeps: [], failed: false };
-    if (!ai && ReproRunner.locatable(actions)) {
-      let target: Target | null = null;
-      for (const a of actions) {
-        const r = await this.performLocated(h, a, index);
-        if (typeof r === 'string') {
-          this.act.failed = true;
-          return r;
-        }
-        // Response times count from the input, not from before the locate (Rover's own vision call).
-        t0 = r.inputAt;
-        this.act.zero = t0;
-        // The last action decides: a key press after the click leaves no single element to prove.
-        target = r.target;
-      }
-      return { t0, target };
-    }
-    // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
-    const out = await h.act({ kind: 'instruction', text: s.instruction }, { timeoutMs: this.d.assignment.timeouts.act_ms });
-    this.act = {
-      zero: out.inputAt,
-      instruction: s.instruction,
-      substeps: out.outcome.mapped.substeps,
-      failed: out.outcome.status === 'failed',
-    };
-    if (out.outcome.status === 'failed') return `AI step failed: ${out.outcome.error ?? 'unknown'}`;
-    return { t0: out.inputAt };
+    const r = await performStep(h, s, { ai, actMs: this.d.assignment.timeouts.act_ms, graceMs: this.graceMs, now: () => this.now() });
+    this.act = r.act;
+    if (index >= 0)
+      for (const l of r.located)
+        this.located.push({
+          step: index,
+          action_type: l.action.action_type,
+          locate_prompt: l.prompt,
+          center: l.at.center,
+          rect: l.at.rect,
+        });
+    if (!r.ok) return r.error;
+    return { t0: r.t0, target: r.target };
   }
 
   /**
@@ -618,32 +567,10 @@ export class ReproRunner {
   private async fresh(): Promise<Driver> {
     this.progress('reset');
     await (this.d.resetApp ?? defaultResetApp)(this.plan.reset);
-    // The attempt's one credential seam: references in and out, and every screenshot (evidence, vision checks, the
-    // brain-guided fallback on the same browser) with typed credential fields blurred, as in a discovery session.
-    const a = this.d.assignment;
-    return new SharedHands({
-      // The settle wait runs in the hands, on their clock, as in discovery (not in the Playwright driver).
-      port: credentialHands(asReplayDriver(await this.d.makeHands()), this.creds),
-      // A repro job has no session: each fresh browser is one fact attempt (`seq` from 1).
-      ...(this.d.facts === false
-        ? {}
-        : {
-            facts: replayFacts(this.d.link, {
-              projectId: a.job.project_id,
-              jobId: a.job.id,
-              attempt: this.freshBrowsers++,
-              buildId: a.pinning.build_id,
-            }),
-            putBlob: (sha256: string, png: Buffer, mime: string) => this.d.link.putBlob(sha256, png, mime),
-            baselineMs: this.d.baselineMs ?? baselineMsFromEnv(),
-          }),
-      graceMs: this.graceMs,
-      settleMs: this.d.settleMs ?? 0,
-      now: () => this.now(),
-      ...(this.d.sleep ? { sleep: this.d.sleep } : {}),
-      ...(this.d.hostLoad ? { hostLoad: this.d.hostLoad } : {}),
-      ...(this.d.isStopped ? { isStopped: this.d.isStopped } : {}),
-    });
+    return replayHands(
+      { ...this.d, graceMs: this.graceMs, settleMs: this.d.settleMs ?? 0, now: () => this.now() },
+      this.d.facts === false ? null : { attempt: this.freshBrowsers++ },
+    );
   }
 
   /**
