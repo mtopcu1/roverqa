@@ -772,6 +772,58 @@
           }
         }
       }
+    },
+    "/engine/v1/leads/{lead_id}/dismiss": {
+      "post": {
+        "operationId": "engineDismissLead",
+        "summary": "Dismiss a warning so it is never verified",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dismiss a warning so it is never verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lead"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissLeadRequest"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1492,7 +1544,6 @@
               }
             },
             "required": [
-              "deadline_at",
               "max_host_load"
             ],
             "additionalProperties": false
@@ -1567,6 +1618,19 @@
           "started_at",
           "finished_at",
           "map_version"
+        ],
+        "additionalProperties": false
+      },
+      "DismissLeadRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "project_id"
         ],
         "additionalProperties": false
       },
@@ -1954,7 +2018,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports. Others are ignored."
+            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline. Others are ignored."
           }
         },
         "required": [
