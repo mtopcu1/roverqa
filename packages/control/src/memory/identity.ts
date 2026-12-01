@@ -17,6 +17,8 @@ export {
   normaliseOverlay,
   overlayBucket,
   overlaysMatch,
+  sameArea,
+  screenName,
   stripContent,
 } from '@roverqa/shared';
 
