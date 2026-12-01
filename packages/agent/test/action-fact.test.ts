@@ -240,6 +240,17 @@ describe('the fact builder', () => {
     expect(a).toMatchObject({ kind: 'type', target: 'Password', input: { text: 'x{{cred:admin}}' }, credential_refs: ['admin'] });
   });
 
+  it('an Input that names no field types into the field the act clicked first', () => {
+    const email = sub({ action_type: 'Tap', locate_prompt: 'Email input field', center: [637, 334], rect: null });
+    const typed = sub({ index: 1, action_type: 'Input', typed_text: '{{cred:email}}' });
+    expect(factAction('type the email', null, [email, typed])).toMatchObject({ kind: 'type', target: 'Email input field' });
+    const f = actionFact(sink, 1, { ...input, substeps: [email, typed] });
+    expect(f.action.kind).toBe('type');
+    expect(f.located).toEqual({ prompt: 'Email input field', center: [637, 334], rect: null, refined: false });
+    // No click before it: still no target.
+    expect(factAction('type', null, [typed]).target).toBeNull();
+  });
+
   it('browser actions, keys and unknown actions', () => {
     expect(factAction('go back', 'back', []).kind).toBe('browser_back');
     expect(factAction('press Enter', null, [sub({ action_type: 'KeyboardPress', key_name: 'Enter' })]).input.key).toBe('Enter');
