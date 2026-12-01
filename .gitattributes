@@ -1,0 +1,13 @@
+# Line endings. Git for Windows checks text files out with CRLF by default (core.autocrlf=true). Files that run in a
+# Linux container, or that Docker and Compose read, must keep LF on every machine: a CRLF shebang line
+# ("#!/bin/sh\r") stops the agent container at start with "no such file or directory".
+# Checked on Windows by .github/workflows/platform-smoke.yml.
+* text=auto
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+*.dockerignore text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.env.example text eol=lf
+deploy/*.mjs text eol=lf
