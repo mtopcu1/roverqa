@@ -10,9 +10,9 @@ import {
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import { RecentShots } from '../explore/reuse.js';
+import type { MappedSubSteps } from '../hands/dump.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import { maskDescription, type NamedValue } from '../masking/credentials.js';
-import type { MappedSubSteps } from '../runtime/dump.js';
 import { newId, nowIso } from '../util/ids.js';
 import { pickGreyZone } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';

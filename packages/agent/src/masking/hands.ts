@@ -5,7 +5,7 @@
 // credential fields blurred by one CredentialFieldMasker, and say whether anything was blurred. SessionHost and the
 // repro runner both wrap their hands with this; wrapping twice returns the same hands.
 import { errorMessage, type ReplayAction } from '@roverqa/shared';
-import type { ActOptions, ActOutcome, Hands } from '../runtime/hands.js';
+import type { ActOptions, ActOutcome, BrowserPort } from '../hands/port.js';
 import { maskAgentText, maskOutcome, type NamedValue, substituteCredentials } from './credentials.js';
 import { CredentialFieldMasker, type MaskableCredential, type MaskResult } from './fields.js';
 
@@ -18,7 +18,7 @@ const CREDENTIAL_HANDS = Symbol('credentialHands');
 export type Credential = NamedValue & MaskableCredential;
 
 /** Hands that own the job's credentials: references in, references out, credential fields blurred. */
-export type CredentialHands<H extends Hands = Hands> = H & {
+export type CredentialHands<H extends BrowserPort = BrowserPort> = H & {
   /** A viewport screenshot with typed credential fields blurred, and whether anything was blurred. */
   maskedShot(): Promise<MaskResult>;
   readonly [CREDENTIAL_HANDS]: true;
@@ -39,7 +39,7 @@ function substituteDeep<T>(v: T, credentials: readonly NamedValue[]): T {
  * `inner` behind the credential seam. Every other property and method passes through unchanged (a Playwright `page`
  * included), so the result can be handed to anything that takes the inner hands.
  */
-export function credentialHands<H extends Hands>(inner: H, credentials: readonly Credential[]): CredentialHands<H> {
+export function credentialHands<H extends BrowserPort>(inner: H, credentials: readonly Credential[]): CredentialHands<H> {
   if ((inner as unknown as Partial<CredentialHands<H>>)[CREDENTIAL_HANDS]) return inner as CredentialHands<H>;
   const masker = new CredentialFieldMasker([...credentials]);
   const sub = (text: string) => substituteCredentials(text, credentials);
