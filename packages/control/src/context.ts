@@ -25,6 +25,7 @@ import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EngineClient } from './engine/client.js';
 import { EngineFacts } from './engine/facts.js';
+import { EngineLeads } from './engine/leads.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
@@ -173,6 +174,8 @@ export class Control {
   readonly engine: EngineClient;
   /** Action facts on their way to the engine (stored only while it is enabled). */
   readonly engineFacts: EngineFacts;
+  /** Leads pulled from the engine: suspects into the findings flow, warnings kept (engine/leads.ts). */
+  readonly engineLeads: EngineLeads;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
@@ -281,12 +284,10 @@ export class Control {
     this.runs.caps = this.caps;
     this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store, this.mapProvider);
     this.runs.onRunEnded = (id) => this.snapshotRunMetrics(id);
-    // New usage → re-check caps and act now, not on the next tick.
-    // A limit sample (rare) can trip or clear the account caps: tick now. Usage records (about two per agent step)
-    // can only trip a vision-call cap: caps check that at once, and dispatch runs at most once per 250 ms.
     this.usage.onChange = (what) => this.onUsage(what);
     this.engine = this.engineClient(opts.fetch);
     this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
+    this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log);
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -375,7 +376,11 @@ export class Control {
     });
   }
 
-  /** New usage: a limit sample re-checks caps on a tick now; a usage record checks vision caps and dispatches soon. */
+  /**
+   * New usage → re-check caps and act now, not on the next tick. A limit sample (rare) can trip or clear the account
+   * caps: tick now. Usage records (about two per agent step) can only trip a vision-call cap: caps check that at once,
+   * and dispatch runs at most once per 250 ms.
+   */
   private onUsage(what: 'records' | 'limits'): void {
     if (what === 'limits') {
       this.runs.tick();
@@ -453,7 +458,10 @@ export class Control {
     this.every('hosts.heartbeats', heartbeatMs, () => this.hostHub.checkHeartbeats());
     this.every('hosts.tick', 5_000, () => this.hosts.tick());
     // Action facts to the engine, in order (engine/facts.ts). Nothing to do while it is disabled.
-    if (this.config.engine.enabled) this.every('engine.facts', 2_000, () => this.engineFacts.flush());
+    if (this.config.engine.enabled) {
+      this.every('engine.facts', 2_000, () => this.engineFacts.flush());
+      this.every('engine.leads', 10_000, () => this.engineLeads.poll());
+    }
     this.startFindingsSweep();
     // System health: all checks now and every 60 s (Settings → Health).
     if (opts.healthChecks !== false) this.health.start();

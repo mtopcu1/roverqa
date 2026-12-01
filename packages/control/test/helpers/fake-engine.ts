@@ -1,7 +1,8 @@
-// An engine in memory, served through a fetch function (no sockets): it speaks the engine contract
-// (packages/shared/src/engine/routes.ts), checks the bearer token and the contract header, keeps the facts it got and
-// serves leads a test puts in. Tests script failures with `fail` (status codes, network errors, hangs).
+// An engine in memory, served through a fetch function, or over HTTP on 127.0.0.1 (`listen`): it speaks the engine
+// contract (packages/shared/src/engine/routes.ts), checks the bearer token and the contract header, keeps the facts it
+// got and serves leads a test puts in. Tests script failures with `fail` (status codes, network errors, hangs).
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import {
   ActionFact,
   CreatePlanRequest,
@@ -10,7 +11,7 @@ import {
   type EngineHealthState,
   EngineHello,
   IngestFactsRequest,
-  type Lead,
+  Lead,
   RoundEndedRequest,
   VerifyAttempt,
   type VerifyPlan,
@@ -22,6 +23,19 @@ export const engineFixture = (name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(new URL(`../../../shared/fixtures/engine/${name}.json`, import.meta.url), 'utf8'));
 
 export const sampleFact = (over: Partial<ActionFact> = {}): ActionFact => ActionFact.parse({ ...engineFixture('action-fact'), ...over });
+
+/** The contract's sample lead (an app_vs_itself warning) with `over` on top. */
+export const sampleLead = (over: Partial<Lead> = {}): Lead => Lead.parse({ ...engineFixture('lead'), ...over });
+
+/** A ruleset suspect about `factId`. */
+export const rulesetLead = (id: string, factId: string, over: Partial<Lead> = {}): Lead =>
+  sampleLead({
+    id,
+    fact_id: factId,
+    kind: 'suspect',
+    oracle: { layer: 'ruleset', rule_id: 'r-count', limit: { value: 1, unit: null } },
+    ...over,
+  });
 
 export type FakeFailure = { status: number; code?: string; retryAfter?: number } | 'network' | 'hang' | 'garbage';
 
@@ -42,7 +56,7 @@ export class FakeEngine {
   facts = new Map<string, ActionFact>();
   /** Every POST /facts batch, as the ids sent. */
   batches: string[][] = [];
-  /** Leads per project, in raise order; the cursor is the index after the last one served. */
+  /** Leads per project, a feed in raise order (a lead raised again appears again); the cursor is the index after the last one served. */
   leads = new Map<string, Lead[]>();
   requests: FakeRequest[] = [];
   /** Failures to answer with, one per request, in order (only for paths matching `failOn`, default any). */
@@ -61,7 +75,42 @@ export class FakeEngine {
   /** Facts the engine refuses as invalid (the whole batch gets bad_request). */
   refuseFact: (f: ActionFact) => boolean = () => false;
 
-  constructor(readonly baseUrl = 'http://engine.test:8700/base') {}
+  constructor(public baseUrl = 'http://engine.test:8700/base') {}
+
+  /**
+   * Serves this engine over HTTP on 127.0.0.1 and a free port, so control calls it with the real fetch. `baseUrl`
+   * becomes the served URL.
+   */
+  async listen(): Promise<{ url: string; close: () => Promise<void> }> {
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', async () => {
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
+        const body = chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined;
+        try {
+          const r = await this.fetch(new URL(req.url ?? '/', this.baseUrl).toString(), { method: req.method, headers, body });
+          res.writeHead(r.status, Object.fromEntries(r.headers.entries()));
+          res.end(await r.text());
+        } catch {
+          res.destroy();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const a = server.address();
+    if (!a || typeof a === 'string') throw new Error('the fake engine has no port');
+    this.baseUrl = `http://127.0.0.1:${a.port}`;
+    return {
+      url: this.baseUrl,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    };
+  }
 
   /** Forgets the agreed version, as an engine does when it restarts. */
   restart(): void {
@@ -69,11 +118,7 @@ export class FakeEngine {
   }
 
   raise(lead: Lead): void {
-    const list = this.leads.get(lead.project_id) ?? [];
-    const i = list.findIndex((l) => l.id === lead.id);
-    if (i >= 0) list.splice(i, 1);
-    list.push(lead);
-    this.leads.set(lead.project_id, list);
+    this.leads.set(lead.project_id, [...(this.leads.get(lead.project_id) ?? []), lead]);
   }
 
   paths(): string[] {
