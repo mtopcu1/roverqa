@@ -50,7 +50,7 @@ test('the queue shows running first, then queued in order; up, down and Run next
   await expect(row('fnd_tbq003').getByRole('button', { name: /up$/ })).toBeDisabled();
   await expect(row('fnd_tbq003').getByRole('button', { name: 'Run next' })).toBeDisabled();
   // The order sticks across a reload of the data (the fixture keeps it like control does).
-  await page.getByRole('link', { name: 'Findings', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Findings\b/ }).click();
   await page.getByRole('link', { name: 'Queue', exact: true }).click();
   await expect.poll(() => queuedOrder(page)).toEqual(['fnd_tbq003', 'fnd_tbq004', 'fnd_tbq002']);
   expect(errors).toEqual([]);
