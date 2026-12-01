@@ -80,6 +80,7 @@ export function csrfGuard(ctl: Control): MiddlewareHandler {
       ctl.config.public_url,
     );
     if (reason) return refuse(c, 403, reason);
+    // nosemgrep: regex_dos -- constant, anchored, single quantifier: linear
     if (hasBody(c) && !/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? ''))
       return refuse(c, 415, 'request body must be application/json');
     return next();

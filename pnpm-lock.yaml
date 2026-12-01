@@ -166,6 +166,7 @@ overrides:
   typed-rest-client>qs: ^6.16.1
   '@stryker-mutator/core>minimatch': ^11.0.1
   puppeteer-core>@puppeteer/browsers: ^3.3.0
+  cross-spawn: ^7.1.2
 
 importers:
 
