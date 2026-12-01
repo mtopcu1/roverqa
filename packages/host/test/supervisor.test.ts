@@ -1,5 +1,6 @@
 // The supervisor against a mocked Docker Engine API and a fake control socket. No network, no real Docker, no sleeps:
 // every step awaits the supervisor's own frame queue (`idle()`).
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import type { CredentialIo } from '../src/credential-store.js';
 import { Docker, demuxLogs } from '../src/docker.js';
 import { parseDoctorJson, parseDoctorTable } from '../src/doctor.js';
 import { FatalError, Supervisor } from '../src/supervisor.js';
+import type { RefillMethod } from '../src/warm.js';
 import { FakeDocker, FakeSocket, muxed } from './fakes.js';
 
 const HOST = 'hst_01JHOSTAAAAAAAAAAAAAAAAAAA';
@@ -44,6 +46,10 @@ function setup(
     dockerProbeMs?: number;
     credentialIo?: CredentialIo;
     dockerSocket?: string;
+    warmApps?: number;
+    refill?: RefillMethod;
+    /** Overrides of the welcome's host config. */
+    config?: Partial<typeof config>;
     /** Called with each new socket (e.g. to close it at once, like an unreachable control). */
     onSocket?: (s: FakeSocket) => void;
   } = {},
@@ -94,6 +100,8 @@ function setup(
       ...(opts.dockerProbeMs ? { dockerProbeMs: opts.dockerProbeMs } : {}),
       ...(opts.credentialIo ? { credentialIo: opts.credentialIo } : {}),
       ...(opts.dockerSocket ? { dockerSocket: opts.dockerSocket } : {}),
+      ...(opts.warmApps !== undefined ? { warmApps: opts.warmApps } : {}),
+      ...(opts.refill ? { refill: opts.refill } : {}),
       now: () => NOW,
       clock: () => clock.ms,
       log: (level, msg, extra) => logs.push(`${level} ${msg} ${JSON.stringify(extra ?? {})}`),
@@ -111,7 +119,13 @@ function setup(
     const ws = sockets.at(-1)!;
     ws.open();
     await s.idle();
-    ws.deliver('host.welcome', { protocol_version: 1, host_id: HOST, config, keep_job_ids: keep, server_time: NOW.toISOString() });
+    ws.deliver('host.welcome', {
+      protocol_version: 1,
+      host_id: HOST,
+      config: { ...config, ...opts.config },
+      keep_job_ids: keep,
+      server_time: NOW.toISOString(),
+    });
     await s.idle();
     return { ws, done };
   };
@@ -1420,5 +1434,206 @@ describe('enrollment and Docker messages an operator can act on', () => {
     await sup.idle();
     const [result] = ws.of('agents.started')[0]!.payload.results;
     expect(result!.error).toMatch(/^network roverqa not found\. Set ROVERQA_AGENT_NETWORK/);
+  });
+});
+
+describe('warm containers', () => {
+  const W = 'io.roverqa.warm';
+  const launch = (job: string, token: string, env: Record<string, string> = { EXTRA: '1' }) => ({
+    job_id: job,
+    agent_name: `buildbox-${token}`,
+    agent_token: token,
+    control_url: 'http://localhost:8640',
+    env,
+  });
+  const start = async (sup: Supervisor, ws: FakeSocket, request: string, ...agents: ReturnType<typeof launch>[]) => {
+    ws.deliver('agents.start', { request_id: request, image: IMAGE, agents });
+    await sup.idle();
+    await sup.warm.idle();
+    return ws.of('agents.started').find((m) => m.payload.request_id === request)!.payload.results;
+  };
+  const warmOnes = (docker: FakeDocker) =>
+    [...docker.containers.values()].filter((c) => c.Labels[W] && !c.Name.startsWith('/roverqa-agent-'));
+  const running = (docker: FakeDocker) => [...docker.containers.values()].filter((c) => c.State === 'running').length;
+  /** A heartbeat and whatever refill it starts. */
+  const beat = async (sup: Supervisor, ws: FakeSocket) => {
+    await answered(sup, ws);
+    await sup.warm.idle();
+    await sup.idle();
+  };
+
+  it('off by default: every job starts cold and nothing waits', async () => {
+    const { docker, connect, sup } = setup();
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    expect(warmOnes(docker)).toEqual([]);
+  });
+
+  it('after a job, its project gets a warm container: booted, no job, no token, listed without a job', async () => {
+    const { docker, connect, sup, logs } = setup({ warmApps: 1 });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    expect(warmOnes(docker)).toHaveLength(1);
+    expect(w!.State).toBe('running');
+    expect(w!.Name).toMatch(/^\/roverqa-warm-/);
+    expect(w!.Cmd).toEqual(['warm']);
+    expect(w!.Env).toEqual([
+      'EXTRA=1',
+      'ROVERQA_CONTROL_URL=http://control.example:8640',
+      'ROVERQA_AGENT_TOKEN=warm-waiting-for-launch',
+      'ROVERQA_LAUNCH_FILE=/run/roverqa-launch/launch.json',
+    ]);
+    expect(w!.Labels[L.job]).toBeUndefined();
+    expect(w!.Labels[L.kind]).toBe('agent');
+    expect(w!.HostConfig).toMatchObject({ NetworkMode: 'roverqa', Init: true });
+    await beat(sup, ws);
+    const status = ws.of('host.status').at(-1)!.payload;
+    expect(status.containers).toContainEqual({ container_id: w!.Id, job_id: null, image: IMAGE, state: 'running', exit_code: null });
+    expect(logs.join('\n')).toMatch(/warm container booting.*cold boot/);
+  });
+
+  it('the next job of the project takes it (launch file for the agent only, renamed), it is never reused, and a new one boots', async () => {
+    const { docker, connect, sup, logs } = setup({ warmApps: 1 });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    const creates = docker.calls.filter((c) => c === 'POST /containers/create').length;
+    const [b] = await start(sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
+    expect(b).toEqual({ job_id: JOB_B, container_id: w!.Id, error: null });
+    expect(w!.Name).toBe(`/roverqa-agent-${JOB_B}`);
+    expect(w!.Archives).toHaveLength(1);
+    const { path, tar } = w!.Archives![0]!;
+    expect(path).toBe('/run');
+    const listing = execFileSync('tar', ['-tv', '--numeric-owner'], { input: tar, encoding: 'utf8' });
+    expect(listing).toMatch(/^drwx------ 1000\/1000 .* roverqa-launch\/$/m);
+    expect(listing).toMatch(/^-rw------- 1000\/1000 .* roverqa-launch\/launch\.json$/m);
+    expect(JSON.parse(execFileSync('tar', ['-xO', 'roverqa-launch/launch.json'], { input: tar, encoding: 'utf8' }))).toEqual({
+      agent_token: 'rqa_tokenB',
+      agent_name: 'buildbox-rqa_tokenB',
+      control_url: 'http://control.example:8640',
+      env: { EXTRA: '1' },
+    });
+    // Both slots hold jobs now: no new warm container until one is free.
+    expect(docker.calls.filter((c) => c === 'POST /containers/create').length).toBe(creates);
+    expect(sup.warm.has(w!.Id)).toBe(false);
+    expect(logs.join('\n')).not.toContain('rqa_token');
+
+    // Job B ends: reported with its job (from the name), removed, never back in the pool.
+    docker.exit(JOB_B, 0);
+    await beat(sup, ws);
+    expect(ws.of('agent.exited').map((m) => m.payload)).toContainEqual(expect.objectContaining({ job_id: JOB_B, container_id: w!.Id }));
+    await beat(sup, ws);
+    expect(docker.containers.has(w!.Id)).toBe(false);
+    const [next] = warmOnes(docker);
+    expect(next?.State).toBe('running');
+    expect(next!.Id).not.toBe(w!.Id);
+  });
+
+  it('warm containers take free slots only, and give theirs up for a job of another project', async () => {
+    const { docker, connect, sup } = setup({ warmApps: 2 });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA', { PROJECT: 'one' }));
+    // max_agents 2: job A and one warm container, not the two the project could have.
+    expect(warmOnes(docker)).toHaveLength(1);
+    expect(running(docker)).toBe(2);
+    const [w] = warmOnes(docker);
+    const [b] = await start(sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB', { PROJECT: 'two' }));
+    expect(b!.error).toBeNull();
+    expect(docker.containers.has(w!.Id)).toBe(false);
+    expect(docker.byJob(JOB_B)!.Labels[L.job]).toBe(JOB_B); // started cold
+    expect(running(docker)).toBe(2);
+  });
+
+  it('while draining, warm containers are removed', async () => {
+    const { docker, connect, sup } = setup({ warmApps: 1 });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    expect(warmOnes(docker)).toHaveLength(1);
+    ws.deliver('host.config', { config: { ...config, draining: true } });
+    await sup.idle();
+    await beat(sup, ws);
+    expect(warmOnes(docker)).toEqual([]);
+  });
+
+  it('a warm container that can no longer be used is removed and the job starts cold', async () => {
+    const { docker, connect, sup } = setup({ warmApps: 1 });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    docker.archiveError = 'no such directory';
+    const [b] = await start(sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
+    expect(b!.error).toBeNull();
+    expect(docker.containers.has(w!.Id)).toBe(false);
+    expect(docker.byJob(JOB_B)!.Labels[L.job]).toBe(JOB_B);
+  });
+
+  it('a project whose warm containers keep dying before a job comes stops getting them', async () => {
+    const { docker, connect, sup, logs } = setup({ warmApps: 1, config: { max_agents: 3 } });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    for (let i = 0; i < 3; i++) {
+      const [w] = warmOnes(docker);
+      expect(w?.State).toBe('running');
+      w!.State = 'exited';
+      w!.ExitCode = 2;
+      await beat(sup, ws);
+      expect(docker.containers.has(w!.Id)).toBe(false);
+    }
+    expect(warmOnes(docker)).toEqual([]);
+    expect(logs.join('\n')).toMatch(/warm containers keep failing for this project.*ROVERQA_WARM_APPS=0/);
+    // Jobs of the project start cold from now on.
+    await start(sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
+    expect(warmOnes(docker)).toEqual([]);
+  });
+
+  it('agents.stop and a reconnect find a claimed container by its name; a reconnect keeps the warm ones', async () => {
+    const { docker, connect, sup } = setup({ warmApps: 1, config: { max_agents: 3 } });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    await start(sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
+    const [w2] = warmOnes(docker);
+    expect(w2!.Id).not.toBe(w!.Id);
+    ws.close(1001);
+    await connect(sup, [JOB_A, JOB_B]);
+    expect(docker.containers.has(w!.Id)).toBe(true); // job B's, found by name
+    expect(docker.containers.has(w2!.Id)).toBe(true); // still waiting
+    expect(sup.warm.has(w2!.Id)).toBe(true);
+  });
+
+  it('agents.stop stops a claimed container', async () => {
+    const { docker, connect, sup } = setup({ warmApps: 1 });
+    const { ws } = await connect();
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    await start(sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
+    ws.deliver('agents.stop', { job_ids: [JOB_B], grace_ms: 1000 });
+    await sup.idle();
+    expect(docker.containers.has(w!.Id)).toBe(false);
+    expect(docker.byJob(JOB_A)?.State).toBe('running');
+  });
+
+  it('another refill method can stand in for the cold boot (the checkpoint/restore extension point)', async () => {
+    const fills: string[] = [];
+    let docker: FakeDocker | null = null;
+    const refill: RefillMethod = {
+      name: 'restore',
+      fill: async (spec, name) => {
+        fills.push(name);
+        return docker!.add({ Name: name, Image: spec.Image, Labels: spec.Labels ?? {}, Cmd: spec.Cmd ?? null }).Id;
+      },
+    };
+    const s = setup({ warmApps: 1, refill });
+    docker = s.docker;
+    const { ws } = await s.connect();
+    await start(s.sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    expect(fills).toHaveLength(1);
+    expect(warmOnes(s.docker)[0]!.Name).toBe(`/${fills[0]}`);
+    expect(s.logs.join('\n')).toMatch(/warm container booting.*restore/);
+    // The restored container is claimed like a booted one.
+    const [b] = await start(s.sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
+    expect(s.docker.find(b!.container_id!)!.Name).toBe(`/roverqa-agent-${JOB_B}`);
+    expect(s.docker.find(b!.container_id!)!.Archives).toHaveLength(1);
   });
 });

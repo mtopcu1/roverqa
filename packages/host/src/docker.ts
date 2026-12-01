@@ -8,7 +8,7 @@ export interface DockerResponse {
   body: Buffer;
 }
 
-/** One HTTP request to the Engine API. `path` includes the query string. */
+/** One HTTP request to the Engine API. `path` includes the query string; a Buffer body is sent as a tar archive. */
 export type DockerTransport = (method: string, path: string, body?: unknown) => Promise<DockerResponse>;
 
 export const DEFAULT_DOCKER_SOCKET = '/var/run/docker.sock';
@@ -32,13 +32,14 @@ export function pickApiVersion(server: { ApiVersion?: string; MinAPIVersion?: st
 
 function rawRequest(socketPath: string, timeoutMs: number, method: string, path: string, body?: unknown): Promise<DockerResponse> {
   return new Promise((resolve, reject) => {
-    const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const data = body === undefined ? undefined : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const type = Buffer.isBuffer(body) ? 'application/x-tar' : 'application/json';
     const req = request(
       {
         socketPath,
         method,
         path,
-        headers: { host: 'docker', ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) },
+        headers: { host: 'docker', ...(data ? { 'content-type': type, 'content-length': data.length } : {}) },
         timeout: timeoutMs,
       },
       (res) => {
@@ -213,6 +214,11 @@ export class Docker {
 
   async rename(id: string, name: string): Promise<void> {
     await this.call('POST', `/containers/${id}/rename${q({ name })}`, undefined, [204]);
+  }
+
+  /** Unpack a tar archive into the container's file system at `path` (a directory that exists). */
+  async putArchive(id: string, path: string, tar: Buffer): Promise<void> {
+    await this.call('PUT', `/containers/${id}/archive${q({ path })}`, tar, [200]);
   }
 
   /** Block until the container stops; returns its exit code. */
