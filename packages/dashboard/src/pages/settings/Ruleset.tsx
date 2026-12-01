@@ -29,6 +29,7 @@ import {
   emptyDraft,
   groupShipped,
   OP_LABEL,
+  RULE_KINDS,
   type RuleDraft,
   ratePct,
   ruleOf,
@@ -473,7 +474,11 @@ function WhatBlock({ d, patch }: BlockProps) {
       <legend>What</legend>
       <Field label="Type">
         {() => (
-          <select className="select" value={d.what} onChange={(e) => patch({ what: e.target.value as RuleDraft['what'] })}>
+          <select
+            className="select"
+            value={d.what}
+            onChange={(e) => patch({ what: RULE_KINDS.find((k) => k === e.target.value) ?? d.what })}
+          >
             <option value="text_absent">Text is never shown</option>
             <option value="text_present">Text is shown</option>
             <option value="count">Count of items</option>
@@ -494,7 +499,7 @@ function WhatBlock({ d, patch }: BlockProps) {
           </Field>
           <Field label="Compare">
             {() => (
-              <select className="select" value={d.op} onChange={(e) => patch({ op: e.target.value as RuleDraft['op'] })}>
+              <select className="select" value={d.op} onChange={(e) => patch({ op: COUNT_OPS.find((o) => o === e.target.value) ?? d.op })}>
                 {COUNT_OPS.map((op) => (
                   <option key={op} value={op}>
                     {OP_LABEL[op]}

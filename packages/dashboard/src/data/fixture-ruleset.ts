@@ -35,7 +35,7 @@ const statsOf = (id: string): RuleStats => ruleStats(...(STATS[id] ?? [0, 0, 0])
 export function fixtureRuleset(projectId: () => string, runs: () => readonly Run[], now: () => number): FixtureHandlers {
   const lastRunId = () => [...runs()].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.id ?? 'run_none';
   const shipped = EngineRuleset.parse(shippedSample).rules.sort(
-    (a, b) => RULE_GROUPS.indexOf(a.group as never) - RULE_GROUPS.indexOf(b.group as never),
+    (a, b) => RULE_GROUPS.findIndex((g) => g === a.group) - RULE_GROUPS.findIndex((g) => g === b.group),
   );
   const { project_id: _p, version: v, updated_at: u, ...sample } = RulesetSettings.parse(settingsSample);
   let choices = RulesetChoices.parse(sample);

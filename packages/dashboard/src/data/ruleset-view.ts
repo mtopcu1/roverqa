@@ -29,7 +29,7 @@ const groupLabel = (group: string) => GROUP_LABEL[group] ?? group.replace(/[_-]+
 
 /** The shipped rules by group, known groups first in their order, then newer ones in the order they come. */
 export function groupShipped(rules: readonly ShippedRuleView[]): { group: string; label: string; rules: ShippedRuleView[] }[] {
-  const order = [...RULE_GROUPS, ...rules.map((r) => r.group).filter((g) => !(RULE_GROUPS as readonly string[]).includes(g))];
+  const order = [...RULE_GROUPS, ...rules.map((r) => r.group).filter((g) => !RULE_GROUPS.some((k) => k === g))];
   return [...new Set(order)]
     .map((group) => ({ group, label: groupLabel(group), rules: rules.filter((r) => r.group === group) }))
     .filter((g) => g.rules.length > 0);
@@ -76,12 +76,15 @@ export function describeRule(rule: UserRule, screenName: (id: string) => string 
         : x.kind === 'element_visible'
           ? `${x.element} is visible`
           : x.kind === 'count'
-            ? `${OP_LABEL[x.op as CountOp] ?? x.op} ${limit} ${x.subject}`
+            ? `${OP_LABEL[x.op]} ${limit} ${x.subject}`
             : `the app answers within ${formatMs(limit ?? 0)}`;
   return `${where}, ${what}`;
 }
 
 const formatMs = (ms: number) => (ms >= 1000 && ms % 100 === 0 ? `${ms / 1000} s` : `${ms} ms`);
+
+/** What an own rule can check, in the form's order. */
+export const RULE_KINDS = ['text_absent', 'text_present', 'count', 'element_visible', 'response_time'] as const;
 
 /** The form's blocks, as typed: every field a string so a half-typed value stays as it is. */
 export interface RuleDraft {
@@ -91,7 +94,7 @@ export interface RuleDraft {
   where: 'any' | 'screens' | 'name_contains';
   screenIds: string[];
   nameText: string;
-  what: 'text_present' | 'text_absent' | 'count' | 'element_visible' | 'response_time';
+  what: (typeof RULE_KINDS)[number];
   text: string;
   subject: string;
   op: CountOp;

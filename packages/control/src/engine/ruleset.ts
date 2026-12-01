@@ -17,7 +17,7 @@ import {
   type RuleStats,
   RulesetChoices,
   RulesetSettings,
-  type RulesetSync,
+  RulesetSync,
   ruleStats,
   type ShippedRule,
   type TestRuleResponse,
@@ -128,7 +128,8 @@ export class ProjectRulesets {
     await this.agree();
     const why = this.testUnavailable(projectId);
     if (why) throw new ControlError('unavailable', why);
-    const runId = this.lastRunWithSessions(projectId)!;
+    const runId = this.lastRunWithSessions(projectId);
+    if (!runId) throw new ControlError('unavailable', 'No run with sessions yet: start a run, then try the rule on it');
     const sessions = all<{ id: string }>(
       this.db,
       'SELECT s.id FROM sessions s JOIN jobs j ON j.id = s.job_id WHERE j.run_id = ? ORDER BY s.started_at, s.id LIMIT ?',
@@ -221,7 +222,9 @@ export class ProjectRulesets {
        GROUP BY rule_id`,
       projectId,
     );
-    return new Map(rows.filter((r) => r.rule_id).map((r) => [r.rule_id!, ruleStats(r.hits, r.confirmed, r.false_alarms)]));
+    const stats = new Map<string, RuleStats>();
+    for (const r of rows) if (r.rule_id) stats.set(r.rule_id, ruleStats(r.hits, r.confirmed, r.false_alarms));
+    return stats;
   }
 
   /** The engine's shipped rules in group order, or why there are none. */
@@ -233,7 +236,7 @@ export class ProjectRulesets {
     if (cached && now - cached.at < SHIPPED_TTL_MS) return { rules: cached.rules, error: null };
     try {
       const rank = (g: string) => {
-        const i = RULE_GROUPS.indexOf(g as (typeof RULE_GROUPS)[number]);
+        const i = RULE_GROUPS.findIndex((x) => x === g);
         return i < 0 ? RULE_GROUPS.length : i;
       };
       // Stable: within a group, the engine's order.
@@ -255,7 +258,7 @@ export class ProjectRulesets {
     if (!this.engine.enabled) return { ...base, state: 'no_engine', error: null };
     // Never saved: the engine's defaults are the project's settings.
     if (!row) return { ...base, state: 'synced' };
-    return { ...base, state: row.sync_state as RulesetSync['state'] };
+    return { ...base, state: RulesetSync.shape.state.parse(row.sync_state) };
   }
 
   private testUnavailable(projectId: string): string | null {
