@@ -1,13 +1,10 @@
-# Line endings. Git for Windows checks text files out with CRLF by default (core.autocrlf=true). Files that run in a
-# Linux container, or that Docker and Compose read, must keep LF on every machine: a CRLF shebang line
-# ("#!/bin/sh\r") stops the agent container at start with "no such file or directory".
+# Line endings: LF for every text file, on every machine. Git for Windows checks text files out with CRLF by default
+# (core.autocrlf=true), and most of this repo ends up in Linux containers (scripts, Dockerfiles, compose files, the
+# packages built into the images). A CRLF shebang line ("#!/usr/bin/env node\r") stops a container at start with
+# "no such file or directory". Binary files are detected and left alone.
 # Checked on Windows by .github/workflows/platform-smoke.yml.
-* text=auto
-*.sh text eol=lf
-Dockerfile text eol=lf
-*.Dockerfile text eol=lf
-*.dockerignore text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-.env.example text eol=lf
-deploy/*.mjs text eol=lf
+* text=auto eol=lf
+
+# Windows batch files need CRLF. There are none today; this keeps a future one working.
+*.bat text eol=crlf
+*.cmd text eol=crlf
