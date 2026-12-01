@@ -12,6 +12,7 @@ import {
   statusLine,
 } from '@roverqa/shared';
 import { FINDING_UI, findingReason, type Tone } from './derive.js';
+import { plainWording } from './verification-wording.js';
 
 /** The queued findings in queue order. */
 export const queuedFindings = (p: Pipeline): PipelineFinding[] =>
@@ -44,7 +45,7 @@ export function moveInPipeline(p: Pipeline, findingId: string, position: Finding
 /** "Attempt 2: not reproduced: symptom not seen". */
 export function attemptText(a: PipelineAttempt): string {
   const outcome = a.outcome ? a.outcome.replace(/_/g, ' ') : 'running';
-  return `Attempt ${a.index}: ${outcome}${a.reason ? `: ${a.reason}` : ''}`;
+  return `Attempt ${a.index}: ${outcome}${a.reason ? `: ${plainWording(a.reason)}` : ''}`;
 }
 
 /** Badge tone per attempt outcome. `inconclusive` (no attempt reached the trigger) is a warning, not a verdict. */

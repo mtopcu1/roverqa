@@ -10,6 +10,8 @@
 // - a lead that would go to verification past the project's cap (Project.engine_lead_suspects_per_screen: so many per
 //   run and screen) is kept as `capped` and not verified, so one noisy screen can't flood verification; a warning a
 //   user files is never capped;
+// - a lead whose lead group (its screen, its rule and what it measured: leadGroupKey) already has an open finding goes
+//   to that finding as a sighting (Findings.storeSuspect with `sightingOf`): no verification of its own, no cap;
 // - a lead no finding can be made from yet (about a fact control has no record of) is kept as `unmapped` and tried
 //   again on every poll while its fact could still arrive.
 // Every lead is stored by the engine's id, and the finding id is derived from it, so reading a lead twice (a page read
@@ -28,6 +30,7 @@ import {
   type WarningDismissal,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
+import { CLUSTER_STATUSES } from '../findings/dedupe.js';
 import type { Findings } from '../findings/findings.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
@@ -341,9 +344,15 @@ export class EngineLeads {
       if (prev?.note !== made.reason) this.log('warn', 'a lead could not become a suspect', { lead_id: lead.id, reason: made.reason });
       return this.save(lead, 'unmapped', null, made.reason);
     }
-    const at = { run_id: this.runOf(made.report.job_id), screen_id: lead.before.screen_id ?? lead.before.state_id ?? null };
-    // A warning a user filed is always verified; the engine's own leads only up to the cap per run and screen.
-    if (lead.status !== 'promoted') {
+    const at: LeadPlace = {
+      run_id: this.runOf(made.report.job_id),
+      screen_id: lead.before.screen_id ?? lead.before.state_id ?? null,
+      group_key: leadGroupKey(lead),
+    };
+    const head = this.groupHead(lead, at.group_key);
+    // A warning a user filed is always verified, and a sighting needs no verification of its own; the engine's other
+    // leads only up to the cap per run and screen.
+    if (lead.status !== 'promoted' && !head) {
       const limit = this.projects?.project(lead.project_id).engine_lead_suspects_per_screen ?? DEFAULT_ENGINE_LEAD_SUSPECTS_PER_SCREEN;
       if (this.suspectsAt(lead.project_id, at) >= limit) {
         const note = `${limit} engine lead${limit === 1 ? '' : 's'} on this screen in this run went to verification already (Project.engine_lead_suspects_per_screen)`;
@@ -355,8 +364,25 @@ export class EngineLeads {
     // The lead first (verification asks the engine with it), then the finding, then the link: a crash in between only
     // leaves the lead unmapped, and it is handled again, idempotently, on the next poll.
     if (prev?.status !== 'unmapped') this.save(lead, 'unmapped', null, 'being stored as a finding', at);
-    await this.findings.storeSuspect(made.report);
+    await this.findings.storeSuspect(made.report, head);
     return this.save(lead, 'suspect', made.report.finding_id, null, at);
+  }
+
+  /** The first open finding of a lead group (another lead's), or null. The findings flow checks it is still open. */
+  private groupHead(lead: Lead, groupKey: string): string | null {
+    const open = ['suspect', 'duplicate', ...CLUSTER_STATUSES];
+    return (
+      one<{ id: string }>(
+        this.db,
+        `SELECT f.id FROM engine_leads l JOIN findings f ON f.id = l.finding_id
+           WHERE l.project_id = ? AND l.group_key = ? AND l.lead_id != ? AND f.status IN (${open.map(() => '?').join(',')})
+           ORDER BY f.reported_at, f.id LIMIT 1`,
+        lead.project_id,
+        groupKey,
+        lead.id,
+        ...open,
+      )?.id ?? null
+    );
   }
 
   /** The run a job is part of; the job's own id for a job outside a run. */
@@ -364,12 +390,13 @@ export class EngineLeads {
     return one<{ run_id: string | null }>(this.db, 'SELECT run_id FROM jobs WHERE id = ?', jobId)?.run_id ?? jobId;
   }
 
-  /** Leads that became suspects on a screen in a run. */
+  /** Leads that became suspects on a screen in a run and are verified (a sighting of another finding is not). */
   private suspectsAt(projectId: string, at: LeadPlace): number {
     return (
       one<{ n: number }>(
         this.db,
-        "SELECT COUNT(*) AS n FROM engine_leads WHERE project_id = ? AND run_id = ? AND screen_id IS ? AND status = 'suspect'",
+        `SELECT COUNT(*) AS n FROM engine_leads l WHERE project_id = ? AND run_id = ? AND screen_id IS ? AND status = 'suspect'
+           AND NOT EXISTS (SELECT 1 FROM findings f WHERE f.id = l.finding_id AND f.status = 'duplicate')`,
         projectId,
         at.run_id,
         at.screen_id,
@@ -392,13 +419,27 @@ export class EngineLeads {
     if (at) {
       this.db
         .prepare(
-          `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at, note, run_id, screen_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at, note, run_id, screen_id,
+             group_key)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (lead_id) DO UPDATE SET status = excluded.status, finding_id = excluded.finding_id,
              lead_json = excluded.lead_json, updated_at = excluded.updated_at, note = excluded.note,
-             run_id = excluded.run_id, screen_id = excluded.screen_id, ${NO_DISMISSAL}`,
+             run_id = excluded.run_id, screen_id = excluded.screen_id, group_key = excluded.group_key, ${NO_DISMISSAL}`,
         )
-        .run(lead.id, lead.project_id, status, findingId, JSON.stringify(lead), lead.raised_at, now, now, note, at.run_id, at.screen_id);
+        .run(
+          lead.id,
+          lead.project_id,
+          status,
+          findingId,
+          JSON.stringify(lead),
+          lead.raised_at,
+          now,
+          now,
+          note,
+          at.run_id,
+          at.screen_id,
+          at.group_key,
+        );
       return status;
     }
     this.db
@@ -429,10 +470,31 @@ export class EngineLeads {
 
 const statusCount = { suspect: 'suspects', warning: 'warnings', dismissed: 'dismissed', unmapped: 'unmapped', capped: 'capped' } as const;
 
-/** Where a lead counts toward the cap: the run and the screen. */
+/** Where a lead counts toward the cap (the run and the screen), and its lead group. */
 interface LeadPlace {
   run_id: string;
   screen_id: string | null;
+  group_key: string;
+}
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * A lead's group: the screen it is about, the rule (or question) that judged it and what it measured, plus, for a
+ * change, the element acted on. The engine raises the same lead again from every fact that shows it; one group is one
+ * bug, so the leads after the first are sightings of its finding.
+ */
+function leadGroupKey(lead: Lead): string {
+  const b = lead.before;
+  const screen = b.screen_id ?? b.state_id ?? `name:${words(b.screen_name ?? '')}`;
+  const o = lead.oracle;
+  const rule = o.layer === 'ruleset' ? `rule:${o.rule_id}` : o.layer === 'intuition' ? `intuition:${words(o.question)}` : o.layer;
+  const element = lead.evidence.after ? (lead.action.element?.element_id ?? words(lead.action.target ?? '')) : '';
+  return [screen, b.overlay ?? '', rule, lead.observed.measurement.metric, element].join('|');
 }
 
 function storedLead(r: RowOf<'engine_leads'>): StoredLead {
