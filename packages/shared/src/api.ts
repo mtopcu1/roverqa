@@ -1012,7 +1012,8 @@ export const API_ROUTES = [
     method: 'get',
     path: v1('/projects/{project_id}/warnings'),
     operationId: 'listWarnings',
-    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+    summary:
+      'Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard',
     tag: 'findings',
     params: P.project,
     query: z.object({ status: WarningStatus.default('open') }),

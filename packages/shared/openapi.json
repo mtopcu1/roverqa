@@ -3308,7 +3308,7 @@
     "/api/v1/projects/{project_id}/warnings": {
       "get": {
         "operationId": "listWarnings",
-        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard",
         "tags": [
           "findings"
         ],
@@ -3340,7 +3340,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard",
             "content": {
               "application/json": {
                 "schema": {
