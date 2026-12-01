@@ -81,6 +81,7 @@ export class MapViews {
         projectId,
       )!.n,
       active_claims: activeClaims,
+      derived_by: 'control',
     };
   }
 

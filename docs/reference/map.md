@@ -113,6 +113,7 @@ flowchart LR
 | `memory.recall`, `memory.find_screen` | The engine's map; find screen asks the engine (`POST /map/find-screen`) |
 | Findings dedupe, issue text, repro PDF, run coverage | The engine's screens, by id or key |
 | Corrections, grey-zone reviews, merges | Off: they answer `conflict` (`map edits are off while it is enabled`) |
+| **Re-run matching** on the Map page | Hidden: the snapshot says `derived_by: engine`, and only control's own map can be matched again |
 | Startup maintenance | Off: control logs `map maintenance skipped: the engine serves the map` |
 
 Control keeps storing every observation, step, element outcome and broken edge as before. Its own map keeps deriving from them, so turning the engine off loses nothing.
