@@ -20,6 +20,7 @@
         "scripts/**/*.{ts,mjs}",
         "fake-brain/**/*.{ts,mjs,js}",
         "mock-vision/**/*.{ts,mjs,js}",
+        "fake-github/**/*.{ts,mjs,js}",
         "scale/**/*.{ts,mjs,js}"
       ]
     },
