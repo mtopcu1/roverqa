@@ -425,6 +425,13 @@ describe('API contract', () => {
       'repro_queued',
     );
     await op('getFinding', '/api/v1/findings/fnd_nothere1', { expect: 404 });
+    // Verified without the engine: its verification view says so; an unknown finding is a 404.
+    expect(await op('getFindingVerification', `/api/v1/findings/${suspect.id}/verification`)).toMatchObject({
+      state: 'none',
+      strategies: [],
+      report: null,
+    });
+    await op('getFindingVerification', '/api/v1/findings/fnd_nothere1/verification', { expect: 404 });
     // Repro PDF: a binary response (details in repro-pdf.test.ts); 404 like the finding.
     covered.add('getFindingReproPdf');
     const pdf = await t.app.request(`/api/v1/findings/${suspect.id}/repro.pdf`, { headers: { authorization: `Bearer ${t.apiToken}` } });

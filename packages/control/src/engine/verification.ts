@@ -15,7 +15,9 @@ import {
   type CreatePlanRequest,
   DEFAULT_VIEWPORT,
   errorMessage,
+  FINDING_VERIFICATION_STATES,
   type Finding,
+  type FindingVerification,
   type Job,
   Lead,
   type ReproAnalysisRequest,
@@ -28,6 +30,7 @@ import {
   VerifyPlan,
   VerifyReport,
 } from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
 import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from '../findings/pending-verdict.js';
 import {
   layeredVerification,
@@ -413,4 +416,40 @@ export class EngineVerification implements VerificationEngine {
   private now(): string {
     return this.d.clock.now().toISOString();
   }
+}
+
+/**
+ * A finding's verification by the engine as the API shows it (getFindingVerification): the stored state, the plan's
+ * strategies and the report. A decided verification whose report control didn't keep (or can't read any more) is read
+ * from the engine with `fetchReport`; when that fails too the view says so in `error` and has no report.
+ */
+export async function findingVerificationView(
+  db: Db,
+  findingId: string,
+  fetchReport?: (planId: string) => Promise<VerifyReport>,
+): Promise<FindingVerification> {
+  const r = one<Row>(db, 'SELECT * FROM engine_verifications WHERE finding_id = ?', findingId);
+  const base = { finding_id: findingId, plan_id: null, strategies: [], report: null, error: null };
+  if (!r) return { ...base, state: 'none', updated_at: null };
+  const state = FINDING_VERIFICATION_STATES.find((s) => s === r.state && s !== 'none') ?? 'failed';
+  const plan = r.plan_json ? VerifyPlan.safeParse(JSON.parse(r.plan_json)) : null;
+  const stored = r.report_json ? VerifyReport.safeParse(JSON.parse(r.report_json)) : null;
+  let report = stored?.success ? stored.data : null;
+  let error = r.error;
+  if (!report && state === 'done' && r.plan_id && fetchReport) {
+    try {
+      report = await fetchReport(r.plan_id);
+    } catch (e) {
+      error = `the engine's report could not be read: ${errorMessage(e)}`;
+    }
+  }
+  return {
+    ...base,
+    state,
+    plan_id: r.plan_id,
+    strategies: plan?.success ? plan.data.strategies : [],
+    report,
+    error,
+    updated_at: r.updated_at,
+  };
 }

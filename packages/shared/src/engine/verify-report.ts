@@ -83,6 +83,11 @@ export const VerifyAttempt = named(
       ended_at: Timestamp,
       /** The app was in the plan's before-state (else on the trigger's `from_screen`) and the trigger was performed. */
       reached_trigger: z.boolean(),
+      /**
+       * Steps of setup, path and trigger done before the attempt ended (all of them when it reached the trigger).
+       * Missing = not reported.
+       */
+      steps_reached: z.number().int().nonnegative().nullable().optional(),
       outcome: z.enum(['reproduced', 'not_reproduced', 'inconclusive']),
       /**
        * A not_reproduced attempt whose effect was close to the lead's (reached the trigger, slightly off): the engine

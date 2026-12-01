@@ -195,6 +195,50 @@ describe('verification through the engine', () => {
     expect(ctl.findingsFlow.jobAssignment(analysis[0]!).verify ?? null).toBeNull();
   });
 
+  it('getFindingVerification shows the stored plan and report, and reads a missing report from the engine', async () => {
+    const { engine, ctl, verification } = await setup();
+    ctl.engineFacts.take(sampleFact({ id: 'afc_ver0000001' }));
+    const { f } = await suspect(ctl, engine, 'led_ver0002');
+    await vi.waitFor(() => expect(engine.plans.size).toBe(1));
+    await verification.idle();
+    const plan = [...engine.plans.values()][0]!.plan;
+    const get = async (id: string) => (await t!.call('GET', `/api/v1/findings/${id}/verification`)).body;
+
+    // Running: the plan's strategies in order, no report yet.
+    expect(await get(f.id)).toMatchObject({ state: 'running', plan_id: plan.id, report: null, error: null });
+    expect((await get(f.id)).strategies.map((s: { kind: string }) => s.kind)).toEqual(plan.strategies.map((s) => s.kind));
+
+    // Decided: the engine's report as stored.
+    const [job] = reproJobs(ctl, f.id);
+    const round = [0, 1, 2].map((i) => attempt(plan, job!, 0, i, 'reproduced'));
+    engine.nextFor = () => ({
+      next: 'done',
+      report: report(
+        plan,
+        round.map((a) => ({ ...a, strategy: 1, strategy_kind: plan.strategies[1]!.kind })),
+      ),
+    });
+    for (const a of round) await ctl.findingsFlow.onVerifyAttempt(a);
+    endJob(ctl, job!);
+    await vi.waitFor(() => expect(ctl.findings.get(f.id).status).toBe('confirmed'));
+    await verification.idle();
+    const done = await get(f.id);
+    expect(done).toMatchObject({ state: 'done', report: { verdict: 'reproduced', plan_id: plan.id } });
+
+    // Control lost its copy: the report is read from the engine; an engine that can't answer leaves the reason.
+    ctl.db.prepare('UPDATE engine_verifications SET report_json = NULL WHERE finding_id = ?').run(f.id);
+    expect((await get(f.id)).report).toEqual(done.report);
+    engine.reports.clear();
+    const lost = await get(f.id);
+    expect(lost.report).toBeNull();
+    expect(lost.error).toMatch(/the engine's report could not be read/);
+
+    // A finding the engine never verified, and one that doesn't exist.
+    const other = ctl.db.prepare('SELECT id FROM findings WHERE id != ? LIMIT 1').get(f.id) as { id: string };
+    expect(await get(other.id)).toMatchObject({ state: 'none', plan_id: null, strategies: [], report: null });
+    expect((await t!.call('GET', '/api/v1/findings/fnd_missing/verification')).status).toBe(404);
+  });
+
   it('an engine that can not be reached ends the verification at once, inconclusive with the cause', async () => {
     const { engine, ctl, verification } = await setup();
     ctl.engineFacts.take(sampleFact({ id: 'afc_ver0000001' }));
