@@ -124,11 +124,11 @@ interface DocSpec {
 function reachable(schemas: Record<string, Json>, roots: string[]): Set<string> {
   const seen = new Set<string>();
   const todo = [...roots];
-  while (todo.length) {
-    const n = todo.pop()!;
-    if (seen.has(n) || !schemas[n]) continue;
+  for (let n = todo.pop(); n !== undefined; n = todo.pop()) {
+    const schema = schemas[n];
+    if (seen.has(n) || !schema) continue;
     seen.add(n);
-    for (const r of refsIn(schemas[n]!)) if (r.startsWith(REF)) todo.push(r.slice(REF.length));
+    for (const r of refsIn(schema)) if (r.startsWith(REF)) todo.push(r.slice(REF.length));
   }
   return seen;
 }
