@@ -3,19 +3,13 @@
 import type { Finding, ProjectConfig, SessionEnvironment } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { IssueContext } from '../github/evidence.js';
-import { all, one, type RowOf } from '../store/rows.js';
+import type { MapLookups } from '../map/provider.js';
+import { one, type RowOf } from '../store/rows.js';
 
-export function issueContext(db: Db, project: ProjectConfig, f: Finding): IssueContext {
-  const ids = [...new Set([f.screen_id, ...f.repro_path.map((s) => s.expected_screen_id)].filter((x): x is string => !!x))];
-  const screens = ids.length
-    ? all<Pick<RowOf<'screens'>, 'id' | 'name' | 'key_area'>>(
-        db,
-        `SELECT id, name, key_area FROM screens WHERE id IN (${ids.map(() => '?').join(',')})`,
-        ...ids,
-      )
-    : [];
-  const screen_names = new Map(screens.map((r) => [r.id as string, r.name as string]));
-  const screen = screens.find((r) => r.id === f.screen_id);
+export function issueContext(db: Db, map: Pick<MapLookups, 'screensById'>, project: ProjectConfig, f: Finding): IssueContext {
+  const screens = map.screensById([f.screen_id, ...f.repro_path.map((s) => s.expected_screen_id)].filter((x): x is string => !!x));
+  const screen_names = new Map([...screens].map(([id, s]) => [id, s.name]));
+  const screen = f.screen_id ? screens.get(f.screen_id) : undefined;
 
   const s = one<
     Pick<RowOf<'sessions'>, 'environment_json'> &
@@ -47,7 +41,7 @@ export function issueContext(db: Db, project: ProjectConfig, f: Finding): IssueC
   }
   return {
     screen: screen?.name ?? null,
-    area: screen?.key_area ?? null,
+    area: screen?.identity_key.area ?? null,
     run,
     persona: project.personas.find((p) => p.id === s?.persona_id)?.name ?? null,
     job_id: s?.job_id ?? null,

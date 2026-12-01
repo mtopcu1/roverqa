@@ -11,6 +11,7 @@
 import { type Finding, type FindingStatus, findingKind, type SubStep } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { cosine, type Embedder, vecToBlob } from '../embedder/index.js';
+import type { MapLookups } from '../map/provider.js';
 import { all, one, type RowOf } from '../store/rows.js';
 
 /** Findings a new report can be a duplicate of. */
@@ -41,27 +42,23 @@ const norm = (s: string) =>
 export class Dedupe {
   constructor(
     private db: Db,
+    /** The map: a finding's screen and the screens with its identity key. */
+    private map: Pick<MapLookups, 'screensById' | 'screensWithKey'>,
     private embedder: Embedder,
   ) {}
 
+  private screen(f: Pick<Finding, 'screen_id'>) {
+    return f.screen_id ? (this.map.screensById([f.screen_id]).get(f.screen_id) ?? null) : null;
+  }
+
   private screenLabel(f: Finding): string {
-    if (!f.screen_id) return 'unknown screen';
-    const s = one<Pick<RowOf<'screens'>, 'name' | 'key_area' | 'key_kind' | 'key_overlay'>>(
-      this.db,
-      'SELECT name, key_area, key_kind, key_overlay FROM screens WHERE id = ?',
-      f.screen_id,
-    );
-    return s ? `${s.key_area} ${s.key_kind}${s.key_overlay ? ` ${s.key_overlay}` : ''}` : 'unknown screen';
+    const k = this.screen(f)?.identity_key;
+    return k ? `${k.area} ${k.kind}${k.overlay ? ` ${k.overlay}` : ''}` : 'unknown screen';
   }
 
   private identity(f: Finding): string | null {
-    if (!f.screen_id) return null;
-    const s = one<Pick<RowOf<'screens'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
-      this.db,
-      'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?',
-      f.screen_id,
-    );
-    return s ? `${s.key_area}|${s.key_kind}|${s.key_overlay ?? ''}` : null;
+    const k = this.screen(f)?.identity_key;
+    return k ? `${k.area}|${k.kind}|${k.overlay ?? ''}` : null;
   }
 
   /** The text that is embedded per finding: screen + symptom + what the user was trying to do. */
@@ -168,17 +165,11 @@ export class Dedupe {
   private scope(f: Finding): { sql: string; args: (string | null)[] } | null {
     if (findingKind(f) !== 'bug') return { sql: 'dedupe_key IS ?', args: [f.dedupe_key] };
     if (!f.screen_id) return null;
-    const s = one<Pick<RowOf<'screens'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
-      this.db,
-      'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?',
-      f.screen_id,
-    );
+    const s = this.screen(f);
     if (!s) return { sql: 'screen_id = ?', args: [f.screen_id] };
-    return {
-      sql: `(screen_id = ? OR screen_id IN (SELECT id FROM screens WHERE project_id = ? AND key_area = ? AND key_kind = ?
-              AND IFNULL(key_overlay, '') = ?))`,
-      args: [f.screen_id, f.project_id, s.key_area, s.key_kind, s.key_overlay ?? ''],
-    };
+    // The same trigger screen: its own id, or any screen of the project with its identity key.
+    const ids = [...new Set([f.screen_id, ...this.map.screensWithKey(f.project_id, s.identity_key)])];
+    return { sql: `screen_id IN (${ids.map(() => '?').join(',')})`, args: ids };
   }
 
   /** The reported step's type and the element it acted on (the trigger: the gate moves the report onto it). */
