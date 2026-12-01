@@ -64,6 +64,8 @@ export function midsceneModelConfig(
 }
 
 const POINTER_ACTIONS = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'Input']);
+/** Device actions Rover already wrapped (deep-locate, input hook): never wrapped twice. */
+const WRAPPED = new WeakSet<DeviceActionLike>();
 /** Device actions that send no input to the page: no reaction to watch. */
 const NOT_INPUT = new Set(['Sleep', 'Finished', 'Assert']);
 
@@ -247,7 +249,7 @@ export class BrowserHands implements BrowserPort {
       return;
     }
     const wrap = (a: DeviceActionLike): DeviceActionLike => {
-      if ((a as { __roverWrapped?: boolean }).__roverWrapped) return a;
+      if (WRAPPED.has(a)) return a;
       const call = a.call;
       if (!POINTER_ACTIONS.has(a.name)) {
         // Any other input: only the input hook (the moment the input reaches the page).
@@ -258,7 +260,7 @@ export class BrowserHands implements BrowserPort {
             return call.call(iface, param, ctx);
           },
         };
-        (plain as { __roverWrapped?: boolean }).__roverWrapped = true;
+        WRAPPED.add(plain);
         return plain;
       }
       const wrapped: DeviceActionLike = {
@@ -296,7 +298,7 @@ export class BrowserHands implements BrowserPort {
           return call.call(iface, param, ctx);
         },
       };
-      (wrapped as { __roverWrapped?: boolean }).__roverWrapped = true;
+      WRAPPED.add(wrapped);
       return wrapped;
     };
     for (let i = 0; i < space.length; i++) space[i] = wrap(space[i]!);
