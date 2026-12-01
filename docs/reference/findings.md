@@ -142,7 +142,7 @@ The dashboard shows these reasons in plain words (`verificationWording`, `packag
 
 | Strategy | In words |
 |---|---|
-| `shortened_full_path` | Shortened recorded path |
+| `shortened_full_path` | Shortened path from what Rover learned |
 | `shortest_visible_path` | Shortest visible path |
 | `brain_hypothesis` | Path from a cause hypothesis |
 | `full_path` | Full recorded path |
