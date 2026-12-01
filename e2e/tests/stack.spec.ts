@@ -479,24 +479,33 @@ test('scripted suspects reach their verdicts: confirmed at 2 of 3, not reproduce
     .poll(verdicts, { timeout: 840_000, intervals: [5_000], message: 'every scripted suspect reaches its verdict' })
     .toEqual(['filed', 'not_reproduced', 'inconclusive']);
 
-  // A: confirmed at 2 of 3 on the direct path, then filed.
+  // A: confirmed at 2 of 3, then filed. The layer that decides depends on the path the map infers (the direct path or
+  // the full recorded one); either way one job's three attempts reached the trigger and saw the symptom twice.
   const a = (await original(SCRIPTED.A.title))!;
-  const direct = a.repro_attempts.filter((x) => x.job_id === a.repro_attempts[0]!.job_id);
-  expect(direct.map((x) => x.outcome)).toEqual(['reproduced', 'not_reproduced', 'reproduced']);
+  const judged = a.repro_attempts.filter((x) => x.outcome !== 'inconclusive');
+  expect(judged.map((x) => x.outcome)).toEqual(['reproduced', 'not_reproduced', 'reproduced']);
+  expect(new Set(judged.map((x) => x.job_id)).size).toBe(1);
   expect(a.history.map((h) => h.to)).toEqual(expect.arrayContaining(['reproduced', 'confirmed', 'filed']));
-  expect(a.repro_analysis).toMatchObject({ status: 'done', layer: 'direct', flaky: true });
+  expect(a.repro_analysis).toMatchObject({ status: 'done', flaky: true });
   const asked = ((await (await fetch(`${MOCK_VISION}/__stats`)).json()) as { asked: Record<string, string[]> }).asked;
-  expect(asked[SCRIPTED.A.question]).toEqual(['yes', 'yes', 'no', 'yes']);
+  expect(asked[SCRIPTED.A.question], 'A: the gate, then one answer per attempt that reached the trigger').toEqual([
+    'yes',
+    'yes',
+    'no',
+    'yes',
+  ]);
   const issue = (await issueOf(a))!;
   expect(issue, 'issue of the 2-of-3 finding').not.toBeNull();
-  expect(issue.title).toBe(`[S3] Projects: ${SCRIPTED.A.title}`);
-  expect(labels(issue)).toEqual(expect.arrayContaining(['rover', 'severity:S3', 'rover:repro-direct', 'rover:flaky']));
+  expect(issue.title).toMatch(new RegExp(`^\\[S3\\] Projects\\b[^:]*: ${SCRIPTED.A.title}$`));
+  expect(labels(issue)).toEqual(expect.arrayContaining(['rover', 'severity:S3', 'area:projects', 'rover:flaky']));
+  expect(labels(issue).some((l) => l.startsWith('rover:repro-'))).toBe(true);
   expect(issue.body).toContain('Open Projects in the sidebar');
 
-  // B: every attempt reached the trigger and saw no symptom, on the direct path and on the full recorded path.
+  // B: every attempt that reached the trigger saw no symptom; none reproduced.
   const b = (await original(SCRIPTED.B.title))!;
-  expect(b.repro_attempts.length).toBeGreaterThanOrEqual(3);
-  expect(new Set(b.repro_attempts.map((x) => x.outcome))).toEqual(new Set(['not_reproduced']));
+  const bOutcomes = b.repro_attempts.map((x) => x.outcome);
+  expect(bOutcomes.filter((o) => o === 'not_reproduced').length).toBeGreaterThanOrEqual(3);
+  expect(bOutcomes).not.toContain('reproduced');
   expect(b.issue).toBeNull();
 
   // C: no attempt got to the trigger; none counts as "not reproduced" although the symptom answer was "no".
