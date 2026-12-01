@@ -18,6 +18,7 @@ import { Baseline } from './baseline.js';
 import { actionFact, type FactInput, type FactSink } from './fact.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
 import { inputMoment, SETTLE_QUIET_MS, waitForQuiet, watchForChange } from './probe.js';
+import { type Observed, ReactionWatch } from './reaction.js';
 import type { ReplayDriver } from './recorded.js';
 import { sameScreen } from './screen.js';
 import { type BrowserAction, mayBeInvisible } from './timed.js';
@@ -79,6 +80,15 @@ export interface SharedHandsDeps<P extends BrowserPort = BrowserPort> {
   facts?: FactSink;
   /** The baseline frame's wait in ms (hands/baseline.ts); 0 or unset = none. Only with `facts`. */
   baselineMs?: number;
+  /**
+   * Watch the screen from each real input of a planned act (hands/reaction.ts), so its first reaction and settle are
+   * measured from frames, not from the first look after the act returned. Default on; ports that report no inputs
+   * (ActOptions.onInput) fall back to the first look.
+   */
+  watchInputs?: boolean;
+  /** The settle's quiet window, also for the reaction watch (default SETTLE_QUIET_MS). */
+  quietMs?: number;
+  log?: (msg: string) => void;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -173,18 +183,22 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     switch (a.kind) {
       case 'instruction': {
         const startedAt = this.now();
-        const outcome = await this.d.port.act(a.text, a.deepLocate ? { ...opts, deepLocate: true } : opts);
-        return this.timed(outcome, startedAt);
+        const w = this.reactionWatch();
+        const outcome = await this.d.port.act(a.text, { ...opts, ...(a.deepLocate ? { deepLocate: true } : {}), ...w.opts });
+        return this.timed(outcome, startedAt, await w.stop());
       }
       case 'flow': {
         let startedAt = this.now();
-        let outcome = await this.d.port.replay(a.entries, opts);
+        let w = this.reactionWatch();
+        let outcome = await this.d.port.replay(a.entries, { ...opts, ...w.opts });
         // A replay that broke (an entry Midscene can't run any more) falls back to planning the action once.
         if (a.fallback !== null && outcome.status === 'failed') {
+          await w.stop();
           startedAt = this.now();
-          outcome = await this.d.port.act(a.fallback, opts);
+          w = this.reactionWatch();
+          outcome = await this.d.port.act(a.fallback, { ...opts, ...w.opts });
         }
-        return this.timed(outcome, startedAt);
+        return this.timed(outcome, startedAt, await w.stop());
       }
       case 'browser': {
         const startedAt = this.now();
@@ -201,16 +215,38 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     }
   }
 
-  /** Response times count from the input, not from the end of the act: Midscene waits after an action before it returns. */
-  private timed(outcome: ActOutcome, startedAt: number): Omit<PlannedResult, 'typedMismatches'> {
+  /** A reaction watch for one planned act, and the act options that feed it; off: no hook, `stop` says null. */
+  private reactionWatch(): { opts: Pick<ActOptions, 'onInput'>; stop: () => Promise<Observed | null> } {
+    if (this.d.watchInputs === false) return { opts: {}, stop: async () => null };
+    const port = this.d.port;
+    const w = new ReactionWatch<Buffer>({
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      // Plain frames, in memory only: compared, never stored or sent.
+      frame: () => port.screenshot(),
+      differ: (a, b) => classifyChange(pixelDiff(a, b)) !== 'none',
+      checkMs: GRACE_CHECK_MS,
+      graceMs: this.graceMs,
+      quietMs: this.d.quietMs ?? SETTLE_QUIET_MS,
+      ...(this.d.log ? { log: this.d.log } : {}),
+    });
+    return { opts: { onInput: w.input }, stop: () => w.stop() };
+  }
+
+  /**
+   * Response times count from the input, not from the end of the act: Midscene waits after an action before it
+   * returns. Watched from the input: its moment as the port reported it; otherwise estimated from the act's dump.
+   */
+  private timed(outcome: ActOutcome, startedAt: number, observed: Observed | null = null): Omit<PlannedResult, 'typedMismatches'> {
     const returnedAt = this.now();
     return {
       outcome,
       error: outcome.status === 'failed' ? (outcome.error ?? 'unknown') : null,
       startedAt,
-      inputAt: inputMoment(outcome, startedAt, returnedAt),
+      inputAt: observed ? observed.inputAt : inputMoment(outcome, startedAt, returnedAt),
       returnedAt,
       located: null,
+      observed,
     };
   }
 
@@ -360,6 +396,9 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const quietMs = spec.quietMs ?? SETTLE_QUIET_MS;
     const ms = (t: number) => Math.max(0, Math.round(t - spec.zero));
     if (!spec.reacted) return { result: 'no_reaction', firstReactionMs: null, settledMs: ms(spec.afterAt), frame: spec.after, quietMs };
+    // Watched from the input: the first reaction and the last change the watch saw, before the after frame.
+    const reactedAt = Math.min(spec.reactedAt ?? spec.afterAt, spec.afterAt);
+    const changedAt = Math.min(Math.max(spec.changedAt ?? spec.afterAt, reactedAt), spec.afterAt);
     const q = await waitForQuiet<Shot>({
       now: () => this.now(),
       sleep: (t) => this.sleep(t),
@@ -367,16 +406,18 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
       differ: (a, b) => classifyChange(pixelDiff(a.png, b.png)) !== 'none',
       last: spec.after,
       lastAt: spec.afterAt,
-      deadline: Math.max(spec.deadline, spec.afterAt + quietMs),
+      changedAt,
+      deadline: Math.max(spec.deadline, changedAt + quietMs),
       quietMs,
       checkMs: spec.checkMs ?? GRACE_CHECK_MS,
     });
     return {
       result: q.settled ? 'settled' : 'not_settled',
-      firstReactionMs: ms(spec.afterAt),
+      firstReactionMs: ms(reactedAt),
       settledMs: ms(q.at),
       frame: q.frame,
       quietMs,
+      ...(spec.firstLookAt != null ? { firstLookMs: ms(spec.firstLookAt) } : {}),
     };
   }
 

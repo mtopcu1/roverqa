@@ -1,6 +1,7 @@
 // The hands interface (hands/index.ts): what both the explorer and the replayer get from the hands.
 import type { ImageRef, Rect, ReplayAction, ResponseTiming, SettleResult, SetupAction } from '@roverqa/shared';
 import type { ActOutcome, BrowserPort, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
+import type { Observed } from './reaction.js';
 import type { BrowserAction } from './timed.js';
 
 /** A masked viewport screenshot: typed credential fields blurred (masking/fields.ts), `ref.masked` says if any were. */
@@ -57,6 +58,11 @@ export interface ActResult {
    * inconclusive, never not reproduced.
    */
   typedMismatches: string[];
+  /**
+   * A planned act watched from its inputs (hands/reaction.ts): the last input's moment (`inputAt` is that), and when
+   * the screen first reacted to it and last changed. Null or missing: not watched (the port reports no inputs).
+   */
+  observed?: Observed | null;
 }
 
 /** A planned act's result. */
@@ -97,6 +103,15 @@ export interface SettleSpec {
   afterAt: number;
   /** Did the screen react to the act (the after frame differs from the one before)? */
   reacted: boolean;
+  /** When the first reaction was seen, when earlier than `afterAt` (watched from the input); default `afterAt`. */
+  reactedAt?: number;
+  /** When the screen last changed before `afterAt` (watched from the input); default `afterAt`. */
+  changedAt?: number;
+  /**
+   * The reaction was not watched, only seen on this look after the act returned: the first reaction is then an upper
+   * bound (C2 `timestamps.first_look_at`).
+   */
+  firstLookAt?: number | null;
   /** Stop here, settled or not: the end of the grace period. At least one quiet window after `afterAt`. */
   deadline: number;
   /** Default SETTLE_QUIET_MS. */
@@ -118,6 +133,8 @@ export interface Settled {
   /** That frame (masked, in memory). */
   frame: Shot;
   quietMs: number;
+  /** ms from the input to the look that first showed the reaction, when it wasn't watched (an upper bound). */
+  firstLookMs?: number;
 }
 
 /** The hands both the explorer and the replayer use. Implementations own masking, settle, capture and timing. */

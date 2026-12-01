@@ -259,6 +259,7 @@ flowchart LR
 | Web port | `hands/browser.ts` | Midscene `aiAct` / `aiLocate` on Playwright Chromium, navigation guard, flow replay |
 | Recorded actions | `hands/recorded.ts` | Replays a recorded click, key or typing step without a model |
 | Response probe | `hands/probe.ts` | The input moment of an act (`inputMoment`) and the grace poll (`watchForChange`) |
+| Reaction watch | `hands/reaction.ts` | Watches the screen from each real input of a planned act, while Midscene is still busy: first reaction, last change |
 | Timing rules | `hands/timed.ts` | Which acts are timed and retried, browser actions, whether a retry hit the same element |
 | Deep-locate | `hands/deep-locate.ts` | The cropped second locate pass ([Deep-locate](#deep-locate)) |
 | Also moved | `hands/dump.ts`, `hands/typed-value.ts`, `hands/vision-guard.ts` | Midscene dump mapping, date and time inputs, the one-image vision guard |
@@ -269,7 +270,8 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 
 | Rule | Value | Where |
 |---|---|---|
-| A response counts from | The input: after Midscene's plan, or after a recorded action's vision locate. Never before Rover's own work. | `inputMoment`, `SharedHands.act` |
+| A response counts from | The input: after Midscene's plan, or after a recorded action's vision locate. Never before Rover's own work. The browser reports each input right before it reaches the page (`ActOptions.onInput`); without that, the input moment is estimated from Midscene's dump. | `ReactionWatch`, `inputMoment`, `SharedHands.act` |
+| First reaction | Watched from the last input of the act: a plain screenshot every 250 ms, a local pixel diff against the screen right before that input, no vision calls. Frames stay in memory and are never stored. Without a reaction within the grace period the watch stops; after one it goes on every second until the act returns, so a late change still counts. Not watched: the first look's time, an upper bound (`first_look_at` on the fact). | `ReactionWatch`, `ActPipeline.run` |
 | First look after an act | `settle_ms` after the input, on the hands' clock. No second wait when the act already waited that long. | `SharedHands.look` |
 | Small targets | Deep-locate (a cropped second pass) for targets under 50 px, with `vision_cost.crop_when_region_known` on. The replay asks for it too. | `BrowserHands.locate`, [Deep-locate](#deep-locate) |
 | A typed value that did not stick | Reported on the act that typed it (`typedMismatches`). A planned act fails; a replay goes on, and a replay that saw no symptom is inconclusive. | `SharedHands.act`, `takeTypedMismatches` |
@@ -309,5 +311,6 @@ A fact's `environment.app_version` is the run's `build_id` (`POST /api/v1/runs`)
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
 | With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
 | `action fact dropped: …` in control's log | The fact broke the contract (often a browser viewport below 320×240). The act ran as usual; fix the viewport in the project settings. |
+| Facts carry `first_look_at` on most acts | The browser port doesn't report inputs (`ActOptions.onInput`), so reactions are timed only at the first look. Check the port passes `onInput` to every device action. |
 | A replay times a response differently from discovery | Both must go through `hands/`. Check the caller doesn't call the browser port directly for the act, the first look or the grace poll. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |
