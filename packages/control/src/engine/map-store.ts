@@ -8,7 +8,7 @@
 // - The backfill sends observations stored before the switch, oldest first, so every old id resolves.
 import { type EngineMapState, errorMessage, type Logger, type Screen } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { all, observationFromRow, one, type RowOf } from '../store/rows.js';
+import { all, count, observationFromRow, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import type { EngineClient } from './client.js';
 
@@ -159,10 +159,10 @@ export class EngineMapStore {
 
   /** Observations the engine hasn't identified yet (stored before the switch, or while it was away). */
   pending(): number {
-    return one<{ n: number }>(
+    return count(
       this.db,
       'SELECT COUNT(*) AS n FROM observations o WHERE NOT EXISTS (SELECT 1 FROM engine_screen_ids e WHERE e.observation_id = o.id)',
-    )!.n;
+    );
   }
 
   /** Send the oldest observations the engine hasn't identified, BACKFILL_BATCH at a time. Returns how many were sent. */

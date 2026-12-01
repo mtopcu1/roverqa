@@ -3,7 +3,7 @@
 // run metrics stay control's (steering/steering.ts over the engine's screens, engine/map.ts).
 import { type EngineSteerItem, errorMessage, type Logger, type RpcParams, type RpcResult } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { all, json, one, type RowOf } from '../store/rows.js';
+import { all, count, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -73,21 +73,21 @@ export class EngineSteeringFeed {
     if (!job) throw notFound('job', p.job_id);
     const now = this.clock.now().toISOString();
     const held = new Set(
-      all<Pick<RowOf<'claims'>, 'screen_id' | 'element_key'>>(
+      all<{ screen_id: string; element_key: string | null }>(
         this.db,
         `SELECT screen_id, element_key FROM claims
           WHERE project_id = ? AND job_id != ? AND released_at IS NULL AND expires_at > ? AND screen_id IS NOT NULL`,
         job.project_id,
         job.id,
         now,
-      ).map((c) => `${resolve(c.screen_id!) ?? c.screen_id}#${c.element_key ?? ''}`),
+      ).map((c) => `${resolve(c.screen_id) ?? c.screen_id}#${c.element_key ?? ''}`),
     );
     const heldScreens = new Set([...held].filter((k) => k.endsWith('#')).map((k) => k.slice(0, -1)));
     const targets = this.items(job.project_id)
       .map((i) => i.target)
       .filter((t) => !heldScreens.has(t.screen_id) && !held.has(t.target_id))
       .slice(0, p.limit);
-    const n = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM shortlists WHERE job_id = ?', job.id)!.n;
+    const n = count(this.db, 'SELECT COUNT(*) AS n FROM shortlists WHERE job_id = ?', job.id);
     const id = newId('shortlist', this.clock.now().getTime());
     this.db
       .prepare(

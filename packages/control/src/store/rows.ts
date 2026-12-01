@@ -31,6 +31,11 @@ export const json = (x: unknown): string => JSON.stringify(x);
 export function one<T>(db: Db, sql: string, ...params: unknown[]): T | undefined {
   return db.prepare(sql).get(...params) as T | undefined;
 }
+/** The `n` a `SELECT COUNT(*) AS n …` query answers (0 when it answers no row). */
+export function count(db: Db, sql: string, ...params: unknown[]): number {
+  return one<{ n: number }>(db, sql, ...params)?.n ?? 0;
+}
+
 export function all<T>(db: Db, sql: string, ...params: unknown[]): T[] {
   return db.prepare(sql).all(...params) as T[];
 }

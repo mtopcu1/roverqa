@@ -2,8 +2,8 @@
 // derived tables. Observations stay raw in control; engine_screen_ids says which engine screen each one is on.
 import type { ApiResponse, EngineMapState, IdentityKey, Screen, ScreenMember } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import type { ObservationFilter } from '../map/views.js';
-import { all, observationFromRow, one, type RowOf } from '../store/rows.js';
+import { type ObservationFilter, observationPage } from '../map/views.js';
+import { all, count, observationFromRow, type RowOf } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
 import type { EngineMapStore } from './map-store.js';
 
@@ -66,17 +66,17 @@ export class EngineMapViews {
     filter: ObservationFilter,
     page: { offset: number; limit: number },
   ): { items: ObservationView[]; total: number } {
-    const conds: [string, unknown][] = [
-      ['o.project_id = ?', projectId],
-      ['e.screen_id = ?', filter.screen_id],
-      ['o.session_id = ?', filter.session_id],
-    ];
-    const used = conds.filter(([, v]) => v !== undefined && v !== null);
-    const sql = `SELECT o.rowid AS rowid, o.*, e.screen_id AS engine_screen_id FROM observations o
-      LEFT JOIN engine_screen_ids e ON e.observation_id = o.id WHERE ${used.map(([c]) => c).join(' AND ')} ORDER BY o.captured_at, o.id`;
-    const args = used.map(([, v]) => v);
-    const rows = all<ObservationRow>(this.db, `${sql} LIMIT ? OFFSET ?`, ...args, page.limit, page.offset);
-    const total = one<{ n: number }>(this.db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args)!.n;
+    const { rows, total } = observationPage<ObservationRow>(
+      this.db,
+      {
+        columns: 'o.rowid AS rowid, o.*, e.screen_id AS engine_screen_id',
+        join: 'engine_screen_ids e ON e.observation_id = o.id',
+        screen: 'e.screen_id',
+      },
+      projectId,
+      filter,
+      page,
+    );
     const state = this.store.state(projectId);
     return { items: rows.map((r) => this.view(r, state)), total };
   }
@@ -106,21 +106,21 @@ export class EngineMapViews {
   sessionCoverage(projectId: string, sessionIds: readonly string[]): { visited: number; discovered: number; flows: number } {
     if (!sessionIds.length) return { visited: 0, discovered: 0, flows: 0 };
     const inSessions = `(${marks(sessionIds.length)})`;
-    const visited = one<{ n: number }>(
+    const visited = count(
       this.db,
       `SELECT COUNT(DISTINCT e.screen_id) AS n FROM observations o JOIN engine_screen_ids e ON e.observation_id = o.id
         WHERE o.session_id IN ${inSessions}`,
       ...sessionIds,
-    )!.n;
+    );
     const state = this.store.state(projectId);
     const canon = (state?.screens ?? []).map((s) => s.canonical_observation_id).filter((x): x is string => !!x);
     const discovered = canon.length
-      ? one<{ n: number }>(
+      ? count(
           this.db,
           `SELECT COUNT(*) AS n FROM observations WHERE id IN (${marks(canon.length)}) AND session_id IN ${inSessions}`,
           ...canon,
           ...sessionIds,
-        )!.n
+        )
       : 0;
     const sessions = new Set(sessionIds);
     const flows = (state?.flows ?? []).filter((f) => f.session_ids.some((s) => sessions.has(s))).length;
