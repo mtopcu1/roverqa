@@ -6,6 +6,7 @@
 // control whose `welcome.accepted_frames` lists it (OPTIONAL_AGENT_FRAMES): an older control never sees it.
 import { z } from 'zod';
 import { CRED_REF_PATTERN, CredentialName, ImageRef, id, named, Point, Rect, Timestamp, Viewport } from '../common.js';
+import type { ReplayAction } from '../model/findings.js';
 import { EngineId, openEnum } from './open.js';
 
 /** What kind of input the action was. `browser_*` are browser controls, not a click on the page. */
@@ -51,10 +52,50 @@ export const ElementIdentity = named(
 );
 export type ElementIdentity = z.infer<typeof ElementIdentity>;
 
+/** The exact input of one action: typed text (credential references only), key, scroll, drop target, wait. */
+const FactInputDetail = z.object({
+  /** Exact text typed, credential references only. */
+  text: z.string().nullable(),
+  key: z.string().nullable(),
+  scroll: z.object({ direction: z.enum(['up', 'down', 'left', 'right']), distance_px: z.number().int().nullable() }).nullable(),
+  /** drag: content description of the drop target. */
+  to_target: z.string().nullable().optional(),
+  /** wait: how long. */
+  wait_ms: z.number().int().nonnegative().nullable().optional(),
+});
+
+/** Every `{{cred:name}}` in typed text is listed in `credential_refs`. */
+const refsListed = (a: { input: { text: string | null }; credential_refs: string[] }) =>
+  [...(a.input.text ?? '').matchAll(CRED_REF_PATTERN)].every((m) => a.credential_refs.includes(m[1] as string));
+const REFS_LISTED = { message: 'every {{cred:name}} in input.text must be listed in credential_refs', path: ['credential_refs'] };
+
+/**
+ * One input of an act, in the order the act did it (`FactAction.sequence`): what it was, the content description of
+ * its target, and the exact input. "Select Done in the status dropdown" is a click on the dropdown, then a click on
+ * the option.
+ */
+export const FactActionStep = named(
+  'FactActionStep',
+  z
+    .object({
+      kind: ActionKind,
+      /** Content description of the target; null for keys, scrolls, waits and typing into the focused field. */
+      target: z.string().nullable(),
+      input: FactInputDetail,
+      /** Names of the credentials `input.text` references. */
+      credential_refs: z.array(CredentialName).default([]),
+    })
+    .refine(refsListed, REFS_LISTED),
+);
+export type FactActionStep = z.infer<typeof FactActionStep>;
+
 /**
  * The action as it can be performed again: a content description of the target (never coordinates as the way to find
  * it) and the exact input. Typed text holds `{{cred:name}}` references only, never a credential value, and every
  * reference it holds is listed in `credential_refs`.
+ *
+ * `kind`, `target` and `input` describe the act's last input. An act of several inputs lists all of them, in order,
+ * in `sequence`: a replay performs the whole sequence, not only the last input.
  */
 export const FactAction = named(
   'FactAction',
@@ -67,25 +108,58 @@ export const FactAction = named(
       target: z.string().nullable(),
       /** The target's identity, when an engine identified it. Missing on facts from agents that know no engine. */
       element: ElementIdentity.nullable().optional(),
-      input: z.object({
-        /** Exact text typed, credential references only. */
-        text: z.string().nullable(),
-        key: z.string().nullable(),
-        scroll: z.object({ direction: z.enum(['up', 'down', 'left', 'right']), distance_px: z.number().int().nullable() }).nullable(),
-        /** drag: content description of the drop target. */
-        to_target: z.string().nullable().optional(),
-        /** wait: how long. */
-        wait_ms: z.number().int().nonnegative().nullable().optional(),
-      }),
+      input: FactInputDetail,
       /** Names of the credentials `input.text` references. */
       credential_refs: z.array(CredentialName).default([]),
+      /**
+       * Every input of the act, in order; the last is the one `kind`, `target` and `input` describe. Missing on facts
+       * from older agents: then the act is known only by its last input.
+       */
+      sequence: z.array(FactActionStep).min(1).optional(),
     })
-    .refine((a) => [...(a.input.text ?? '').matchAll(CRED_REF_PATTERN)].every((m) => a.credential_refs.includes(m[1] as string)), {
-      message: 'every {{cred:name}} in input.text must be listed in credential_refs',
-      path: ['credential_refs'],
+    .refine(refsListed, REFS_LISTED)
+    .refine((a) => !a.sequence || a.sequence.at(-1)?.kind === a.kind, {
+      message: "the sequence ends with the action's own input (same kind)",
+      path: ['sequence'],
     }),
 );
 export type FactAction = z.infer<typeof FactAction>;
+
+const REPLAY_TYPE: Partial<Record<ActionKind, string>> = {
+  click: 'Tap',
+  double_click: 'DoubleClick',
+  right_click: 'RightClick',
+  hover: 'Hover',
+  type: 'Input',
+  key: 'KeyboardPress',
+  scroll: 'Scroll',
+  drag: 'DragAndDrop',
+  wait: 'Sleep',
+};
+
+/**
+ * The act as recorded actions a replay performs in order (`ReproStep.actions`): every input of `sequence`, or the
+ * last input alone for a fact without one. Located by content description only (`center` null). Null when an input
+ * has no recorded form (a browser control, `other`): replay the step from its instruction instead.
+ */
+export function factReplayActions(a: FactAction): ReplayAction[] | null {
+  const steps: Pick<FactActionStep, 'kind' | 'target' | 'input'>[] = a.sequence ?? [a];
+  const out: ReplayAction[] = [];
+  for (const s of steps) {
+    const type = REPLAY_TYPE[s.kind];
+    if (!type) return null;
+    out.push({
+      action_type: type,
+      center: null,
+      text: s.input.text,
+      key: s.input.key,
+      scroll: s.input.scroll,
+      locate_prompt: s.target,
+      ...(s.input.to_target ? { to_locate_prompt: s.input.to_target } : {}),
+    });
+  }
+  return out;
+}
 
 /** Where the target was found on the before frame. Data only: a replay locates by `prompt` again. */
 export const LocatedTarget = named(
@@ -132,6 +206,12 @@ export const FactTimings = named(
     acted_at: Timestamp,
     /** First visible change, at `measure.check_ms` resolution; null = none. */
     first_reaction_at: Timestamp.nullable(),
+    /**
+     * Set when the screen was not watched from the input, only looked at later (the act's own helper was still busy):
+     * the first look that showed the reaction. `first_reaction_at` is then an upper bound, not a measurement, and a
+     * consumer must not read a slow response from it. Missing: `first_reaction_at` was watched from the input.
+     */
+    first_look_at: Timestamp.nullable().optional(),
     /** When the after frame was taken: settled, or the grace period ended. null with no after frame. */
     settled_at: Timestamp.nullable(),
     /** A long operation (visible progress) from its start to its end, when there was one. */
@@ -205,6 +285,15 @@ export const ActionFact = named(
         ctx.addIssue({ code: 'custom', path: ['timestamps', 'settled_at'], message: 'settled before the act or its first reaction' });
       if (f.settle === 'no_reaction' && first !== null)
         ctx.addIssue({ code: 'custom', path: ['timestamps', 'first_reaction_at'], message: 'no_reaction has no first reaction' });
+      const look = at(f.timestamps.first_look_at);
+      if (look !== null && look < acted)
+        ctx.addIssue({ code: 'custom', path: ['timestamps', 'first_look_at'], message: 'first look before the act' });
+      if (look !== null && first !== null && first > look)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['timestamps', 'first_reaction_at'],
+          message: 'a reaction seen first on a look comes no later than that look',
+        });
       if (f.settle !== 'no_reaction' && first === null)
         ctx.addIssue({ code: 'custom', path: ['settle'], message: `${f.settle} needs a first reaction` });
       if (f.act_status === 'ok' && (f.after === null || f.outcome === null))
