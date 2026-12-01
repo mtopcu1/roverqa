@@ -193,9 +193,14 @@ function literals(span: string, consts: Map<string, string>, fns: Map<string, { 
   return out;
 }
 
-/** Fix hints per check function in checks.ts: the literals assigned to `fix` (or a `…Fix` variable). */
+/** Fix hints per check function in health/checks*.ts: the literals assigned to `fix` (or a `…Fix` variable). */
 function fixHints(): Map<string, string[]> {
-  const src = read('packages/control/src/health/checks.ts');
+  const dir = 'packages/control/src/health';
+  const src = readdirSync(join(ROOT, dir))
+    .filter((f) => /^checks.*\.ts$/.test(f))
+    .sort()
+    .map((f) => read(`${dir}/${f}`))
+    .join('\n');
   const consts = new Map<string, string>();
   for (const m of src.matchAll(/^(?:export )?const ([A-Z][A-Z0-9_]*)\s*=\s*(?:'((?:[^'\\]|\\.)*)'|([\d_]+));/gm))
     consts.set(m[1]!, m[2] ?? m[3]!.replaceAll('_', ''));

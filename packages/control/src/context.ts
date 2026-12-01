@@ -32,8 +32,8 @@ import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
-import type { CheckDeps, ClaudeTokenValidator, FetchFn } from './health/checks.js';
-import { HealthService } from './health/service.js';
+import type { ClaudeTokenValidator, FetchFn } from './health/checks.js';
+import { type HealthDeps, HealthService } from './health/service.js';
 import { cliTokenValidator } from './health/token-validator.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
@@ -156,7 +156,7 @@ export class Control {
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
   /** What the health checks read and call (the injected fetch, secrets, clock): the checks' one seam. */
-  readonly healthDeps: CheckDeps;
+  readonly healthDeps: HealthDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
   readonly periodic: PeriodicTasks;
   readonly log: NonNullable<ControlOptions['log']>;

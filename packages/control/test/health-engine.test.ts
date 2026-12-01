@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { engineFromEnv } from '../src/cli/options.js';
 import type { ControlOptions } from '../src/context.js';
-import { ENGINE_TRANSPORT_PENDING } from '../src/health/checks.js';
+import { ENGINE_TRANSPORT_PENDING } from '../src/health/checks-engine.js';
 import { StartupError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
 
