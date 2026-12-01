@@ -5,7 +5,10 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { controlOptions } from '../src/cli/options.js';
+import type { MapProvider } from '../src/map/provider.js';
+import { seedFixtures } from '../src/seed.js';
 import { testControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 
@@ -30,23 +33,29 @@ function control(opts: Parameters<typeof testControl>[0] = {}) {
 }
 
 describe('MapProvider', () => {
-  it('consumers outside the map reach it only through the provider', () => {
-    // The default provider's parts (engine, memory, steering) and the demo seed may use each other; nothing else may.
-    const inside = (rel: string) => /^(map|memory|steering)\//.test(rel) || rel === 'seed.ts' || rel === 'context.ts';
-    const direct = /\b(ctl|this\.d|d)\.(map|memory)\.|\bmemory\.steering\b|\bmap\.ingestObservation\(/;
-    const offenders = files(SRC)
+  // The default provider's parts (engine, memory, steering), the demo seed and the wiring may use each other; nothing
+  // else may.
+  const inside = (rel: string) => /^(map|memory|steering|db)\//.test(rel) || rel === 'seed.ts' || rel === 'context.ts';
+  const lines = (match: RegExp) =>
+    files(SRC)
       .map((p) => relative(SRC, p))
       .filter((rel) => !inside(rel))
       .flatMap((rel) =>
         readFileSync(join(SRC, rel), 'utf8')
           .split('\n')
           .map((line, i) => ({ rel, line: i + 1, text: line }))
-          .filter((l) => direct.test(l.text) && !l.text.trim().startsWith('//')),
+          .filter((l) => match.test(l.text) && !l.text.trim().startsWith('//')),
       )
-      // Run briefings and claim release (runs/**) move to the provider in that owner's next change.
-      .filter((l) => !l.rel.startsWith('runs/'))
       .map((l) => `${l.rel}:${l.line}: ${l.text.trim()}`);
-    expect(offenders).toEqual([]);
+
+  it('consumers outside the map reach it only through the provider', () => {
+    expect(lines(/\bctl\.(map|memory)\.|\b(this|d)\.memory\b|\bmemory\.steering\b|\bmap\.ingestObservation\(/)).toEqual([]);
+  });
+
+  it('nothing outside the map queries its tables: dedupe, issues, the PDF and run reports ask the provider', () => {
+    const tables =
+      'screens|screen_members|screen_canonicals|screen_id_aliases|observations|observation_hints|observation_visuals|transitions|flows|uncertain_pairs|pair_resolutions|corrections|derivations';
+    expect(lines(new RegExp(`\\b(FROM|JOIN|INTO|UPDATE)\\s+(${tables})\\b`, 'i'))).toEqual([]);
   });
 
   it('the HTTP map views come from the provider', async () => {
@@ -57,6 +66,39 @@ describe('MapProvider', () => {
     expect(res.status).toBe(200);
     expect(snapshot).toHaveBeenCalledWith(pid);
     expect(res.body.map_version).toBe(t.ctl.mapProvider.version(pid));
+  });
+});
+
+describe('ControlOptions.mapProvider', () => {
+  it('replaces the map for every consumer; control still closes the default one it was built over', async () => {
+    const calls: string[] = [];
+    let fallback: MapProvider | null = null;
+    const t = testControl({
+      mapProvider: (d) => {
+        fallback = d.fallback;
+        // Delegates to the default map, recording what it was asked.
+        const p = Object.create(d.fallback) as MapProvider;
+        p.sessionCoverage = (projectId, ids) => {
+          calls.push('sessionCoverage');
+          return d.fallback.sessionCoverage(projectId, ids);
+        };
+        p.close = () => void calls.push('close');
+        return p;
+      },
+    });
+    const close = vi.spyOn(fallback!, 'close');
+    try {
+      expect(t.ctl.mapProvider).not.toBe(fallback);
+      const fx = fixtures();
+      await seedFixtures(t.ctl, fx);
+      const report = t.ctl.runs.report(fx.runs[0]!.id);
+      expect(report.screens_visited).toBeGreaterThan(0);
+      expect(calls).toContain('sessionCoverage');
+    } finally {
+      t.close();
+    }
+    expect(calls.at(-1)).toBe('close');
+    expect(close).toHaveBeenCalledOnce();
   });
 });
 

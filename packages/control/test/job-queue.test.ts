@@ -109,7 +109,7 @@ function layersWith(t: ReturnType<typeof testControl>, clock: ManualClock, jobs:
     bus: t.ctl.bus,
     store: t.ctl.store,
     findings: t.ctl.findings,
-    memory: t.ctl.memory,
+    map: t.ctl.mapProvider,
     policy: () => t.ctl.settings.get().findings,
     jobs,
   });

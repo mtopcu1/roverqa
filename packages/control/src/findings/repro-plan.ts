@@ -6,8 +6,9 @@
 import type { ReplayAction, ReproStep, Step } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
+import type { MapLookups } from '../map/provider.js';
 import type { Memory, RouteOptions } from '../memory/memory.js';
-import { all, one, type RowOf, stepFromRow } from '../store/rows.js';
+import { all, type RowOf, stepFromRow } from '../store/rows.js';
 
 /** Steps replayed at most; earlier ones are replaced by the shortest known route to where the window starts. */
 export const MAX_REPRO_STEPS = 25;
@@ -44,9 +45,8 @@ export function replayActions(step: Step, firstTryOnly = false): ReplayAction[] 
 export type PhashOf = (sha256: string) => string | null;
 
 /** Perceptual hash of a stored screenshot, from any observation made of it (the agent computes them). */
-export function phashLookup(db: Db): PhashOf {
-  return (sha) =>
-    one<{ phash: string }>(db, "SELECT phash FROM observations WHERE json_extract(image_json, '$.sha256') = ? LIMIT 1", sha)?.phash ?? null;
+export function phashLookup(map: Pick<MapLookups, 'phashOf'>): PhashOf {
+  return (sha) => map.phashOf(sha);
 }
 
 export function toReproStep(step: Step, trigger: boolean, phashOf: PhashOf | null): ReproStep {
