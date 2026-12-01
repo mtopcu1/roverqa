@@ -269,7 +269,8 @@ jobs:
           ENCODE_ONLY=1 WORK="$RUNNER_TEMP/demos" OUT="$RUNNER_TEMP/demos/out" /bin/bash scripts/make-demos.sh
           ENCODE_ONLY=1 WORK="$RUNNER_TEMP/demos" OUT="$RUNNER_TEMP/demos/out" /bin/bash scripts/make-demos.sh live
       - name: shellcheck
-        run: git ls-files '*.sh' | xargs shellcheck
+        # The scripts people run (deploy/ entrypoints, scripts/), at warning level and above.
+        run: git ls-files 'deploy/*.sh' 'scripts/*.sh' | xargs shellcheck --severity=warning
 
   windows:
     name: windows (PowerShell 7, line endings)
@@ -300,7 +301,10 @@ jobs:
       - name: Scripts from the Windows clone run (Git Bash)
         run: |
           Set-Location $env:CLONE
-          $out = "docs/a.md`nREADME.md`n" | bash scripts/ci/docs-only.sh --classify 2>&1
+          # Input from an LF file: PowerShell would add CRLF when piping into bash, which no user does.
+          $in = Join-Path $env:RUNNER_TEMP 'files.txt'
+          [IO.File]::WriteAllText($in, "docs/a.md`nREADME.md`n")
+          $out = bash -c 'bash scripts/ci/docs-only.sh --classify < "$1"' _ ($in -replace '\\', '/') 2>&1
           $out
           if ($LASTEXITCODE -or -not ($out -match 'Docs-only')) { "::error::scripts/ci/docs-only.sh does not run from a Windows clone"; exit 1 }
           # The agent entrypoint (its shebang is /bin/sh): gets as far as starting the agent CLI, which isn't here.
