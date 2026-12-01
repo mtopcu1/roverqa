@@ -262,9 +262,7 @@ export class EngineClient {
     }
     const v = negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, r.supported_versions);
     if (v === null || !SUPPORTED_ENGINE_CONTRACT_VERSIONS.some((x) => x === r.contract_version))
-      throw noCommonVersion(
-        `the engine speaks contract ${r.supported_versions.join(', ')}; control speaks ${SUPPORTED_ENGINE_CONTRACT_VERSIONS.join(', ')}`,
-      );
+      throw noCommonVersion(speaks(r.supported_versions));
     this.session = { contract_version: r.contract_version, engine_version: r.engine_version, capabilities: r.capabilities };
     this.o.log?.('info', 'engine contract agreed', {
       contract_version: r.contract_version,
@@ -414,7 +412,10 @@ function errorFrom(res: Response, text: string, c: Call<unknown>): EngineCallErr
     body = null;
   }
   const code: EngineCallErrorCode = body?.error.code ?? codeOfStatus(res.status);
-  const msg = body ? body.error.message : `HTTP ${res.status}`;
+  const versions = body?.error.supported_versions;
+  // A version refusal says which versions each side speaks, so the error says what to upgrade.
+  const both = versions?.length ? ` (${speaks(versions)})` : '';
+  const msg = body ? `${body.error.message}${both}` : `HTTP ${res.status}`;
   return new EngineCallError(code, `${c.method} ${c.path}: ${code}: ${msg}`, res.status, retryAfterS);
 }
 
@@ -431,4 +432,6 @@ function asCallError(e: unknown): EngineCallError {
   return e instanceof EngineCallError ? e : new EngineCallError('internal', errorMessage(e));
 }
 
+const speaks = (engine: readonly number[]) =>
+  `the engine speaks contract ${engine.join(', ')}; control speaks ${SUPPORTED_ENGINE_CONTRACT_VERSIONS.join(', ')}`;
 const noCommonVersion = (msg: string) => new EngineCallError('no_common_version', `no common contract version: ${msg}`);
