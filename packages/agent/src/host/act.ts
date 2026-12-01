@@ -18,6 +18,7 @@ import {
   type BrowserAction,
   baselineMsFromEnv,
   type FactSink,
+  type Observed,
   type PlannedAction,
   type Settled,
   SharedHands,
@@ -125,6 +126,11 @@ interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined'> {
   zero: number;
   afterAt: number;
   windowStart: number;
+  /** Watched from the input: when the screen first reacted and last changed (before `afterAt`). */
+  reactedAt?: number;
+  changedAt?: number;
+  /** Not watched: the first look that showed the reaction (the first reaction is an upper bound). */
+  firstLookAt?: number;
 }
 
 export class ActPipeline {
@@ -140,6 +146,7 @@ export class ActPipeline {
       capture: () => d.capture(),
       peek: () => d.peek(),
       store: (shot) => d.store(shot),
+      ...(d.quietMs !== undefined ? { quietMs: d.quietMs } : {}),
       ...(d.facts ? { facts: d.facts, baselineMs: d.baselineMs ?? baselineMsFromEnv() } : {}),
     });
   }
@@ -195,9 +202,20 @@ export class ActPipeline {
     // Acts whose effect must show (hands.isTimed): only these are timed and retried.
     if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r, deepBefore);
     if (r.change !== 'none') {
-      // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
-      // own vision calls, not the app's time).
-      r.response = this.timing(r, 'immediate', Math.max(0, Math.round(actReturned - zero + (firstLook - actEnd))), false);
+      const watched = this.watched(acted.observed);
+      if (watched) {
+        // Watched from the input: the first frame that changed, while the act's helper was still busy.
+        r.reactedAt = watched.reactedAt;
+        r.changedAt = watched.changedAt;
+        const ms = Math.max(0, Math.round(watched.reactedAt - zero));
+        const late = ms > this.d.timeouts.settle_ms;
+        r.response = this.timing(r, late ? 'within_grace' : 'immediate', ms, late);
+      } else {
+        // Seen only on the first look: from the input to that look, without the plan screenshots between the act's
+        // return and its end (Rover's own vision calls, not the app's time). An upper bound.
+        r.firstLookAt = firstLook;
+        r.response = this.timing(r, 'immediate', Math.max(0, Math.round(actReturned - zero + (firstLook - actEnd))), false);
+      }
     } else if (this.graceMs > 0) {
       await this.graceCheck(r, before, zero, actEnd);
     }
@@ -235,17 +253,29 @@ export class ActPipeline {
     });
   }
 
+  /**
+   * The reaction the watch saw for the act's last input, when it saw one before the act returned. An act that reacted
+   * only to an earlier input (or after the watch gave up) has none: its first look is the measurement.
+   */
+  private watched(o: Observed | null | undefined): { reactedAt: number; changedAt: number } | null {
+    if (!o || o.firstReactionAt === null) return null;
+    return { reactedAt: o.firstReactionAt, changedAt: o.lastChangeAt ?? o.firstReactionAt };
+  }
+
   /** The settle wait from the act's after frame (hands.settle): the grace logic's result stays as it is. */
   private async settled(r: Running, deepBefore: number): Promise<ActRun> {
+    const reacted = r.change !== 'none';
     const settle = await this.h.settle({
       zero: r.zero,
       after: { png: r.after.png, ref: r.after.ref },
       afterAt: r.afterAt,
-      reacted: r.change !== 'none',
+      reacted,
+      ...(reacted && r.reactedAt !== undefined ? { reactedAt: r.reactedAt, changedAt: r.changedAt ?? r.reactedAt } : {}),
+      ...(reacted && r.firstLookAt !== undefined ? { firstLookAt: r.firstLookAt } : {}),
       deadline: r.windowStart + this.graceMs,
       ...(this.d.quietMs !== undefined ? { quietMs: this.d.quietMs } : {}),
     });
-    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, ...run } = r;
+    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, reactedAt: _r, changedAt: _c, firstLookAt: _l, ...run } = r;
     return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore };
   }
 
@@ -312,6 +342,15 @@ export class ActPipeline {
     r.windowStart = r.afterAt;
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
+    // The retry's reaction: watched from its input, or seen on this look (an upper bound).
+    const watched = r.change !== 'none' ? this.watched(acted.observed) : null;
+    delete r.reactedAt;
+    delete r.changedAt;
+    delete r.firstLookAt;
+    if (watched) {
+      r.reactedAt = watched.reactedAt;
+      r.changedAt = watched.changedAt;
+    } else if (r.change !== 'none') r.firstLookAt = r.afterAt;
     // Same element both times: the app ignored the first click for the whole grace period (second_click), or
     // didn't react at all (none). A retry elsewhere corrected a missed first click: not an app bug.
     const same = secondClickTarget(r.substeps.slice(0, offset), r.substeps.slice(offset));
