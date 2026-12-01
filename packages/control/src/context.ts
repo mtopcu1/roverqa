@@ -27,6 +27,7 @@ import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
+import { layeredVerification, type VerificationEngineFactory } from './findings/verification.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
@@ -94,6 +95,11 @@ export interface ControlOptions {
   validateClaudeToken?: ClaudeTokenValidator;
   /** Where the map decodes screenshots (`MapEngineDeps.visualPool`); default: its own worker pool. Tests share one. */
   visualPool?: VisualPool;
+  /**
+   * The verification engine control verifies leads through (findings/verification.ts). Default: the layered one
+   * (ReproLayers). Registration only: there is no loader and no setting for it.
+   */
+  verificationEngine?: VerificationEngineFactory;
 }
 
 export class Control {
@@ -193,7 +199,7 @@ export class Control {
       clock: this.clock,
       fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
       // Repro cause analysis jobs ask the brain only: no browser, no app.
-      needsApp: (job) => job.kind !== 'repro' || this.findingsFlow.layers.layerJob(job.id)?.kind !== 'analysis',
+      needsApp: (job) => job.kind !== 'repro' || this.findingsFlow.engine.owns(job.id)?.kind !== 'analysis',
       onLost: (job, detail) => {
         // Durable: an agent that comes back gets the stop first and leaves the app alone.
         this.runs.link?.sendDurable(job.agent_id, 'job.stop', {
@@ -220,18 +226,9 @@ export class Control {
       memory: this.memory,
       embedder: this.embedder,
       policy: () => this.settings.get().findings,
-      filer: new IssueFiler({
-        // GitHub App installation token when one is connected, else the project's PAT (github/token.ts).
-        github: this.githubTokens,
-        readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
-        now: () => this.clock.now(),
-        reproPdf: (f) =>
-          this.reproPdf.render(f).catch((e: unknown) => {
-            this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
-            throw e;
-          }),
-      }),
+      filer: this.issueFiler(),
       jobs: new RunsJobQueue({ db: this.db, store: this.store, bus: this.bus, clock: this.clock, tick: () => this.runs.tick() }),
+      engine: opts.verificationEngine ?? layeredVerification,
       log: this.log,
     });
     this.findings.flow = this.findingsFlow;
@@ -244,7 +241,7 @@ export class Control {
     });
     this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
     this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
-    this.runs.failOnReject = (job) => this.findingsFlow.layers.layerJob(job.id)?.kind === 'analysis';
+    this.runs.failOnReject = (job) => this.findingsFlow.engine.owns(job.id)?.kind === 'analysis';
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
     this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store);
@@ -338,6 +335,20 @@ export class Control {
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
     this.assertWired();
     this.dirLock?.ready();
+  }
+
+  /** Files and updates issues: GitHub App installation token when one is connected, else the project's PAT (github/token.ts). */
+  private issueFiler(): IssueFiler {
+    return new IssueFiler({
+      github: this.githubTokens,
+      readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
+      now: () => this.clock.now(),
+      reproPdf: (f) =>
+        this.reproPdf.render(f).catch((e: unknown) => {
+          this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
+          throw e;
+        }),
+    });
   }
 
   /** Throws when a service wired after construction is missing a wire: calls through it would otherwise do nothing. */

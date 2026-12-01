@@ -41,9 +41,10 @@ import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { replayVerdict } from './replay-verdict.js';
-import { backfillSelection, ReproLayers, setupPath } from './repro-layers.js';
+import { backfillSelection, type ReproLayers } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
-import { confirmNeed, responseCheck } from './timing.js';
+import { confirmNeed } from './timing.js';
+import { LayeredVerification, layeredVerification, type VerificationEngine, type VerificationEngineFactory } from './verification.js';
 
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 export interface IssueSyncResult {
@@ -65,6 +66,8 @@ export interface FlowDeps {
   filer: IssueFiler;
   /** The repro jobs of the verification: queued, cancelled and placed only through it (runs/job-queue.ts). */
   jobs: JobQueue;
+  /** The verification engine (verification.ts); the layered one by default. */
+  engine?: VerificationEngineFactory;
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -106,7 +109,8 @@ export const CLUSTER_STATUSES = [
 
 export class FindingsPipeline implements FindingsFlow {
   readonly dedupe: Dedupe;
-  readonly layers: ReproLayers;
+  /** Verifies the leads: control asks it, never ReproLayers, for anything about a verification. */
+  readonly engine: VerificationEngine;
   private subscribed = new Set<string>();
   /** Serialises flow work per finding (events can arrive back to back); an entry lives while work is queued. */
   private chains = new Map<string, Promise<unknown>>();
@@ -115,7 +119,7 @@ export class FindingsPipeline implements FindingsFlow {
 
   constructor(private readonly d: FlowDeps) {
     this.dedupe = new Dedupe(d.db, d.embedder);
-    this.layers = new ReproLayers({
+    this.engine = (d.engine ?? layeredVerification)({
       db: d.db,
       clock: d.clock,
       bus: d.bus,
@@ -129,6 +133,12 @@ export class FindingsPipeline implements FindingsFlow {
       onDone: (f) => this.serial(f.id, () => this.updateIssueRepro(f.id)),
     });
     for (const p of all<Pick<RowOf<'projects'>, 'id'>>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
+  }
+
+  /** The default engine's layers (tests reach into them); a throw with any other engine. */
+  get layers(): ReproLayers {
+    if (this.engine instanceof LayeredVerification) return this.engine.layers;
+    throw new Error('the verification engine is not the layered one');
   }
 
   private log(level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) {
@@ -178,7 +188,7 @@ export class FindingsPipeline implements FindingsFlow {
   onDismissed(finding: Finding): Promise<void> {
     return this.serial(finding.id, async () => {
       const f = this.f.get(finding.id);
-      this.layers.stopVerification(f.id, `verification stopped: the finding was set to ${f.status} by a user`);
+      this.engine.stop(f.id, `verification stopped: the finding was set to ${f.status} by a user`);
     });
   }
 
@@ -220,7 +230,10 @@ export class FindingsPipeline implements FindingsFlow {
   }
 
   analyzeRepro(finding: Finding): Promise<Finding> {
-    return this.serial(finding.id, async () => this.layers.start(finding.id, true));
+    return this.serial(finding.id, async () => {
+      this.engine.minimise(finding.id, true);
+      return this.f.get(finding.id);
+    });
   }
 
   /**
@@ -242,7 +255,7 @@ export class FindingsPipeline implements FindingsFlow {
     for (const f of start) {
       void this.serial(f.id, async () => {
         try {
-          this.layers.start(f.id, true);
+          this.engine.minimise(f.id, true);
         } catch (err) {
           // The finding changed in the meantime (dismissed, already analysing): nothing to backfill.
           this.log('warn', 'repro analysis backfill skipped a finding', { finding_id: f.id, error: String(err) });
@@ -254,20 +267,20 @@ export class FindingsPipeline implements FindingsFlow {
   }
 
   isLayerJob(jobId: string): boolean {
-    return this.layers.layerJob(jobId) !== null;
+    return this.engine.owns(jobId) !== null;
   }
 
   /** A `repro.analysis` message from an agent (the brain's candidates for layer 2 or 3). */
   async onReproAnalysis(r: ReproAnalysisResult): Promise<void> {
     await this.serial(r.finding_id, async () => {
-      this.layers.onAnalysis(r);
+      this.engine.onAnalysis(r);
       await this.applyVerdict(r.finding_id);
     });
   }
 
   /** The analysis request of a layer-2/3 analysis job, for its JobAssignment (null for every other job). */
   reproAnalysis(job: Job): ReproAnalysisRequest | null {
-    return this.layers.analysisRequest(job);
+    return this.engine.analysisRequest(job);
   }
 
   // ------------------------------------------------------------------------------------------ steps
@@ -323,39 +336,14 @@ export class FindingsPipeline implements FindingsFlow {
     }
     if (f.status !== 'repro_queued') f = this.f.transition(f.id, 'repro_queued', 'control', null);
     this.f.patch(f.id, { reproRounds: this.f.reproRounds(f.id) + 1 });
-    this.layers.verify(f.id);
+    this.engine.verify(f.id);
     this.log('info', 'verification queued', { finding_id: f.id, round: this.f.reproRounds(f.id) });
     await this.applyVerdict(f.id);
   }
 
-  /** The repro plan for a repro job's JobAssignment, built now from the current map. */
+  /** The repro plan for a repro job's JobAssignment, built now from the current map (the engine's). */
   reproAssignment(job: Job): ReproPlan | null {
-    if (job.kind !== 'repro' || !job.finding_id) return null;
-    const layer = this.layers.layerJob(job.id);
-    // An analysis job carries a ReproAnalysisRequest (reproAnalysis), not a plan.
-    if (layer?.kind === 'analysis') return null;
-    const f = this.f.get(job.finding_id);
-    const project = this.d.store.project(job.project_id);
-    const crop = f.gate?.symptom?.image.crop_of ?? null;
-    const plan: ReproPlan = {
-      finding_id: f.id,
-      path: f.repro_path,
-      symptom_check: f.symptom_check,
-      ...(f.symptom_kind ? { symptom_kind: f.symptom_kind } : {}),
-      crop_hint: crop,
-      attempts: this.d.policy().repro_attempts,
-      reset: { url: project.target.reset_url ?? null, command: project.target.reset_command },
-      title: f.title,
-      expected: f.expected,
-      actual: f.actual,
-      reported_steps: f.reported_steps,
-      purpose: 'confirm',
-      hypothesis_id: null,
-      // Sign-in after every reset, before AI-located steps or a brain-guided attempt (never start logged out).
-      setup: setupPath(this.layers.sourceSteps(f), phashLookup(this.d.db)),
-      response_check: responseCheck(f, this.d.policy().timing_max_host_load),
-    };
-    return layer ? this.layers.replayPlan(job, plan) : plan;
+    return this.engine.plan(job);
   }
 
   /**
@@ -373,8 +361,8 @@ export class FindingsPipeline implements FindingsFlow {
     if (['starting', 'running'].includes(job.status) && f.status === 'repro_queued') {
       this.f.transition(f.id, 'repro_running', 'control', `repro job ${job.id} started`);
     }
-    if (this.layers.layerJob(job.id)) {
-      this.layers.onJob(job);
+    if (this.engine.owns(job.id)) {
+      this.engine.onJob(job);
       await this.applyVerdict(f.id);
       return;
     }
@@ -387,18 +375,18 @@ export class FindingsPipeline implements FindingsFlow {
    * verdict are one transaction: a throw or a crash before it leaves the verdict stored, and reconcile applies it.
    */
   private async applyVerdict(findingId: string): Promise<void> {
-    const v = this.layers.pendingVerdict(findingId);
+    const v = this.engine.verdict(findingId);
     if (!v) return;
     let f = this.f.get(findingId);
     if (f.status !== 'repro_queued' && f.status !== 'repro_running') {
-      this.layers.clearVerdict(f.id);
+      this.engine.clearVerdict(f.id);
       return;
     }
     this.d.db.transaction(() => {
       if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
       if (v.status === 'inconclusive') this.f.transition(f.id, 'inconclusive', 'control', v.summary, v.reason);
       else this.f.transition(f.id, v.status, 'control', v.summary);
-      this.layers.clearVerdict(f.id);
+      this.engine.clearVerdict(f.id);
     })();
     if (v.status === 'reproduced') await this.confirmReproduced(f.id);
   }
@@ -521,7 +509,7 @@ export class FindingsPipeline implements FindingsFlow {
     // The layers that verified it already found the shortest path; only a finding verified without them (an older
     // job in flight at an upgrade) is analysed now, after confirmation and filing.
     try {
-      this.layers.start(f.id);
+      this.engine.minimise(f.id);
     } catch (e) {
       this.log('warn', 'repro cause analysis did not start', { finding_id: f.id, error: String(e) });
     }
@@ -663,12 +651,7 @@ export class FindingsPipeline implements FindingsFlow {
         this.log('error', `reconcile: ${what} failed`, { finding_id: findingId, error: String(e) });
       }
     };
-    const ended = all<{ job_id: string; finding_id: string }>(
-      this.d.db,
-      `SELECT l.job_id, l.finding_id FROM repro_layer_jobs l JOIN jobs j ON j.id = l.job_id
-       WHERE l.done = 0 AND j.status IN ('completed', 'failed', 'cancelled') ORDER BY l.created_at`,
-    );
-    for (const r of ended) {
+    for (const r of this.engine.unhandledJobs()) {
       const job = this.d.store.job(r.job_id);
       try {
         await this.serial(r.finding_id, () => this.onReproJob(job));
@@ -700,14 +683,14 @@ export class FindingsPipeline implements FindingsFlow {
       await each(r.id, 'a verification without a job', async () => {
         let f = this.f.get(r.id);
         if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
-        if (this.layers.pendingVerdict(f.id) || this.liveReproJob(f.id)) return;
+        if (this.engine.verdict(f.id) || this.liveReproJob(f.id)) return;
         const error = this.handlingErrors.get(f.id);
         const reason = error
           ? `verification failed: ${error}; the retry policy tries again`
           : 'verification lost: no repro job is running and no verdict was stored; the retry policy tries again';
         // The analysis ends with the verification (its unhandled jobs are closed), so it never shows as running.
         this.d.db.transaction(() => {
-          this.layers.stopVerification(f.id, reason);
+          this.engine.stop(f.id, reason);
           if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
           this.f.transition(f.id, 'inconclusive', 'control', reason, reason);
         })();
