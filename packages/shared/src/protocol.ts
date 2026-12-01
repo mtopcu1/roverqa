@@ -20,6 +20,7 @@ import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { ActionFact } from './engine/action-fact.js';
 import { Lead } from './engine/lead.js';
+import { RaveAssignment } from './engine/rave-plan.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
@@ -405,6 +406,11 @@ export const JobAssignment = named(
      * `repro.analysis` message. Missing on other jobs.
      */
     repro_analysis: ReproAnalysisRequest.nullable().optional(),
+    /**
+     * Engine replay jobs only (docs/reference/engine-contract.md#rave-plan): the plan and the strategy this job runs.
+     * Missing on other jobs; an agent that predates it rejects nothing and replays `repro` as before.
+     */
+    rave: RaveAssignment.nullable().optional(),
   }),
 );
 export type JobAssignment = z.infer<typeof JobAssignment>;
