@@ -42,10 +42,10 @@ import { reproLayerState, stageName } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
-import type { Memory } from '../memory/memory.js';
+import type { MapLookups, MapRoutes } from '../map/provider.js';
 import type { JobQueue } from '../runs/job-queue.js';
 import type { RawStore } from '../store/raw.js';
-import { all, json, one, type RowOf } from '../store/rows.js';
+import { all, json, one } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -69,7 +69,9 @@ import { confirmNeed, stopReason } from './timing.js';
 
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 type ScrollState = z.infer<typeof import('@roverqa/shared').ScrollState>;
-type Route = Pick<Memory, 'route'>;
+type Route = Pick<MapRoutes, 'route'>;
+/** What the layers read of the map: routes, screen names, what observations recorded, screenshot hashes. */
+export type ReproMap = Route & Pick<MapLookups, 'screensById' | 'observationScene' | 'phashOf'>;
 type Hyp = ReproHypothesis;
 type CandidateLayer = Hyp['layer'];
 type Cause = Hyp['causes'][number];
@@ -379,15 +381,10 @@ export function causeLine(hyp: Hyp): string | null {
 // ------------------------------------------------------------------------------------------------ analysis request
 
 /** Every recorded step with what Rover recorded about it, for the brain (see shared/repro-analysis.ts). */
-export function analysisSteps(db: Db, steps: Step[], triggerId: string): AnalysisStep[] {
+export function analysisSteps(map: Pick<MapLookups, 'observationScene'>, steps: Step[], triggerId: string): AnalysisStep[] {
   const desc = (obsId: string | undefined): { d: ScreenDescription | null; scroll: ScrollState | null } => {
-    if (!obsId) return { d: null, scroll: null };
-    const r = one<Pick<RowOf<'observations'>, 'description_json' | 'scroll_json'>>(
-      db,
-      'SELECT description_json, scroll_json FROM observations WHERE id = ?',
-      obsId,
-    );
-    return r ? { d: JSON.parse(r.description_json), scroll: r.scroll_json ? JSON.parse(r.scroll_json) : null } : { d: null, scroll: null };
+    const r = obsId ? map.observationScene(obsId) : null;
+    return r ? { d: r.description, scroll: r.scroll } : { d: null, scroll: null };
   };
   const ms = (a: string, b: string) => Math.max(0, Date.parse(b) - Date.parse(a));
   let prevAfter: ScreenDescription | null = null;
@@ -465,7 +462,7 @@ export interface ReproLayersDeps {
   bus: EventBus;
   store: RawStore;
   findings: Findings;
-  memory: Route;
+  map: ReproMap;
   policy: () => FindingsPolicy;
   /** Where the repro jobs go: the layers never write a job row or drive the scheduler themselves. */
   jobs: JobQueue;
@@ -604,12 +601,11 @@ export class ReproLayers {
     return src ? sessionSteps(this.d.db, src.session_id, src.step_id) : sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id);
   }
 
-  private screenName = (id: string): string | null =>
-    one<{ name: string }>(this.d.db, 'SELECT name FROM screens WHERE id = ?', id)?.name ?? null;
+  private screenName = (id: string): string | null => this.d.map.screensById([id]).get(id)?.name ?? null;
 
   /** A fresh analysis record: the full path built from the recording, nothing tried yet. */
   private fresh(f: Finding, steps: Step[], stage: ReproAnalysis['stage']): ReproAnalysis {
-    let full = fullRecordedPath(steps, phashLookup(this.d.db), f.symptom_kind ?? null);
+    let full = fullRecordedPath(steps, phashLookup(this.d.map), f.symptom_kind ?? null);
     if (full.length === 0) full = f.repro_path.map((s) => ({ ...s, role: s.trigger ? ('trigger' as const) : ('step' as const) }));
     return {
       status: 'running',
@@ -632,8 +628,8 @@ export class ReproLayers {
   private directHypothesis(f: Finding, steps: Step[]): Hyp {
     const built = buildCandidatePath({
       steps,
-      memory: this.d.memory,
-      phashOf: phashLookup(this.d.db),
+      memory: this.d.map,
+      phashOf: phashLookup(this.d.map),
       names: this.screenName,
       symptomKind: f.symptom_kind ?? null,
     });
@@ -829,7 +825,7 @@ export class ReproLayers {
         ...(f.symptom_kind ? { symptom_kind: f.symptom_kind } : {}),
         reported_steps: f.reported_steps,
       },
-      steps: analysisSteps(this.d.db, steps, trigger?.id ?? f.reported_step_id),
+      steps: analysisSteps(this.d.map, steps, trigger?.id ?? f.reported_step_id),
       environment: {
         viewport: { width: persona?.viewport.width ?? 1280, height: persona?.viewport.height ?? 720 },
         locale: persona?.locale ?? 'en-US',
@@ -867,7 +863,7 @@ export class ReproLayers {
     const f = this.f.get(row.finding_id);
     const a = f.repro_analysis;
     const steps = this.sourceSteps(f);
-    const phashOf = phashLookup(this.d.db);
+    const phashOf = phashLookup(this.d.map);
     if (row.layer === 'full') {
       const full = steps.some(isReplayable) ? fullRecordedPath(steps, phashOf, f.symptom_kind ?? null) : (a?.full_path ?? []);
       const path = full.length ? full : f.repro_path;
@@ -879,7 +875,7 @@ export class ReproLayers {
       steps,
       causes: h.causes,
       setup: h.setup,
-      memory: this.d.memory,
+      memory: this.d.map,
       phashOf,
       setupReason: h.layer === 'inferred' ? h.summary : null,
       names: this.screenName,
@@ -917,13 +913,13 @@ export class ReproLayers {
       return this.escalate(this.save(f.id, a));
     }
     const steps = this.sourceSteps(f);
-    const phashOf = phashLookup(this.d.db);
+    const phashOf = phashLookup(this.d.map);
     r.candidates.slice(0, max).forEach((c: ReproCandidate, i) => {
       const built = buildCandidatePath({
         steps,
         causes: c.causes,
         setup: c.setup,
-        memory: this.d.memory,
+        memory: this.d.map,
         phashOf,
         setupReason: c.summary,
         names: this.screenName,

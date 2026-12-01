@@ -16,7 +16,7 @@ beforeAll(async () => {
   t = testControl();
   await seedFixtures(t.ctl, fixtures());
   head = t.ctl.findings.get(HEAD);
-  dedupe = new Dedupe(t.ctl.db, t.ctl.embedder);
+  dedupe = new Dedupe(t.ctl.db, t.ctl.mapProvider, t.ctl.embedder);
 });
 afterAll(() => t.close());
 
