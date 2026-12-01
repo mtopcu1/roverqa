@@ -47,6 +47,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_AGENT_TOKEN` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |
 | `ROVERQA_APP_START` | agent | [agent/src/verify/index.ts](../../packages/agent/src/verify/index.ts) |
 | `ROVERQA_APP_URL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
+| `ROVERQA_BASELINE_MS` | agent | [agent/src/hands/baseline.ts](../../packages/agent/src/hands/baseline.ts) |
 | `ROVERQA_BLOB_MIN_FREE_GB` | control | [control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_BLOB_QUOTA_GB` | control | [control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_BRIDGE_TOKEN` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |

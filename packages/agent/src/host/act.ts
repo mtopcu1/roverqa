@@ -16,6 +16,7 @@ import type { MappedSubSteps } from '../hands/dump.js';
 import {
   type ActOutcome,
   type BrowserAction,
+  baselineMsFromEnv,
   type FactSink,
   type PlannedAction,
   type Settled,
@@ -56,6 +57,8 @@ export interface ActPipelineDeps {
   quietMs?: number;
   /** Where the action facts go (C2 `action.fact`); without it none are built. */
   facts?: FactSink;
+  /** The baseline frame's wait in ms, 0 = off (default: ROVERQA_BASELINE_MS, else 300). Only with `facts`. */
+  baselineMs?: number;
   /** Identify navigating plan screenshots and attach them to their sub-steps. */
   planShots(draft: StepDraft, mapped: MappedSubSteps, refHash: string, offset: number): Promise<{ passed: Location[]; refHash: string }>;
 }
@@ -137,8 +140,13 @@ export class ActPipeline {
       capture: () => d.capture(),
       peek: () => d.peek(),
       store: (shot) => d.store(shot),
-      ...(d.facts ? { facts: d.facts } : {}),
+      ...(d.facts ? { facts: d.facts, baselineMs: d.baselineMs ?? baselineMsFromEnv() } : {}),
     });
+  }
+
+  /** The act's before frame, stored; on a newly reached screen taken twice, the first kept as the fact's baseline. */
+  before(): Promise<CapturedShot> {
+    return this.h.before(() => this.d.capture(), true);
   }
 
   private get graceMs(): number {

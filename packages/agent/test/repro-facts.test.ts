@@ -37,7 +37,7 @@ const step = (target: string): ReproStep => ({
   from_screen: { screen_id: null, name: 'List', phash: perceptualHash(SCREENS.list) },
 });
 
-function runner(link: FakeLink, o: { facts?: boolean; target?: string } = {}) {
+function runner(link: FakeLink, o: { facts?: boolean; target?: string; baselineMs?: number } = {}) {
   const a = assignment('http://127.0.0.1:9/v1');
   const asg: JobAssignment = {
     ...a,
@@ -71,6 +71,7 @@ function runner(link: FakeLink, o: { facts?: boolean; target?: string } = {}) {
       t += ms;
     },
     ...(o.facts === false ? { facts: false } : {}),
+    ...(o.baselineMs !== undefined ? { baselineMs: o.baselineMs } : {}),
   });
 }
 
@@ -100,6 +101,18 @@ describe('replay action facts', () => {
       expect(link.blobs.has(x.before.sha256)).toBe(true);
       expect(link.blobs.has(x.after!.sha256)).toBe(true);
     }
+  });
+
+  it('the trigger, the first act on its screen in each fresh browser, has a stored baseline frame; 0 = none', async () => {
+    const link = new FakeLink();
+    await runner(link).run();
+    for (const x of facts(link)) {
+      expect(x.baseline?.delay_ms).toBe(300);
+      expect(link.blobs.has(x.baseline!.image.sha256)).toBe(true);
+    }
+    const off = new FakeLink();
+    await runner(off, { baselineMs: 0 }).run();
+    expect(facts(off).map((x) => x.baseline)).toEqual([undefined, undefined]);
   });
 
   it('a step whose target is not found sends a failed fact without an after frame', async () => {

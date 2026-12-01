@@ -71,6 +71,8 @@ export interface ReproDeps {
   resetApp?: (reset: Plan['reset']) => Promise<void>;
   brain?: BrainRepro | null;
   settleMs?: number;
+  /** The baseline frame's wait in ms, 0 = off (default: ROVERQA_BASELINE_MS, else 300). */
+  baselineMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
   /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends `failed` with it. */
@@ -319,11 +321,11 @@ export class ReproRunner {
           return { ok: false, at: diverged?.at ?? i, why: `${WRONG_SCREEN}${name}`, wrongScreen: true };
         }
         // Screen right before the trigger, for the before/after symptom comparison.
-        this.beforeTrigger = frame;
+        this.beforeTrigger = frame && (await h.before(() => h.peek(), false, frame).catch(() => frame));
         this.screenOk = !!(want && frame);
       }
       // Masked, as every screenshot of the attempt: it is the step's action fact's before frame too.
-      const before = s.trigger ? this.beforeTrigger : await h.peek().catch(() => null);
+      const before = s.trigger ? this.beforeTrigger : await h.before(() => h.peek(), false).catch(() => null);
       this.act = null;
       let err: string | null;
       try {

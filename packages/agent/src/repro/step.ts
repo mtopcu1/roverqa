@@ -6,6 +6,7 @@ import type { JobAssignment, ReplayAction, ReproStep } from '@roverqa/shared';
 import {
   asReplayDriver,
   type BrowserPort,
+  baselineMsFromEnv,
   type ClickTarget,
   type Located,
   POINTER,
@@ -26,6 +27,8 @@ export interface ReplayHandsDeps {
   sleep?: ((ms: number) => Promise<void>) | undefined;
   hostLoad?: (() => number) | undefined;
   isStopped?: (() => boolean) | undefined;
+  /** The baseline frame's wait in ms, 0 = off (default: ROVERQA_BASELINE_MS, else 300). */
+  baselineMs?: number | undefined;
 }
 
 /**
@@ -45,6 +48,7 @@ export async function replayHands(
       ? {
           facts: replayFacts(d.link, { projectId: a.job.project_id, jobId: a.job.id, buildId: a.pinning.build_id, ...facts }),
           putBlob: (sha256: string, png: Buffer, mime: string) => d.link.putBlob(sha256, png, mime),
+          baselineMs: d.baselineMs ?? baselineMsFromEnv(),
         }
       : {}),
     graceMs: d.graceMs,
