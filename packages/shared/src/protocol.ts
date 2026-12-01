@@ -25,6 +25,7 @@ import { VerifyAttempt } from './engine/verify-report.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
+import { InfraError } from './model/infra.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import {
@@ -251,7 +252,16 @@ export const AgentMessage = named(
     message('rpc.request', z.object({ request_id: z.string().min(1), method: z.enum(rpcMethodNames), params: z.unknown() })),
     durableMessage('job.accepted', z.object({ job_id: id('job') })),
     durableMessage('job.rejected', z.object({ job_id: id('job'), reason: z.string() })),
-    durableMessage('job.status', z.object({ job_id: id('job'), status: JobStatus, detail: z.string().nullable() })),
+    durableMessage(
+      'job.status',
+      z.object({
+        job_id: id('job'),
+        status: JobStatus,
+        detail: z.string().nullable(),
+        /** Status `blocked`: the refusal that stopped the job. Missing on other statuses and from older agents. */
+        infra_error: InfraError.nullable().optional(),
+      }),
+    ),
     durableMessage('session.started', z.object({ session: AgentSession })),
     durableMessage(
       'session.ended',

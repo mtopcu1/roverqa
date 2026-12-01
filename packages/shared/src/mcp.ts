@@ -67,7 +67,8 @@ export const MCP_TOOLS = {
       instruction: z.string().min(1).describe('What to do, in plain language. Include exact text to type.'),
     }),
     output: z.object({
-      status: z.enum(['ok', 'failed', 'partial']),
+      /** `infra_error`: the vision service refused; nothing is known about the app, and the job is ending. */
+      status: z.enum(['ok', 'failed', 'partial', 'infra_error']),
       summary: z.string().nullable(),
       error: z.string().nullable(),
       /** Atomic actions Midscene performed, in order ("Tap 'Save'", "Input 'abc' into 'Name'"). */
