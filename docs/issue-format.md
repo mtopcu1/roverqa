@@ -28,7 +28,7 @@ flowchart TD
 | Part | Content | Who reads it |
 |---|---|---|
 | Summary | One bold sentence: what goes wrong, and where | Everyone |
-| Facts | Severity, Screen, Reproduced (`3 / 3 on a fresh app`), Found (`run #14 · persona "…" · date`), Build | Triage |
+| Facts | Severity, Screen, Reproduced (`3 / 3 on a fresh app`, the round that confirmed it), Found (`run #14 · persona "…" · date`), Build | Triage |
 | Steps / Expected / Actual | Numbered steps with visible labels in **bold** and typed text as `code`, exactly as typed; short sentences. The shortest verified path when Rover found one, with one line naming its layer ([below](#steps-to-reproduce)) | The developer fixing it |
 | Response time | Slow response, no reaction and "ignores the first click" only. The time measured at discovery and on each replay (grouped per repro round: layer and hypothesis), the grace period and the limit. The rows read as on the finding page | The developer fixing it |
 | Key screenshot | The image the symptom check confirmed | Everyone |
@@ -69,7 +69,7 @@ flowchart TD
 | `area:<area>` | The map area of the screen, lower-case with dashes (`area:tasks`, `area:paramètres-du-compte`), cut to GitHub's 50-character label limit |
 | `rover:performance` | A **Slow response**: the screen changed later than `timeouts.slow_response_ms` ([findings.md](findings.md#slow-response-and-no-reaction)) |
 | `rover:no-reaction` | A **No reaction**: nothing changed within `timeouts.grace_ms`, also not after a second click |
-| `rover:flaky` | Reproduced only 1 of 3 times, or the shortest path reproduced on some replays only |
+| `rover:flaky` | Reproduced only 1 of 3 times in the round that confirmed it, or the shortest path reproduced on some replays only |
 | `rover:repro-direct` | The bug needs no history: sign-in, the route to the screen, the trigger |
 | `rover:repro-recorded` | Recorded steps cause it: the steps to reproduce are those steps and the trigger |
 | `rover:repro-inferred` | It needs a setup step Rover inferred (a wait, a reload, …) |

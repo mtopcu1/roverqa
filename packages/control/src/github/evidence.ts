@@ -25,7 +25,7 @@ import {
   type SessionEnvironment,
   type Severity,
 } from '@roverqa/shared';
-import { trimToStateChanges } from '../findings/repro-plan.js';
+import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
 import type { EvidenceFile } from './client.js';
 import { shortFinding } from './short-finding.js';
 
@@ -51,6 +51,8 @@ export interface IssueContext {
   environment: SessionEnvironment | null;
   /** Screen names by id, for the evidence table and the sub-step results. */
   screen_names: ReadonlyMap<string, string>;
+  /** The verification engine's report (findings/verification-report.ts); read from the finding when absent. */
+  report?: VerificationReport;
 }
 
 export const emptyContext = (): IssueContext => ({
@@ -139,9 +141,10 @@ export function replayScript(f: Finding): string {
   )}\n`;
 }
 
-export function reproSummary(f: Finding): { reproduced: number; attempts: number } {
-  const done = f.repro_attempts.filter((a) => a.outcome !== null);
-  return { reproduced: done.filter((a) => a.outcome === 'reproduced').length, attempts: done.length };
+/** The confirming round's counts: the report's when the context has one, else read from the finding. */
+function reproSummary(f: Finding, ctx: IssueContext): { reproduced: number; attempts: number } {
+  const r = ctx.report ?? verificationReport(f);
+  return { reproduced: r.reproduced, attempts: r.attempts.length };
 }
 
 export function buildEvidence(
@@ -166,7 +169,7 @@ export function buildEvidence(
     if (check.before_image)
       addImage(check.before_image.sha256, { path: `${dir}/symptom-before.png`, caption: 'Before the trigger', role: 'symptom_before' });
   }
-  f.repro_attempts
+  (ctx.report ?? verificationReport(f)).attempts
     .filter((a) => a.outcome === 'reproduced' && a.vision_check && a.vision_check !== check)
     .slice(0, 3)
     .forEach((a, i) => {
@@ -241,15 +244,13 @@ function doneAnalysis(f: Finding) {
 }
 
 /**
- * The finding as its issue shows it (docs/issue-format.md#steps-to-reproduce): the verified short path of the repro
- * cause analysis when there is one and it is no longer than the recorded path, else the recorded repro path with the
- * steps that changed nothing left out (decision F16). Flaky and unexplained results keep the recorded path.
+ * The finding as its issue shows it (docs/issue-format.md#steps-to-reproduce): the report's path, the same one the
+ * repro PDF shows. That is the verified short path of the repro cause analysis when there is one and it is no longer
+ * than the recorded path, else the recorded repro path with the steps that changed nothing left out (decision F16).
+ * Flaky and unexplained results keep the recorded path.
  */
-export function issueView(f: Finding): Finding {
-  const trimmed = trimToStateChanges(f.repro_path);
-  const a = doneAnalysis(f);
-  const short = a && a.layer !== 'unexplained' && a.verified && a.short_path.length > 0 && a.short_path.length <= trimmed.length;
-  return { ...f, repro_path: short ? a.short_path : trimmed };
+export function issueView(f: Finding, report: VerificationReport = verificationReport(f)): Finding {
+  return { ...f, repro_path: report.path };
 }
 
 const sameSteps = (x: readonly ReproStep[], y: readonly ReproStep[]) =>
@@ -300,14 +301,20 @@ export function areaLabel(area: string): string {
     .replace(/-$/, '')}`;
 }
 
-export function issueLabels(base: readonly string[], f: Finding | Pick<Finding, 'severity'>, area: string | null = null): string[] {
+/** The issue's labels; the flaky one from the confirming round (`report`, else read from the finding). */
+export function issueLabels(
+  base: readonly string[],
+  f: Finding | Pick<Finding, 'severity'>,
+  area: string | null = null,
+  report: VerificationReport | null = null,
+): string[] {
   const labels = [...base, severityLabel(f.severity)];
   if (area && areaLabel(area) !== 'area:') labels.push(areaLabel(area));
   const kindLabel = 'kind' in f ? FINDING_KIND_UI[findingKind(f)].issue_label : null;
   if (kindLabel) labels.push(kindLabel);
   if ('repro_attempts' in f) {
-    const { reproduced, attempts } = reproSummary(f);
-    if (attempts > 0 && reproduced === 1) labels.push(FLAKY_LABEL);
+    const r = report ?? verificationReport(f);
+    if (r.attempts.length > 0 && r.reproduced === 1) labels.push(FLAKY_LABEL);
     const layer = reproLabel(f);
     if (layer) labels.push(layer);
     if (f.repro_analysis?.status === 'done' && f.repro_analysis.flaky) labels.push(FLAKY_LABEL);
@@ -603,7 +610,7 @@ function renderBody(
   pdf: string | null,
   fit: Fit,
 ): string {
-  const { reproduced, attempts } = reproSummary(f);
+  const { reproduced, attempts } = reproSummary(f, ctx);
   const env = ctx.environment;
   const found = [ctx.run ? `run #${ctx.run.number}` : null, ctx.persona ? `persona "${ctx.persona}"` : null, f.reported_at.slice(0, 10)]
     .filter(Boolean)
@@ -656,7 +663,7 @@ function evidenceSection(
   link: (path: string) => string,
   pdf: string | null,
 ): string[] {
-  const { reproduced, attempts } = reproSummary(f);
+  const { reproduced, attempts } = reproSummary(f, ctx);
   const check = keyCheck(f);
   const out = ['<details>', '<summary><b>Evidence</b>: all screenshots and checks</summary>', ''];
   if (pdf) out.push(`**[Full repro as PDF](${link(pdf)})**: a cover and one page per step, with its screenshot`, '');

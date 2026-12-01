@@ -133,16 +133,39 @@ Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts
 
 ## Verification boundary
 
-Verification decides what to replay. It never writes a job row or drives the scheduler: every repro job goes through one `JobQueue` (`packages/control/src/runs/job-queue.ts`).
+Control verifies a lead through one `VerificationEngine` (`packages/control/src/findings/verification.ts`). Control keeps the finding's status, triage, dedupe and filing. The engine decides what to replay, what the verdict is and what every view shows. It queues its jobs only through a `JobQueue` (`packages/control/src/runs/job-queue.ts`).
 
 ```mermaid
 flowchart LR
-  P["FindingsPipeline<br/>(status, dedupe, filing)"] --> L["ReproLayers<br/>(what to replay)"]
-  L -- "enqueue / cancel / schedule" --> Q[JobQueue]
+  A["Agent WS:<br/>suspect"] --> S[Findings.storeSuspect]
+  S --> P["FindingsPipeline<br/>(status, dedupe, filing)"]
+  P -- "verify / plan / stop" --> E["VerificationEngine<br/>(default: LayeredVerification<br/>over ReproLayers)"]
+  E -- "enqueue / cancel / schedule" --> Q[JobQueue]
   Q --> R["RunsJobQueue:<br/>jobs table + Runs dispatcher"]
-  R -- "job.updated" --> Q
-  Q -- "onReproJob" --> P
+  R -- "onReproJob" --> P
+  P -- "onJob, then verdict" --> E
+  P -- "report" --> F["IssueFiler +<br/>repro PDF"]
 ```
+
+| `VerificationEngine` method | Does | Called by |
+|---|---|---|
+| `verify(findingId)` | Start verifying a finding in `repro_queued` | Triage, retries, unmerge |
+| `minimise(findingId, force?)` | Shorten the path of a confirmed or filed finding | Confirmation, `analyze_repro`, backfill |
+| `owns(jobId)` | The engine's job and its kind (`replay` needs an app, `analysis` asks the brain only) | Scheduler (`needsApp`, `failOnReject`) |
+| `plan(job)` / `analysisRequest(job)` | The `JobAssignment` of a replay or analysis job | `Runs` when it assigns a job |
+| `onJob(job)` / `onAnalysis(r)` | A job changed; the brain answered | Pipeline, on `job.updated` and `repro.analysis` |
+| `verdict(findingId)` / `clearVerdict(findingId)` | The verdict not applied yet; applied | Pipeline (`applyVerdict`, one transaction with the status move) |
+| `stop(findingId, why)` | Cancel open jobs, end the analysis | A user rejects it; reconcile finds it lost |
+| `unhandledJobs()` | Jobs that ended while nobody handled them | Reconcile |
+| `report(finding)` | What every view shows (next table) | Filing, issue updates, the repro PDF |
+
+| `VerificationReport` field | Holds |
+|---|---|
+| `attempts`, `reproduced` | The round that confirmed the finding: the attempts of the job of the last reproduced attempt, else of the last round |
+| `path`, `short` | The one path the issue and the PDF show: the verified short path when it is no longer than the trimmed recording, else the recording trimmed to state changes |
+| `recorded` | For a recorded `path`: each step's index in `repro_path`, so live screenshots stay on their steps |
+| `fullPath` | Everything up to the trigger, when it is not `path` |
+| `analysis` | The cause analysis, as stored |
 
 | `JobQueue` method | Does | Default (`RunsJobQueue`) |
 |---|---|---|
@@ -154,6 +177,35 @@ flowchart LR
 
 > [!NOTE]
 > Writes inside a layer transaction pass their own `after`: the `job.updated` event waits for the commit, so a write that rolls back announces nothing.
+
+### Use another engine
+
+Registration only: no loader, no setting.
+
+1. Implement `VerificationEngine`; queue jobs only through `deps.jobs`.
+
+   ```ts
+   import type { VerificationEngine, VerificationEngineDeps } from './findings/verification.js';
+   export class <ENGINE_NAME> implements VerificationEngine { constructor(private readonly d: VerificationEngineDeps) {} /* … */ }
+   ```
+
+2. Pass its factory to `Control`.
+
+   ```ts
+   const ctl = new Control({ verificationEngine: (deps) => new <ENGINE_NAME>(deps) });
+   ```
+
+3. Check it: the boundary tests drive the pipeline through a fake engine.
+
+   ```bash
+   pnpm --filter @roverqa/control exec vitest run test/verification-engine.test.ts test/verification-report.test.ts
+   ```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `findingsFlow.layers` throws "not the layered one" | Only the default engine has `ReproLayers` | Go through `findingsFlow.engine` |
+| The issue says `3 / 3` but the finding has 6 attempts | It counts the confirming round, not earlier rounds | Expected; the history lists every round |
+| A job never reaches the engine's `onJob` | `owns(jobId)` returns `null` for it | Return the job's kind from `owns` |
 
 ## Layers
 
@@ -218,17 +270,17 @@ Run metrics count the layers under `repro_layers` (generated table in [settings.
 
 ### Issue
 
-The filer shows `issueView(finding)`: the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path. A body over 60,000 characters is shortened and links to `report.md` ([issue-format.md](../issue-format.md#rules)).
+The filer shows the engine's report (`issueView(finding, report)`): the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. The **Reproduced** row and the `rover:flaky` label count the round that confirmed the finding. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path. A body over 60,000 characters is shortened and links to `report.md` ([issue-format.md](../issue-format.md#rules)).
 
 ### Direct path in every view
 
-`directPath(finding)` and `fullPath(finding)` (`@roverqa/shared`) decide what each view shows.
+The issue and the repro PDF show the verification report's `path`; the dashboard shows `directPath(finding)` and `fullPath(finding)` (`@roverqa/shared`).
 
 | View | Shown first | Full path |
 |---|---|---|
 | Finding page, **Map → Flows** | `directPath`; else the status line, or **Cause not found** | Collapsed **Full path (N steps)**, mounted only when opened |
-| Issue | `issueView` (above) | `<details>` **Full path (N steps)** |
-| Repro PDF | `directPath`, else the recorded path, as one page per step | Appendix, text only (`fullPathAppendix`), when longer than what was shown |
+| Issue | `VerificationReport.path` (above) | `<details>` **Full path (N steps)** |
+| Repro PDF | `VerificationReport.path`, one page per step, live screenshots by `recorded` | Appendix, text only (`fullPathAppendix` of `fullPath`), when it differs from what was shown |
 
 The status line is `findingStatusLine` (dashboard): the pipeline's `statusLine` while the finding is in `GET /projects/{id}/pipeline`, else its status, issue and direct-path state. When the analysis of a filed finding finishes, `IssueFiler.updateRepro` patches the same issue ([issue-format.md](../issue-format.md#when-rover-updates-an-issue)).
 
