@@ -538,8 +538,10 @@ export class ReproRunner {
     // The attempt's one credential seam: references in and out, and every screenshot (evidence, vision checks, the
     // brain-guided fallback on the same browser) with typed credential fields blurred, as in a discovery session.
     return new SharedHands({
-      port: credentialHands(asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0), this.creds),
+      // The settle wait runs in the hands, on their clock, as in discovery (not in the Playwright driver).
+      port: credentialHands(asReplayDriver(await this.d.makeHands()), this.creds),
       graceMs: this.graceMs,
+      settleMs: this.d.settleMs ?? 0,
       now: () => this.now(),
       ...(this.d.sleep ? { sleep: this.d.sleep } : {}),
       ...(this.d.hostLoad ? { hostLoad: this.d.hostLoad } : {}),

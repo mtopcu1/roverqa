@@ -136,7 +136,7 @@ export class ActPipeline {
     if (outcome.mapped.tokens.calls) this.d.steps.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
     const planned = await this.d.planShots(draft, outcome.mapped, perceptualHash(before.png), 0);
     const actEnd = this.d.now();
-    const after = await this.h.look(this.d.timeouts.settle_ms);
+    const after = await this.h.look(this.d.timeouts.settle_ms, zero);
     const firstLook = this.d.now();
     const diff = pixelDiff(before.png, after.png);
     const r: Running = {
@@ -215,8 +215,8 @@ export class ActPipeline {
   private async retry(draft: StepDraft, r: Running, instruction: string, before: Shot): Promise<void> {
     r.retried = true;
     const firstAfter = r.quiet ?? { png: r.after.png, ref: r.after.ref };
-    const second = (await this.h.act({ kind: 'instruction', text: instruction, deepLocate: true }, { timeoutMs: this.d.timeouts.act_ms }))
-      .outcome;
+    const acted = await this.h.act({ kind: 'instruction', text: instruction, deepLocate: true }, { timeoutMs: this.d.timeouts.act_ms });
+    const second = acted.outcome;
     const offset = r.substeps.length;
     for (const sub of second.mapped.substeps) r.substeps.push({ ...sub, index: sub.index + offset });
     r.actMs += second.ms;
@@ -226,7 +226,7 @@ export class ActPipeline {
     r.passedThrough = [...r.passedThrough, ...more.passed];
     r.refHash = more.refHash;
     r.outcome = { ...second, mapped: { ...second.mapped, substeps: r.substeps } };
-    r.after = await this.h.look(this.d.timeouts.settle_ms);
+    r.after = await this.h.look(this.d.timeouts.settle_ms, acted.inputAt);
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
     // Same element both times: the app ignored the first click for the whole grace period (second_click), or

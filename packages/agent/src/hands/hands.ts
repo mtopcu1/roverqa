@@ -40,6 +40,8 @@ export interface SharedHandsDeps<P extends BrowserPort = BrowserPort> {
   port: CredentialHands<P>;
   /** The grace period: how long a locate looks again, and a wait for a screen lasts. */
   graceMs: number;
+  /** The settle wait after a recorded action, on this clock (the first look comes no earlier). Default 0. */
+  settleMs?: number;
   /** Clock and sleep for response times (tests pass fake ones that the sleep advances). */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -149,10 +151,16 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     };
   }
 
-  private performer(): (a: ReplayAction) => Promise<void> {
+  /** Perform a recorded action, then wait the settle time on this clock (one settle rule for every input). */
+  private settled(): (a: ReplayAction) => Promise<void> {
     const port = this.d.port as CredentialHands<P> & Partial<Pick<ReplayDriver, 'perform'>>;
     if (typeof port.perform !== 'function') throw new Error('these hands cannot replay recorded actions (no browser page)');
-    return port.perform.bind(port);
+    const perform = port.perform.bind(port);
+    const settleMs = this.d.settleMs ?? 0;
+    return async (a) => {
+      await perform(a);
+      if (settleMs > 0) await this.sleep(settleMs);
+    };
   }
 
   /**
@@ -160,7 +168,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
    * need no locate; a scroll without a description scrolls the page. An error when the target isn't there.
    */
   private async recorded(a: ReplayAction, withinMs: number): Promise<ActResult> {
-    const perform = this.performer();
+    const perform = this.settled();
     const startedAt = this.now();
     const result = (error: string | null, inputAt: number, located: Located | null): ActResult => ({
       outcome: null,
@@ -249,9 +257,13 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     else this.d.putBlob?.(shot.ref.sha256, shot.png, shot.ref.mime);
   }
 
-  /** The first look after an act: wait the settle time, then capture (stored). */
-  async look(settleMs: number): Promise<Frame> {
-    if (settleMs > 0) await this.sleep(settleMs);
+  /**
+   * The first look after an act: capture (stored) once `settleMs` have passed since the input moment `from`. An act
+   * that already waited that long after its input (Midscene waits after an action) is looked at at once.
+   */
+  async look(settleMs: number, from: number): Promise<Frame> {
+    const wait = from + settleMs - this.now();
+    if (wait > 0) await this.sleep(wait);
     return this.capture();
   }
 
@@ -311,7 +323,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const at = await this.d.port.locate(t.prompt);
     if (!at || !inRect(at.center, t.rect ?? null, t.center)) return { kind: 'not_found' };
     const t0 = this.now();
-    await this.performer()({ ...t.action, center: at.center, to: null });
+    await this.settled()({ ...t.action, center: at.center, to: null });
     const w = await this.watch({
       before: o.before,
       zero: t0,

@@ -3,8 +3,9 @@
 // that changes a given time after the click, and a mocked vision endpoint for the repro's checks.
 import { type JobAssignment, ReproAttempt, type ReproStep } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ReplayDriver } from '../src/hands/index.js';
+import { type ReplayDriver, SharedHands } from '../src/hands/index.js';
 import { perceptualHash } from '../src/image/png.js';
+import { credentialHands } from '../src/masking/index.js';
 import { ReproRunner } from '../src/repro/runner.js';
 import { VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS, visionEndpoint } from './helpers/fixtures.js';
@@ -52,7 +53,7 @@ class Driver extends FakeHands implements ReplayDriver {
   }
 }
 
-function repro(delay: number, locateMs: number) {
+function repro(delay: number, locateMs: number, settleMs?: number) {
   const clock = { t: 0 };
   const link = new FakeLink();
   const a = assignment('http://127.0.0.1:9/v1');
@@ -92,6 +93,7 @@ function repro(delay: number, locateMs: number) {
       clock.t += ms;
     },
     hostLoad: () => 0.2,
+    ...(settleMs !== undefined ? { settleMs } : {}),
   });
   const attempts = () => (link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
   return { runner, attempts, drivers };
@@ -112,5 +114,36 @@ describe('repro: the response counts from the click (D3)', () => {
     const t = repro(300, 0);
     await t.runner.run();
     expect(t.attempts()[0]!.response?.response_ms).toBe(500);
+  });
+});
+
+describe('one settle rule for discovery and replay (D1/D4)', () => {
+  it('the replay settles on the hands clock: a change 300 ms after the click with settle 600 reads 600, as in discovery', async () => {
+    // Discovery measures this case as 600 ms (grace.test.ts, "a change by the first after-screenshot").
+    // Before the fix the replay's settle was a Playwright wait outside the clock: 500 (the 250 ms check after 300).
+    const t = repro(300, 0, 600);
+    await t.runner.run();
+    expect(t.attempts()[0]!.response?.response_ms).toBe(600);
+  });
+
+  it('the first look comes settle_ms after the input, without a second settle when the act already waited', async () => {
+    const clock = { t: 0 };
+    const sleeps: number[] = [];
+    const h = new SharedHands({
+      port: credentialHands(new FakeHands(SCREENS.list, []), []),
+      graceMs: 3000,
+      now: () => clock.t,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock.t += ms;
+      },
+    });
+    // The act took 1200 ms after its input (Midscene's own wait after the action): no further wait.
+    clock.t = 1200;
+    await h.look(600, 0);
+    // The act returned 200 ms after its input: the rest of the settle time.
+    clock.t = 2200;
+    await h.look(600, 2000);
+    expect(sleeps).toEqual([400]);
   });
 });

@@ -96,8 +96,8 @@ export interface Hands {
   peek(): Promise<Shot>;
   /** Store a shot taken earlier without storing. */
   store(shot: Shot): void;
-  /** The first look after an act: wait the settle time, then capture (stored). */
-  look(settleMs: number): Promise<Frame>;
+  /** The first look after an act: capture (stored) once `settleMs` have passed since the input moment `from`. */
+  look(settleMs: number, from: number): Promise<Frame>;
   /** The grace poll: watch the screen until it changes or the grace period has passed. */
   watch(spec: WatchSpec): Promise<Watched>;
   /** After a step: wait within the grace period until the screen is `expected` (a dHash) or changed from `before`. */
