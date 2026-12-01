@@ -78,7 +78,9 @@ One act and what the screen did after it (`ActionFact`, id `afc_…`). Sent as t
 | `act_status` | `ok`, `not_located` or `failed`. `ok` needs an `after` frame and an `outcome`. |
 | `before` / `after` | Frames as image refs |
 | `baseline` | Optional. An earlier frame of the same screen (`image`), taken `delay_ms` before `before` with nothing done in between. Regions that differ between the two move on their own (clocks, spinners, banners), not because of the act. Sent only for the first act on a newly reached screen; missing when none was taken. |
+| `action.sequence` | Optional. Every input of the act, in order (`kind`, `target`, `input`, `credential_refs`); the last is the one `action` describes. "Select Done in the status dropdown" is a click on the dropdown, then a click on the option. A replay performs the whole sequence (`factReplayActions` turns it into a step's recorded actions). Missing on facts from older agents. |
 | `timestamps` | `acted_at`, `first_reaction_at`, `settled_at`, in that order |
+| `timestamps.first_look_at` | Optional. Set when the screen wasn't watched from the input, only looked at after the act's helper returned. `first_reaction_at` is then an upper bound: don't read a slow response from it. Missing: the reaction was watched from the input. |
 | `settle` | `settled`, `not_settled` or `no_reaction` (then `first_reaction_at` is null) |
 | `outcome` | `exit`, `local`, `inert`, `hover_feedback`, `no_hover_feedback` |
 | `measure` | `settle_ms`, `grace_ms`, `check_ms`: how this act was timed |

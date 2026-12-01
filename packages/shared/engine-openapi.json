@@ -2831,6 +2831,13 @@
             "items": {
               "$ref": "#/components/schemas/CredentialName"
             }
+          },
+          "sequence": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FactActionStep"
+            }
           }
         },
         "required": [
@@ -2955,11 +2962,231 @@
             "items": {
               "$ref": "#/components/schemas/CredentialName"
             }
+          },
+          "sequence": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FactActionStepInput"
+            }
           }
         },
         "required": [
           "kind",
           "instruction",
+          "target",
+          "input"
+        ],
+        "additionalProperties": false
+      },
+      "FactActionStep": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActionKind"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scroll": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "up",
+                          "down",
+                          "left",
+                          "right"
+                        ]
+                      },
+                      "distance_px": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "direction",
+                      "distance_px"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wait_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "text",
+              "key",
+              "scroll"
+            ],
+            "additionalProperties": false
+          },
+          "credential_refs": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CredentialName"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "input",
+          "credential_refs"
+        ],
+        "additionalProperties": false
+      },
+      "FactActionStepInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActionKind"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scroll": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "up",
+                          "down",
+                          "left",
+                          "right"
+                        ]
+                      },
+                      "distance_px": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "direction",
+                      "distance_px"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wait_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "text",
+              "key",
+              "scroll"
+            ],
+            "additionalProperties": false
+          },
+          "credential_refs": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CredentialName"
+            }
+          }
+        },
+        "required": [
+          "kind",
           "target",
           "input"
         ],
@@ -2972,6 +3199,16 @@
             "$ref": "#/components/schemas/Timestamp"
           },
           "first_reaction_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_look_at": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Timestamp"

@@ -1,6 +1,16 @@
 // C2: the action fact, one before frame → act → settle → after frame, sent by the agent as a durable `action.fact`.
 import { describe, expect, it } from 'vitest';
-import { ActionFact, AgentMessage, DURABLE_AGENT_MESSAGES, PROTOCOL_VERSION, parseStrict, unknownKeys } from '../src/index.js';
+import {
+  ActionFact,
+  AgentMessage,
+  DURABLE_AGENT_MESSAGES,
+  FactAction,
+  factReplayActions,
+  PROTOCOL_VERSION,
+  parseStrict,
+  ReproStep,
+  unknownKeys,
+} from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 
 const ts = '2026-11-24T10:00:00.000Z';
@@ -86,5 +96,70 @@ describe('action fact (C2)', () => {
     const b = baseline as { image: object; delay_ms: number };
     expect(ActionFact.safeParse({ ...older, baseline: { ...b, delay_ms: 0 } }).success).toBe(false);
     expect(ActionFact.safeParse({ ...older, baseline: { ...b, image: { ...b.image, sha256: 'not-a-hash' } } }).success).toBe(false);
+  });
+
+  it('an act of several inputs lists them all, in order; the last is the action itself', () => {
+    const f = fact();
+    const input = { text: null, key: null, scroll: null };
+    const sequence = [
+      { kind: 'click', target: 'the status dropdown in the task form', input, credential_refs: [] },
+      { kind: 'click', target: "the option 'Done' in the open status dropdown", input, credential_refs: [] },
+    ];
+    const action = { ...(f.action as object), target: "the option 'Done' in the open status dropdown", sequence };
+    const parsed = parseStrict(ActionFact, { ...f, action });
+    expect(parsed.action.sequence?.map((s) => s.target)).toEqual([sequence[0]?.target, sequence[1]?.target]);
+    // Older facts have no sequence; an empty one or one that ends in another kind is refused.
+    expect(ActionFact.parse(f).action.sequence).toBeUndefined();
+    expect(ActionFact.safeParse({ ...f, action: { ...action, sequence: [] } }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, action: { ...action, sequence: [{ ...sequence[0], kind: 'key' }] } }).success).toBe(false);
+  });
+
+  it('typed text in a sequence step keeps credential references only, listed by name', () => {
+    const f = fact();
+    const tap = { kind: 'click', target: 'the Email field', input: { text: null, key: null, scroll: null } };
+    const typed = { kind: 'type', target: 'the Email field', input: { text: '{{cred:email}}', key: null, scroll: null } };
+    const action = { ...(f.action as object), kind: 'type', target: 'the Email field', input: typed.input, credential_refs: ['email'] };
+    expect(ActionFact.safeParse({ ...f, action: { ...action, sequence: [tap, typed] } }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, action: { ...action, sequence: [tap, { ...typed, credential_refs: ['email'] }] } }).success).toBe(
+      true,
+    );
+  });
+
+  it('a sequence becomes the recorded actions of a replay step, in order, located by description', () => {
+    const none = { text: null, key: null, scroll: null };
+    const a = FactAction.parse({
+      kind: 'type',
+      instruction: 'type the title',
+      target: 'the Title field',
+      input: { text: 'Hello', key: null, scroll: null },
+      sequence: [
+        { kind: 'click', target: 'the Title field', input: none },
+        { kind: 'type', target: 'the Title field', input: { text: 'Hello', key: null, scroll: null } },
+      ],
+    });
+    const actions = factReplayActions(a);
+    expect(actions?.map((x) => [x.action_type, x.locate_prompt, x.text, x.center])).toEqual([
+      ['Tap', 'the Title field', null, null],
+      ['Input', 'the Title field', 'Hello', null],
+    ]);
+    expect(
+      ReproStep.safeParse({ instruction: 'type the title', transition_id: null, expected_screen_id: null, trigger: true, actions }).success,
+    ).toBe(true);
+    // Without a sequence: the last input alone. A browser control has no recorded form.
+    const { sequence: _s, ...older } = a;
+    expect(factReplayActions(older)?.map((x) => x.action_type)).toEqual(['Input']);
+    expect(factReplayActions({ ...older, kind: 'browser_back', target: null })).toBeNull();
+  });
+
+  it('first_look_at marks a reaction seen only on a later look: an upper bound, never before the act', () => {
+    const f = fact();
+    const t = f.timestamps as Record<string, string>;
+    expect(t.first_reaction_at).toBeTruthy();
+    const look = { ...t, first_look_at: t.first_reaction_at };
+    expect(ActionFact.parse({ ...f, timestamps: look }).timestamps.first_look_at).toBe(t.first_reaction_at);
+    expect(ActionFact.safeParse({ ...f, timestamps: { ...t, first_look_at: null } }).success).toBe(true);
+    expect(ActionFact.safeParse({ ...f, timestamps: { ...t, first_look_at: '2026-11-24T09:00:00.000Z' } }).success).toBe(false);
+    // The reaction can't be later than the look that first showed it.
+    expect(ActionFact.safeParse({ ...f, timestamps: { ...t, first_look_at: t.acted_at } }).success).toBe(false);
   });
 });
