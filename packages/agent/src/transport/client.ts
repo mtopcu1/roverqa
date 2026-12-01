@@ -10,6 +10,7 @@ import {
   buildInfo,
   CloseCode,
   ControlMessage,
+  controlAccepts,
   DURABLE_CONTROL_MESSAGES,
   errorMessage,
   HEARTBEAT_MAX_MS,
@@ -119,6 +120,11 @@ export class ControlClient extends EventEmitter {
   private backoff: number;
   /** The highest seq control has acked. The backoff resets only when this moves (or nothing is pending). */
   private ackedSeq = 0;
+  /**
+   * The durable frame types the last welcome listed (`accepted_frames`); null = a control from before the list;
+   * undefined = no welcome yet (frames are buffered, and the next welcome drops what control won't take).
+   */
+  private accepted: readonly string[] | null | undefined = undefined;
   /** Control's last `reject` message: the reason a fatal close gives. */
   private rejection: string | null = null;
   private readonly rpcs = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
@@ -228,6 +234,11 @@ export class ControlClient extends EventEmitter {
         this.opts.outbox.setIdentity(frame.payload.agent_id, frame.payload.resume_token);
         // Everything control already stored is acked (and a wiped buffer renumbered after it); resend the rest in seq order.
         this.opts.outbox.resumeFrom(frame.payload.last_agent_seq);
+        // A frame type this control doesn't take (an older control) would close the connection on every resend.
+        this.accepted = frame.payload.accepted_frames ?? null;
+        const dropped = this.opts.outbox.dropWaiting((f) => !controlAccepts(f.type, this.accepted));
+        if (dropped.length > 0)
+          this.log('warn', `control does not take ${[...new Set(dropped)].join(', ')} frames: dropped ${dropped.length} waiting`);
         const pending = this.opts.outbox.pending(frame.payload.last_agent_seq);
         // A welcome alone is no progress: control may close again on the same frame (4006). Reset the backoff only
         // when control stored something new, or there is nothing to resend.
@@ -304,8 +315,12 @@ export class ControlClient extends EventEmitter {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
   }
 
-  /** Buffer a durable frame on disk and send it now if online. */
-  sendDurable<T extends DurableType>(type: T, payload: PayloadOf<T>): number {
+  /**
+   * Buffer a durable frame on disk and send it now if online. Returns its seq, or null when the frame is one the
+   * connected control doesn't take (`welcome.accepted_frames`): it is dropped, not buffered.
+   */
+  sendDurable<T extends DurableType>(type: T, payload: PayloadOf<T>): number | null {
+    if (this.accepted !== undefined && !controlAccepts(type, this.accepted)) return null;
     const frame = this.opts.outbox.enqueue(type, payload);
     if (this.online) this.sendRaw(frame);
     return frame.seq;

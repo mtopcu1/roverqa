@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildEngineOpenApi,
   ENGINE_API_PREFIX,
+  ENGINE_CAPABILITIES,
   ENGINE_CONTRACT_VERSION,
   ENGINE_ROUTES,
   EngineError,
@@ -40,6 +41,13 @@ describe('engine contract version (C8)', () => {
     expect(negotiateEngineContract(hello.supported_versions, answer.supported_versions)).toBe(answer.contract_version);
     expect(EngineHelloResponse.safeParse({ ...answer, contract_version: 7 }).success).toBe(false);
     expect(EngineHello.safeParse({ ...hello, supported_versions: [] }).success).toBe(false);
+  });
+
+  it('an engine with capabilities this build does not know still passes the hello; control reads the known ones', () => {
+    const answer = engineFixture('engine-hello-response') as Obj;
+    const parsed = EngineHelloResponse.parse({ ...answer, capabilities: ['leads', 'state_snapshots', 'verify_plans'] });
+    expect(parsed.capabilities).toEqual(['leads', 'verify_plans']);
+    expect(ENGINE_CAPABILITIES).toEqual(['action_facts', 'leads', 'verify_plans', 'verify_reports']);
   });
 
   it('health has its own states, lenient about unknown keys', () => {
@@ -77,7 +85,7 @@ describe('engine routes (C8)', () => {
   it('the engine document holds only what its routes reach, and every $ref resolves', () => {
     const doc = buildEngineOpenApi() as { components: { schemas: Record<string, unknown> } };
     const names = Object.keys(doc.components.schemas);
-    expect(names).toContain('RavePlan');
+    expect(names).toContain('VerifyPlan');
     expect(names).toContain('EngineError');
     expect(names).not.toContain('Settings');
     for (const r of new Set(JSON.stringify(doc).match(/"#\/components\/schemas\/[^"]+"/g) ?? [])) {

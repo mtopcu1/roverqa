@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { type ActionFact, DURABLE_AGENT_MESSAGES, OPTIONAL_AGENT_FRAMES } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame, OfflineError, wsUrlFor } from '../src/transport/client.js';
@@ -25,8 +26,20 @@ const hb = () => ({
   vision: null,
 });
 
-async function setup(opts: { token?: string; autoAck?: boolean; reconnect?: { initialMs: number; maxMs: number } } = {}) {
-  const control = await new MockControl({ autoAck: opts.autoAck ?? true }).start();
+async function setup(
+  opts: {
+    token?: string;
+    autoAck?: boolean;
+    reconnect?: { initialMs: number; maxMs: number };
+    acceptedFrames?: readonly string[];
+    legacy?: boolean;
+  } = {},
+) {
+  const control = await new MockControl({
+    autoAck: opts.autoAck ?? true,
+    ...(opts.acceptedFrames ? { acceptedFrames: opts.acceptedFrames } : {}),
+    ...(opts.legacy ? { legacy: true } : {}),
+  }).start();
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-buf-'));
   const outbox = new DurableOutbox(dir);
   const client = new ControlClient({
@@ -159,6 +172,62 @@ describe('control client', () => {
 });
 
 const shaOf = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex');
+
+/** The shared sample action fact: a frame type added after protocol 1, sent only to a control that lists it. */
+const fact = (): ActionFact =>
+  JSON.parse(readFileSync(new URL('../../shared/fixtures/engine/action-fact.json', import.meta.url), 'utf8')) as ActionFact;
+const job = 'job_test0001';
+/** One round-trip after the last frame, so its ack has been processed. */
+async function settle(control: MockControl, client: ControlClient) {
+  control.rpc['blob.missing'] = () => ({ missing: [] });
+  await client.rpc('blob.missing', { sha256: [] });
+}
+
+describe('version skew: frames added after protocol 1', () => {
+  it('sends them to a control that lists them', async () => {
+    const { control, client } = await setup();
+    await client.connect();
+    expect(client.sendDurable('action.fact', { fact: fact() })).toBe(1);
+    await control.waitFor(() => control.stored.size === 1);
+    expect(control.stored.get(1)?.type).toBe('action.fact');
+  });
+
+  it('keeps working against a control that does not list them: they are skipped, the rest flows gaplessly', async () => {
+    const accepted = DURABLE_AGENT_MESSAGES.filter((t) => !(OPTIONAL_AGENT_FRAMES as readonly string[]).includes(t));
+    const { control, client, outbox } = await setup({ acceptedFrames: accepted });
+    await client.connect();
+    expect(client.sendDurable('action.fact', { fact: fact() })).toBeNull();
+    expect(client.sendDurable('job.accepted', { job_id: job })).toBe(1);
+    await control.waitFor(() => control.stored.size === 1);
+    await settle(control, client);
+    expect(control.received.map((f) => f.type)).not.toContain('action.fact');
+    expect(outbox.pendingCount).toBe(0);
+    expect(control.invalid).toEqual([]);
+  });
+
+  it('does not wedge the outbox on an old control: frames buffered before the welcome are dropped and the rest renumbered', async () => {
+    const { control, client, outbox } = await setup({ legacy: true });
+    // Buffered while offline, before any welcome said what control takes.
+    client.sendDurable('job.accepted', { job_id: job });
+    client.sendDurable('action.fact', { fact: fact() });
+    client.sendDurable('job.status', { job_id: job, status: 'running', detail: null });
+    expect(outbox.pendingCount).toBe(3);
+    await client.connect();
+    await control.waitFor(() => control.stored.size === 2);
+    await settle(control, client);
+    expect([...control.stored.entries()].map(([seq, f]) => [seq, f.type])).toEqual([
+      [1, 'job.accepted'],
+      [2, 'job.status'],
+    ]);
+    expect(control.invalid).toEqual([]);
+    expect(control.hellos).toHaveLength(1);
+    expect(outbox.pendingCount).toBe(0);
+    // Later ones are not even buffered.
+    expect(client.sendDurable('action.fact', { fact: fact() })).toBeNull();
+    expect(client.sendDurable('job.status', { job_id: job, status: 'completed', detail: null })).toBe(3);
+    await control.waitFor(() => control.stored.size === 3);
+  });
+});
 
 describe('blob uploader', () => {
   it('uploads blobs added after a pass over an empty directory', async () => {

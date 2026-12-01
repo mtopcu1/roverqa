@@ -237,6 +237,26 @@ export class DurableOutbox {
     if (this.compact()) this.saveState();
   }
 
+  /**
+   * Drop the waiting frames `drop` picks (types the connected control doesn't take) and renumber the rest gaplessly
+   * after the acked seq, as control expects. Call after resumeFrom. Returns the dropped frames' types.
+   */
+  dropWaiting(drop: (frame: DurableFrame) => boolean): string[] {
+    const dropped = this.frames.filter((f) => drop(f.frame)).map((f) => f.frame.type);
+    if (dropped.length === 0) return [];
+    let seq = this.state.acked_seq;
+    this.frames = this.frames
+      .filter((f) => !drop(f.frame))
+      .map((f) => {
+        const frame = { ...f.frame, seq: ++seq } as DurableFrame;
+        return { frame, bytes: Buffer.byteLength(JSON.stringify(frame)) };
+      });
+    this.state.next_seq = seq + 1;
+    // As in resumeFrom: never save a state over a log that still has the old numbers.
+    if (this.compact()) this.saveState();
+    return dropped;
+  }
+
   /** Rewrite the log with only the unacked frames. False when that failed (the old log stays). */
   compact(): boolean {
     if (!this.tryWrite(this.logFile, this.frames.map((f) => `${JSON.stringify(f.frame)}\n`).join(''))) return false;
