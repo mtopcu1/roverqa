@@ -14,7 +14,7 @@ import {
   type VerifyPlan,
   type VerifyReport,
 } from '@roverqa/shared';
-import type { Verdict } from '../findings/repro-layers.js';
+import type { Verdict } from '../findings/pending-verdict.js';
 import type { ReproPlan } from '../findings/verification.js';
 import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
 import { sha256Hex } from '../util/ids.js';

@@ -20,13 +20,14 @@ import {
   type ReproAnalysisRequest,
   type ReproAnalysisResult,
   type ReproAttempt,
-  type RoundEndedRequest,
+  RoundEndedRequest,
+  SessionEnvironment,
   type VerifyAssignment,
   VerifyAttempt,
   VerifyPlan,
   VerifyReport,
 } from '@roverqa/shared';
-import type { Verdict } from '../findings/repro-layers.js';
+import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from '../findings/pending-verdict.js';
 import {
   layeredVerification,
   type ReproPlan,
@@ -49,6 +50,8 @@ type Row = RowOf<'engine_verifications'>;
 type JobRow = RowOf<'engine_verify_jobs'>;
 
 const OPEN = new Set(['planning', 'running']);
+/** What the target takes from the session the finding was seen in. */
+const SEEN = SessionEnvironment.pick({ viewport: true, build_id: true }).partial();
 const JOB_END: Partial<Record<Job['status'], RoundEndedRequest['job_end']>> = {
   completed: 'completed',
   failed: 'failed',
@@ -154,12 +157,11 @@ export class EngineVerification implements VerificationEngine {
   }
 
   verdict(findingId: string): Verdict | null {
-    const r = one<{ v: string | null }>(this.d.db, 'SELECT pending_verdict_json AS v FROM findings WHERE id = ?', findingId);
-    return r?.v ? (JSON.parse(r.v) as Verdict) : null;
+    return pendingVerdict(this.d.db, findingId);
   }
 
   clearVerdict(findingId: string): void {
-    this.d.db.prepare('UPDATE findings SET pending_verdict_json = NULL WHERE id = ?').run(findingId);
+    clearPendingVerdict(this.d.db, findingId);
   }
 
   stop(findingId: string, why: string): void {
@@ -230,7 +232,7 @@ export class EngineVerification implements VerificationEngine {
       next = await this.client.roundEnded(j.plan_id, {
         strategy: j.strategy,
         job_id: jobId,
-        job_end: j.job_end as RoundEndedRequest['job_end'],
+        job_end: RoundEndedRequest.shape.job_end.parse(j.job_end),
         ended_at: this.d.store.job(jobId).ended_at ?? this.now(),
       });
     } catch (e) {
@@ -337,7 +339,7 @@ export class EngineVerification implements VerificationEngine {
   }
 
   private setVerdict(findingId: string, v: Verdict): void {
-    this.d.db.prepare('UPDATE findings SET pending_verdict_json = ? WHERE id = ?').run(json(v), findingId);
+    setPendingVerdict(this.d.db, findingId, v);
   }
 
   private row(findingId: string): Row | undefined {
@@ -383,9 +385,8 @@ export class EngineVerification implements VerificationEngine {
       'SELECT environment_json FROM sessions WHERE id = ?',
       f.reported_session_id,
     );
-    const seen = env?.environment_json
-      ? (JSON.parse(env.environment_json) as { viewport?: VerifyPlan['target']['viewport']; build_id?: string | null })
-      : {};
+    const parsed = env?.environment_json ? SEEN.safeParse(JSON.parse(env.environment_json)) : null;
+    const seen = parsed?.success ? parsed.data : {};
     const url = t.app_mode === 'inside_agent' ? null : (t.instances?.[0]?.url ?? (t.ready.kind === 'url' ? t.ready.url : null));
     return {
       project_id: f.project_id,
