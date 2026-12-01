@@ -2,7 +2,7 @@
 # - control uses the deterministic hash embedder (no model download),
 # - a mock vision endpoint answers from e2e/scenario.json,
 # - a fake GitHub (e2e/fake-github/server.mjs) takes the issues control files; its port is published so the test can
-#   read them (GET /__issues). Control reaches it through ROVERQA_GITHUB_API_URL,
+#   read them (GET /__issues). Control reaches it through ROVERQA_GITHUB_API_URL (allowed by ROVERQA_TEST_MODE=1),
 # - the agent's brain is e2e/fake-brain/claude.mjs (a scripted MCP caller),
 # - the test starts the run itself (after subscribing to the live feed),
 # - two agents (deploy/two-agents.yml), each with its own TaskBoard; the mock vision keeps one script state per agent.
@@ -16,6 +16,8 @@ services:
     environment:
       ROVERQA_EMBEDDER: hash
       ROVERQA_GITHUB_API_URL: http://fake-github:8700
+      # Test stacks only: lets ROVERQA_GITHUB_API_URL point at the fake GitHub (packages/control/src/github/api-base.ts).
+      ROVERQA_TEST_MODE: "1"
     depends_on:
       fake-github:
         condition: service_healthy
