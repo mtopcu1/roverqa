@@ -10,23 +10,12 @@ import {
   type SubStep,
   type Timeouts,
 } from '@roverqa/shared';
-import type { BrowserAction } from '../explore/actions.js';
 import { type ChangeClass, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
-import {
-  type Expectation,
-  mayBeInvisible,
-  noReactionNote,
-  responseNote,
-  secondClickNote,
-  secondClickTarget,
-  verifyAct,
-} from '../explore/verify.js';
+import { type Expectation, noReactionNote, responseNote, secondClickNote, verifyAct } from '../explore/verify.js';
+import type { MappedSubSteps } from '../hands/dump.js';
+import { type ActOutcome, type BrowserAction, type PlannedAction, SharedHands, secondClickTarget } from '../hands/index.js';
 import { padRect, perceptualHash } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
-import type { MappedSubSteps } from '../runtime/dump.js';
-import type { ActOutcome } from '../runtime/hands.js';
-import { inputMoment, watchForChange } from '../runtime/response-probe.js';
-import { hostLoad } from '../util/load.js';
 import { checkSymptom } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import type { Shot, StepDraft, StepRecorder } from './steps.js';
@@ -111,7 +100,20 @@ interface Running extends ActRun {
 }
 
 export class ActPipeline {
-  constructor(private readonly d: ActPipelineDeps) {}
+  /** The hands discovery and the replayer share (hands/): act, first look, grace poll and timing. */
+  private readonly h: SharedHands;
+
+  constructor(private readonly d: ActPipelineDeps) {
+    this.h = new SharedHands({
+      port: d.hands,
+      graceMs: d.timeouts.grace_ms ?? 0,
+      now: () => d.now(),
+      sleep: (ms) => d.sleep(ms),
+      capture: () => d.capture(),
+      peek: () => d.peek(),
+      store: (shot) => d.store(shot),
+    });
+  }
 
   private get graceMs(): number {
     return this.d.timeouts.grace_ms ?? 0;
@@ -119,27 +121,22 @@ export class ActPipeline {
 
   /** Perform the act, wait out the grace period, and retry once with deep-locate when nothing visible changed. */
   async run(draft: StepDraft, req: ActRequest, before: CapturedShot): Promise<ActRun> {
-    const actOpts = { timeoutMs: this.d.timeouts.act_ms };
-    let actStart = this.d.now();
-    let outcome = req.browser
-      ? await this.browserAct(req.browser)
+    // A replay that breaks (an entry Midscene can't run any more) falls back to planning the edge's action once.
+    const action: PlannedAction = req.browser
+      ? { kind: 'browser', action: req.browser }
       : req.replay?.length
-        ? await this.d.hands.replay(req.replay, actOpts)
-        : await this.d.hands.act(req.instruction, actOpts);
-    // A replay that broke (an entry Midscene can't run any more) falls back to planning the edge's action once.
-    if (req.replay?.length && outcome.status === 'failed') {
-      actStart = this.d.now();
-      outcome = await this.d.hands.act(req.instruction, actOpts);
-    }
+        ? { kind: 'flow', entries: req.replay, fallback: req.instruction }
+        : { kind: 'instruction', text: req.instruction };
+    const acted = await this.h.act(action, { timeoutMs: this.d.timeouts.act_ms });
+    const outcome = acted.outcome;
     // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
     // idle after an action before it returns, and planShots below may call the vision model.
-    const actReturned = this.d.now();
-    const zero = inputMoment(outcome, actStart, actReturned);
+    const actReturned = acted.returnedAt;
+    const zero = acted.inputAt;
     if (outcome.mapped.tokens.calls) this.d.steps.usage(draft, 'plan', outcome.mapped.tokens, outcome.ms, outcome.mapped.tokens.calls);
     const planned = await this.d.planShots(draft, outcome.mapped, perceptualHash(before.png), 0);
     const actEnd = this.d.now();
-    if (this.d.timeouts.settle_ms > 0) await this.d.sleep(this.d.timeouts.settle_ms);
-    const after = await this.d.capture();
+    const after = await this.h.look(this.d.timeouts.settle_ms);
     const firstLook = this.d.now();
     const diff = pixelDiff(before.png, after.png);
     const r: Running = {
@@ -157,10 +154,8 @@ export class ActPipeline {
       quiet: null,
       firstTry: null,
     };
-    // Acts whose effect must show: not a hover, Escape or wait (may be invisible) and not a browser action (Back,
-    // resize: retrying one through Midscene would do something else). Only these are timed and retried.
-    const timed = !mayBeInvisible(req.instruction) && !req.browser;
-    if (!timed) return r;
+    // Acts whose effect must show (hands.isTimed): only these are timed and retried.
+    if (!this.h.isTimed(req.instruction, req.browser)) return r;
     if (r.change !== 'none') {
       // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
       // own vision calls, not the app's time).
@@ -181,15 +176,14 @@ export class ActPipeline {
     responseMs: number | null,
     graceUsed: boolean,
   ): ResponseTiming {
-    return {
+    return this.h.timing({
       reaction,
       response_ms: responseMs,
       grace_used: graceUsed,
       grace_ms: this.graceMs,
       check_ms: GRACE_CHECK_MS,
       slow_response_ms: r.slowMs,
-      host_load: hostLoad(),
-    };
+    });
   }
 
   /**
@@ -199,19 +193,17 @@ export class ActPipeline {
    */
   private async graceCheck(r: Running, before: Shot, zero: number, actEnd: number): Promise<void> {
     this.d.steps.count('grace_used');
-    const g = await watchForChange({
-      now: () => this.d.now(),
-      sleep: (ms) => this.d.sleep(ms),
-      frame: () => this.d.peek(),
-      changed: (f) => classifyChange(pixelDiff(before.png, f.png)) !== 'none',
+    const g = await this.h.watch({
+      before: before.png,
       zero,
       windowStart: actEnd,
       graceMs: this.graceMs,
+      checkMs: GRACE_CHECK_MS,
       lookFirst: false,
     });
     r.quiet = g.quiet ?? { png: r.after.png, ref: r.after.ref };
     if (!g.changed) return;
-    this.d.store(g.changed);
+    this.h.store(g.changed);
     r.after = { ...g.changed, ms: r.after.ms };
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
@@ -223,7 +215,8 @@ export class ActPipeline {
   private async retry(draft: StepDraft, r: Running, instruction: string, before: Shot): Promise<void> {
     r.retried = true;
     const firstAfter = r.quiet ?? { png: r.after.png, ref: r.after.ref };
-    const second = await this.d.hands.act(instruction, { timeoutMs: this.d.timeouts.act_ms, deepLocate: true });
+    const second = (await this.h.act({ kind: 'instruction', text: instruction, deepLocate: true }, { timeoutMs: this.d.timeouts.act_ms }))
+      .outcome;
     const offset = r.substeps.length;
     for (const sub of second.mapped.substeps) r.substeps.push({ ...sub, index: sub.index + offset });
     r.actMs += second.ms;
@@ -233,8 +226,7 @@ export class ActPipeline {
     r.passedThrough = [...r.passedThrough, ...more.passed];
     r.refHash = more.refHash;
     r.outcome = { ...second, mapped: { ...second.mapped, substeps: r.substeps } };
-    if (this.d.timeouts.settle_ms > 0) await this.d.sleep(this.d.timeouts.settle_ms);
-    r.after = await this.d.capture();
+    r.after = await this.h.look(this.d.timeouts.settle_ms);
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
     // Same element both times: the app ignored the first click for the whole grace period (second_click), or
@@ -292,43 +284,5 @@ export class ActPipeline {
       return { ...verification, note: v.verification.note ? `${n} ${v.verification.note}` : n };
     }
     return verification;
-  }
-
-  /** Run a browser action as one recorded sub-step. */
-  private async browserAct(a: BrowserAction): Promise<ActOutcome> {
-    const t0 = Date.now();
-    const perform = this.d.hands.browserAction?.bind(this.d.hands);
-    const r = perform
-      ? await perform(a).catch((e: Error) => ({ ok: false, detail: e.message.slice(0, 300) }))
-      : { ok: false, detail: 'browser actions are not available' };
-    const ms = Date.now() - t0;
-    const sub: SubStep = {
-      index: 0,
-      kind: 'action',
-      status: r.ok ? 'finished' : 'failed',
-      started_at: new Date(t0).toISOString(),
-      duration_ms: ms,
-      thought: null,
-      output: r.detail,
-      yaml_flow: null,
-      screenshot: null,
-      observation_id: null,
-      locate_prompt: null,
-      center: null,
-      rect: null,
-      action_type: a === 'back' ? 'GoBack' : 'Resize',
-      typed_text: null,
-      key_name: null,
-      scroll: null,
-      tokens: null,
-      error: r.ok ? null : r.detail,
-    };
-    return {
-      status: r.ok ? 'ok' : 'failed',
-      summary: r.ok ? r.detail : null,
-      error: r.ok ? null : r.detail,
-      mapped: { substeps: [sub], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
-      ms,
-    };
   }
 }

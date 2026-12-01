@@ -3,9 +3,9 @@
 import path from 'node:path';
 import type { AgentConfig, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
+import { BrowserHands } from './hands/browser.js';
 import type { ControlLink } from './host/link.js';
 import { type JobResult, JobRunner } from './job.js';
-import { BrowserHands } from './runtime/browser.js';
 import { BlobUploader } from './transport/blobs.js';
 import { ControlClient, type DurableControlFrame, type HeartbeatPayload, OfflineError } from './transport/client.js';
 import { DurableOutbox } from './transport/outbox.js';

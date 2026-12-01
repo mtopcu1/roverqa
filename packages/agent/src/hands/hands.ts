@@ -1,0 +1,380 @@
+// The hands both callers use (hands/index.ts has the interface): everything the explorer (host/act.ts) and the
+// replayer (repro/runner.ts) must do the same way on top of the browser port. Moved here from those two callers
+// without changing what they do; the fixes that make discovery and replay measure alike come after the move.
+import { GRACE_CHECK_MS, type ReplayAction, type ResponseTiming, type SetupAction, type SubStep } from '@roverqa/shared';
+import { classifyChange, pixelDiff } from '../explore/diff.js';
+import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import type { CredentialHands } from '../masking/index.js';
+import { hostLoad } from '../util/load.js';
+import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
+import { inputMoment, watchForChange } from './probe.js';
+import type { ReplayDriver } from './recorded.js';
+import { type BrowserAction, mayBeInvisible } from './timed.js';
+import type { Action, ActResult, Frame, Hands, Located, PlannedAction, PlannedResult, Shot, Watched, WatchSpec } from './types.js';
+
+/** A screen within this distance (64-bit dHash Hamming) of the expected one is that screen. */
+export const REPLAY_BREAK_DISTANCE = 12;
+
+/** Pointer actions: replayed at the located position of `locate_prompt`, never at the recorded one. */
+export const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDrop']);
+
+/** A located pointer action: what a second click clicks again. */
+export interface ClickTarget {
+  action: ReplayAction;
+  prompt: string;
+  center: [number, number];
+  rect: Located['rect'];
+}
+
+/** What a second click on the same element found. */
+export type ClickAgain =
+  /** The screen had changed before the second click: the first click's late response, in ms from `zero`. */
+  | { kind: 'changed'; responseMs: number }
+  /** Clicked again; the second click's response (null: no change within the grace period). */
+  | { kind: 'clicked'; responseMs: number | null }
+  /** The element wasn't found again where the first click hit it: no second click. */
+  | { kind: 'not_found' };
+
+export interface SharedHandsDeps<P extends BrowserPort = BrowserPort> {
+  /** The browser behind the credential seam (masking/hands.ts). */
+  port: CredentialHands<P>;
+  /** The grace period: how long a locate looks again, and a wait for a screen lasts. */
+  graceMs: number;
+  /** Clock and sleep for response times (tests pass fake ones that the sleep advances). */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Store a screenshot as a blob (ControlLink.putBlob). Without it nothing is stored. */
+  putBlob?: (sha256: string, png: Buffer, mime: string) => void;
+  /** Replace the default capture, look and store (the session host's own; tests pass fakes). */
+  capture?: () => Promise<Frame>;
+  peek?: () => Promise<Shot>;
+  store?: (shot: Shot) => void;
+  /** Host load (1-minute load average per CPU); default: this host's. */
+  hostLoad?: () => number;
+  isStopped?: () => boolean;
+}
+
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Is `p` on the element the first click hit (its rect; without one, within 24 px of where it was)? */
+function inRect(p: [number, number], r: Located['rect'], was: [number, number]): boolean {
+  if (r) return p[0] >= r.left && p[0] <= r.left + r.width && p[1] >= r.top && p[1] <= r.top + r.height;
+  return Math.hypot(p[0] - was[0], p[1] - was[1]) <= 24;
+}
+
+export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
+  constructor(private readonly d: SharedHandsDeps<P>) {}
+
+  get viewport(): { width: number; height: number } {
+    return this.d.port.viewport;
+  }
+
+  get port(): CredentialHands<P> {
+    return this.d.port;
+  }
+
+  now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
+  sleep(ms: number): Promise<void> {
+    return (this.d.sleep ?? realSleep)(ms);
+  }
+
+  private get graceMs(): number {
+    return this.d.graceMs;
+  }
+
+  private stopped(): boolean {
+    return this.d.isStopped?.() ?? false;
+  }
+
+  /** Locate a content description, looking again within the grace period (a list that is still loading). */
+  async locate(prompt: string, o: { withinMs?: number } = {}): Promise<Located | null> {
+    const within = o.withinMs ?? this.graceMs;
+    const t0 = this.now();
+    for (;;) {
+      const at = await this.d.port.locate(prompt);
+      const elapsed = this.now() - t0;
+      if (at || elapsed >= within || this.stopped()) return at;
+      await this.sleep(Math.min(GRACE_CHECK_MS * 2, within - elapsed));
+    }
+  }
+
+  act(a: PlannedAction, o: { timeoutMs: number }): Promise<PlannedResult>;
+  act(a: Action, o: { timeoutMs: number }): Promise<ActResult>;
+  async act(a: Action, o: { timeoutMs: number }): Promise<ActResult> {
+    const opts: ActOptions = { timeoutMs: o.timeoutMs };
+    switch (a.kind) {
+      case 'instruction': {
+        const startedAt = this.now();
+        const outcome = await this.d.port.act(a.text, a.deepLocate ? { ...opts, deepLocate: true } : opts);
+        return this.timed(outcome, startedAt);
+      }
+      case 'flow': {
+        let startedAt = this.now();
+        let outcome = await this.d.port.replay(a.entries, opts);
+        // A replay that broke (an entry Midscene can't run any more) falls back to planning the action once.
+        if (a.fallback !== null && outcome.status === 'failed') {
+          startedAt = this.now();
+          outcome = await this.d.port.act(a.fallback, opts);
+        }
+        return this.timed(outcome, startedAt);
+      }
+      case 'browser': {
+        const startedAt = this.now();
+        return this.timed(await this.browserAct(a.action), startedAt);
+      }
+      case 'scroll': {
+        const startedAt = this.now();
+        await this.d.port.scroll(a.direction, a.amount);
+        const returnedAt = this.now();
+        return { outcome: null, error: null, startedAt, inputAt: startedAt, returnedAt, located: null };
+      }
+      case 'recorded':
+        return this.recorded(a.action, a.locateWithinMs);
+    }
+  }
+
+  /** Response times count from the input, not from the end of the act: Midscene waits after an action before it returns. */
+  private timed(outcome: ActOutcome, startedAt: number): PlannedResult {
+    const returnedAt = this.now();
+    return {
+      outcome,
+      error: outcome.status === 'failed' ? (outcome.error ?? 'unknown') : null,
+      startedAt,
+      inputAt: inputMoment(outcome, startedAt, returnedAt),
+      returnedAt,
+      located: null,
+    };
+  }
+
+  private performer(): (a: ReplayAction) => Promise<void> {
+    const port = this.d.port as CredentialHands<P> & Partial<Pick<ReplayDriver, 'perform'>>;
+    if (typeof port.perform !== 'function') throw new Error('these hands cannot replay recorded actions (no browser page)');
+    return port.perform.bind(port);
+  }
+
+  /**
+   * One recorded action at the place its description is found now. Keys, waits and typing into the focused field
+   * need no locate; a scroll without a description scrolls the page. An error when the target isn't there.
+   */
+  private async recorded(a: ReplayAction, withinMs: number): Promise<ActResult> {
+    const perform = this.performer();
+    const startedAt = this.now();
+    const result = (error: string | null, inputAt: number, located: Located | null): ActResult => ({
+      outcome: null,
+      error,
+      startedAt,
+      inputAt,
+      returnedAt: this.now(),
+      located,
+    });
+    if (!a.locate_prompt) {
+      const inputAt = this.now();
+      await perform({ ...a, center: null, to: null });
+      return result(null, inputAt, null);
+    }
+    const at = await this.locate(a.locate_prompt, { withinMs });
+    if (!at) return result(`couldn't find ${JSON.stringify(a.locate_prompt)} on the screen`, this.now(), null);
+    let to: [number, number] | null = null;
+    if (a.action_type === 'DragAndDrop') {
+      const drop = await this.locate(a.to_locate_prompt!, { withinMs });
+      if (!drop) return result(`couldn't find ${JSON.stringify(a.to_locate_prompt)} on the screen`, this.now(), null);
+      to = drop.center;
+    }
+    const inputAt = this.now();
+    await perform({ ...a, center: at.center, to });
+    return result(null, inputAt, { center: at.center, rect: at.rect ?? null });
+  }
+
+  /** Run a browser action as one recorded sub-step. */
+  private async browserAct(a: BrowserAction): Promise<ActOutcome> {
+    const t0 = Date.now();
+    const perform = this.d.port.browserAction?.bind(this.d.port);
+    const r = perform
+      ? await perform(a).catch((e: Error) => ({ ok: false, detail: e.message.slice(0, 300) }))
+      : { ok: false, detail: 'browser actions are not available' };
+    const ms = Date.now() - t0;
+    const sub: SubStep = {
+      index: 0,
+      kind: 'action',
+      status: r.ok ? 'finished' : 'failed',
+      started_at: new Date(t0).toISOString(),
+      duration_ms: ms,
+      thought: null,
+      output: r.detail,
+      yaml_flow: null,
+      screenshot: null,
+      observation_id: null,
+      locate_prompt: null,
+      center: null,
+      rect: null,
+      action_type: a === 'back' ? 'GoBack' : 'Resize',
+      typed_text: null,
+      key_name: null,
+      scroll: null,
+      tokens: null,
+      error: r.ok ? null : r.detail,
+    };
+    return {
+      status: r.ok ? 'ok' : 'failed',
+      summary: r.ok ? r.detail : null,
+      error: r.ok ? null : r.detail,
+      mapped: { substeps: [sub], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+      ms,
+    };
+  }
+
+  /** A masked screenshot; `store` keeps it as a blob. `ms`: how long taking (and storing) it took, wall clock. */
+  async capture(o: { store?: boolean } = {}): Promise<Frame> {
+    if (o.store !== false && this.d.capture) return this.d.capture();
+    if (o.store === false && this.d.peek) return { ...(await this.d.peek()), ms: 0 };
+    const t0 = Date.now();
+    const { png, masked } = await this.d.port.maskedShot();
+    const shot = { png, ref: imageRefFor(png, { masked }) };
+    if (o.store !== false) this.store(shot);
+    return { ...shot, ms: Date.now() - t0 };
+  }
+
+  /** A masked screenshot kept in memory only: stored as a blob only if a report uses it (`store`). */
+  async peek(): Promise<Shot> {
+    if (this.d.peek) return this.d.peek();
+    const { png, ref } = await this.capture({ store: false });
+    return { png, ref };
+  }
+
+  store(shot: Shot): void {
+    if (this.d.store) this.d.store(shot);
+    else this.d.putBlob?.(shot.ref.sha256, shot.png, shot.ref.mime);
+  }
+
+  /** The first look after an act: wait the settle time, then capture (stored). */
+  async look(settleMs: number): Promise<Frame> {
+    if (settleMs > 0) await this.sleep(settleMs);
+    return this.capture();
+  }
+
+  /**
+   * The grace poll: compare the screen with `before` every `checkMs` (local pixel diffs, no vision calls) until it
+   * changes or `graceMs` from `windowStart` have passed. `raw` frames skip the credential mask (the replayer's
+   * measurement, unchanged by the move).
+   */
+  async watch(spec: WatchSpec & { raw?: boolean }): Promise<Watched> {
+    const frame = spec.raw
+      ? async (): Promise<Shot> => {
+          const png = await this.d.port.screenshot();
+          return { png, ref: imageRefFor(png) };
+        }
+      : () => this.peek();
+    const r = await watchForChange<Shot>({
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      frame,
+      changed: (f) => classifyChange(pixelDiff(spec.before, f.png)) !== 'none',
+      zero: spec.zero,
+      windowStart: spec.windowStart,
+      graceMs: spec.graceMs,
+      checkMs: spec.checkMs,
+      lookFirst: spec.lookFirst,
+    });
+    return { changed: r.changed, quiet: r.quiet, responseMs: r.responseMs };
+  }
+
+  /**
+   * Wait for a screen after a step (the agent's grace rule, docs/findings.md#slow-response-and-no-reaction): look
+   * every GRACE_CHECK_MS until the screen is `expected` (a recorded dHash), or, without one, until it changed from
+   * `before`; at most the grace period. Returns the last frame (masked, not stored).
+   */
+  async waitForScreen(before: Buffer | null, expected: string | null): Promise<Shot> {
+    const t0 = this.now();
+    for (;;) {
+      const frame = await this.peek();
+      const done = expected
+        ? hammingDistance(perceptualHash(frame.png), expected) <= REPLAY_BREAK_DISTANCE
+        : !before || classifyChange(pixelDiff(before, frame.png)) !== 'none';
+      const elapsed = this.now() - t0;
+      if (done || elapsed >= this.graceMs || this.stopped()) return frame;
+      await this.sleep(Math.min(GRACE_CHECK_MS, this.graceMs - elapsed));
+    }
+  }
+
+  /**
+   * A second click on the element the first click hit, as discovery's retry does, and its response. Only when the
+   * element is still as it was: a first click that was merely slow would be undone (a toggle) or repeated (a submit).
+   */
+  async clickAgain(t: ClickTarget, o: { before: Buffer; zero: number; graceMs: number; checkMs: number }): Promise<ClickAgain> {
+    const now = await this.d.port.screenshot();
+    const changed =
+      classifyChange(pixelDiff(o.before, now)) !== 'none' || (!!t.rect && classifyChange(pixelDiff(o.before, now, t.rect)) !== 'none');
+    if (changed) return { kind: 'changed', responseMs: Math.max(o.graceMs + 1, Math.round(this.now() - o.zero)) };
+    const at = await this.d.port.locate(t.prompt);
+    if (!at || !inRect(at.center, t.rect ?? null, t.center)) return { kind: 'not_found' };
+    const t0 = this.now();
+    await this.performer()({ ...t.action, center: at.center, to: null });
+    const w = await this.watch({
+      before: o.before,
+      zero: t0,
+      windowStart: t0,
+      graceMs: o.graceMs,
+      checkMs: o.checkMs,
+      lookFirst: true,
+      raw: true,
+    });
+    return { kind: 'clicked', responseMs: w.responseMs };
+  }
+
+  /** A response timing with this host's load. */
+  timing(t: Omit<ResponseTiming, 'host_load'>): ResponseTiming {
+    return { ...t, host_load: this.load() };
+  }
+
+  /** This host's load per CPU. */
+  load(): number {
+    return (this.d.hostLoad ?? hostLoad)();
+  }
+
+  /**
+   * Acts whose effect must show: not a hover, Escape or wait (may be invisible) and not a browser action (Back,
+   * resize: retrying one through Midscene would do something else). Only these are timed and retried.
+   */
+  isTimed(instruction: string, browser: BrowserAction | null): boolean {
+    return !mayBeInvisible(instruction) && !browser;
+  }
+
+  /** A repro setup action (wait, reload, scroll, act): performed as described, never replayed from a recording. */
+  async setup(a: SetupAction, o: { actMs: number }): Promise<string | null> {
+    const h = this.d.port;
+    switch (a.kind) {
+      case 'wait': {
+        // In short slices, so a stop doesn't wait out a long wait.
+        const end = Date.now() + (a.wait_ms ?? 0);
+        while (Date.now() < end) {
+          if (this.stopped()) return 'stopped';
+          await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
+        }
+        return null;
+      }
+      case 'reload': {
+        if (!h.browserAction) return 'these hands cannot reload the page';
+        const r = await h.browserAction('reload');
+        return r.ok ? null : r.detail;
+      }
+      case 'scroll':
+        await h.scroll(a.scroll?.direction ?? 'down', a.scroll?.to_end ? 'to_end' : 'page');
+        return null;
+      case 'act': {
+        const out = await h.act(a.instruction, { timeoutMs: o.actMs });
+        return out.status === 'failed' ? `setup step failed: ${out.error ?? 'unknown'}` : null;
+      }
+    }
+  }
+
+  stats(): VisionCallStats {
+    return this.d.port.stats();
+  }
+
+  close(ms?: number, log?: (msg: string) => void): Promise<void> {
+    return closeWithin(this.d.port, ms, log);
+  }
+}

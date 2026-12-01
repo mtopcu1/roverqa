@@ -5,7 +5,7 @@
 // (`maskAppText`: a search page that repeats the query, a profile that shows an API key, an error that echoes the
 // input, a vision answer about such a screen) is masked from MIN_MASKED_LENGTH on.
 import { CRED_REF_PATTERN, credRefNames, type ScreenDescription, substituteCredRefs } from '@roverqa/shared';
-import type { ActOutcome } from '../runtime/hands.js';
+import type { ActOutcome } from '../hands/port.js';
 
 export interface NamedValue {
   name: string;
