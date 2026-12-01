@@ -1,6 +1,6 @@
 // Fixture "Unusual behaviour" warnings: the contract's sample warning plus a second one, served and changed in memory
 // the way control answers listWarnings and warningAction.
-import { type ApiBody, Lead, type Warning, type WarningStatus } from '@roverqa/shared';
+import { Lead, type Warning, WarningActionRequest, WarningStatus } from '@roverqa/shared';
 import sample from '@roverqa/shared/fixtures/engine/lead.json';
 import { ApiRequestError } from './api.js';
 import type { FixtureHandlers } from './fixture-serve.js';
@@ -50,10 +50,10 @@ export function fixtureWarnings(projectId: () => string, now: () => number): Fix
   const warnings = sampleWarnings(projectId(), now());
   const find = (id: string | undefined) => warnings.find((w) => w.lead_id === id) ?? fail(404, 'not_found', `warning ${id} not found`);
   return {
-    listWarnings: (a) => ({ items: warnings.filter((w) => w.status === ((a.query?.status ?? 'open') as WarningStatus)) }),
+    listWarnings: (a) => ({ items: warnings.filter((w) => w.status === WarningStatus.catch('open').parse(a.query?.status)) }),
     warningAction: (a) => {
       const w = find(a.params?.lead_id);
-      const action = (a.body as ApiBody<'warningAction'>).action;
+      const { action } = WarningActionRequest.parse(a.body);
       if (w.status === 'promoted') {
         if (action === 'dismiss') fail(409, 'conflict', `warning ${w.lead_id} is filed already`);
         return w;

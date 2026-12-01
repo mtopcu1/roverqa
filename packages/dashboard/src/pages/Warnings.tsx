@@ -24,7 +24,7 @@ const MATCH: Record<string, string> = {
 export function WarningsPage() {
   const projectId = useProjectId();
   const [params, setParams] = useSearchParams();
-  const status = (TABS.find(([s]) => s === params.get('status'))?.[0] ?? 'open') as WarningStatus;
+  const status: WarningStatus = TABS.find(([s]) => s === params.get('status'))?.[0] ?? 'open';
   const q = useQ('listWarnings', projectId ? { params: { project_id: projectId }, query: { status } } : null);
   const items = q.data?.items ?? [];
   return (
