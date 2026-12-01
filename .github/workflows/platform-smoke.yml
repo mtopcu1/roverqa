@@ -150,11 +150,14 @@ jobs:
         run: |
           line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent | while read -r id' docs/quickstart.md)
           [ -n "$line" ] || { echo "::error::uninstall command not found in docs/quickstart.md"; exit 1; }
-          parent=$(dirname "$PWD")
+          # From a copy of the repo (deploy/.env included): the command deletes the folder it runs in, and the runner
+          # still needs the workspace. Both compose files set their project name, so the copy reaches the same stack.
+          mkdir -p "$RUNNER_TEMP/u" && cp -a . "$RUNNER_TEMP/u/roverqa" && cd "$RUNNER_TEMP/u/roverqa"
           echo "+ $line"
           bash -c "$line"
           [ -z "$(docker ps -aq --filter label=io.roverqa.kind=agent)" ]
-          [ ! -e "$parent/roverqa" ] && echo "repo removed"
+          [ -z "$(docker compose -p roverqa-inside ps -aq)" ] && [ -z "$(docker volume ls -q --filter label=com.docker.compose.project=roverqa-inside)" ]
+          [ ! -e "$RUNNER_TEMP/u/roverqa" ] && echo "stack, volumes and repo removed"
 
   macos:
     name: macos (zsh, BSD tools)
