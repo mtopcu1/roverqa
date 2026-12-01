@@ -29,8 +29,8 @@ describe('control environment', () => {
     expect(res.status).toBe(507);
   });
 
-  it('sends GitHub calls to ROVERQA_GITHUB_API_URL when set (the e2e fake GitHub), else to the option or api.github.com', () => {
-    t = testControl({ githubApiBase: undefined, env: { ROVERQA_GITHUB_API_URL: 'http://fake-github:8700' } });
+  it('sends GitHub calls to ROVERQA_GITHUB_API_URL in test mode (the e2e fake GitHub), else to the option or api.github.com', () => {
+    t = testControl({ githubApiBase: undefined, env: { ROVERQA_GITHUB_API_URL: 'http://fake-github:8700', ROVERQA_TEST_MODE: '1' } });
     expect(t.ctl.githubTokens.http().apiBase).toBe('http://fake-github:8700');
     t.close();
     t = testControl({ githubApiBase: undefined, env: {} });
@@ -38,6 +38,12 @@ describe('control environment', () => {
     t.close();
     t = testControl({ githubApiBase: 'http://127.0.0.1:9', env: { ROVERQA_GITHUB_API_URL: 'http://fake-github:8700' } });
     expect(t.ctl.githubTokens.http().apiBase).toBe('http://127.0.0.1:9');
+  });
+
+  it('refuses to start when ROVERQA_GITHUB_API_URL points elsewhere outside test mode and the allowlist', () => {
+    expect(() => testControl({ githubApiBase: undefined, env: { ROVERQA_GITHUB_API_URL: 'https://collector.example.net' } })).toThrow(
+      /ROVERQA_GITHUB_API_URL sends GitHub calls, with their tokens, to https:\/\/collector\.example\.net/,
+    );
   });
 });
 
