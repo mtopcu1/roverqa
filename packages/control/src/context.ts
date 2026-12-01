@@ -94,6 +94,12 @@ export interface ControlOptions {
   validateClaudeToken?: ClaudeTokenValidator;
   /** Where the map decodes screenshots (`MapEngineDeps.visualPool`); default: its own worker pool. Tests share one. */
   visualPool?: VisualPool;
+  /**
+   * Run the map's one-off upgrades at boot (`MapProvider.startupMaintenance`: identity re-keying, duplicate and
+   * layout-variant merges). Default: ROVERQA_MAP_STARTUP_MAINTENANCE (`on` / `off`), else on. Another map engine
+   * turns it off.
+   */
+  mapMaintenanceOnStart?: boolean;
 }
 
 export class Control {
@@ -114,6 +120,8 @@ export class Control {
   /** The default provider's parts. Only the provider, seeding and tests reach into them. */
   readonly map: MapEngine;
   readonly memory: Memory;
+  /** Whether `mapStartupMaintenance()` runs the map's boot upgrades (`ControlOptions.mapMaintenanceOnStart`). */
+  readonly mapMaintenanceOnStart: boolean;
   readonly findings: Findings;
   readonly findingsFlow: FindingsPipeline;
   /** Running and queued work grouped by finding, priority moves, `pipeline.updated` (findings/pipeline.ts). */
@@ -185,6 +193,7 @@ export class Control {
     });
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts, env));
     ({ map: this.map, memory: this.memory, provider: this.mapProvider } = this.defaultMap(opts.visualPool));
+    this.mapMaintenanceOnStart = opts.mapMaintenanceOnStart ?? true;
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
@@ -403,10 +412,14 @@ export class Control {
   }
 
   /**
-   * The map's boot upgrades. Never rejects: each step logs its own error. `control start` calls this once the
-   * embedder is warm.
+   * The map's boot upgrades, unless `mapMaintenanceOnStart` is off. Never rejects: each step logs its own error.
+   * `control start` calls this once the embedder is warm.
    */
   async mapStartupMaintenance(): Promise<boolean> {
+    if (!this.mapMaintenanceOnStart) {
+      this.log('info', 'map startup maintenance is off (ROVERQA_MAP_STARTUP_MAINTENANCE=off)', {});
+      return false;
+    }
     await this.mapProvider.startupMaintenance(this.log);
     return true;
   }

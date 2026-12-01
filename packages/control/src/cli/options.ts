@@ -38,7 +38,8 @@ function port(raw: string, source: string, Err: typeof StartupError): number {
 
 /**
  * Control options from (lowest to highest priority): defaults, the JSON config file (`--config`, or ROVERQA_CONFIG),
- * environment variables (ROVERQA_DATA_DIR, ROVERQA_PORT, ROVERQA_HOST, ROVERQA_PUBLIC_URL, ROVERQA_DASHBOARD_DIR),
+ * environment variables (ROVERQA_DATA_DIR, ROVERQA_PORT, ROVERQA_HOST, ROVERQA_PUBLIC_URL, ROVERQA_DASHBOARD_DIR,
+ * ROVERQA_EMBEDDER, ROVERQA_MAP_STARTUP_MAINTENANCE),
  * then flags.
  */
 export function controlOptions(values: Record<string, string | boolean | undefined>): ControlOptions {
@@ -68,6 +69,10 @@ export function controlOptions(values: Record<string, string | boolean | undefin
   const embedder = (values.embedder as string | undefined) ?? env.ROVERQA_EMBEDDER;
   if (embedder === 'hash') opts.embedder = new HashEmbedder();
   else if (embedder && embedder !== 'e5') throw new StartupError(`unknown embedder "${embedder}" (use e5 or hash)`);
+  const maintenance = env.ROVERQA_MAP_STARTUP_MAINTENANCE?.trim().toLowerCase();
+  if (maintenance === 'off') opts.mapMaintenanceOnStart = false;
+  else if (maintenance && maintenance !== 'on')
+    throw new StartupError(`ROVERQA_MAP_STARTUP_MAINTENANCE must be on or off, got "${env.ROVERQA_MAP_STARTUP_MAINTENANCE}"`);
   return opts;
 }
 

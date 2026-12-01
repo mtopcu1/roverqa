@@ -1,9 +1,10 @@
 // The map sits behind one interface (map/provider.ts): every consumer outside the map calls the MapProvider, and the
-// boot maintenance (re-keying, duplicate and layout-variant merges) runs through it.
+// boot maintenance (re-keying, duplicate and layout-variant merges) can be switched off for another engine.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { controlOptions } from '../src/cli/options.js';
 import { testControl } from './helpers/control.js';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -86,5 +87,24 @@ describe('map startup maintenance', () => {
     expect(log).toHaveBeenCalledWith('error', 'identity v3 cleanup failed', { error: 'Error: boom' });
     expect(s.upgrade).toHaveBeenCalledOnce();
     expect(s.layout).toHaveBeenCalledOnce();
+  });
+
+  it('is off with mapMaintenanceOnStart: false', async () => {
+    const t = control({ mapMaintenanceOnStart: false });
+    const s = steps(t);
+    expect(await t.ctl.mapStartupMaintenance()).toBe(false);
+    expect(s.merge).not.toHaveBeenCalled();
+    expect(s.upgrade).not.toHaveBeenCalled();
+    expect(s.layout).not.toHaveBeenCalled();
+  });
+
+  it('ROVERQA_MAP_STARTUP_MAINTENANCE sets it; anything but on/off is a setup error', () => {
+    expect(controlOptions({}).mapMaintenanceOnStart).toBeUndefined();
+    vi.stubEnv('ROVERQA_MAP_STARTUP_MAINTENANCE', 'off');
+    expect(controlOptions({}).mapMaintenanceOnStart).toBe(false);
+    vi.stubEnv('ROVERQA_MAP_STARTUP_MAINTENANCE', 'ON');
+    expect(controlOptions({}).mapMaintenanceOnStart).toBeUndefined();
+    vi.stubEnv('ROVERQA_MAP_STARTUP_MAINTENANCE', 'maybe');
+    expect(() => controlOptions({})).toThrow('ROVERQA_MAP_STARTUP_MAINTENANCE must be on or off, got "maybe"');
   });
 });

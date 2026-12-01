@@ -45,9 +45,37 @@ flowchart LR
 
 At boot, once the embedder is warm, control runs the map's one-off upgrades: identity v3 duplicate merges, identity key re-derivation, layout-variant merges ([screen-identity.md](screen-identity.md#existing-maps)). Each step logs its own error and the next still runs.
 
+| `ROVERQA_MAP_STARTUP_MAINTENANCE` | Effect |
+|---|---|
+| unset or `on` | Runs the upgrades (default) |
+| `off` | Skips them; control logs `map startup maintenance is off` |
+
+Turn it off when another engine owns the map: the default engine must not rewrite a map it no longer serves.
+
+1. Add this line to `deploy/.env`:
+
+   ```bash
+   ROVERQA_MAP_STARTUP_MAINTENANCE=off
+   ```
+
+2. Restart control (bash, in the repo; use the compose file you started with):
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d control
+   ```
+
+3. Check it works:
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml logs control | grep "map startup maintenance"
+   ```
+
+   You see `map startup maintenance is off`.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
+| `ROVERQA_MAP_STARTUP_MAINTENANCE must be on or off` at start | Set it to `on` or `off`, or unset it |
 | `map-provider.test.ts` lists a file that calls `ctl.map` or `memory.steering` | Call the matching `MapProvider` method instead; add one if it's missing |
 | A new RPC or route needs map data | Add a method to the matching part of `MapProvider` and implement it in `DefaultMapProvider` |

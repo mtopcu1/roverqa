@@ -99,7 +99,7 @@ export interface MapCoverage {
 export interface MapMaintenance {
   /**
    * The one-off upgrades control runs at boot (identity re-keying, duplicate and layout-variant merges). Each step
-   * logs and swallows its own error.
+   * logs and swallows its own error. Off when the `mapMaintenanceOnStart` option is false.
    */
   startupMaintenance(log: Log): Promise<void>;
   /** Merge screens the current identity rule says are the same (operator rebuild, `rebuild-map`). */
