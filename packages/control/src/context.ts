@@ -341,26 +341,7 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
-    this.healthDeps = {
-      db: this.db,
-      clock: this.clock,
-      settings: this.settings,
-      secrets: this.secrets,
-      embedder: this.embedder,
-      isConnected: (id) => this.hub.isConnected(id),
-      hostSlots: () => this.hostSlots(),
-      hosts: () => this.hosts.list(),
-      blobRoom: () => this.blobs.room(),
-      visionActive: () => this.runs.visionLoad(),
-      periodicFailures: () => this.periodic.failing(),
-      dataDir,
-      version: controlVersion(),
-      fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
-      validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin, env),
-      githubTokens: this.githubTokens,
-      engine: () => this.config.engine,
-      engineCheck: () => this.engine.check(),
-    };
+    this.healthDeps = this.healthDepsFor(opts, env, dataDir);
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
@@ -404,6 +385,31 @@ export class Control {
   }
 
   /** Online, not draining hosts and their free slots (the Hosts health row). */
+  /** What the health checks read (HealthService). */
+  private healthDepsFor(opts: ControlOptions, env: NodeJS.ProcessEnv, dataDir: string): HealthDeps {
+    return {
+      db: this.db,
+      clock: this.clock,
+      settings: this.settings,
+      secrets: this.secrets,
+      embedder: this.embedder,
+      isConnected: (id) => this.hub.isConnected(id),
+      hostSlots: () => this.hostSlots(),
+      hosts: () => this.hosts.list(),
+      blobRoom: () => this.blobs.room(),
+      visionActive: () => this.runs.visionLoad(),
+      periodicFailures: () => this.periodic.failing(),
+      dataDir,
+      version: controlVersion(),
+      fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+      validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin, env),
+      githubTokens: this.githubTokens,
+      engine: () => this.config.engine,
+      engineCheck: () => this.engine.check(),
+      warmPools: () => this.hostHub.warmPools.of(this.hosts.list()),
+    };
+  }
+
   private hostSlots(): { hosts: number; free: number } {
     const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
     return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };

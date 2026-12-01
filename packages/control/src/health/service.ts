@@ -4,6 +4,7 @@
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
+import type { EngineCheck } from '../engine/client.js';
 import type { EventBus } from '../events.js';
 import type { RawStore } from '../store/raw.js';
 import { one, upsert } from '../store/rows.js';
@@ -26,10 +27,11 @@ import {
   type VisionFacts,
   type VisionPaidProbe,
 } from './checks.js';
-import { checkEngine, type EngineCheckDeps } from './checks-engine.js';
+import { checkCapabilities, checkContract, checkEngine, checkPerception, type EngineCheckDeps } from './checks-engine.js';
+import { checkWarmPool, hasWarmPoolRow, type WarmPoolDeps } from './checks-warm.js';
 
 /** What the health checks read: every check's deps, the engine row's included. */
-export type HealthDeps = CheckDeps & EngineCheckDeps;
+export type HealthDeps = CheckDeps & EngineCheckDeps & WarmPoolDeps;
 
 /**
  * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
@@ -290,10 +292,30 @@ export class HealthService {
         .filter((p) => p.github)
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
       { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
-      // A disabled engine has no row: an install without one looks exactly as before.
-      ...(this.d.engine?.().enabled
-        ? [{ id: 'engine', kind: 'engine' as const, name: 'Engine', run: async () => checkEngine(this.d) }]
+      ...(hasWarmPoolRow(this.d)
+        ? [{ id: 'hosts:warm', kind: 'hosts' as const, name: 'Warm pool', run: () => checkWarmPool(this.d) }]
         : []),
+      // A disabled engine has no rows: an install without one looks exactly as before.
+      ...(this.d.engine?.().enabled ? this.engineDefs() : []),
+    ];
+  }
+
+  /** The engine row and its parts' rows. They share one probe: a run (or a row's Test) asks the engine once. */
+  private engineDefs(): CheckDef[] {
+    const probe = this.d.engineCheck;
+    let shared: Promise<EngineCheck> | null = null;
+    const d: EngineCheckDeps = probe ? { ...this.d, engineCheck: () => (shared ??= probe()) } : this.d;
+    const row = (id: string, name: string, run: (deps: EngineCheckDeps) => Promise<CheckResult>): CheckDef => ({
+      id,
+      kind: 'engine',
+      name,
+      run: () => run(d),
+    });
+    return [
+      row('engine', 'Engine', checkEngine),
+      row('engine:perception', 'Engine · perception', checkPerception),
+      row('engine:contract', 'Engine · contract', checkContract),
+      row('engine:capabilities', 'Engine · capabilities', checkCapabilities),
     ];
   }
 

@@ -38,7 +38,7 @@ import { defaultPersonas } from '../projects/default-personas.js';
 import { personaStats } from '../projects/persona-stats.js';
 import { findingsFromRows } from '../store/findings.js';
 import { all, one, type RowOf, runFromRow, sessionFromRow, stepFromRow, usageFromRow } from '../store/rows.js';
-import { capHandlers } from '../usage/http.js';
+import { capHandlers, engineCostHandlers } from '../usage/http.js';
 import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { Handlers, ReqContext } from './app.js';
@@ -508,6 +508,7 @@ export const handlers: Handlers = {
     return paginate(ctl, `SELECT * FROM usage_records${w.sql} ORDER BY at, id`, w.args, query, usageFromRow);
   },
   ...capHandlers,
+  ...engineCostHandlers,
   getUsageSummary: (ctl, { query }) => {
     if (Date.parse(query.to) <= Date.parse(query.from)) throw badRequest('`to` must be after `from`');
     const size = query.bucket === 'hour' ? 3600_000 : 86400_000;
