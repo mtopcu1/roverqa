@@ -12,6 +12,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
 import { FileIssueDialog, type FileIssueResult } from '../components/findings/FileIssueDialog.js';
+import { VerdictBanner, VerificationDetails, VerificationPending } from '../components/findings/VerificationReport.js';
 import { FindingWatch } from '../components/pipeline/WatchLink.js';
 import { FullPath } from '../components/repro/FullPath.js';
 import { FindingReason, PlainReason } from '../components/repro/PlainReason.js';
@@ -168,7 +169,7 @@ export function FindingsPage() {
               : 'Every confirmed and filed finding is already analysed.'}
           </div>
         )}
-        <div className="findings-grid">
+        <div className={`findings-grid ${findingId ? 'linked' : ''}`}>
           <Card className="finding-list" testId="finding-list">
             {shown.map((f) => (
               <FindingRow
@@ -322,8 +323,15 @@ function FindingDetail({
   // Direct path first (repro cause analysis): the layer's short path once one won. The full path (everything Rover did
   // up to the trigger) sits in a collapsed section, its steps that matter marked. Live repro screenshots belong to the
   // confirmation path only.
+  // An engine-verified finding: the engine's shortest steps are the direct path and its recording the full one, with
+  // the steps that matter marked, until a cause analysis finds a direct path of its own.
+  const verification = useQ('getFindingVerification', { params: { finding_id: f.id } }).data ?? null;
+  const report = verification?.report ?? null;
   const paths = reproPaths(f);
-  const direct = paths.short;
+  const engineDirect = !paths.short && report?.shortest_steps.length ? report.shortest_steps : null;
+  const direct = paths.short ?? engineDirect;
+  const engineFull = engineDirect && report?.full_path?.length ? report.full_path : null;
+  const fullPath = engineFull ? engineFull.map((s) => s.step) : paths.full;
   const stepsOf = (path: ReproStep[]) =>
     evidenceSteps(
       { ...f, repro_path: path },
@@ -333,13 +341,13 @@ function FindingDetail({
       },
     );
   const marksOf = (path: ReproStep[], full: boolean) =>
-    path.map((s) => ({
+    path.map((s, i) => ({
       role: s.role ? STEP_ROLE_LABEL[s.role] : '',
       relevance: s.relevance ?? null,
       reason: s.reason ?? null,
-      dim: full && !!direct && !s.relevance,
+      dim: full && !!direct && !(engineFull ? engineFull[i]?.in_shortest : s.relevance),
     }));
-  const steps = stepsOf(direct ?? paths.full);
+  const steps = stepsOf(direct ?? fullPath);
   const badge = reproBadge(f);
   const timing = responseRows(f);
   const analysis = f.repro_analysis ?? null;
@@ -373,6 +381,12 @@ function FindingDetail({
       <p className="meta status-line" data-testid="status-line">
         {status}
       </p>
+      {/* Verdict and cause first: on a phone they are what fits above the fold. */}
+      {report && verification ? (
+        <VerdictBanner report={report} strategies={verification.strategies} issue={f.issue} />
+      ) : (
+        verification && <VerificationPending verification={verification} />
+      )}
       <div className="stepper" data-testid="lifecycle">
         {lifecycle(f).map((s) => (
           <span key={s.key} className={`stage ${s.state === 'pending' ? 'pending' : s.state === 'current' ? `current ${s.tone}` : ''}`}>
@@ -421,20 +435,21 @@ function FindingDetail({
           {/direct path/.test(status) ? status : `Direct path not computed yet · ${status}`}
         </div>
       )}
-      {paths.full.length > 0 && (
+      {fullPath.length > 0 && (
         <FullPath
-          steps={paths.full.length}
+          steps={fullPath.length}
           note={direct ? 'Everything Rover did up to the trigger. Steps not needed for the bug are faded.' : undefined}
         >
           <EvidenceSteps
             findingId={f.id}
-            steps={direct ? stepsOf(paths.full) : steps}
+            steps={direct ? stepsOf(fullPath) : steps}
             url={api.blobUrl}
-            marks={analysis ? marksOf(paths.full, true) : undefined}
+            marks={analysis || engineFull ? marksOf(fullPath, true) : undefined}
           />
         </FullPath>
       )}
       {analysis && analysis.hypotheses.length > 0 && <ReproLog analysis={analysis} projectId={projectId} />}
+      {verification && verification.state !== 'none' && <VerificationDetails verification={verification} />}
 
       <div className="checks">
         <div className="check">
@@ -516,47 +531,28 @@ function FindingDetail({
       <ErrorNote error={action.error} />
       {/* Only actions the current status allows; otherwise the reason, as text. */}
       <FindingReason finding={f} />
-      <div className="row" style={{ marginTop: 12 }}>
-        {f.issue ? (
-          <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="open-issue">
-            Open issue #{f.issue.number}
-          </a>
-        ) : (
-          allowed.file &&
-          (project_ && !project_.github ? (
-            // No repository to file to: say how to connect one instead of letting the click fail.
-            <span className="row file-issue-off" data-testid="file-issue-disabled">
-              <button type="button" className="btn primary" disabled aria-describedby="file-issue-hint">
-                Create GitHub issue
-              </button>
-              <span id="file-issue-hint" className="meta">
-                <Link to="/settings/github">Connect a GitHub repository in Settings</Link> to file issues
-              </span>
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="btn primary"
-              disabled={fileIssue.isPending || action.isPending || !project_}
-              aria-busy={fileIssue.isPending}
-              data-testid="file-issue"
-              onClick={file}
-            >
-              {fileIssue.isPending ? (
-                <>
-                  <span className="spinner" aria-hidden /> Creating issue…
-                </>
-              ) : (
-                'Create GitHub issue'
-              )}
+      <div className="row finding-actions">
+        {/* Open issue (or Create issue) and Re-run: pinned to the bottom of the window on a phone. */}
+        <div className="finding-actions-pin" data-testid="finding-actions-pin">
+          <IssueAction
+            finding={f}
+            canFile={allowed.file}
+            noRepo={!!project_ && !project_.github}
+            pending={fileIssue.isPending}
+            disabled={fileIssue.isPending || action.isPending || !project_}
+            onFile={file}
+          />
+          {allowed.retry && (
+            <button type="button" className="btn" disabled={action.isPending} onClick={() => act('retry_repro')}>
+              Re-run repro
             </button>
-          ))
-        )}
+          )}
+        </div>
         <ReproPdfButton
           api={api}
           finding={f}
           steps={steps}
-          appendix={fullPathAppendix(f, direct ?? paths.full)}
+          appendix={fullPathAppendix(f, direct ?? fullPath)}
           cover={{
             area: screen?.identity_key.area ?? null,
             screen: screen?.name ?? null,
@@ -572,11 +568,6 @@ function FindingDetail({
             onClick={() => act('unmerge')}
           >
             Unmerge
-          </button>
-        )}
-        {allowed.retry && (
-          <button type="button" className="btn" disabled={action.isPending} onClick={() => act('retry_repro')}>
-            Re-run repro
           </button>
         )}
         {allowed.knownLimit && (
@@ -616,5 +607,53 @@ function KindBadge({ finding }: { finding: Pick<FindingSummary, 'kind' | 'timing
     <span className="kind-badge" data-testid="kind-badge" data-kind={finding.kind}>
       <Badge tone={k.tone}>{k.label}</Badge>
     </span>
+  );
+}
+
+/** Open the finding's issue, or create it when its status allows filing (or say how to connect a repository). */
+function IssueAction({
+  finding: f,
+  canFile,
+  noRepo,
+  pending,
+  disabled,
+  onFile,
+}: {
+  finding: Finding;
+  canFile: boolean;
+  noRepo: boolean;
+  pending: boolean;
+  disabled: boolean;
+  onFile: () => void;
+}) {
+  if (f.issue)
+    return (
+      <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="open-issue">
+        Open issue #{f.issue.number}
+      </a>
+    );
+  if (!canFile) return null;
+  // No repository to file to: say how to connect one instead of letting the click fail.
+  if (noRepo)
+    return (
+      <span className="row file-issue-off" data-testid="file-issue-disabled">
+        <button type="button" className="btn primary" disabled aria-describedby="file-issue-hint">
+          Create GitHub issue
+        </button>
+        <span id="file-issue-hint" className="meta">
+          <Link to="/settings/github">Connect a GitHub repository in Settings</Link> to file issues
+        </span>
+      </span>
+    );
+  return (
+    <button type="button" className="btn primary" disabled={disabled} aria-busy={pending} data-testid="file-issue" onClick={onFile}>
+      {pending ? (
+        <>
+          <span className="spinner" aria-hidden /> Creating issue…
+        </>
+      ) : (
+        'Create GitHub issue'
+      )}
+    </button>
   );
 }
