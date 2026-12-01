@@ -154,6 +154,8 @@ describe('the API view', () => {
       updated_at: null,
       shipped: [],
       shipped_error: 'no engine is enabled',
+      disabled_rules: ['l-overlap'],
+      enabled_rules: [],
       user_rules: [],
       intuition: { enabled: false, app_behaviour: '' },
       sync: { state: 'no_engine', engine_version: null, attempts: 0, error: null, last_tried_at: null },

@@ -2,6 +2,7 @@
 // they have done, the project's own rules, the intuition judge, and whether the engine has the latest settings.
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
+import { RuleId } from '../engine/lead.js';
 import { checkRulesetChoices, IntuitionSettings, RulesetChoices, RuleTestResult, ShippedRule, UserRule } from '../engine/ruleset.js';
 
 /** A rule is flagged noisy once this share (or more) of its judged hits were false alarms. */
@@ -72,6 +73,9 @@ export const ProjectRuleset = named(
     shipped: z.array(ShippedRuleView),
     /** Why the shipped rules are missing; null when they are listed. */
     shipped_error: z.string().nullable(),
+    /** The switches as saved, also for rules the engine doesn't list now: send them back with a save. */
+    disabled_rules: z.array(RuleId),
+    enabled_rules: z.array(RuleId),
     user_rules: z.array(UserRuleView),
     intuition: IntuitionSettings,
     sync: RulesetSync,
