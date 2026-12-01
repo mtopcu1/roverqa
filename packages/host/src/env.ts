@@ -26,6 +26,13 @@ const Env = z.object({
       .pipe(z.number().int().min(64, 'must be at least 64 (MB)').max(65_536, 'must be at most 65536 (MB)')),
   ),
   ROVERQA_SELF_CONTAINER: optional(z.string()),
+  ROVERQA_WARM_APPS: optional(
+    z
+      .string()
+      .regex(/^\d+$/, 'must be a whole number (0 turns warm containers off)')
+      .transform(Number)
+      .pipe(z.number().int().max(16, 'must be at most 16')),
+  ),
 });
 
 export interface HostEnv {
@@ -39,6 +46,8 @@ export interface HostEnv {
   agentShmMb: number;
   /** Fallback for this supervisor's own container id when /proc doesn't show it. */
   selfContainer: string | null;
+  /** Warm single-use app containers per project (default 1; 0 = off). */
+  warmApps: number;
 }
 
 /** Throws an Error naming every bad variable. */
@@ -56,5 +65,6 @@ export function parseEnv(source: Record<string, string | undefined>): HostEnv {
     agentNetwork: env.ROVERQA_AGENT_NETWORK ?? null,
     agentShmMb: env.ROVERQA_AGENT_SHM_MB ?? 1024,
     selfContainer: env.ROVERQA_SELF_CONTAINER ?? null,
+    warmApps: env.ROVERQA_WARM_APPS ?? 1,
   };
 }
