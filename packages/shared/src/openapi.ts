@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { API_ROUTES, type RouteDef } from './api.js';
 import { registry } from './common.js';
-import { ENGINE_ROUTES } from './engine/routes.js';
+import { ENGINE_ROUTES, type EngineRouteDef } from './engine/routes.js';
 import { ENGINE_CONTRACT_HEADER, ENGINE_CONTRACT_VERSION } from './engine/service.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 
@@ -109,8 +109,11 @@ function paramList(obj: z.ZodObject | undefined, where: 'path' | 'query'): Json[
   });
 }
 
+/** A route of either table; the tag is the only difference. */
+type AnyRoute = RouteDef | EngineRouteDef;
+
 interface DocSpec {
-  routes: readonly RouteDef[];
+  routes: readonly AnyRoute[];
   /** Component name of the body every error answer carries. */
   error: string;
   /** Keep only the components the routes (and the error body) reach. Off for the control API: it lists them all. */
@@ -133,7 +136,7 @@ function reachable(schemas: Record<string, Json>, roots: string[]): Set<string> 
 function buildDoc({ routes, error, prune }: DocSpec): { paths: Record<string, Record<string, Json>>; schemas: Record<string, Json> } {
   // Name every body/response schema first so the components pass can $ref them.
   const reg = localRegistry();
-  const names = new Map<RouteDef, { body?: string; response?: string }>();
+  const names = new Map<AnyRoute, { body?: string; response?: string }>();
   for (const r of routes) {
     names.set(r, {
       body: r.body ? ensureNamed(reg, r.body, `${cap(r.operationId)}Body`) : undefined,

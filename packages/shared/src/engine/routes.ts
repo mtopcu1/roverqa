@@ -65,6 +65,9 @@ export const PlanNextStep = named(
 );
 export type PlanNextStep = z.infer<typeof PlanNextStep>;
 
+/** A control API route shape, tagged `engine`: the engine's routes are not control's. */
+export type EngineRouteDef = Omit<RouteDef, 'tag'> & { tag: 'engine' };
+
 const Ok = named('EngineOk', z.object({ ok: z.literal(true) }));
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;
 const planParams = z.object({ plan_id: id('ravePlan') });
@@ -141,4 +144,4 @@ export const ENGINE_ROUTES = [
     params: planParams,
     response: RaveReport,
   },
-] as const satisfies readonly RouteDef[];
+] as const satisfies readonly EngineRouteDef[];

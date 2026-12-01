@@ -273,8 +273,7 @@ export interface RouteDef {
     | 'events'
     | 'hosts'
     | 'agent-transport'
-    | 'host-transport'
-    | 'engine';
+    | 'host-transport';
   params?: z.ZodObject;
   query?: z.ZodObject;
   body?: z.ZodType;
