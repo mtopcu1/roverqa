@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentMessage,
   DURABLE_AGENT_MESSAGES,
+  FindingVerification,
+  getRoute,
   PROTOCOL_VERSION,
   parseStrict,
   unknownKeys,
@@ -144,5 +146,48 @@ describe('verification report (C6)', () => {
       payload: { attempt: report().attempts[0] },
     };
     expect(AgentMessage.parse(frame).type).toBe('verify.attempt');
+  });
+
+  it('an attempt may say how many steps it got through; older attempts without it parse', () => {
+    const a = report().attempts[0] as Obj;
+    expect(VerifyAttempt.parse({ ...a, steps_reached: 3 }).steps_reached).toBe(3);
+    expect(VerifyAttempt.parse({ ...a, steps_reached: null }).steps_reached).toBeNull();
+    expect(VerifyAttempt.parse(a).steps_reached).toBeUndefined();
+    expect(VerifyAttempt.safeParse({ ...a, steps_reached: -1 }).success).toBe(false);
+  });
+});
+
+describe("a finding's verification (getFindingVerification)", () => {
+  const plan = engineFixture('verify-plan') as Obj & { strategies: Obj[] };
+  const done = () => ({
+    finding_id: 'fnd_lead0001',
+    state: 'done',
+    plan_id: 'plan-lead0001a',
+    strategies: plan.strategies,
+    report: report(),
+    error: null,
+    updated_at: '2026-11-24T10:21:00.000Z',
+  });
+
+  it('carries the planned strategies in order and the engine report', () => {
+    const v = FindingVerification.parse(done());
+    expect(v.strategies.map((s) => s.kind)).toEqual(plan.strategies.map((s) => s.kind));
+    expect(v.report?.verdict).toBe('reproduced');
+  });
+
+  it('a finding the engine did not verify reads state none, without plan or report', () => {
+    const none = { finding_id: 'fnd_lead0001', state: 'none', plan_id: null, strategies: [], report: null, error: null, updated_at: null };
+    expect(FindingVerification.parse(none).state).toBe('none');
+  });
+
+  it('a report that breaks the contract does not pass as a verification', () => {
+    const r = report();
+    expect(FindingVerification.safeParse({ ...done(), report: { ...r, verdict: 'not_reproduced' } }).success).toBe(false);
+    expect(FindingVerification.safeParse({ ...done(), state: 'decided' }).success).toBe(false);
+  });
+
+  it('is a control route under the finding', () => {
+    const route = getRoute('getFindingVerification');
+    expect([route.method, route.path]).toEqual(['get', '/api/v1/findings/{finding_id}/verification']);
   });
 });

@@ -177,6 +177,7 @@ export interface TableRows {
     dismiss_tried_at: string | null;
     run_id: string | null;
     screen_id: string | null;
+    group_key: string | null;
   };
   engine_map_state: {
     project_id: string;

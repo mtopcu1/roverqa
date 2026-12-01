@@ -3125,6 +3125,48 @@
         }
       }
     },
+    "/api/v1/findings/{finding_id}/verification": {
+      "get": {
+        "operationId": "getFindingVerification",
+        "summary": "The finding's verification by the engine: its state, the planned strategies in order and the engine's report (verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The finding's verification by the engine: its state, the planned strategies in order and the engine's report (verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingVerification"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/findings/{finding_id}/repro.pdf": {
       "get": {
         "operationId": "getFindingReproPdf",
@@ -12419,6 +12461,81 @@
           "discovery"
         ],
         "additionalProperties": false
+      },
+      "FindingVerification": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FindingVerificationState"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strategies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerifyStrategy"
+            }
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifyReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "finding_id",
+          "state",
+          "plan_id",
+          "strategies",
+          "report",
+          "error",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "FindingVerificationState": {
+        "type": "string",
+        "enum": [
+          "none",
+          "planning",
+          "running",
+          "done",
+          "failed",
+          "stopped"
+        ]
       },
       "FleetEntry": {
         "type": "object",

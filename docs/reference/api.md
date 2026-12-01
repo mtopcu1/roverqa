@@ -51,6 +51,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/findings/{finding_id}` | session or API token | `getFinding` | Get a finding |
 | `POST` | `/api/v1/findings/{finding_id}/actions` | session or API token | `findingAction` | User action on a finding |
 | `GET` | `/api/v1/findings/{finding_id}/repro.pdf` | session or API token | `getFindingReproPdf` | The repro as one PDF: a cover page and one page per step with its screenshot (cached by evidence hash) |
+| `GET` | `/api/v1/findings/{finding_id}/verification` | session or API token | `getFindingVerification` | The finding's verification by the engine: its state, the planned strategies in order and the engine's report (verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it |
 | `GET` | `/api/v1/health` | none | `getHealth` | Liveness, version and protocol version |
 | `GET` | `/api/v1/health/checks` | session or API token | `getHealthChecks` | Latest result of every system health check (re-run every 60 s) |
 | `POST` | `/api/v1/health/run` | session or API token | `runHealthChecks` | Run all health checks now, or one (check_id), and return the report |

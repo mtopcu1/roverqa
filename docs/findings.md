@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-01
 ---
 
 # Findings and GitHub issues
@@ -29,7 +29,7 @@ flowchart LR
 | Stage | What Rover does |
 |---|---|
 | Gate | Asks the vision model one yes/no question about the symptom, and checks the last click really did something. A missed click never becomes a finding. A click that gets no reaction at all is the exception ([below](#slow-response-and-no-reaction)). A bug reported a few steps late (after a scroll or a second look) is moved back to the step where it first showed. |
-| Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
+| Dedupe | Before any repro: the same trigger screen, the same kind of effect (symptom kind and trigger step) and the same symptom = the same bug. The bug is verified once; every report of it counts as an occurrence. The engine's leads are merged the same way: a lead of the same rule on the same screen as an open finding, or about the same symptom an agent reported, is another sighting of it. A merged finding stays in the list as **Merged into "X"**; **Unmerge** takes it out and verifies it on its own. |
 | Repro | Tries the shortest path first, then longer ones, then the full recorded path, 3 attempts each on a reset app ([below](#shortest-repro-path)). A static symptom counts when it shows at the end of the path, even if it was already there before the last step. |
 | Issue | Screenshots go to an evidence branch in your repo; the issue links them. Steps are trimmed to the ones that matter. |
 | Inconclusive | No attempt got to the bug (a lost job, a broken path, the wrong screen, stuck at sign-in, no route). That says nothing about the bug: Rover shows the reason and tries again later. To act now, use **Re-run repro** or **Dismiss** on the finding. On the Map it is under **Not reproduced**. |
