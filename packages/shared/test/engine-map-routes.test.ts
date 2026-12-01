@@ -11,6 +11,7 @@ import {
   EngineMapState,
   EngineSteering,
   EngineSteeringRequest,
+  MapSnapshot,
   STEER_SOURCES,
 } from '../src/index.js';
 
@@ -61,6 +62,10 @@ describe('engine map routes', () => {
     };
     expect(EngineMapState.parse(state)).toEqual(state);
     expect(EngineMapState.safeParse({ ...state, start_screen_id: undefined }).success).toBe(false);
+    // Who derives the map is control's to say to the dashboard, not the engine's: dropped here.
+    expect(EngineMapState.parse({ ...state, derived_by: 'engine' })).toEqual(state);
+    expect(MapSnapshot.parse({ ...state, derived_by: 'engine' }).derived_by).toBe('engine');
+    expect(MapSnapshot.parse(state).derived_by).toBeUndefined();
   });
 
   it('identify defaults the predicted screen to none', () => {

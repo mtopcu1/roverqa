@@ -2,6 +2,7 @@
 // flows, uncertain pairs. A full recompute = replay observations in order through the matcher, then apply corrections.
 import { z } from 'zod';
 import { ImageRef, id, named, Timestamp } from '../common.js';
+import { Claim } from './usage.js';
 
 /** Closed vocabulary for screen_kind; a closed list made descriptions stable (spike S0 §4). */
 export const SCREEN_KINDS = [
@@ -319,3 +320,23 @@ export const UncertainPair = named(
   }),
 );
 export type UncertainPair = z.infer<typeof UncertainPair>;
+
+export const MapSnapshot = named(
+  'MapSnapshot',
+  z.object({
+    project_id: id('project'),
+    map_version: z.number().int().nonnegative(),
+    derivation: Derivation.nullable(),
+    screens: z.array(Screen),
+    transitions: z.array(Transition),
+    flows: z.array(Flow),
+    open_uncertain_pairs: z.number().int().nonnegative(),
+    active_claims: z.array(Claim),
+    /**
+     * Who derives this map: `control` (its matcher; Re-run matching and map edits work) or `engine` (the engine
+     * serves it; control can't rebuild or edit it). Missing from an older control, which always derives it itself.
+     */
+    derived_by: z.enum(['control', 'engine']).optional(),
+  }),
+);
+export type MapSnapshot = z.infer<typeof MapSnapshot>;

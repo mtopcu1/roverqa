@@ -29,7 +29,17 @@ import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from 
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
-import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
+import {
+  Derivation,
+  Flow,
+  MapCorrection,
+  MapSnapshot,
+  Screen,
+  ScreenMember,
+  ScreenObservation,
+  Transition,
+  UncertainPair,
+} from './model/map.js';
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import {
   BrainCheck,
@@ -42,7 +52,7 @@ import {
   UsageCapTrip,
   VisionHealth,
 } from './model/settings.js';
-import { Claim, UsageRecord, UsageSummary } from './model/usage.js';
+import { UsageRecord, UsageSummary } from './model/usage.js';
 import { Warning, WarningActionRequest, WarningList, WarningStatus } from './model/warnings.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
@@ -136,21 +146,6 @@ export type CodeDiscovery = z.infer<typeof CodeDiscovery>;
 
 export const RunDetail = named('RunDetail', z.object({ run: Run, jobs: z.array(Job), sessions: z.array(AgentSession) }));
 export type RunDetail = z.infer<typeof RunDetail>;
-
-export const MapSnapshot = named(
-  'MapSnapshot',
-  z.object({
-    project_id: id('project'),
-    map_version: z.number().int().nonnegative(),
-    derivation: Derivation.nullable(),
-    screens: z.array(Screen),
-    transitions: z.array(Transition),
-    flows: z.array(Flow),
-    open_uncertain_pairs: z.number().int().nonnegative(),
-    active_claims: z.array(Claim),
-  }),
-);
-export type MapSnapshot = z.infer<typeof MapSnapshot>;
 
 export const ObservationView = named('ObservationView', z.object({ observation: ScreenObservation, member: ScreenMember.nullable() }));
 export type ObservationView = z.infer<typeof ObservationView>;
