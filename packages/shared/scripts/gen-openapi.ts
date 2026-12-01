@@ -1,7 +1,7 @@
 // Writes openapi.json (control API) and engine-openapi.json (engine API) from the zod route tables. Run: pnpm --filter @roverqa/shared gen:openapi
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-// From the package index, as the up-to-date tests read it: every named schema is registered.
+// The package entry, as the openapi test reads it: every named schema is registered, routed or not.
 import { buildEngineOpenApi, buildOpenApi } from '../src/index.js';
 
 for (const [file, build] of [

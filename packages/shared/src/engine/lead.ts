@@ -16,6 +16,8 @@ export const ORACLE_LAYERS = ['ruleset', 'app_vs_itself', 'intuition'] as const;
 export const OracleLayer = named('OracleLayer', z.enum(ORACLE_LAYERS));
 export type OracleLayer = z.infer<typeof OracleLayer>;
 
+const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'expected a #rrggbb colour');
+
 /** A rule id: the shipped ruleset's (`r-count`, `p-undo`) or a user's own. */
 export const RuleId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'expected a rule id');
 
@@ -90,6 +92,10 @@ export const BeforeState = named(
 );
 export type BeforeState = z.infer<typeof BeforeState>;
 
+/** The text and background colours a contrast measurement compared. */
+export const MeasuredColors = named('MeasuredColors', z.object({ foreground: HexColor, background: HexColor }));
+export type MeasuredColors = z.infer<typeof MeasuredColors>;
+
 /**
  * `suspect`: goes to verification on its own (ruleset and intuition leads). `warning`: the app did something else
  * than it usually does (app_vs_itself); shown, verified only once a user promotes it. Missing = from the layer.
@@ -131,6 +137,8 @@ export const Lead = named(
           metric: Code,
           value: z.union([z.number(), z.string(), z.boolean()]).nullable(),
           unit: z.string().nullable(),
+          /** Contrast measurements: the two colours measured (`#rrggbb`). Missing = not a colour measurement. */
+          colors: MeasuredColors.nullable().optional(),
         }),
       }),
       /** Blob refs of the frames that show it (before and after the action, any others in order) and the act's timings. */

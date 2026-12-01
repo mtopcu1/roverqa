@@ -110,7 +110,7 @@ A possible bug an engine found in action facts (`Lead`, id an `EngineId`). It ri
 | `promoted_at` | When a user promoted the warning |
 | `severity` | `S1`–`S4`, or null when not judged |
 | `before` | The state before the act, below |
-| `expected` / `observed` | The effect expected, the effect seen, and one measurement (`metric`, `value`, `unit`) |
+| `expected` / `observed` | The effect expected, the effect seen, and one measurement (`metric`, `value`, `unit`; for a contrast measurement also `colors`: the `foreground` and `background` measured, `#rrggbb`) |
 | `evidence` | Before and after frames, extra frames, the act's `timings` |
 | `confidence` | `score` 0–1 and a `reason_code` (a code, optionally with a value: `identity_match:0.82`) |
 | `oracle` | Which layer raised it, below |
@@ -176,6 +176,7 @@ The agent gets the plan in `job.assign` as `verify: { plan, strategy }` and repo
 | Attempt field | Meaning |
 |---|---|
 | `reached_trigger`, `outcome` | Whether the trigger was reached, and `reproduced`, `not_reproduced` or `inconclusive` |
+| `steps_reached` | Optional. Steps of setup, path and trigger done before the attempt ended; all of them when it reached the trigger. The dashboard shows it per attempt |
 | `near_miss` | Optional. A `not_reproduced` attempt whose effect was close to the lead's; the engine may probe that strategy once more |
 | `observed` | Conditions checked, the trigger's `fact_id`, its `element` identity and `timings` |
 | `reason_code`, `reason_code_raw` | Why an inconclusive attempt couldn't decide; an unknown code reads `error` and is kept raw |
@@ -274,9 +275,10 @@ Control uses a feature only when the engine lists its capability:
 | `effects` | Serves what a session's acts did (`GET /sessions/{session_id}/effects`) |
 | `elements` | Serves a screen's elements and one element ([View routes](#view-routes)). Only read along with `map`. |
 | `revisits` | Serves a screen's revisits ([View routes](#view-routes)). Only read along with `map`. |
+| `usage` | Reports what it spent on a project (`GET /usage`): the CPU time of its perception |
 | `ruleset` | Lists its shipped rules, takes a project's ruleset settings and tries a user rule ([Ruleset routes](#ruleset-routes)) |
 
-`EngineHealth.status` is `ok`, `degraded` or `down`. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
+`EngineHealth.status` is `ok`, `degraded` or `down`. `EngineHealth.components` (optional) lists the engine's parts, each with its own `name`, `status`, `detail` and `metric`: control shows `perception` as a health row of its own. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
 ## Routes
 
@@ -290,6 +292,7 @@ Control uses a feature only when the engine lists its capability:
 | POST | `/engine/v1/plans/{plan_id}/attempts` | `VerifyAttempt` → `{ ok: true }` |
 | POST | `/engine/v1/plans/{plan_id}/rounds` | `RoundEndedRequest` → `PlanNextStep`: run another strategy, or done with the report |
 | GET | `/engine/v1/plans/{plan_id}/report` | → `VerifyReport` |
+| GET | `/engine/v1/usage` | `project_id`, `from`, `to` → `EngineUsage`: perception CPU time and frames read in the window (`usage` capability) |
 
 A job that vanished ends its round with `job_end: lost`, which never counts as "not reproduced".
 
@@ -421,6 +424,7 @@ While an engine with the `leads` capability is enabled, control reads each proje
 - **Order.** Control handles leads in the order the engine serves them.
 - **Suspects.** A lead that goes to verification (a `ruleset` or `intuition` suspect, or a promoted warning) becomes a `SuspectReport` with `lead` set. It is reported on the session and step of the fact it is about, and goes through the same path as an agent's suspect: gate, dedupe, triage, verification. Its frames are the evidence. The oracle's verdict is its symptom check, and `gate.facts` holds the fact. A lead without a severity is stored as `S3`.
 - **Cap per run and screen.** At most `engine_lead_suspects_per_screen` leads (a project setting, default 5) become suspects per run and screen. The run is the run of the job the lead's fact came from, and the screen is the lead's `before.screen_id`. A lead past the cap is stored as `capped`, with a note, and is not verified. Control logs `engine leads capped for a screen in a run` once per run and screen. A warning a user files is never capped. Change the cap in **Settings → Agents & hosts → Slots kept for verification**.
+- **One finding per lead group.** A lead whose group (screen, rule and measured metric; for a change also the element) already has an open finding becomes a sighting of that finding, with no verification of its own. Sightings don't count toward the cap. See [Dedupe](findings.md#dedupe-and-known-limits).
 - **Warnings.** An open `app_vs_itself` lead is stored with status `warning` and is never verified. The dashboard lists it under **Unusual behaviour** (`listWarnings`). **File it** (`warningAction` `file`) calls `POST /leads/{lead_id}/promote` and handles the promoted copy like any lead, so it becomes a suspect. When the engine is unreachable, the call fails with `503` and the warning stays open. The engine reports a promotion made elsewhere as `status: promoted`.
 - **Dismissed.** A dismissed lead is stored and nothing else happens. A warning a user dismisses (`warningAction` `dismiss`) stays dismissed in control when the engine serves it again, until a user files it. Control tells an engine with `warning_dismiss` at once (`POST /leads/{lead_id}/dismiss`). A failed call is kept on the warning (`Warning.dismissal`: `failed`, the attempts and the error) and tried again on the leads poll, after 10 s, doubling up to an hour. Without the capability the dismissal stays `pending` with the reason, and is sent once the engine offers it. Dismissing again tries again now. An engine that serves the lead dismissed counts as told.
 - **Same lead again.** Control stores every lead by its id and derives the finding id from it, so reading a lead twice makes one finding. A lead that is already a finding stays with the findings flow.

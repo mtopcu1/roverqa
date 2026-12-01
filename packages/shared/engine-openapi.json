@@ -197,6 +197,68 @@
         }
       }
     },
+    "/engine/v1/usage": {
+      "get": {
+        "operationId": "engineUsage",
+        "summary": "What the engine spent on a project in a time window",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the engine spent on a project in a time window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineUsage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/engine/v1/plans": {
       "post": {
         "operationId": "engineCreatePlan",
@@ -2863,6 +2925,13 @@
           },
           "checked_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "components": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineHealthComponent"
+            }
           }
         },
         "required": [
@@ -2871,6 +2940,38 @@
           "engine_version",
           "detail",
           "checked_at"
+        ],
+        "additionalProperties": false
+      },
+      "EngineHealthComponent": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EngineHealthState"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "detail"
         ],
         "additionalProperties": false
       },
@@ -2933,7 +3034,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, ruleset. Others are ignored."
+            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset. Others are ignored."
           }
         },
         "required": [
@@ -3512,6 +3613,48 @@
           "element_id",
           "fact_id",
           "why"
+        ],
+        "additionalProperties": false
+      },
+      "EngineUsage": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "to": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "perception": {
+            "type": "object",
+            "properties": {
+              "cpu_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "frames": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "cpu_ms",
+              "frames"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "project_id",
+          "from",
+          "to",
+          "perception"
         ],
         "additionalProperties": false
       },
@@ -4682,6 +4825,16 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "colors": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MeasuredColors"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -4865,6 +5018,16 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "colors": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MeasuredColors"
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   }
                 },
@@ -5150,6 +5313,24 @@
             "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
           }
         ]
+      },
+      "MeasuredColors": {
+        "type": "object",
+        "properties": {
+          "foreground": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "background": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "required": [
+          "foreground",
+          "background"
+        ],
+        "additionalProperties": false
       },
       "OracleLayer": {
         "type": "string",
@@ -6226,6 +6407,16 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "colors": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MeasuredColors"
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   }
                 },
@@ -7466,6 +7657,18 @@
           },
           "reached_trigger": {
             "type": "boolean"
+          },
+          "steps_reached": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "outcome": {
             "type": "string",

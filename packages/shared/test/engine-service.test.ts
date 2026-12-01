@@ -59,6 +59,7 @@ describe('engine contract version (C8)', () => {
       'effects',
       'elements',
       'revisits',
+      'usage',
       'ruleset',
     ]);
   });
