@@ -16,6 +16,11 @@ export const Agent = named(
     current_job_id: id('job').nullable(),
     last_heartbeat_at: Timestamp.nullable(),
     created_at: Timestamp,
+    /**
+     * A single-use agent (one job, in a container a host started) whose container is gone: it never comes back. Kept
+     * for history, not counted among the fleet's agents. Missing or null: not finished.
+     */
+    finished_at: Timestamp.nullable().optional(),
   }),
 );
 export type Agent = z.infer<typeof Agent>;
