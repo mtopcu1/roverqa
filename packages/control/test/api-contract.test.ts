@@ -684,6 +684,19 @@ describe('API contract', () => {
     await op('warningAction', `/api/v1/projects/${P}/warnings/led_nope/actions`, { body: { action: 'file' }, expect: 404 });
   });
 
+  it('engine views: empty and not available without an engine; unknown ids are a 404', async () => {
+    const off = { available: false, unavailable: 'disabled', items: [] };
+    expect(await op('listSessionEffects', '/api/v1/sessions/ses_run1a1/effects')).toEqual(off);
+    await op('listSessionEffects', '/api/v1/sessions/ses_nothere1/effects', { expect: 404 });
+    const screen = (await op('getMap', `/api/v1/projects/${P}/map`)).screens[0].id;
+    expect(await op('listScreenElements', `/api/v1/screens/${screen}/elements`)).toEqual(off);
+    await op('listScreenElements', '/api/v1/screens/scr_nothere1/elements', { expect: 404 });
+    expect(await op('listScreenRevisits', `/api/v1/screens/${screen}/revisits`)).toEqual(off);
+    await op('getElement', `/api/v1/projects/${P}/elements/el_1`, { expect: 503 });
+    await op('getElement', '/api/v1/projects/prj_nope/elements/el_1', { expect: 404 });
+    await op('getScreenRevisit', `/api/v1/screens/${screen}/revisits/rv_1`, { expect: 503 });
+  });
+
   it('covers every route in API_ROUTES', () => {
     covered.add('agentWebSocket'); // agent-ws.test.ts
     const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));

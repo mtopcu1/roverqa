@@ -83,6 +83,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/projects/{project_id}/credentials` | session or API token | `listCredentials` | List credential names and metadata (never values) |
 | `DELETE` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `deleteCredential` | Delete a credential |
 | `PUT` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `putCredential` | Set a test credential value (write-only) |
+| `GET` | `/api/v1/projects/{project_id}/elements/{element_id}` | session or API token | `getElement` | One element: identity and where each part comes from, uses, similar elements, learned patterns, deviations |
 | `GET` | `/api/v1/projects/{project_id}/events` | session or API token | `streamEvents` | Live feed (Server-Sent Events). Each event data is a LiveEvent. |
 | `GET` | `/api/v1/projects/{project_id}/findings` | session or API token | `listFindings` | Findings, newest first, without their repro paths (getFinding has them) |
 | `POST` | `/api/v1/projects/{project_id}/findings/{finding_id}/priority` | session or API token | `setFindingPriority` | Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow |
@@ -109,6 +110,10 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/runs/{run_id}/metrics` | session or API token | `getRunMetrics` | Stored metrics of a run (latest snapshot; computed and stored now if there is none yet) |
 | `POST` | `/api/v1/runs/{run_id}/stop` | session or API token | `stopRun` | Graceful stop of all jobs in the run |
 | `GET` | `/api/v1/screens/{screen_id}` | session or API token | `getScreen` | Screen details with observations |
+| `GET` | `/api/v1/screens/{screen_id}/elements` | session or API token | `listScreenElements` | The elements the engine knows on a screen (empty, not available, unless the engine serves the map and elements) |
+| `GET` | `/api/v1/screens/{screen_id}/revisits` | session or API token | `listScreenRevisits` | A screen's revisits, newest first (empty, not available, unless the engine serves the map and revisits) |
+| `GET` | `/api/v1/screens/{screen_id}/revisits/{revisit_id}` | session or API token | `getScreenRevisit` | One revisit: the last visit and this one side by side, with what changed and the earlier act that explains it |
+| `GET` | `/api/v1/sessions/{session_id}/effects` | session or API token | `listSessionEffects` | What the session's acts did on the screen, from the engine (empty, not available, without one) |
 | `GET` | `/api/v1/sessions/{session_id}/steps` | session or API token | `listSessionSteps` | Steps of a session in seq order (replay and live feed backfill) |
 | `GET` | `/api/v1/settings` | session or API token | `getSettings` | Global settings |
 | `PATCH` | `/api/v1/settings` | session or API token | `updateSettings` | Update global settings: a true partial update (objects deep-merged, arrays replaced only when given) |
