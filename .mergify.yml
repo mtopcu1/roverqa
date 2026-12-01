@@ -21,6 +21,7 @@ queue_rules:
       - -label=needs-maintainer-review
       - -draft
       - check-success=check
+      - check-success=gates
       - check-success=private-terms
       - check-success=pr-title
       # CodeQL reports neutral when nothing it scans changed (lockfile-only PRs): that counts as passed.
@@ -29,6 +30,7 @@ queue_rules:
           - check-neutral=CodeQL
     merge_conditions:
       - check-success=check
+      - check-success=gates
       - check-success=e2e
     merge_method: squash
     # Squash commit = `<PR title> (#<number>)`, a blank line, the PR body; no Co-authored-by or other trailers.
@@ -50,6 +52,7 @@ queue_rules:
       - -label=needs-maintainer-review
       - -draft
       - check-success=check
+      - check-success=gates
       - check-success=private-terms
       - check-success=pr-title
       # CodeQL reports neutral when nothing it scans changed (lockfile-only PRs): that counts as passed.
@@ -58,6 +61,7 @@ queue_rules:
           - check-neutral=CodeQL
     merge_conditions:
       - check-success=check
+      - check-success=gates
       - check-success=e2e
     merge_method: squash
     # Squash commit = `<PR title> (#<number>)`, a blank line, the PR body; no Co-authored-by or other trailers.
