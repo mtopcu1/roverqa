@@ -64,6 +64,8 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 | `required variable ROVERQA_ADMIN_PASSWORD is missing` | Create `deploy/.env` from `deploy/.env.example` ([quickstart](quickstart.md) step 3). |
 | `required variable ROVER_VISION_BASE_URL is missing a value` (or `ROVER_VISION_MODEL`) | Fill in `ROVER_VISION_BASE_URL` and `ROVER_VISION_MODEL` in `deploy/.env`. |
 | `port is already allocated` | Set `ROVERQA_PORT=<FREE_PORT>` or `TASKBOARD_PORT=<FREE_PORT>` in `deploy/.env`. |
+| Windows: `/usr/bin/env: 'node\r': No such file or directory` or `exec /usr/local/bin/roverqa-agent-entrypoint: no such file or directory` | The clone has Windows line endings. Fix: [troubleshooting on macOS and Windows](quickstart.md#troubleshooting-on-macos-and-windows). |
+| macOS or Windows: containers stop with exit code `137` | Docker Desktop's memory limit is too low: [set up Docker](quickstart.md#set-up-docker-first). |
 | Agent restarts with `no ROVERQA_AGENT_TOKEN and no token file` | `bootstrap` didn't finish: `docker compose -f deploy/docker-compose.yml logs bootstrap`. |
 | Agent exits with `run: agent config (<FILE>): <FIELD>: <PROBLEM>` | The `--config` file is missing, isn't valid JSON, or has a wrong value. Fix the field it names. Without `--config`, the same message names the `ROVERQA_*` variables instead. |
 | `data dir <DIR> is in use by another control process` | Another control already runs on that data dir (a second `docker compose` project, or a service plus a manual start). Stop the other one: `docker ps --filter name=control`. |
