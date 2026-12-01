@@ -14,6 +14,7 @@ import type { Findings } from './findings.js';
 import { ReproLayers, type ReproLayersDeps, setupPath, type Verdict } from './repro-layers.js';
 import { phashLookup } from './repro-plan.js';
 import { responseCheck } from './timing.js';
+import { type VerificationReport, verificationReport } from './verification-report.js';
 
 export type ReproPlan = NonNullable<JobAssignment['repro']>;
 
@@ -43,6 +44,8 @@ export interface VerificationEngine {
   stop(findingId: string, why: string): void;
   /** Jobs of the engine that ended while nobody handled their end (a restart): control hands them to `onJob` again. */
   unhandledJobs(): { job_id: string; finding_id: string }[];
+  /** What every view shows of a finding's verification (the issue, its labels, the repro PDF): one path, one round. */
+  report(f: Finding): VerificationReport;
 }
 
 /** What control gives an engine. */
@@ -151,6 +154,10 @@ export class LayeredVerification implements VerificationEngine {
       const status = this.d.jobs.status(r.job_id);
       return status !== null && TERMINAL_JOB.has(status);
     });
+  }
+
+  report(f: Finding): VerificationReport {
+    return verificationReport(f);
   }
 }
 

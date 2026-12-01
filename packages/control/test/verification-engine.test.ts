@@ -6,6 +6,7 @@ import type { Finding, Job, SuspectReport } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Verdict } from '../src/findings/repro-layers.js';
 import { LayeredVerification, type ReproPlan, type VerificationEngine, type VerificationEngineDeps } from '../src/findings/verification.js';
+import { verificationReport } from '../src/findings/verification-report.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures, seedParents } from './helpers/env.js';
@@ -82,6 +83,9 @@ class FakeEngine implements VerificationEngine {
   }
   unhandledJobs() {
     return [];
+  }
+  report(f: Finding) {
+    return verificationReport(f);
   }
 }
 

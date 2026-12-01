@@ -216,6 +216,7 @@ export class Control {
       readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
       project: (id) => this.store.project(id),
       publicUrl: () => this.config.public_url,
+      report: (f) => this.findingsFlow.engine.report(f),
     });
     this.findingsFlow = new FindingsPipeline({
       db: this.db,
@@ -343,8 +344,8 @@ export class Control {
       github: this.githubTokens,
       readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
       now: () => this.clock.now(),
-      reproPdf: (f) =>
-        this.reproPdf.render(f).catch((e: unknown) => {
+      reproPdf: (f, report) =>
+        this.reproPdf.render(f, report).catch((e: unknown) => {
           this.log('warn', 'repro PDF failed; filing the issue without it', { finding: f.id, error: String(e) });
           throw e;
         }),

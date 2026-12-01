@@ -564,8 +564,9 @@ export class FindingsPipeline implements FindingsFlow {
     const f = this.f.get(id);
     if (f.status !== 'confirmed') throw new ControlError('conflict', `finding ${id} is ${f.status}; only confirmed findings can be filed`);
     const project: ProjectConfig = this.d.store.project(f.project_id);
-    // The filer shows the verified short path when there is one, else only the steps that changed something (F16).
-    const link = await this.d.filer.file(project, f, note, issueContext(this.d.db, project, f));
+    // The filer shows the engine's report: the verified short path when there is one, else only the steps that
+    // changed something (F16), and the round that confirmed the finding.
+    const link = await this.d.filer.file(project, f, note, { ...issueContext(this.d.db, project, f), report: this.engine.report(f) });
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
   }
@@ -576,7 +577,7 @@ export class FindingsPipeline implements FindingsFlow {
     if (f.status !== 'filed' || !f.issue) return;
     const project = this.d.store.project(f.project_id);
     if (!project.github) return;
-    const link = await this.d.filer.updateRepro(project, f, issueContext(this.d.db, project, f));
+    const link = await this.d.filer.updateRepro(project, f, { ...issueContext(this.d.db, project, f), report: this.engine.report(f) });
     if (link) this.f.patch(id, { issue: link });
   }
 
