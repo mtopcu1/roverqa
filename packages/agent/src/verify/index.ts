@@ -1,5 +1,5 @@
 // Entry point for verification jobs (JobAssignment.verify): the engine's plan, one strategy, replayed by VerifyRunner.
-import type { JobAssignment, VerifyAssignment } from '@roverqa/shared';
+import type { InfraError, JobAssignment, VerifyAssignment } from '@roverqa/shared';
 import type { ResetFn } from '../app-reset.js';
 import type { BrowserPort } from '../hands/port.js';
 import type { ControlLink } from '../host/link.js';
@@ -14,7 +14,7 @@ export interface VerifyJobDeps {
   assignment: JobAssignment;
   link: ControlLink;
   agentId: string | null;
-  /** The job's outage guard: an outage ends the job `failed`. */
+  /** The job's outage guard: a refusal or an outage ends the job `blocked`. */
   vision: VisionOutageGuard;
   makeHands: (vision: VisionOutageGuard) => Promise<BrowserPort>;
   resetApp?: ResetFn | undefined;
@@ -30,7 +30,14 @@ export function isVerifyJob(a: JobAssignment): a is JobAssignment & { verify: Ve
 export async function runVerifyJob(
   deps: VerifyJobDeps,
   isStopped: () => boolean,
-): Promise<{ status: 'completed' | 'failed' | 'cancelled'; detail: string; sessions: 0; brain: null; steps: 0 }> {
+): Promise<{
+  status: 'completed' | 'failed' | 'cancelled' | 'blocked';
+  detail: string;
+  infra?: InfraError;
+  sessions: 0;
+  brain: null;
+  steps: 0;
+}> {
   const a = deps.assignment;
   if (!isVerifyJob(a)) throw new Error('not a verification job');
   const env = deps.env ?? process.env;
@@ -47,7 +54,9 @@ export async function runVerifyJob(
     ...(deps.log ? { log: deps.log } : {}),
     isStopped,
     ending: () => deps.vision.down,
+    blockedBy: () => deps.vision.infra,
+    refusal: () => deps.vision.last,
   });
   const r = await runner.run();
-  return { status: r.status, detail: r.detail, sessions: 0, brain: null, steps: 0 };
+  return { status: r.status, detail: r.detail, sessions: 0, brain: null, steps: 0, ...(r.infra ? { infra: r.infra } : {}) };
 }

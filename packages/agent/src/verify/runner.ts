@@ -8,6 +8,8 @@ import {
   errorMessage,
   GRACE_CHECK_MS,
   type ImageRef,
+  type InfraError,
+  infraErrorLine,
   isKnownCondition,
   type JobAssignment,
   type KnownVerifyCondition,
@@ -59,17 +61,36 @@ export interface VerifyDeps {
   settleMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
-  /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends `failed` with it. */
+  /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends with it. */
   ending?: () => string | null;
+  /** The refusal that ended the job (vision/outage.ts `infra`): the job ends `blocked` with it instead of `failed`. */
+  blockedBy?: () => InfraError | null;
+  /** The last model call's refusal, null once the service answered again (vision/outage.ts `last`). */
+  refusal?: () => InfraError | null;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   hostLoad?: () => number;
 }
 
 export interface VerifyJobResult {
-  status: 'completed' | 'failed' | 'cancelled';
+  status: 'completed' | 'failed' | 'cancelled' | 'blocked';
   attempts: VerifyAttempt[];
   detail: string;
+  /** Status `blocked`: the refusal. */
+  infra?: InfraError | null;
+}
+
+/** Inconclusive for reasons a refusal can't explain: the deadline passed, the app or the host was unavailable. */
+const NOT_A_REFUSAL: ReadonlySet<string> = new Set(['deadline', 'app_unavailable', 'host_busy', 'conflict']);
+
+/**
+ * An attempt that ended without a verdict on a refused model call: inconclusive with reason `infra_error` and the
+ * refusal, never `path_broken` or `error`. A verdict stands (its check was answered), and so do reasons that are no
+ * model call's (the deadline, the app's reset).
+ */
+export function refusedVerifyAttempt(at: VerifyAttempt, refusal: InfraError | null): VerifyAttempt {
+  if (!refusal || at.outcome !== 'inconclusive' || NOT_A_REFUSAL.has(at.reason_code ?? '')) return at;
+  return { ...at, reason_code: 'infra_error', reason: infraErrorLine(refusal).slice(0, 500), infra_error: refusal };
 }
 
 /** Why an attempt ended before the trigger, or could not decide. */
@@ -467,7 +488,7 @@ export class VerifyRunner {
     const attempts: VerifyAttempt[] = [];
     for (let i = 0; i < this.strategy.attempts; i++) {
       if (this.d.isStopped?.() || this.d.ending?.()) break;
-      const at = await this.attempt(i);
+      const at = refusedVerifyAttempt(await this.attempt(i), this.d.refusal?.() ?? null);
       attempts.push(at);
       link.sendDurable('verify.attempt', { attempt: at });
       this.log(`attempt ${i + 1}/${this.strategy.attempts}: ${at.outcome}${at.reason ? ` (${at.reason_code}: ${at.reason})` : ''}`);
@@ -476,9 +497,13 @@ export class VerifyRunner {
     }
     const n = attempts.filter((x) => x.outcome === 'reproduced').length;
     const down = this.d.ending?.() ?? null;
-    const detail = down ?? `${n}/${attempts.length} attempts reproduced`;
-    const status = down ? 'failed' : this.d.isStopped?.() ? 'cancelled' : 'completed';
-    link.sendDurable('job.status', { job_id: a.job.id, status, detail });
-    return { status, attempts, detail };
+    // Every attempt refused: the job could not do its work, whatever ended it.
+    const allRefused = attempts.length > 0 && attempts.every((x) => x.reason_code === 'infra_error');
+    const infra = (down ? this.d.blockedBy?.() : null) ?? (allRefused ? (attempts.at(-1)?.infra_error ?? null) : null);
+    const detail =
+      down ?? (infra ? `every attempt ended on a refusal: ${infraErrorLine(infra)}` : `${n}/${attempts.length} attempts reproduced`);
+    const status = infra ? 'blocked' : down ? 'failed' : this.d.isStopped?.() ? 'cancelled' : 'completed';
+    link.sendDurable('job.status', { job_id: a.job.id, status, detail, ...(infra ? { infra_error: infra } : {}) });
+    return { status, attempts, detail, ...(infra ? { infra } : {}) };
   }
 }

@@ -258,7 +258,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
         }).then(async (r) => {
           lastResult = r;
           o.log(
-            r.status === 'failed' ? 'warn' : 'info',
+            r.status === 'failed' || r.status === 'blocked' ? 'warn' : 'info',
             `job ${a.job.id} ${r.status}: ${r.detail ?? ''} (${r.steps} steps, ${r.sessions} session(s))`,
           );
           job = null;

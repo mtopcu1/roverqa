@@ -42,6 +42,7 @@ import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin,
 import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
 import { type ControlLink, discoveryFacts } from './link.js';
 import { type LastObservation, type ObserveResult, Observer } from './observer.js';
+import { actStatus, neverActed, stepResult } from './refused.js';
 import { type Here, SteeringLoop } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectFlow, SuspectReporter } from './suspects.js';
@@ -577,13 +578,13 @@ export class SessionHost {
       afterScreenId: landing.kind === 'observed' ? landing.o.location.screen_id : landing.screen.screenId,
       cheap: landing.cheap,
     });
-    // Classification by trying (spec §21.3): report what the element did.
-    if (prevObs && tool === 'act') {
+    // Classification by trying (spec §21.3): report what the element did; not after a refused model call (it never acted).
+    if (prevObs && tool === 'act' && !r.outcome.infra) {
       this.reportElementOutcome(draft.id, prevObs, instruction, r.substeps, outcomeClass, verification, o);
       for (const k of actionKindsOf(instruction, r.substeps, browser)) this.count(`action_kind.${k}`);
       this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, r.substeps, browser));
     }
-    const result: Step['result'] = { status: r.outcome.status, summary: r.outcome.summary, error: r.outcome.error, verification };
+    const result = stepResult(r.outcome, verification);
     this.finishStep(
       draft,
       tool,
@@ -780,9 +781,8 @@ export class SessionHost {
       }
     }
     return {
-      status: r.outcome.status,
+      ...actStatus(r.outcome),
       summary: r.outcome.summary,
-      error: r.outcome.error,
       actions: describeActions(r.substeps),
       passed_through: passed,
       screen,
@@ -1019,8 +1019,8 @@ export class SessionHost {
         // vision_cost.skip_on_route_prediction off: every stop is described, never confirmed by the yes/no shortcut.
         cheapCheck: final || !this.ctx.cost.skip_on_route_prediction ? null : { screenId: hop.to_screen_id, name },
       });
-      // Refused before acting (a credential off the sign-in form): nothing happened, so no edge is broken.
-      if (last.rejected) return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: last.screen };
+      // Nothing happened (refused before acting, or by the vision service): no edge is broken.
+      if (neverActed(last)) return { outcome: 'failed', steps_total: route.path.length, failed_at_step: i, screen: last.screen };
       arrivedAt = last.screen;
       const v = last.verification;
       const arrived = last.screen.location.screen_id === hop.to_screen_id || v?.verified === true;
