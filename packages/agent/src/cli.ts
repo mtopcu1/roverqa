@@ -7,7 +7,7 @@ import { AgentRejectedError, runAgent } from './agent.js';
 import { CLAUDE_CLI_DOC } from './brain/find-cli.js';
 import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
-import { applyLaunch, waitForLaunch } from './host/launch.js';
+import { applyLaunch, markReady, waitForLaunch } from './host/launch.js';
 import { bridgeHandler } from './mcp/bridge.js';
 import { createMcpServer } from './mcp/server.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -133,6 +133,7 @@ async function takeLaunch(): Promise<number | null> {
     return 2;
   }
   logger('info', 'warm: waiting for a job', { launch_file: file });
+  await markReady(process.env.ROVERQA_WARM_READY_FILE);
   try {
     applyLaunch(await waitForLaunch(file), process.env);
     return null;
