@@ -11,15 +11,15 @@ import type { HubDeps } from './hub.js';
  */
 export type RpcHandlers = { [M in RpcMethod]: (agentId: string, p: RpcParams<M>) => RpcResult<M> | Promise<RpcResult<M>> };
 
-export function rpcHandlers(d: Pick<HubDeps, 'db' | 'map' | 'memory' | 'findings' | 'blobs' | 'store'>): RpcHandlers {
-  const { map, memory, findings, blobs, store } = d;
+export function rpcHandlers(d: Pick<HubDeps, 'db' | 'map' | 'findings' | 'blobs' | 'store'>): RpcHandlers {
+  const { map, findings, blobs, store } = d;
   return {
     'screen.identify': (_agent, p) => {
       store.project(p.observation.project_id);
-      return map.ingestObservation(p.observation, p.predicted_screen_id);
+      return map.identify(p.observation, p.predicted_screen_id);
     },
     'screen.resolve_grey_zone': (_agent, p) => map.resolveGreyZone(p.observation_id, p.choice_screen_id),
-    'memory.recall': (_agent, p) => memory.recall(p),
+    'memory.recall': (_agent, p) => map.recall(p),
     'memory.find_screen': (agentId, p) => {
       const job = one<{ project_id: string }>(
         d.db,
@@ -27,15 +27,15 @@ export function rpcHandlers(d: Pick<HubDeps, 'db' | 'map' | 'memory' | 'findings
         agentId,
       );
       if (!job) throw new ControlError('conflict', 'find_screen needs a current job (to know the project)');
-      return memory.findScreen(job.project_id, p);
+      return map.findScreen(job.project_id, p);
     },
-    'memory.route': (_agent, p) => memory.route(p),
-    'memory.vocabulary': (_agent, p) => memory.steering.vocabularyForJob(p.job_id),
-    'claim.acquire': (_agent, p) => memory.acquireClaim(p),
-    'claim.renew': (_agent, p) => memory.steering.renewClaim(p),
-    'claim.release': (_agent, p) => memory.releaseClaim(p),
-    'steer.shortlist': (_agent, p) => memory.steering.shortlist(p),
-    'steer.pick': (_agent, p) => memory.steering.pick(p),
+    'memory.route': (_agent, p) => map.route(p),
+    'memory.vocabulary': (_agent, p) => map.vocabulary(p.job_id),
+    'claim.acquire': (_agent, p) => map.acquireClaim(p),
+    'claim.renew': (_agent, p) => map.renewClaim(p),
+    'claim.release': (_agent, p) => map.releaseClaim(p),
+    'steer.shortlist': (_agent, p) => map.shortlist(p),
+    'steer.pick': (_agent, p) => map.pick(p),
     'finding.dedupe_hint': (_agent, p) => findings.dedupeHint(p.finding_id),
     'blob.missing': (_agent, p) => ({ missing: blobs.missing(p.sha256) }),
   };
