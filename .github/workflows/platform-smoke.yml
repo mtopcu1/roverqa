@@ -312,6 +312,8 @@ jobs:
           $out = sh deploy/agent-entrypoint.sh help 2>&1 | Out-String
           $out
           if ($out -notmatch 'roverqa-agent.*not found') { "::error::deploy/agent-entrypoint.sh fails before it starts the agent"; exit 1 }
+          # sh exited 127 (no agent CLI here), as expected: don't let the step end with that code.
+          $global:LASTEXITCODE = 0
       - name: "Step 3: copy settings"
         run: |
           Set-Location $env:CLONE
