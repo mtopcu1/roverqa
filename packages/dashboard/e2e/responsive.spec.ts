@@ -23,6 +23,7 @@ const PAGES = [
   '/settings/brain',
   '/settings/hosts',
   '/settings/target',
+  '/settings/ruleset',
   '/settings/github',
   '/settings/limits',
   '/settings/data',

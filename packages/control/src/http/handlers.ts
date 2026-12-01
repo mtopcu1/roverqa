@@ -484,6 +484,18 @@ export const handlers: Handlers = {
     projectExists(ctl, params.project_id);
     return { items: listWarnings(ctl.engineLeads, params.project_id, query.status) };
   },
+  getProjectRuleset: (ctl, { params }) => {
+    projectExists(ctl, params.project_id);
+    return ctl.rulesets.view(params.project_id);
+  },
+  updateProjectRuleset: (ctl, { params, body }) => {
+    projectExists(ctl, params.project_id);
+    return ctl.rulesets.save(params.project_id, body);
+  },
+  testProjectRule: (ctl, { params, body }) => {
+    projectExists(ctl, params.project_id);
+    return ctl.rulesets.test(params.project_id, body.rule);
+  },
   warningAction: async (ctl, { params, body }) => {
     projectExists(ctl, params.project_id);
     const s =

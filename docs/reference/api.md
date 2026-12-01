@@ -97,6 +97,9 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `DELETE` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `deletePersona` | Delete a persona |
 | `PUT` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `putPersona` | Create or replace a persona |
 | `GET` | `/api/v1/projects/{project_id}/pipeline` | session or API token | `getPipeline` | Everything running and queued, grouped by finding (stage, state, queue position); explore jobs listed apart |
+| `GET` | `/api/v1/projects/{project_id}/ruleset` | session or API token | `getProjectRuleset` | The project's ruleset: the engine's shipped rules with their switch and hits, its own rules, the intuition judge |
+| `PUT` | `/api/v1/projects/{project_id}/ruleset` | session or API token | `updateProjectRuleset` | Replace the project's ruleset choices (409 when base_version is not the current version) and send them to the engine |
+| `POST` | `/api/v1/projects/{project_id}/ruleset/test` | session or API token | `testProjectRule` | Try a rule on the project's last run without saving it (the engine checks it) |
 | `GET` | `/api/v1/projects/{project_id}/run-metrics` | session or API token | `listRunMetrics` | Stored metrics of the project's runs, newest run first; run_ids picks runs to compare |
 | `GET` | `/api/v1/projects/{project_id}/runs` | session or API token | `listRuns` | List runs, newest first |
 | `POST` | `/api/v1/projects/{project_id}/runs` | session or API token | `startRun` | Start a run with a fleet |

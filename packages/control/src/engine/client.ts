@@ -32,6 +32,7 @@ import {
   EngineMapState,
   type EngineProbe,
   EngineRecorded,
+  EngineRuleset,
   type EngineSettings,
   EngineSteering,
   type EngineSteeringRequest,
@@ -44,6 +45,10 @@ import {
   PlanNextStep,
   type RoundEndedRequest,
   type RouteEdgeBroken,
+  type RulesetSettings,
+  RulesetSettingsAck,
+  type RuleTestRequest,
+  RuleTestResult,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   type VerifyAttempt,
   VerifyPlan,
@@ -146,7 +151,7 @@ export interface EngineCheck extends EngineProbe {
 }
 
 interface Call<T> {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PUT';
   path: string;
   body?: unknown;
   response: z.ZodType<T>;
@@ -288,6 +293,24 @@ export class EngineClient {
   /** A user dismissed a warning: the engine marks the lead dismissed, so it is never verified. Safe to repeat. */
   dismissLead(leadId: string, projectId: string): Promise<Lead> {
     return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/dismiss`, body: { project_id: projectId }, response: Lead });
+  }
+
+  // The ruleset, while the engine serves it (docs/reference/engine-contract.md#ruleset-routes).
+
+  /** The engine's shipped rules for a project (GET /ruleset). */
+  shippedRules(projectId: string): Promise<EngineRuleset> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({ method: 'GET', path: `/ruleset?${q}`, response: EngineRuleset });
+  }
+
+  /** A project's whole ruleset settings. Safe to retry: the engine keeps the highest version it was sent. */
+  putRulesetSettings(settings: RulesetSettings): Promise<RulesetSettingsAck> {
+    return this.call({ method: 'PUT', path: '/ruleset/settings', body: settings, response: RulesetSettingsAck });
+  }
+
+  /** Tries a user rule on a run's sessions; nothing is saved. */
+  testRule(req: RuleTestRequest): Promise<RuleTestResult> {
+    return this.call({ method: 'POST', path: '/ruleset/test', body: req, response: RuleTestResult });
   }
 
   /**

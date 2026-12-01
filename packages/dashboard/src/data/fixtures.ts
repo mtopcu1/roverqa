@@ -37,6 +37,7 @@ import {
 import { type Api, ApiRequestError } from './api.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
+import { fixtureRuleset } from './fixture-ruleset.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
 import { fixtureWarnings } from './fixture-warnings.js';
 
@@ -606,6 +607,11 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
     ...fixtureWarnings(() => data.project.id, now),
+    ...fixtureRuleset(
+      () => data.project.id,
+      () => [...data.runs].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.id ?? 'run_none',
+      now,
+    ),
     updateSettings: (a) => {
       settings = Settings.parse(mergePatch(settings, a.body));
       return settings;

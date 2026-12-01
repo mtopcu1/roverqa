@@ -27,6 +27,7 @@ import { EngineClient } from './engine/client.js';
 import { EngineFacts } from './engine/facts.js';
 import { EngineLeads } from './engine/leads.js';
 import { EngineMapProvider } from './engine/map.js';
+import { ProjectRulesets } from './engine/ruleset.js';
 import { engineVerification } from './engine/verification.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
@@ -179,6 +180,8 @@ export class Control {
   readonly engineFacts: EngineFacts;
   /** Leads pulled from the engine: suspects into the findings flow, warnings kept (engine/leads.ts). */
   readonly engineLeads: EngineLeads;
+  /** Each project's ruleset settings, kept here and sent to the engine (engine/ruleset.ts). */
+  readonly rulesets: ProjectRulesets;
   /** The map provider that serves the engine's map while the engine is enabled (`mapProvider` unless a test injects one). */
   readonly engineMap: EngineMapProvider;
   readonly log: NonNullable<ControlOptions['log']>;
@@ -292,6 +295,7 @@ export class Control {
     this.usage.onChange = (what) => this.onUsage(what);
     this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
     this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log, this.store);
+    this.rulesets = new ProjectRulesets(this.db, this.engine, this.clock, this.log);
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -464,6 +468,8 @@ export class Control {
     if (this.config.engine.enabled) {
       this.every('engine.facts', 2_000, () => this.engineFacts.flush());
       this.every('engine.leads', 10_000, () => this.engineLeads.poll());
+      // Ruleset settings the engine doesn't have yet (engine/ruleset.ts).
+      this.every('engine.ruleset', 10_000, () => this.rulesets.sync());
       // The engine's map and steering feed, kept current for control's synchronous map reads (engine/map-store.ts).
       this.every('engine.map', 2_000, () => this.engineMap.sync());
     }
