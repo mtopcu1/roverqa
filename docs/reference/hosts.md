@@ -100,6 +100,8 @@ sequenceDiagram
   participant W as warm container
   S->>W: create + start (Cmd warm, no token)
   Note over W: app boots, ready check, agent waits for its launch file
+  W->>W: write ROVERQA_WARM_READY_FILE
+  S->>W: readiness check every 250 ms (HEAD archive)
   C->>S: agents.start (job, agent token, env)
   S->>W: PUT archive: /run/roverqa-launch/launch.json (0600, uid 1000)
   S->>W: rename to roverqa-agent-<job id>
@@ -113,18 +115,29 @@ sequenceDiagram
 | Count | `ROVERQA_WARM_APPS` per project (default 1, 0 to 16; 0 = off) |
 | Project | The agent image plus the env of the agents.start (`ROVERQA_APP_URL`): its key is a hash of both |
 | Command | `warm`: the agent waits for `ROVERQA_LAUNCH_FILE`, reads it, deletes it and runs the job like `run --once` |
-| Env | The project's env, `ROVERQA_CONTROL_URL`, `ROVERQA_LAUNCH_FILE`, and `ROVERQA_AGENT_TOKEN=warm-waiting-for-launch` (a placeholder, so the entrypoint doesn't wait for a token file) |
+| Env | The project's env, `ROVERQA_CONTROL_URL`, `ROVERQA_LAUNCH_FILE`, `ROVERQA_WARM_READY_FILE`, and `ROVERQA_AGENT_TOKEN=warm-waiting-for-launch` (a placeholder, so the entrypoint doesn't wait for a token file) |
 | Launch file | `{agent_token, agent_name, control_url, env}` in a directory only the agent's user (`node`, uid 1000) can read, never the app's user |
-| Claim | The oldest running warm container of the job's project. One that can't take the launch file is removed, and the next is tried; with none left, the job starts cold |
+| Readiness | Ready once the agent wrote `ROVERQA_WARM_READY_FILE` (`/home/node/.roverqa-warm-ready`, where the app's user can't write). The agent starts only after the app answered its ready check, so the file means both are up. Agent images older than the file: the agent's `warm: waiting for a job` log line counts too. Checked every 250 ms; not ready within 180 s, or stopped: removed, a failure of its project |
+| Claim | A ready warm container of the job's project. One that can't take the launch file is removed, and the next is tried |
+| Booting | With no ready one but one booting, the job waits for it (no other job takes it), at most until 30 s before its start deadline (a fifth of the deadline when that is shorter). Not ready by then: the job starts cold and the container stays for the next job. With none booting, the job starts cold |
 | Job id | Labels can't change after create: a claimed container's job comes from its name (`roverqa-agent-<job id>`) in status, exits, stops and the connect cleanup |
-| Capacity | Running job containers + warm containers ≤ max agents (0 while draining). A job start removes the oldest warm container of the project used longest ago when it needs the slot. One pool change at a time, so a refill never takes a slot a start already counted |
-| Refill | In the background after each start and each status: one container at a time, for the project that misses most |
+| Capacity | Running job containers + warm containers ≤ max agents (0 while draining). A refill counts its slot before its container is created. A job start removes the oldest warm container of the project used longest ago when it needs the slot; one still being created is removed before it starts. One pool change at a time, so a refill never takes a slot a start already counted |
+| Refill | In the background after each start, each status and each finished create: the projects that miss most first, one create at a time per project. The create runs outside the pool lock, so a job start never waits for a boot |
 | Failures | A warm container that ends or disappears before a job takes it counts as a failure of its project. After 3 in a row, the project gets no more warm containers until the supervisor restarts; a claim resets the count |
 | In host.status | Listed in `containers` with `job_id: null`; control's reconcile ignores containers without a job |
+| Stats | Each `agent container started` log line: `hit` (`ready`, `booting` or `cold`), `claim_ms` (from the start request to the container), `warm_hit_rate` and `booting_rate` (of all jobs since the supervisor started), `claim_p95_ms` (last 200 jobs). `WarmPool.stats()` has the same, with the pool's ready and booting counts |
+
+Watch how jobs get their containers (bash):
+
+```bash
+docker logs roverqa-host 2>&1 | grep 'agent container started' | tail -n 20
+```
+
+`"hit":"ready"` is a warm hit. A high `booting_rate` means jobs come faster than warm containers boot: raise `ROVERQA_WARM_APPS`, or give the host more slots.
 
 ### Refill methods
 
-The pool makes warm containers through a `RefillMethod` (`fill(spec, name) → container id`). The default, **cold boot**, creates and starts the container: the app boots from scratch.
+The pool makes warm containers through a `RefillMethod` (`fill(spec, name, signal) → container id`). `signal` aborts when the slot went to a job while the container was being made. The default, **cold boot**, creates and starts the container: the app boots from scratch.
 
 A **checkpoint/restore** method could implement the same interface: on Linux with Podman and CRIU, restore a container checkpointed right after its app was ready. It pays off only where a cold boot takes more than about twice as long as a restore. It is not built.
 
