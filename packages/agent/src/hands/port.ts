@@ -18,6 +18,11 @@ export interface ActOptions {
   timeoutMs: number;
   /** Retry mode: force Midscene's deep-locate (crop + re-locate) for every target, not only small ones. */
   deepLocate?: boolean;
+  /**
+   * Called right before each input of the act reaches the page (after its locate), and the input waits for it: the
+   * hands start watching the screen here (hands/reaction.ts). Ports that can't tell ignore it.
+   */
+  onInput?: () => Promise<void>;
 }
 
 export interface LocateOptions {
