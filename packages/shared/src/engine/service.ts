@@ -33,6 +33,9 @@ const Version = z.number().int().positive();
  * - `steering`: serves the steering feed (POST /map/steering). Only read along with `map`.
  * - `warning_dismiss`: takes dismissed warnings (POST /leads/{lead_id}/dismiss).
  * - `plan_deadline`: sets a plan's `limits.deadline_at` itself when CreatePlanRequest leaves it out.
+ * - `effects`: serves what a session's acts did (GET /sessions/{session_id}/effects).
+ * - `elements`: serves the elements of a screen and one element (ENGINE_VIEW_ROUTES). Only read along with `map`.
+ * - `revisits`: serves a screen's revisits (ENGINE_VIEW_ROUTES). Only read along with `map`.
  * - `usage`: reports what it spent per project (GET /usage): the CPU time of its perception.
  */
 export const ENGINE_CAPABILITIES = [
@@ -44,6 +47,9 @@ export const ENGINE_CAPABILITIES = [
   'steering',
   'warning_dismiss',
   'plan_deadline',
+  'effects',
+  'elements',
+  'revisits',
   'usage',
 ] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
