@@ -43,6 +43,7 @@ import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { Memory } from '../memory/memory.js';
+import type { JobQueue } from '../runs/job-queue.js';
 import type { RawStore } from '../store/raw.js';
 import { all, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -466,8 +467,8 @@ export interface ReproLayersDeps {
   findings: Findings;
   memory: Route;
   policy: () => FindingsPolicy;
-  /** Hand queued jobs to agents (Runs.tick). */
-  tick: () => void;
+  /** Where the repro jobs go: the layers never write a job row or drive the scheduler themselves. */
+  jobs: JobQueue;
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** Called once an analysis is done (the issue update hook). Errors are logged, never thrown. */
   onDone?: (f: Finding) => Promise<void>;
@@ -764,35 +765,14 @@ export class ReproLayers {
     hypothesisId: string | null,
     request: ReproAnalysisRequest | null,
   ): Job {
-    const reporting = this.d.store.job(this.d.store.session(f.reported_session_id).job_id);
-    const personas = this.d.store.project(f.project_id).personas;
-    const personaId = personas.some((p) => p.id === reporting.persona_id)
-      ? reporting.persona_id
-      : (personas[0]?.id ?? reporting.persona_id);
-    const now = this.d.clock.now();
-    const job: Job = {
-      id: newId('job', now.getTime()),
-      project_id: f.project_id,
-      run_id: null,
-      kind: 'repro',
-      persona_id: personaId,
-      mode: null,
-      finding_id: f.id,
-      agent_id: null,
-      status: 'queued',
-      created_at: now.toISOString(),
-      started_at: null,
-      ended_at: null,
-      outcome_summary: null,
-    };
+    const after = (fn: () => void) => this.afterCommit(fn);
+    const job = this.d.jobs.enqueue({ projectId: f.project_id, findingId: f.id, personaFromSessionId: f.reported_session_id }, after);
     this.d.db
       .prepare(
         `INSERT INTO repro_layer_jobs (job_id, finding_id, kind, layer, hypothesis_id, request_json, done, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
       )
       .run(job.id, f.id, kind, layer, hypothesisId, request ? json(request) : null, job.created_at);
-    this.d.store.putJob(job);
-    this.afterCommit(() => this.d.bus.publish(job.project_id, { type: 'job.updated', job }));
     return job;
   }
 
@@ -803,7 +783,7 @@ export class ReproLayers {
   private place(f: Finding): Finding {
     this.afterCommit(() => {
       try {
-        this.d.tick();
+        this.d.jobs.schedule();
       } catch (e) {
         this.log('error', 'scheduler failed after a repro job was queued; the next tick places it', { finding_id: f.id, error: String(e) });
       }
@@ -1222,17 +1202,7 @@ export class ReproLayers {
       findingId,
     )) {
       this.markDone(r.job_id);
-      // A row whose job is gone (left by a write that was not atomic yet) has nothing to cancel.
-      const job = one(this.d.db, 'SELECT 1 FROM jobs WHERE id = ?', r.job_id) ? this.d.store.job(r.job_id) : null;
-      if (job?.status !== 'queued') continue;
-      const cancelled: Job = {
-        ...job,
-        status: 'cancelled',
-        ended_at: this.now(),
-        outcome_summary: why,
-      };
-      this.d.store.putJob(cancelled);
-      this.afterCommit(() => this.d.bus.publish(job.project_id, { type: 'job.updated', job: cancelled }));
+      this.d.jobs.cancel(r.job_id, why, (fn) => this.afterCommit(fn));
     }
   }
 }
