@@ -11,6 +11,7 @@ export * from './engine/rave-plan.js';
 export * from './engine/rave-report.js';
 export * from './engine/routes.js';
 export * from './engine/service.js';
+export * from './engine/settings.js';
 export * from './envelope.js';
 export * from './evidence-steps.js';
 export * from './fixtures.js';

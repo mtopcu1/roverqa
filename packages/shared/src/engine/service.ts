@@ -58,7 +58,7 @@ export type EngineHelloResponse = z.infer<typeof EngineHelloResponse>;
 
 /**
  * How the engine says it is: `ok`, `degraded` (answers, but slower or with a capability off), `down`. Control adds
- * `disabled` itself when settings turn the engine off: see ENGINE_HEALTH_STATUS.
+ * `disabled` itself when settings turn the engine off: see engineHealthStatus (settings.ts).
  */
 export const ENGINE_HEALTH_STATES = ['ok', 'degraded', 'down'] as const;
 export const EngineHealthState = named('EngineHealthState', z.enum(ENGINE_HEALTH_STATES));

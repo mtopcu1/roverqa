@@ -7531,6 +7531,14 @@
               }
             },
             "$ref": "#/components/schemas/FindingsPolicy"
+          },
+          "engine": {
+            "default": {
+              "enabled": false,
+              "url": null,
+              "token_ref": null
+            },
+            "$ref": "#/components/schemas/EngineSettings"
           }
         },
         "required": [
@@ -7544,7 +7552,8 @@
           "vision_cost",
           "timeouts",
           "usage_caps",
-          "findings"
+          "findings",
+          "engine"
         ],
         "additionalProperties": false
       },
@@ -9394,6 +9403,44 @@
         ],
         "additionalProperties": false
       },
+      "EngineSettings": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "url": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token_ref": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecretRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "url",
+          "token_ref"
+        ],
+        "additionalProperties": false
+      },
       "EvidenceItem": {
         "oneOf": [
           {
@@ -11133,7 +11180,8 @@
           "brain",
           "target",
           "github",
-          "embedder"
+          "embedder",
+          "engine"
         ]
       },
       "HealthReport": {
