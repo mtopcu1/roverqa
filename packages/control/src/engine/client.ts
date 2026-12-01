@@ -137,6 +137,8 @@ export type BreakerState = 'closed' | 'open' | 'half_open';
 export interface EngineCheck extends EngineProbe {
   detail: string;
   engine_version: string | null;
+  /** What the engine offers (the agreed hello); null when it wasn't reached. */
+  capabilities: EngineCapability[] | null;
 }
 
 interface Call<T> {
@@ -150,6 +152,8 @@ interface Call<T> {
 
 export class EngineClient {
   private session: EngineSession | null = null;
+  /** The last contract agreed, kept while the engine is asked again (a restart): what it offers doesn't flicker. */
+  private known: EngineSession | null = null;
   private helloing: Promise<EngineSession> | null = null;
   private failures = 0;
   private openUntil = 0;
@@ -178,6 +182,14 @@ export class EngineClient {
   /** The agreed contract; null until the first call (or after the engine forgot it). */
   get agreed(): EngineSession | null {
     return this.session;
+  }
+
+  /**
+   * Whether the engine offers a capability: enabled, and listed in the last hello. False before the first hello and
+   * for an older engine that doesn't list it; control then keeps its own way for that feature.
+   */
+  serves(capability: EngineCapability): boolean {
+    return this.enabled && !!this.known?.capabilities.includes(capability);
   }
 
   breaker(): BreakerState {
@@ -264,7 +276,7 @@ export class EngineClient {
    */
   async check(): Promise<EngineCheck> {
     const s = this.o.settings();
-    const base = { enabled: s.enabled, engine_version: null };
+    const base = { enabled: s.enabled, engine_version: null, capabilities: null };
     if (!s.enabled) return { ...base, health: null, reachable: false, detail: 'engine disabled' };
     try {
       const agreed = this.session ?? (await this.doHello(true));
@@ -279,6 +291,7 @@ export class EngineClient {
         health: h.status,
         contract_version: agreed.contract_version,
         engine_version: h.engine_version,
+        capabilities: agreed.capabilities,
         detail: `${h.status}: ${h.detail || 'no detail'} (engine ${h.engine_version}, contract v${agreed.contract_version})`,
       };
     } catch (e) {
@@ -300,13 +313,19 @@ export class EngineClient {
       r = await this.call({ method: 'POST', path: '/hello', body, response: EngineHelloResponse, hello: true, probe });
     } catch (e) {
       const err = asCallError(e);
-      if (err.code === 'version_unsupported') throw noCommonVersion(err.message);
+      if (err.code === 'version_unsupported') {
+        this.known = null;
+        throw noCommonVersion(err.message);
+      }
       throw err;
     }
     const v = negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, r.supported_versions);
-    if (v === null || !SUPPORTED_ENGINE_CONTRACT_VERSIONS.some((x) => x === r.contract_version))
+    if (v === null || !SUPPORTED_ENGINE_CONTRACT_VERSIONS.some((x) => x === r.contract_version)) {
+      this.known = null;
       throw noCommonVersion(speaks(r.supported_versions));
+    }
     this.session = { contract_version: r.contract_version, engine_version: r.engine_version, capabilities: r.capabilities };
+    this.known = this.session;
     this.o.log?.('info', 'engine contract agreed', {
       contract_version: r.contract_version,
       engine_version: r.engine_version,

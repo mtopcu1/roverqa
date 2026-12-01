@@ -12,6 +12,7 @@
 // A finding whose verification started while the engine was off, and everything else, goes to `fallback` (the layered
 // verification by default): the engine is asked only about the findings it was given.
 import {
+  type CreatePlanRequest,
   DEFAULT_VIEWPORT,
   errorMessage,
   type Finding,
@@ -41,10 +42,13 @@ import type { EngineClient } from './client.js';
 import { leadFindingId } from './leads.js';
 import { engineReport, engineReproAttempt, findingSuspect, reportVerdict, strategyReproPlan } from './verify-views.js';
 
-/** How long a plan may run: no attempt starts after this. */
-export const PLAN_DEADLINE_MS = 2 * 60 * 60_000;
+/**
+ * The plan's deadline (no attempt starts after it) is the engine's to set. Only an older engine, which doesn't offer
+ * `plan_deadline` and needs one in the request, gets this much from now.
+ */
+export const OLDER_ENGINE_PLAN_DEADLINE_MS = 2 * 60 * 60_000;
 
-export type EngineVerifyClient = Pick<EngineClient, 'enabled' | 'createPlan' | 'recordAttempt' | 'roundEnded'>;
+export type EngineVerifyClient = Pick<EngineClient, 'enabled' | 'serves' | 'createPlan' | 'recordAttempt' | 'roundEnded'>;
 
 type Row = RowOf<'engine_verifications'>;
 type JobRow = RowOf<'engine_verify_jobs'>;
@@ -397,11 +401,11 @@ export class EngineVerification implements VerificationEngine {
     };
   }
 
-  private limits(): VerifyPlan['limits'] {
-    return {
-      deadline_at: new Date(this.d.clock.now().getTime() + PLAN_DEADLINE_MS).toISOString(),
-      max_host_load: this.d.policy().timing_max_host_load,
-    };
+  private limits(): CreatePlanRequest['limits'] {
+    const max_host_load = this.d.policy().timing_max_host_load;
+    // The plan sets the deadline (the engine, `plan_deadline`); an older engine needs one in the request.
+    if (this.client.serves('plan_deadline')) return { max_host_load };
+    return { deadline_at: new Date(this.d.clock.now().getTime() + OLDER_ENGINE_PLAN_DEADLINE_MS).toISOString(), max_host_load };
   }
 
   private now(): string {

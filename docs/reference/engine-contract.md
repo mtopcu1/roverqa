@@ -343,7 +343,7 @@ The health row probes the engine with `POST /hello` (when no version is agreed y
 
 ### Map
 
-While an engine is enabled, it serves the map ([map.md](map.md#the-engines-map)). Every 2 s control reads `GET /map/snapshot` for each project whose map changed, and for every project every 24 s. It sends `POST /map/observations` for every observation, `POST /map/broken-edges` for every broken route edge, and reads `POST /map/steering` for projects with a job running. Control answers its own map reads from the last map it read.
+While an engine with the `map` capability is enabled, it serves the map ([map.md](map.md#the-engines-map)); without it control keeps its own map and the health row says so. Every 2 s control reads `GET /map/snapshot` for each project whose map changed, and for every project every 24 s. It sends `POST /map/observations` for every observation, `POST /map/broken-edges` for every broken route edge, and, with the `steering` capability, reads `POST /map/steering` for projects with a job running. Without `steering`, control ranks the engine's screens with its own steering. Control answers its own map reads from the last map it read.
 
 ### Action facts
 
@@ -391,7 +391,7 @@ sequenceDiagram
 
 | Step | What control does |
 |---|---|
-| Plan | Sends the finding as a `SuspectReport` (with its `lead`, when it came from one), the project's app as `target` (the viewport and build the finding was seen at) and a 2-hour `deadline_at`. |
+| Plan | Sends the finding as a `SuspectReport` (with its `lead`, when it came from one), the project's app as `target` (the viewport and build the finding was seen at). The engine sets the plan's `deadline_at` (`plan_deadline`); control sends one, 2 hours from now, only to an older engine without that capability. |
 | Round | Queues one replay job for the strategy, through the same queue as every repro job. The job carries `verify: { plan, strategy }`, and `repro` with the strategy's path and the trigger for an agent that predates `verify`. |
 | Attempt | Keeps each `verify.attempt`, sends it on, and stores it on the finding as a repro attempt. Its symptom is judged on the trigger's own frames: the after frame, and for a `change` finding the before frame too. |
 | Round end | Sends any attempt the engine doesn't have yet, then `POST /rounds` with the job's end (`completed`, `failed`, `cancelled`). `run_strategy` queues the next round. `done` takes the report. |
@@ -413,6 +413,8 @@ A finding whose verification started while the engine was off stays with the lay
 | `down`, no answer, or no common version | fail |
 
 On no common version, the row reads `version mismatch: the engine speaks contract <N>; control speaks <M>`.
+
+An engine that answers but doesn't offer `map` keeps the row's status and adds `Control keeps its own map: the engine doesn't offer the map capability`. With `map` but not `steering`, it adds `Control steers over the engine's map itself`.
 
 `engineHealthStatus` holds this mapping.
 
@@ -439,6 +441,7 @@ pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
 | Finding `inconclusive`: `the engine could not plan the verification: …` | The engine was unreachable or refused the plan. Check the engine's health row, then use **Re-run repro** on the finding or wait for the retry policy. |
 | Finding `inconclusive`: `the engine could not judge the round of strategy N: …` | The engine was unreachable when the replay job ended, or doesn't know the plan any more (it restarted without its store). Same fix. |
 | `an enabled engine needs url and token_ref` | Set both, or set `enabled: false`. |
+| Health row: `Control keeps its own map` | The engine doesn't list the `map` capability in its hello (an older engine). Upgrade the engine; nothing else to change. |
 | `engine-openapi.json is up to date` test fails | Run `pnpm gen:openapi` in `packages/shared` and commit both JSON files. |
 | A report with `not_reproduced` is refused | An attempt didn't reach the trigger, or the round is short: the verdict is `inconclusive`. |
 | A plan is refused with `full_path at most once, and last` | Move `full_path` to the end of `strategies`; any other order is fine. |

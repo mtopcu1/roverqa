@@ -233,4 +233,26 @@ describe('verification through the engine', () => {
     expect(one(ctl.db, 'SELECT 1 AS x FROM engine_verifications WHERE finding_id = ?', f.id)).toBeUndefined();
     expect(engine.requests).toEqual([]);
   });
+
+  it('the plan sets the deadline: control leaves it to an engine with plan_deadline, and gives an older one 2 hours', async () => {
+    const { engine, ctl, verification } = await setup();
+    await ctl.engine.hello();
+    ctl.engineFacts.take(sampleFact({ id: 'afc_ver0000001' }));
+    await suspect(ctl, engine, 'led_ver0005');
+    await vi.waitFor(() => expect(engine.plans.size).toBe(1));
+    await verification.idle();
+    const [first] = [...engine.plans.values()];
+    expect(first!.req.limits.deadline_at).toBeUndefined();
+    expect(Date.parse(first!.plan.limits.deadline_at)).toBeGreaterThan(Date.now());
+
+    t?.close();
+    const older = await setup();
+    older.engine.capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports'];
+    await older.ctl.engine.hello();
+    older.ctl.engineFacts.take(sampleFact({ id: 'afc_ver0000001' }));
+    await suspect(older.ctl, older.engine, 'led_ver0006');
+    await vi.waitFor(() => expect(older.engine.plans.size).toBe(1));
+    await older.verification.idle();
+    expect([...older.engine.plans.values()][0]!.req.limits.deadline_at).toBe('2026-12-01T12:00:00.000Z');
+  });
 });

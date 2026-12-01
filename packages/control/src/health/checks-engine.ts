@@ -1,5 +1,5 @@
 // The engine's health row (Settings → Health), only while an engine is enabled (ControlConfig.engine).
-import { type EngineSettings, engineHealthStatus } from '@roverqa/shared';
+import { type EngineCapability, type EngineSettings, engineHealthStatus } from '@roverqa/shared';
 import { byRefSource } from '../credentials/refs.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { EngineCheck } from '../engine/client.js';
@@ -42,7 +42,7 @@ export async function checkEngine(d: EngineCheckDeps): Promise<CheckResult> {
   // Answers, but on no contract version control speaks: say so first, then which versions each side speaks.
   const mismatch = c.reachable && c.contract_version === null;
   const speaks = c.detail.match(/the engine speaks contract [^)]+/)?.[0] ?? c.detail;
-  const detail = `engine at ${origin}: ${mismatch ? `version mismatch: ${speaks}` : c.detail}`;
+  const detail = `engine at ${origin}: ${mismatch ? `version mismatch: ${speaks}` : c.detail}${offers(c.capabilities)}`;
   if (status === 'ok') return { status, detail, metric: c.contract_version ? `contract v${c.contract_version}` : null };
   const fix = !c.reachable
     ? `curl -sS ${origin}/engine/v1/health -H "authorization: Bearer $TOKEN"   # check the engine runs and control can reach it. ${ENGINE_OFF_FIX}`
@@ -50,4 +50,15 @@ export async function checkEngine(d: EngineCheckDeps): Promise<CheckResult> {
       ? `Upgrade the engine or control so they share a contract version. ${ENGINE_OFF_FIX}`
       : `See the engine's own logs. ${ENGINE_OFF_FIX}`;
   return { status, detail, metric: null, fix };
+}
+
+/**
+ * What control doesn't take from the engine, and why: an engine that doesn't list a capability (an older one) leaves
+ * that part to control. Not a fault: the row's status stays as the engine reports it.
+ */
+function offers(caps: readonly EngineCapability[] | null): string {
+  if (!caps) return '';
+  if (!caps.includes('map')) return ". Control keeps its own map: the engine doesn't offer the map capability";
+  if (!caps.includes('steering')) return ". Control steers over the engine's map itself: the engine doesn't offer the steering capability";
+  return '';
 }
