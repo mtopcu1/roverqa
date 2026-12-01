@@ -17,7 +17,6 @@ import type {
   FindingsPolicy,
   Job,
   JobAssignment,
-  LiveEvent,
   ProjectConfig,
   ReproAnalysisRequest,
   ReproAnalysisResult,
@@ -31,6 +30,7 @@ import { CREATE_ISSUE_BUTTON, GITHUB_SETTINGS } from '../github/errors.js';
 import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { Memory } from '../memory/memory.js';
+import type { JobQueue } from '../runs/job-queue.js';
 import { findingFromRow } from '../store/findings.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
@@ -63,8 +63,8 @@ export interface FlowDeps {
   embedder: Embedder;
   policy: () => FindingsPolicy;
   filer: IssueFiler;
-  /** Hand queued jobs to agents (Runs.tick). */
-  tick: () => void;
+  /** The repro jobs of the verification: queued, cancelled and placed only through it (runs/job-queue.ts). */
+  jobs: JobQueue;
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -123,7 +123,7 @@ export class FindingsPipeline implements FindingsFlow {
       findings: d.findings,
       memory: d.memory,
       policy: d.policy,
-      tick: d.tick,
+      jobs: d.jobs,
       ...(d.log ? { log: d.log } : {}),
       // A filed finding's issue follows the analysis: same issue, shorter steps (docs/issue-format.md).
       onDone: (f) => this.serial(f.id, () => this.updateIssueRepro(f.id)),
@@ -155,9 +155,7 @@ export class FindingsPipeline implements FindingsFlow {
   private watch(projectId: string): void {
     if (this.subscribed.has(projectId)) return;
     this.subscribed.add(projectId);
-    this.d.bus.subscribe(projectId, (e: LiveEvent) => {
-      if (e.type !== 'job.updated' || e.job.kind !== 'repro' || !e.job.finding_id) return;
-      const job = e.job;
+    this.d.jobs.onReproJob(projectId, (job) => {
       void this.serial(job.finding_id!, () => this.onReproJob(job)).then(
         () => this.handlingErrors.delete(job.finding_id!),
         (err) => this.handlingFailed(job, err),
