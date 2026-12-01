@@ -33,6 +33,8 @@ const Version = z.number().int().positive();
  * - `steering`: serves the steering feed (POST /map/steering). Only read along with `map`.
  * - `warning_dismiss`: takes dismissed warnings (POST /leads/{lead_id}/dismiss).
  * - `plan_deadline`: sets a plan's `limits.deadline_at` itself when CreatePlanRequest leaves it out.
+ * - `ruleset`: lists its shipped rules (GET /ruleset), takes a project's ruleset settings (PUT /ruleset/settings) and
+ *   tries a user rule on a run (POST /ruleset/test).
  */
 export const ENGINE_CAPABILITIES = [
   'action_facts',
@@ -43,6 +45,7 @@ export const ENGINE_CAPABILITIES = [
   'steering',
   'warning_dismiss',
   'plan_deadline',
+  'ruleset',
 ] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;

@@ -824,6 +824,132 @@
           }
         }
       }
+    },
+    "/engine/v1/ruleset": {
+      "get": {
+        "operationId": "engineShippedRules",
+        "summary": "The shipped rules, for a project's settings",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shipped rules, for a project's settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineRuleset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v1/ruleset/settings": {
+      "put": {
+        "operationId": "enginePutRulesetSettings",
+        "summary": "Replace a project's ruleset settings",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Replace a project's ruleset settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesetSettingsAck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulesetSettingsInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v1/ruleset/test": {
+      "post": {
+        "operationId": "engineTestRule",
+        "summary": "Try a user rule on a run's facts",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Try a user rule on a run's facts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleTestResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleTestRequestInput"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2018,7 +2144,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline. Others are ignored."
+            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, ruleset. Others are ignored."
           }
         },
         "required": [
@@ -2494,6 +2620,22 @@
         "required": [
           "path",
           "from_start"
+        ],
+        "additionalProperties": false
+      },
+      "EngineRuleset": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShippedRule"
+            }
+          }
+        },
+        "required": [
+          "rules"
         ],
         "additionalProperties": false
       },
@@ -3569,6 +3711,21 @@
           "medium",
           "low"
         ]
+      },
+      "IntuitionSettingsInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "app_behaviour": {
+            "default": "",
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false
       },
       "Lead": {
         "type": "object",
@@ -4719,6 +4876,428 @@
         ],
         "additionalProperties": false
       },
+      "RuleCheck": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "text_present"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "text_absent"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "count"
+              },
+              "subject": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "lt",
+                  "lte",
+                  "eq",
+                  "gte",
+                  "gt"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "subject",
+              "op"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "element_visible"
+              },
+              "element": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "element"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "response_time"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "RuleGroup": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "screen",
+              "layout",
+              "timing",
+              "consistency",
+              "action_pairs"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
+      },
+      "RuleLimit": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "RulesetSettingsAck": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "project_id",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "RulesetSettingsInput": {
+        "type": "object",
+        "properties": {
+          "disabled_rules": {
+            "default": [],
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            }
+          },
+          "enabled_rules": {
+            "default": [],
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            }
+          },
+          "user_rules": {
+            "default": [],
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserRuleInput"
+            }
+          },
+          "intuition": {
+            "default": {
+              "enabled": false,
+              "app_behaviour": ""
+            },
+            "$ref": "#/components/schemas/IntuitionSettingsInput"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "project_id",
+          "version",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "RuleTestHit": {
+        "type": "object",
+        "properties": {
+          "fact_id": {
+            "type": "string",
+            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          },
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": "object",
+            "properties": {
+              "effect": {
+                "type": "string",
+                "minLength": 1
+              },
+              "measurement": {
+                "type": "object",
+                "properties": {
+                  "metric": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "string",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "metric",
+                  "value",
+                  "unit"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "effect",
+              "measurement"
+            ],
+            "additionalProperties": false
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "fact_id",
+          "screen_id",
+          "screen_name",
+          "observed",
+          "frame"
+        ],
+        "additionalProperties": false
+      },
+      "RuleTestRequestInput": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/UserRuleInput"
+          },
+          "session_ids": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        },
+        "required": [
+          "project_id",
+          "rule",
+          "session_ids"
+        ],
+        "additionalProperties": false
+      },
+      "RuleTestResult": {
+        "type": "object",
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "hits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "samples": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleTestHit"
+            }
+          }
+        },
+        "required": [
+          "checked",
+          "hits",
+          "samples"
+        ],
+        "additionalProperties": false
+      },
+      "RuleWhere": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "match": {
+                "type": "string",
+                "const": "any"
+              }
+            },
+            "required": [
+              "match"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "match": {
+                "type": "string",
+                "const": "screens"
+              },
+              "screen_ids": {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                }
+              }
+            },
+            "required": [
+              "match",
+              "screen_ids"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "match": {
+                "type": "string",
+                "const": "name_contains"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": [
+              "match",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Screen": {
         "type": "object",
         "properties": {
@@ -5246,6 +5825,39 @@
         "type": "string",
         "pattern": "^[0-9a-f]{64}$"
       },
+      "ShippedRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "group": {
+            "$ref": "#/components/schemas/RuleGroup"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "enabled_by_default": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "name",
+          "description",
+          "enabled_by_default"
+        ],
+        "additionalProperties": false
+      },
       "ShortlistTarget": {
         "type": "object",
         "properties": {
@@ -5613,6 +6225,48 @@
           "last_step_id",
           "last_seen_at",
           "derivation_id"
+        ],
+        "additionalProperties": false
+      },
+      "UserRuleInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "where": {
+            "$ref": "#/components/schemas/RuleWhere"
+          },
+          "what": {
+            "$ref": "#/components/schemas/RuleCheck"
+          },
+          "limit": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuleLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "where",
+          "what"
         ],
         "additionalProperties": false
       },
