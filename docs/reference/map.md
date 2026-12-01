@@ -2,7 +2,7 @@
 
 The map sits behind one interface, `MapProvider`. Everything outside the map talks to it, so a different map engine can replace today's with one switch. For contributors and coding agents changing the map or plugging in another engine. How screens are matched is in [screen-identity.md](screen-identity.md); the records are in [data-model.md](data-model.md).
 
-The code: `control/src/map/provider.ts` (the interface and `DefaultMapProvider`), `control/src/map/views.ts` (the HTTP read views).
+The code: `control/src/map/provider.ts` (the interface and `DefaultMapProvider`), `control/src/map/views.ts` (the HTTP read views), `control/src/map/screen-ids.ts` (retired screen ids).
 
 ## Who calls it
 
@@ -32,7 +32,7 @@ flowchart LR
 | `MapIdentity` | `identify`, `resolveGreyZone`, `onStep`, `sameArea`, `screenName` | `MapEngine`, shared identity rule | agent hub, `screen.identify`, `screen.resolve_grey_zone`, claims, recall, steering brake |
 | `MapReads` | `version`, `derivation`, `screens`, `snapshot`, `screen`, `observations` | `MapEngine`, `MapViews` | HTTP map routes, live stream |
 | `MapEditing` | `corrections`, `createCorrection`, `undoCorrection`, `uncertainPairs`, `resolvePair`, `reopenPair`, `rebuild` | `MapEngine`, `MapViews` | HTTP map routes |
-| `MapRoutes` | `route`, `startScreen`, `recordEdgeBroken` | `Memory`, `Steering` | `memory.route`, repro paths, `route.edge_broken` |
+| `MapRoutes` | `route`, `startScreen`, `recordEdgeBroken`, `resolveScreenId` | `Memory`, `Steering`, `ScreenIds` | `memory.route`, repro paths, `route.edge_broken` |
 | `MapSteeringFeed` | `shortlist`, `pick`, `vocabulary`, `brief`, `recordOutcome` | `Steering` | `steer.*`, `memory.vocabulary`, `element.outcome`, session briefing |
 | `MapRecall` | `recall`, `findScreen`, `activeClaims`, `acquireClaim`, `renewClaim`, `releaseClaim`, `releaseJobClaims` | `Memory`, `Steering` | `memory.*`, `claim.*`, session briefing, job end |
 | `MapCoverage` | `runMetrics` | `Steering` | run report |
@@ -49,6 +49,35 @@ Every area comparison uses `sameArea` and every screen name comes from `screenNa
 
 > [!NOTE]
 > `DefaultMapProvider` only delegates. A change in map behaviour belongs in the engine, memory or steering, not in the provider.
+
+## Screen-id mapping
+
+A screen id is a hash of the observation the screen was created from. A merge, a split or a rebuild that picks another first observation retires the id. Raw records keep it: steps, findings' repro paths, broken edges, shortlists, picks and claims. Control resolves those ids when it reads them, so they never have to be rewritten.
+
+```mermaid
+flowchart LR
+  OLD["retired screen id<br/>(in a step, repro path, pick)"] --> A["screen_id_aliases<br/>old id → observation"]
+  A --> M["screen_members<br/>observation → screen today"]
+  M --> NEW[today's screen id]
+```
+
+| Piece | Kind | What it holds |
+|---|---|---|
+| `screen_id_aliases` | table (migration 0033) | The screen id each observation would give (`old_id`), and that observation. Control fills it on the first lookup that misses (SQLite can't hash), which is also the backfill for older data |
+| `screen_id_map` | view | `old_id`, `new_id`, `via_observation_id`: the alias joined to today's membership, so it stays right after every rebuild |
+| `edge_breaks.via_step_id` | column | A step that traversed the broken edge, so the break follows the edge to today's transition |
+| `MapProvider.resolveScreenId` | method | Today's id, or null when the map never had it |
+
+What resolves on read today:
+
+| Reader | Stale id it resolves |
+|---|---|
+| `memory.route` (repro paths, `route_to`) | `from_screen_id`, `to_screen_id` |
+| `brokenEdges` (routes avoid broken edges) | the edge's transition |
+| `steer.pick` | the shortlist target's or override's screen, the shortlist's screen, other agents' target claims |
+| frontier target claims | the claimed target's screen |
+
+Resolving on read, rather than rewriting the JSON columns in one migration, keeps the raw tables raw. A rewrite would also go stale again at the next rebuild.
 
 ## Startup maintenance
 
@@ -87,4 +116,6 @@ Turn it off when another engine owns the map: the default engine must not rewrit
 |---|---|
 | `ROVERQA_MAP_STARTUP_MAINTENANCE must be on or off` at start | Set it to `on` or `off`, or unset it |
 | `map-provider.test.ts` lists a file that calls `ctl.map` or `memory.steering` | Call the matching `MapProvider` method instead; add one if it's missing |
+| `screen … not found` for a screen id stored before a rebuild | Resolve it with `MapProvider.resolveScreenId` before the lookup |
+| `resolveScreenId` returns null for an id a record holds | The id never came from this map, for example a demo fixture id. Rebuild the map |
 | A new RPC or route needs map data | Add a method to the matching part of `MapProvider` and implement it in `DefaultMapProvider` |
