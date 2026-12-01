@@ -68,7 +68,8 @@ export interface ControlOptions {
   claudeBin?: string;
   /**
    * GitHub API transport and base URL for every GitHub call (issue filing, the app setup routes, status, the Health
-   * check). Tests inject a mock. Default: the global fetch and https://api.github.com.
+   * check). Tests inject a mock. Default: the global fetch, then `ROVERQA_GITHUB_API_URL` (the e2e stack's fake
+   * GitHub), then https://api.github.com.
    */
   githubFetch?: FetchLike;
   githubApiBase?: string;
@@ -175,7 +176,7 @@ export class Control {
     this.githubTokens = new GitHubTokenProvider({
       secrets: this.secrets,
       fetch: opts.githubFetch ?? (fetch as unknown as FetchLike),
-      apiBase: opts.githubApiBase ?? 'https://api.github.com',
+      apiBase: opts.githubApiBase ?? env.ROVERQA_GITHUB_API_URL ?? 'https://api.github.com',
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });
