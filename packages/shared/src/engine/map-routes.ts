@@ -7,8 +7,8 @@
 // read. Kept in their own list, apart from ENGINE_ROUTES: an engine serves them alongside the core routes, and both
 // lists go into engine-openapi.json.
 import { z } from 'zod';
-import { MapSnapshot } from '../api.js';
 import { id, named } from '../common.js';
+import { MapSnapshot } from '../model/map.js';
 import { RouteEdgeBroken, ShortlistTarget } from '../model/steering.js';
 import { RPC_METHODS } from '../protocol.js';
 import { Lead } from './lead.js';
@@ -22,7 +22,8 @@ const project = id('project');
 /** The engine's map of a project: the public MapSnapshot, plus the screen most sessions start on. */
 export const EngineMapState = named(
   'EngineMapState',
-  MapSnapshot.extend({
+  // `derived_by` is what control tells the dashboard; the engine's map is always the engine's.
+  MapSnapshot.omit({ derived_by: true }).extend({
     /** Routes from a fresh start begin here; null while the map has no session start. */
     start_screen_id: id('screen').nullable(),
   }),

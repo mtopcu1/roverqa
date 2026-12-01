@@ -9,6 +9,8 @@ import {
   FindingsPolicy,
   GitHubTarget,
   Persona,
+  ProjectConfig,
+  ProjectPatch,
   parseStrict,
   SecretRef,
   Settings,
@@ -43,6 +45,21 @@ describe('config', () => {
     expect(AgentConfig.parse({ control_url: 'https://c.example.test', name: 'a', platform: 'linux-container' }).agent_token_ref).toBe(
       'env:ROVERQA_AGENT_TOKEN',
     );
+  });
+
+  it('a project caps engine leads per run and screen, and how many verification jobs start in a row', () => {
+    const p = ProjectConfig.parse({
+      id: 'prj_test1',
+      name: 'x',
+      target: { platform: 'web', start_command: 'npm start', ready: { kind: 'url', url: 'http://localhost:3000/' }, reset_command: null },
+      vision_roles: { insight_endpoint_id: 'vep_test1', locate_endpoint_id: null },
+      created_at: '2026-12-01T00:00:00.000Z',
+    });
+    expect(p.engine_lead_suspects_per_screen).toBe(5);
+    expect(p.verification_burst).toBe(3);
+    expect(ProjectPatch.parse({ verification_burst: 0 })).toEqual({ verification_burst: 0 });
+    expect(ProjectPatch.safeParse({ verification_burst: -1 }).success).toBe(false);
+    expect(ProjectPatch.safeParse({ engine_lead_suspects_per_screen: 1.5 }).success).toBe(false);
   });
 
   it('persona viewport defaults to 1280x720 at scale 1 (~900 image tokens)', () => {
