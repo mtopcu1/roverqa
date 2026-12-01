@@ -11,6 +11,7 @@ import {
 } from '@roverqa/shared';
 import { RecentShots } from '../explore/reuse.js';
 import type { MappedSubSteps } from '../hands/dump.js';
+import { SAME_SCREEN_PHASH_DISTANCE } from '../hands/screen.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import { maskDescription, type NamedValue } from '../masking/credentials.js';
 import { newId, nowIso } from '../util/ids.js';
@@ -23,9 +24,6 @@ import type { Shot, StepDraft, StepRecorder } from './steps.js';
 type Location = McpToolOutput<'look'>['location'];
 type AtCapture = Step['screen_at_capture'];
 type Identified = { location: Location; atCapture: AtCapture };
-
-/** Plan screenshots further than this (Hamming, 64-bit dHash) from the last identified one count as navigation. */
-export const NAVIGATION_PHASH_DISTANCE = 10;
 
 /** The last described screen: what it showed and where it is on the map. */
 export interface LastObservation {
@@ -260,7 +258,8 @@ export class Observer {
       const sub = mapped.substeps[idx];
       if (sub) sub.screenshot = ref;
       const h = perceptualHash(png);
-      if (hammingDistance(h, refHash) > NAVIGATION_PHASH_DISTANCE) {
+      // A plan screenshot that isn't the same screen as the last identified one is navigation.
+      if (hammingDistance(h, refHash) > SAME_SCREEN_PHASH_DISTANCE) {
         const o = await this.observe(draft, { png, ref }, 'plan_screenshot', idx + offset);
         if (sub) sub.observation_id = o.observation.id;
         if (!o.unchanged) passed.push(o.location);
