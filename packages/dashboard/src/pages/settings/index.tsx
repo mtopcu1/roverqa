@@ -9,6 +9,7 @@ import { HealthSection } from './Health.js';
 import { HostsSection } from './Hosts.js';
 import { LimitsSection } from './Limits.js';
 import { TargetSection } from './Project.js';
+import { RulesetSection } from './Ruleset.js';
 import { SecretsSection } from './Secrets.js';
 import { VisionSection } from './Vision.js';
 
@@ -19,6 +20,7 @@ const PAGES = {
   brain: BrainSection,
   hosts: HostsSection,
   target: TargetSection,
+  ruleset: RulesetSection,
   github: GitHubSection,
   limits: LimitsSection,
   data: DataSection,
