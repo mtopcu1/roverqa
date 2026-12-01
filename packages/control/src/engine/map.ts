@@ -113,16 +113,20 @@ export class EngineMapProvider implements MapProvider {
 
   /**
    * The periodic task while the engine is enabled: maps marked stale, a backfill batch, the running projects' feeds.
-   * Before the first hello it asks the engine what it offers, so the map can switch over.
+   * It keeps what the engine offers current (the client renews the hello every HELLO_REFRESH_MS and after a call the
+   * engine didn't answer), so the map switches over when the engine starts or stops offering it, without a restart.
    */
   async sync(): Promise<void> {
-    if (this.d.engine.enabled && !this.on) {
-      // Answered from the agreed contract once there is one; a call only before that (or after the engine restarted).
+    if (this.d.engine.enabled) {
+      // Answered from the agreed contract while it is fresh; a call only when it is due.
       try {
         await this.d.engine.hello();
         this.helloFailing = false;
       } catch (e) {
-        if (!this.helloFailing) this.log('warn', 'engine map: hello failed; control keeps its own map', { error: errorMessage(e) });
+        if (!this.helloFailing)
+          this.log('warn', `engine map: hello failed; ${this.on ? 'the map stays with the engine' : 'control keeps its own map'}`, {
+            error: errorMessage(e),
+          });
         this.helloFailing = true;
       }
     }
