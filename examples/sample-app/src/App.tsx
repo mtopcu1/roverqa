@@ -7,6 +7,7 @@ import { Board } from './pages/Board.tsx';
 import { Members } from './pages/Members.tsx';
 import { NotFound } from './pages/NotFound.tsx';
 import { ProjectDetail } from './pages/ProjectDetail.tsx';
+import { ProjectSettings } from './pages/ProjectSettings.tsx';
 import { Projects } from './pages/Projects.tsx';
 import { Reports } from './pages/Reports.tsx';
 import { Search } from './pages/Search.tsx';
@@ -42,8 +43,10 @@ export function App() {
         <Route path="tasks/:id/edit" element={<TaskDetail editing />} />
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:id" element={<ProjectDetail />} />
+        <Route path="projects/:id/settings" element={<ProjectSettings />} />
         <Route path="members" element={<Members />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="reports/:tab" element={<Reports />} />
         <Route path="search" element={<Search />} />
         <Route path="settings" element={<Navigate to="/settings/profile" replace />} />
         <Route path="settings/:tab" element={<Settings />} />

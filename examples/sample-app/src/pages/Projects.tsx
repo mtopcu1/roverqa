@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 import { Avatar } from '../components/Avatar.tsx';
+import { StarIcon } from '../components/StarIcon.tsx';
 import { useData } from '../data.tsx';
 import { plural } from '../util.ts';
 
@@ -22,7 +23,13 @@ export function Projects() {
           return (
             <Link key={p.id} to={`/projects/${p.id}`} className="card project-card">
               <span className="project-key">{p.key}</span>
-              <h2>{p.name}</h2>
+              <div className="project-card-head">
+                <h2>{p.name}</h2>
+                <span className="star-count">
+                  <StarIcon filled={p.starredBy.includes(data.me.id)} size={14} /> {p.starredBy.length}
+                  <span className="sr-only">{p.starredBy.length === 1 ? 'star' : 'stars'}</span>
+                </span>
+              </div>
               <p className="muted">{p.description}</p>
               <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progress">
                 <span style={{ width: `${pct}%` }} />

@@ -50,12 +50,14 @@ const SCREENS: { name: string; path: string; heading: string | RegExp }[] = [
   { name: 'task detail', path: '/tasks/t3', heading: 'Build responsive header component' },
   { name: 'projects', path: '/projects', heading: 'Projects' },
   { name: 'project detail', path: '/projects/p1', heading: 'Website redesign' },
+  { name: 'project settings', path: '/projects/p1/settings', heading: 'Project settings' },
   { name: 'members', path: '/members', heading: 'Members' },
   { name: 'reports', path: '/reports', heading: 'Reports' },
   { name: 'search results', path: '/search?q=launch', heading: 'Search results' },
   { name: 'settings: profile', path: '/settings/profile', heading: 'Settings' },
   { name: 'settings: labels', path: '/settings/labels', heading: 'Settings' },
   { name: 'settings: appearance', path: '/settings/appearance', heading: 'Settings' },
+  { name: 'settings: preferences', path: '/settings/preferences', heading: 'Settings' },
   { name: 'not found', path: '/no-such-page', heading: 'Page not found' },
 ];
 
@@ -151,6 +153,6 @@ test('reset puts the data back to the seed', async ({ page, request }) => {
 
   const fresh = await apiLogin(request);
   const boot = await (await request.get('/api/bootstrap', { headers: { authorization: `Bearer ${fresh}` } })).json();
-  expect(boot.tasks).toHaveLength(40);
+  expect(boot.tasks).toHaveLength(47);
   expect(boot.tasks.some((t: { title: string }) => t.title === 'Smoke test task')).toBe(false);
 });

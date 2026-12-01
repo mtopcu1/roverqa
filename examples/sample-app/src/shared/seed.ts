@@ -16,11 +16,71 @@ export interface Seed {
 }
 
 const MEMBERS: Member[] = [
-  { id: 'm1', name: 'Alex Morgan', email: DEMO_EMAIL, title: 'Product lead', role: 'owner', status: 'active' },
-  { id: 'm2', name: 'Priya Shah', email: 'priya@taskboard.test', title: 'Engineering manager', role: 'admin', status: 'active' },
-  { id: 'm3', name: 'Jordan Lee', email: 'jordan@taskboard.test', title: 'Frontend engineer', role: 'member', status: 'active' },
-  { id: 'm4', name: 'Sam Rivera', email: 'sam@taskboard.test', title: 'Designer', role: 'member', status: 'active' },
-  { id: 'm5', name: 'Mei Chen', email: 'mei@taskboard.test', title: 'Marketing specialist', role: 'viewer', status: 'active' },
+  {
+    id: 'm1',
+    name: 'Alex Morgan',
+    email: DEMO_EMAIL,
+    title: 'Product lead',
+    role: 'owner',
+    status: 'active',
+    avatarUrl: '/avatars/alex.svg',
+    dateFormat: 'dmy',
+    weeklySummary: true,
+  },
+  {
+    id: 'm2',
+    name: 'Priya Shah',
+    email: 'priya@taskboard.test',
+    title: 'Engineering manager',
+    role: 'admin',
+    status: 'active',
+    avatarUrl: '/avatars/priya.svg',
+    dateFormat: 'ymd',
+    weeklySummary: true,
+  },
+  {
+    id: 'm3',
+    name: 'Jordan Lee',
+    email: 'jordan@taskboard.test',
+    title: 'Frontend engineer',
+    role: 'member',
+    status: 'active',
+    avatarUrl: '/avatars/jordan.svg',
+    dateFormat: 'dmy',
+    weeklySummary: false,
+  },
+  {
+    id: 'm4',
+    name: 'Sam Rivera',
+    email: 'sam@taskboard.test',
+    title: 'Designer',
+    role: 'member',
+    status: 'active',
+    avatarUrl: '/avatars/sam.png',
+    dateFormat: 'ymd',
+    weeklySummary: false,
+  },
+  {
+    id: 'm5',
+    name: 'Mei Chen',
+    email: 'mei@taskboard.test',
+    title: 'Marketing specialist',
+    role: 'viewer',
+    status: 'active',
+    avatarUrl: '/avatars/mei.svg',
+    dateFormat: 'dmy',
+    weeklySummary: true,
+  },
+  {
+    id: 'm6',
+    name: 'Noah Kim',
+    email: 'noah@taskboard.test',
+    title: 'Support engineer',
+    role: 'member',
+    status: 'active',
+    dateFormat: 'dmy',
+    weeklySummary: false,
+  },
 ];
 
 const LABELS: Label[] = [
@@ -30,6 +90,7 @@ const LABELS: Label[] = [
   { id: 'l4', name: 'Docs', color: '#64748b' },
   { id: 'l5', name: 'Research', color: '#0d9488' },
   { id: 'l6', name: 'Security', color: '#ea580c' },
+  { id: 'l7', name: 'Compliance', color: '#ca8a04' },
 ];
 
 const PROJECTS: Project[] = [
@@ -40,6 +101,7 @@ const PROJECTS: Project[] = [
     description: 'New marketing site with a refreshed look, faster pages and a self-serve pricing page.',
     ownerId: 'm1',
     memberIds: ['m1', 'm2', 'm3', 'm4'],
+    starredBy: ['m2', 'm3'],
   },
   {
     id: 'p2',
@@ -48,6 +110,7 @@ const PROJECTS: Project[] = [
     description: 'First release of the TaskBoard companion app for iOS and Android.',
     ownerId: 'm2',
     memberIds: ['m1', 'm2', 'm3'],
+    starredBy: ['m3'],
   },
   {
     id: 'p3',
@@ -56,6 +119,16 @@ const PROJECTS: Project[] = [
     description: 'Launch campaign for the new website: blog posts, newsletter and partner outreach.',
     ownerId: 'm5',
     memberIds: ['m1', 'm4', 'm5'],
+    starredBy: [],
+  },
+  {
+    id: 'p4',
+    key: 'KB',
+    name: 'Customer onboarding and knowledge base migration',
+    description: 'Move the help center to the new knowledge base and rebuild the first-week experience for new customers.',
+    ownerId: 'm1',
+    memberIds: ['m2', 'm3', 'm6'],
+    starredBy: ['m2'],
   },
 ];
 
@@ -183,6 +256,31 @@ const ROWS: Row[] = [
   ['p3', 'Customer quotes', 'done', 'low', 'm5', ['l4'], '2026-11-14', 'Three short quotes approved by customers.'],
   ['p3', 'Ad campaign budget', 'in_progress', 'medium', 'm1', ['l5'], '2026-11-26', 'Split between search and social.'],
   ['p3', 'Landing page A/B test', 'todo', 'low', 'm3', ['l2', 'l5'], '2026-12-11', 'Two headlines, one week each.'],
+  ['p4', 'Login page redesign', 'todo', 'high', 'm3', ['l3'], '2026-12-04', 'Single sign-on button first, then email and password.'],
+  [
+    'p4',
+    'Move help articles to the knowledge base',
+    'in_progress',
+    'medium',
+    'm2',
+    ['l4'],
+    '2026-12-10',
+    'About 120 articles. Keep the old URLs working with redirects.',
+  ],
+  [
+    'p4',
+    'Retention rules for customer records',
+    'todo',
+    'high',
+    'm2',
+    ['l7'],
+    '2026-12-02',
+    'How long we keep onboarding notes and call recordings.',
+  ],
+  ['p4', 'Welcome email sequence', 'review', 'medium', 'm3', ['l2'], '2026-11-27', 'Three emails over the first week.'],
+  ['p4', 'Consent text for product tours', 'todo', 'medium', null, ['l7'], '2026-12-14', 'Ask before recording sessions.'],
+  ['p4', 'In-app onboarding checklist', 'todo', 'low', null, ['l2'], null, 'Five steps, each with a short video.'],
+  ['p4', 'Interview five new customers', 'in_progress', 'medium', 'm2', ['l5'], '2026-11-25', 'What was hard in the first week?'],
 ];
 
 const COMMENTS: Record<number, [author: string, body: string][]> = {
@@ -207,6 +305,34 @@ const COMMENTS: Record<number, [author: string, body: string][]> = {
     ['m1', 'Great start. Let us add two screenshots of the new pricing page.'],
   ],
   37: [['m4', 'I can do the visuals for the 10:00 post.']],
+  41: [['m2', 'Please keep the current layout for the password reset link.']],
+};
+
+/** Estimates by task number; tasks that are not listed have none yet. */
+const ESTIMATES: Record<number, string> = {
+  3: '8h',
+  4: '2h',
+  5: '3h',
+  7: '4h',
+  8: '6h',
+  9: '90m',
+  12: '5h',
+  15: '3h',
+  18: '6h',
+  19: '16h',
+  20: '4h',
+  25: '3h',
+  29: '10h',
+  31: '4h',
+  32: '2h',
+  37: '1h',
+  39: '30m',
+  41: '6h',
+  42: '12h',
+  43: '4h',
+  44: '3h',
+  46: '8h',
+  47: '5h',
 };
 
 function pad(n: number): string {
@@ -236,7 +362,9 @@ function buildTasks(): Task[] {
       assigneeId,
       labelIds: [...labelIds],
       dueDate,
+      estimate: ESTIMATES[n] ?? '',
       comments,
+      commentCount: comments.length,
     };
   });
 }

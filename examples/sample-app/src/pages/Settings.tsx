@@ -4,7 +4,7 @@ import { ApiRequestError, api } from '../api.ts';
 import { LabelChip } from '../components/LabelChip.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useData } from '../data.tsx';
-import type { Label, Theme } from '../shared/types.ts';
+import { DATE_FORMATS, type DateFormat, type Label, type MemberSettings, type Theme } from '../shared/types.ts';
 import { useToast } from '../toast.tsx';
 import { NotFound } from './NotFound.tsx';
 
@@ -12,6 +12,7 @@ const TABS = [
   { id: 'profile', label: 'Profile' },
   { id: 'labels', label: 'Labels' },
   { id: 'appearance', label: 'Appearance' },
+  { id: 'preferences', label: 'Preferences' },
 ];
 
 export function Settings() {
@@ -32,6 +33,7 @@ export function Settings() {
       {tab === 'profile' && <ProfileSettings />}
       {tab === 'labels' && <LabelSettings />}
       {tab === 'appearance' && <AppearanceSettings />}
+      {tab === 'preferences' && <PreferenceSettings />}
     </div>
   );
 }
@@ -237,5 +239,50 @@ function AppearanceSettings() {
         Show the Done column on the board
       </label>
     </section>
+  );
+}
+
+function PreferenceSettings() {
+  const { data, setMe } = useData();
+  const toast = useToast();
+  const [form, setForm] = useState<MemberSettings>({
+    dateFormat: data.me.dateFormat ?? 'dmy',
+    weeklySummary: data.me.weeklySummary ?? false,
+  });
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    try {
+      setMe(await api.updateSettings(form));
+      toast('Preferences saved');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save the preferences.', 'error');
+    }
+  }
+
+  return (
+    <form className="card form settings-form" onSubmit={save} noValidate>
+      <h2>Preferences</h2>
+      <label className="field">
+        <span>Date format in lists</span>
+        <select value={form.dateFormat} onChange={(e) => setForm({ ...form, dateFormat: e.target.value as DateFormat })}>
+          {DATE_FORMATS.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={form.weeklySummary} onChange={(e) => setForm({ ...form, weeklySummary: e.target.checked })} />
+        Email me a weekly summary of my open tasks
+      </label>
+      <p className="muted">We send you an email to confirm the change.</p>
+      <div>
+        <button type="submit" className="btn primary">
+          Save preferences
+        </button>
+      </div>
+    </form>
   );
 }
