@@ -11,6 +11,7 @@ const PAGES = [
   '/findings/fnd_tb0002',
   '/warnings',
   '/warnings?status=promoted',
+  '/warnings?status=dismissed',
   '/runs',
   '/runs/run_tb0002',
   '/personas',

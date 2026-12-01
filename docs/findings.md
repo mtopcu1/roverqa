@@ -337,6 +337,14 @@ With an engine enabled, Rover also learns what your app usually does after an ac
 > [!NOTE]
 > A dismissed warning stays dismissed when the engine sends it again. You can still file it from the **Dismissed** tab.
 
+Rover also tells the engine about a dismissal, so the engine never verifies that warning. In the **Dismissed** tab, each card says how that went:
+
+| Card shows | Meaning |
+|---|---|
+| `The engine has the dismissal` | Done. |
+| `Dismissed here, not sent to the engine yet: …` | The engine doesn't take dismissals yet (an older engine), or is off. Rover sends it once the engine can take it. |
+| `Dismissed here, but the engine didn't take it (N tries …): …` | The last try failed with that error. Rover tries again on its own, waiting longer each time (up to an hour). **Try again now** sends it at once. |
+
 Check it works:
 
 ```bash
@@ -386,6 +394,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Finding is `inconclusive`: "verification failed: handling the end of repro job … failed: …" | Control hit an error while handling the job's result; the error is in the note and in control's log. It is retried like any `inconclusive` finding. If it repeats, report it with that log line. |
 | **Unusual behaviour** stays empty | No engine is enabled, or it has seen too little of the app to know what it usually does. **Settings → Health** shows the engine row. |
 | `503 the engine could not promote the warning: …` on **File it** | The engine is unreachable; the message names the cause. The warning stays open: fix the engine and click **File it** again. |
+| A dismissed warning keeps saying `the engine didn't take it` | Check the **Engine** health row, then click **Try again now**. Until the engine has it, the dismissal still holds in Rover. |
 | A filed warning shows **unmapped** | Rover can't place it in a session yet (the note says why). It tries again every 10 s for 7 days. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
