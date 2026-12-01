@@ -1,6 +1,18 @@
 // HTTP handlers for the Leads inbox (/projects/{id}/leads, /leads/actions) and the sidebar's counts (/nav-counts).
-import type { Handlers } from '../http/app.js';
+// Typed against the part of control they use, not http/app.ts: that module imports the handler table, which spreads
+// these in (an import cycle).
+import type { ApiHandlerTable } from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
+import type { RawStore } from '../store/raw.js';
 import { inboxItems, leadInbox, newLeadGroups, openFindings } from './inbox.js';
+import type { EngineLeads } from './leads.js';
+
+/** What the Leads handlers read of control (Control has all of it). */
+interface InboxControl {
+  db: Db;
+  store: Pick<RawStore, 'project'>;
+  engineLeads: Pick<EngineLeads, 'all' | 'verify' | 'dismissLead'>;
+}
 
 export const leadHandlers = {
   listLeads: (ctl, { params, query }) => {
@@ -27,4 +39,4 @@ export const leadHandlers = {
       findings_open: openFindings(ctl.db, params.project_id),
     };
   },
-} satisfies Partial<Handlers>;
+} satisfies Pick<ApiHandlerTable<InboxControl>, 'listLeads' | 'leadAction' | 'getNavCounts'>;
