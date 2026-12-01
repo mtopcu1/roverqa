@@ -106,6 +106,7 @@ Control checks every dependency on start, every 60 s and on demand. Each row has
 | Target app | `target:<project id>` | Ready URL answers; reset hook configured | `curl -i <URL>` on an agent host |
 | GitHub | `github:<project id>` | Which auth is used (app or personal token); token accepted; the app's permissions (issues and contents: write, metadata: read) or the token's write access and scope; issues on; expiry (a token's is stored on the secret; an app token renews hourly) | Install the app on the repo / fix its permissions / Reconnect; or a new fine-grained token |
 | Embedder | `embedder` | One embedding, time per screen | Give control network access once for the model download |
+| Engine | `engine` | Only while an engine is enabled ([engine contract](engine-contract.md#settings)). Control doesn't call it yet: `warn`, "engine configured, transport pending". `fail` when its token reference resolves to nothing | Add the token secret, or turn the engine off |
 
 > [!NOTE]
 > **Settings → Vision models** → **Test connection** and the setup wizard's Claude token check run these same checks and update their rows here. They give the same verdict: an unset token is a warning, a rejected one fails.
@@ -130,6 +131,7 @@ Every check in control's registry (`HealthService.defs()`) and the fix hints its
 | `Target app · <PROJECT_NAME>` | `target:<PROJECT_ID>` | `target` | `checkTarget` | `Set target.reset_command to a script that wipes the app data (Settings → Target app)`<br>`curl -i <URL>   # check the app's logs`<br>`curl -i <URL>   # run on an agent host` |
 | `GitHub · <PROJECT_NAME>` | `github:<PROJECT_ID>` | `github` | `checkGitHub` | `Connect GitHub in Settings → GitHub & issues, or create a fine-grained token with Issues and Contents: read/write on the issue repo, then replace the secret <NAME> in Settings → Secrets with it`<br>`Connect GitHub in Settings → GitHub & issues, or create a fine-grained token with Issues and Contents: read/write on the issue repo, then set <NAME> in control's environment and restart control`<br>`Install the app on <REPO> (https://github.com/apps/<SLUG>/installations/new) and allow Issues: write, Contents: write; or Reconnect in Settings → GitHub & issues`<br>`curl -sI <GITHUB_API>` |
 | `Embedder` | `embedder` | `embedder` | `checkEmbedder` | — |
+| `Engine` | `engine` | `engine` | `checkEngine` | `Settings → Secrets → add <NAME> (the engine's token)`<br>`Nothing to fix yet. To hide this row, turn the engine off (unset ROVERQA_ENGINE_URL, or engine.enabled: false in the config file) and restart control` |
 
 <!-- generated:health-checks:end -->
 

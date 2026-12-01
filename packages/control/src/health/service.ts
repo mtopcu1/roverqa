@@ -17,6 +17,7 @@ import {
   checkBrainToken,
   checkControl,
   checkEmbedder,
+  checkEngine,
   checkGitHub,
   checkHosts,
   checkTarget,
@@ -276,6 +277,10 @@ export class HealthService {
         .filter((p) => p.github)
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
       { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
+      // A disabled engine has no row: an install without one looks exactly as before.
+      ...(this.d.engine?.().enabled
+        ? [{ id: 'engine', kind: 'engine' as const, name: 'Engine', run: async () => checkEngine(this.d) }]
+        : []),
     ];
   }
 
