@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  Agent,
   CreateHostRequest,
   HOST_PROTOCOL_VERSION,
   HostControlMessage,
@@ -86,5 +87,24 @@ describe('hosts contract', () => {
 
   it('rejects frames of another protocol version', () => {
     expect(HostMessage.safeParse({ ...frame('host.status', { resources, docker, containers: [] }), v: 2 }).success).toBe(false);
+  });
+});
+
+describe('Agent', () => {
+  const agent = {
+    id: 'agt_01HZXK7Q0000000000000000',
+    name: 'buildbox-3',
+    platform: 'linux-container',
+    version: '0.1.0',
+    status: 'offline',
+    current_job_id: null,
+    last_heartbeat_at: ts,
+    created_at: ts,
+  };
+  it('a single-use agent whose container is gone carries when it finished; older payloads without it still parse', () => {
+    expect(Agent.parse({ ...agent, finished_at: ts }).finished_at).toBe(ts);
+    expect(Agent.parse({ ...agent, finished_at: null }).finished_at).toBeNull();
+    expect(Agent.parse(agent).finished_at).toBeUndefined();
+    expect(Agent.safeParse({ ...agent, finished_at: 'yesterday' }).success).toBe(false);
   });
 });

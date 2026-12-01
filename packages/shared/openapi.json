@@ -4752,6 +4752,16 @@
           },
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
