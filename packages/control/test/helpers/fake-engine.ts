@@ -5,9 +5,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import {
+  type ActEffect,
   ActionFact,
   CreatePlanRequest,
   DismissLeadRequest,
+  type ElementDetail,
+  type ElementSummary,
   ENGINE_API_PREFIX,
   ENGINE_CONTRACT_HEADER,
   EngineFindScreenRequest,
@@ -21,6 +24,8 @@ import {
   Lead,
   leadKind,
   PromoteLeadRequest,
+  type Revisit,
+  type RevisitSummary,
   RoundEndedRequest,
   RouteEdgeBroken,
   RulesetSettings,
@@ -115,6 +120,13 @@ export class FakeEngine {
   steer = new Map<string, EngineSteerItem[]>();
   /** Broken edges by id. */
   broken = new Map<string, RouteEdgeBroken>();
+  /** View routes (served with the `effects`, `elements`, `revisits` capabilities, which tests add). Act effects per session. */
+  effects = new Map<string, ActEffect[]>();
+  /** Elements per engine screen, and each element's detail by id. */
+  elements = new Map<string, ElementSummary[]>();
+  elementDetails = new Map<string, ElementDetail>();
+  /** Revisits per engine screen: the picker summary and the full revisit. */
+  revisits = new Map<string, { summary: RevisitSummary; revisit: Revisit }[]>();
   /** The shipped rules served for every project (GET /ruleset): the contract's sample. */
   shippedRules: ShippedRule[] = (engineFixture('engine-ruleset') as { rules: ShippedRule[] }).rules;
   /** Ruleset settings per project, the highest version sent. */
@@ -295,8 +307,40 @@ export class FakeEngine {
       const rep = this.reports.get(p.plan.id);
       return rep ? json(200, rep) : json(404, { error: { code: 'not_found', message: 'no report yet' } });
     }
-    return this.mapRoute(init.method ?? 'GET', path, u, body) ?? json(404, { error: { code: 'not_found', message: `no route ${path}` } });
+    return (
+      this.mapRoute(init.method ?? 'GET', path, u, body) ??
+      this.viewRoute(init.method ?? 'GET', path) ??
+      json(404, { error: { code: 'not_found', message: `no route ${path}` } })
+    );
   };
+
+  private viewRoute(method: string, path: string): Response | null {
+    if (method !== 'GET') return null;
+    const missing = (what: string) => json(404, { error: { code: 'not_found', message: `no ${what}` } });
+    const effects = /^\/sessions\/([^/]+)\/effects$/.exec(path);
+    if (effects) return json(200, { items: this.effects.get(decodeURIComponent(effects[1]!)) ?? [] });
+    const elements = /^\/map\/screens\/([^/]+)\/elements$/.exec(path);
+    if (elements) {
+      const screenId = decodeURIComponent(elements[1]!);
+      return json(200, { screen_id: screenId, items: this.elements.get(screenId) ?? [] });
+    }
+    const element = /^\/map\/elements\/([^/]+)$/.exec(path);
+    if (element) {
+      const d = this.elementDetails.get(decodeURIComponent(element[1]!));
+      return d ? json(200, d) : missing('element');
+    }
+    const revisits = /^\/map\/screens\/([^/]+)\/revisits$/.exec(path);
+    if (revisits) {
+      const screenId = decodeURIComponent(revisits[1]!);
+      return json(200, { screen_id: screenId, items: (this.revisits.get(screenId) ?? []).map((r) => r.summary) });
+    }
+    const revisit = /^\/map\/screens\/([^/]+)\/revisits\/([^/]+)$/.exec(path);
+    if (revisit) {
+      const hit = this.revisits.get(decodeURIComponent(revisit[1]!))?.find((r) => r.revisit.id === decodeURIComponent(revisit[2]!));
+      return hit ? json(200, hit.revisit) : missing('revisit');
+    }
+    return null;
+  }
 
   private mapRoute(method: string, path: string, u: URL, body: unknown): Response | null {
     if (path === '/map/snapshot') return json(200, this.map(u.searchParams.get('project_id')!));

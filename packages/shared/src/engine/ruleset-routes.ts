@@ -3,7 +3,7 @@
 // without importing the route definitions (and through them api.ts).
 import { z } from 'zod';
 import { id } from '../common.js';
-import type { EngineRouteDef } from './routes.js';
+import type { EngineRouteDef } from '../route-def.js';
 import { EngineRuleset, RulesetSettings, RulesetSettingsAck, RuleTestRequest, RuleTestResult } from './ruleset.js';
 import { ENGINE_API_PREFIX } from './service.js';
 

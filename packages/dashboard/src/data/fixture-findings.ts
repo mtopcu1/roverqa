@@ -1,12 +1,8 @@
-// Findings in the fixture adapter: reading a finding and its verification by the engine, and the cause analysis a
-// backfill starts. The sample dataset has no engine, so every finding reads as not verified through it (state `none`).
-import type { Finding, FindingVerification, ReproAnalysis } from '@roverqa/shared';
+// Findings in the fixture adapter: reading a finding and its verification by the engine (fixture-verification.ts),
+// and the cause analysis a backfill starts.
+import type { Finding, ReproAnalysis } from '@roverqa/shared';
 import type { FixtureHandlers } from './fixture-serve.js';
-
-/** One finding's verification, as control answers it without an engine. */
-function fixtureVerification(f: Finding): FindingVerification {
-  return { finding_id: f.id, state: 'none', plan_id: null, strategies: [], report: null, error: null, updated_at: null };
-}
+import { fixtureVerification } from './fixture-verification.js';
 
 /** getFinding and getFindingVerification over the sample findings; `finding` answers 404 for an unknown id. */
 export function fixtureFindingReads(finding: (id: string | undefined) => Finding): FixtureHandlers {
