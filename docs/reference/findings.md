@@ -129,6 +129,24 @@ flowchart LR
 
 `Finding.inconclusive_reason` holds the reason while the finding is `inconclusive`; `ReproAttempt.reason` holds it per attempt.
 
+The dashboard shows these reasons in plain words (`verificationWording`, `packages/dashboard/src/data/verification-wording.ts`) and keeps the stored line under a collapsed **Details** on the finding. The stored line itself doesn't change.
+
+| Stored shape | Shown as |
+|---|---|
+| `<strategy>: not decided on the agent: <kind>: <detail>; …` | `Replay of the <strategy in words> reached the step, but <each open check>` |
+| `rule <id>: checked by the engine on the after frame[: <reason>]` | `the rule check (<rule name, else id>) could not run on the replay screenshot`; the trailing reason as the engine's |
+| `engine[, strategy N (<kind>)][: a/b attempts reproduced]: <reason>` | `Engine verdict, …`; `<reason>` in plain words as the engine's |
+| `<kind>: met \| not met \| could not tell (<detail>); …` (an engine attempt's vision check) | Each check named, the open ones as above |
+| `a typed value did not stick: …`, `host busy (…)`, `the plan's deadline passed …` | One plain sentence each |
+| Anything else | The line, whitespace collapsed |
+
+| Strategy | In words |
+|---|---|
+| `shortened_full_path` | Shortened recorded path |
+| `shortest_visible_path` | Shortest visible path |
+| `brain_hypothesis` | Path from a cause hypothesis |
+| `full_path` | Full recorded path |
+
 Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts`; agent side `packages/agent/src/repro/`.
 
 ## Verification boundary
@@ -296,6 +314,8 @@ The status line is `findingStatusLine` (dashboard): the pipeline's `statusLine` 
 | Same kind of effect | The same symptom kind (`static` / `change`, missing = static) and the same trigger step type (`act:Tap`, `act:Input`, `scroll`, `route_to`, ...). For a change symptom the trigger element is the same too (equal description, articles ignored, or cosine ≥ `findings.dedupe_threshold`): "Delete" and "Sign out" are different bugs however alike the wording |
 | Same symptom | Title + actual equal by `dedupe_key` or embedding cosine ≥ `findings.dedupe_threshold` (0.92) |
 | No cross-screen rule | The former semantic rule (screen + symptom + intent embedded together) is gone: "stays the same" / "still" texts embed close for any two change symptoms |
+| Engine lead group | A lead's group is its screen (`before.screen_id`, else `state_id`, else the screen name), its overlay, its rule (`rule:<rule_id>`, the intuition question, or `app_vs_itself`), the metric it measured and, for a change, the element acted on. A new lead whose group already has an open finding is a sighting of it, whatever the wording: the engine raises the same lead again from every fact that shows it. Once the group's finding is closed (rejected, dropped, ...), the next lead makes a new finding. Stored in `engine_leads.group_key` |
+| Agent suspect and engine lead | Only the same trigger screen and the same symptom: the lead is about the fact that showed the effect, not the step the agent reported, so the trigger step and symptom kind aren't compared. A lead's `dedupe_key` uses `observed.effect` without the measurement, so the agent's wording of the same effect matches |
 | Slow response, no reaction | Only against the same kind, and only by `dedupe_key` (screen key + kind + element): two slow controls on one screen stay two findings. No embedding rule |
 | Unmerge | **Unmerge** on a merged finding (`unmerge` action): it leaves the cluster (the head loses its sighting and one occurrence), goes to `repro_queued` and is verified on its own. `unmerged_from` keeps the head, so the pair never clusters again |
 | When | Before any verification: a suspect is clustered onto a finding being verified, waiting for a retry, or confirmed/filed (`CLUSTER_STATUSES`), and gets no job of its own. Reproduced ones are checked again against reproduced/confirmed/filed. |
