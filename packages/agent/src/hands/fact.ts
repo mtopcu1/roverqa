@@ -7,6 +7,7 @@ import {
   type ActStatus,
   CRED_REF_PATTERN,
   type FactAction,
+  type FactActionStep,
   type ImageRef,
   type OutcomeClass,
   type SubStep,
@@ -41,6 +42,8 @@ export interface FactInput {
   browser: BrowserAction | null;
   /** The act's sub-steps: the last finished action is what the fact replays. */
   substeps: SubStep[];
+  /** Where the final try's sub-steps start, after a retry (its inputs are the act's sequence). Default 0. */
+  sequenceFrom?: number;
   status: ActStatus;
   /** The input moment (hands clock, ms since the epoch). */
   zero: number;
@@ -89,22 +92,41 @@ function targetOf(substeps: SubStep[], a: SubStep | null): SubStep | null {
   return before.findLast((s) => finished(s) && s.action_type === 'Tap' && s.locate_prompt !== null) ?? a;
 }
 
-/** The act as it can be performed again: its last finished action, described by content, credential references only. */
-export function factAction(instruction: string | null, browser: BrowserAction | null, substeps: SubStep[]): FactAction {
-  const a = substeps.findLast(finished) ?? null;
-  const text = a?.typed_text ?? null;
-  const refs = [...new Set([...(text ?? '').matchAll(CRED_REF_PATTERN)].flatMap((m) => (m[1] ? [m[1]] : [])))];
+const credRefs = (text: string | null) => [...new Set([...(text ?? '').matchAll(CRED_REF_PATTERN)].flatMap((m) => (m[1] ? [m[1]] : [])))];
+
+/** One finished action as a sequence step: its kind, the field it acted on (see targetOf) and its exact input. */
+function stepOf(substeps: SubStep[], a: SubStep, browser: BrowserAction | null): FactActionStep {
+  const text = a.typed_text ?? null;
   return {
-    kind: browser ? BROWSER_KIND[browser] : ((a?.action_type ? KIND[a.action_type] : undefined) ?? 'other'),
-    instruction,
+    kind: browser ? BROWSER_KIND[browser] : ((a.action_type ? KIND[a.action_type] : undefined) ?? 'other'),
     target: targetOf(substeps, a)?.locate_prompt ?? null,
     input: {
       text,
-      key: a?.key_name ?? null,
-      scroll: a?.scroll ?? null,
-      ...(a?.to_locate_prompt ? { to_target: a.to_locate_prompt } : {}),
+      key: a.key_name ?? null,
+      scroll: a.scroll ?? null,
+      ...(a.to_locate_prompt ? { to_target: a.to_locate_prompt } : {}),
     },
-    credential_refs: refs,
+    credential_refs: credRefs(text),
+  };
+}
+
+/**
+ * The act as it can be performed again, described by content, credential references only: its last finished action,
+ * and every finished action in order (`sequence`). A select is a click on the dropdown, then a click on the option: a
+ * replay of the last click alone would click into a closed dropdown. `from`: where the final try's sub-steps start
+ * (a retried act repeats the same inputs; only the final try's are the act).
+ */
+export function factAction(instruction: string | null, browser: BrowserAction | null, substeps: SubStep[], from = 0): FactAction {
+  const done = substeps.filter((s, i) => i >= from && finished(s));
+  const a = done.at(-1) ?? null;
+  const last = a ? stepOf(substeps, a, browser) : null;
+  return {
+    kind: last?.kind ?? (browser ? BROWSER_KIND[browser] : 'other'),
+    instruction,
+    target: last?.target ?? null,
+    input: last?.input ?? { text: null, key: null, scroll: null },
+    credential_refs: last?.credential_refs ?? [],
+    ...(done.length ? { sequence: done.map((s) => stepOf(substeps, s, browser)) } : {}),
   };
 }
 
@@ -119,7 +141,7 @@ export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFac
     ...sink.context,
     seq,
     step_id: f.stepId,
-    action: factAction(f.instruction, f.browser, f.substeps),
+    action: factAction(f.instruction, f.browser, f.substeps, f.sequenceFrom ?? 0),
     located: a?.locate_prompt && a.center ? { prompt: a.locate_prompt, center: a.center, rect: a.rect ?? null, refined: f.refined } : null,
     act_status: f.status,
     before: f.before,

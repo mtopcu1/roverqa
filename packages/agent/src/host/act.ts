@@ -81,6 +81,8 @@ export interface ActRun {
   diff: PixelDiff;
   change: ChangeClass;
   retried: boolean;
+  /** Where the final try's sub-steps start in `substeps` (0, or after the first try when retried). */
+  finalFrom: number;
   /** Set for acts whose effect must show (see `timed`). */
   response: ResponseTiming | null;
   slowMs: number;
@@ -184,6 +186,7 @@ export class ActPipeline {
       diff,
       change: classifyChange(diff),
       retried: false,
+      finalFrom: 0,
       response: null,
       slowMs: this.d.timeouts.slow_response_ms ?? DEFAULT_TIMEOUTS.slow_response_ms,
       quiet: null,
@@ -223,6 +226,7 @@ export class ActPipeline {
       instruction: req.instruction,
       browser: req.browser,
       substeps: r.substeps,
+      sequenceFrom: r.finalFrom,
       status: r.outcome.status === 'failed' ? 'failed' : 'ok',
       zero: r.inputAt,
       before: before.ref,
@@ -298,6 +302,7 @@ export class ActPipeline {
     const acted = await this.h.act({ kind: 'instruction', text: instruction, deepLocate: true }, { timeoutMs: this.d.timeouts.act_ms });
     const second = acted.outcome;
     const offset = r.substeps.length;
+    r.finalFrom = offset;
     for (const sub of second.mapped.substeps) r.substeps.push({ ...sub, index: sub.index + offset });
     r.actMs += second.ms;
     if (second.mapped.tokens.calls) this.d.steps.usage(draft, 'plan', second.mapped.tokens, second.ms, second.mapped.tokens.calls);
