@@ -118,6 +118,7 @@ export interface TableRows {
     actual_screen_id: string | null;
     observation_id: string | null;
     at: string;
+    via_step_id: string | null;
   };
   element_outcomes: {
     id: string;
@@ -376,6 +377,11 @@ export interface TableRows {
     observation_id: string;
     screen_id: string;
     derivation_id: string;
+  };
+  screen_id_aliases: {
+    old_id: string;
+    project_id: string;
+    via_observation_id: string;
   };
   screen_members: {
     observation_id: string;

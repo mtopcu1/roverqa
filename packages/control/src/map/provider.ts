@@ -73,6 +73,11 @@ export interface MapRoutes {
   startScreen(projectId: string): string | null;
   /** A route edge that broke during a replay (`route.edge_broken`). */
   recordEdgeBroken(e: RouteEdgeBroken): void;
+  /**
+   * Today's id of a screen id from any time (a repro path's, a step's, a pick's): itself while current, its successor
+   * once a merge, split or rebuild retired it, null if the map never had it.
+   */
+  resolveScreenId(id: string | null | undefined): string | null;
 }
 
 /** What the brain is told to explore next, and what it learned about elements. */
@@ -209,6 +214,9 @@ export class DefaultMapProvider implements MapProvider {
   }
   recordEdgeBroken(e: RouteEdgeBroken) {
     this.steering.recordEdgeBroken(e);
+  }
+  resolveScreenId(id: string | null | undefined) {
+    return this.engine.ids.resolve(id);
   }
 
   // steering feed

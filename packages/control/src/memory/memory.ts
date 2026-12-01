@@ -204,9 +204,12 @@ export class Memory {
   /**
    * Shortest known route (fewest transitions; deterministic edges and more traversals preferred) as replayable
    * actions. Edges that broke during a replay (`route.edge_broken`, newer than their last traversal) are avoided;
-   * they are used only when no other path exists.
+   * they are used only when no other path exists. Screen ids a rebuild retired (a repro path's) resolve first.
    */
-  route(p: RpcParams<'memory.route'>, opts: RouteOptions = {}): RpcResult<'memory.route'> {
+  route(asked: RpcParams<'memory.route'>, opts: RouteOptions = {}): RpcResult<'memory.route'> {
+    const ids = this.map.ids;
+    const p = { ...asked, to_screen_id: ids.resolve(asked.to_screen_id) ?? asked.to_screen_id };
+    if (p.from_screen_id) p.from_screen_id = ids.resolve(p.from_screen_id) ?? p.from_screen_id;
     const target = one<RowOf<'screens'>>(this.db, 'SELECT * FROM screens WHERE id = ?', p.to_screen_id);
     if (!target) throw notFound('screen', p.to_screen_id);
     const projectId = target.project_id as string;
@@ -218,7 +221,7 @@ export class Memory {
       .sort((a, b) => Number(a.nondeterministic) - Number(b.nondeterministic) || b.traversals - a.traversals || (a.id < b.id ? -1 : 1));
     const broken = this.steering.brokenEdges(projectId);
     const healthy = all_.filter((t) => !broken.has(t.id));
-    return this.routeOver(projectId, healthy, p) ?? this.routeOver(projectId, all_, p) ?? notRoutable(p.to_screen_id);
+    return this.routeOver(projectId, healthy, p) ?? this.routeOver(projectId, all_, p) ?? notRoutable(asked.to_screen_id);
   }
 
   private routeOver(

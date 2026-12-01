@@ -62,3 +62,5 @@ Raw records are append-only; derived ones are rebuilt by a map recompute ([archi
 ## Ids
 
 Every id is a short prefix plus a random part, e.g. `prj_` project, `per_` persona, `run_` run, `job_` job, `obs_` observation, `fnd_` finding, `hst_` host, `vep_` vision endpoint. Fixtures in `packages/shared/fixtures/taskboard/` show complete examples of every record.
+
+Screen, transition and flow ids are content hashes instead, so a map rebuild can retire them. A retired screen id still resolves to today's screen: see [map.md](map.md#screen-id-mapping).
