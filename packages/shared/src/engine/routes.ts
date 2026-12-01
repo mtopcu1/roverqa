@@ -70,6 +70,22 @@ export const PlanNextStep = named(
 );
 export type PlanNextStep = z.infer<typeof PlanNextStep>;
 
+/**
+ * What the engine spent on a project between `from` and `to` (the `usage` capability): the CPU time its perception
+ * took and the frames it read. Its vision calls go through control's configured API and are in control's own usage
+ * records already, so they are not here.
+ */
+export const EngineUsage = named(
+  'EngineUsage',
+  z.object({
+    project_id: id('project'),
+    from: Timestamp,
+    to: Timestamp,
+    perception: z.object({ cpu_ms: z.number().int().nonnegative(), frames: z.number().int().nonnegative() }),
+  }),
+);
+export type EngineUsage = z.infer<typeof EngineUsage>;
+
 /** A control API route shape, tagged `engine`: the engine's routes are not control's. */
 export type EngineRouteDef = Omit<RouteDef, 'tag'> & { tag: 'engine' };
 
@@ -109,6 +125,15 @@ export const ENGINE_ROUTES = [
       limit: z.coerce.number().int().min(1).max(500).default(100),
     }),
     response: LeadPage,
+  },
+  {
+    method: 'get',
+    path: e('/usage'),
+    operationId: 'engineUsage',
+    summary: 'What the engine spent on a project in a time window',
+    tag: 'engine',
+    query: z.object({ project_id: id('project'), from: Timestamp, to: Timestamp }),
+    response: EngineUsage,
   },
   {
     method: 'post',
