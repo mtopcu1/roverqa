@@ -277,6 +277,7 @@ Control uses a feature only when the engine lists its capability:
 | `revisits` | Serves a screen's revisits ([View routes](#view-routes)). Only read along with `map`. |
 | `usage` | Reports what it spent on a project (`GET /usage`): the CPU time of its perception |
 | `ruleset` | Lists its shipped rules, takes a project's ruleset settings and tries a user rule ([Ruleset routes](#ruleset-routes)) |
+| `round_status` | Judges a round in the background: answers `judging` to a round end that sends `accept_judging`, and serves `GET /plans/{plan_id}/rounds/{strategy}` ([Round status](#round-status)) |
 
 `EngineHealth.status` is `ok`, `degraded` or `down`. `EngineHealth.components` (optional) lists the engine's parts, each with its own `name`, `status`, `detail` and `metric`: control shows `perception` as a health row of its own. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
@@ -290,11 +291,36 @@ Control uses a feature only when the engine lists its capability:
 | GET | `/engine/v1/leads` | `project_id`, `cursor`, `limit` → `LeadPage` |
 | POST | `/engine/v1/plans` | `CreatePlanRequest` → `VerifyPlan` (201). `limits.deadline_at` may be left out for an engine with `plan_deadline`; the plan always carries one. |
 | POST | `/engine/v1/plans/{plan_id}/attempts` | `VerifyAttempt` → `{ ok: true }` |
-| POST | `/engine/v1/plans/{plan_id}/rounds` | `RoundEndedRequest` → `PlanNextStep`: run another strategy, or done with the report |
+| POST | `/engine/v1/plans/{plan_id}/rounds` | `RoundEndedRequest` → `RoundStatus`: run another strategy, done with the report, or `judging` (only when the request sends `accept_judging`) |
+| GET | `/engine/v1/plans/{plan_id}/rounds/{strategy}` | → `RoundStatus` (`round_status` capability) |
 | GET | `/engine/v1/plans/{plan_id}/report` | → `VerifyReport` |
 | GET | `/engine/v1/usage` | `project_id`, `from`, `to` → `EngineUsage`: perception CPU time and frames read in the window (`usage` capability) |
 
 A job that vanished ends its round with `job_end: lost`, which never counts as "not reproduced".
+
+### Round status
+
+Judging a round reads every attempt's frames, so it can take longer than an ordinary call. An engine with `round_status` can judge in the background:
+
+```mermaid
+sequenceDiagram
+  participant C as Control
+  participant E as Engine
+  C->>E: POST /plans/{plan_id}/rounds (accept_judging: true)
+  E-->>C: judging, poll_after_ms
+  loop until judged
+    C->>E: GET /plans/{plan_id}/rounds/{strategy}
+    E-->>C: judging, or run_strategy N, or done with the report
+  end
+```
+
+| Field | Meaning |
+|---|---|
+| `RoundEndedRequest.accept_judging` | Control reads `judging` answers. Sent only to an engine that lists `round_status`. Missing: the engine answers once the round is judged. |
+| `RoundStatus` | A `PlanNextStep` (`run_strategy`, `done`), or `{ next: "judging", poll_after_ms }` |
+| `poll_after_ms` | When to ask again: 1 ms to 60 s (`ENGINE_MAX_POLL_AFTER_MS`) |
+
+An attempt a model service refused is `inconclusive` with reason code `infra_error`, and carries the refusal in `infra_error` ([infra-errors.md](infra-errors.md)). It never counts as "not reproduced".
 
 ### Map routes
 
@@ -380,6 +406,10 @@ A user rule's id starts with `u-`, so it never takes a shipped rule's id. A lead
 
 - `<ENGINE_URL>`: the engine's base URL; routes live under `/engine/v1` on it.
 - `<SECRET_NAME>`: the secret holding the bearer token. An enabled engine needs both.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `round_timeout_ms` | `120000` | How long control waits for a round end (`POST /rounds`) and each poll of its status. 10 s to 30 min. Every other call times out after 10 s. |
 
 Or set it in control's environment (`deploy/.env` in the compose stack), which replaces the config file's `engine`:
 
@@ -515,6 +545,8 @@ pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
 | `version_unsupported` from hello, or `version mismatch` on the health row | Upgrade the older side until both lists share a version. |
 | Finding `inconclusive`: `the engine could not plan the verification: …` | The engine was unreachable or refused the plan. Check the engine's health row, then use **Re-run repro** on the finding or wait for the retry policy. |
 | Finding `inconclusive`: `the engine could not judge the round of strategy N: …` | The engine was unreachable when the replay job ended, or doesn't know the plan any more (it restarted without its store). Same fix. |
+| `… /rounds: no answer within 120000 ms` | The engine takes longer to judge a round. Raise `engine.round_timeout_ms`, or upgrade the engine to one with `round_status`. |
+| Attempt `infra_error` | A model service refused during the replay (credits, key, rate limit, outage). Fix it as the attempt's `infra_error` says ([infra-errors.md](infra-errors.md#troubleshooting)); the finding is verified again later. |
 | `an enabled engine needs url and token_ref` | Set both, or set `enabled: false`. |
 | Health row: `Control keeps its own map` | The engine doesn't list the `map` capability in its hello (an older engine). Upgrade the engine; nothing else to change. |
 | Ruleset tab: `The engine doesn't take ruleset settings yet` | The engine doesn't list `ruleset`. Settings are kept and sent once it does; upgrade the engine. |

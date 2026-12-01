@@ -49,8 +49,8 @@ Raw records are append-only; derived ones are rebuilt by a map recompute ([archi
 | Record | Statuses |
 |---|---|
 | Run (`RunStatus`) | `queued`, `running`, `paused`, `stopping`, `completed`, `failed`, `cancelled` |
-| Run end (`Run.end_reason`) | `done`, `timeout`, `manual_stop`, `usage_cap`, `error` |
-| Job (`JobStatus`) | `queued`, `assigned`, `starting`, `running`, `paused`, `stopping`, `completed`, `failed`, `cancelled` |
+| Run end (`Run.end_reason`) | `done`, `timeout`, `manual_stop`, `usage_cap`, `error`, `infra_error` ([infra-errors.md](infra-errors.md)) |
+| Job (`JobStatus`) | `queued`, `assigned`, `starting`, `running`, `paused`, `stopping`, `completed`, `failed`, `cancelled`, `blocked` (a model service refused: [infra-errors.md](infra-errors.md)) |
 | Job kind (`JobKind`) | `mission`, `discovery`, `repro` |
 | Agent session end (`AgentSession.end_reason`) | `context_cutoff`, `job_end`, `stopped`, `crashed`, `disconnected` |
 | Finding (`FindingStatus`) | See the state machine in [findings.md](findings.md#state-machine) (`FINDING_TRANSITIONS`) |

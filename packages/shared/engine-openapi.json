@@ -377,7 +377,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlanNextStep"
+                  "$ref": "#/components/schemas/RoundStatus"
                 }
               }
             }
@@ -399,6 +399,58 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RoundEndedRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v1/plans/{plan_id}/rounds/{strategy}": {
+      "get": {
+        "operationId": "engineRoundStatus",
+        "summary": "Where the judging of an ended round is (the round_status capability)",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          },
+          {
+            "name": "strategy",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the judging of an ended round is (the round_status capability)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
               }
             }
           }
@@ -3034,7 +3086,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset. Others are ignored."
+            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset, round_status. Others are ignored."
           }
         },
         "required": [
@@ -4646,6 +4698,80 @@
         ],
         "additionalProperties": false
       },
+      "InfraErrorInput": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/InfraService"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InfraErrorKind"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_message": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retry_at": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "service",
+          "kind",
+          "http_status",
+          "provider_message",
+          "endpoint",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "InfraErrorKind": {
+        "type": "string",
+        "enum": [
+          "budget",
+          "auth",
+          "rate_limit",
+          "server",
+          "timeout",
+          "network"
+        ]
+      },
+      "InfraService": {
+        "type": "string",
+        "enum": [
+          "vision",
+          "brain"
+        ]
+      },
       "IngestFactsRequestInput": {
         "type": "object",
         "properties": {
@@ -5370,46 +5496,6 @@
         ],
         "additionalProperties": false
       },
-      "PlanNextStep": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "next": {
-                "type": "string",
-                "const": "run_strategy"
-              },
-              "strategy": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "next",
-              "strategy"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "next": {
-                "type": "string",
-                "const": "done"
-              },
-              "report": {
-                "$ref": "#/components/schemas/VerifyReport"
-              }
-            },
-            "required": [
-              "next",
-              "report"
-            ],
-            "additionalProperties": false
-          }
-        ]
-      },
       "Point": {
         "type": "array",
         "prefixItems": [
@@ -6055,6 +6141,9 @@
           },
           "ended_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "accept_judging": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6064,6 +6153,65 @@
           "ended_at"
         ],
         "additionalProperties": false
+      },
+      "RoundStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "run_strategy"
+              },
+              "strategy": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "next",
+              "strategy"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "done"
+              },
+              "report": {
+                "$ref": "#/components/schemas/VerifyReport"
+              }
+            },
+            "required": [
+              "next",
+              "report"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "judging"
+              },
+              "poll_after_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 60000
+              }
+            },
+            "required": [
+              "next",
+              "poll_after_ms"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "RouteEdgeBroken": {
         "type": "object",
@@ -7796,6 +7944,16 @@
                 "type": "null"
               }
             ]
+          },
+          "infra_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InfraErrorInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8403,6 +8561,7 @@
               "deadline",
               "app_unavailable",
               "conflict",
+              "infra_error",
               "error"
             ]
           },

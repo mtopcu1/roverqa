@@ -8,6 +8,7 @@
 // not_reproduced and is kept for stored data only.
 import { z } from 'zod';
 import { BlobRef, ImageRef, id, named, Rect, Timestamp } from '../common.js';
+import { InfraError } from './infra.js';
 import { EmbeddingRef } from './map.js';
 
 export const FINDING_STATUSES = [
@@ -593,9 +594,12 @@ export const ReproAttempt = named(
      * trigger and the check said no. `inconclusive`: it never got there (ended on the sign-in or start screen, never
      * reached the finding's screen, or the replay broke before the trigger); `reason` says why. Only `reproduced` and
      * `not_reproduced` count for the verdict. `path_failed` is the pre-inconclusive name of a broken replay (stored
-     * data). `error`: crash or stop.
+     * data). `error`: crash or stop. `infra_error`: a model service refused (`infra_error` says which); like
+     * `inconclusive` it never counts for the verdict, and it is never read as a broken path.
      */
-    outcome: z.enum(['reproduced', 'not_reproduced', 'inconclusive', 'path_failed', 'error']).nullable(),
+    outcome: z.enum(['reproduced', 'not_reproduced', 'inconclusive', 'path_failed', 'error', 'infra_error']).nullable(),
+    /** Outcome `infra_error`: the refusal. Missing otherwise. */
+    infra_error: InfraError.nullable().optional(),
     /** Why the attempt was inconclusive, e.g. "couldn't get past sign-in", "replay broke at step 4: no stored action". */
     reason: z.string().nullable().optional(),
     /** Index of the repro step that failed (path_failed). */

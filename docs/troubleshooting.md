@@ -6,7 +6,7 @@ reviewed: 2026-11-30
 
 The most common problems in one place, by symptom. Each guide has its own table for its topic; this page links there. For anyone whose Rover isn't doing what they expect.
 
-Deeper: [reference/settings.md](reference/settings.md#system-health) (what each health check tests).
+Deeper: [reference/settings.md](reference/settings.md#system-health) (what each health check tests), [reference/infra-errors.md](reference/infra-errors.md) (when a model service refuses).
 
 Problems with your app depend on where it runs: see [Your app](#your-app), grouped by **App at a URL**, **App next to Rover** and **App inside the agent** ([app modes](app-modes.md)).
 
