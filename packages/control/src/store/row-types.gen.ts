@@ -43,6 +43,7 @@ export interface TableRows {
     acked_control_seq: number;
     created_at: string;
     host_id: string | null;
+    finished_at: string | null;
   };
   api_tokens: {
     id: string;
