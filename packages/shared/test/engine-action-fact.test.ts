@@ -50,6 +50,26 @@ describe('action fact (C2)', () => {
     expect(ActionFact.safeParse({ ...f, action: { ...action, credential_refs: ['admin_password'] } }).success).toBe(true);
   });
 
+  it('a replay fact goes without a session, keyed by job and attempt; a discovery fact never does', () => {
+    const f = fact();
+    const replay = { ...f, session_id: null, source: 'replay', attempt: 0, plan_id: 'plan-lead0001a' };
+    expect(ActionFact.safeParse(replay).success).toBe(true);
+    expect(ActionFact.safeParse({ ...replay, attempt: null }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, session_id: null }).success).toBe(false);
+  });
+
+  it('names the element it acted on, with match score and level; older facts without it parse', () => {
+    const f = fact();
+    expect(ActionFact.parse(f).action.element?.match_level).toBe('same_element_same_state');
+    const { element: _e, ...older } = f.action as Record<string, unknown>;
+    expect(ActionFact.safeParse({ ...f, action: older }).success).toBe(true);
+    const element = { element_id: 'el 1', match_score: 0.5 };
+    expect(ActionFact.safeParse({ ...f, action: { ...older, element } }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...f, action: { ...older, element: { ...element, element_id: 'el-1', match_score: 2 } } }).success).toBe(
+      false,
+    );
+  });
+
   it('travels as a durable action.fact frame; the step frame still works', () => {
     expect(DURABLE_AGENT_MESSAGES).toContain('action.fact');
     const frame = { v: PROTOCOL_VERSION, id: 'f1', ts, seq: 7, type: 'action.fact', payload: { fact: fact() } };

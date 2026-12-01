@@ -20,8 +20,8 @@ import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { ActionFact } from './engine/action-fact.js';
 import { Lead } from './engine/lead.js';
-import { RaveAssignment } from './engine/rave-plan.js';
-import { RaveAttempt } from './engine/rave-report.js';
+import { VerifyAssignment } from './engine/verify-plan.js';
+import { VerifyAttempt } from './engine/verify-report.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
@@ -266,14 +266,20 @@ export const AgentMessage = named(
     /** Observations are sent before the step that references them. */
     durableMessage('observation', z.object({ observation: ScreenObservation })),
     durableMessage('step', z.object({ step: Step })),
-    /** One act measured by the shared hands (docs/reference/engine-contract.md#action-fact). Sent next to `step`. */
+    /**
+     * One act measured by the shared hands (docs/reference/engine-contract.md#action-fact). Sent next to `step`, only
+     * to a control that lists it in `welcome.accepted_frames`.
+     */
     durableMessage('action.fact', z.object({ fact: ActionFact })),
     durableMessage('finding.suspect', z.object({ suspect: SuspectReport })),
     durableMessage('element.outcome', z.object({ outcome: ElementOutcome })),
     durableMessage('route.edge_broken', z.object({ edge: RouteEdgeBroken })),
     durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
-    /** One attempt of an engine replay job (JobAssignment.rave), judged on the agent against the plan's conditions. */
-    durableMessage('rave.attempt', z.object({ attempt: RaveAttempt })),
+    /**
+     * One attempt of an engine replay job (JobAssignment.verify), judged on the agent against the plan's conditions.
+     * Sent only to a control that lists it in `welcome.accepted_frames`.
+     */
+    durableMessage('verify.attempt', z.object({ attempt: VerifyAttempt })),
     /** Answer to a repro-analysis job (JobAssignment.repro_analysis): the brain's candidates, best first. */
     durableMessage('repro.analysis', ReproAnalysisResult),
     /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
@@ -410,10 +416,10 @@ export const JobAssignment = named(
      */
     repro_analysis: ReproAnalysisRequest.nullable().optional(),
     /**
-     * Engine replay jobs only (docs/reference/engine-contract.md#rave-plan): the plan and the strategy this job runs.
-     * Missing on other jobs; an agent that predates it rejects nothing and replays `repro` as before.
+     * Engine replay jobs only (docs/reference/engine-contract.md#verification-plan): the plan and the strategy this
+     * job runs. Missing on other jobs; an agent that predates it rejects nothing and replays `repro` as before.
      */
-    rave: RaveAssignment.nullable().optional(),
+    verify: VerifyAssignment.nullable().optional(),
   }),
 );
 export type JobAssignment = z.infer<typeof JobAssignment>;
@@ -432,6 +438,12 @@ export const ControlMessage = named(
         /** Highest durable agent seq control has stored; the agent resends everything after it. */
         last_agent_seq: z.number().int().nonnegative(),
         server_time: Timestamp,
+        /**
+         * The durable agent frame types this control takes. The agent sends a frame in OPTIONAL_AGENT_FRAMES only
+         * when it is listed here. Missing (a control from before the list): none of them. Strings, so a newer
+         * control may list types this agent doesn't know.
+         */
+        accepted_frames: z.array(z.string()).optional(),
       }),
     ),
     message(
@@ -487,10 +499,39 @@ export const DURABLE_AGENT_MESSAGES = [
   'route.edge_broken',
   'repro.result',
   'repro.analysis',
-  'rave.attempt',
+  'verify.attempt',
   'usage',
   'account_limits',
 ] as const satisfies readonly AgentMessageType[];
+
+/** Every agent frame type this build knows. */
+export const AGENT_MESSAGE_TYPES: readonly AgentMessageType[] = AgentMessage.options.map((o) => o.shape.type.value);
+
+/**
+ * The envelope of an agent frame whose type this build doesn't know (a newer agent's), read without its payload. With
+ * a `seq` it is durable: control acks it and drops it, so it can't wedge the agent's outbox.
+ */
+export const UnknownAgentFrame = z.looseObject({ ...base, seq: z.number().int().positive().optional(), type: z.string().min(1) });
+export type UnknownAgentFrame = z.infer<typeof UnknownAgentFrame>;
+
+/**
+ * Durable agent frames added after protocol 1 shipped. An older control can't parse them and would close the
+ * connection on every resend, so the agent sends one only when `welcome.accepted_frames` lists it, and drops any it
+ * buffered for a control that doesn't. A control acks and drops a durable frame type it doesn't know (one a newer
+ * agent sends) instead of closing. Adding a durable agent frame means adding it here.
+ */
+export const OPTIONAL_AGENT_FRAMES = [
+  'action.fact',
+  'verify.attempt',
+] as const satisfies readonly (typeof DURABLE_AGENT_MESSAGES)[number][];
+export type OptionalAgentFrame = (typeof OPTIONAL_AGENT_FRAMES)[number];
+
+/** Whether the agent may send durable frame `type` to a control whose welcome listed `accepted` (missing = none). */
+export function controlAccepts(type: string, accepted: readonly string[] | null | undefined): boolean {
+  if (!(OPTIONAL_AGENT_FRAMES as readonly string[]).includes(type)) return true;
+  return accepted?.includes(type) ?? false;
+}
+
 export const DURABLE_CONTROL_MESSAGES = [
   'job.assign',
   'job.stop',
