@@ -312,7 +312,7 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 
 ### Ruleset routes
 
-An engine with the `ruleset` capability answers these as well (`ENGINE_RULESET_ROUTES` in `packages/shared/src/engine/ruleset.ts`). Users set them per project in **Settings → Ruleset**.
+An engine with the `ruleset` capability answers these as well (`ENGINE_RULESET_ROUTES` in `packages/shared/src/engine/ruleset-routes.ts`, shapes in `ruleset.ts`). Users set them per project in **Settings → Ruleset**.
 
 | Method | Path | Body → answer |
 |---|---|---|
