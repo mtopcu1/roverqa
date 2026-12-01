@@ -4,7 +4,9 @@
 import type { GateResult, SuspectGate } from '@roverqa/shared';
 
 export function evaluateGate(g: SuspectGate | null | undefined): GateResult {
-  const fail = (reason: string): GateResult => ({ act: g?.act ?? null, symptom: g?.symptom ?? null, passed: false, reason });
+  // An engine lead's facts stay on the stored gate: they show what the suspect rests on in place of a live act.
+  const facts = g?.facts ? { facts: g.facts } : {};
+  const fail = (reason: string): GateResult => ({ act: g?.act ?? null, symptom: g?.symptom ?? null, ...facts, passed: false, reason });
   if (!g) return fail('no gate evidence: the agent sent neither an act verification nor a symptom check');
   const s = g.symptom;
   if (!s) return fail('no symptom check: a yes/no vision check of the symptom is required');
@@ -22,5 +24,5 @@ export function evaluateGate(g: SuspectGate | null | undefined): GateResult {
         `the act in step ${act.step_id} was not verified (${v.outcome}, ${v.method}${v.retried ? ', after a retry' : ''}${v.note ? `: ${v.note}` : ''}); likely a missed click`,
       );
   }
-  return { act: act ?? null, symptom: s, passed: true, reason: null };
+  return { act: act ?? null, symptom: s, ...facts, passed: true, reason: null };
 }
