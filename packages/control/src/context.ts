@@ -42,6 +42,7 @@ import type { VisualPool } from './map/visual-pool.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
 import { AppInstances } from './runs/app-instances.js';
+import { RunsJobQueue } from './runs/job-queue.js';
 import { Runs } from './runs/runs.js';
 import { SettingsStore } from './settings.js';
 import { RawStore } from './store/raw.js';
@@ -230,7 +231,7 @@ export class Control {
             throw e;
           }),
       }),
-      tick: () => this.runs.tick(),
+      jobs: new RunsJobQueue({ db: this.db, store: this.store, bus: this.bus, clock: this.clock, tick: () => this.runs.tick() }),
       log: this.log,
     });
     this.findings.flow = this.findingsFlow;
