@@ -89,7 +89,7 @@ Registration only: no loader, no setting.
 With an engine enabled (`engine.enabled`, [engine-contract.md](engine-contract.md#settings)) that offers the `map` capability in its hello, the engine serves the map. `EngineMapProvider` (`control/src/engine/map.ts`) is control's provider either way: while the engine is off, or doesn't offer `map` (an older engine), every call goes to the default provider, so nothing changes. The **Engine** health row then says `Control keeps its own map`.
 
 > [!NOTE]
-> Right after control starts, its own map serves until the first hello answers (a few seconds).
+> Right after control starts, its own map serves until the first hello answers (a few seconds). Control asks the engine again every 5 minutes, so an engine that starts or stops offering `map` switches the map over within 5 minutes, without a restart.
 
 ```mermaid
 flowchart LR

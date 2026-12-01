@@ -3,7 +3,9 @@
 // calls control back.
 //
 // Every call:
-// - agrees on a contract version first (POST /hello, once, and again after the engine forgets it),
+// - agrees on a contract version first (POST /hello), and asks again after the engine forgets it, after a call the
+//   engine didn't answer (network error or timeout: it may come back as another build) and every HELLO_REFRESH_MS, so what it offers
+//   (capabilities) is never older than that,
 // - sends the bearer token that `token_ref` resolves to on control, read on every call so a rotated secret applies at
 //   once (the value is never logged),
 // - is cut off after a timeout,
@@ -118,6 +120,8 @@ export interface EngineClientOptions {
   backoffMs?: number;
   /** Longest wait between retries, Retry-After included. Default 10 s. */
   maxBackoffMs?: number;
+  /** How long an agreed hello is used before the engine is asked again. Default HELLO_REFRESH_MS. */
+  helloRefreshMs?: number;
   /** Failed calls in a row that open the breaker. Default 5. */
   breakerThreshold?: number;
   /** How long an open breaker keeps calls away. Default 30 s. */
@@ -150,8 +154,15 @@ interface Call<T> {
   probe?: boolean;
 }
 
+/** How often the hello is renewed while the engine keeps answering: a capability it adds shows up within this. */
+export const HELLO_REFRESH_MS = 5 * 60_000;
+
 export class EngineClient {
   private session: EngineSession | null = null;
+  /** When `session` was agreed (clock ms). */
+  private agreedAt = 0;
+  /** A call got no answer (network error, timeout): the engine may come back as another build, so hello again. */
+  private stale = false;
   /** The last contract agreed, kept while the engine is asked again (a restart): what it offers doesn't flicker. */
   private known: EngineSession | null = null;
   private helloing: Promise<EngineSession> | null = null;
@@ -163,6 +174,7 @@ export class EngineClient {
   private readonly maxBackoffMs: number;
   private readonly threshold: number;
   private readonly cooldownMs: number;
+  private readonly refreshMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly o: EngineClientOptions) {
@@ -172,6 +184,7 @@ export class EngineClient {
     this.maxBackoffMs = o.maxBackoffMs ?? 10_000;
     this.threshold = Math.max(1, o.breakerThreshold ?? 5);
     this.cooldownMs = o.breakerCooldownMs ?? 30_000;
+    this.refreshMs = o.helloRefreshMs ?? HELLO_REFRESH_MS;
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
@@ -179,9 +192,9 @@ export class EngineClient {
     return this.o.settings().enabled;
   }
 
-  /** The agreed contract; null until the first call (or after the engine forgot it). */
+  /** The agreed contract; null until the first call, after the engine forgot it, or when it is due to be renewed. */
   get agreed(): EngineSession | null {
-    return this.session;
+    return this.current();
   }
 
   /**
@@ -189,6 +202,7 @@ export class EngineClient {
    * for an older engine that doesn't list it; control then keeps its own way for that feature.
    */
   serves(capability: EngineCapability): boolean {
+    // `known`, not `current()`: what the engine offers doesn't flicker off while the hello is renewed.
     return this.enabled && !!this.known?.capabilities.includes(capability);
   }
 
@@ -199,7 +213,8 @@ export class EngineClient {
 
   /** Agrees on a contract version (POST /hello); later calls reuse it until the engine says it doesn't know it. */
   hello(): Promise<EngineSession> {
-    if (this.session) return Promise.resolve(this.session);
+    const current = this.current();
+    if (current) return Promise.resolve(current);
     this.helloing ??= this.doHello().finally(() => {
       this.helloing = null;
     });
@@ -279,7 +294,7 @@ export class EngineClient {
     const base = { enabled: s.enabled, engine_version: null, capabilities: null };
     if (!s.enabled) return { ...base, health: null, reachable: false, detail: 'engine disabled' };
     try {
-      const agreed = this.session ?? (await this.doHello(true));
+      const agreed = this.current() ?? (await this.doHello(true));
       const h = await this.call({ method: 'GET', path: '/health', response: EngineHealth, probe: true });
       if (h.contract_version !== agreed.contract_version) {
         // The engine restarted on another version: agree again on the next call.
@@ -298,8 +313,15 @@ export class EngineClient {
       const err = asCallError(e);
       if (err.code === 'no_common_version')
         return { ...base, enabled: true, reachable: true, health: null, contract_version: null, detail: err.message };
+      if (unanswered(err)) this.stale = true;
       return { ...base, enabled: true, reachable: false, health: null, detail: err.message };
     }
+  }
+
+  /** The agreed session while it is fresh: not older than the refresh interval, and every call since was answered. */
+  private current(): EngineSession | null {
+    if (!this.session || this.stale || this.now() - this.agreedAt >= this.refreshMs) return null;
+    return this.session;
   }
 
   private async doHello(probe = false): Promise<EngineSession> {
@@ -324,9 +346,14 @@ export class EngineClient {
       this.known = null;
       throw noCommonVersion(speaks(r.supported_versions));
     }
+    const before = this.known;
     this.session = { contract_version: r.contract_version, engine_version: r.engine_version, capabilities: r.capabilities };
     this.known = this.session;
-    this.o.log?.('info', 'engine contract agreed', {
+    this.agreedAt = this.now();
+    this.stale = false;
+    // A renewal that changes nothing isn't news; a first agreement or a changed engine is.
+    if (before && sameSession(before, this.session)) return this.session;
+    this.o.log?.('info', before ? 'engine contract changed' : 'engine contract agreed', {
       contract_version: r.contract_version,
       engine_version: r.engine_version,
       capabilities: r.capabilities,
@@ -351,10 +378,12 @@ export class EngineClient {
     for (let i = 0; ; i++) {
       try {
         const out = await this.once(s.url, token, version, c);
-        this.ok();
+        // A hello that answers doesn't close the breaker: the call it was made for has to.
+        if (!c.hello) this.ok();
         return out;
       } catch (e) {
         const err = asCallError(e);
+        if (unanswered(err)) this.stale = true;
         // The engine no longer knows the agreed version (it restarted, or was upgraded): agree again, once.
         if (err.code === 'version_unsupported' && rehello) {
           rehello = false;
@@ -434,6 +463,20 @@ export class EngineClient {
 }
 
 const Ok = z.object({ ok: z.literal(true) });
+
+/** The engine didn't answer at all: it may be restarting, or be replaced by another build. */
+function unanswered(err: EngineCallError): boolean {
+  return err.code === 'network' || err.code === 'timeout';
+}
+
+function sameSession(a: EngineSession, b: EngineSession): boolean {
+  return (
+    a.contract_version === b.contract_version &&
+    a.engine_version === b.engine_version &&
+    a.capabilities.length === b.capabilities.length &&
+    a.capabilities.every((c) => b.capabilities.includes(c))
+  );
+}
 
 const enc = encodeURIComponent;
 

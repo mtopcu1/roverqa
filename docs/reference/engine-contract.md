@@ -333,13 +333,18 @@ Or set it in control's environment (`deploy/.env` in the compose stack), which r
 
 Agents report to control only. Control is the engine's only caller (`packages/control/src/engine/client.ts`):
 
-- **Hello first.** Control sends `POST /hello` before its first call, and again when the engine answers `version_unsupported` (it restarted or was upgraded). Every later call carries the agreed version in `x-roverqa-engine-contract`.
+- **Hello first.** Control sends `POST /hello` before its first call. Every later call carries the agreed version in `x-roverqa-engine-contract`. Control sends the hello again:
+  - when the engine answers `version_unsupported` (it restarted or was upgraded),
+  - after a call the engine didn't answer (a network error or a timeout), because it may come back as another build,
+  - every 5 minutes (`HELLO_REFRESH_MS`).
+
+  So a capability the engine starts or stops offering takes effect within 5 minutes, without restarting control. While a renewed hello fails, control keeps what the engine last offered.
 - **Token.** Control resolves `token_ref` on every call and sends it as `Authorization: Bearer`. A changed secret applies without a restart. Control never logs the value.
 - **Timeouts and retries.** A call times out after 10 s. Control tries it 3 times in all, waiting 250 ms, then 500 ms, or the engine's `Retry-After` when longer (10 s at most). It retries only a network error, a timeout, `429` and `5xx`. Any other `4xx` fails at once.
 - **Circuit breaker.** After 5 failed calls in a row, control sends the engine nothing for 30 s. Then one call tries again: success closes the breaker, failure keeps it open for another 30 s. A `4xx` answer doesn't count.
 - **Contract checks.** Control checks every answer against the contract. One that doesn't match fails the call (`bad_response`); control never uses it.
 
-The health row probes the engine with `POST /hello` (when no version is agreed yet) and then `GET /health`, once each, past the breaker. An answer closes the breaker.
+The health row probes the engine with `POST /hello` (when no version is agreed yet, or the hello is due again) and then `GET /health`, once each, past the breaker. An answer closes the breaker.
 
 ### Map
 

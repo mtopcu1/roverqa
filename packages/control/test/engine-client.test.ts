@@ -3,7 +3,7 @@
 // and answers checked against the contract. A fake engine served through fetch; no sockets.
 import type { EngineSettings } from '@roverqa/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { EngineCallError, EngineClient, type EngineClientOptions } from '../src/engine/client.js';
+import { EngineCallError, EngineClient, type EngineClientOptions, HELLO_REFRESH_MS } from '../src/engine/client.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeEngine, sampleFact } from './helpers/fake-engine.js';
 
@@ -251,4 +251,83 @@ it('EngineCallError.transient: no answer, 429 and 5xx only', () => {
   expect(new EngineCallError('unavailable', '', 503).transient).toBe(true);
   expect(new EngineCallError('bad_request', '', 400).transient).toBe(false);
   expect(new EngineCallError('version_unsupported', '', 400).transient).toBe(false);
+});
+
+describe('engine client: renewing the hello', () => {
+  it('asks again every HELLO_REFRESH_MS, so a capability the engine adds shows up without a restart', async () => {
+    engine.capabilities = ['action_facts', 'leads'];
+    const c = client();
+    await c.leads('prj_a', null);
+    expect(c.serves('map')).toBe(false);
+
+    engine.capabilities = ['action_facts', 'leads', 'map'];
+    clock.advance(HELLO_REFRESH_MS - 1);
+    await c.leads('prj_a', null);
+    expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
+    expect(c.serves('map')).toBe(false);
+
+    clock.advance(1);
+    expect(c.agreed).toBeNull();
+    await c.leads('prj_a', null);
+    expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(2);
+    expect(c.serves('map')).toBe(true);
+    expect(logs).toContain('engine contract changed');
+  });
+
+  it('a renewal that changes nothing logs nothing', async () => {
+    const c = client();
+    await c.hello();
+    clock.advance(HELLO_REFRESH_MS);
+    await c.hello();
+    expect(engine.paths()).toEqual(['POST /hello', 'POST /hello']);
+    expect(logs.filter((l) => l.startsWith('engine contract'))).toEqual(['engine contract agreed']);
+  });
+
+  it('says hello again after a call the engine did not answer (a restart may bring another build)', async () => {
+    const c = client({ attempts: 1 });
+    await c.hello();
+    engine.failOn = /^\/leads/;
+    engine.failures = ['network'];
+    await err(c.leads('prj_a', null));
+    engine.capabilities = ['action_facts', 'leads', 'warning_dismiss'];
+    await c.leads('prj_a', null);
+    expect(engine.paths()).toEqual([
+      'POST /hello',
+      'GET /leads?project_id=prj_a&limit=100',
+      'POST /hello',
+      'GET /leads?project_id=prj_a&limit=100',
+    ]);
+    expect(c.serves('warning_dismiss')).toBe(true);
+    expect(c.serves('map')).toBe(false);
+  });
+
+  it('an error answer is not a reconnect: no hello before the next call', async () => {
+    const c = client({ attempts: 1 });
+    await c.hello();
+    engine.failOn = /^\/plans/;
+    engine.failures = [{ status: 503, code: 'unavailable' }];
+    await err(c.report('plan-x'));
+    await c.leads('prj_a', null);
+    expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
+  });
+
+  it('keeps what the engine offered while a renewal fails', async () => {
+    const c = client({ attempts: 1 });
+    await c.hello();
+    expect(c.serves('map')).toBe(true);
+    clock.advance(HELLO_REFRESH_MS);
+    engine.failOn = /^\/hello/;
+    engine.failures = ['network'];
+    await err(c.hello());
+    expect(c.serves('map')).toBe(true);
+  });
+
+  it('the health probe renews a hello that is due', async () => {
+    const c = client();
+    await c.check();
+    engine.capabilities = ['action_facts', 'leads', 'warning_dismiss'];
+    clock.advance(HELLO_REFRESH_MS);
+    const r = await c.check();
+    expect(r.capabilities).toEqual(['action_facts', 'leads', 'warning_dismiss']);
+  });
 });
