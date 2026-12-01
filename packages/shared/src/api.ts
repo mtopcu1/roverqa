@@ -43,6 +43,7 @@ import {
   Transition,
   UncertainPair,
 } from './model/map.js';
+import { ProjectRuleset, TestRuleRequest, TestRuleResponse, UpdateRulesetRequest } from './model/ruleset.js';
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import {
   BrainCheck,
@@ -421,6 +422,35 @@ export const API_ROUTES = [
     tag: 'projects',
     params: P.project,
     response: named('PersonaStatsList', z.array(PersonaStats)),
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/ruleset'),
+    operationId: 'getProjectRuleset',
+    summary: "The project's ruleset: the engine's shipped rules with their switch and hits, its own rules, the intuition judge",
+    tag: 'projects',
+    params: P.project,
+    response: ProjectRuleset,
+  },
+  {
+    method: 'put',
+    path: v1('/projects/{project_id}/ruleset'),
+    operationId: 'updateProjectRuleset',
+    summary: "Replace the project's ruleset choices (409 when base_version is not the current version) and send them to the engine",
+    tag: 'projects',
+    params: P.project,
+    body: UpdateRulesetRequest,
+    response: ProjectRuleset,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/ruleset/test'),
+    operationId: 'testProjectRule',
+    summary: "Try a rule on the project's last run without saving it (the engine checks it)",
+    tag: 'projects',
+    params: P.project,
+    body: TestRuleRequest,
+    response: TestRuleResponse,
   },
   {
     method: 'get',
@@ -983,8 +1013,7 @@ export const API_ROUTES = [
     method: 'get',
     path: v1('/projects/{project_id}/warnings'),
     operationId: 'listWarnings',
-    summary:
-      'Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard',
+    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
     tag: 'findings',
     params: P.project,
     query: z.object({ status: WarningStatus.default('open') }),
@@ -1000,7 +1029,6 @@ export const API_ROUTES = [
     body: WarningActionRequest,
     response: Warning,
   },
-
   ...LEAD_ROUTES,
 
   // --- usage

@@ -707,6 +707,20 @@ describe('API contract', () => {
     await op('getScreenRevisit', `/api/v1/screens/${screen}/revisits/rv_1`, { expect: 503 });
   });
 
+  it('ruleset: read, saved with its version, tried on the last run; unknown project is a 404', async () => {
+    const view = await op('getProjectRuleset', `/api/v1/projects/${P}/ruleset`);
+    expect(view).toMatchObject({ project_id: P, version: 0, sync: { state: 'no_engine' } });
+    await op('getProjectRuleset', '/api/v1/projects/prj_nope/ruleset', { expect: 404 });
+    const saved = await op('updateProjectRuleset', `/api/v1/projects/${P}/ruleset`, {
+      method: 'PUT',
+      body: { base_version: 0, intuition: { enabled: true, app_behaviour: 'Lists keep their order.' } },
+    });
+    expect(saved).toMatchObject({ version: 1, intuition: { enabled: true } });
+    await op('updateProjectRuleset', `/api/v1/projects/${P}/ruleset`, { method: 'PUT', body: { base_version: 0 }, expect: 409 });
+    const rule = { id: 'u-no-undefined', name: 'No undefined', where: { match: 'any' }, what: { kind: 'text_absent', text: 'undefined' } };
+    await op('testProjectRule', `/api/v1/projects/${P}/ruleset/test`, { body: { rule }, expect: 503 });
+  });
+
   it('covers every route in API_ROUTES', () => {
     covered.add('agentWebSocket'); // agent-ws.test.ts
     const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));

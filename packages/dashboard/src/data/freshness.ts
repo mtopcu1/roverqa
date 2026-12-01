@@ -42,6 +42,9 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   putCredential: ['listCredentials'],
   deleteCredential: ['listCredentials'],
   checkAppInstance: ['listAppInstances'],
+  updateProjectRuleset: ['getProjectRuleset'],
+  // A trial saves nothing.
+  testProjectRule: [],
 
   // Settings drive the vision and brain checks, the usage caps and which secrets are referenced.
   updateSettings: ['getSettings', 'getVisionHealth', 'getUsageCaps', 'listSecrets', ...HEALTH],

@@ -62,7 +62,17 @@ describe('engine client: hello and versions', () => {
     expect(c.agreed).toEqual({
       contract_version: 1,
       engine_version: 'fake-1.0.0',
-      capabilities: ['action_facts', 'leads', 'verify_plans', 'verify_reports', 'map', 'steering', 'warning_dismiss', 'plan_deadline'],
+      capabilities: [
+        'action_facts',
+        'leads',
+        'verify_plans',
+        'verify_reports',
+        'map',
+        'steering',
+        'warning_dismiss',
+        'plan_deadline',
+        'ruleset',
+      ],
     });
     expect(logs).toContain('engine contract agreed');
   });

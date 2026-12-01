@@ -28,7 +28,11 @@ import {
   type RevisitSummary,
   RoundEndedRequest,
   RouteEdgeBroken,
+  RulesetSettings,
+  RuleTestRequest,
+  type RuleTestResult,
   type Screen,
+  type ShippedRule,
   VerifyAttempt,
   type VerifyPlan,
   type VerifyReport,
@@ -76,6 +80,7 @@ export class FakeEngine {
     'steering',
     'warning_dismiss',
     'plan_deadline',
+    'ruleset',
     'something_newer',
   ];
   /** plan_deadline: how long a plan runs when the request leaves its deadline out. */
@@ -122,6 +127,12 @@ export class FakeEngine {
   elementDetails = new Map<string, ElementDetail>();
   /** Revisits per engine screen: the picker summary and the full revisit. */
   revisits = new Map<string, { summary: RevisitSummary; revisit: Revisit }[]>();
+  /** The shipped rules served for every project (GET /ruleset): the contract's sample. */
+  shippedRules: ShippedRule[] = (engineFixture('engine-ruleset') as { rules: ShippedRule[] }).rules;
+  /** Ruleset settings per project, the highest version sent. */
+  rulesets = new Map<string, RulesetSettings>();
+  /** What a rule trial answers; default: the contract's sample result. */
+  testFor: (req: RuleTestRequest) => RuleTestResult = () => engineFixture('rule-test-result') as RuleTestResult;
 
   constructor(public baseUrl = 'http://engine.test:8700/base') {}
 
@@ -391,6 +402,15 @@ export class FakeEngine {
       this.broken.set(e.id, e);
       return json(200, { recorded: true });
     }
+    if (path === '/ruleset' && method === 'GET') return json(200, { rules: this.shippedRules });
+    if (path === '/ruleset/settings' && method === 'PUT') {
+      const req = RulesetSettings.parse(body);
+      const held = this.rulesets.get(req.project_id);
+      // An older version is ignored: the answer carries the version held.
+      if (!held || held.version <= req.version) this.rulesets.set(req.project_id, req);
+      return json(200, { project_id: req.project_id, version: this.rulesets.get(req.project_id)!.version });
+    }
+    if (path === '/ruleset/test' && method === 'POST') return json(200, this.testFor(RuleTestRequest.parse(body)));
     const promote = /^\/leads\/([^/]+)\/promote$/.exec(path);
     if (promote && method === 'POST') {
       const req = PromoteLeadRequest.parse(body);

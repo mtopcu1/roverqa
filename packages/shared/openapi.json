@@ -667,6 +667,150 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/ruleset": {
+      "get": {
+        "operationId": "getProjectRuleset",
+        "summary": "The project's ruleset: the engine's shipped rules with their switch and hits, its own rules, the intuition judge",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's ruleset: the engine's shipped rules with their switch and hits, its own rules, the intuition judge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuleset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateProjectRuleset",
+        "summary": "Replace the project's ruleset choices (409 when base_version is not the current version) and send them to the engine",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replace the project's ruleset choices (409 when base_version is not the current version) and send them to the engine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuleset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRulesetRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/ruleset/test": {
+      "post": {
+        "operationId": "testProjectRule",
+        "summary": "Try a rule on the project's last run without saving it (the engine checks it)",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Try a rule on the project's last run without saving it (the engine checks it)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestRuleRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/credentials": {
       "get": {
         "operationId": "listCredentials",
@@ -3350,7 +3494,7 @@
     "/api/v1/projects/{project_id}/warnings": {
       "get": {
         "operationId": "listWarnings",
-        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard",
+        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
         "tags": [
           "findings"
         ],
@@ -3382,7 +3526,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard",
+            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
             "content": {
               "application/json": {
                 "schema": {
@@ -15424,6 +15568,21 @@
         ],
         "additionalProperties": false
       },
+      "IntuitionSettingsInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "app_behaviour": {
+            "default": "",
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false
+      },
       "InvolvedElement": {
         "type": "object",
         "properties": {
@@ -18925,6 +19084,20 @@
               "null"
             ]
           },
+          "disabled_rules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            }
+          },
+          "enabled_rules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            }
+          },
           "user_rules": {
             "type": "array",
             "items": {
@@ -18953,6 +19126,8 @@
           "updated_at",
           "shipped",
           "shipped_error",
+          "disabled_rules",
+          "enabled_rules",
           "user_rules",
           "intuition",
           "sync",
@@ -25036,6 +25211,18 @@
         ],
         "additionalProperties": false
       },
+      "TestRuleRequestInput": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/UserRuleInput"
+          }
+        },
+        "required": [
+          "rule"
+        ],
+        "additionalProperties": false
+      },
       "TestRuleResponse": {
         "type": "object",
         "properties": {
@@ -25514,6 +25701,53 @@
           "enabled_rules",
           "user_rules",
           "intuition",
+          "base_version"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateRulesetRequestInput": {
+        "type": "object",
+        "properties": {
+          "disabled_rules": {
+            "default": [],
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            }
+          },
+          "enabled_rules": {
+            "default": [],
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            }
+          },
+          "user_rules": {
+            "default": [],
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserRuleInput"
+            }
+          },
+          "intuition": {
+            "default": {
+              "enabled": false,
+              "app_behaviour": ""
+            },
+            "$ref": "#/components/schemas/IntuitionSettingsInput"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
           "base_version"
         ],
         "additionalProperties": false
@@ -27067,6 +27301,48 @@
           "where",
           "what",
           "limit"
+        ],
+        "additionalProperties": false
+      },
+      "UserRuleInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "where": {
+            "$ref": "#/components/schemas/RuleWhere"
+          },
+          "what": {
+            "$ref": "#/components/schemas/RuleCheck"
+          },
+          "limit": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuleLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "where",
+          "what"
         ],
         "additionalProperties": false
       },
