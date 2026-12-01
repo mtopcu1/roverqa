@@ -1,6 +1,7 @@
 import type { Agent, FindingSummary, Persona, Step } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { EngineCostCard } from '../components/EngineCostCard.js';
 import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState, RowLink, Table } from '../components/ui.js';
 import {
   agentBadge,
@@ -183,11 +184,7 @@ export function Overview() {
             </Card>
           </div>
 
-          <Card title="Latest findings" testId="latest-findings">
-            <div className="sep-list" style={{ borderTop: '1px solid var(--border-default)' }}>
-              <LatestFindings findings={allFindings.slice(0, 5)} now={now} />
-            </div>
-          </Card>
+          <OverviewSide findings={allFindings} now={now} />
         </div>
       </QueryState>
     </>
@@ -212,6 +209,20 @@ function findingMeta(f: FindingSummary, agent: string | undefined, now: number):
     default:
       return `${who} · ${FINDING_UI[f.status].label.toLowerCase()} · ${relTime(f.updated_at, now)}`;
   }
+}
+
+/** The right column: the latest findings, then what the engine cost this week. */
+function OverviewSide({ findings, now }: { findings: FindingSummary[]; now: number }) {
+  return (
+    <div className="overview-side">
+      <Card title="Latest findings" testId="latest-findings">
+        <div className="sep-list" style={{ borderTop: '1px solid var(--border-default)' }}>
+          <LatestFindings findings={findings.slice(0, 5)} now={now} />
+        </div>
+      </Card>
+      <EngineCostCard />
+    </div>
+  );
 }
 
 function LatestFindings({ findings, now }: { findings: FindingSummary[]; now: number }) {

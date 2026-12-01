@@ -377,6 +377,26 @@ curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads/actions" -H "a
 
 The first call lists the new leads. The second answers `"status": "at_verification"` and the finding it became.
 
+### What the engine costs
+
+The **Overview** has an **Engine cost** card for the last 7 days. It counts the bugs first confirmed in that time and shows each part's total and its share per confirmed bug:
+
+| Part | Runs | Counted from |
+|---|---|---|
+| **Vision** | Through the configured API, paid per call | The usage records that have a cost (vision and embedder calls) |
+| **Perception** | Locally on the engine's CPU | The engine's CPU time, when the engine offers the `usage` capability. Otherwise the card says why there is none |
+| **Brain** | On your Claude plan, not paid per call | The brain's tokens in the usage records |
+
+Under the parts, the card shows the leads the engine raised in those 7 days, per layer, with a link to **Leads**.
+
+Check it works:
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/engine-cost?days=7" -H "authorization: Bearer <API_TOKEN>" | jq '{confirmed_bugs, api, perception, perception_reason, leads_by_layer}'
+```
+
+You see the same numbers as the card. `days` is 1 to 90.
+
 ## Not a bug? Mark it intended
 
 On the GitHub issue, add the label **`rover:intended`**. At the next sync, Rover:

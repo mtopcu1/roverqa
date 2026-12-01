@@ -76,11 +76,66 @@
    "fix": null,
    "checked_at": "2026-11-24T12:00:00.000Z",
    "duration_ms": 40
+  },
+  {
+   "id": "hosts:warm",
+   "kind": "hosts",
+   "name": "Warm pool",
+   "status": "ok",
+   "detail": "gpu-box: 2 ready, 0 booting of 2 per project · mini-pc: 1 ready, 1 booting of 2 per project",
+   "metric": "hit 82 % · claim p95 1.4 s",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 1
+  },
+  {
+   "id": "engine",
+   "kind": "engine",
+   "name": "Engine",
+   "status": "ok",
+   "detail": "engine at https://engine.example.net:8443: answering; 2 plans running",
+   "metric": "contract v1",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 180
+  },
+  {
+   "id": "engine:perception",
+   "kind": "engine",
+   "name": "Engine · perception",
+   "status": "ok",
+   "detail": "reading frames · runs on the engine's CPU",
+   "metric": "120 ms per frame · 4 workers",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 180
+  },
+  {
+   "id": "engine:contract",
+   "kind": "engine",
+   "name": "Engine · contract",
+   "status": "ok",
+   "detail": "v1 agreed (engine 0.1.0); control speaks v1",
+   "metric": "v1",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 180
+  },
+  {
+   "id": "engine:capabilities",
+   "kind": "engine",
+   "name": "Engine · capabilities",
+   "status": "ok",
+   "detail": "offers every capability control uses: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage",
+   "metric": "12 of 12",
+   "fix": null,
+   "checked_at": "2026-11-24T12:00:00.000Z",
+   "duration_ms": 180
   }
  ],
  "summary": {
   "status": "warn",
-  "ok": 6,
+  "ok": 11,
   "warn": 1,
   "fail": 0,
   "problems": [

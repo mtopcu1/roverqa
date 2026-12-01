@@ -90,7 +90,7 @@ export async function checkPerception(d: EngineCheckDeps): Promise<CheckResult> 
     };
   const status = PART_STATUS[part.status];
   const detail = `${part.detail || part.status} · runs on the engine's CPU`;
-  return { status, detail, metric: part.metric ?? null, fix: status === 'ok' ? null : "See the engine's own logs (its perception)" };
+  return { status, detail, metric: part.metric ?? null, fix: status === 'ok' ? null : 'Check the engine logs for its perception workers' };
 }
 
 /** The contract version control and the engine agreed on, against the versions control speaks. */

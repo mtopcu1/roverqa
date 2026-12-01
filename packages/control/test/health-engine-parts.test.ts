@@ -68,7 +68,7 @@ describe('engine part rows', () => {
       e.components = [{ name: 'perception', status: 'degraded', detail: 'frames queue up' }];
     });
     expect(slow('engine:perception')).toMatchObject({ status: 'warn', metric: null });
-    expect(slow('engine:perception')?.fix).toContain("engine's own logs");
+    expect(slow('engine:perception')?.fix).toContain('engine logs');
   });
 
   it('an engine that does not answer: the parts are unknown and point at the Engine row; no common version fails the contract', async () => {

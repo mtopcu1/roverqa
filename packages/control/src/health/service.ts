@@ -305,17 +305,12 @@ export class HealthService {
     const probe = this.d.engineCheck;
     let shared: Promise<EngineCheck> | null = null;
     const d: EngineCheckDeps = probe ? { ...this.d, engineCheck: () => (shared ??= probe()) } : this.d;
-    const row = (id: string, name: string, run: (deps: EngineCheckDeps) => Promise<CheckResult>): CheckDef => ({
-      id,
-      kind: 'engine',
-      name,
-      run: () => run(d),
-    });
+    // Each row calls its check by name: the docs generator reads the function from `run`.
     return [
-      row('engine', 'Engine', checkEngine),
-      row('engine:perception', 'Engine · perception', checkPerception),
-      row('engine:contract', 'Engine · contract', checkContract),
-      row('engine:capabilities', 'Engine · capabilities', checkCapabilities),
+      { id: 'engine', kind: 'engine', name: 'Engine', run: () => checkEngine(d) },
+      { id: 'engine:perception', kind: 'engine', name: 'Engine · perception', run: () => checkPerception(d) },
+      { id: 'engine:contract', kind: 'engine', name: 'Engine · contract', run: () => checkContract(d) },
+      { id: 'engine:capabilities', kind: 'engine', name: 'Engine · capabilities', run: () => checkCapabilities(d) },
     ];
   }
 

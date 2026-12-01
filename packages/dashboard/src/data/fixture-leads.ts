@@ -1,6 +1,7 @@
 // Fixture Leads inbox: the fixture warnings (app vs itself) plus ruleset and intuition leads, one of them a contrast
 // rule with the two colours measured, and a lead seen twice so a group has two observations. Served and changed in
 // memory the way control answers listLeads, leadAction and getNavCounts; the warnings routes come along unchanged.
+// Also the Overview's Engine cost, whose leads per layer come from this inbox.
 import {
   buildLeadInbox,
   type Finding,
@@ -16,6 +17,7 @@ import {
 import engineLead from '@roverqa/shared/fixtures/engine/lead.json';
 import { ApiRequestError } from './api.js';
 import { openFindingsSummary } from './derive.js';
+import { type EngineCostData, fixtureEngineCost } from './fixture-engine-cost.js';
 // The measured colours are data (from a page of the sample app), not theme colours: kept out of the source.
 import measured from './fixture-leads.json';
 import type { FixtureHandlers } from './fixture-serve.js';
@@ -122,7 +124,10 @@ function sampleLeads(projectId: string, now: number): LeadItem[] {
 }
 
 /** listLeads, leadAction and getNavCounts over an in-memory copy, with the warnings routes. */
-export function fixtureLeads(data: () => { project: { id: string }; findings: readonly Finding[] }, now: () => number): FixtureHandlers {
+export function fixtureLeads(
+  data: () => { project: { id: string }; findings: readonly Finding[] } & EngineCostData,
+  now: () => number,
+): FixtureHandlers {
   const projectId = () => data().project.id;
   const items = sampleLeads(projectId(), now());
   const newGroups = () => buildLeadInbox(items, { status: 'new', sort: 'newest' }, FIXTURE_DISABLE_RULE).counts.status.new;
@@ -147,6 +152,7 @@ export function fixtureLeads(data: () => { project: { id: string }; findings: re
       return { items: done };
     },
     getNavCounts: () => ({ leads_new: newGroups(), findings_open: openFindingsSummary(data().findings).open }),
+    getEngineCost: (a) => fixtureEngineCost(data(), items, now(), a.query?.days ?? 7),
   };
 }
 
