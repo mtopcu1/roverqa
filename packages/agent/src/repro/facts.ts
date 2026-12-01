@@ -1,7 +1,7 @@
 // A replay's action facts (C2, source `replay`): one per replayed step, measured like discovery's. The runner records
 // each step's input as a StepAct; sendReplayFact settles from the step's after frame and sends the fact through the
 // hands, which store the frames and number the fact in its fresh browser's attempt.
-import { GRACE_CHECK_MS, type ReplayAction, type SubStep } from '@roverqa/shared';
+import { type ActionFact, GRACE_CHECK_MS, type ReplayAction, type SubStep } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { type ReplayDriver, SAME_SCREEN_PHASH_DISTANCE, type SharedHands, type Shot } from '../hands/index.js';
 import { hammingDistance, perceptualHash } from '../image/png.js';
@@ -58,6 +58,7 @@ export interface ReplayFactClock {
 /**
  * Sends the fact of a step just run. `after`: the frame the step's screen wait ended on (null: look now).
  * `measured`: a measured trigger, whose first change (or none) is the measurement. A failed step has no reaction.
+ * Returns the fact (null when it broke the contract and was dropped) and the frame the screen settled on.
  */
 export async function sendReplayFact(
   h: SharedHands<ReplayDriver>,
@@ -66,7 +67,7 @@ export async function sendReplayFact(
   after: Shot | null,
   measured: { responseMs: number | null } | null,
   c: ReplayFactClock,
-): Promise<void> {
+): Promise<{ fact: ActionFact | null; settled: Shot }> {
   const zero = act.zero;
   const ok = !act.failed;
   const frame = after ?? (await h.peek());
@@ -78,7 +79,7 @@ export async function sendReplayFact(
   if (first !== null && settle.firstReactionMs !== null) settle = { ...settle, firstReactionMs: Math.min(first, settle.firstReactionMs) };
   const dist = hammingDistance(perceptualHash(before.png), perceptualHash(settle.frame.png));
   h.store(before);
-  h.fact({
+  const fact = h.fact({
     stepId: null,
     instruction: act.instruction,
     browser: null,
@@ -91,4 +92,5 @@ export async function sendReplayFact(
     refined: false,
     measure: { settle_ms: c.settleMs, grace_ms: c.graceMs, check_ms: GRACE_CHECK_MS },
   });
+  return { fact, settled: settle.frame };
 }

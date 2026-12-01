@@ -76,6 +76,7 @@ One act and what the screen did after it (`ActionFact`, id `afc_…`). Sent as t
 | `located` | Where the target was found (center, rect), or null |
 | `act_status` | `ok`, `not_located` or `failed`. `ok` needs an `after` frame and an `outcome`. |
 | `before` / `after` | Frames as image refs |
+| `baseline` | Optional. An earlier frame of the same screen (`image`), taken `delay_ms` before `before` with nothing done in between. Regions that differ between the two move on their own (clocks, spinners, banners), not because of the act. Sent only for the first act on a newly reached screen; missing when none was taken. |
 | `timestamps` | `acted_at`, `first_reaction_at`, `settled_at`, in that order |
 | `settle` | `settled`, `not_settled` or `no_reaction` (then `first_reaction_at` is null) |
 | `outcome` | `exit`, `local`, `inert`, `hover_feedback`, `no_hover_feedback` |
@@ -176,6 +177,47 @@ The agent gets the plan in `job.assign` as `verify: { plan, strategy }` and repo
 | `observed` | Conditions checked, the trigger's `fact_id`, its `element` identity and `timings` |
 | `reason_code`, `reason_code_raw` | Why an inconclusive attempt couldn't decide; an unknown code reads `error` and is kept raw |
 
+### How the agent replays a plan
+
+The agent runs the assigned strategy `attempts` times. Each attempt starts on a fresh app and sends one `verify.attempt` frame. It also sends one `action.fact` (source `replay`, with `plan_id`) per replayed step.
+
+```mermaid
+flowchart LR
+  F[Fresh app] --> S[Setup] --> P[Strategy path] --> B{On the trigger's screen?}
+  B -- no --> W[wrong_screen]
+  B -- yes --> T[Trigger: measure, settle] --> C[Conditions] --> A[verify.attempt]
+```
+
+- Steps are found by their description, never at a recorded position. A step without one runs as an AI step from its instruction.
+- A step that breaks ends the attempt as `path_broken`, with the step's place in the reason (`setup broke at step 1 (…)`). The agent never repairs a path: picking the next strategy is the engine's job.
+- The agent clicks a second time only for `response_time` with `first_click`, and only when the trigger's screen and element are proven.
+- Every attempt records `host_load`. A reproduction measured above `max_host_load` is `host_busy`.
+- Past `deadline_at`, no attempt starts. One attempt says `deadline`, and the job ends.
+
+How the agent gets a fresh app, first match wins:
+
+| Source | `fresh_start` it reports | When |
+|---|---|---|
+| The reset URL or command (the job's app reset first, else the plan's) | `reset` | One is configured |
+| The app the agent's own container started ([App inside the agent](../app-modes.md)) | `warm` | No reset; first use only |
+| None | — | The attempt is `inconclusive` with `app_unavailable` |
+
+A plan that asks for `restore` gets a reset: the agent restores no snapshots.
+
+How the agent checks each condition:
+
+| Condition | On the agent | `met` |
+|---|---|---|
+| `before_after` | Pixel diff of the frames before and after the trigger (in `region` when set): no change `inert`, small `local`, most of the screen `exit`. Hovers: changed or not. | Measured class equals `outcome` |
+| `element_fact` | A yes/no vision question about the after frame | yes |
+| `response_time` | First change after the input, polled every `check_ms` for `grace_ms` | As in a repro; `null` when the screen or element is unproven |
+| `rule` | Not run | `null`: the engine runs the rule on the after frame |
+| `action_pair` | The `second` steps right after the trigger, then the relation on the frames (`count_increments`: a vision question) | The relation fails |
+| `visual_question` | Vision, with the before frame for a `change` symptom | yes |
+| A kind the agent doesn't know | Not run | `null` |
+
+An attempt is `reproduced` when every condition is met and `not_reproduced` when one isn't. Otherwise it is `inconclusive` with `error` and the undecided conditions in `reason`.
+
 ## Verification report
 
 The verdict of one plan (`VerifyReport`), with the round of attempts that decided it.
@@ -266,6 +308,15 @@ Agents report to control only. Control is the engine's only caller (`packages/co
 
 The health row probes the engine with `POST /hello` (when no version is agreed yet) and then `GET /health`, once each, past the breaker. An answer closes the breaker.
 
+### Action facts
+
+While an engine is enabled, control stores every action fact an agent reports before it acknowledges the frame (`packages/control/src/engine/facts.ts`). Every 2 s it sends what waits with `POST /facts`:
+
+- **Order.** The stream that has waited longest goes first. A stream is a discovery session, or a replay's job and attempt. Within a stream, facts go by `seq`, at most 500 per call.
+- **Outages.** Facts wait through an engine outage and a control restart. A fact the engine already has counts as a duplicate, so a batch sent twice is harmless.
+- **Refused facts.** When the engine refuses a batch with `bad_request`, control sends it again fact by fact and drops only the facts the engine refuses.
+- **Limits.** Control drops facts older than 7 days, and the oldest ones past 200,000 waiting. It sends nothing to an engine without the `action_facts` capability, and drops what waits.
+
 | Engine | Health row (kind `engine`) |
 |---|---|
 | Disabled | No row: skipped, never failing |
@@ -284,5 +335,8 @@ The health row probes the engine with `POST /hello` (when no version is agreed y
 | `engine-openapi.json is up to date` test fails | Run `pnpm gen:openapi` in `packages/shared` and commit both JSON files. |
 | A report with `not_reproduced` is refused | An attempt didn't reach the trigger, or the round is short: the verdict is `inconclusive`. |
 | A plan is refused with `full_path at most once, and last` | Move `full_path` to the end of `strategies`; any other order is fine. |
+| Attempt `app_unavailable`: `no fresh app: the app has no reset` | Set a reset URL or command for the app, or run the app inside the agent so each container's app is fresh once. |
+| Attempt `path_broken`: `path broke at step N` | The app changed, or the step's description no longer finds its element. The engine tries the next strategy; check step N on the app. |
+| Attempt `inconclusive` with `rule: checked by the engine` | Expected for plans with a `rule` condition: the engine decides from the after frame. |
 | Agent log: `control does not take action.fact frames` | Control is older than the agent. Nothing is lost that control could store; upgrade control to get the frames. |
 | Control log: `dropped a durable agent frame of a type this control does not know` | The agent is newer than control. Upgrade control. |
