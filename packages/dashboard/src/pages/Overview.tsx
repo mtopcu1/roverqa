@@ -1,4 +1,4 @@
-import type { Agent, FindingSummary, Job, Persona, Step } from '@roverqa/shared';
+import type { Agent, FindingSummary, Persona, Step } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState, RowLink, Table } from '../components/ui.js';
@@ -6,6 +6,7 @@ import {
   agentBadge,
   coverageByArea,
   FINDING_UI,
+  isLiveAgent,
   modeLabel,
   openFindingsSummary,
   personaName,
@@ -15,7 +16,7 @@ import {
   stepsPerHour,
 } from '../data/derive.js';
 import { fmtSpan, relTime } from '../data/format.js';
-import { useAgentSessions, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
+import { type AgentContext, useAgentSessions, useM, useNow, useProjectId, useQ } from '../data/hooks.js';
 import { pageCount, runTag } from '../data/run-number.js';
 import { useCurrentRun } from '../data/useRun.js';
 
@@ -129,7 +130,7 @@ export function Overview() {
                   {listed.map((a) => {
                     const ctx = rows.find((r) => r.agentId === a.id);
                     const agentSteps = steps.filter((s) => s.session_id === ctx?.session?.id);
-                    return <AgentRow key={a.id} agent={a} job={ctx?.job ?? null} steps={agentSteps} personas={personas} now={now} />;
+                    return <AgentRow key={a.id} agent={a} ctx={ctx} steps={agentSteps} personas={personas} now={now} />;
                   })}
                   {!agents.length && (
                     <tr>
@@ -228,29 +229,33 @@ function LatestFindings({ findings, now }: { findings: FindingSummary[]; now: nu
   );
 }
 
-/** One agent in Overview › Agents. The row opens its live feed; the name is the link for keyboard users. */
+/**
+ * One agent in Overview › Agents. The row opens its live feed while the agent is live, else its session in the session
+ * player (Runs); the name is the link for keyboard users.
+ */
 function AgentRow({
   agent: a,
-  job,
+  ctx,
   steps,
   personas,
   now,
 }: {
   agent: Agent;
-  job: Job | null;
+  ctx: AgentContext | undefined;
   steps: readonly Step[];
   personas: readonly Persona[];
   now: number;
 }) {
   const navigate = useNavigate();
   const last = steps.at(-1);
+  const job = ctx?.job ?? null;
   const badge = agentBadge(a, job);
+  const sessionId = ctx?.session?.id;
   const sph = a.status === 'busy' ? stepsPerHour(steps, now) : null;
+  const to = isLiveAgent(a) ? `/live?agent=${a.id}` : sessionId ? `/runs?session=${sessionId}` : null;
   return (
-    <tr className="clickable" onClick={() => navigate(`/live?agent=${a.id}`)}>
-      <td>
-        <RowLink to={`/live?agent=${a.id}`}>{a.name}</RowLink>
-      </td>
+    <tr className={to ? 'clickable' : undefined} onClick={to ? () => navigate(to) : undefined}>
+      <td>{to ? <RowLink to={to}>{a.name}</RowLink> : a.name}</td>
       <td className="ellipsis" style={{ maxWidth: 160 }}>
         {job ? personaName(personas, job.persona_id) : '—'}
       </td>
