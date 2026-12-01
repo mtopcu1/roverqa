@@ -77,4 +77,14 @@ describe('action fact (C2)', () => {
     const { seq: _, ...noSeq } = frame;
     expect(AgentMessage.safeParse(noSeq).success).toBe(false);
   });
+
+  it('the baseline frame is optional and additive: missing, null or a blob ref with its delay', () => {
+    const { baseline, ...older } = fact();
+    expect(baseline).toBeDefined();
+    expect(ActionFact.safeParse(older).success).toBe(true);
+    expect(ActionFact.safeParse({ ...older, baseline: null }).success).toBe(true);
+    const b = baseline as { image: object; delay_ms: number };
+    expect(ActionFact.safeParse({ ...older, baseline: { ...b, delay_ms: 0 } }).success).toBe(false);
+    expect(ActionFact.safeParse({ ...older, baseline: { ...b, image: { ...b.image, sha256: 'not-a-hash' } } }).success).toBe(false);
+  });
 });
