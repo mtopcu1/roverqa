@@ -15,6 +15,7 @@ const SECTIONS = [
   ['brain', 'Brain (Claude)'],
   ['hosts', 'Agents & hosts'],
   ['target', 'Target app'],
+  ['ruleset', 'Ruleset'],
   ['github', 'GitHub & issues'],
   ['limits', 'Limits & usage caps'],
   ['data', 'Data & retention'],

@@ -34,11 +34,13 @@ import {
   userActionAllowed,
 } from '@roverqa/shared';
 import { type Api, ApiRequestError } from './api.js';
+import { fixtureCredentials } from './fixture-credentials.js';
 import { fixtureEngineViews } from './fixture-engine-views.js';
 import { fixtureAnalysing, fixtureFindingReads } from './fixture-findings.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { fixtureLeads } from './fixture-leads.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
+import { fixtureRuleset } from './fixture-ruleset.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
 
 export interface FixtureOptions {
@@ -146,22 +148,6 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       created_at: data.project.created_at,
       last_used_at: data.agents[0]?.last_heartbeat_at ?? null,
       revoked_at: null,
-    },
-  ];
-  const credentials: ApiResponse<'listCredentials'> = [
-    {
-      name: 'demo-user.email',
-      description: 'Sign-in email of the demo user',
-      mask_in_screenshots: false,
-      has_value: true,
-      updated_at: data.project.created_at,
-    },
-    {
-      name: 'demo-user.password',
-      description: 'Password of the demo user',
-      mask_in_screenshots: true,
-      has_value: true,
-      updated_at: data.project.created_at,
     },
   ];
 
@@ -584,28 +570,15 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         checked_at: new Date(now()).toISOString(),
       };
     },
-    listCredentials: () => credentials,
-    putCredential: (a) => {
-      const name = a.params!.name;
-      const meta = {
-        name,
-        description: a.body?.description ?? '',
-        mask_in_screenshots: a.body?.mask_in_screenshots ?? true,
-        has_value: true,
-        updated_at: new Date(now()).toISOString(),
-      };
-      const i = credentials.findIndex((c) => c.name === name);
-      credentials.splice(i >= 0 ? i : credentials.length, 1, meta);
-      return meta;
-    },
-    deleteCredential: (a) => {
-      const i = credentials.findIndex((c) => c.name === a.params?.name);
-      if (i >= 0) credentials.splice(i, 1);
-      return { ok: true };
-    },
+    ...fixtureCredentials(data.project.created_at, now),
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
     ...fixtureLeads(() => data, now),
+    ...fixtureRuleset(
+      () => data.project.id,
+      () => data.runs,
+      now,
+    ),
     ...fixtureEngineViews(() => data, visibleSteps, now),
     updateSettings: (a) => {
       settings = Settings.parse(mergePatch(settings, a.body));
