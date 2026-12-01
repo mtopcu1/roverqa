@@ -402,6 +402,21 @@ On no common version, the row reads `version mismatch: the engine speaks contrac
 
 `engineHealthStatus` holds this mapping.
 
+### Check it works
+
+The end-to-end test runs control against a fake engine served over HTTP on `127.0.0.1`, with an agent on its WebSocket and a fake GitHub.
+
+```bash
+pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
+```
+
+| Case | What it shows |
+|---|---|
+| Facts and leads | Facts reach the engine in order. A ruleset lead is planned by the engine, replayed by the agent and filed as an issue with the report's shortest steps. |
+| Warnings | A warning is listed, gets no plan, and goes into verification once filed from the list. |
+| Map views | The map, a screen's detail and the observation list read the engine's map. |
+| Version | An engine on another contract version is refused; nothing is sent. |
+
 ## Troubleshooting
 
 | Error | Fix |
