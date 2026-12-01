@@ -12,7 +12,7 @@
 
 export { BrowserHands, replayEntry } from './browser.js';
 export { type ClickAgain, type ClickTarget, POINTER, REPLAY_BREAK_DISTANCE, SharedHands, type SharedHandsDeps } from './hands.js';
-export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin } from './port.js';
+export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type LocateOptions } from './port.js';
 export { inputMoment, type WatchOptions, type WatchResult, watchForChange } from './probe.js';
 export { asReplayDriver, parseScrollInstruction, type ReplayDriver } from './recorded.js';
 export { type BrowserAction, browserActionOf, mayBeInvisible, secondClickTarget } from './timed.js';

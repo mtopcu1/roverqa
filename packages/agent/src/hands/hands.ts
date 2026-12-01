@@ -96,7 +96,8 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const within = o.withinMs ?? this.graceMs;
     const t0 = this.now();
     for (;;) {
-      const at = await this.d.port.locate(prompt);
+      // Small targets get deep-locate's cropped second pass, as an act's pointer actions do (discovery).
+      const at = await this.d.port.locate(prompt, { deep: true });
       const elapsed = this.now() - t0;
       if (at || elapsed >= within || this.stopped()) return at;
       await this.sleep(Math.min(GRACE_CHECK_MS * 2, within - elapsed));
@@ -320,7 +321,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const changed =
       classifyChange(pixelDiff(o.before, now)) !== 'none' || (!!t.rect && classifyChange(pixelDiff(o.before, now, t.rect)) !== 'none');
     if (changed) return { kind: 'changed', responseMs: Math.max(o.graceMs + 1, Math.round(this.now() - o.zero)) };
-    const at = await this.d.port.locate(t.prompt);
+    const at = await this.d.port.locate(t.prompt, { deep: true });
     if (!at || !inRect(at.center, t.rect ?? null, t.center)) return { kind: 'not_found' };
     const t0 = this.now();
     await this.settled()({ ...t.action, center: at.center, to: null });

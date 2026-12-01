@@ -1,10 +1,20 @@
 // Discovery and replay measure a response the same way (hands/): from the input, never from before Rover's own
 // work (a vision locate, the settle wait). A fake clock that the sleeps and a slow fake locate advance, a fake screen
 // that changes a given time after the click, and a mocked vision endpoint for the repro's checks.
-import { type JobAssignment, ReproAttempt, type ReproStep } from '@roverqa/shared';
+import {
+  type JobAssignment,
+  Persona,
+  type ReplayAction,
+  ReproAttempt,
+  type ReproStep,
+  Timeouts,
+  type UsageRecord,
+  VisionCostPolicy,
+} from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type ReplayDriver, SharedHands } from '../src/hands/index.js';
-import { perceptualHash } from '../src/image/png.js';
+import { DEEP_LOCATE_CROP_PX } from '../src/hands/deep-locate.js';
+import { BrowserHands, type LocateOptions, type ReplayDriver, SharedHands } from '../src/hands/index.js';
+import { perceptualHash, pngSize, rectAround } from '../src/image/png.js';
 import { credentialHands } from '../src/masking/index.js';
 import { ReproRunner } from '../src/repro/runner.js';
 import { VisionClient } from '../src/vision/client.js';
@@ -13,7 +23,10 @@ import { MockVision } from './helpers/mock-vision.js';
 
 let vision: MockVision;
 beforeAll(async () => {
-  vision = await new MockVision(() => JSON.stringify({ answer: 'yes', explanation: 'checked' })).start();
+  vision = await new MockVision((req) =>
+    // Deep-locate's second pass: the element sits in the right half of the crop's centre (normalised 0-1000).
+    req.prompt.includes('bbox_2d') ? '{"bbox_2d": [500, 470, 540, 530]}' : JSON.stringify({ answer: 'yes', explanation: 'checked' }),
+  ).start();
 });
 afterAll(() => vision.stop());
 
@@ -31,6 +44,7 @@ const trigger: ReproStep = {
 class Driver extends FakeHands implements ReplayDriver {
   private opensAt: number | null = null;
   clickedAt: number[] = [];
+  clickedOn: ([number, number] | null)[] = [];
   constructor(
     private readonly delay: number,
     private readonly locateMs: number,
@@ -39,12 +53,15 @@ class Driver extends FakeHands implements ReplayDriver {
     super(SCREENS.list, []);
     this.locations = [{ match: 'Edit', rect: { left: 130, top: 40, width: 20, height: 20 } }];
   }
-  override async locate(prompt: string) {
+  locateOpts: (LocateOptions | undefined)[] = [];
+  override async locate(prompt: string, opts?: LocateOptions) {
+    this.locateOpts.push(opts);
     this.clock.t += this.locateMs;
     return super.locate(prompt);
   }
-  async perform(): Promise<void> {
+  async perform(a: ReplayAction): Promise<void> {
     this.clickedAt.push(this.clock.t);
+    this.clickedOn.push(a.center);
     this.opensAt = this.clock.t + this.delay;
   }
   override async screenshot(): Promise<Buffer> {
@@ -53,12 +70,16 @@ class Driver extends FakeHands implements ReplayDriver {
   }
 }
 
-function repro(delay: number, locateMs: number, settleMs?: number) {
+function repro(delay: number, locateMs: number, settleMs?: number, cropWhenRegionKnown?: boolean) {
   const clock = { t: 0 };
   const link = new FakeLink();
   const a = assignment('http://127.0.0.1:9/v1');
   const asg: JobAssignment = {
     ...a,
+    vision: {
+      ...a.vision,
+      cost: { ...a.vision.cost, crop_when_region_known: cropWhenRegionKnown ?? a.vision.cost.crop_when_region_known },
+    },
     job: { ...a.job, kind: 'repro', run_id: null, mode: null, finding_id: 'fnd_test0001' },
     repro: {
       finding_id: 'fnd_test0001',
@@ -96,7 +117,8 @@ function repro(delay: number, locateMs: number, settleMs?: number) {
     ...(settleMs !== undefined ? { settleMs } : {}),
   });
   const attempts = () => (link.of('repro.result') as { attempt: unknown }[]).map((x) => ReproAttempt.parse(x.attempt));
-  return { runner, attempts, drivers };
+  const usage = () => (link.of('usage') as { records: UsageRecord[] }[]).flatMap((x) => x.records);
+  return { runner, attempts, drivers, usage };
 }
 
 describe('repro: the response counts from the click (D3)', () => {
@@ -145,5 +167,71 @@ describe('one settle rule for discovery and replay (D1/D4)', () => {
     clock.t = 2200;
     await h.look(600, 2000);
     expect(sleeps).toEqual([400]);
+  });
+});
+
+describe('the replay locates small targets like discovery (D7)', () => {
+  it('the replay asks the port for the deep pass, for the trigger and for a second click', async () => {
+    const t = repro(300, 0);
+    await t.runner.run();
+    // Before the fix: [undefined] (aiLocate only, never deep-locate).
+    expect(t.drivers[0]!.locateOpts).toEqual([{ deep: true }]);
+  });
+
+  const EDIT = { left: 130, top: 40, width: 20, height: 20 };
+  function browser(rect = EDIT, crop = true) {
+    const calls: string[] = [];
+    const hands = new BrowserHands({
+      appUrl: 'http://127.0.0.1:9/',
+      persona: Persona.parse({ id: 'per_test0001', name: 'p', system_prompt: 'x' }),
+      vision: {
+        insight: visionEndpoint('http://127.0.0.1:9/v1'),
+        locate: null,
+        cost: VisionCostPolicy.parse({ crop_when_region_known: crop }),
+      },
+      timeouts: Timeouts.parse({ settle_ms: 0 }),
+      visionCaller: {
+        endpoint: visionEndpoint('http://127.0.0.1:9/v1'),
+        call: async (_image, prompt) => {
+          calls.push(prompt);
+          // The element at (146, 52) in the screenshot: inside the first box, right of its centre (0-1000 of the crop).
+          const crop = rectAround([140, 50], DEEP_LOCATE_CROP_PX, pngSize(SCREENS.list));
+          const n = (v: number, from: number, size: number) => Math.round(((v - from) / size) * 1000);
+          const box = [
+            n(144, crop.left, crop.width),
+            n(50, crop.top, crop.height),
+            n(148, crop.left, crop.width),
+            n(54, crop.top, crop.height),
+          ];
+          return { text: JSON.stringify({ bbox_2d: box }), reasoning: null, usage: { input: 10, output: 5 }, ms: 1, model: 'm' };
+        },
+      },
+    });
+    const centre: [number, number] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    // No browser: Midscene's first pass and the screenshot are fakes.
+    Object.assign(hands, { agent: { aiLocate: async () => ({ center: centre, rect }) }, screenshot: async () => SCREENS.list });
+    return { hands, calls };
+  }
+  const inside = (p: [number, number], r = EDIT) => p[0] >= r.left && p[0] <= r.left + r.width && p[1] >= r.top && p[1] <= r.top + r.height;
+
+  it('BrowserHands.locate with deep: a target under 50 px gets the cropped second pass, inside the first box', async () => {
+    const { hands, calls } = browser();
+    const at = await hands.locate('Edit', { deep: true });
+    expect(calls).toHaveLength(1);
+    // Before: [140, 50], the first pass's centre.
+    expect(at!.center).toEqual([146, 52]);
+    expect(inside(at!.center)).toBe(true);
+    expect(hands.stats().deepLocates).toBe(1);
+  });
+
+  it('one pass without deep, for a large target, or with vision_cost.crop_when_region_known off (as in discovery)', async () => {
+    for (const [b, deep] of [
+      [browser(), false],
+      [browser({ left: 100, top: 40, width: 200, height: 60 }), true],
+      [browser(EDIT, false), true],
+    ] as const) {
+      await b.hands.locate('Edit', { deep });
+      expect(b.calls).toEqual([]);
+    }
   });
 });
