@@ -12,7 +12,7 @@
     "packages/dashboard/src/data/fixtures.ts": 1102,
     "packages/host/src/supervisor.ts": 957,
     "packages/shared/src/api.ts": 1320,
-    "packages/shared/src/model/findings.ts": 827
+    "packages/shared/src/model/findings.ts": 829
   },
   "functions": {
     "packages/agent/src/agent.ts :: runAgent": 181,

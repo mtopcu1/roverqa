@@ -3,6 +3,8 @@
 import { z } from 'zod';
 import { API_ROUTES, type RouteDef } from './api.js';
 import { registry } from './common.js';
+import { ENGINE_ROUTES, type EngineRouteDef } from './engine/routes.js';
+import { ENGINE_CONTRACT_HEADER, ENGINE_CONTRACT_VERSION } from './engine/service.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 
 export const API_VERSION = '0.1.0';
@@ -107,11 +109,34 @@ function paramList(obj: z.ZodObject | undefined, where: 'path' | 'query'): Json[
   });
 }
 
-export function buildOpenApi(): Json {
-  const routes = API_ROUTES as readonly RouteDef[];
+/** A route of either table; the tag is the only difference. */
+type AnyRoute = RouteDef | EngineRouteDef;
+
+interface DocSpec {
+  routes: readonly AnyRoute[];
+  /** Component name of the body every error answer carries. */
+  error: string;
+  /** Keep only the components the routes (and the error body) reach. Off for the control API: it lists them all. */
+  prune: boolean;
+}
+
+/** The components reachable from `roots`, following $refs. */
+function reachable(schemas: Record<string, Json>, roots: string[]): Set<string> {
+  const seen = new Set<string>();
+  const todo = [...roots];
+  for (let n = todo.pop(); n !== undefined; n = todo.pop()) {
+    const schema = schemas[n];
+    if (seen.has(n) || !schema) continue;
+    seen.add(n);
+    for (const r of refsIn(schema)) if (r.startsWith(REF)) todo.push(r.slice(REF.length));
+  }
+  return seen;
+}
+
+function buildDoc({ routes, error, prune }: DocSpec): { paths: Record<string, Record<string, Json>>; schemas: Record<string, Json> } {
   // Name every body/response schema first so the components pass can $ref them.
   const reg = localRegistry();
-  const names = new Map<RouteDef, { body?: string; response?: string }>();
+  const names = new Map<AnyRoute, { body?: string; response?: string }>();
   for (const r of routes) {
     names.set(r, {
       body: r.body ? ensureNamed(reg, r.body, `${cap(r.operationId)}Body`) : undefined,
@@ -146,7 +171,7 @@ export function buildOpenApi(): Json {
       parameters: [...paramList(r.params, 'path'), ...paramList(r.query, 'query')],
       responses: {
         [status]: { description: r.summary, ...(content ? { content } : {}) },
-        default: { description: 'Error', content: { 'application/json': { schema: ref('ApiError') } } },
+        default: { description: 'Error', content: { 'application/json': { schema: ref(error) } } },
       },
       ...(r.public ? { security: [] } : {}),
     };
@@ -156,7 +181,13 @@ export function buildOpenApi(): Json {
     paths[r.path] ??= {};
     (paths[r.path] as Record<string, Json>)[r.method] = op;
   }
+  if (!prune) return { paths, schemas };
+  const keep = reachable(schemas, [error, ...refsIn(paths).map((r) => r.slice(REF.length))]);
+  return { paths, schemas: Object.fromEntries(Object.entries(schemas).filter(([k]) => keep.has(k))) };
+}
 
+export function buildOpenApi(): Json {
+  const { paths, schemas } = buildDoc({ routes: API_ROUTES, error: 'ApiError', prune: false });
   return {
     openapi: '3.1.0',
     info: {
@@ -175,5 +206,26 @@ export function buildOpenApi(): Json {
         bearer: { type: 'http', scheme: 'bearer' },
       },
     },
+  };
+}
+
+/**
+ * The engine's API (engine/routes.ts), served by an engine and called by control: engine-openapi.json. Only the
+ * components its routes reach.
+ */
+export function buildEngineOpenApi(): Json {
+  const { paths, schemas } = buildDoc({ routes: ENGINE_ROUTES, error: 'EngineError', prune: true });
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Rover QA engine API',
+      version: `${ENGINE_CONTRACT_VERSION}.0.0`,
+      description: `What an optional engine service serves to Rover QA control. Engine contract version ${ENGINE_CONTRACT_VERSION}; send it in the \`${ENGINE_CONTRACT_HEADER}\` header after hello. Generated from @roverqa/shared zod schemas. Do not edit by hand; run \`pnpm gen\`.`,
+      license: { name: 'AGPL-3.0-only', identifier: 'AGPL-3.0-only' },
+    },
+    servers: [{ url: '/' }],
+    security: [{ bearer: [] }],
+    paths,
+    components: { schemas, securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
   };
 }

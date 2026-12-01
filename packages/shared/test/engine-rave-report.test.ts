@@ -1,0 +1,122 @@
+// C6: the RAVE report, the verdict of a replay with the round that decided it. A broken path or a lost job is never
+// "not reproduced": the schema itself refuses such a report.
+import { describe, expect, it } from 'vitest';
+import {
+  AgentMessage,
+  DURABLE_AGENT_MESSAGES,
+  PROTOCOL_VERSION,
+  parseStrict,
+  RAVE_VERDICTS,
+  RaveAttempt,
+  RaveReport,
+  unknownKeys,
+} from '../src/index.js';
+import { engineFixture } from './helpers/engine.js';
+
+type Obj = Record<string, unknown>;
+type Report = Obj & { attempts: Obj[]; round: Obj };
+const report = () => engineFixture('rave-report') as Report;
+const ok = (r: unknown) => RaveReport.safeParse(r).success;
+
+/** The sample's round re-judged as not reproduced: every attempt reached the trigger and the symptom wasn't there. */
+function notReproduced(r: Report): Report {
+  const attempts = r.attempts.map((a) => ({
+    ...a,
+    outcome: 'not_reproduced',
+    reason: null,
+    reason_code: null,
+    observed: { ...(a.observed as Obj), conditions: [{ kind: 'element_fact', met: false, detail: 'counter shows 11', measured: '11' }] },
+  }));
+  return {
+    ...r,
+    attempts,
+    verdict: 'not_reproduced',
+    reason: 'the counter dropped every time',
+    reason_code: 'symptom_absent',
+    winning_strategy: null,
+    shortest_steps: [],
+  };
+}
+
+describe('RAVE report (C6)', () => {
+  it('the sample report parses strictly and round-trips', () => {
+    const parsed = parseStrict(RaveReport, report());
+    expect(RaveReport.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(RAVE_VERDICTS).toEqual(['reproduced', 'flaky', 'not_reproduced', 'inconclusive']);
+  });
+
+  it('is lenient about unknown keys', () => {
+    const newer = { ...report(), later: 1 };
+    expect(ok(newer)).toBe(true);
+    expect(unknownKeys(RaveReport, newer)).toEqual([{ path: '', keys: ['later'] }]);
+  });
+
+  it('reproduced needs confirm_min reproduced attempts, otherwise it is flaky', () => {
+    const r = report();
+    const [first, ...rest] = r.attempts;
+    const one = [
+      first,
+      ...rest.map((a) => ({
+        ...a,
+        outcome: 'not_reproduced',
+        reason_code: null,
+        observed: { conditions: [{ kind: 'element_fact', met: false, detail: null, measured: '11' }] },
+      })),
+    ];
+    expect(ok({ ...r, attempts: one })).toBe(false);
+    expect(ok({ ...r, attempts: one, verdict: 'flaky', reason_code: 'partial' })).toBe(true);
+  });
+
+  it('not_reproduced: every planned attempt reached the trigger and saw no symptom', () => {
+    expect(ok(notReproduced(report()))).toBe(true);
+  });
+
+  it('a broken path is never not_reproduced', () => {
+    const r = notReproduced(report());
+    const broken = r.attempts.map((a, i) =>
+      i === 0 ? { ...a, reached_trigger: false, outcome: 'inconclusive', reason_code: 'path_broken', observed: { conditions: [] } } : a,
+    );
+    expect(ok({ ...r, attempts: broken })).toBe(false);
+    expect(ok({ ...r, attempts: broken, verdict: 'inconclusive', reason_code: 'path_broken' })).toBe(true);
+  });
+
+  it('a lost job (fewer attempts than planned) is never not_reproduced', () => {
+    const r = notReproduced(report());
+    expect(ok({ ...r, attempts: r.attempts.slice(0, 1) })).toBe(false);
+    expect(ok({ ...r, attempts: r.attempts.slice(0, 1), verdict: 'inconclusive', reason_code: 'job_lost' })).toBe(true);
+    expect(ok({ ...r, attempts: [], round: null, verdict: 'inconclusive', reason_code: 'job_lost' })).toBe(true);
+  });
+
+  it('symptom_absent is the only reason for not_reproduced, and only for it', () => {
+    const r = notReproduced(report());
+    expect(ok({ ...r, reason_code: 'deadline' })).toBe(false);
+    expect(ok({ ...report(), verdict: 'inconclusive', reason_code: 'symptom_absent', winning_strategy: null })).toBe(false);
+  });
+
+  it('an attempt that never reached the trigger is inconclusive', () => {
+    const a = report().attempts[0] as Obj;
+    expect(RaveAttempt.safeParse({ ...a, reached_trigger: false }).success).toBe(false);
+    expect(RaveAttempt.safeParse({ ...a, reached_trigger: false, outcome: 'inconclusive', reason_code: 'wrong_screen' }).success).toBe(
+      true,
+    );
+  });
+
+  it('a reproduced attempt met every condition', () => {
+    const a = report().attempts[0] as Obj;
+    const observed = { conditions: [{ kind: 'element_fact', met: null, detail: 'counter not found', measured: null }] };
+    expect(RaveAttempt.safeParse({ ...a, observed }).success).toBe(false);
+  });
+
+  it('the agent reports each attempt as a durable rave.attempt frame', () => {
+    expect(DURABLE_AGENT_MESSAGES).toContain('rave.attempt');
+    const frame = {
+      v: PROTOCOL_VERSION,
+      id: 'f1',
+      ts: '2026-11-24T10:20:00.000Z',
+      seq: 4,
+      type: 'rave.attempt',
+      payload: { attempt: report().attempts[0] },
+    };
+    expect(AgentMessage.parse(frame).type).toBe('rave.attempt');
+  });
+});
