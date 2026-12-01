@@ -21,6 +21,10 @@ services:
       ROVERQA_BLOB_MIN_FREE_GB: ${ROVERQA_BLOB_MIN_FREE_GB:-1}
       # The map's one-off upgrades at boot (docs/reference/map.md). off when another map engine owns the map.
       ROVERQA_MAP_STARTUP_MAINTENANCE: ${ROVERQA_MAP_STARTUP_MAINTENANCE:-on}
+      # GitHub Enterprise Server only (docs/github.md). Empty = api.github.com. Control refuses a URL whose host
+      # ROVERQA_GITHUB_API_HOSTS doesn't list.
+      ROVERQA_GITHUB_API_URL: ${ROVERQA_GITHUB_API_URL:-}
+      ROVERQA_GITHUB_API_HOSTS: ${ROVERQA_GITHUB_API_HOSTS:-}
       # Supervisor image in the dashboard's "Add host" command: the versioned host image of this release. For other
       # machines, set it to an image they can pull (a release tag, or your registry).
       ROVERQA_HOST_IMAGE: ${ROVERQA_HOST_IMAGE:-${ROVERQA_IMAGE_PREFIX:-ghcr.io/mtopcu1/roverqa}/host:${ROVERQA_VERSION:-dev}}
