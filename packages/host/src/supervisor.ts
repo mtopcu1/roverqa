@@ -12,7 +12,6 @@ import {
   AGENT_OUTPUT_MAX_CHARS,
   AGENT_OUTPUT_TAIL_LINES,
   type AgentContainer,
-  type AgentLaunch,
   CloseCode,
   errorMessage,
   HOST_CONTAINER_LABELS,
@@ -24,24 +23,25 @@ import {
   type HostResources,
   type HostRuntimeConfig,
   hostFrame,
-  imageRepository,
   MISSED_HEARTBEATS_OFFLINE,
 } from '@roverqa/shared';
 import WebSocket from 'ws';
+import { agentHostConfig, agentSpec, type SpecContext, warmSpec } from './agent-spec.js';
 import { type CredentialIo, CredentialStore, type StoredCredential } from './credential-store.js';
 import { type ContainerSummary, DEFAULT_DOCKER_SOCKET, type Docker, DockerError } from './docker.js';
 import { dockerProblem, dockerUnreachableFix } from './docker-advice.js';
-import { DockerReads, type DockerSnapshot } from './docker-state.js';
+import { AGENT_CONTAINER_PREFIX, DockerReads, type DockerSnapshot, jobOf } from './docker-state.js';
 import { runHostDoctor } from './doctor.js';
 import { ExitLedger } from './exits.js';
 import { FatalError, joinControl, noCredentialError, normalControlUrl } from './join.js';
 import { measureResources } from './resources.js';
+import { cleanupOldSelf, replaceSelf, type SelfUpdateDeps } from './self-update.js';
 import { boundedGrace, withBoundedHeartbeat, withDeadline } from './timer-bounds.js';
+import { type RefillMethod, WarmPool } from './warm.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
 export const FATAL_WAIT_MS = 60_000;
-export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
 /**
  * An agents.start that isn't done after this (mostly: a slow image pull) is reported as failed and its container is
  * never created. Below control's 3-minute start timeout, after which control has given up on the start and revoked
@@ -113,6 +113,10 @@ export interface SupervisorOptions {
   /** Wait `ms` (reconnect backoff, fatal wait). Default: a timer. */
   sleep?: (ms: number) => Promise<void>;
   log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
+  /** Warm containers per project (ROVERQA_WARM_APPS, warm.ts); default 0 = every job starts cold. */
+  warmApps?: number;
+  /** How warm containers are made (default: cold boot). */
+  refill?: RefillMethod;
 }
 
 type Credential = StoredCredential;
@@ -138,7 +142,20 @@ export class Supervisor {
     this.stateDir = o.stateDir ?? DEFAULT_STATE_DIR;
     this.store = new CredentialStore(this.stateDir, o.credentialIo);
     this.reads = new DockerReads(o.docker, o.dockerProbeMs);
+    this.warm = new WarmPool({
+      docker: o.docker,
+      perProfile: o.warmApps ?? 0,
+      slots: () => (this.config && !this.config.draining ? this.config.max_agents : 0),
+      containers: () => this.agentContainers(),
+      spec: (p, key) => warmSpec(this.spec(), p, key),
+      ...(o.refill ? { refill: o.refill } : {}),
+      clock: () => this.clock(),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+    });
   }
+
+  /** Warm single-use app containers, waiting for jobs (warm.ts). */
+  readonly warm: WarmPool;
 
   private lastHeard = 0;
   private clock(): number {
@@ -628,6 +645,7 @@ export class Supervisor {
       this.exits.sent(e.container_id, this.seq);
       this.log('info', 'agent container exited', { job_id: e.job_id, exit_code: e.exit_code });
     }
+    if (snap.docker.reachable) void this.warm.sync(snap.containers);
     if (!this.send('host.status', { resources: snap.resources, docker: snap.docker, containers: this.unreported(snap.containers) })) return;
     // Remove only what control confirmed. A container Docker can't remove now is retried with the next status.
     await this.exits.removeConfirmed(
@@ -662,12 +680,13 @@ export class Supervisor {
     const docker = await this.reads.state(null);
     if (!docker.reachable) return;
     for (const c of await this.agentContainers()) {
-      const job = c.Labels[HOST_CONTAINER_LABELS.job];
+      const job = jobOf(c);
       if (job && keepSet.has(job)) {
         this.watchExit(c.Id, job); // started before this connection (or before a supervisor restart)
         continue;
       }
-      await this.removeOrphan(c.Id, job ?? null);
+      if (!job && this.warm.has(c.Id)) continue; // warm, waiting for a job (a reconnect, not a restart)
+      await this.removeOrphan(c.Id, job);
     }
     for (const c of await this.o.docker.list({
       label: [`${HOST_CONTAINER_LABELS.kind}=doctor`, `${HOST_CONTAINER_LABELS.host}=${this.cred!.host_id}`],
@@ -722,36 +741,14 @@ export class Supervisor {
     return this.network;
   }
 
-  private agentSpec(image: string, a: AgentLaunch, network: string | null) {
-    return {
-      Image: image,
-      Cmd: ['run', '--once'],
-      Env: [
-        ...Object.entries(a.env).map(([k, v]) => `${k}=${v}`),
-        // The URL this supervisor reaches control on (and the doctor checks), not control's advertised public URL:
-        // that one is often the dashboard's address (localhost, a proxy) and unreachable from an agent container.
-        `ROVERQA_CONTROL_URL=${this.o.agentControlUrl ?? this.o.controlUrl}`,
-        `ROVERQA_AGENT_TOKEN=${a.agent_token}`,
-        `ROVERQA_AGENT_NAME=${a.agent_name}`,
-      ],
-      Labels: {
-        [HOST_CONTAINER_LABELS.kind]: 'agent',
-        [HOST_CONTAINER_LABELS.host]: this.cred!.host_id,
-        [HOST_CONTAINER_LABELS.job]: a.job_id,
-      },
-      HostConfig: this.agentHostConfig(network),
-    };
+  /** What the container specs need (agent-spec.ts); `network` as the last start found it. */
+  private spec(network = this.warmNetwork): SpecContext {
+    const controlUrl = this.o.agentControlUrl ?? this.o.controlUrl;
+    return { hostId: this.cred!.host_id, controlUrl, shmMb: this.o.agentShmMb ?? 1024, network };
   }
 
-  /** HostConfig of agent containers; the doctor's throwaway container uses it too. */
-  private agentHostConfig(network: string | null): Record<string, unknown> {
-    return {
-      // tini as PID 1: reaps Chromium's and the app's child processes and forwards SIGTERM on agents.stop.
-      Init: true,
-      ShmSize: (this.o.agentShmMb ?? 1024) * 1048576,
-      ...(network ? { NetworkMode: network } : {}),
-    };
-  }
+  /** The agent network the last start used (a warm container joins the same one). */
+  private warmNetwork: string | null = null;
 
   private async startAgents(p: Payload<'agents.start'>, received: number): Promise<void> {
     const results: { job_id: string; container_id: string | null; error: string | null }[] = [];
@@ -776,11 +773,17 @@ export class Supervisor {
       let id: string | null = null;
       try {
         await this.o.docker.remove(name); // a leftover with the same name (retry of the same job)
-        id = await this.o.docker.create(name, this.agentSpec(p.image, a, network));
-        await this.o.docker.start(id);
+        this.warmNetwork = network;
+        const launch = { agent_token: a.agent_token, agent_name: a.agent_name, control_url: this.spec().controlUrl, env: a.env };
+        const got = await this.warm.start({ image: p.image, env: a.env }, a.job_id, launch, async () => {
+          id = await this.o.docker.create(name, agentSpec(this.spec(network), p.image, a));
+          await this.o.docker.start(id);
+          return id;
+        });
+        id = got.id;
         this.watchExit(id, a.job_id);
         results.push({ job_id: a.job_id, container_id: id, error: null });
-        this.log('info', 'agent container started', { job_id: a.job_id, container_id: id.slice(0, 12) });
+        this.log('info', 'agent container started', { job_id: a.job_id, container_id: id.slice(0, 12), warm: got.warm });
       } catch (e) {
         if (id) await this.o.docker.remove(id).catch(() => {});
         const p = dockerProblem(e);
@@ -821,8 +824,11 @@ export class Supervisor {
 
   private async stopAgents(jobIds: string[], graceMs: number): Promise<void> {
     const wanted = new Set(jobIds);
-    const mine = (await this.agentContainers()).filter((c) => wanted.has(c.Labels[HOST_CONTAINER_LABELS.job] ?? ''));
-    await Promise.all(mine.map((c) => this.stopContainer(c.Id, c.Labels[HOST_CONTAINER_LABELS.job]!, graceMs)));
+    const mine = (await this.agentContainers()).flatMap((c) => {
+      const job = jobOf(c);
+      return job && wanted.has(job) ? [{ id: c.Id, job }] : [];
+    });
+    await Promise.all(mine.map((c) => this.stopContainer(c.id, c.job, graceMs)));
   }
 
   /** `docker stop`, bounded: a stop that fails or doesn't return in grace + slack is followed by `docker kill`. */
@@ -862,7 +868,7 @@ export class Supervisor {
         ...(this.o.dockerSocket ? { dockerSocket: this.o.dockerSocket } : {}),
         hostId: this.cred!.host_id,
         agentControlUrl: this.o.agentControlUrl ?? this.o.controlUrl,
-        hostConfig: this.agentHostConfig(network),
+        hostConfig: agentHostConfig(this.o.agentShmMb ?? 1024, network),
         diskFreeMb: () => this.resources().disk_free_mb,
         now: () => this.now(),
         ensureImage: (image) => this.pull(image, true),
@@ -890,65 +896,25 @@ export class Supervisor {
     }
   }
 
-  private selfName(name: string) {
-    return name.replace(/^\//, '');
-  }
-
-  /**
-   * Best-effort self-update: pull the new image, rename this container out of the way, start a copy of it from the
-   * new image (same env, mounts, restart policy, network), then let the new supervisor remove this one.
-   */
+  /** Self-update (self-update.ts): a newer supervisor image replaces this container. */
   async replaceSelf(image: string, beforeSwitch: () => void): Promise<void> {
-    const id = this.o.selfContainerId;
-    const self = id ? await this.o.docker.inspect(id) : null;
-    if (!self) throw new Error('the supervisor does not run in a container it can see; update it by hand (docker pull + docker run)');
-    // The new container gets this one's Docker socket and credential: only a newer version of the same image may
-    // take over, never an image control names freely (that would be root on this machine for whoever runs control).
-    const own = self.Config.Image ? imageRepository(self.Config.Image) : null;
-    if (!own || imageRepository(image) !== own)
-      throw new Error(
-        `refusing to replace the supervisor with ${image}: only ${own ?? 'its own image'} tags are allowed; update it by hand`,
-      );
-    await this.pull(image, false);
-    const name = this.selfName(self.Name);
-    const old = `${name}-old-${this.now().getTime()}`;
-    await this.o.docker.rename(self.Id, old);
-    let newId: string | null = null;
-    try {
-      newId = await this.o.docker.create(name, {
-        Image: image,
-        Env: self.Config.Env ?? [],
-        Cmd: self.Config.Cmd ?? undefined,
-        Labels: self.Config.Labels ?? {},
-        HostConfig: self.HostConfig,
-      });
-      beforeSwitch();
-      await this.o.docker.start(newId);
-    } catch (e) {
-      if (newId) await this.o.docker.remove(newId).catch(() => {});
-      await this.o.docker.rename(self.Id, name).catch(() => {});
-      throw e;
-    }
+    await replaceSelf(this.selfDeps(), image, beforeSwitch);
     this.replaced = true;
-    this.log('info', 'started the updated supervisor; this one will be removed by it', { image });
   }
 
-  /** On start: remove a previous supervisor container left behind by a self-update (`<name>-old-<ts>`). */
-  async cleanupOldSelf(): Promise<void> {
-    const id = this.o.selfContainerId;
-    if (!id) return;
-    try {
-      const self = await this.o.docker.inspect(id);
-      if (!self) return;
-      const name = this.selfName(self.Name);
-      for (const c of await this.o.docker.list({ name: [`${name}-old-`] })) {
-        if (c.Id === self.Id || !c.Names.some((n) => this.selfName(n).startsWith(`${name}-old-`))) continue;
-        await this.o.docker.remove(c.Id);
-        this.log('info', 'removed the previous supervisor container', { name: c.Names[0] });
-      }
-    } catch (e) {
-      this.log('warn', 'could not clean up the previous supervisor', { error: errorMessage(e) });
-    }
+  /** On start: remove a previous supervisor container left behind by a self-update. */
+  cleanupOldSelf(): Promise<void> {
+    return cleanupOldSelf(this.selfDeps());
+  }
+
+  private selfDeps(): SelfUpdateDeps {
+    return {
+      docker: this.o.docker,
+      selfContainerId: this.o.selfContainerId ?? null,
+      pull: (image) => this.pull(image, false),
+      now: () => this.now(),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+    };
   }
 }
 

@@ -6,6 +6,23 @@ import type { ContainerSummary, Docker } from './docker.js';
 import type { Exit } from './exits.js';
 import { withDeadline } from './timer-bounds.js';
 
+/** Name prefix of job containers: `roverqa-agent-<job id>`. */
+export const AGENT_CONTAINER_PREFIX = 'roverqa-agent-';
+
+/**
+ * The job a container runs: its job label, or for a warm container claimed by a job (labels can't change after
+ * create) the job id in its name. Null for a warm container nobody claimed yet, or a label that is not a job id.
+ */
+export function jobOf(c: Pick<ContainerSummary, 'Labels' | 'Names'>): string | null {
+  const label = c.Labels[HOST_CONTAINER_LABELS.job];
+  if (label !== undefined) return id('job').safeParse(label).data ?? null;
+  for (const n of c.Names) {
+    const name = n.replace(/^\//, '');
+    if (name.startsWith(AGENT_CONTAINER_PREFIX)) return id('job').safeParse(name.slice(AGENT_CONTAINER_PREFIX.length)).data ?? null;
+  }
+  return null;
+}
+
 /** How long the Docker reads behind one status or hello may take, in all. */
 export const DOCKER_PROBE_MS = 5_000;
 
@@ -66,7 +83,7 @@ export class DockerReads {
     }
     for (const c of list) {
       // A label that is not a job id (not set by this supervisor) would make every status break the protocol.
-      const jobId = id('job').safeParse(c.Labels[HOST_CONTAINER_LABELS.job]).data ?? null;
+      const jobId = jobOf(c);
       const state = (STATES.has(c.State as AgentContainer['state']) ? c.State : 'dead') as AgentContainer['state'];
       let exitCode: number | null = null;
       if (state === 'exited' || state === 'dead') {
