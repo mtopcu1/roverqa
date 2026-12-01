@@ -9,10 +9,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, Timestamp } from '../common.js';
 import { Lead, RuleId } from './lead.js';
 import { openEnum } from './open.js';
-import type { EngineRouteDef } from './routes.js';
-import { ENGINE_API_PREFIX } from './service.js';
 
-const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;
 const project = id('project');
 
 /** The groups the shipped rules come in, in the order they are shown. Open: a newer engine may add groups. */
@@ -235,33 +232,3 @@ export const RuleTestResult = named(
     }),
 );
 export type RuleTestResult = z.infer<typeof RuleTestResult>;
-
-export const ENGINE_RULESET_ROUTES = [
-  {
-    method: 'get',
-    path: e('/ruleset'),
-    operationId: 'engineShippedRules',
-    summary: "The shipped rules, for a project's settings",
-    tag: 'engine',
-    query: z.object({ project_id: project }),
-    response: EngineRuleset,
-  },
-  {
-    method: 'put',
-    path: e('/ruleset/settings'),
-    operationId: 'enginePutRulesetSettings',
-    summary: "Replace a project's ruleset settings",
-    tag: 'engine',
-    body: RulesetSettings,
-    response: RulesetSettingsAck,
-  },
-  {
-    method: 'post',
-    path: e('/ruleset/test'),
-    operationId: 'engineTestRule',
-    summary: "Try a user rule on a run's facts",
-    tag: 'engine',
-    body: RuleTestRequest,
-    response: RuleTestResult,
-  },
-] as const satisfies readonly EngineRouteDef[];
