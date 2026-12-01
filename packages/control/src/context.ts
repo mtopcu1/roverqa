@@ -27,11 +27,12 @@ import { EngineClient } from './engine/client.js';
 import { EngineFacts } from './engine/facts.js';
 import { EngineLeads } from './engine/leads.js';
 import { EngineMapProvider } from './engine/map.js';
+import { engineVerification } from './engine/verification.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
-import { layeredVerification, type VerificationEngineFactory } from './findings/verification.js';
+import type { VerificationEngineFactory } from './findings/verification.js';
 import { githubApiBase } from './github/api-base.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
@@ -103,8 +104,9 @@ export interface ControlOptions {
   /** Where the map decodes screenshots (`MapEngineDeps.visualPool`); default: its own worker pool. Tests share one. */
   visualPool?: VisualPool;
   /**
-   * The verification engine control verifies leads through (findings/verification.ts). Default: the layered one
-   * (ReproLayers). Registration only: there is no loader and no setting for it.
+   * The verification engine control verifies leads through (findings/verification.ts). Default: the engine's plans
+   * while an engine is enabled (engine/verification.ts), the layered one (ReproLayers) otherwise. Registration only:
+   * there is no loader and no setting for it.
    */
   verificationEngine?: VerificationEngineFactory;
   /**
@@ -270,7 +272,7 @@ export class Control {
       policy: () => this.settings.get().findings,
       filer: this.issueFiler(),
       jobs: new RunsJobQueue({ db: this.db, store: this.store, bus: this.bus, clock: this.clock, tick: () => this.runs.tick() }),
-      engine: opts.verificationEngine ?? layeredVerification,
+      engine: opts.verificationEngine ?? engineVerification(this.engine),
       log: this.log,
     });
     this.findings.flow = this.findingsFlow;
@@ -281,8 +283,7 @@ export class Control {
       attempts: () => this.settings.get().findings.repro_attempts,
       waitReason: (jobId) => this.runs.waitReason(jobId),
     });
-    this.runs.reproPlan = (job) => this.findingsFlow.reproAssignment(job);
-    this.runs.reproAnalysis = (job) => this.findingsFlow.reproAnalysis(job);
+    this.runs.reproAssignment = (job) => this.findingsFlow.jobAssignment(job);
     this.runs.failOnReject = (job) => this.findingsFlow.engine.owns(job.id)?.kind === 'analysis';
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
@@ -427,8 +428,7 @@ export class Control {
     const wires: Record<string, unknown> = {
       'runs.link': this.runs.link,
       'runs.instances': this.runs.instances,
-      'runs.reproPlan': this.runs.reproPlan,
-      'runs.reproAnalysis': this.runs.reproAnalysis,
+      'runs.reproAssignment': this.runs.reproAssignment,
       'runs.failOnReject': this.runs.failOnReject,
       'runs.caps': this.runs.caps,
       'runs.placer': this.runs.placer,

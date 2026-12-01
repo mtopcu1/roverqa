@@ -354,6 +354,43 @@ While an engine with the `leads` capability is enabled, control reads each proje
 
 A failed poll is logged once per new error. The next poll starts from the stored cursor.
 
+### Verification
+
+While an engine is enabled, it verifies every suspect, an agent's or a lead's (`packages/control/src/engine/verification.ts`). Control still owns the finding: triage, dedupe, its status, the retry policy and filing.
+
+```mermaid
+sequenceDiagram
+  participant C as Control
+  participant E as Engine
+  participant A as Agent
+  C->>E: POST /plans (suspect, target, limits)
+  E-->>C: VerifyPlan
+  loop one replay job per strategy round
+    C->>A: job.assign with verify: { plan, strategy }
+    A->>C: verify.attempt (per attempt)
+    C->>E: POST /plans/{plan_id}/attempts
+    C->>E: POST /plans/{plan_id}/rounds (when the job ends)
+    E-->>C: run_strategy N, or done with the report
+  end
+  C->>C: apply the verdict, confirm, file the issue
+```
+
+| Step | What control does |
+|---|---|
+| Plan | Sends the finding as a `SuspectReport` (with its `lead`, when it came from one), the project's app as `target` (the viewport and build the finding was seen at) and a 2-hour `deadline_at`. |
+| Round | Queues one replay job for the strategy, through the same queue as every repro job. The job carries `verify: { plan, strategy }`, and `repro` with the strategy's path and the trigger for an agent that predates `verify`. |
+| Attempt | Keeps each `verify.attempt`, sends it on, and stores it on the finding as a repro attempt. Its symptom is judged on the trigger's own frames: the after frame, and for a `change` finding the before frame too. |
+| Round end | Sends any attempt the engine doesn't have yet, then `POST /rounds` with the job's end (`completed`, `failed`, `cancelled`). `run_strategy` queues the next round. `done` takes the report. |
+| Report | The report's verdict moves the finding (`reproduced`, `flaky`, `not_reproduced`, `inconclusive`). A reproduced finding is confirmed and filed as usual. The issue and the repro PDF show the report's deciding round and its `shortest_steps`. |
+| Stop | A user who rejects the finding cancels its queued replay job. |
+
+> [!IMPORTANT]
+> Nothing waits on an engine that is down. When a plan or a round end fails (no answer after the retries, an open breaker, a refusal, an answer out of contract), the verification ends at once as `inconclusive`, with the cause as its reason. The retry policy verifies it again later.
+
+A finding whose verification started while the engine was off stays with the layered verification ([findings.md](findings.md)). So does every finding while the engine is off.
+
+### Health
+
 | Engine | Health row (kind `engine`) |
 |---|---|
 | Disabled | No row: skipped, never failing |
@@ -361,13 +398,17 @@ A failed poll is logged once per new error. The next poll starts from the stored
 | `degraded` | warn |
 | `down`, no answer, or no common version | fail |
 
+On no common version, the row reads `version mismatch: the engine speaks contract <N>; control speaks <M>`.
+
 `engineHealthStatus` holds this mapping.
 
 ## Troubleshooting
 
 | Error | Fix |
 |---|---|
-| `version_unsupported` from hello | Upgrade the older side until both lists share a version. |
+| `version_unsupported` from hello, or `version mismatch` on the health row | Upgrade the older side until both lists share a version. |
+| Finding `inconclusive`: `the engine could not plan the verification: …` | The engine was unreachable or refused the plan. Check the engine's health row, then use **Re-run repro** on the finding or wait for the retry policy. |
+| Finding `inconclusive`: `the engine could not judge the round of strategy N: …` | The engine was unreachable when the replay job ended, or doesn't know the plan any more (it restarted without its store). Same fix. |
 | `an enabled engine needs url and token_ref` | Set both, or set `enabled: false`. |
 | `engine-openapi.json is up to date` test fails | Run `pnpm gen:openapi` in `packages/shared` and commit both JSON files. |
 | A report with `not_reproduced` is refused | An attempt didn't reach the trigger, or the round is short: the verdict is `inconclusive`. |

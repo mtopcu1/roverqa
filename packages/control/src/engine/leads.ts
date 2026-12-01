@@ -231,7 +231,9 @@ export class EngineLeads {
       if (prev?.note !== made.reason) this.log('warn', 'a lead could not become a suspect', { lead_id: lead.id, reason: made.reason });
       return this.save(lead, 'unmapped', null, made.reason);
     }
-    // The finding first: a crash before the row is written only means the lead is handled again, idempotently.
+    // The lead first (verification asks the engine with it), then the finding, then the link: a crash in between only
+    // leaves the lead unmapped, and it is handled again, idempotently, on the next poll.
+    if (prev?.status !== 'unmapped') this.save(lead, 'unmapped', null, 'being stored as a finding');
     await this.findings.storeSuspect(made.report);
     return this.save(lead, 'suspect', made.report.finding_id, null);
   }

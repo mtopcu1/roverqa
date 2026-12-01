@@ -4,6 +4,7 @@
 // confirms, asks it for plans and analysis requests, and the scheduler asks it which jobs need an app.
 import type { Finding, Job, SuspectReport } from '@roverqa/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EngineVerification } from '../src/engine/verification.js';
 import type { Verdict } from '../src/findings/repro-layers.js';
 import { LayeredVerification, type ReproPlan, type VerificationEngine, type VerificationEngineDeps } from '../src/findings/verification.js';
 import { verificationReport } from '../src/findings/verification-report.js';
@@ -179,10 +180,12 @@ describe('VerificationEngine: the one interface control verifies a lead through'
     expect(fake.calls.at(-1)).toBe(`stop ${f.id}: verification stopped: the finding was set to rejected by a user`);
   });
 
-  it('the default engine is the layered one, built by Control', () => {
+  it("the default engine asks the engine's plans while one is enabled, the layered one otherwise", () => {
     const t = testControl();
     open.push(t);
-    expect(t.ctl.findingsFlow.engine).toBeInstanceOf(LayeredVerification);
-    expect(t.ctl.findingsFlow.layers).toBe((t.ctl.findingsFlow.engine as LayeredVerification).layers);
+    const engine = t.ctl.findingsFlow.engine;
+    expect(engine).toBeInstanceOf(EngineVerification);
+    expect(engine.fallback).toBeInstanceOf(LayeredVerification);
+    expect(t.ctl.findingsFlow.layers).toBe((engine.fallback as LayeredVerification).layers);
   });
 });
