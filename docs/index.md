@@ -56,6 +56,7 @@ flowchart LR
 | [reference/app-instances.md](reference/app-instances.md) | Contributors, coding agents | How control hands each job its own app instance, and the fresh start before every session |
 | [reference/hosts.md](reference/hosts.md) | Contributors, host admins | Host enrollment, messages, statuses, agent containers |
 | [reference/vision.md](reference/vision.md) | GPU owners | vLLM on Windows (WSL2), measurements, why the vision rules |
+| [reference/platform-checks.md](reference/platform-checks.md) | Maintainers, release checkers | The 10-minute check on a real Mac or Windows PC that CI can't run |
 | [reference/decisions.md](reference/decisions.md) | Contributors | Why things are built the way they are |
 | [security/review-2026-11.md](security/review-2026-11.md) | Admins, contributors | What the November 2026 security review found, how bad each finding is, and what is fixed |
 | [security/verify-a-release.md](security/verify-a-release.md) | Admins | Check that a release's images, source archive and SBOM were signed by the release workflow |

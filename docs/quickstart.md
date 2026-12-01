@@ -1,10 +1,10 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-01
 ---
 
 # Quickstart: Rover QA with Docker Compose
 
-From `git clone` to an agent exploring the sample app (TaskBoard) and the first live step in the dashboard. For anyone trying Rover QA on one Linux machine.
+From `git clone` to an agent exploring the sample app (TaskBoard) and the first live step in the dashboard. For anyone trying Rover QA on one machine: Linux, a Mac or a Windows PC.
 
 Deeper: [reference/architecture.md](reference/architecture.md) (what each part does and how they talk).
 
@@ -35,7 +35,7 @@ flowchart LR
 
 | You need | Check with |
 |---|---|
-| Linux with Docker Engine and the Compose plugin (v2.17 or newer) | `docker compose version` |
+| Linux with Docker Engine and the Compose plugin (v2.17 or newer), or Docker Desktop on macOS or Windows ([set it up first](#macos-and-windows)) | `docker compose version` |
 | ~6 GB free disk (images ~2.5 GB, embedder model ~0.5 GB) | `df -h` |
 | A vision endpoint: self-hosted, OpenRouter or another OpenAI-compatible one ([pick one](vision-model-setup.md)) | `curl <VISION_BASE_URL>/models` |
 | A Claude subscription and the `claude` CLI on any machine, to create a token | `claude --version` |
@@ -266,14 +266,34 @@ More machines: [add another machine in one command](agent-hosts.md#add-another-m
 
 ## macOS and Windows
 
-Rover is developed and tested on Linux. Docker Desktop runs the same stacks; these are the differences.
+Docker Desktop runs the same stacks as Linux. Macs with Apple Silicon build and run the same arm64 Linux images as an arm64 Linux machine. CI checks the arm64 images and every macOS and PowerShell command below on each change to `deploy/` (`platform-smoke`). A first check on a real machine takes 10 minutes: [platform checks](reference/platform-checks.md).
+
+### Set up Docker first
+
+| Setting | macOS | Windows |
+|---|---|---|
+| Docker Desktop | 4.18 or newer: `docker compose version` must show v2.17 or newer | Same |
+| Engine | The default | **Settings → General → Use the WSL 2 based engine**: on (the default). Windows containers mode doesn't run Rover |
+| Memory | **Settings → Resources → Memory**: 8 GB or more | WSL 2 takes up to half the PC's RAM. To change it, set `memory=8GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, then `wsl --shutdown` |
+| Disk | **Settings → Resources → Virtual disk limit**: about 6 GB free for Rover | Grows by itself |
+| File sharing | Clone under your home folder: **Settings → Resources → File sharing** shares `/Users` by default. The stacks mount `deploy/bootstrap.mjs` from the clone | Nothing to set: with WSL 2 every drive is shared |
+| Docker socket (App inside the agent) | Works as is: Docker Desktop answers `/var/run/docker.sock` mounts | Same |
+| A server on this machine (vision model, your app) | `host.docker.internal`, built in | Same |
+| Line endings | Nothing to do | Nothing to do: the repo's `.gitattributes` keeps scripts and Dockerfiles at LF whatever `core.autocrlf` says |
+
+### Commands that differ
+
+All other steps are the same on every system. The Docker commands work unchanged in zsh and in PowerShell.
 
 | Step | macOS (zsh) | Windows (PowerShell 7.2 or newer) |
 |---|---|---|
-| 3: copy settings | same as bash | `Copy-Item deploy/.env.example deploy/.env` |
+| 1: clone | Same as bash | `git clone https://github.com/mtopcu1/roverqa.git; Set-Location roverqa` |
+| 3: copy settings | Same as bash | `Copy-Item deploy/.env.example deploy/.env` |
+| 4: admin password | `openssl rand -base64 24` | `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))` |
 | 4: encryption key | `openssl rand -hex 32` | `[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))` |
-| 4: vision server on this machine | `host.docker.internal` | `host.docker.internal` |
-| 6: start with the token | see below | see below |
+| 4: check it works | Same as bash | `Select-String -Path deploy/.env -Pattern '^(ROVERQA_ADMIN_PASSWORD\|ROVERQA_ENCRYPTION_KEY\|ROVER_VISION_BASE_URL\|ROVER_VISION_MODEL)=.' \| ForEach-Object { $_.Matches[0].Groups[1].Value }` |
+| 6: start with the token | Below | Below |
+| Uninstall | Same as bash | Below |
 
 Step 6 on macOS (zsh, the default shell: its `read` takes the prompt differently from bash):
 
@@ -287,7 +307,32 @@ Step 6 on Windows (PowerShell, in the repo):
 $env:CLAUDE_CODE_OAUTH_TOKEN = Read-Host 'Claude token' -MaskInput; docker compose -f deploy/docker-compose.yml up -d --build; Remove-Item Env:CLAUDE_CODE_OAUTH_TOKEN
 ```
 
-For the App inside the agent stack, use `deploy/app-inside-agent.yml` in the same commands. If agent containers stop with exit code `137`, raise Docker Desktop's memory limit (**Settings → Resources**) or lower `ROVERQA_MAX_AGENTS`.
+For the App inside the agent stack, use `deploy/app-inside-agent.yml` in the same commands. Its check uses `grep`; in PowerShell, use `Select-String` instead:
+
+```powershell
+docker compose -f deploy/app-inside-agent.yml logs bootstrap host | Select-String 'app inside|joined control'; docker ps --filter label=io.roverqa.kind=agent
+```
+
+### Uninstall on Windows
+
+Stop everything and delete the data, the images and the repo (PowerShell, in the repo). Same as [Uninstall](#uninstall): agent containers first, then the stack, then the folder:
+
+```powershell
+docker ps -aq --filter label=io.roverqa.kind=agent | ForEach-Object { docker rm -f $_ }; docker compose -f deploy/app-inside-agent.yml down -v --rmi all && Set-Location .. && Remove-Item -Recurse -Force roverqa
+```
+
+Use the compose file you started with. Check it works: `docker ps -a --filter label=io.roverqa.kind=agent` lists nothing.
+
+### Troubleshooting on macOS and Windows
+
+| Error | Fix |
+|---|---|
+| Agent containers stop with exit code `137` | Docker Desktop ran out of memory. Raise it ([set up Docker](#set-up-docker-first)) or lower `ROVERQA_MAX_AGENTS`. |
+| `exec /usr/local/bin/roverqa-agent-entrypoint: no such file or directory`, or `$'\r': command not found` | The clone has Windows line endings (a clone made before the repo had `.gitattributes`). In the repo: `git pull`, then `git rm -rq --cached . ; git reset --hard` (this drops your changes to tracked files; `deploy/.env` is ignored and stays), then build again with `up -d --build`. |
+| `Cannot connect to the Docker daemon` or `open //./pipe/docker_engine` | Docker Desktop isn't running. Start it and wait until it says **Engine running**. |
+| `mounts denied: … is not shared from the host` (macOS) | The clone is outside the shared folders. Move it under your home folder, or add its folder in **Settings → Resources → File sharing**. |
+| `no matching manifest for linux/arm64` | An image you set has no arm64 build (Apple Silicon). Build it from this checkout with `up -d --build`, or use an image that has one. |
+| `Read-Host : A parameter cannot be found that matches parameter name 'MaskInput'` | That's Windows PowerShell 5.1. Run the command in PowerShell 7 (`pwsh`). |
 
 ## Upgrade
 
@@ -301,7 +346,7 @@ Use the compose file you started with. Check it works: `curl -s http://localhost
 
 ## Uninstall
 
-Stop everything and delete the data, the images and the repo (bash or zsh, in the repo). This deletes all runs, maps and secrets. Agent containers aren't part of the compose project, and a running job's agent keeps running when the supervisor stops, so the command removes them first:
+Stop everything and delete the data, the images and the repo (bash or zsh, in the repo; PowerShell: [uninstall on Windows](#uninstall-on-windows)). This deletes all runs, maps and secrets. Agent containers aren't part of the compose project, and a running job's agent keeps running when the supervisor stops, so the command removes them first:
 
 ```bash
 docker ps -aq --filter label=io.roverqa.kind=agent | while read -r id; do docker rm -f "$id"; done; docker compose -f deploy/app-inside-agent.yml down -v --rmi all && cd .. && rm -rf roverqa
