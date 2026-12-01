@@ -2,10 +2,10 @@
 // contract's sample plan and report, fitted to the sample findings.
 // - fnd_tb0002: the first strategy broke at step 2, the shortest visible path reproduced 3/3 (the broken-step ladder);
 // - fnd_tb0001: two strategies did not reproduce, the path from a cause hypothesis did; the full path was skipped;
-// - fnd_tb0005: flaky, 1 of 3 on the first strategy;
+// - fnd_tb0004: flaky, 1 of 3 on the first strategy, one attempt undecided on a busy host;
 // - fnd_tb0003: still verifying (the first strategy is running);
-// - the others were verified before an engine was enabled (state none).
-import { type Finding, FindingVerification, type ReproStep, type VerifyAttempt, type VerifyReport, VerifyStrategy } from '@roverqa/shared';
+// - the others were verified before an engine was enabled (state none), so fnd_tb0005 keeps "cause not found".
+import { type Finding, FindingVerification, type ReproStep, VerifyAttempt, VerifyReport, VerifyStrategy } from '@roverqa/shared';
 import plan from '@roverqa/shared/fixtures/engine/verify-plan.json';
 import sample from '@roverqa/shared/fixtures/engine/verify-report.json';
 
@@ -46,9 +46,9 @@ const SPECS: Record<string, Spec> = {
     ],
     loads: [0.22, 0.27, 0.25],
   },
-  fnd_tb0005: {
+  fnd_tb0004: {
     verdict: 'flaky',
-    reason: '1 of 3 attempts on a fresh app showed every label twice',
+    reason: '1 of 3 attempts on a fresh app showed a blank detail page after a minute idle',
     round: {
       strategy: 0,
       outcomes: ['not_reproduced', 'reproduced', 'inconclusive'],
@@ -61,7 +61,15 @@ const SPECS: Record<string, Spec> = {
 };
 
 const strategies = plan.strategies.map((s) => VerifyStrategy.parse(s));
-const template = sample.attempts[0] as unknown as VerifyAttempt;
+const sampleReport = VerifyReport.parse(sample);
+const template = VerifyAttempt.parse(sample.attempts[0]);
+
+/** The sample plan's strategy at this index. */
+function strategyAt(i: number): VerifyStrategy {
+  const s = strategies[i];
+  if (!s) throw new Error(`the sample plan has no strategy ${i}`);
+  return s;
+}
 
 /** The finding's recorded path with its last step as the trigger. */
 function steps(f: Finding): ReproStep[] {
@@ -80,7 +88,7 @@ function attempt(f: Finding, spec: Spec, outcome: Verdict, i: number): VerifyAtt
     finding_id: f.id,
     job_id: `job_verify${f.id.slice(-4)}`,
     strategy,
-    strategy_kind: strategies[strategy]!.kind,
+    strategy_kind: strategyAt(strategy).kind,
     index: i,
     started_at: at.toISOString(),
     ended_at: new Date(at.getTime() + 40_000).toISOString(),
@@ -109,30 +117,31 @@ function report(f: Finding, spec: Spec): VerifyReport {
     expected_screen_id: 'scr_board',
     trigger: false,
   };
-  const full = [shortest[0]!, extra, ...shortest.slice(1)].map((s) => ({ step: s, in_shortest: s !== extra }));
+  const [first, ...rest] = shortest;
+  const full = [...(first ? [first] : []), extra, ...rest].map((s) => ({ step: s, in_shortest: s !== extra }));
   return {
-    ...(sample as unknown as VerifyReport),
+    ...sampleReport,
     plan_id: `plan-${f.id}`,
     finding_id: f.id,
     verdict: spec.verdict,
     reason_code: spec.verdict === 'reproduced' ? 'confirmed' : spec.verdict === 'flaky' ? 'partial' : 'symptom_absent',
     reason_code_raw: null,
     reason: spec.reason,
-    winning_strategy: won ? { index: spec.round.strategy, kind: strategies[spec.round.strategy]!.kind } : null,
+    winning_strategy: won ? { index: spec.round.strategy, kind: strategyAt(spec.round.strategy).kind } : null,
     shortest_steps: shortest,
     full_path: full,
     round: {
       strategy: spec.round.strategy,
-      kind: strategies[spec.round.strategy]!.kind,
+      kind: strategyAt(spec.round.strategy).kind,
       attempts_planned: spec.round.outcomes.length,
       confirm_min: spec.round.confirm_min,
     },
     attempts: spec.round.outcomes.map((o, i) => attempt(f, spec, o, i)),
     hypotheses: spec.rounds.map((r) => ({
       strategy: r.strategy,
-      kind: strategies[r.strategy]!.kind,
-      hypothesis_id: strategies[r.strategy]!.hypothesis?.id ?? null,
-      summary: strategies[r.strategy]!.hypothesis?.summary ?? null,
+      kind: strategyAt(r.strategy).kind,
+      hypothesis_id: strategyAt(r.strategy).hypothesis?.id ?? null,
+      summary: strategyAt(r.strategy).hypothesis?.summary ?? null,
       attempts: 3,
       reproduced: r.reproduced,
       verdict: r.verdict,
@@ -151,10 +160,10 @@ function report(f: Finding, spec: Spec): VerifyReport {
 /** One finding's verification, as control answers it. */
 export function fixtureVerification(f: Finding): FindingVerification {
   const spec = SPECS[f.id];
-  const base = { finding_id: f.id, error: null };
+  const common = { finding_id: f.id, error: null };
   if (spec)
     return FindingVerification.parse({
-      ...base,
+      ...common,
       state: 'done',
       plan_id: `plan-${f.id}`,
       strategies,
@@ -162,6 +171,6 @@ export function fixtureVerification(f: Finding): FindingVerification {
       updated_at: new Date(Date.parse(f.reported_at) + 20 * 60_000).toISOString(),
     });
   if (f.status === 'suspect' || f.status === 'repro_queued' || f.status === 'repro_running')
-    return { ...base, state: 'running', plan_id: `plan-${f.id}`, strategies, report: null, updated_at: f.updated_at };
-  return { ...base, state: 'none', plan_id: null, strategies: [], report: null, updated_at: null };
+    return { ...common, state: 'running', plan_id: `plan-${f.id}`, strategies, report: null, updated_at: f.updated_at };
+  return { ...common, state: 'none', plan_id: null, strategies: [], report: null, updated_at: null };
 }

@@ -533,41 +533,14 @@ function FindingDetail({
       <div className="row finding-actions">
         {/* Open issue (or Create issue) and Re-run: pinned to the bottom of the window on a phone. */}
         <div className="finding-actions-pin" data-testid="finding-actions-pin">
-          {f.issue ? (
-            <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="open-issue">
-              Open issue #{f.issue.number}
-            </a>
-          ) : (
-            allowed.file &&
-            (project_ && !project_.github ? (
-              // No repository to file to: say how to connect one instead of letting the click fail.
-              <span className="row file-issue-off" data-testid="file-issue-disabled">
-                <button type="button" className="btn primary" disabled aria-describedby="file-issue-hint">
-                  Create GitHub issue
-                </button>
-                <span id="file-issue-hint" className="meta">
-                  <Link to="/settings/github">Connect a GitHub repository in Settings</Link> to file issues
-                </span>
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="btn primary"
-                disabled={fileIssue.isPending || action.isPending || !project_}
-                aria-busy={fileIssue.isPending}
-                data-testid="file-issue"
-                onClick={file}
-              >
-                {fileIssue.isPending ? (
-                  <>
-                    <span className="spinner" aria-hidden /> Creating issue…
-                  </>
-                ) : (
-                  'Create GitHub issue'
-                )}
-              </button>
-            ))
-          )}
+          <IssueAction
+            finding={f}
+            canFile={allowed.file}
+            noRepo={!!project_ && !project_.github}
+            pending={fileIssue.isPending}
+            disabled={fileIssue.isPending || action.isPending || !project_}
+            onFile={file}
+          />
           {allowed.retry && (
             <button type="button" className="btn" disabled={action.isPending} onClick={() => act('retry_repro')}>
               Re-run repro
@@ -633,5 +606,53 @@ function KindBadge({ finding }: { finding: Pick<FindingSummary, 'kind' | 'timing
     <span className="kind-badge" data-testid="kind-badge" data-kind={finding.kind}>
       <Badge tone={k.tone}>{k.label}</Badge>
     </span>
+  );
+}
+
+/** Open the finding's issue, or create it when its status allows filing (or say how to connect a repository). */
+function IssueAction({
+  finding: f,
+  canFile,
+  noRepo,
+  pending,
+  disabled,
+  onFile,
+}: {
+  finding: Finding;
+  canFile: boolean;
+  noRepo: boolean;
+  pending: boolean;
+  disabled: boolean;
+  onFile: () => void;
+}) {
+  if (f.issue)
+    return (
+      <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="open-issue">
+        Open issue #{f.issue.number}
+      </a>
+    );
+  if (!canFile) return null;
+  // No repository to file to: say how to connect one instead of letting the click fail.
+  if (noRepo)
+    return (
+      <span className="row file-issue-off" data-testid="file-issue-disabled">
+        <button type="button" className="btn primary" disabled aria-describedby="file-issue-hint">
+          Create GitHub issue
+        </button>
+        <span id="file-issue-hint" className="meta">
+          <Link to="/settings/github">Connect a GitHub repository in Settings</Link> to file issues
+        </span>
+      </span>
+    );
+  return (
+    <button type="button" className="btn primary" disabled={disabled} aria-busy={pending} data-testid="file-issue" onClick={onFile}>
+      {pending ? (
+        <>
+          <span className="spinner" aria-hidden /> Creating issue…
+        </>
+      ) : (
+        'Create GitHub issue'
+      )}
+    </button>
   );
 }

@@ -1,6 +1,6 @@
 // The engine's verification report on the finding detail (fixture-verification.ts): fnd_tb0002 reproduced on the
 // second strategy after a step broke on the first, fnd_tb0001 reproduced on a cause hypothesis and is filed,
-// fnd_tb0005 flaky with a busy host, fnd_tb0003 still verifying. On a phone the verdict and cause lead and the
+// fnd_tb0004 flaky with a busy host, fnd_tb0003 still verifying. On a phone the verdict and cause lead and the
 // issue and re-run actions stay pinned to the bottom of the window.
 import { expect, type Page, test } from '@playwright/test';
 
@@ -34,7 +34,8 @@ test('a reproduced finding leads with the verdict and cause, then strategies, at
   const legend = b.getByTestId('verdict-legend');
   await expect(legend.getByText('Flaky')).toBeHidden();
   await legend.locator('summary').click();
-  for (const v of ['Reproduced', 'Flaky', 'Not reproduced', 'Inconclusive']) await expect(legend.getByText(v, { exact: true })).toBeVisible();
+  for (const v of ['Reproduced', 'Flaky', 'Not reproduced', 'Inconclusive'])
+    await expect(legend.getByText(v, { exact: true })).toBeVisible();
   await expect(legend.locator('[aria-current="true"]')).toContainText('Reproduced');
 
   const strategies = page.getByTestId('verify-strategy');
@@ -77,7 +78,7 @@ test('a filed finding names the cause hypothesis and links its issue from the ba
 });
 
 test('a flaky finding says so, and flags the attempt the busy host could not decide', async ({ page }) => {
-  await page.goto('/findings/fnd_tb0005');
+  await page.goto('/findings/fnd_tb0004');
   await expect(banner(page)).toHaveAttribute('data-verdict', 'flaky');
   await expect(banner(page)).toContainText('1 of 3 attempts reproduced on a fresh app · 2 needed');
   const busy = page.getByTestId('verify-attempt').nth(2);
@@ -95,7 +96,7 @@ test('a finding still verifying shows where it stands and the strategy running',
 });
 
 test('a finding the engine never verified shows no report', async ({ page }) => {
-  await page.goto('/findings/fnd_tb0004');
+  await page.goto('/findings/fnd_tb0005');
   await expect(page.getByTestId('finding-detail')).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
   await expect(page.getByTestId('verification-pending')).toHaveCount(0);
@@ -133,7 +134,7 @@ test.describe('on a phone', () => {
   });
 
   test('the report fits with every Details open', async ({ page }) => {
-    for (const id of ['fnd_tb0001', 'fnd_tb0002', 'fnd_tb0005']) {
+    for (const id of ['fnd_tb0001', 'fnd_tb0002', 'fnd_tb0004']) {
       await page.goto(`/findings/${id}`);
       await expect(banner(page)).toBeVisible();
       await page.getByTestId('finding-detail').evaluate((el) => {

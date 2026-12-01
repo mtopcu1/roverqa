@@ -186,9 +186,8 @@ function Ladder({ report }: { report: VerifyReport }) {
       <p className="verify-broke">{l.broke}</p>
       <Raw raw={l.raw} />
       <ol className="verify-ladder">
-        {l.rungs.map((r, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a strategy can run more than once; the order is the identity.
-          <li key={i}>
+        {l.rungs.map((r) => (
+          <li key={r.key}>
             <span>{r.name}</span>
             <Badge tone={r.tone}>{r.outcome}</Badge>
           </li>

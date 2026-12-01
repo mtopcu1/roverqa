@@ -64,7 +64,7 @@ describe('cause', () => {
     expect(c.raw).toContain('reason code: confirmed');
   });
 
-  it("names the hypothesis the winning path assumed", () => {
+  it('names the hypothesis the winning path assumed', () => {
     const v = verification('fnd_tb0001');
     expect(causeOf(reportOf('fnd_tb0001'), v.strategies).hypothesis).toBe('the counter ignores deletes while a search is active');
   });
@@ -90,7 +90,7 @@ describe('strategyRows', () => {
   });
 
   it('a flaky round is used, as the only one that showed the bug', () => {
-    const rows = strategyRows(verification('fnd_tb0005'));
+    const rows = strategyRows(verification('fnd_tb0004'));
     expect(rows[0]).toMatchObject({ state: 'used', result: '1/3 reproduced · reproduced sometimes' });
   });
 
@@ -115,9 +115,9 @@ describe('attemptRows', () => {
   });
 
   it('says why an attempt did not reproduce, and flags a busy host', () => {
-    const rows = attemptRows(reportOf('fnd_tb0005'));
+    const rows = attemptRows(reportOf('fnd_tb0004'));
     expect(rows[0]).toMatchObject({ result: 'Not reproduced', reason: 'the app showed the expected result' });
-    expect(rows[2]).toMatchObject({ result: 'Could not decide', busy: true, load: '1.40', reached: '8 steps · trigger not reached' });
+    expect(rows[2]).toMatchObject({ result: 'Could not decide', busy: true, load: '1.40', reached: '38 steps · trigger not reached' });
   });
 
   it('leaves out the step count when the engine did not send it', () => {
@@ -146,12 +146,14 @@ describe('brokenStepLadder', () => {
   });
 
   it('from a broken attempt, says when nothing got past it', () => {
-    const r = reportOf('fnd_tb0005');
+    const r = reportOf('fnd_tb0004');
     const broken = {
       ...r,
       verdict: 'inconclusive' as const,
       winning_strategy: null,
-      attempts: r.attempts.map((a, i) => (i === 0 ? { ...a, outcome: 'inconclusive' as const, reason_code: 'path_broken' as const, reason: 'step 4: no "Save" button' } : a)),
+      attempts: r.attempts.map((a, i) =>
+        i === 0 ? { ...a, outcome: 'inconclusive' as const, reason_code: 'path_broken' as const, reason: 'step 4: no "Save" button' } : a,
+      ),
     };
     expect(brokenStepLadder(broken)).toMatchObject({ recovered: false, outcome: 'No strategy got past the broken step.' });
     expect(brokenStepLadder(broken)?.broke).toMatch(/^Step 4 broke on the shortened path/);
@@ -167,14 +169,16 @@ describe('frames and lines', () => {
 
   it('sums up the deciding round', () => {
     expect(roundLine(reportOf('fnd_tb0002'))).toBe('3 of 3 attempts reproduced on a fresh app · 2 needed');
-    expect(roundLine(reportOf('fnd_tb0005'))).toBe('1 of 3 attempts reproduced on a fresh app · 2 needed');
+    expect(roundLine(reportOf('fnd_tb0004'))).toBe('1 of 3 attempts reproduced on a fresh app · 2 needed');
   });
 
   it('says where a verification without a report stands', () => {
     const base = { strategies: verification('fnd_tb0003').strategies, error: null };
     expect(pendingLine({ ...base, state: 'running' })).toBe('Verifying on a fresh app · 4 strategies planned');
     expect(pendingLine({ ...base, state: 'planning' })).toMatch(/planning/);
-    expect(pendingLine({ ...base, state: 'failed', error: 'app did not start' })).toBe('The verification could not finish: app did not start');
+    expect(pendingLine({ ...base, state: 'failed', error: 'app did not start' })).toBe(
+      'The verification could not finish: app did not start',
+    );
     expect(pendingLine({ ...base, state: 'none' })).toBeNull();
     expect(pendingLine({ ...base, state: 'done' })).toBeNull();
   });

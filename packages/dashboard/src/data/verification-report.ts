@@ -24,6 +24,13 @@ export interface VerdictText {
 }
 
 /** Every verdict, in the order the banner explains them. */
+const INCONCLUSIVE: VerdictText = {
+  verdict: 'inconclusive',
+  label: 'Inconclusive',
+  tone: 'violet',
+  meaning: 'No decision: the path broke, the app was elsewhere, the host was busy or time ran out.',
+};
+
 export const VERDICTS: readonly VerdictText[] = [
   { verdict: 'reproduced', label: 'Reproduced', tone: 'accent', meaning: 'Enough attempts on a fresh app showed the bug again.' },
   { verdict: 'flaky', label: 'Flaky', tone: 'warn', meaning: 'Some attempts showed the bug, fewer than needed to call it reproduced.' },
@@ -33,15 +40,10 @@ export const VERDICTS: readonly VerdictText[] = [
     tone: 'neutral',
     meaning: 'Every planned attempt reached the trigger and the bug did not show.',
   },
-  {
-    verdict: 'inconclusive',
-    label: 'Inconclusive',
-    tone: 'violet',
-    meaning: 'No decision: the path broke, the app was elsewhere, the host was busy or time ran out.',
-  },
+  INCONCLUSIVE,
 ];
 
-export const verdictText = (v: VerifyVerdict): VerdictText => VERDICTS.find((x) => x.verdict === v) ?? VERDICTS[3]!;
+export const verdictText = (v: VerifyVerdict): VerdictText => VERDICTS.find((x) => x.verdict === v) ?? INCONCLUSIVE;
 
 /** Why, as plain words, per reason code: the line people read when the engine's own reason is missing or terse. */
 const REASON_WORDS: Record<(typeof VERIFY_REASON_CODES)[number], string> = {
@@ -190,6 +192,8 @@ export function attemptRows(r: VerifyReport): AttemptRow[] {
 }
 
 export interface LadderRung {
+  /** The round's place in the order the engine ran them. */
+  key: string;
   name: string;
   outcome: string;
   tone: Tone;
@@ -226,7 +230,8 @@ export function brokenStepLadder(r: VerifyReport): BrokenStepLadder | null {
   const at = rounds[from];
   const where = at ? ` on the ${lowerFirst(strategyName(at.kind))}` : '';
   const rungs = (from >= 0 ? rounds.slice(from) : rounds).map(
-    (h): LadderRung => ({
+    (h, n): LadderRung => ({
+      key: `${h.strategy}:${n}`,
       name: strategyName(h.kind),
       outcome: ROUND_RESULT[h.verdict],
       tone: h.verdict === 'reproduced' ? 'accent' : h.verdict === 'flaky' ? 'warn' : h.verdict === 'inconclusive' ? 'violet' : 'neutral',
