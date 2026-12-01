@@ -36,7 +36,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `GITHUB_TOKEN` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |
 | `HOME` | control | [control/src/health/token-validator.ts](../../packages/control/src/health/token-validator.ts) |
 | `HOSTNAME` | host | [host/src/cli.ts](../../packages/host/src/cli.ts) |
-| `MIDSCENE_RUN_DIR` | agent | [agent/src/runtime/browser.ts](../../packages/agent/src/runtime/browser.ts) |
+| `MIDSCENE_RUN_DIR` | agent | [agent/src/hands/browser.ts](../../packages/agent/src/hands/browser.ts) |
 | `PATH` | agent, control | [agent/src/brain/find-cli.ts](../../packages/agent/src/brain/find-cli.ts)<br>[control/src/health/token-validator.ts](../../packages/control/src/health/token-validator.ts) |
 | `PATHEXT` | agent | [agent/src/brain/find-cli.ts](../../packages/agent/src/brain/find-cli.ts) |
 | `ROVERQA_ADMIN_PASSWORD` | control | [control/src/cli/seed.ts](../../packages/control/src/cli/seed.ts)<br>[control/src/cli/start.ts](../../packages/control/src/cli/start.ts) |
@@ -69,7 +69,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_JOIN_TOKEN_FILE` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_LOG_LEVEL` | shared (logger) | [shared/src/log.ts](../../packages/shared/src/log.ts) |
 | `ROVERQA_MAP_STARTUP_MAINTENANCE` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
-| `ROVERQA_MIDSCENE_DIR` | agent | [agent/src/runtime/browser.ts](../../packages/agent/src/runtime/browser.ts) |
+| `ROVERQA_MIDSCENE_DIR` | agent | [agent/src/hands/browser.ts](../../packages/agent/src/hands/browser.ts) |
 | `ROVERQA_PLATFORM` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_PORT` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_PUBLIC_URL` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |

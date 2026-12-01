@@ -3,6 +3,7 @@
 // Element coverage (checklist.ts) asks "which controls"; this asks "which ways of using the screen". The diversity
 // brake is unchanged: it still counts areas.
 import type { ScreenDescription, SubStep } from '@roverqa/shared';
+import type { BrowserAction } from '../hands/timed.js';
 import { LONG_TEXT_CHARS } from './checklist.js';
 
 export const ACTION_KINDS = ['back', 'escape', 'odd_chars', 'long_text', 'empty_submit', 'double_click', 'resize', 'theme_toggle'] as const;
@@ -43,26 +44,7 @@ export function personaStyle(p: { name?: string; system_prompt?: string; hints?:
 
 const THEME_LABEL = /\b(theme|dark( mode)?|light mode|appearance|night mode)\b/i;
 
-/** Browser-level actions Rover performs itself (Midscene can't): history Back and window resizing. */
-export type BrowserAction = 'back' | 'resize_narrow' | 'resize_restore';
-
-/** The browser action an instruction asks for, or null for an ordinary act. Only whole-instruction matches. */
-export function browserActionOf(instruction: string): BrowserAction | null {
-  const t = instruction
-    .trim()
-    .toLowerCase()
-    .replace(/[.!]+$/, '');
-  if (
-    /^(go back|navigate back|press (the )?(browser )?back( button)?|use (the )?browser back( button)?|browser back|go back in (the )?browser( history)?)$/.test(
-      t,
-    )
-  )
-    return 'back';
-  const windowish = /\b(window|browser|viewport|screen)\b/.test(t);
-  if (/^(resize|shrink|make|set)\b/.test(t) && windowish && /\b(mobile|phone|narrow|small)\b/.test(t)) return 'resize_narrow';
-  if (/^(restore|reset)\b/.test(t) && windowish) return 'resize_restore';
-  return null;
-}
+export { type BrowserAction, browserActionOf } from '../hands/timed.js';
 
 type ActionStep = Pick<SubStep, 'kind' | 'action_type' | 'typed_text' | 'key_name'>;
 

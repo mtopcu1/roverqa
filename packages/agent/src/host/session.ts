@@ -29,11 +29,11 @@ import { checkSingleGoal } from '../explore/goals.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
-import { hammingDistance, imageRefFor, padRect, perceptualHash } from '../image/png.js';
+import { describeActions } from '../hands/dump.js';
+import { type BrowserPort, SharedHands } from '../hands/index.js';
+import { hammingDistance, padRect, perceptualHash } from '../image/png.js';
 import { maskAppText } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
-import { describeActions } from '../runtime/dump.js';
-import type { Hands } from '../runtime/hands.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -157,7 +157,7 @@ export class SessionHost {
 
   constructor(
     readonly ctx: SessionContext,
-    hands: Hands,
+    hands: BrowserPort,
     private readonly vision: VisionCaller,
     private readonly link: ControlLink,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -192,6 +192,13 @@ export class SessionHost {
     });
     this.steering = new SteeringLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
     this.hands = credentialHands(hands, ctx.credentials);
+    this.shared = new SharedHands({
+      port: this.hands,
+      graceMs: ctx.timeouts.grace_ms ?? 0,
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      putBlob: (sha256, png, mime) => this.link.putBlob(sha256, png, mime),
+    });
     this.actPipeline = new ActPipeline({
       hands: this.hands,
       vision,
@@ -224,6 +231,8 @@ export class SessionHost {
    * described.
    */
   private readonly hands: CredentialHands;
+  /** Capture, look and store through the hands discovery and the replayer share (hands/). */
+  private readonly shared: SharedHands;
 
   get lastStepSeq(): number {
     return this.steps.started;
@@ -369,22 +378,17 @@ export class SessionHost {
     return this.steps.begin(this.lastToolEnd);
   }
 
-  private async capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
-    const t0 = Date.now();
-    const { png, masked } = await this.hands.maskedShot();
-    const ref = imageRefFor(png, { masked });
-    this.link.putBlob(ref.sha256, png, ref.mime);
-    return { png, ref, ms: Date.now() - t0 };
+  private capture(): Promise<{ png: Buffer; ref: ImageRef; ms: number }> {
+    return this.shared.capture();
   }
 
   /** A masked screenshot kept in memory only (grace-period checks): stored as a blob only if a report uses it. */
-  private async peek(): Promise<{ png: Buffer; ref: ImageRef }> {
-    const { png, masked } = await this.hands.maskedShot();
-    return { png, ref: imageRefFor(png, { masked }) };
+  private peek(): Promise<{ png: Buffer; ref: ImageRef }> {
+    return this.shared.peek();
   }
 
   private store(shot: { png: Buffer; ref: ImageRef }): void {
-    this.link.putBlob(shot.ref.sha256, shot.png, shot.ref.mime);
+    this.shared.store(shot);
   }
 
   /** Mask credential values in text for the brain (every tool reply goes through this). */

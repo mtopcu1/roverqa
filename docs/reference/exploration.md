@@ -238,6 +238,36 @@ The agent sends the description as the describer gave it (the overlay too), so c
 
 The project's name comes with every job (the session briefing's `project_name`), so the agent leaves the app's own name out of its keys the way control does, even while control is unreachable (`projectKeyContext`).
 
+## Hands
+
+The explorer and the replayer act on the app through one module, `agent/src/hands/`. Both locate, act, capture (masked), wait and time a response the same way, so a replay measures what discovery measured.
+
+```mermaid
+flowchart LR
+  E[Explorer<br/>host/act.ts] --> H
+  R[Replayer<br/>repro/runner.ts] --> H
+  H[Hands<br/>hands/hands.ts] --> C[Credential seam<br/>masking/hands.ts]
+  C --> P[Browser port<br/>hands/port.ts]
+  P --> B[BrowserHands<br/>Midscene + Playwright]
+```
+
+| Part | File | What it does |
+|---|---|---|
+| Hands interface | `hands/index.ts`, `hands/types.ts` | What both callers get: `act`, `locate`, `capture`, `peek`, `look`, `watch`, `waitForScreen`, `clickAgain`, `timing`, `isTimed`, `setup` |
+| Shared hands | `hands/hands.ts` | The one implementation: locating with a retry, the first look after an act, the grace poll, the response timing |
+| Browser port | `hands/port.ts` | The raw browser, one call per Midscene or Playwright operation; tests use fakes |
+| Web port | `hands/browser.ts` | Midscene `aiAct` / `aiLocate` on Playwright Chromium, navigation guard, flow replay |
+| Recorded actions | `hands/recorded.ts` | Replays a recorded click, key or typing step without a model |
+| Response probe | `hands/probe.ts` | The input moment of an act (`inputMoment`) and the grace poll (`watchForChange`) |
+| Timing rules | `hands/timed.ts` | Which acts are timed and retried, browser actions, whether a retry hit the same element |
+| Deep-locate | `hands/deep-locate.ts` | The cropped second locate pass ([Deep-locate](#deep-locate)) |
+| Also moved | `hands/dump.ts`, `hands/typed-value.ts`, `hands/vision-guard.ts` | Midscene dump mapping, date and time inputs, the one-image vision guard |
+
+Callers judge: did the act do what it was meant to, is the symptom there. The hands only perform and measure.
+
+> [!NOTE]
+> The old paths under `agent/src/runtime/` and `agent/src/repro/replay.ts` re-export from `hands/`, so existing tests import them unchanged. New code imports `hands/index.js`.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -250,4 +280,5 @@ The project's name comes with every job (the session briefing's `project_name`),
 | `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
 | With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
+| A replay times a response differently from discovery | Both must go through `hands/`. Check the caller doesn't call the browser port directly for the act, the first look or the grace poll. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |
