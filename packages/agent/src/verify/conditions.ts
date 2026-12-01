@@ -4,6 +4,7 @@
 // the engine runs, an unclear vision answer, a kind this build doesn't know). The engine measures the frames again
 // with its own diff; these results are what the agent saw, never the verdict.
 import {
+  errorMessage,
   isKnownCondition,
   type KnownVerifyCondition,
   type OutcomeClass,
@@ -189,7 +190,7 @@ export async function checkConditions(
     try {
       out.push(await checkCondition(c, ev(c, i), ask));
     } catch (e) {
-      out.push(result(c.kind, null, `could not check: ${e instanceof Error ? e.message : String(e)}`));
+      out.push(result(c.kind, null, `could not check: ${errorMessage(e)}`));
     }
   }
   return out;
