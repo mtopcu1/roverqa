@@ -37,7 +37,7 @@ import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
-import { DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
+import { CLUSTER_STATUSES, DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
@@ -93,21 +93,6 @@ export function transientFilingError(e: unknown): boolean {
   if (e.name === 'AbortError' || e.name === 'TimeoutError') return true;
   return /can't reach api\.github\.com|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(e.message);
 }
-/**
- * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
- * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
- */
-export const CLUSTER_STATUSES = [
-  'repro_queued',
-  'repro_running',
-  'reproduced',
-  'confirmed',
-  'filed',
-  'flaky',
-  'not_reproduced',
-  'inconclusive',
-  'unconfirmed',
-] as const;
 
 export class FindingsPipeline implements FindingsFlow {
   readonly dedupe: Dedupe;
@@ -179,8 +164,8 @@ export class FindingsPipeline implements FindingsFlow {
 
   // ------------------------------------------------------------------------------------------ FindingsFlow
 
-  onSuspect(finding: Finding): Promise<void> {
-    return this.serial(finding.id, () => this.triage(finding));
+  onSuspect(finding: Finding, sightingOf: string | null = null): Promise<void> {
+    return this.serial(finding.id, () => this.triage(finding, sightingOf));
   }
 
   onReproRequested(finding: Finding): Promise<void> {
@@ -301,7 +286,7 @@ export class FindingsPipeline implements FindingsFlow {
 
   // ------------------------------------------------------------------------------------------ steps
 
-  private async triage(finding: Finding): Promise<void> {
+  private async triage(finding: Finding, sightingOf: string | null): Promise<void> {
     const project = this.d.store.project(finding.project_id);
     this.watch(project.id);
     const policy = this.d.policy();
@@ -315,9 +300,12 @@ export class FindingsPipeline implements FindingsFlow {
       );
       return;
     }
-    // Cluster before any verification job: a sighting of a finding already found is verified with it, once.
+    // Cluster before any verification job: a sighting of a finding already found is verified with it, once. An engine
+    // lead whose lead group has an open finding is a sighting of it (`sightingOf`), whatever the wording.
     await this.dedupe.index(finding);
-    const dup = await this.dedupe.find(finding, policy.dedupe_threshold, (id) => this.f.get(id), CLUSTER_STATUSES);
+    const dup =
+      this.dedupe.head(sightingOf, CLUSTER_STATUSES) ??
+      (await this.dedupe.find(finding, policy.dedupe_threshold, (id) => this.f.get(id), CLUSTER_STATUSES));
     if (dup) {
       await this.joinCluster(finding.id, dup);
       return;
