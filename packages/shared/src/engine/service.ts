@@ -23,11 +23,27 @@ export function negotiateEngineContract(ours: readonly number[], theirs: readonl
 const Version = z.number().int().positive();
 
 /**
- * What the engine can do: take action facts, raise leads, write verification plans and judge them into reports.
- * Control uses only what both sides know: an engine may list capabilities this build has never heard of (a newer
- * engine), and those are dropped when the answer is read, never a reason to fail the hello.
+ * What the engine can do. Control uses a feature only when the engine lists it; an engine may list capabilities this
+ * build has never heard of (a newer engine), and those are dropped when the answer is read, never a reason to fail
+ * the hello.
+ * - `action_facts`: takes action facts (POST /facts).
+ * - `leads`: raises leads (GET /leads) and takes promoted warnings (POST /leads/{lead_id}/promote).
+ * - `verify_plans`, `verify_reports`: plans verifications and judges them into reports (/plans).
+ * - `map`: serves the map (ENGINE_MAP_ROUTES). Without it control keeps its own map.
+ * - `steering`: serves the steering feed (POST /map/steering). Only read along with `map`.
+ * - `warning_dismiss`: takes dismissed warnings (POST /leads/{lead_id}/dismiss).
+ * - `plan_deadline`: sets a plan's `limits.deadline_at` itself when CreatePlanRequest leaves it out.
  */
-export const ENGINE_CAPABILITIES = ['action_facts', 'leads', 'verify_plans', 'verify_reports'] as const;
+export const ENGINE_CAPABILITIES = [
+  'action_facts',
+  'leads',
+  'verify_plans',
+  'verify_reports',
+  'map',
+  'steering',
+  'warning_dismiss',
+  'plan_deadline',
+] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;
 

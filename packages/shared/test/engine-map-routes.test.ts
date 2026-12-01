@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildEngineOpenApi,
+  DismissLeadRequest,
   ENGINE_API_PREFIX,
   ENGINE_MAP_ROUTES,
   ENGINE_ROUTES,
@@ -74,5 +75,13 @@ describe('engine map routes', () => {
     expect(EngineSteering.safeParse({ items: [{ ...item, source: 'Not A Code' }] }).success).toBe(false);
     expect(EngineSteeringRequest.parse({ project_id: 'prj_test1' }).limit).toBe(50);
     expect(EngineSteeringRequest.safeParse({ project_id: 'prj_test1', limit: 201 }).success).toBe(false);
+  });
+
+  it('dismissing a warning names the project and answers the lead', () => {
+    const route = ENGINE_MAP_ROUTES.find((r) => r.operationId === 'engineDismissLead');
+    expect(route?.method).toBe('post');
+    expect(route?.path).toBe(`${ENGINE_API_PREFIX}/leads/{lead_id}/dismiss`);
+    expect(DismissLeadRequest.safeParse({ project_id: 'prj_test1' }).success).toBe(true);
+    expect(DismissLeadRequest.safeParse({}).success).toBe(false);
   });
 });

@@ -47,7 +47,16 @@ describe('engine contract version (C8)', () => {
     const answer = engineFixture('engine-hello-response') as Obj;
     const parsed = EngineHelloResponse.parse({ ...answer, capabilities: ['leads', 'state_snapshots', 'verify_plans'] });
     expect(parsed.capabilities).toEqual(['leads', 'verify_plans']);
-    expect(ENGINE_CAPABILITIES).toEqual(['action_facts', 'leads', 'verify_plans', 'verify_reports']);
+    expect(ENGINE_CAPABILITIES).toEqual([
+      'action_facts',
+      'leads',
+      'verify_plans',
+      'verify_reports',
+      'map',
+      'steering',
+      'warning_dismiss',
+      'plan_deadline',
+    ]);
   });
 
   it('health has its own states, lenient about unknown keys', () => {
