@@ -20,7 +20,6 @@ import {
   type Run,
   reproLogEntry,
   reproPdfFileName,
-  type Screen,
   type Severity,
 } from '@roverqa/shared';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -36,22 +35,7 @@ import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
 import { personaStats } from '../projects/persona-stats.js';
 import { findingsFromRows } from '../store/findings.js';
-import {
-  all,
-  correctionFromRow,
-  flowFromRow,
-  memberFromRow,
-  observationFromRow,
-  one,
-  pairFromRow,
-  type RowOf,
-  runFromRow,
-  screenFromRow,
-  sessionFromRow,
-  stepFromRow,
-  transitionFromRow,
-  usageFromRow,
-} from '../store/rows.js';
+import { all, one, type RowOf, runFromRow, sessionFromRow, stepFromRow, usageFromRow } from '../store/rows.js';
 import { capHandlers } from '../usage/http.js';
 import { badRequest, ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -81,10 +65,15 @@ function paginate<R, T>(ctl: Control, sql: string, args: unknown[], q: { cursor?
   const offset = decodeCursor(q.cursor);
   const rows = all<R>(ctl.db, `${sql} LIMIT ? OFFSET ?`, ...args, q.limit + 1, offset);
   const total = one<{ n: number }>(ctl.db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args)!.n;
-  const more = rows.length > q.limit;
+  return pageOf(rows.map(map), total, offset, q.limit);
+}
+
+/** A page from up to `limit + 1` items read at `offset`: the extra one only says there is a next page. */
+function pageOf<T>(items: T[], total: number, offset: number, limit: number) {
+  const more = items.length > limit;
   return {
-    items: rows.slice(0, q.limit).map(map),
-    page: { next_cursor: more ? Buffer.from(JSON.stringify({ o: offset + q.limit })).toString('base64url') : null, total },
+    items: items.slice(0, limit),
+    page: { next_cursor: more ? Buffer.from(JSON.stringify({ o: offset + limit })).toString('base64url') : null, total },
   };
 }
 
@@ -110,61 +99,6 @@ function callerName(req: Pick<ReqContext, 'caller'>): string {
 
 function projectExists(ctl: Control, id: string) {
   ctl.store.project(id);
-}
-
-function mapSnapshot(ctl: Control, projectId: string): ApiResponse<'getMap'> {
-  projectExists(ctl, projectId);
-  const model = ctl.embedder.model;
-  return {
-    project_id: projectId,
-    map_version: ctl.map.mapVersion(projectId),
-    derivation: ctl.map.currentDerivation(projectId),
-    screens: ctl.map.screens(projectId),
-    transitions: all<RowOf<'transitions'>>(
-      ctl.db,
-      'SELECT * FROM transitions WHERE project_id = ? ORDER BY from_screen_id, action, to_screen_id',
-      projectId,
-    ).map(transitionFromRow),
-    flows: all<RowOf<'flows'>>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', projectId).map(
-      (r) => flowFromRow(r, model),
-    ),
-    open_uncertain_pairs: one<{ n: number }>(
-      ctl.db,
-      "SELECT COUNT(*) AS n FROM uncertain_pairs WHERE project_id = ? AND status = 'open'",
-      projectId,
-    )!.n,
-    active_claims: ctl.memory.activeClaims(projectId),
-  };
-}
-
-function observationView(ctl: Control, r: RowOf<'observations'>) {
-  const m = one<RowOf<'screen_members'>>(ctl.db, 'SELECT * FROM screen_members WHERE observation_id = ?', r.id);
-  return { observation: observationFromRow(r), member: m ? memberFromRow(m) : null };
-}
-
-function screenDetail(ctl: Control, id: string): ApiResponse<'getScreen'> {
-  const r = one<RowOf<'screens'>>(ctl.db, 'SELECT * FROM screens WHERE id = ?', id);
-  if (!r) throw notFound('screen', id);
-  const screen: Screen = screenFromRow(r);
-  const obs = all<RowOf<'observations'>>(
-    ctl.db,
-    'SELECT o.rowid AS rowid, o.* FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE m.screen_id = ? ORDER BY o.captured_at DESC LIMIT 50',
-    id,
-  ).map((o) => observationView(ctl, o));
-  return {
-    screen,
-    observations: obs,
-    outgoing: all<RowOf<'transitions'>>(ctl.db, 'SELECT * FROM transitions WHERE from_screen_id = ? ORDER BY traversals DESC, id', id).map(
-      transitionFromRow,
-    ),
-    incoming: all<RowOf<'transitions'>>(ctl.db, 'SELECT * FROM transitions WHERE to_screen_id = ? ORDER BY traversals DESC, id', id).map(
-      transitionFromRow,
-    ),
-    flows: all<RowOf<'flows'>>(ctl.db, 'SELECT rowid, * FROM flows WHERE project_id = ? ORDER BY times_covered DESC, id', screen.project_id)
-      .filter((f) => (JSON.parse(f.screen_ids_json) as string[]).includes(id))
-      .map((f) => flowFromRow(f, ctl.embedder.model)),
-    finding_ids: all<{ id: string }>(ctl.db, 'SELECT id FROM findings WHERE screen_id = ? ORDER BY reported_at DESC', id).map((x) => x.id),
-  };
 }
 
 // ------------------------------------------------------------------------------------------------- vision health
@@ -430,7 +364,7 @@ export const handlers: Handlers = {
     return splitChangelog(body.changelog);
   },
   getRun: (ctl, { params }) => ({
-    run: { ...ctl.store.run(params.run_id), steering: ctl.memory.steering.runMetrics(params.run_id) },
+    run: { ...ctl.store.run(params.run_id), steering: ctl.mapProvider.runMetrics(params.run_id) },
     jobs: ctl.store.jobsOfRun(params.run_id),
     sessions: ctl.store.sessionsOfRun(params.run_id),
   }),
@@ -457,51 +391,40 @@ export const handlers: Handlers = {
   commandAgent: (ctl, { params, body }) => ({ queued: ctl.runs.commandAgent(params.agent_id, body.command) }),
 
   // --- map
-  getMap: (ctl, { params }) => mapSnapshot(ctl, params.project_id),
-  getScreen: (ctl, { params }) => screenDetail(ctl, params.screen_id),
+  // Every map route goes through the MapProvider (map/provider.ts); none reads the map tables itself.
+  getMap: (ctl, { params }) => {
+    projectExists(ctl, params.project_id);
+    return ctl.mapProvider.snapshot(params.project_id);
+  },
+  getScreen: (ctl, { params }) => ctl.mapProvider.screen(params.screen_id),
   listObservations: (ctl, { params, query }) => {
     projectExists(ctl, params.project_id);
-    const w = where([
-      ['o.project_id = ?', params.project_id],
-      ['m.screen_id = ?', query.screen_id],
-      ['o.session_id = ?', query.session_id],
-    ]);
-    return paginate(
-      ctl,
-      `SELECT o.rowid AS rowid, o.* FROM observations o LEFT JOIN screen_members m ON m.observation_id = o.id${w.sql} ORDER BY o.captured_at, o.id`,
-      w.args,
-      query,
-      (r: RowOf<'observations'>) => observationView(ctl, r),
+    const offset = decodeCursor(query.cursor);
+    const page = ctl.mapProvider.observations(
+      params.project_id,
+      { screen_id: query.screen_id, session_id: query.session_id },
+      { offset, limit: query.limit + 1 },
     );
+    return pageOf(page.items, page.total, offset, query.limit);
   },
   listCorrections: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
-    return all<RowOf<'corrections'>>(
-      ctl.db,
-      'SELECT * FROM corrections WHERE project_id = ? ORDER BY created_at, id',
-      params.project_id,
-    ).map(correctionFromRow);
+    return ctl.mapProvider.corrections(params.project_id);
   },
   createCorrection: (ctl, { params, body, caller }) => {
     projectExists(ctl, params.project_id);
-    return ctl.map.createCorrection(params.project_id, body, callerName({ caller }));
+    return ctl.mapProvider.createCorrection(params.project_id, body, callerName({ caller }));
   },
-  undoCorrection: (ctl, { params }) => ctl.map.undoCorrection(params.correction_id),
+  undoCorrection: (ctl, { params }) => ctl.mapProvider.undoCorrection(params.correction_id),
   listUncertainPairs: (ctl, { params, query }) => {
     projectExists(ctl, params.project_id);
-    const w = where([
-      ['project_id = ?', params.project_id],
-      ['status = ?', query.status],
-    ]);
-    return all<RowOf<'uncertain_pairs'>>(ctl.db, `SELECT * FROM uncertain_pairs${w.sql} ORDER BY created_at, id`, ...w.args).map(
-      pairFromRow,
-    );
+    return ctl.mapProvider.uncertainPairs(params.project_id, query.status);
   },
-  resolveUncertainPair: (ctl, req) => ctl.map.resolvePair(req.params.pair_id, req.body.same, callerName(req)),
-  reopenUncertainPair: (ctl, { params }) => ctl.map.reopenPair(params.pair_id),
+  resolveUncertainPair: (ctl, req) => ctl.mapProvider.resolvePair(req.params.pair_id, req.body.same, callerName(req)),
+  reopenUncertainPair: (ctl, { params }) => ctl.mapProvider.reopenPair(params.pair_id),
   recomputeMap: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
-    return ctl.map.rebuild(params.project_id, 'manual');
+    return ctl.mapProvider.rebuild(params.project_id, 'manual');
   },
 
   // --- findings
@@ -618,7 +541,7 @@ export const handlers: Handlers = {
         pending.close();
         wake?.();
       });
-      const ready: LiveStreamReady = { map_version: ctl.map.mapVersion(params.project_id) };
+      const ready: LiveStreamReady = { map_version: ctl.mapProvider.version(params.project_id) };
       await stream.writeSSE({ event: LIVE_STREAM_READY, data: JSON.stringify(ready) });
       while (open) {
         if (!stillAllowed()) break;

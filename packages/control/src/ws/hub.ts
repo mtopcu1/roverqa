@@ -32,8 +32,7 @@ import type { BlobStore } from '../blobs.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { Findings } from '../findings/findings.js';
-import type { MapEngine } from '../map/engine.js';
-import type { Memory } from '../memory/memory.js';
+import type { MapProvider } from '../map/provider.js';
 import type { AgentLink, DurableControlType, DurablePayload, Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
 import { agentFromRow, all, one, type RowOf } from '../store/rows.js';
@@ -58,8 +57,8 @@ export interface HubDeps {
   bus: EventBus;
   auth: Auth;
   store: RawStore;
-  map: MapEngine;
-  memory: Memory;
+  /** The map: screen identity, routes, steering feed, recall (map/provider.ts). */
+  map: MapProvider;
   findings: Findings;
   usage: Usage;
   blobs: BlobStore;
@@ -509,7 +508,7 @@ export class AgentHub implements AgentLink {
       case 'session.ended':
         return runs.onSessionEnded(msg.payload);
       case 'observation':
-        await map.ingestObservation(msg.payload.observation);
+        await map.identify(msg.payload.observation);
         return;
       case 'step': {
         const step = msg.payload.step;
@@ -535,10 +534,10 @@ export class AgentHub implements AgentLink {
         usage.ingestLimitSample(msg.payload.sample);
         return;
       case 'element.outcome':
-        this.d.memory.steering.recordOutcome(msg.payload.outcome);
+        map.recordOutcome(msg.payload.outcome);
         return;
       case 'route.edge_broken':
-        this.d.memory.steering.recordEdgeBroken(msg.payload.edge);
+        map.recordEdgeBroken(msg.payload.edge);
         return;
     }
   }

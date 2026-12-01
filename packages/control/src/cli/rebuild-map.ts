@@ -35,9 +35,9 @@ async function rebuild(ctl: Control, ids: string[], values: { 'no-merge'?: boole
     const n = (t: string, where = '') =>
       (ctl.db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE project_id = ?${where}`).get(id) as { n: number }).n;
     const before = { screens: n('screens'), open_pairs: n('uncertain_pairs', " AND status = 'open'") };
-    const cleanup = values['no-merge'] ? [] : await ctl.map.mergeIdentityDuplicates({ projectIds: [id], force: !!values.force });
+    const cleanup = values['no-merge'] ? null : await ctl.mapProvider.mergeDuplicates(id, { force: !!values.force });
     // Without a cleanup (done before, or --no-merge) a plain replay.
-    const drv = cleanup.length > 0 ? ctl.map.currentDerivation(id)! : await ctl.map.rebuild(id, 'manual');
+    const drv = cleanup ? ctl.mapProvider.derivation(id)! : await ctl.mapProvider.rebuild(id, 'manual');
     console.log(
       JSON.stringify({
         project_id: id,
@@ -47,8 +47,8 @@ async function rebuild(ctl: Control, ids: string[], values: { 'no-merge'?: boole
         open_pairs: n('uncertain_pairs', " AND status = 'open'"),
         transitions: n('transitions'),
         flows: n('flows'),
-        merged: cleanup[0]?.merged ?? 0,
-        merged_groups: cleanup[0]?.groups ?? [],
+        merged: cleanup?.merged ?? 0,
+        merged_groups: cleanup?.groups ?? [],
         ms: Date.now() - started,
       }),
     );
