@@ -1,21 +1,19 @@
 import type { Agent } from '@roverqa/shared';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { WatchHeader } from '../components/pipeline/WatchHeader.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
-import { chipToggle, Empty, OfflineToggle, PageHead, QueryState } from '../components/ui.js';
-import { modeLabel, splitAgents } from '../data/derive.js';
-import { useAgentSessions, useM, useNow, usePipeline, useSessionSteps } from '../data/hooks.js';
+import { chipToggle, Empty, PageHead, QueryState } from '../components/ui.js';
+import { isLiveAgent, modeLabel } from '../data/derive.js';
+import { type AgentContext, useAgentSessions, useM, useNow, usePipeline, useSessionSteps } from '../data/hooks.js';
 import { entryOfAgent, reproChipLabel } from '../data/pipeline-view.js';
 
 export function LiveFeed() {
   const [params, setParams] = useSearchParams();
   const now = useNow(1000);
   const { rows, agents, query: agentsQ } = useAgentSessions();
-  const withJob = agents.filter((a) => rows.find((r) => r.agentId === a.id)?.session);
-  const agentId = params.get('agent') ?? withJob[0]?.id ?? null;
+  const { live, gone, agentId, agent } = pickAgent(agents, rows, params.get('agent'));
   const ctx = rows.find((r) => r.agentId === agentId);
-  const agent = agents.find((a) => a.id === agentId);
   const steps = useSessionSteps(ctx?.session?.id).data ?? [];
   const [pick, setPick] = useState<{ stepId: string; sub: number | null } | null>(null);
   const command = useM('commandAgent');
@@ -31,10 +29,6 @@ export function LiveFeed() {
   const pipeline = usePipeline().data;
   const watching = entryOfAgent(pipeline, agentId);
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
-  // One chip per online or recently active agent; old offline ones collapse into "+N offline" (the selected one stays).
-  const [showOffline, setShowOffline] = useState(false);
-  const { shown, offline } = splitAgents(agents, now, agentId);
-  const chips = showOffline ? [...shown, ...offline] : shown;
 
   const latest = [...steps].sort((a, b) => b.seq - a.seq)[0] ?? null;
   const selected = (pick && steps.find((s) => s.id === pick.stepId)) || latest;
@@ -67,13 +61,13 @@ export function LiveFeed() {
         <div className="notice danger" role="alert" data-testid="agent-command-result">
           {command.error instanceof Error ? command.error.message : String(command.error)}
         </div>
-      ) : outcome && outcome.agentId === agentId ? (
+      ) : outcome && outcome.agentId === agent?.id ? (
         <div className="notice info" role="status" data-testid="agent-command-result">
           {outcome.text}
         </div>
       ) : null}
       <div className="chips" style={{ marginBottom: 20 }}>
-        {chips.map((a) => {
+        {live.map((a) => {
           const r = rows.find((x) => x.agentId === a.id);
           const active = a.id === agentId;
           const mode = r?.job
@@ -97,17 +91,19 @@ export function LiveFeed() {
             </button>
           );
         })}
-        <OfflineToggle count={offline.length} open={showOffline} onToggle={() => setShowOffline((v) => !v)} />
         {!following && (
           <button type="button" className="chip" style={{ marginLeft: 'auto' }} onClick={() => setPick(null)}>
             Follow live
           </button>
         )}
       </div>
+      {gone && <NotLive name={gone.name} sessionId={rows.find((r) => r.agentId === gone.id)?.session?.id ?? null} />}
       {watching && <WatchHeader entry={watching} agentName={agentName} />}
       <QueryState q={agentsQ} what="agents">
-        {!agents.length ? (
-          <Empty>No agents connected.</Empty>
+        {!live.length ? (
+          <Empty>
+            No agent is live right now. Past sessions are in <Link to="/runs">Runs</Link>.
+          </Empty>
         ) : (
           <div className="feed-grid">
             <StepDetail step={selected} subIndex={selected && pick?.stepId === selected.id ? pick.sub : null} />
@@ -122,6 +118,34 @@ export function LiveFeed() {
         )}
       </QueryState>
     </>
+  );
+}
+
+/**
+ * Only live agents (connected now) are on the feed; the one in the link, else the first with a session. An offline or
+ * finished agent in the link is `gone`: its sessions are in the player (Runs). Pause and Stop still reach an offline
+ * agent that may come back (it gets them on reconnect); a finished one never does.
+ */
+function pickAgent(agents: readonly Agent[], rows: readonly AgentContext[], requested: string | null) {
+  const live = agents.filter(isLiveAgent);
+  const gone = agents.find((a) => a.id === requested && !isLiveAgent(a));
+  const withJob = live.filter((a) => rows.find((r) => r.agentId === a.id)?.session);
+  const agentId = gone ? null : (requested ?? withJob[0]?.id ?? null);
+  const agent = gone && !gone.finished_at ? gone : agents.find((a) => a.id === agentId);
+  return { live, gone, agentId, agent };
+}
+
+/** The agent in the link isn't live: its session plays in the session player instead. */
+function NotLive({ name, sessionId }: { name: string; sessionId: string | null }) {
+  return (
+    <div className="notice info" role="status" data-testid="agent-not-live">
+      {name} isn't live any more.{' '}
+      {sessionId ? (
+        <Link to={`/runs?session=${sessionId}`}>Watch its session in the player</Link>
+      ) : (
+        <Link to="/runs">Its sessions are in Runs</Link>
+      )}
+    </div>
   );
 }
 
