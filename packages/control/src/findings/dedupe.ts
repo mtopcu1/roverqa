@@ -4,6 +4,8 @@
 //     act:Input, scroll, route_to, ...); for a change symptom the trigger element is the same too (a change symptom is
 //     the app's reaction to that action, so "Delete" and "Sign out" are different bugs however alike the wording),
 //   * and the same symptom: equal after normalisation (dedupe_key) or an embedding cosine ≥ dedupe_threshold.
+// An agent's suspect and an engine lead need only the same screen and symptom: the lead is about the fact that showed
+// the effect, not the step the agent reported, so its trigger and symptom kind can differ for the same bug.
 // There is no cross-screen semantic rule any more: two "the count stays the same" / "still signed in" texts embed
 // close for any two change symptoms, and merged two unrelated bugs. A user can unmerge a wrong cluster; the pair is
 // remembered (unmerged_from) and never clusters again.
@@ -17,6 +19,22 @@ import { all, one, type RowOf } from '../store/rows.js';
 /** Findings a new report can be a duplicate of. */
 export const DEDUPE_TARGET_STATUSES: readonly FindingStatus[] = ['reproduced', 'confirmed', 'filed'];
 
+/**
+ * Findings a new sighting clusters onto before any verification job: being verified, waiting for a retry, or already
+ * confirmed or filed. Verified once, the cluster gets every sighting as an occurrence.
+ */
+export const CLUSTER_STATUSES = [
+  'repro_queued',
+  'repro_running',
+  'reproduced',
+  'confirmed',
+  'filed',
+  'flaky',
+  'not_reproduced',
+  'inconclusive',
+  'unconfirmed',
+] as const satisfies readonly FindingStatus[];
+
 export interface DedupeMatch {
   original_id: string;
   rule: 'same_screen_symptom' | 'semantic';
@@ -29,6 +47,9 @@ export interface Trigger {
   type: string | null;
   element: string | null;
 }
+
+/** Raised by the engine (a lead's suspect carries the facts behind it in place of a live act). */
+const fromLead = (f: Pick<Finding, 'gate'>) => !!f.gate?.facts?.length;
 
 /** An element description for comparison: lower case, words only, no articles ("the Delete button" = "Delete button"). */
 const norm = (s: string) =>
@@ -89,6 +110,13 @@ export class Dedupe {
     return cur;
   }
 
+  /** The head of `id`'s cluster as a match, while its status is one of `statuses`; null for none. */
+  head(id: string | null, statuses: readonly FindingStatus[]): DedupeMatch | null {
+    const root = id ? this.root(id) : null;
+    const status = root ? one<{ status: FindingStatus }>(this.db, 'SELECT status FROM findings WHERE id = ?', root)?.status : null;
+    return root && status && statuses.includes(status) ? { original_id: root, rule: 'same_screen_symptom', score: 1 } : null;
+  }
+
   /**
    * Best earlier finding this one duplicates, or null. `targets` limits which statuses count as originals.
    * Earlier = reported before (ties by id), so two concurrent reports never point at each other. `later` also lets
@@ -142,6 +170,11 @@ export class Dedupe {
     for (const c of cands) {
       // The same trigger screen.
       if (!((f.screen_id && c.screen_id === f.screen_id) || (myIdentity && this.identity(c) === myIdentity))) continue;
+      // An agent's suspect and an engine lead come from different steps and frames: the same screen and symptom will do.
+      if (fromLead(c) !== fromLead(f)) {
+        sameEffect.push(c);
+        continue;
+      }
       // The same kind of effect.
       if ((c.symptom_kind ?? 'static') !== myKind) continue;
       const t = this.trigger(c);

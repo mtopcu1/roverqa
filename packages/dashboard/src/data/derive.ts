@@ -1,6 +1,7 @@
 // Pure view-model derivations shared by the pages.
 import {
   type Agent,
+  type AgentSession,
   directPath,
   FINDING_KIND_UI,
   type Finding,
@@ -326,6 +327,27 @@ export function agentBadge(agent: Pick<Agent, 'status' | 'finished_at'>, job: Pi
     default:
       return { label: 'Offline', tone: 'neutral' };
   }
+}
+
+/**
+ * Live: connected now (online, busy or paused) and not a finished single-use agent. Only live agents have a live feed;
+ * the sessions of the rest are in the session player (Runs).
+ */
+export function isLiveAgent(a: Pick<Agent, 'status' | 'finished_at'>): boolean {
+  return !a.finished_at && a.status !== 'offline';
+}
+
+/**
+ * Where "watch" goes for a job: the live feed while its newest session is open on a live agent, else that session in
+ * the player (Runs). Null: nothing to watch yet (no session, and the agent isn't live).
+ */
+export function watchTarget(
+  agent: Pick<Agent, 'id' | 'status' | 'finished_at'> | undefined,
+  sessions: readonly Pick<AgentSession, 'id' | 'index' | 'ended_at'>[],
+): { to: string; live: boolean } | null {
+  const last = [...sessions].sort((a, b) => b.index - a.index)[0];
+  if (agent && isLiveAgent(agent) && !last?.ended_at) return { to: `/live?agent=${agent.id}`, live: true };
+  return last ? { to: `/runs?session=${last.id}`, live: false } : null;
 }
 
 /** How long an offline agent stays in the lists after its last heartbeat. */

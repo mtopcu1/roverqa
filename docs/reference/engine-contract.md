@@ -272,6 +272,9 @@ Control uses a feature only when the engine lists its capability:
 | `steering` | Serves the steering feed (`POST /map/steering`). Only read along with `map`. |
 | `warning_dismiss` | Takes dismissed warnings (`POST /leads/{lead_id}/dismiss`) |
 | `plan_deadline` | Sets a plan's `limits.deadline_at` itself when `CreatePlanRequest` leaves it out |
+| `effects` | Serves what a session's acts did (`GET /sessions/{session_id}/effects`) |
+| `elements` | Serves a screen's elements and one element ([View routes](#view-routes)). Only read along with `map`. |
+| `revisits` | Serves a screen's revisits ([View routes](#view-routes)). Only read along with `map`. |
 
 `EngineHealth.status` is `ok`, `degraded` or `down`. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
@@ -309,6 +312,22 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 
 > [!NOTE]
 > Control answers its own map reads from the snapshot it pulls, never with one call per read. The other routes are called when an agent or a user asks.
+
+### View routes
+
+Reads for the dashboard (`ENGINE_VIEW_ROUTES` in `packages/shared/src/engine/view-routes.ts`). Control calls them only when a user opens the view, and only while the engine lists the capability. Every one takes `project_id` as a query parameter.
+
+| Method | Path | Capability | Answer |
+|---|---|---|---|
+| GET | `/engine/v1/sessions/{session_id}/effects` | `effects` | `ActEffectList`: per act, in `seq` order, a one-line `summary`, `confidence`, the `lead_ids` raised from it, the `before` and `after` frames with `regions` to outline (`removed`, `changed`, `new`, `clicked`), the effect `records`, the `timings` and the `elements` involved |
+| GET | `/engine/v1/map/screens/{screen_id}/elements` | `elements` | `ElementList`: the elements the engine knows on the screen |
+| GET | `/engine/v1/map/elements/{element_id}` | `elements` | `ElementDetail`: each `identity` part with its source (`ocr`, `agent_description`, `fingerprint`, `nesting`), every use with its effect, `similar` elements, learned `patterns` ("removes its row", 12 of 12) and `deviations` (the leads raised on it) |
+| GET | `/engine/v1/map/screens/{screen_id}/revisits` | `revisits` | `RevisitList`: later visits to the screen, newest first, with counts of new, vanished, changed and unexplained elements |
+| GET | `/engine/v1/map/screens/{screen_id}/revisits/{revisit_id}` | `revisits` | `Revisit`: the last visit and this visit side by side, each change outlined on its frame(s) with the earlier act that explains it (`explained_by`) |
+
+A change no earlier act explains has `explained_by: null` and a low `confidence`. The dashboard lists it for review only; it never becomes a lead on its own.
+
+`screen_id` is the engine's own, from its map: control calls the `elements` and `revisits` routes only while the engine serves the map.
 
 ## Settings
 
@@ -370,6 +389,7 @@ While an engine with the `leads` capability is enabled, control reads each proje
 - **Order.** Control handles leads in the order the engine serves them.
 - **Suspects.** A lead that goes to verification (a `ruleset` or `intuition` suspect, or a promoted warning) becomes a `SuspectReport` with `lead` set. It is reported on the session and step of the fact it is about, and goes through the same path as an agent's suspect: gate, dedupe, triage, verification. Its frames are the evidence. The oracle's verdict is its symptom check, and `gate.facts` holds the fact. A lead without a severity is stored as `S3`.
 - **Cap per run and screen.** At most `engine_lead_suspects_per_screen` leads (a project setting, default 5) become suspects per run and screen. The run is the run of the job the lead's fact came from, and the screen is the lead's `before.screen_id`. A lead past the cap is stored as `capped`, with a note, and is not verified. Control logs `engine leads capped for a screen in a run` once per run and screen. A warning a user files is never capped. Change the cap in **Settings → Agents & hosts → Slots kept for verification**.
+- **One finding per lead group.** A lead whose group (screen, rule and measured metric; for a change also the element) already has an open finding becomes a sighting of that finding, with no verification of its own. Sightings don't count toward the cap. See [Dedupe](findings.md#dedupe-and-known-limits).
 - **Warnings.** An open `app_vs_itself` lead is stored with status `warning` and is never verified. The dashboard lists it under **Unusual behaviour** (`listWarnings`). **File it** (`warningAction` `file`) calls `POST /leads/{lead_id}/promote` and handles the promoted copy like any lead, so it becomes a suspect. When the engine is unreachable, the call fails with `503` and the warning stays open. The engine reports a promotion made elsewhere as `status: promoted`.
 - **Dismissed.** A dismissed lead is stored and nothing else happens. A warning a user dismisses (`warningAction` `dismiss`) stays dismissed in control when the engine serves it again, until a user files it. Control tells an engine with `warning_dismiss` at once (`POST /leads/{lead_id}/dismiss`). A failed call is kept on the warning (`Warning.dismissal`: `failed`, the attempts and the error) and tried again on the leads poll, after 10 s, doubling up to an hour. Without the capability the dismissal stays `pending` with the reason, and is sent once the engine offers it. Dismissing again tries again now. An engine that serves the lead dismissed counts as told.
 - **Same lead again.** Control stores every lead by its id and derives the finding id from it, so reading a lead twice makes one finding. A lead that is already a finding stays with the findings flow.
