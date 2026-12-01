@@ -253,9 +253,11 @@ export type JobStatus = z.infer<typeof JobStatus>;
 export const TERMINAL_JOB_STATUSES = ['completed', 'failed', 'cancelled', 'blocked'] as const satisfies readonly JobStatus[];
 export type TerminalJobStatus = (typeof TERMINAL_JOB_STATUSES)[number];
 
+const TERMINAL_JOB_STATUS_SET: ReadonlySet<JobStatus> = new Set<JobStatus>(TERMINAL_JOB_STATUSES);
+
 /** Has the job ended? */
 export function isTerminalJobStatus(s: JobStatus): s is TerminalJobStatus {
-  return (TERMINAL_JOB_STATUSES as readonly JobStatus[]).includes(s);
+  return TERMINAL_JOB_STATUS_SET.has(s);
 }
 
 /** The app instance a job uses: the instance id from the project's target and its URL at assignment time. */
