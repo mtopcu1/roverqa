@@ -171,6 +171,27 @@ export interface TableRows {
     updated_at: string;
     note: string | null;
   };
+  engine_map_state: {
+    project_id: string;
+    map_version: number;
+    state_json: string;
+    fetched_at: string;
+  };
+  engine_screen_ids: {
+    observation_id: string;
+    project_id: string;
+    screen_id: string;
+    recorded_at: string;
+  };
+  engine_screens: {
+    id: string;
+    project_id: string;
+    name: string;
+    key_area: string;
+    key_kind: string;
+    key_overlay: string | null;
+    seed_only: number;
+  };
   finding_events: {
     id: number;
     finding_id: string;

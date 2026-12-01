@@ -26,6 +26,7 @@ import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EngineClient } from './engine/client.js';
 import { EngineFacts } from './engine/facts.js';
 import { EngineLeads } from './engine/leads.js';
+import { EngineMapProvider } from './engine/map.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
@@ -176,6 +177,8 @@ export class Control {
   readonly engineFacts: EngineFacts;
   /** Leads pulled from the engine: suspects into the findings flow, warnings kept (engine/leads.ts). */
   readonly engineLeads: EngineLeads;
+  /** The map provider that serves the engine's map while the engine is enabled (`mapProvider` unless a test injects one). */
+  readonly engineMap: EngineMapProvider;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
@@ -220,10 +223,11 @@ export class Control {
       redactor: this.redactor,
     });
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts, env));
-    let fallback: MapProvider;
-    ({ map: this.map, memory: this.memory, provider: fallback } = this.defaultMap(opts.visualPool));
-    this.defaultMapProvider = fallback;
-    this.mapProvider = opts.mapProvider?.({ db: this.db, log: this.log, fallback }) ?? fallback;
+    ({ map: this.map, memory: this.memory, provider: this.defaultMapProvider } = this.defaultMap(opts.visualPool));
+    const fallback = this.defaultMapProvider;
+    this.engine = this.engineClient(opts.fetch);
+    this.engineMap = this.engineMapProvider(fallback);
+    this.mapProvider = opts.mapProvider?.({ db: this.db, log: this.log, fallback }) ?? this.engineMap;
     this.mapMaintenanceOnStart = opts.mapMaintenanceOnStart ?? true;
     this.findings = new Findings(this.db, this.clock, this.bus, this.mapProvider);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
@@ -285,7 +289,6 @@ export class Control {
     this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store, this.mapProvider);
     this.runs.onRunEnded = (id) => this.snapshotRunMetrics(id);
     this.usage.onChange = (what) => this.onUsage(what);
-    this.engine = this.engineClient(opts.fetch);
     this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
     this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log);
     this.hub = new AgentHub({
@@ -461,6 +464,8 @@ export class Control {
     if (this.config.engine.enabled) {
       this.every('engine.facts', 2_000, () => this.engineFacts.flush());
       this.every('engine.leads', 10_000, () => this.engineLeads.poll());
+      // The engine's map and steering feed, kept current for control's synchronous map reads (engine/map-store.ts).
+      this.every('engine.map', 2_000, () => this.engineMap.sync());
     }
     this.startFindingsSweep();
     // System health: all checks now and every 60 s (Settings → Health).
@@ -503,6 +508,11 @@ export class Control {
     const map = this.mapEngine(visualPool);
     const memory = new Memory(this.db, this.clock, this.embedder, map, this.settings);
     return { map, memory, provider: new DefaultMapProvider(map, memory, { db: this.db, model: () => this.embedder.model }) };
+  }
+
+  /** The engine's map while engine.enabled, control's own (`fallback`) otherwise: read on every call (engine/map.ts). */
+  private engineMapProvider(fallback: MapProvider): EngineMapProvider {
+    return new EngineMapProvider({ db: this.db, clock: this.clock, settings: this.settings, engine: this.engine, fallback, log: this.log });
   }
 
   /** The screen map, reading screenshots from the blob store. */

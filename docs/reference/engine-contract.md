@@ -327,6 +327,10 @@ Agents report to control only. Control is the engine's only caller (`packages/co
 
 The health row probes the engine with `POST /hello` (when no version is agreed yet) and then `GET /health`, once each, past the breaker. An answer closes the breaker.
 
+### Map
+
+While an engine is enabled, it serves the map ([map.md](map.md#the-engines-map)). Every 2 s control reads `GET /map/snapshot` for each project whose map changed, and for every project every 24 s. It sends `POST /map/observations` for every observation, `POST /map/broken-edges` for every broken route edge, and reads `POST /map/steering` for projects with a job running. Control answers its own map reads from the last map it read.
+
 ### Action facts
 
 While an engine is enabled, control stores every action fact an agent reports before it acknowledges the frame (`packages/control/src/engine/facts.ts`). Every 2 s it sends what waits with `POST /facts`:
