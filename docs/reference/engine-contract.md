@@ -267,6 +267,15 @@ Agents report to control only. Control is the engine's only caller (`packages/co
 
 The health row probes the engine with `POST /hello` (when no version is agreed yet) and then `GET /health`, once each, past the breaker. An answer closes the breaker.
 
+### Action facts
+
+While an engine is enabled, control stores every action fact an agent reports before it acknowledges the frame (`packages/control/src/engine/facts.ts`). Every 2 s it sends what waits with `POST /facts`:
+
+- **Order.** The stream that has waited longest goes first. A stream is a discovery session, or a replay's job and attempt. Within a stream, facts go by `seq`, at most 500 per call.
+- **Outages.** Facts wait through an engine outage and a control restart. A fact the engine already has counts as a duplicate, so a batch sent twice is harmless.
+- **Refused facts.** When the engine refuses a batch with `bad_request`, control sends it again fact by fact and drops only the facts the engine refuses.
+- **Limits.** Control drops facts older than 7 days, and the oldest ones past 200,000 waiting. It sends nothing to an engine without the `action_facts` capability, and drops what waits.
+
 | Engine | Health row (kind `engine`) |
 |---|---|
 | Disabled | No row: skipped, never failing |
