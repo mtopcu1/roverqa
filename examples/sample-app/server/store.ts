@@ -145,7 +145,9 @@ export class Store {
     }
     if (input.assigneeId && !d.members.some((m) => m.id === input.assigneeId)) fields.assigneeId = 'Unknown member.';
     if (input.labelIds && !input.labelIds.every((id) => d.labels.some((l) => l.id === id))) fields.labelIds = 'Unknown label.';
+    // nosemgrep: regex_dos -- constant, anchored, fixed-width: linear
     if (input.dueDate && !DATE_RE.test(input.dueDate)) fields.dueDate = 'Use the format YYYY-MM-DD.';
+    // nosemgrep: regex_dos -- constant, anchored, no nested quantifiers: linear
     if (input.estimate && !ESTIMATE_RE.test(input.estimate)) fields.estimate = 'Use hours or minutes, e.g. 4h or 30m.';
     if (Object.keys(fields).length > 0) throw new HttpError(422, 'Please fix the highlighted fields.', fields);
   }

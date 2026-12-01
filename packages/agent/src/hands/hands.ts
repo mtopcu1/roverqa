@@ -474,6 +474,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     switch (a.kind) {
       case 'wait': {
         // In short slices, so a stop doesn't wait out a long wait.
+        // nosemgrep: eval_nodejs -- setTimeout gets a function (the resolver), never a string
         const end = Date.now() + (a.wait_ms ?? 0);
         while (Date.now() < end) {
           if (this.stopped()) return 'stopped';

@@ -143,6 +143,7 @@ async function agentDoctor(d: DoctorDeps, image: string): Promise<DoctorCheck[]>
     await d.docker.start(id);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
+      // nosemgrep: eval_nodejs -- setTimeout gets an arrow function, never a string
       timer = setTimeout(
         () => reject(new Error(`agent doctor did not finish in ${(d.timeoutMs ?? DOCTOR_TIMEOUT_MS) / 1000} s`)),
         d.timeoutMs ?? DOCTOR_TIMEOUT_MS,

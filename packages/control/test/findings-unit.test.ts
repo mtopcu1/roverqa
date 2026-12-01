@@ -788,6 +788,18 @@ describe('evidence and issue formatting', () => {
     expect(codeSpan('')).toBe('` `');
     expect(codeSpan('a\nb')).toBe('`a b`');
   });
+  it('finds the typing verb right before a quote, in linear time on a long instruction', () => {
+    expect(boldLabels('fill in "x" then search for "y"')).toBe('fill in `x` then search for `y`');
+    expect(boldLabels(`click Save, then enter${' '.repeat(30)}"x"`)).toBe(`click Save, then enter${' '.repeat(30)}\`x\``);
+    // The verb must be a word of its own, also where the look-back starts.
+    expect(boldLabels(`${'a'.repeat(60)}retype "x"`)).toBe(`${'a'.repeat(60)}retype **x**`);
+    // Hostile: thousands of quotes each preceded by a typing verb. Testing the whole prefix per quote was quadratic.
+    const long = 'fill "a" '.repeat(20_000);
+    const t0 = performance.now();
+    const out = boldLabels(long);
+    expect(out.startsWith('fill `a` fill `a`')).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
   it('nasty typed values keep the issue body intact (steps, tables, replay fence)', () => {
     const nasty = 'O\'Neil "**x**" `y` <b>z</b> | w ```';
     const g = {

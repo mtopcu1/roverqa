@@ -49,6 +49,7 @@ const flows = (ctl: Control): FlowStates => {
 function binding(ctl: Control, c: Context): string | null {
   const secret = bearer(c.req.header('authorization'));
   if (secret) {
+    // nosemgrep: node_secret -- the bearer token read from the request, not a hardcoded value
     const v = ctl.auth.verifyToken(secret, 'api');
     return v.status === 'ok' ? `token:${v.token.id}` : null;
   }

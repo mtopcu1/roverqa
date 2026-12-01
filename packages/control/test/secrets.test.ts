@@ -57,6 +57,17 @@ describe('crypto', () => {
     expect(() => decrypt(key, blob, 'a:secret:Y')).toThrow();
   });
 
+  it('refuses a tampered or truncated GCM tag', () => {
+    const blob = encrypt(key, VALUE, 'a:secret:X');
+    const flipped = Buffer.from(blob);
+    flipped[flipped.length - 1] = flipped[flipped.length - 1]! ^ 1;
+    expect(() => decrypt(key, flipped, 'a:secret:X')).toThrow();
+    // A 4-byte tag in place of the 16-byte one: the framing still reads 16 bytes, which no longer authenticate.
+    expect(() => decrypt(key, blob.subarray(0, blob.length - 12), 'a:secret:X')).toThrow();
+    // Too short to hold version, nonce and a full tag.
+    expect(() => decrypt(key, blob.subarray(0, 1 + 12 + 15), 'a:secret:X')).toThrow(/unknown secret format/);
+  });
+
   it('accepts hex, base64 and long passphrases; rejects short ones with a generation hint', () => {
     const raw = randomBytes(32);
     expect(parseKey(raw.toString('hex'), 'k').equals(raw)).toBe(true);

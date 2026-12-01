@@ -233,6 +233,7 @@ export const VerifyReport = named(
         issue('verdict', 'flaky is at least one, fewer than confirm_min');
       if (
         r.verdict === 'not_reproduced' &&
+        // nosemgrep: node_logic_bypass -- validates a report against its own plan; no access decision
         (!r.round || r.attempts.length < r.round.attempts_planned || r.attempts.some((a) => a.outcome !== 'not_reproduced'))
       )
         issue('verdict', 'not_reproduced needs every planned attempt to reach the trigger and see no symptom');
