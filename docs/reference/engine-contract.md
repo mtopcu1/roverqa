@@ -396,6 +396,7 @@ sequenceDiagram
 | Attempt | Keeps each `verify.attempt`, sends it on, and stores it on the finding as a repro attempt. Its symptom is judged on the trigger's own frames: the after frame, and for a `change` finding the before frame too. |
 | Round end | Sends any attempt the engine doesn't have yet, then `POST /rounds` with the job's end (`completed`, `failed`, `cancelled`). `run_strategy` queues the next round. `done` takes the report. |
 | Report | The report's verdict moves the finding (`reproduced`, `flaky`, `not_reproduced`, `inconclusive`). A reproduced finding is confirmed and filed as usual. The issue and the repro PDF show the report's deciding round and its `shortest_steps`. |
+| Minimise | Confirmation starts no analysis: the report already has the shortest steps. **Find shortest path** (`analyze_repro`) and the backfill run the analysis as for any finding; its verified path replaces `shortest_steps` in the views when it is no longer. |
 | Stop | A user who rejects the finding cancels its queued replay job. |
 
 > [!IMPORTANT]
