@@ -290,14 +290,33 @@ jobs:
           git -c core.autocrlf=true clone --quiet --no-local $env:GITHUB_WORKSPACE $dest
           if ($LASTEXITCODE) { exit 1 }
           "CLONE=$dest" | Out-File -Append $env:GITHUB_ENV
-      - name: Files that end up in Linux containers have LF line endings
+      - name: Text files, and everything built into the Linux images, have LF line endings
         run: |
           Set-Location $env:CLONE
-          # Scripts, Dockerfiles, compose files, the settings template and the mounted bootstrap script.
-          $files = git ls-files | Where-Object { $_ -match '(\.sh|Dockerfile|\.dockerignore|\.ya?ml|\.env\.example|^deploy/.*\.mjs)$' -and $_ -notmatch '^\.github/' }
-          $bad = $files | Where-Object { ([IO.File]::ReadAllBytes((Join-Path $env:CLONE $_))) -contains 13 }
-          "checked $($files.Count) files"
-          if ($bad) { $bad | ForEach-Object { "::error file=$($_)::CRLF line endings after a Windows clone: breaks in a Linux container" }; exit 1 }
+          # What the Dockerfiles COPY (repo root context): the workspace files, packages/, deploy/, examples/, e2e/.
+          $image = '^(packages|deploy|examples|e2e)/|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$'
+          # Files git stores as text: .gitattributes makes them all LF on every machine.
+          $text = [Collections.Generic.HashSet[string]]::new()
+          git -c core.quotepath=off ls-files --eol | ForEach-Object { if ($_ -match '^i/(lf|crlf|mixed)\s.*\t(.+)$') { [void]$text.Add($Matches[2]) } }
+          $n = @{ text = 0; image = 0; bin = 0; shebang = 0 }
+          $bad = foreach ($f in (git -c core.quotepath=off ls-files)) {
+            $b = [IO.File]::ReadAllBytes((Join-Path $env:CLONE $f))
+            $shebang = $b.Length -ge 2 -and $b[0] -eq 35 -and $b[1] -eq 33
+            if (-not ($shebang -or $text.Contains($f))) { continue }
+            $n.text++
+            if ($f -match $image) { $n.image++ }
+            if ($f -match '^packages/[^/]+/bin/') { $n.bin++ }
+            if ($shebang) { $n.shebang++ }
+            if ([Array]::IndexOf($b, [byte]13) -lt 0) { continue }
+            $why = if ($shebang) { "its #! line ends in \r: 'no such file or directory' in Linux" }
+                   elseif ($f -match $image) { 'it is built into a Linux image' }
+                   else { 'every text file is LF (.gitattributes)' }
+            "::error file=$($f)::CRLF line endings after a Windows clone: $why"
+          }
+          "checked $($n.text) text files: $($n.image) built into images, $($n.bin) under packages/*/bin, $($n.shebang) starting with #!"
+          # A check that found nothing to check proves nothing.
+          if ($n.image -lt 100 -or $n.bin -lt 2 -or $n.shebang -lt 2) { "::error::the line-ending check found too few files: $($n | ConvertTo-Json -Compress)"; exit 1 }
+          if ($bad) { $bad | Select-Object -First 50; "::error::$(@($bad).Count) files have CRLF line endings after a Windows clone"; exit 1 }
       - name: Scripts from the Windows clone run (Git Bash)
         run: |
           Set-Location $env:CLONE
