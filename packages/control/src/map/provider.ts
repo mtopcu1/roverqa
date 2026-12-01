@@ -7,6 +7,7 @@ import type {
   ApiResponse,
   Derivation,
   ElementOutcome,
+  IdentityKey,
   MapCorrection,
   RouteEdgeBroken,
   RpcParams,
@@ -19,6 +20,7 @@ import type {
   UncertainPair,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
+import { sameArea, screenName } from '../memory/identity.js';
 import type { Memory, RouteOptions } from '../memory/memory.js';
 import type { MapEngine } from './engine.js';
 import type { ObservationFilter } from './views.js';
@@ -36,6 +38,10 @@ export interface MapIdentity {
   resolveGreyZone(observationId: string, choiceScreenId: string | null): Promise<RpcResult<'screen.resolve_grey_zone'>>;
   /** A stored step: the transition it records (from screen, action, to screen). */
   onStep(step: Step): Promise<void>;
+  /** The one area rule: claims, recall, the steering brake, coverage and dedupe compare areas with it. */
+  sameArea(a: string | null | undefined, b: string | null | undefined): boolean;
+  /** A screen's display name from its key (`Area › Kind [› overlay]`; agent steering reads the area back from it). */
+  screenName(key: IdentityKey): string;
 }
 
 /** Read side of the map: the screens, the version the dashboard keys its live view on, and the HTTP views. */
@@ -142,6 +148,12 @@ export class DefaultMapProvider implements MapProvider {
   }
   onStep(step: Step) {
     return this.engine.onStep(step);
+  }
+  sameArea(a: string | null | undefined, b: string | null | undefined) {
+    return sameArea(a, b);
+  }
+  screenName(key: IdentityKey) {
+    return screenName(key);
   }
 
   // reads
