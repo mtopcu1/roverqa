@@ -39,6 +39,7 @@ import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
 import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
+import { DefaultMapProvider, type MapProvider } from './map/provider.js';
 import type { VisualPool } from './map/visual-pool.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
@@ -100,6 +101,12 @@ export interface ControlOptions {
    * (ReproLayers). Registration only: there is no loader and no setting for it.
    */
   verificationEngine?: VerificationEngineFactory;
+  /**
+   * Run the map's one-off upgrades at boot (`MapProvider.startupMaintenance`: identity re-keying, duplicate and
+   * layout-variant merges). Default: ROVERQA_MAP_STARTUP_MAINTENANCE (`on` / `off`), else on. Another map engine
+   * turns it off.
+   */
+  mapMaintenanceOnStart?: boolean;
 }
 
 export class Control {
@@ -115,8 +122,13 @@ export class Control {
   /** Scrubs secret values from every log line (`log` is already wrapped with it). */
   readonly redactor = new Redactor();
   readonly blobs: BlobStore;
+  /** The map every consumer uses: identity, routes, steering feed, recall, coverage (map/provider.ts). */
+  readonly mapProvider: MapProvider;
+  /** The default provider's parts. Only the provider, seeding and tests reach into them. */
   readonly map: MapEngine;
   readonly memory: Memory;
+  /** Whether `mapStartupMaintenance()` runs the map's boot upgrades (`ControlOptions.mapMaintenanceOnStart`). */
+  readonly mapMaintenanceOnStart: boolean;
   readonly findings: Findings;
   readonly findingsFlow: FindingsPipeline;
   /** Running and queued work grouped by finding, priority moves, `pipeline.updated` (findings/pipeline.ts). */
@@ -187,8 +199,8 @@ export class Control {
       redactor: this.redactor,
     });
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts, env));
-    this.map = this.mapEngine(opts.visualPool);
-    this.memory = new Memory(this.db, this.clock, this.embedder, this.map, this.settings);
+    ({ map: this.map, memory: this.memory, provider: this.mapProvider } = this.defaultMap(opts.visualPool));
+    this.mapMaintenanceOnStart = opts.mapMaintenanceOnStart ?? true;
     this.findings = new Findings(this.db, this.clock, this.bus);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
@@ -224,7 +236,7 @@ export class Control {
       bus: this.bus,
       store: this.store,
       findings: this.findings,
-      memory: this.memory,
+      memory: this.mapProvider,
       embedder: this.embedder,
       policy: () => this.settings.get().findings,
       filer: this.issueFiler(),
@@ -267,8 +279,7 @@ export class Control {
       bus: this.bus,
       auth: this.auth,
       store: this.store,
-      map: this.map,
-      memory: this.memory,
+      map: this.mapProvider,
       findings: this.findings,
       usage: this.usage,
       blobs: this.blobs,
@@ -413,7 +424,27 @@ export class Control {
     this.timers.at(-1)?.unref?.();
   }
 
-  /** The screen map, reading screenshots from the blob store (built in the constructor, after `blobs`). */
+  /**
+   * The map's boot upgrades, unless `mapMaintenanceOnStart` is off. Never rejects: each step logs its own error.
+   * `control start` calls this once the embedder is warm.
+   */
+  async mapStartupMaintenance(): Promise<boolean> {
+    if (!this.mapMaintenanceOnStart) {
+      this.log('info', 'map startup maintenance is off (ROVERQA_MAP_STARTUP_MAINTENANCE=off)', {});
+      return false;
+    }
+    await this.mapProvider.startupMaintenance(this.log);
+    return true;
+  }
+
+  /** Today's map: the engine, the memory over it and the provider over both (built in the constructor, after `blobs`). */
+  private defaultMap(visualPool: VisualPool | undefined): { map: MapEngine; memory: Memory; provider: MapProvider } {
+    const map = this.mapEngine(visualPool);
+    const memory = new Memory(this.db, this.clock, this.embedder, map, this.settings);
+    return { map, memory, provider: new DefaultMapProvider(map, memory, { db: this.db, model: () => this.embedder.model }) };
+  }
+
+  /** The screen map, reading screenshots from the blob store. */
   private mapEngine(visualPool: VisualPool | undefined): MapEngine {
     return new MapEngine({
       db: this.db,
@@ -451,7 +482,7 @@ export class Control {
     this.stop();
     this.runs.dispatch.close();
     this.pipeline.close();
-    this.map.close();
+    this.mapProvider.close();
     this.db.close();
     this.dirLock?.release();
   }

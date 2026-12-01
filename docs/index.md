@@ -46,6 +46,7 @@ flowchart LR
 | [reference/exploration.md](reference/exploration.md) | Contributors, coding agents | How an agent explores: loop, act check, routes, deep-locate |
 | [reference/steering.md](reference/steering.md) | Contributors, coding agents | How control scores and shortlists targets |
 | [reference/findings.md](reference/findings.md) | Contributors, coding agents | Finding state machine, gate, repro, repro cause analysis, dedupe, issue sync |
+| [reference/map.md](reference/map.md) | Contributors, coding agents | The map behind one interface: who calls it, its parts, startup maintenance |
 | [reference/screen-identity.md](reference/screen-identity.md) | Contributors, coding agents | How observations become screens, what the review queue asks, calibration |
 | [reference/map-views.md](reference/map-views.md) | Contributors, coding agents | Map page: Screens and Flows tabs, label rules, loops, reviewing uncertain pairs |
 | [reference/settings.md](reference/settings.md) | Contributors, scripters | Secrets internals, masking, health checks, caps, run metrics, API |
