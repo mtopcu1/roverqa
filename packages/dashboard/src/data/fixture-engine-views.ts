@@ -1,0 +1,208 @@
+// Fixture engine views: what the sample sessions' acts did, the elements on each screen and a revisit per screen,
+// served the way control answers listSessionEffects, listScreenElements, getElement, listScreenRevisits and
+// getScreenRevisit while an engine offers them. Derived from the sample steps and screens, so they stay in step with
+// the dataset.
+import type { ActEffect, ElementDetail, ElementSummary, ImageRef, Rect, Revisit, RevisitSummary, Screen, Step } from '@roverqa/shared';
+import { ApiRequestError } from './api.js';
+import type { FixtureHandlers } from './fixture-serve.js';
+import { fixtureWarnings } from './fixture-warnings.js';
+
+/** The part of the fixture dataset the engine views read. */
+export interface EngineViewsData {
+  project: { id: string };
+  sessions: { id: string }[];
+  screens: Screen[];
+}
+
+const notFound = (what: string): never => {
+  throw new ApiRequestError(404, 'not_found', `${what} not found`);
+};
+
+const later = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
+const shift = (r: Rect, dy: number): Rect => ({ ...r, top: Math.max(0, r.top + dy) });
+
+/** One act step as the engine would describe it: the frame it acted on, the frame after, what it clicked. */
+function effectOf(step: Step, all: Step[]): ActEffect | null {
+  const action = step.substeps.find((x) => x.kind === 'action');
+  const frames = step.substeps.filter((x) => x.screenshot).map((x) => x.screenshot as ImageRef);
+  const before = frames[0];
+  if (step.tool !== 'act' || !action || !before) return null;
+  const after = frames.at(-1) ?? before;
+  const prev = all.filter((s) => s.seq < step.seq).sort((a, b) => b.seq - a.seq)[0];
+  const exit = !prev || prev.screen_at_capture.screen_id !== step.screen_at_capture.screen_id;
+  const target = action.locate_prompt ?? step.instruction ?? 'the target';
+  const acted = action.started_at;
+  const clicked = action.rect ?? { left: action.center?.[0] ?? 0, top: action.center?.[1] ?? 0, width: 24, height: 24 };
+  const screen = step.screen_at_capture.name ?? 'another screen';
+  // Every third act on the same screen reads as unsure, so the dataset shows both kinds of confidence chip.
+  const unsure = !exit && step.seq % 3 === 0;
+  return {
+    fact_id: `afc_${step.id.slice(4)}`,
+    step_id: step.id,
+    seq: step.seq,
+    summary: exit ? `Opened ${screen}` : `Changed ${screen} in place`,
+    outcome: exit ? 'exit' : 'local',
+    settle: 'settled',
+    confidence: unsure ? { score: 0.48, reason_code: 'weak_identity' } : { score: 0.93, reason_code: 'identity_match:0.93' },
+    lead_ids: [],
+    before,
+    after,
+    regions: [
+      { kind: 'clicked', frame: 'before', rect: clicked, label: target, element_id: `el_${step.id.slice(4)}` },
+      ...(exit ? [] : [{ kind: 'changed', frame: 'after' as const, rect: shift(clicked, 48), label: 'list', element_id: null }]),
+    ],
+    records: exit
+      ? [{ kind: 'navigated', summary: `Went to ${screen}`, element_id: null }]
+      : [{ kind: 'content_changed', summary: `Content changed on ${screen}`, element_id: null }],
+    timings: { acted_at: acted, first_reaction_at: later(acted, 120), settled_at: later(acted, exit ? 640 : 380) },
+    elements: [{ element_id: `el_${step.id.slice(4)}`, label: target, role: 'target' }],
+  };
+}
+
+const ELEMENT_KINDS = ['button', 'icon', 'row'] as const;
+
+function elementsOf(screen: Screen): ElementSummary[] {
+  const base = screen.id.slice(4);
+  return ELEMENT_KINDS.map((kind, i) => ({
+    element_id: `el_${base}_${kind}`,
+    label: kind === 'button' ? `${screen.name} primary action` : kind === 'icon' ? 'Delete' : 'First row',
+    kind,
+    rect: { left: 80 + i * 40, top: 160 + i * 64, width: kind === 'icon' ? 24 : 320, height: kind === 'row' ? 44 : 32 },
+    uses: 12 - i * 4,
+    deviations: kind === 'icon' ? 1 : 0,
+  }));
+}
+
+function elementDetail(projectId: string, screen: Screen, el: ElementSummary, uses: ActEffect[]): ElementDetail {
+  return {
+    element_id: el.element_id,
+    project_id: projectId,
+    screen_id: screen.id,
+    label: el.label,
+    kind: el.kind,
+    image: null,
+    identity: [
+      { source: 'ocr', value: el.label, score: 0.97 },
+      { source: 'agent_description', value: `the ${el.label} ${el.kind ?? 'control'} on ${screen.name}`, score: null },
+      { source: 'fingerprint', value: `${el.kind ?? 'control'} ${el.rect?.width ?? 0}×${el.rect?.height ?? 0}`, score: 0.88 },
+      ...(el.kind === 'icon' ? [{ source: 'nesting', value: 'icon in row', score: null }] : []),
+    ],
+    uses: uses.slice(0, 5).map((u) => ({
+      fact_id: u.fact_id,
+      session_id: null,
+      step_id: u.step_id,
+      acted_at: u.timings.acted_at,
+      effect: u.summary,
+      outcome: u.outcome,
+      confidence: u.confidence,
+    })),
+    similar: [],
+    patterns: el.kind === 'icon' ? [{ id: `pat_${el.element_id.slice(3)}`, effect: 'removes its row', seen: 12, agreeing: 12 }] : [],
+    deviations: [],
+  };
+}
+
+function revisitOf(screen: Screen): { summary: RevisitSummary; revisit: Revisit } | null {
+  const image = screen.thumbnail;
+  const at = screen.last_seen_at;
+  if (!image || !at || screen.visit_count < 2) return null;
+  const previous = later(at, -3_600_000);
+  const id = `rv_${screen.id.slice(4)}`;
+  const visit = (when: string) => ({ at: when, session_id: null, observation_id: null, image });
+  return {
+    summary: {
+      id,
+      screen_id: screen.id,
+      at,
+      session_id: null,
+      previous_at: previous,
+      changes: { new: 1, vanished: 1, changed: 0, unexplained: 1 },
+    },
+    revisit: {
+      id,
+      screen_id: screen.id,
+      last: visit(previous),
+      this: visit(at),
+      changes: [
+        {
+          kind: 'vanished',
+          element_id: `el_${screen.id.slice(4)}_row`,
+          label: 'First row',
+          last_rect: { left: 80, top: 288, width: 320, height: 44 },
+          this_rect: null,
+          detail: null,
+          explained_by: {
+            fact_id: `afc_${screen.id.slice(4)}x001`,
+            session_id: null,
+            step_id: null,
+            acted_at: later(previous, 600_000),
+            summary: 'Delete on the first row removed it',
+          },
+          confidence: { score: 0.9, reason_code: 'cause_match' },
+        },
+        {
+          kind: 'new',
+          element_id: null,
+          label: 'Banner',
+          last_rect: null,
+          this_rect: { left: 40, top: 40, width: 600, height: 36 },
+          detail: null,
+          explained_by: null,
+          confidence: { score: 0.3, reason_code: 'no_cause' },
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * What control reads from the engine beyond the map, as an engine that offers it answers: the warnings (leads) and the
+ * views (listSessionEffects, the screen element and revisit reads). `steps` are the steps visible now on the replay
+ * clock, so an act's effect shows once its step does.
+ */
+export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Step[], now: () => number): FixtureHandlers {
+  const d = {
+    projectId: () => data().project.id,
+    steps,
+    sessionExists: (id: string) => data().sessions.some((s) => s.id === id),
+    screens: () => data().screens,
+  };
+  const screen = (id: string | undefined) => d.screens().find((s) => s.id === id) ?? notFound('screen');
+  const effects = (sessionId: string) => {
+    const steps = d.steps().filter((s) => s.session_id === sessionId);
+    return steps
+      .map((s) => effectOf(s, steps))
+      .filter((e): e is ActEffect => e !== null)
+      .sort((a, b) => a.seq - b.seq);
+  };
+  const usesOf = (screenId: string) =>
+    d
+      .steps()
+      .filter((s) => s.screen_at_capture.screen_id === screenId)
+      .map((s) => effectOf(s, d.steps()))
+      .filter((e): e is ActEffect => e !== null);
+  return {
+    ...fixtureWarnings(d.projectId, now),
+    listSessionEffects: (a) => {
+      const id = a.params?.session_id ?? '';
+      if (!d.sessionExists(id)) notFound('session');
+      return { available: true, unavailable: null, items: effects(id) };
+    },
+    listScreenElements: (a) => ({ available: true, unavailable: null, items: elementsOf(screen(a.params?.screen_id)) }),
+    getElement: (a) => {
+      for (const s of d.screens()) {
+        const el = elementsOf(s).find((e) => e.element_id === a.params?.element_id);
+        if (el) return elementDetail(d.projectId(), s, el, usesOf(s.id));
+      }
+      return notFound('element');
+    },
+    listScreenRevisits: (a) => {
+      const r = revisitOf(screen(a.params?.screen_id));
+      return { available: true, unavailable: null, items: r ? [r.summary] : [] };
+    },
+    getScreenRevisit: (a) => {
+      const r = revisitOf(screen(a.params?.screen_id));
+      return r && r.revisit.id === a.params?.revisit_id ? r.revisit : notFound('revisit');
+    },
+  };
+}

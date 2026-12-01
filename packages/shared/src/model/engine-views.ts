@@ -2,10 +2,10 @@
 // listScreenRevisits). Control proxies the engine's view routes (engine/view-routes.ts); `available` is false while no
 // engine offers the view (disabled, an older engine, or the engine doesn't serve the map), and the list is then empty.
 import { z } from 'zod';
-import type { RouteDef } from '../api.js';
 import { id, named } from '../common.js';
 import { EngineId } from '../engine/open.js';
 import { ActEffect, ElementDetail, ElementSummary, Revisit, RevisitSummary } from '../engine/view-routes.js';
+import { API_PREFIX, type RouteDef } from '../route-def.js';
 
 /** Why a view is empty: `disabled` (no engine), `not_offered` (the engine doesn't serve it), null when available. */
 export const ViewUnavailable = named('ViewUnavailable', z.enum(['disabled', 'not_offered']).nullable());
@@ -23,9 +23,8 @@ export type ScreenElements = z.infer<typeof ScreenElements>;
 export const ScreenRevisits = view('ScreenRevisits', RevisitSummary, "A screen's revisits, newest first, from the engine.");
 export type ScreenRevisits = z.infer<typeof ScreenRevisits>;
 
-// The routes live here, not in api.ts, which spreads them into API_ROUTES. API_PREFIX is spelled out: api.ts imports
-// this module, so its constants aren't defined yet when this one runs.
-const v1 = (p: string) => `/api/v1${p}`;
+// The routes live here, not in api.ts, which spreads them into API_ROUTES.
+const v1 = (p: string) => `${API_PREFIX}${p}`;
 const screen = z.object({ screen_id: id('screen') });
 
 export const ENGINE_VIEW_API_ROUTES = [

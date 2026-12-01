@@ -6,9 +6,9 @@
 // Kept in their own list, apart from ENGINE_ROUTES and ENGINE_MAP_ROUTES; all three go into engine-openapi.json.
 import { z } from 'zod';
 import { ImageRef, id, named, Rect, Timestamp } from '../common.js';
+import type { EngineRouteDef } from '../route-def.js';
 import { FactTimings, OutcomeClass, SettleResult } from './action-fact.js';
 import { Code, EngineId, openEnum } from './open.js';
-import type { EngineRouteDef } from './routes.js';
 import { ENGINE_API_PREFIX } from './service.js';
 
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;

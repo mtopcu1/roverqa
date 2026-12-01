@@ -5,6 +5,7 @@ import { type FindingPriorityRequest, type Pipeline, type PipelineFinding, queue
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { WatchLink } from '../components/pipeline/WatchLink.js';
 import { Badge, Card, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
 import { personaName } from '../data/derive.js';
 import { relTime } from '../data/format.js';
@@ -63,11 +64,7 @@ export function Queue() {
             <Card title={`Running (${active.length})`} testId="queue-running">
               {active.map((f) => (
                 <QueueRow key={f.finding_id} f={f} now={now} line={statusLine(f, agentName)}>
-                  {f.agent_id && (
-                    <Link className="btn sm" to={`/live?agent=${f.agent_id}`} data-testid="watch-live">
-                      Watch live
-                    </Link>
-                  )}
+                  {f.agent_id && <WatchLink agentId={f.agent_id} jobId={f.job_id} testId="watch-live" />}
                 </QueueRow>
               ))}
               {!active.length && <Empty>Nothing running.</Empty>}
@@ -124,11 +121,7 @@ export function Queue() {
                       </span>
                     </span>
                     <span className="queue-actions">
-                      {j.agent_id && j.state === 'running' && (
-                        <Link className="btn sm" to={`/live?agent=${j.agent_id}`}>
-                          Watch live
-                        </Link>
-                      )}
+                      {j.agent_id && j.state === 'running' && <WatchLink agentId={j.agent_id} jobId={j.job_id} />}
                     </span>
                   </div>
                 ))}

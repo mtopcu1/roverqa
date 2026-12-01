@@ -2,9 +2,9 @@
 // The engine never calls control back; it reads frames from control's blob store by sha256 like any API client.
 // `pnpm gen:openapi` writes them to engine-openapi.json, separate from control's own openapi.json.
 import { z } from 'zod';
-import type { RouteDef } from '../api.js';
 import { id, named, Pagination, Timestamp } from '../common.js';
 import { SuspectReport } from '../protocol.js';
+import type { EngineRouteDef } from '../route-def.js';
 import { ActionFact } from './action-fact.js';
 import { Lead } from './lead.js';
 import { EngineId } from './open.js';
@@ -70,8 +70,7 @@ export const PlanNextStep = named(
 );
 export type PlanNextStep = z.infer<typeof PlanNextStep>;
 
-/** A control API route shape, tagged `engine`: the engine's routes are not control's. */
-export type EngineRouteDef = Omit<RouteDef, 'tag'> & { tag: 'engine' };
+export type { EngineRouteDef } from '../route-def.js';
 
 const Ok = named('EngineOk', z.object({ ok: z.literal(true) }));
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;

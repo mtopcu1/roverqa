@@ -35,10 +35,10 @@ import {
   userActionAllowed,
 } from '@roverqa/shared';
 import { type Api, ApiRequestError } from './api.js';
+import { fixtureEngineViews } from './fixture-engine-views.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
-import { fixtureWarnings } from './fixture-warnings.js';
 
 export interface FixtureOptions {
   /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
@@ -605,7 +605,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
-    ...fixtureWarnings(() => data.project.id, now),
+    ...fixtureEngineViews(() => data, visibleSteps, now),
     updateSettings: (a) => {
       settings = Settings.parse(mergePatch(settings, a.body));
       return settings;
