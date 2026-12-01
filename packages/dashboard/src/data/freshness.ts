@@ -62,6 +62,8 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   backfillReproAnalysis: FINDINGS,
   setFindingPriority: FINDINGS,
   syncIssues: FINDINGS,
+  // Filing a warning makes it a suspect: a new finding in the list and the queue.
+  warningAction: ['listWarnings', ...FINDINGS],
 
   createHost: HOSTS,
   updateHost: HOSTS,

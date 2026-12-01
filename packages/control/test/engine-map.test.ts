@@ -1,0 +1,266 @@
+// The map from the engine: with engine.enabled every map read is the engine's map (GET /map/snapshot), identify goes
+// to the engine (POST /map/observations), steering comes from its feed (POST /map/steering), control's own ids resolve
+// to the engine's, and map edits and boot upgrades are off. With the engine off nothing changes.
+import type { EngineSteerItem, ScreenObservation, Transition } from '@roverqa/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { seedFixtures } from '../src/seed.js';
+import { all, observationFromRow, one, type RowOf } from '../src/store/rows.js';
+import { ManualClock } from '../src/util/clock.js';
+import { testControl } from './helpers/control.js';
+import { fixtures } from './helpers/env.js';
+import { FakeEngine } from './helpers/fake-engine.js';
+
+const ENGINE_URL = 'http://engine.test:8700';
+const engineConfig = { engine: { enabled: true, url: ENGINE_URL, token_ref: 'env:ROVERQA_ENGINE_TOKEN' } };
+const PROJECT = 'prj_taskboard';
+
+let t: ReturnType<typeof testControl> | null = null;
+afterEach(() => {
+  t?.close();
+  t = null;
+});
+
+async function setup(o: { enabled?: boolean } = {}) {
+  const engine = new FakeEngine(ENGINE_URL);
+  t = testControl({
+    clock: new ManualClock('2026-12-01T10:00:00.000Z'),
+    config: o.enabled === false ? undefined : engineConfig,
+    env: { ROVERQA_ENGINE_TOKEN: engine.token },
+    fetch: (url, init) => engine.fetch(url, init ?? {}),
+  });
+  await seedFixtures(t.ctl, fixtures());
+  return { engine, ctl: t.ctl };
+}
+
+/** Syncs until every stored observation went to the engine and the maps were read again. */
+async function synced(ctl: NonNullable<typeof t>['ctl']) {
+  for (let i = 0; i < 100 && ctl.engineMap.store.pending() > 0; i++) await ctl.engineMap.sync();
+  for (const { id } of all<{ id: string }>(ctl.db, 'SELECT id FROM projects')) await ctl.engineMap.store.refresh(id);
+}
+
+const ownScreens = (ctl: NonNullable<typeof t>['ctl']) =>
+  all<{ id: string }>(ctl.db, 'SELECT id FROM screens WHERE project_id = ? ORDER BY id', PROJECT).map((r) => r.id);
+
+const transition = (from: string, to: string, action: string, over: Partial<Transition> = {}): Transition => ({
+  id: `trn_${from.slice(4, 12)}${to.slice(4, 12)}`,
+  project_id: PROJECT,
+  from_screen_id: from,
+  to_screen_id: to,
+  action,
+  action_kind: 'tap',
+  replay: [{ aiTap: action }],
+  traversals: 3,
+  outcome_count: 1,
+  nondeterministic: false,
+  first_step_id: 'stp_run1a1x001',
+  last_step_id: 'stp_run1a1x002',
+  last_seen_at: '2026-12-01T09:00:00.000Z',
+  derivation_id: 'drv_engine1',
+  ...over,
+});
+
+describe('engine map: off', () => {
+  it('serves control’s own map and never calls the engine', async () => {
+    const { ctl, engine } = await setup({ enabled: false });
+    expect(ctl.mapProvider).toBe(ctl.engineMap);
+    expect(
+      ctl.mapProvider
+        .screens(PROJECT)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(ownScreens(ctl));
+    expect(ctl.mapProvider.snapshot(PROJECT).transitions.length).toBeGreaterThan(0);
+    await ctl.engineMap.sync();
+    expect(engine.requests).toEqual([]);
+  });
+});
+
+describe('engine map: on', () => {
+  it('sends stored observations to the engine, then every map read is the engine’s map', async () => {
+    const { ctl, engine } = await setup();
+    const total = one<{ n: number }>(ctl.db, 'SELECT COUNT(*) AS n FROM observations')!.n;
+    expect(ctl.engineMap.store.pending()).toBe(total);
+    await synced(ctl);
+    expect(ctl.engineMap.store.pending()).toBe(0);
+    expect(engine.identified.size).toBe(total);
+    const theirs = engine
+      .map(PROJECT)
+      .screens.map((s) => s.id)
+      .sort();
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(
+      ctl.mapProvider
+        .screens(PROJECT)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(theirs);
+    const snap = ctl.mapProvider.snapshot(PROJECT);
+    expect(snap.screens.map((s) => s.id).sort()).toEqual(theirs);
+    expect(snap.map_version).toBe(engine.map(PROJECT).map_version);
+    expect(snap.open_uncertain_pairs).toBe(0);
+    expect(ctl.mapProvider.version(PROJECT)).toBe(snap.map_version);
+  });
+
+  it('a screen’s detail and the observation list read control’s raw observations under the engine’s screens', async () => {
+    const { ctl } = await setup();
+    await synced(ctl);
+    const s = ctl.mapProvider.screens(PROJECT)[0]!;
+    const d = ctl.mapProvider.screen(s.id);
+    expect(d.screen.id).toBe(s.id);
+    expect(d.observations.length).toBeGreaterThan(0);
+    expect(d.observations.every((o) => o.member?.screen_id === s.id)).toBe(true);
+    const page = ctl.mapProvider.observations(PROJECT, { screen_id: s.id }, { offset: 0, limit: 500 });
+    expect(page.total).toBe(d.observations.length);
+    expect(() => ctl.mapProvider.screen(ownScreens(ctl)[0]!)).toThrow(/not found/);
+  });
+
+  it('control’s own screen ids resolve to the engine screen their observations are on', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const own = ownScreens(ctl)[0]!;
+    const obs = one<{ observation_id: string }>(ctl.db, 'SELECT observation_id FROM screen_members WHERE screen_id = ? LIMIT 1', own)!;
+    const theirs = engine.identified.get(obs.observation_id)!;
+    expect(ctl.mapProvider.resolveScreenId(own)).toBe(theirs);
+    expect(ctl.mapProvider.resolveScreenId(theirs)).toBe(theirs);
+    expect(ctl.mapProvider.resolveScreenId('scr_neverexisted1')).toBeNull();
+    expect(ctl.mapProvider.screensById([theirs, own]).has(theirs)).toBe(true);
+  });
+
+  it('identify goes to the engine and keeps the raw observation; the answer carries the engine’s screen id', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const row = one<RowOf<'observations'>>(ctl.db, 'SELECT rowid AS rowid, * FROM observations ORDER BY rowid LIMIT 1')!;
+    const obs: ScreenObservation = { ...observationFromRow(row), id: 'obs_engineident1' };
+    const r = await ctl.mapProvider.identify(obs, null);
+    expect(r.outcome).toBe('matched');
+    expect(r.screen?.screen_id).toBe(engine.identified.get(row.id));
+    expect(ctl.engineMap.store.screenOfObservation(obs.id)).toBe(r.screen?.screen_id);
+    expect(one(ctl.db, 'SELECT 1 FROM observations WHERE id = ?', obs.id)).toBeTruthy();
+  });
+
+  it('an engine that does not answer makes identify fail with the cause', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const row = one<RowOf<'observations'>>(ctl.db, 'SELECT rowid AS rowid, * FROM observations ORDER BY rowid LIMIT 1')!;
+    engine.failOn = /^\/map\//;
+    engine.failures = ['network', 'network', 'network'];
+    await expect(ctl.mapProvider.identify({ ...observationFromRow(row), id: 'obs_engineident2' })).rejects.toThrow(
+      /the engine could not identify the screen: .*ECONNREFUSED/,
+    );
+  });
+
+  it('routes run over the engine’s transitions, avoid an edge that broke on replay, and start from its start screen', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const [a, b, c] = engine.map(PROJECT).screens.map((s) => s.id);
+    const m = engine.map(PROJECT);
+    m.start_screen_id = a!;
+    m.transitions = [transition(a!, b!, 'tap "Next"'), transition(b!, c!, 'tap "Open"'), transition(a!, c!, 'tap "Shortcut"')];
+    await ctl.engineMap.store.refresh(PROJECT);
+    expect(ctl.mapProvider.startScreen(PROJECT)).toBe(a);
+    const direct = ctl.mapProvider.route({ from_screen_id: a!, to_screen_id: c! });
+    expect(direct.path.map((p) => p.action)).toEqual(['tap "Shortcut"']);
+    ctl.mapProvider.recordEdgeBroken({
+      id: 'elo_engine0001',
+      project_id: PROJECT,
+      job_id: one<{ job_id: string }>(ctl.db, "SELECT job_id FROM sessions WHERE id = 'ses_run1a1'")!.job_id,
+      session_id: 'ses_run1a1',
+      step_id: 'stp_run1a1x003',
+      transition_id: m.transitions[2]!.id,
+      expected_screen_id: c!,
+      actual_screen_id: a!,
+      observation_id: null,
+      at: '2026-12-01T10:00:00.000Z',
+    });
+    const around = ctl.mapProvider.route({ from_screen_id: null, to_screen_id: c! });
+    expect(around).toMatchObject({ from_start: true });
+    expect(around.path.map((p) => p.action)).toEqual(['tap "Next"', 'tap "Open"']);
+    await expect.poll(() => engine.broken.has('elo_engine0001')).toBe(true);
+  });
+
+  it('the shortlist is the engine’s steering feed; a pick claims the target on the engine’s screen', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const s = engine.map(PROJECT).screens[0]!;
+    const job = one<{ id: string }>(
+      ctl.db,
+      "SELECT id FROM jobs WHERE project_id = ? AND agent_id IS NOT NULL AND kind != 'repro' LIMIT 1",
+      PROJECT,
+    )!;
+    const item = (key: string, why: string): EngineSteerItem => ({
+      target: {
+        target_id: `${s.id}#${key}`,
+        screen_id: s.id,
+        screen_name: s.name,
+        area: s.identity_key.area,
+        kind: 'element',
+        element: { label: key, type: 'button', region: null },
+        region_band: null,
+        score: 0.9,
+        reason: why,
+        random: false,
+      },
+      source: 'untried',
+      rule_id: null,
+      element_id: null,
+      fact_id: null,
+      why,
+    });
+    engine.steer.set(PROJECT, [item('save', 'never pressed'), item('cancel', 'never pressed either')]);
+    await ctl.engineMap.feed.refresh(PROJECT);
+    const list = ctl.mapProvider.shortlist({ job_id: job.id, screen_id: s.id, limit: 5 });
+    expect(list.targets.map((x) => x.target_id)).toEqual([`${s.id}#save`, `${s.id}#cancel`]);
+    expect(list.free_exploration.offered).toBe(false);
+    const pick = ctl.mapProvider.pick({
+      job_id: job.id,
+      shortlist_id: list.shortlist_id,
+      target_id: `${s.id}#save`,
+      free: false,
+      override: null,
+      why: 'test',
+    });
+    expect(pick).toMatchObject({ kind: 'shortlist', granted: true });
+    expect(one<{ screen_id: string; area: string }>(ctl.db, 'SELECT screen_id, area FROM claims WHERE id = ?', pick.claim_id)).toEqual({
+      screen_id: s.id,
+      area: s.identity_key.area,
+    });
+    expect(ctl.mapProvider.brief(job.id).gaps).toEqual([`${s.name}: never pressed`]);
+    expect(engine.paths().some((p) => p === 'POST /map/steering')).toBe(true);
+  });
+
+  it('recall, find screen, vocabulary, coverage and run metrics answer from the engine’s map', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const names = engine.map(PROJECT).screens.map((s) => s.name);
+    const job = one<{ id: string }>(ctl.db, 'SELECT id FROM jobs WHERE project_id = ? LIMIT 1', PROJECT)!.id;
+    const recall = ctl.mapProvider.recall({ job_id: job });
+    expect(recall.screens.map((s) => s.name).sort()).toEqual([...names].sort());
+    const found = await ctl.mapProvider.findScreen(PROJECT, { query: names[0]!, limit: 3 });
+    expect(found.matches[0]?.name).toBe(names[0]);
+    expect(ctl.mapProvider.vocabulary(job).areas).toEqual([...new Set(engine.map(PROJECT).screens.map((s) => s.identity_key.area))].sort());
+    const sessions = all<{ id: string }>(
+      ctl.db,
+      'SELECT s.id FROM sessions s JOIN jobs j ON j.id = s.job_id WHERE j.project_id = ?',
+      PROJECT,
+    ).map((r) => r.id);
+    const cov = ctl.mapProvider.sessionCoverage(PROJECT, sessions);
+    expect(cov.visited).toBe(names.length);
+    expect(cov.discovered).toBe(names.length);
+    const run = one<{ id: string }>(ctl.db, 'SELECT id FROM runs WHERE project_id = ? LIMIT 1', PROJECT)!;
+    expect(ctl.mapProvider.runMetrics(run.id).coverage.screens_known).toBe(names.length);
+  });
+
+  it('map edits and the boot upgrades are off while the engine serves the map', async () => {
+    const { ctl } = await setup();
+    await synced(ctl);
+    expect(ctl.mapProvider.corrections(PROJECT)).toEqual([]);
+    expect(ctl.mapProvider.uncertainPairs(PROJECT)).toEqual([]);
+    await expect(
+      ctl.mapProvider.createCorrection(PROJECT, { kind: 'rename', screen_id: 'scr_abcd1', name: 'x' } as never, 'u'),
+    ).rejects.toThrow(/map edits are off/);
+    await expect(ctl.mapProvider.mergeDuplicates(PROJECT, {})).rejects.toThrow(/map edits are off/);
+    const logs: string[] = [];
+    await ctl.mapProvider.startupMaintenance((_l, msg) => logs.push(msg));
+    expect(logs).toEqual(['map maintenance skipped: the engine serves the map']);
+  });
+});

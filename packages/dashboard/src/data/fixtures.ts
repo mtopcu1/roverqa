@@ -38,6 +38,7 @@ import { type Api, ApiRequestError } from './api.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
+import { fixtureWarnings } from './fixture-warnings.js';
 
 export interface FixtureOptions {
   /** Add the queue demo (a running repro and three queued findings, fixture-pipeline.ts). Default true. */
@@ -604,6 +605,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
+    ...fixtureWarnings(() => data.project.id, now),
     updateSettings: (a) => {
       settings = Settings.parse(mergePatch(settings, a.body));
       return settings;
@@ -635,7 +637,6 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     putSecret: (a) => {
       const name = a.params!.name;
       const b = a.body!;
-      const value = b.value;
       const old = secrets.find((x) => x.name === name);
       const meta: SecretMeta = {
         name,
@@ -643,7 +644,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         description: b.description ?? '',
         label: b.label ?? null,
         // Only the hint is kept: the fixture adapter, like control, never stores or returns the value.
-        hint: value.length >= 12 ? `••••${value.slice(-4)}` : 'local',
+        hint: b.value.length >= 12 ? `••••${b.value.slice(-4)}` : 'local',
         mask_in_screenshots: b.mask_in_screenshots ?? true,
         created_at: old?.created_at ?? iso(),
         updated_at: iso(),
@@ -674,18 +675,16 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     },
     getHealthSummary: () => healthSummary(),
     getUsageCaps: () => {
-      const base = sx?.usage_caps;
       const t = iso();
-      return base
-        ? { ...base, evaluated_at: t }
-        : {
-            state: 'ok' as const,
-            active: [],
-            day: { start: `${t.slice(0, 10)}T00:00:00.000Z`, agent_hours: 0, vision_calls: 0, claude_pct: null },
-            account: { five_hour_pct: null, seven_day_pct: null, sampled_at: null },
-            runs: [],
-            evaluated_at: t,
-          };
+      if (sx?.usage_caps) return { ...sx.usage_caps, evaluated_at: t };
+      return {
+        state: 'ok' as const,
+        active: [],
+        day: { start: `${t.slice(0, 10)}T00:00:00.000Z`, agent_hours: 0, vision_calls: 0, claude_pct: null },
+        account: { five_hour_pct: null, seven_day_pct: null, sampled_at: null },
+        runs: [],
+        evaluated_at: t,
+      };
     },
     listUsageCapEvents: (a) =>
       paginate(

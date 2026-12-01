@@ -28,6 +28,7 @@ import { SESSION_COOKIE } from '../auth.js';
 import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
+import { listWarnings, warningView } from '../engine/warnings.js';
 import { LiveQueue } from '../events.js';
 import { noGitHubRepo } from '../github/errors.js';
 import { healthHandlers } from '../health/http.js';
@@ -477,6 +478,20 @@ export const handlers: Handlers = {
     });
   },
   findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id, body.action, body.note),
+
+  // --- warnings (the engine's app-versus-itself leads)
+  listWarnings: (ctl, { params, query }) => {
+    projectExists(ctl, params.project_id);
+    return { items: listWarnings(ctl.engineLeads, params.project_id, query.status) };
+  },
+  warningAction: async (ctl, { params, body }) => {
+    projectExists(ctl, params.project_id);
+    const s =
+      body.action === 'file'
+        ? await ctl.engineLeads.promote(params.project_id, params.lead_id)
+        : ctl.engineLeads.dismiss(params.project_id, params.lead_id);
+    return warningView(s);
+  },
 
   // --- usage
   listUsageRecords: (ctl, { params, query }) => {
