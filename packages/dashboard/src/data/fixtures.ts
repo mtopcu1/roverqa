@@ -38,6 +38,7 @@ import { type Api, ApiRequestError } from './api.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
+import { fixtureVerification } from './fixture-verification.js';
 import { fixtureWarnings } from './fixture-warnings.js';
 
 export interface FixtureOptions {
@@ -935,6 +936,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       return { ...page, items: page.items.map(findingPaths) };
     },
     getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
+    getFindingVerification: (a) => fixtureVerification(find(data.findings, a.params?.finding_id, 'finding')),
     getPipeline: () => fixturePipeline(data, iso()),
     setFindingPriority: (a) => {
       find(data.findings, a.params?.finding_id, 'finding');

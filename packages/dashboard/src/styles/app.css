@@ -3004,6 +3004,314 @@ fieldset.seg {
   overflow-wrap: anywhere;
 }
 
+/* ------------------------------------------------------------------ finding: the engine's verification report */
+
+/* Verdict and cause lead the finding: the banner's left edge carries the verdict's colour. */
+.verdict-banner {
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.verdict-banner.accent {
+  border-left-color: var(--accent-default);
+}
+
+.verdict-banner.warn {
+  border-left-color: var(--status-warn);
+}
+
+.verdict-banner.violet {
+  border-left-color: var(--status-violet);
+}
+
+.verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.verdict-issue {
+  margin-left: auto;
+}
+
+.verdict-cause .k,
+.verify-title {
+  font-size: var(--size-meta);
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.verdict-cause p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.verdict-legend summary,
+.verification-pending summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--size-meta-lg);
+}
+
+.verdict-legend dl {
+  margin: 8px 0 0;
+  display: grid;
+  gap: 6px;
+}
+
+.verdict-legend dl > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-meta-lg);
+}
+
+.verdict-legend dl > div.current {
+  background: var(--bg-raised);
+}
+
+.verdict-legend dt,
+.verdict-legend dd {
+  margin: 0;
+}
+
+.verification-pending {
+  margin: 0 0 16px;
+}
+
+.verify-report {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.verify-title {
+  margin: 0 0 8px;
+}
+
+.verify-strategies,
+.verify-ladder {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.verify-strategies li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  font-size: var(--size-meta-lg);
+}
+
+.verify-strategies li[data-state="used"] {
+  border-color: var(--accent-default);
+}
+
+.verify-strategies li[data-state="skipped"],
+.verify-strategies li[data-state="next"] {
+  border-style: dashed;
+}
+
+.verify-strategies li[data-state="skipped"] .verify-strategy-name {
+  color: var(--text-secondary);
+}
+
+.verify-strategy-n {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--size-meta);
+}
+
+.verify-strategy-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.verify-strategy-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.verify-strategy-name {
+  font-weight: 500;
+}
+
+.verify-attempts {
+  font-size: var(--size-meta-lg);
+}
+
+.verify-attempts th[scope="row"] {
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.verify-foot {
+  margin: 6px 0 0;
+}
+
+.verify-broke {
+  margin: 0;
+  font-size: var(--size-meta-lg);
+  overflow-wrap: anywhere;
+}
+
+.verify-ladder {
+  margin: 8px 0;
+}
+
+.verify-ladder li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--size-meta-lg);
+  padding-left: 14px;
+  position: relative;
+}
+
+.verify-ladder li::before {
+  content: "↓";
+  position: absolute;
+  left: 0;
+  color: var(--text-muted);
+}
+
+.verify-ladder li:first-child::before {
+  content: "•";
+}
+
+.verify-frames {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.verify-frames figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.verify-frame {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+
+.finding-actions {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.finding-actions-pin {
+  display: contents;
+}
+
+/* Phone: compact lists, and Open issue and Re-run pinned to the bottom of the window. */
+@media (max-width: 640px) {
+  .verdict-legend dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .verify-frames {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Each attempt as a short card: label and value per line instead of a wide table. */
+  .verify-attempts thead {
+    display: none;
+  }
+
+  .verify-attempts,
+  .verify-attempts tbody,
+  .verify-attempts tr,
+  .verify-attempts :is(th, td) {
+    display: block;
+  }
+
+  .verify-attempts tr {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-control);
+    padding: 6px 10px;
+    margin-bottom: 6px;
+  }
+
+  .verify-attempts :is(th, td) {
+    border: 0;
+    padding: 2px 0;
+    height: auto;
+    white-space: normal;
+  }
+
+  .verify-attempts td::before {
+    content: attr(data-label) ": ";
+    color: var(--text-muted);
+  }
+
+  .finding-detail:has(.finding-actions-pin > *) {
+    padding-bottom: 72px;
+  }
+
+  /* A linked finding leads on a phone: its verdict and cause come before the list. */
+  .findings-grid.linked > .finding-detail {
+    order: -1;
+  }
+
+  .finding-actions-pin:has(> *) {
+    display: flex;
+    gap: 8px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-default);
+  }
+
+  .finding-actions-pin > * {
+    flex: 1;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
 /* ------------------------------------------------------------------ queue */
 
 .queue {
@@ -3993,6 +4301,15 @@ fieldset.seg {
 
   .finding-list {
     max-height: 50vh;
+  }
+
+  /* Stacked, the detail grows with the page instead of scrolling in what is left under the list. */
+  .findings-grid {
+    flex: none;
+  }
+
+  .finding-detail {
+    overflow: visible;
   }
 
   /* The map has no height of its own once stacked: give the canvas most of the window. */
