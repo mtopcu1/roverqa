@@ -422,6 +422,8 @@ jobs:
       - name: Start Colima
         id: colima
         continue-on-error: true
+        # It took 6 minutes when it worked; a hang must end in this step, so the job stays green and the summary says so.
+        timeout-minutes: 30
         run: |
           sw_vers; uname -m; sysctl -n machdep.cpu.brand_string; sysctl kern.hv_support || true
           brew install colima docker docker-compose qemu
@@ -433,6 +435,7 @@ jobs:
         id: smoke
         if: steps.colima.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 130
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ""
         run: |
@@ -460,7 +463,11 @@ jobs:
             echo "| Part | Result |"
             echo "|---|---|"
             echo "| Colima starts | ${{ steps.colima.outcome }} |"
-            echo "| Control health, dashboard, sample app, bootstrap without token | ${{ steps.smoke.outcome }} |"
+            echo "| Control health, dashboard, sample app, bootstrap without token | ${{ steps.smoke.outcome || 'not run' }} |"
             echo ""
+            if [ "${{ steps.colima.outcome }}" != success ]; then
+              echo "Colima didn't start within 30 minutes on this Intel runner (QEMU, no hardware acceleration): see the Start Colima step log. Not a Rover QA failure."
+              echo ""
+            fi
             echo "Best effort only: this job never blocks a merge. Docker Desktop itself is checked on a real Mac with docs/reference/platform-checks.md."
           } >> "$GITHUB_STEP_SUMMARY"
