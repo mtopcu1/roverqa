@@ -75,6 +75,25 @@ describe('engine map: off', () => {
   });
 });
 
+describe('engine map: an engine without the map capability (an older one)', () => {
+  it('control keeps its own map and never calls the map routes', async () => {
+    const { ctl, engine } = await setup();
+    engine.capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports'];
+    for (let i = 0; i < 3; i++) await ctl.engineMap.sync();
+    expect(ctl.engine.agreed?.capabilities).not.toContain('map');
+    expect(ctl.engineMap.on).toBe(false);
+    expect(
+      ctl.mapProvider
+        .screens(PROJECT)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(ownScreens(ctl));
+    expect(engine.paths().filter((p) => p.includes('/map/'))).toEqual([]);
+    // One hello, answered from the agreed contract after that.
+    expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
+  });
+});
+
 describe('engine map: on', () => {
   it('sends stored observations to the engine, then every map read is the engine’s map', async () => {
     const { ctl, engine } = await setup();
@@ -226,6 +245,25 @@ describe('engine map: on', () => {
     });
     expect(ctl.mapProvider.brief(job.id).gaps).toEqual([`${s.name}: never pressed`]);
     expect(engine.paths().some((p) => p === 'POST /map/steering')).toBe(true);
+  });
+
+  it('without the steering capability, control ranks the engine’s screens itself and never asks for the feed', async () => {
+    const { ctl, engine } = await setup();
+    engine.capabilities = engine.capabilities.filter((c) => c !== 'steering');
+    await synced(ctl);
+    expect(ctl.engineMap.on).toBe(true);
+    const s = engine.map(PROJECT).screens[0]!;
+    const job = one<{ id: string }>(
+      ctl.db,
+      "SELECT id FROM jobs WHERE project_id = ? AND agent_id IS NOT NULL AND kind != 'repro' LIMIT 1",
+      PROJECT,
+    )!;
+    const list = ctl.mapProvider.shortlist({ job_id: job.id, screen_id: s.id, limit: 5 });
+    const theirs = new Set(engine.map(PROJECT).screens.map((x) => x.id));
+    expect(list.targets.length).toBeGreaterThan(0);
+    expect(list.targets.every((x) => theirs.has(x.screen_id))).toBe(true);
+    ctl.mapProvider.brief(job.id);
+    expect(engine.paths().some((p) => p === 'POST /map/steering')).toBe(false);
   });
 
   it('recall, find screen, vocabulary, coverage and run metrics answer from the engine’s map', async () => {
