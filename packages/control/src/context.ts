@@ -28,6 +28,7 @@ import { EngineFacts } from './engine/facts.js';
 import { EngineLeads } from './engine/leads.js';
 import { EngineMapProvider } from './engine/map.js';
 import { engineVerification } from './engine/verification.js';
+import { EngineViews } from './engine/views.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
@@ -181,7 +182,18 @@ export class Control {
   readonly engineLeads: EngineLeads;
   /** The map provider that serves the engine's map while the engine is enabled (`mapProvider` unless a test injects one). */
   readonly engineMap: EngineMapProvider;
+  private views: EngineViews | null = null;
   readonly log: NonNullable<ControlOptions['log']>;
+
+  /** The dashboard's engine views: act effects, screen elements and revisits (engine/views.ts). */
+  get engineViews(): EngineViews {
+    this.views ??= new EngineViews({
+      engine: this.engine,
+      store: this.engineMap.store,
+      screenExists: (id) => void this.mapProvider.screen(id),
+    });
+    return this.views;
+  }
 
   constructor(opts: ControlOptions = {}) {
     this.config = ControlConfigSchema.parse({ public_url: 'http://localhost:8640', ...opts.config });
