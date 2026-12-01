@@ -5,6 +5,7 @@ import type { Db } from '../db/migrate.js';
 import {
   all,
   correctionFromRow,
+  count,
   flowFromRow,
   memberFromRow,
   observationFromRow,
@@ -22,6 +23,31 @@ type ObservationView = ApiResponse<'getScreen'>['observations'][number];
 export interface ObservationFilter {
   screen_id?: string | null;
   session_id?: string | null;
+}
+
+/**
+ * A page of a project's observations, oldest first, filtered by screen and session: `join` names the table that says
+ * which screen an observation is on (`screen` is its column), `columns` what to select.
+ */
+export function observationPage<T>(
+  db: Db,
+  q: { columns: string; join: string; screen: string },
+  projectId: string,
+  filter: ObservationFilter,
+  page: { offset: number; limit: number },
+): { rows: T[]; total: number } {
+  const conds: [string, unknown][] = [
+    ['o.project_id = ?', projectId],
+    [`${q.screen} = ?`, filter.screen_id],
+    ['o.session_id = ?', filter.session_id],
+  ];
+  const used = conds.filter(([, v]) => v !== undefined && v !== null);
+  const sql = `SELECT ${q.columns} FROM observations o LEFT JOIN ${q.join} WHERE ${used.map(([c]) => c).join(' AND ')} ORDER BY o.captured_at, o.id`;
+  const args = used.map(([, v]) => v);
+  return {
+    rows: all<T>(db, `${sql} LIMIT ? OFFSET ?`, ...args, page.limit, page.offset),
+    total: count(db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args),
+  };
 }
 
 export class MapViews {
@@ -103,16 +129,13 @@ export class MapViews {
     filter: ObservationFilter,
     page: { offset: number; limit: number },
   ): { items: ObservationView[]; total: number } {
-    const conds: [string, unknown][] = [
-      ['o.project_id = ?', projectId],
-      ['m.screen_id = ?', filter.screen_id],
-      ['o.session_id = ?', filter.session_id],
-    ];
-    const used = conds.filter(([, v]) => v !== undefined && v !== null);
-    const sql = `SELECT o.rowid AS rowid, o.* FROM observations o LEFT JOIN screen_members m ON m.observation_id = o.id WHERE ${used.map(([c]) => c).join(' AND ')} ORDER BY o.captured_at, o.id`;
-    const args = used.map(([, v]) => v);
-    const rows = all<RowOf<'observations'>>(this.db, `${sql} LIMIT ? OFFSET ?`, ...args, page.limit, page.offset);
-    const total = one<{ n: number }>(this.db, `SELECT COUNT(*) AS n FROM (${sql})`, ...args)!.n;
+    const { rows, total } = observationPage<RowOf<'observations'>>(
+      this.db,
+      { columns: 'o.rowid AS rowid, o.*', join: 'screen_members m ON m.observation_id = o.id', screen: 'm.screen_id' },
+      projectId,
+      filter,
+      page,
+    );
     return { items: rows.map((r) => this.observationView(r)), total };
   }
 

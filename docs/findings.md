@@ -320,6 +320,32 @@ Check it works: the API answers with what you see in **Queue** (bash):
 curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/pipeline" -H "authorization: Bearer <API_TOKEN>" | jq '.findings[] | {title, state, position, stage: .stage.kind}'
 ```
 
+## Unusual behaviour
+
+With an engine enabled, Rover also learns what your app usually does after an action. When the same action from a matching state does something else, the engine raises a **warning**. A warning is not verified on its own: you decide.
+
+| Shown on a warning | Meaning |
+|---|---|
+| **Expected** | What the app did before, with the history: `Seen 9 times before; it did this 9 of 9 times` and how close the match was |
+| **Observed** | What it did this time, and the value that shows it (for example `counter value: 12`) |
+| **Before** and **After** | The frames right before and after the action |
+
+1. Open **Unusual behaviour** in the sidebar. It lists the project's open warnings, oldest first.
+2. Read **Expected** against **Observed**, and compare the frames.
+3. Click **File it** to verify it like any suspect: the engine marks it promoted, and it shows up in **Findings** and **Queue**. Or click **Dismiss** to hide it.
+
+> [!NOTE]
+> A dismissed warning stays dismissed when the engine sends it again. You can still file it from the **Dismissed** tab.
+
+Check it works:
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/warnings" -H "authorization: Bearer <API_TOKEN>" | jq '.items[] | {lead_id, status}'
+curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/warnings/<LEAD_ID>/actions" -H "authorization: Bearer <API_TOKEN>" -H "content-type: application/json" -d '{"action":"file"}' | jq '{status, finding_id}'
+```
+
+The first call lists the open warnings. The second answers `"status": "promoted"` and the finding it became.
+
 ## Not a bug? Mark it intended
 
 On the GitHub issue, add the label **`rover:intended`**. At the next sync, Rover:
@@ -358,6 +384,9 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Finding stays `reproduced`, history says "confirmation step failed: …" | A step after the verification failed (often the embedder). Nothing is lost: the sweep runs it again every 10 minutes. Fix the cause the message names. |
 | Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Re-run repro** now. |
 | Finding is `inconclusive`: "verification failed: handling the end of repro job … failed: …" | Control hit an error while handling the job's result; the error is in the note and in control's log. It is retried like any `inconclusive` finding. If it repeats, report it with that log line. |
+| **Unusual behaviour** stays empty | No engine is enabled, or it has seen too little of the app to know what it usually does. **Settings → Health** shows the engine row. |
+| `503 the engine could not promote the warning: …` on **File it** | The engine is unreachable; the message names the cause. The warning stays open: fix the engine and click **File it** again. |
+| A filed warning shows **unmapped** | Rover can't place it in a session yet (the note says why). It tries again every 10 s for 7 days. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
 | Analysis error `the brain did not answer within <N> s` | The agent's Claude CLI hung or was too slow. The agent stops it, and kills it 5 s later if it is still running. Check the CLI's login on that agent, then click **Find shortest path** again. |

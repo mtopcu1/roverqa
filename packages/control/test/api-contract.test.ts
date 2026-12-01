@@ -670,6 +670,13 @@ describe('API contract', () => {
     expect(await op('disconnectGitHubApp', '/api/github/app', { method: 'DELETE' })).toMatchObject({ ok: true });
   });
 
+  it('warnings: listed per project; filing or dismissing an unknown warning is a 404', async () => {
+    expect(await op('listWarnings', `/api/v1/projects/${P}/warnings`)).toEqual({ items: [] });
+    expect(await op('listWarnings', `/api/v1/projects/${P}/warnings?status=dismissed`)).toEqual({ items: [] });
+    await op('listWarnings', `/api/v1/projects/${P}/warnings?status=nope`, { expect: 400 });
+    await op('warningAction', `/api/v1/projects/${P}/warnings/led_nope/actions`, { body: { action: 'file' }, expect: 404 });
+  });
+
   it('covers every route in API_ROUTES', () => {
     covered.add('agentWebSocket'); // agent-ws.test.ts
     const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));

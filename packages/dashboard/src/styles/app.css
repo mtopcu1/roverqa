@@ -4017,3 +4017,44 @@ fieldset.seg {
     overflow-wrap: normal;
   }
 }
+
+/* unusual behaviour (warnings) */
+
+.warnings-tabs {
+  margin-bottom: 16px;
+}
+.warning-context {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.warning-compare p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.warning-label {
+  margin: 0 0 6px;
+  font-size: var(--size-meta-lg);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.warning-frames {
+  margin-top: 12px;
+}
+.warning-frame {
+  margin: 0;
+  min-width: 0;
+}
+.warning-shot {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+.warning-frame figcaption {
+  margin-top: 4px;
+}
+.warning-actions {
+  margin-top: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
