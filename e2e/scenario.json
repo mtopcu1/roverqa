@@ -1,5 +1,5 @@
 {
-  "$comment": "Deterministic e2e script on the sample app. The fake brain calls `steps` in order; the mock vision answers describe calls with `screens[current]` and planning calls with the `acts` actions. Boxes are Qwen-VL 0-1000 coordinates at `viewport`; regenerate them with e2e/scripts/measure-targets.mjs.",
+  "$comment": "Deterministic e2e script on the sample app. The fake brain calls `steps` in order; the mock vision answers describe calls with `screens[current]` and planning calls with the `acts` actions. Boxes are Qwen-VL 0-1000 coordinates at `viewport`; regenerate them with e2e/scripts/measure-targets.mjs. `missions` are scripts for mission runs, picked by their goal (e2e/fake-brain/claude.mjs).",
   "viewport": {
     "width": 1280,
     "height": 720
@@ -481,6 +481,80 @@
         "symptom_check": "Is the board visible?",
         "symptom_kind": "static"
       }
+    }
+  ],
+  "missions": [
+    {
+      "goal": "E2E verdicts: raise the scripted suspects",
+      "steps": [
+        {
+          "tool": "look"
+        },
+        {
+          "tool": "act",
+          "args": {
+            "instruction": "Sign in with {{cred:email}} and {{cred:password}}"
+          }
+        },
+        {
+          "tool": "act",
+          "args": {
+            "instruction": "Open Projects in the sidebar"
+          }
+        },
+        {
+          "tool": "report_suspect",
+          "args": {
+            "title": "E2E suspect confirmed at 2 of 3",
+            "severity": "S3",
+            "expected": "Nothing wrong; the e2e verdict test scripts this suspect on Projects.",
+            "actual": "Scripted suspect A on Projects.",
+            "steps": "Sign in, open Projects in the sidebar.",
+            "symptom_check": "E2E check A: does Projects show the scripted symptom?",
+            "symptom_kind": "change"
+          }
+        },
+        {
+          "tool": "act",
+          "args": {
+            "instruction": "Open Members in the sidebar"
+          }
+        },
+        {
+          "tool": "report_suspect",
+          "args": {
+            "title": "E2E suspect that is not reproduced",
+            "severity": "S3",
+            "expected": "Nothing wrong; the e2e verdict test scripts this suspect on Members.",
+            "actual": "Scripted suspect B on Members.",
+            "steps": "Sign in, open Members in the sidebar.",
+            "symptom_check": "E2E check B: does Members show the scripted symptom?",
+            "symptom_kind": "change"
+          }
+        },
+        {
+          "tool": "act",
+          "args": {
+            "instruction": "Open Reports in the sidebar"
+          }
+        },
+        {
+          "tool": "report_suspect",
+          "args": {
+            "title": "E2E suspect on a path that breaks",
+            "severity": "S3",
+            "expected": "Nothing wrong; the e2e verdict test scripts this suspect on Reports.",
+            "actual": "Scripted suspect C on Reports.",
+            "steps": "Sign in, open Reports in the sidebar.",
+            "symptom_check": "E2E check C: does Reports show the scripted symptom?",
+            "symptom_kind": "change"
+          }
+        },
+        {
+          "tool": "recall",
+          "args": {}
+        }
+      ]
     }
   ]
 }

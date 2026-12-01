@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
-const PORT_VARS = ['ROVERQA_PORT', 'TASKBOARD_PORT', 'TASKBOARD_2_PORT', 'MOCK_VISION_PORT'];
+const PORT_VARS = ['ROVERQA_PORT', 'TASKBOARD_PORT', 'TASKBOARD_2_PORT', 'MOCK_VISION_PORT', 'FAKE_GITHUB_PORT'];
 const SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /** What run.sh sees after `source e2e/e2e.env; source e2e/slot.sh` for one slot. */
@@ -81,7 +81,11 @@ test('every published port in the e2e compose files comes from a slot variable',
     // `- "<bind>:<host port>:<container port>"`: the host port is the token right before the container port.
     for (const m of read(file).matchAll(/^\s*- "[^"]*?(\$\{[A-Z0-9_]+:-\d+\}|\d+):\d+"\s*$/gm)) {
       const hostPort = m[1];
-      assert.match(hostPort, /^\$\{(ROVERQA_PORT|TASKBOARD_PORT|TASKBOARD_2_PORT|MOCK_VISION_PORT):-\d+\}$/, `${file}: ${m[0].trim()}`);
+      assert.match(
+        hostPort,
+        /^\$\{(ROVERQA_PORT|TASKBOARD_PORT|TASKBOARD_2_PORT|MOCK_VISION_PORT|FAKE_GITHUB_PORT):-\d+\}$/,
+        `${file}: ${m[0].trim()}`,
+      );
       published++;
     }
   }

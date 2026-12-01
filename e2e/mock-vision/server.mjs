@@ -6,6 +6,14 @@
 //   Midscene's (a retried act) finds the scripted target again.
 // - The current screen is kept per client (each agent container has its own address and its own app), so several
 //   agents can run the script at once. POST /__reset sends every client back to the start screen.
+// - Locate calls on the full screenshot (a replay's located step) get the scripted bbox; on a crop (Midscene's
+//   deep-locate) the bbox mapped into that crop.
+// - Test-only programming (POST /__program, cleared by /__reset), for the verdict tests:
+//     {"symptoms": {"<question>": ["yes", "no", ...]}}  answers to the yes/no symptom question that contains
+//       <question>, one per call, the last one repeated; questions not programmed are answered "yes".
+//     {"broken": ["<target prompt>", ...]}  these targets can't be found or planned any more (a path that breaks).
+//     {"break_after": {"<target prompt>": N}}  the same, once N acts with that target have started since programming
+//       (discovery walks the path N times, every later replay finds it broken).
 // Run: node e2e/mock-vision/server.mjs [port]   (SCENARIO=<file> to use another scenario)
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -25,6 +33,15 @@ const state = (client) => {
   return s;
 };
 const stats = { calls: 0, describe: 0, plan: 0, grey_zone: 0, locate: 0, symptom: 0, other: 0, max_images: 0 };
+/** Programmed by the test (POST /__program): symptom answers per question, targets that can't be found. */
+let program = { symptoms: {}, broken: new Set(), breakAfter: new Map() };
+/** Symptom answers given per programmed question, in order (GET /__stats). */
+let asked = {};
+const isBroken = (targetPrompt) => {
+  const t = targetPrompt.toLowerCase();
+  const b = program.breakAfter.get(t);
+  return program.broken.has(t) || (b !== undefined && b.started >= b.after);
+};
 
 function countImages(v) {
   if (Array.isArray(v)) return v.reduce((n, x) => n + countImages(x), 0);
@@ -51,7 +68,18 @@ function plan(st, userText) {
   const lower = userText.toLowerCase();
   const act = scenario.acts.find((a) => lower.includes(a.match));
   if (!act) return '<planning>Nothing scripted for this instruction.</planning>\n<complete success="false">not scripted</complete>';
-  if (!st.active || st.active.id !== act.id) st.active = { id: act.id, next: 0 };
+  const starting = !st.active || st.active.id !== act.id;
+  if (starting && act.actions.some((a) => isBroken(a.target.prompt))) {
+    st.active = null;
+    return `<planning>The target is gone.</planning>\n<complete success="false">${act.id} broken by the test</complete>`;
+  }
+  if (starting) {
+    st.active = { id: act.id, next: 0 };
+    for (const a of act.actions) {
+      const b = program.breakAfter.get(a.target.prompt.toLowerCase());
+      if (b) b.started++;
+    }
+  }
   const a = act.actions[st.active.next];
   if (!a) {
     st.active = null;
@@ -64,13 +92,25 @@ function plan(st, userText) {
   return `<planning>Step ${st.active.next} of ${act.id}.</planning>\n<log>${a.type} ${a.target.prompt}</log>\n<action-type>${a.type}</action-type>\n<action-param-json>\n${JSON.stringify(param)}\n</action-param-json>`;
 }
 
-/** Size of the last full screenshot (planning calls), from the PNG header. */
+/** Width and height of the first image in a request (PNG or JPEG header), or null. */
+function imageSize(messages) {
+  const m = JSON.stringify(messages).match(/data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)/);
+  if (!m) return null;
+  const b = Buffer.from(m[2], 'base64');
+  if (m[1] === 'png') return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  for (let i = 2; i + 9 < b.length; ) {
+    if (b[i] !== 0xff) return null;
+    const marker = b[i + 1];
+    if (marker >= 0xc0 && marker <= 0xc3) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) };
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
+/** Size of the last full screenshot (planning calls). */
 let screen = { width: 1280, height: 720 };
 function rememberScreen(messages) {
-  const url = JSON.stringify(messages).match(/data:image\/png;base64,([A-Za-z0-9+/=]{40})/)?.[1];
-  if (!url) return;
-  const head = Buffer.from(url, 'base64');
-  screen = { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+  screen = imageSize(messages) ?? screen;
 }
 
 /** Midscene's search area around a first-pass rect (core 1.18 grounding/search-area: +100 px, at least 160000 px²). */
@@ -97,12 +137,16 @@ function searchArea(r) {
  * asks for the element inside that crop. The answer is the scripted bbox (0-1000 of the screen) mapped into the crop,
  * so the retry clicks the same element as the first try.
  */
-function midsceneLocate(prompt) {
+function midsceneLocate(prompt, messages) {
   const key = /## Output Format:\s*```json\s*\{\s*"(\w+)"/.exec(prompt)?.[1] ?? 'bbox';
   const wanted = /(?:Find|Tap): (.+)/.exec(prompt)?.[1]?.trim().toLowerCase() ?? '';
   const hit = scenario.acts.flatMap((a) => a.actions).find((a) => a.target && wanted.includes(a.target.prompt.toLowerCase()));
   if (!hit) return JSON.stringify({ [key]: [], error: `not scripted: ${wanted}` });
+  if (isBroken(hit.target.prompt)) return JSON.stringify({ [key]: [], error: `broken by the test: ${wanted}` });
   const [x1, y1, x2, y2] = hit.target.bbox;
+  // The whole screenshot (a replay locating a step's target): the scripted box as it is.
+  const size = imageSize(messages);
+  if (size && size.width === screen.width && size.height === screen.height) return JSON.stringify({ [key]: hit.target.bbox });
   const px = { left: (x1 * screen.width) / 1000, top: (y1 * screen.height) / 1000 };
   const r = { ...px, width: ((x2 - x1) * screen.width) / 1000, height: ((y2 - y1) * screen.height) / 1000 };
   const s = searchArea({ left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
@@ -131,11 +175,18 @@ function answer(st, body) {
   }
   if (prompt.includes('helps identify UI elements')) {
     stats.locate++;
-    return midsceneLocate(prompt);
+    return midsceneLocate(prompt, body.messages ?? []);
   }
   if (prompt.includes('Answer a yes/no question')) {
     stats.symptom++;
-    return '{"answer": "yes", "explanation": "Scripted answer."}';
+    const q = Object.keys(program.symptoms).find((k) => prompt.includes(k));
+    if (!q) return '{"answer": "yes", "explanation": "Scripted answer."}';
+    const list = program.symptoms[q];
+    asked[q] = asked[q] ?? [];
+    const n = asked[q].length;
+    const a = list[Math.min(n, list.length - 1)];
+    asked[q].push(a);
+    return JSON.stringify({ answer: a, explanation: `Programmed answer ${n + 1} for this question.` });
   }
   if (prompt.includes('action-type') || prompt.includes('<complete')) {
     stats.plan++;
@@ -157,11 +208,23 @@ createServer(async (req, res) => {
   }
   if (req.method === 'GET' && req.url === '/__stats') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ...stats, clients: Object.fromEntries([...clients].map(([k, v]) => [k, v.current])) }));
+    res.end(JSON.stringify({ ...stats, asked, clients: Object.fromEntries([...clients].map(([k, v]) => [k, v.current])) }));
     return;
   }
   if (req.method === 'POST' && req.url === '/__reset') {
     clients.clear();
+    program = { symptoms: {}, broken: new Set(), breakAfter: new Map() };
+    asked = {};
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/__program') {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const p = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    Object.assign(program.symptoms, p.symptoms ?? {});
+    for (const t of p.broken ?? []) program.broken.add(String(t).toLowerCase());
+    for (const [t, n] of Object.entries(p.break_after ?? {})) program.breakAfter.set(t.toLowerCase(), { after: Number(n), started: 0 });
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
     return;
   }

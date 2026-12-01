@@ -28,6 +28,17 @@ describe('control environment', () => {
     });
     expect(res.status).toBe(507);
   });
+
+  it('sends GitHub calls to ROVERQA_GITHUB_API_URL when set (the e2e fake GitHub), else to the option or api.github.com', () => {
+    t = testControl({ githubApiBase: undefined, env: { ROVERQA_GITHUB_API_URL: 'http://fake-github:8700' } });
+    expect(t.ctl.githubTokens.http().apiBase).toBe('http://fake-github:8700');
+    t.close();
+    t = testControl({ githubApiBase: undefined, env: {} });
+    expect(t.ctl.githubTokens.http().apiBase).toBe('https://api.github.com');
+    t.close();
+    t = testControl({ githubApiBase: 'http://127.0.0.1:9', env: { ROVERQA_GITHUB_API_URL: 'http://fake-github:8700' } });
+    expect(t.ctl.githubTokens.http().apiBase).toBe('http://127.0.0.1:9');
+  });
 });
 
 describe('Claude token check', () => {
