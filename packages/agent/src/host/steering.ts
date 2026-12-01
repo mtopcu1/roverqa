@@ -1,7 +1,7 @@
 // The steering loop's state on the agent side (spec §21.2): the shortlist the brain was shown, the target it picked
 // (and the claim control granted on it), the diversity brake, and when to offer the shortlist again. The session host
 // asks it before and after each act; routing, screenshots and the arrival checklist stay with the host.
-import type { McpToolInput, McpToolOutput, RpcResult, ShortlistTarget } from '@roverqa/shared';
+import { type McpToolInput, type McpToolOutput, type RpcResult, type ShortlistTarget, sameArea, screenNameArea } from '@roverqa/shared';
 import type { ControlLink } from './link.js';
 
 /** Push the shortlist into the act result after this many acts without a pick (the brain rarely asks itself). */
@@ -45,8 +45,6 @@ export interface PickResult {
 
 /** The shortlist as control answered it (or an empty one while control can't answer). */
 export type ShortlistAnswer = McpToolOutput<'shortlist'>;
-
-const norm = (v: string) => v.trim().toLowerCase().replace(/s$/, '');
 
 export class SteeringLoop {
   private shortlistState: { id: string; targets: ShortlistTarget[] } | null = null;
@@ -98,14 +96,14 @@ export class SteeringLoop {
     const has = (v: string | null | undefined) => !!v && v.length > 1 && text.includes(v.toLowerCase());
     return (
       targets.find((t) => has(t.element?.label)) ??
-      targets.find((t) => t.screen_id !== here.screenId && (has(t.area) || has(t.screen_name.split(' › ')[0])))
+      targets.find((t) => t.screen_id !== here.screenId && (has(t.area) || has(screenNameArea(t.screen_name))))
     );
   }
 
-  /** The agent is on a screen of the braked area. */
+  /** The agent is on a screen of the braked area (the map's area rule, `sameArea`). */
   inBrakedArea(here: Here): boolean {
     if (!this.brake || !here.screenName) return false;
-    return norm(here.screenName.split(' › ')[0] ?? '') === norm(this.brake.area);
+    return sameArea(screenNameArea(here.screenName), this.brake.area);
   }
 
   /**
@@ -118,7 +116,7 @@ export class SteeringLoop {
     if (!brake || !this.inBrakedArea(here) || this.hit(instruction, here)) return null;
     // Escape and Back are how an agent leaves a dialog or a record: never refused.
     if (/^\s*(press (the )?(escape|esc)\b|go back\b|navigate back\b|press back\b)/i.test(instruction)) return null;
-    const elsewhere = (this.unanswered ?? []).filter((t) => norm(t.area) !== norm(brake.area));
+    const elsewhere = (this.unanswered ?? []).filter((t) => !sameArea(t.area, brake.area));
     if (elsewhere.length === 0 || this.brakeRefusals >= MAX_BRAKE_REFUSALS) return null;
     this.brakeRefusals++;
     return brakeHint(brake, elsewhere);

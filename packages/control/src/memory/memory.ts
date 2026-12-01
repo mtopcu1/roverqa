@@ -1,5 +1,5 @@
 // Live memory queries for the agent's MCP tools (RPCs): recall, find_screen, route, claims.
-import type { FindingStatus, RpcParams, RpcResult, Screen } from '@roverqa/shared';
+import { areaBucket, type FindingStatus, type RpcParams, type RpcResult, type Screen, sameArea } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { cosine, type Embedder } from '../embedder/index.js';
 import type { MapEngine } from '../map/engine.js';
@@ -54,21 +54,25 @@ export class Memory {
     ).map(claimFromRow);
   }
 
-  /** Soft lease on an area (decision R2): renewed if this job holds it, refused if another job does. */
+  /**
+   * Soft lease on an area (decision R2): renewed if this job holds it, refused if another job does. Areas compare by
+   * the map rule (`sameArea`), so a claim on "Task" covers the "tasks" screens and blocks a claim on "tasks".
+   */
   acquireClaim(p: RpcParams<'claim.acquire'>): RpcResult<'claim.acquire'> {
     const job = this.jobOrThrow(p.job_id);
     if (!job.agent_id) throw new ControlError('conflict', `job ${p.job_id} has no agent`);
     const area = p.area.trim().toLowerCase();
     const now = this.now();
     const expires_at = new Date(this.clock.now().getTime() + this.settings.get().timeouts.claim_lease_ms).toISOString();
-    const held = this.activeClaims(job.project_id).find((c) => c.area === area);
+    const held = this.activeClaims(job.project_id).find((c) => sameArea(c.area, area));
     if (held && held.job_id !== p.job_id) return { claim_id: null, granted: false, held_by_other: true, expires_at: held.expires_at };
-    const screenIds = all<{ id: string }>(
+    const screenIds = all<{ id: string; key_area: string }>(
       this.db,
-      'SELECT id FROM screens WHERE project_id = ? AND key_area = ? ORDER BY id',
+      'SELECT id, key_area FROM screens WHERE project_id = ? ORDER BY id',
       job.project_id,
-      area,
-    ).map((r) => r.id);
+    )
+      .filter((r) => sameArea(r.key_area, area))
+      .map((r) => r.id);
     if (held) {
       this.db.prepare('UPDATE claims SET expires_at = ?, screen_ids_json = ? WHERE id = ?').run(expires_at, json(screenIds), held.id);
       return { claim_id: held.id, granted: true, held_by_other: false, expires_at };
@@ -94,6 +98,7 @@ export class Memory {
 
   // ------------------------------------------------------------------------------------------- recall
 
+  /** `claimedByOther` holds area buckets (`areaBucket`). */
   private summary(s: Screen, claimedByOther: Set<string>) {
     return {
       screen_id: s.id,
@@ -103,7 +108,7 @@ export class Memory {
       visits: s.visit_count,
       last_seen_at: s.last_seen_at,
       has_unseen_scroll: s.has_unseen_scroll,
-      claimed_by_other: claimedByOther.has(s.identity_key.area),
+      claimed_by_other: claimedByOther.has(areaBucket(s.identity_key.area)),
     };
   }
 
@@ -112,10 +117,10 @@ export class Memory {
     const projectId = job.project_id;
     const area = p.area?.trim().toLowerCase();
     const claims = this.activeClaims(projectId);
-    const otherAreas = new Set(claims.filter((c) => c.job_id !== p.job_id).map((c) => c.area));
+    const otherAreas = new Set(claims.filter((c) => c.job_id !== p.job_id).map((c) => areaBucket(c.area)));
     const all_ = this.map.screens(projectId);
     const screens = all_
-      .filter((s) => !area || s.identity_key.area === area)
+      .filter((s) => !area || sameArea(s.identity_key.area, area))
       .sort((a, b) => a.visit_count - b.visit_count || a.name.localeCompare(b.name))
       .map((s) => this.summary(s, otherAreas));
     const names = new Map(all_.map((s) => [s.id, s.name]));
@@ -125,7 +130,11 @@ export class Memory {
       projectId,
     )
       .filter(
-        (f) => !area || (JSON.parse(f.screen_ids_json) as string[]).some((id) => all_.find((s) => s.id === id)?.identity_key.area === area),
+        (f) =>
+          !area ||
+          (JSON.parse(f.screen_ids_json) as string[]).some((id) =>
+            sameArea(all_.find((s) => s.id === id)?.identity_key.area ?? null, area),
+          ),
       )
       .map((f) => ({ intent: f.intent as string, times_covered: f.times_covered as number }));
     const findings = all<Pick<RowOf<'findings'>, 'id' | 'title' | 'status' | 'screen_id'>>(
@@ -145,7 +154,7 @@ export class Memory {
     if (least.length > 0) suggestions.push(`Least visited: ${least.map((s) => `${s.name} (${s.visits}×)`).join(', ')}`);
     const unscrolled = screens.filter((s) => s.has_unseen_scroll).slice(0, 3);
     if (unscrolled.length > 0) suggestions.push(`Not scrolled to the end yet: ${unscrolled.map((s) => s.name).join(', ')}`);
-    const free = vocabulary.filter((a) => !otherAreas.has(a));
+    const free = vocabulary.filter((a) => !otherAreas.has(areaBucket(a)));
     if (otherAreas.size > 0 && free.length > 0) suggestions.push(`Areas nobody else is exploring: ${free.join(', ')}`);
     return {
       screens,
@@ -163,7 +172,7 @@ export class Memory {
   async findScreen(projectId: string, p: RpcParams<'memory.find_screen'>): Promise<RpcResult<'memory.find_screen'>> {
     const [q] = await this.embedder.embed([p.query]);
     const vecs = this.map.screenVectors(projectId);
-    const claims = new Set(this.activeClaims(projectId).map((c) => c.area));
+    const claims = new Set(this.activeClaims(projectId).map((c) => areaBucket(c.area)));
     const needle = p.query.toLowerCase();
     const scored = this.map.screens(projectId).map((s) => {
       const sims = (vecs.get(s.id) ?? []).map((v) => cosine(v, q!));

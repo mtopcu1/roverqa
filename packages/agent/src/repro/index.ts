@@ -2,10 +2,10 @@
 // normal JobRunner as a short mission ("reproduce this, then call done") on the same browser.
 import type { JobAssignment } from '@roverqa/shared';
 import { defaultResetApp } from '../app-reset.js';
+import type { BrowserPort } from '../hands/port.js';
 import type { ControlLink } from '../host/link.js';
 import type { JobResult, JobRunnerDeps } from '../job.js';
 import { JobRunner } from '../job.js';
-import type { Hands } from '../runtime/hands.js';
 import type { PayloadOf } from '../transport/outbox.js';
 import type { VisionOutageGuard } from '../vision/outage.js';
 import { runReproAnalysisJob } from './analysis.js';
@@ -53,7 +53,7 @@ export function quietLink(link: ControlLink, sessionIndex: { next: number }): Co
 export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean, adopt?: (r: JobRunner) => () => void): BrainRepro {
   const sessionIndex = { next: 1 };
   return {
-    async run(hands: Hands, plan) {
+    async run(hands: BrowserPort, plan) {
       const a = deps.assignment;
       const assignment: JobAssignment = {
         ...a,
@@ -91,7 +91,7 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean, adopt?
 }
 
 /** The same hands with close() as a no-op: the brain's JobRunner must not close the repro attempt's browser. */
-function keepOpen(h: Hands): Hands {
+function keepOpen(h: BrowserPort): BrowserPort {
   return new Proxy(h, {
     get(target, prop) {
       if (prop === 'close') return async () => {};
