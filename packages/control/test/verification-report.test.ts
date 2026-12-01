@@ -1,14 +1,16 @@
 // The verification report (docs/reference/findings.md#verification-boundary): one reading of a finding's
 // verification for every view. The issue and the repro PDF show the same path, and the issue's "Reproduced" row and
 // its flaky label count the round that confirmed the finding, never every attempt of every round.
-import type { Finding, ReproAttempt, ReproStep } from '@roverqa/shared';
+import type { Finding, ReproAttempt, ReproStep, VerifyReport } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { engineReport } from '../src/engine/verify-views.js';
 import { trimToStateChanges } from '../src/findings/repro-plan.js';
 import { confirmingRound, verificationReport } from '../src/findings/verification-report.js';
 import { emptyContext, FLAKY_LABEL, issueBody, issueLabels, issueView } from '../src/github/evidence.js';
 import { seedFixtures } from '../src/seed.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
+import { engineFixture } from './helpers/fake-engine.js';
 
 type T = ReturnType<typeof testControl>;
 let t: T;
@@ -57,6 +59,18 @@ describe('verificationReport: one view of a verification', () => {
     expect(instructions(r.path)).toEqual(instructions(trimToStateChanges(f.repro_path)));
     expect(instructions(issueView(f).repro_path)).toEqual(instructions(r.path));
     expect(actions(t.ctl.reproPdf.input(f).steps)).toEqual(printed(r.path));
+  });
+
+  it("an engine-verified finding shows a user's verified analysis when it is no longer than the engine's shortest steps", () => {
+    const f = t.ctl.findings.get('fnd_tb0001');
+    const short = f.repro_analysis!.short_path;
+    const step = (i: number): ReproStep => ({ ...short[0]!, trigger: false, instruction: `engine step ${i}` });
+    const r = engineFixture('verify-report') as VerifyReport;
+    const longer = { ...r, attempts: [], shortest_steps: [...short.map((_, i) => step(i)), step(99)] };
+    expect(instructions(engineReport(f, longer).path)).toEqual(instructions(short));
+    const shorter = { ...r, attempts: [], shortest_steps: [step(0)] };
+    expect(instructions(engineReport(f, shorter).path)).toEqual(['engine step 0']);
+    expect(instructions(engineReport({ ...f, repro_analysis: null }, longer).path)).toEqual(instructions(longer.shortest_steps));
   });
 
   it('a verified short path no longer than the recording is the path of both', () => {
