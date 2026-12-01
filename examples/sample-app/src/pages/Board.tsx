@@ -1,15 +1,52 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { api } from '../api.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { LabelChip } from '../components/LabelChip.tsx';
 import { TaskFormDialog } from '../components/TaskFormDialog.tsx';
 import { useData } from '../data.tsx';
 import { STATUSES } from '../shared/types.ts';
 import { useToast } from '../toast.tsx';
-import { formatDate, isOverdue } from '../util.ts';
+import { formatDate, isOverdue, plural } from '../util.ts';
+
+const TIPS = [
+  'Press ? to see all keyboard shortcuts.',
+  'Press / to jump to the search box from anywhere.',
+  'Reports can be exported as CSV or PDF.',
+  'Star the projects you use most on their project page.',
+];
+const TIP_MS = 10_000;
+
+/** Re-renders every `ms` milliseconds and returns the current time. */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(timer);
+  }, [ms]);
+  return now;
+}
+
+function ago(seconds: number): string {
+  return seconds < 60 ? `${seconds} s ago` : `${Math.floor(seconds / 60)} min ago`;
+}
+
+function TipsBanner() {
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setIndex((i) => (i + 1) % TIPS.length), TIP_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <aside className="tips" aria-label="Tip" aria-live="polite">
+      <strong>Tip:</strong> {TIPS[index]}
+    </aside>
+  );
+}
 
 export function Board() {
-  const { data } = useData();
+  const { data, syncedAt, removeTasks } = useData();
+  const now = useNow(1000);
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -25,6 +62,16 @@ export function Board() {
     );
   }
 
+  async function clearCompleted(projectId: string) {
+    try {
+      const { removed } = await api.clearCompleted(projectId);
+      removeTasks(removed);
+      toast(`Cleared ${plural(removed.length, 'completed task')}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not clear the completed tasks.', 'error');
+    }
+  }
+
   const columns = STATUSES.filter((s) => s.id !== 'done' || data.preferences.showDoneOnBoard);
   const tasks = data.tasks.filter((t) => t.projectId === project.id);
 
@@ -33,7 +80,9 @@ export function Board() {
       <div className="page-header">
         <div>
           <h1>{project.name}</h1>
-          <p className="muted">Board · {tasks.length} tasks</p>
+          <p className="muted">
+            Board · {tasks.length} tasks <span className="synced">· Updated {ago(Math.max(0, Math.round((now - syncedAt) / 1000)))}</span>
+          </p>
         </div>
         <div className="toolbar">
           <label className="inline-field">
@@ -51,14 +100,22 @@ export function Board() {
           </button>
         </div>
       </div>
+      <TipsBanner />
       <div className="board">
         {columns.map((col) => {
           const items = tasks.filter((t) => t.status === col.id);
           return (
             <section key={col.id} className="board-column" aria-label={col.name}>
-              <h2 className="column-title">
-                {col.name} <span className="count">{items.length}</span>
-              </h2>
+              <div className="column-head">
+                <h2 className="column-title">
+                  {col.name} <span className="count">{items.length}</span>
+                </h2>
+                {col.id === 'done' && items.length > 0 && (
+                  <button type="button" className="btn link small" onClick={() => clearCompleted(project.id)}>
+                    Clear completed
+                  </button>
+                )}
+              </div>
               {items.length === 0 && <p className="muted column-empty">Nothing here</p>}
               {items.map((t) => {
                 const assignee = data.members.find((m) => m.id === t.assigneeId);

@@ -19,6 +19,7 @@ export function Avatar({ member, size = 28 }: { member: Member | undefined | nul
       title={member.name}
     >
       {initials(member.name)}
+      {member.avatarUrl && <img className="avatar-photo" src={member.avatarUrl} alt={member.name} width={size} height={size} />}
     </span>
   );
 }

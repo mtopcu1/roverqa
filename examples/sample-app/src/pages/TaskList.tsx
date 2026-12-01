@@ -1,22 +1,48 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { api } from '../api.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { TaskFormDialog } from '../components/TaskFormDialog.tsx';
 import { useData } from '../data.tsx';
-import { STATUSES } from '../shared/types.ts';
+import { STATUSES, type Task } from '../shared/types.ts';
 import { useToast } from '../toast.tsx';
-import { formatDate, isOverdue, priorityName, statusName } from '../util.ts';
+import { formatDate, formatDateAs, isOverdue, priorityName, statusName } from '../util.ts';
 import { hasFilters, matchesFilters, paginate, readFilters, type TaskFilters } from './filters.ts';
 
+const SORT_KEYS: Record<string, (t: Task) => string> = {
+  title: (t) => t.title,
+  due: (t) => formatDate(t.dueDate),
+};
+
+function sortTasks(tasks: Task[], sort: string): Task[] {
+  const desc = sort.startsWith('-');
+  const key = SORT_KEYS[desc ? sort.slice(1) : sort];
+  if (!key) return tasks;
+  return [...tasks].sort((a, b) => key(a).localeCompare(key(b)) * (desc ? -1 : 1));
+}
+
+function SortButton({ column, label, sort, onSort }: { column: string; label: string; sort: string; onSort: (s: string) => void }) {
+  const active = sort === column || sort === `-${column}`;
+  const next = sort === column ? `-${column}` : column;
+  return (
+    <button type="button" className={active ? 'sort-btn active' : 'sort-btn'} onClick={() => onSort(next)}>
+      {label}
+      <span aria-hidden="true">{active ? (sort.startsWith('-') ? ' ↓' : ' ↑') : ''}</span>
+    </button>
+  );
+}
+
 export function TaskList() {
-  const { data } = useData();
+  const { data, upsertTask, removeTasks } = useData();
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
   const filters = readFilters(params);
-  const filtered = data.tasks.filter((t) => matchesFilters(t, filters));
-  const page = paginate(filtered, Number(params.get('page') ?? 1));
+  const query = params.get('q') ?? '';
+  const sort = params.get('sort') ?? '';
+  const filtered = data.tasks.filter((t) => matchesFilters(t, filters) && (!query || t.title.includes(query.trim())));
+  const page = paginate(sortTasks(filtered, sort), Number(params.get('page') ?? 1));
 
   function setFilter(key: keyof TaskFilters, value: string) {
     const next = new URLSearchParams(params);
@@ -33,7 +59,34 @@ export function TaskList() {
     setParams(next);
   }
 
+  function setParam(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    next.delete('page');
+    setParams(next, { replace: key === 'q' });
+  }
+
   const clearFilters = () => setParams(new URLSearchParams());
+
+  async function undoDelete(task: Task) {
+    try {
+      upsertTask(await api.restoreTask(task.id));
+      toast(`${task.key} restored`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not restore the task.', 'error');
+    }
+  }
+
+  async function deleteRow(task: Task) {
+    try {
+      await api.deleteTask(task.id);
+    } catch {
+      return;
+    }
+    removeTasks([task.id]);
+    toast('Task deleted', 'info', { label: 'Undo', onClick: () => void undoDelete(task) });
+  }
 
   return (
     <div className="page list-page">
@@ -49,6 +102,14 @@ export function TaskList() {
 
       <fieldset className="filter-bar">
         <legend className="sr-only">Filters</legend>
+        <input
+          type="search"
+          className="task-search"
+          aria-label="Search tasks"
+          placeholder="Search tasks…"
+          value={query}
+          onChange={(e) => setParam('q', e.target.value)}
+        />
         <select aria-label="Project" value={filters.project} onChange={(e) => setFilter('project', e.target.value)}>
           <option value="">All projects</option>
           {data.projects.map((p) => (
@@ -106,12 +167,16 @@ export function TaskList() {
               <thead>
                 <tr>
                   <th>Key</th>
-                  <th>Title</th>
+                  <th aria-sort={sort === 'title' ? 'ascending' : sort === '-title' ? 'descending' : undefined}>
+                    <SortButton column="title" label="Title" sort={sort} onSort={(s) => setParam('sort', s)} />
+                  </th>
                   <th>Project</th>
                   <th>Status</th>
                   <th>Priority</th>
                   <th>Assignee</th>
-                  <th>Due</th>
+                  <th aria-sort={sort === 'due' ? 'ascending' : sort === '-due' ? 'descending' : undefined}>
+                    <SortButton column="due" label="Due" sort={sort} onSort={(s) => setParam('sort', s)} />
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -120,8 +185,11 @@ export function TaskList() {
                   return (
                     <tr key={t.id}>
                       <td className="task-key">{t.key}</td>
-                      <td>
+                      <td className="title-cell">
                         <Link to={`/tasks/${t.id}`}>{t.title}</Link>
+                        <button type="button" className="btn small row-action" onClick={() => deleteRow(t)} aria-label={`Delete ${t.key}`}>
+                          Delete
+                        </button>
                       </td>
                       <td>{data.projects.find((p) => p.id === t.projectId)?.name}</td>
                       <td>
@@ -136,7 +204,9 @@ export function TaskList() {
                           {assignee?.name ?? 'Unassigned'}
                         </span>
                       </td>
-                      <td className={isOverdue(t, data.today) ? 'overdue' : ''}>{formatDate(t.dueDate)}</td>
+                      <td className={isOverdue(t, data.today) ? 'overdue' : ''}>
+                        {formatDateAs(t.dueDate, assignee?.dateFormat ?? data.me.dateFormat)}
+                      </td>
                     </tr>
                   );
                 })}
