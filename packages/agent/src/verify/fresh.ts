@@ -4,7 +4,7 @@
 //    A warm container (docs/app-modes.md#warm-containers) is such a container, booted before the job;
 // 3. none: the attempt can't run (`app_unavailable`), never on an app an earlier attempt changed.
 // A plan that asks for `restore` gets a reset: this agent restores no snapshots.
-import type { AppAssignment, FreshStartMethod } from '@roverqa/shared';
+import { type AppAssignment, errorMessage, type FreshStartMethod } from '@roverqa/shared';
 import { freshStart, type ResetFn } from '../app-reset.js';
 
 export type FreshApp = { ok: true; method: FreshStartMethod } | { ok: false; why: string };
@@ -38,7 +38,7 @@ export async function freshApp(o: FreshAppOptions): Promise<FreshApp> {
       ownAppUsed = o.ownApp;
       return { ok: true, method: 'reset' };
     } catch (e) {
-      return { ok: false, why: (e as Error).message.replace('the session did not start', 'the attempt did not start') };
+      return { ok: false, why: errorMessage(e).replace('the session did not start', 'the attempt did not start') };
     }
   }
   if (o.ownApp && !ownAppUsed) {

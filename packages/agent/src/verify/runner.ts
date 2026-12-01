@@ -8,7 +8,9 @@ import {
   errorMessage,
   GRACE_CHECK_MS,
   type ImageRef,
+  isKnownCondition,
   type JobAssignment,
+  type KnownVerifyCondition,
   type ReproPhase,
   type ReproStep,
   type UsageRecord,
@@ -88,18 +90,35 @@ export const NEAR_SLOW_SHARE = 0.75;
  * where it saw the screen replaced, or the other way round; a response just under the slow threshold).
  */
 export function nearMiss(conditions: Plan['conditions'], results: VerifyConditionResult[]): boolean {
-  const failed = results.flatMap((r, i) => (r.met === false ? [{ r, c: conditions[i]! }] : []));
+  const failed = results.flatMap((r, i) => {
+    const c = conditions[i];
+    return r.met === false && c ? [{ r, c }] : [];
+  });
   return (
     failed.length > 0 &&
     failed.every(({ r, c }) => {
       if (c.kind === 'before_after')
         return (r.measured === 'local' || r.measured === 'exit') && (c.outcome === 'local' || c.outcome === 'exit');
-      if (c.kind === 'response_time' && c.expect === 'slow_response' && typeof r.measured === 'number')
-        return r.measured >= NEAR_SLOW_SHARE * (c as { slow_response_ms: number }).slow_response_ms;
+      if (isKnownCondition(c) && c.kind === 'response_time' && c.expect === 'slow_response' && typeof r.measured === 'number')
+        return r.measured >= NEAR_SLOW_SHARE * c.slow_response_ms;
       return false;
     })
   );
 }
+
+/** The plan's first condition of a known kind. */
+function condition<K extends KnownVerifyCondition['kind']>(
+  conditions: VerifyCondition[],
+  kind: K,
+): Extract<KnownVerifyCondition, { kind: K }> | undefined {
+  return conditions.find((c): c is Extract<KnownVerifyCondition, { kind: K }> => isKnownCondition(c) && c.kind === kind);
+}
+
+/** An attempt's outcome before the shared fields are added. */
+type Verdict = Pick<VerifyAttempt, 'outcome' | 'reason_code' | 'reason'> & {
+  conditions?: VerifyConditionResult[];
+  near_miss?: boolean;
+};
 
 export class VerifyRunner {
   private readonly plan: Plan;
@@ -112,7 +131,9 @@ export class VerifyRunner {
 
   constructor(private readonly d: VerifyDeps) {
     this.plan = d.assignment.verify.plan;
-    this.strategy = this.plan.strategies[d.assignment.verify.strategy]!;
+    const strategy = this.plan.strategies[d.assignment.verify.strategy];
+    if (!strategy) throw new Error(`the plan has no strategy ${d.assignment.verify.strategy}`);
+    this.strategy = strategy;
   }
 
   private log(m: string): void {
@@ -265,9 +286,7 @@ export class VerifyRunner {
   /** The trigger: its steps, the last one measured; then a second click when the plan asks for one. */
   private async trigger(h: Driver, start: Shot, proven: boolean): Promise<Omit<TriggerEvidence, 'pair'> & { loadBefore: number }> {
     const steps = this.plan.trigger.steps;
-    const rt = this.plan.conditions.find((c) => c.kind === 'response_time') as
-      | Extract<VerifyCondition, { kind: 'response_time' }>
-      | undefined;
+    const rt = condition(this.plan.conditions, 'response_time');
     let before = start;
     for (const [i, s] of steps.slice(0, -1).entries()) {
       const r = await this.input(h, s, true);
@@ -275,7 +294,8 @@ export class VerifyRunner {
       const after = await h.waitForScreen(before.png, null);
       before = (await this.fact(h, before, after, null)) ?? after;
     }
-    const last = steps[steps.length - 1]!;
+    const last = steps.at(-1);
+    if (!last) throw new Stop('path_broken', 'the trigger has no steps');
     const loadBefore = this.load();
     const r = await this.input(h, last, true);
     if ('error' in r) {
@@ -311,7 +331,7 @@ export class VerifyRunner {
 
   /** The first action pair's second action, right after the trigger. */
   private async pair(h: Driver, after: Shot): Promise<TriggerEvidence['pair']> {
-    const c = this.plan.conditions.find((x) => x.kind === 'action_pair') as Extract<VerifyCondition, { kind: 'action_pair' }> | undefined;
+    const c = condition(this.plan.conditions, 'action_pair');
     if (!c) return undefined;
     let before = after;
     for (const [i, s] of c.second.entries()) {
@@ -325,8 +345,38 @@ export class VerifyRunner {
   }
 
   private stepCount(): number {
-    const pair = this.plan.conditions.find((x) => x.kind === 'action_pair') as { second: ReproStep[] } | undefined;
+    const pair = condition(this.plan.conditions, 'action_pair');
     return this.plan.setup.length + this.strategy.path.length + this.plan.trigger.steps.length + (pair?.second.length ?? 0);
+  }
+
+  /** The attempt's outcome from what the agent measured on its conditions. */
+  private verdict(h: Driver, conditions: VerifyConditionResult[], load: number): Verdict {
+    const met = conditions.map((c) => c.met);
+    if (met.includes(false)) {
+      const typed = h.takeTypedMismatches();
+      if (typed.length)
+        return { outcome: 'inconclusive', reason_code: 'path_broken', reason: `a typed value did not stick: ${typed[0]}`, conditions };
+      return {
+        outcome: 'not_reproduced',
+        reason_code: null,
+        reason: null,
+        conditions,
+        near_miss: nearMiss(this.plan.conditions, conditions),
+      };
+    }
+    if (met.every((m) => m === true)) {
+      const limit = this.plan.limits.max_host_load;
+      if (limit !== null && load > limit)
+        return {
+          outcome: 'inconclusive',
+          reason_code: 'host_busy',
+          reason: `host busy (load ${load.toFixed(2)} per CPU, limit ${limit})`,
+          conditions,
+        };
+      return { outcome: 'reproduced', reason_code: null, reason: null, conditions };
+    }
+    const open = conditions.filter((c) => c.met === null).map((c) => `${c.kind}: ${c.detail ?? 'not decided'}`);
+    return { outcome: 'inconclusive', reason_code: 'error', reason: `not decided on the agent: ${open.join('; ')}`, conditions };
   }
 
   async attempt(index: number): Promise<VerifyAttempt> {
@@ -339,9 +389,7 @@ export class VerifyRunner {
     let before: ImageRef | null = null;
     let after: ImageRef | null = null;
     let load: number | null = null;
-    const out = (
-      p: Pick<VerifyAttempt, 'outcome' | 'reason_code' | 'reason'> & { conditions?: VerifyConditionResult[]; near_miss?: boolean },
-    ): VerifyAttempt => ({
+    const out = (p: Verdict): VerifyAttempt => ({
       plan_id: this.plan.id,
       finding_id: this.plan.finding_id,
       job_id: a.job.id,
@@ -402,37 +450,7 @@ export class VerifyRunner {
         }),
         this.ask,
       );
-      const met = conditions.map((c) => c.met);
-      if (met.includes(false)) {
-        const typed = h.takeTypedMismatches();
-        if (typed.length)
-          return out({
-            outcome: 'inconclusive',
-            reason_code: 'path_broken',
-            reason: `a typed value did not stick: ${typed[0]}`,
-            conditions,
-          });
-        return out({
-          outcome: 'not_reproduced',
-          reason_code: null,
-          reason: null,
-          conditions,
-          near_miss: nearMiss(this.plan.conditions, conditions),
-        });
-      }
-      if (met.every((m) => m === true)) {
-        const limit = this.plan.limits.max_host_load;
-        if (limit !== null && load > limit)
-          return out({
-            outcome: 'inconclusive',
-            reason_code: 'host_busy',
-            reason: `host busy (load ${load.toFixed(2)} per CPU, limit ${limit})`,
-            conditions,
-          });
-        return out({ outcome: 'reproduced', reason_code: null, reason: null, conditions });
-      }
-      const open = conditions.filter((c) => c.met === null).map((c) => `${c.kind}: ${c.detail ?? 'not decided'}`);
-      return out({ outcome: 'inconclusive', reason_code: 'error', reason: `not decided on the agent: ${open.join('; ')}`, conditions });
+      return out(this.verdict(h, conditions, load));
     } catch (e) {
       if (e instanceof Stop) return stop(e.code, e.message);
       return stop('error', errorMessage(e));
