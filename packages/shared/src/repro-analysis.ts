@@ -76,7 +76,7 @@ export const AnalysisStep = named(
     scroll_after: ScrollState.nullable(),
     /** The act-outcome check: exit (navigated), local (changed in place), inert (nothing changed). */
     outcome: z.enum(['exit', 'local', 'inert']).nullable(),
-    result: z.object({ status: z.enum(['ok', 'failed', 'partial']), summary: z.string().nullable() }),
+    result: z.object({ status: z.enum(['ok', 'failed', 'partial', 'infra_error']), summary: z.string().nullable() }),
   }),
 );
 export type AnalysisStep = z.infer<typeof AnalysisStep>;

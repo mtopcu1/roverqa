@@ -62,14 +62,17 @@ export type HealthStatus = z.infer<typeof HealthStatus>;
 
 export const HealthCheckKind = named(
   'HealthCheckKind',
-  z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder', 'engine']),
+  z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder', 'engine', 'queue']),
 );
 export type HealthCheckKind = z.infer<typeof HealthCheckKind>;
 
 export const HealthCheck = named(
   'HealthCheck',
   z.object({
-    /** Stable id: `control`, `agents`, `brain`, `embedder`, `vision:<endpoint id>`, `target:<project id>`, `github:<project id>`. */
+    /**
+     * Stable id: `control`, `agents`, `brain`, `embedder`, `vision:<endpoint id>`, `target:<project id>`,
+     * `github:<project id>`, `queue` (runs whose queue is held after a budget or auth refusal).
+     */
     id: z.string().min(1),
     kind: HealthCheckKind,
     /** Row title, e.g. `Vision · vLLM`. */

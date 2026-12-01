@@ -28,6 +28,7 @@ const ENDPOINT: VisionEndpoint = {
   fallback_endpoint_id: null,
   request_timeout_ms: 180_000,
   keep_warm: true,
+  min_balance_usd: 1,
 };
 
 function stubApi(rejected: FieldError[]): Api {

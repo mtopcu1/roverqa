@@ -45,6 +45,7 @@ const newEndpoint = (n: number): VisionEndpoint => ({
   fallback_endpoint_id: null,
   request_timeout_ms: 180_000,
   keep_warm: true,
+  min_balance_usd: 1,
 });
 
 /** Editor for one endpoint (`endpointId` null = a new one), in Settings, Health and the setup wizard. */
