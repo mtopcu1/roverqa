@@ -48,6 +48,8 @@ export const FATAL_WAIT_MS = 60_000;
  * the job's agent token. The pull goes on, so the next start finds the image.
  */
 export const START_DEADLINE_MS = 150_000;
+/** A job that waits for a booting warm container stops waiting this long (at most a fifth of it) before its start deadline, to start cold. */
+export const WARM_WAIT_MARGIN_MS = 30_000;
 const STOP_SLACK_MS = 30_000;
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
@@ -630,6 +632,7 @@ export class Supervisor {
 
   private async statusOnce(): Promise<void> {
     if (!this.live || !this.config) return;
+    const listedAt = this.clock();
     const snap = await this.snapshot();
     for (const e of snap.exited) {
       if (this.exits.has(e.container_id)) continue;
@@ -645,7 +648,7 @@ export class Supervisor {
       this.exits.sent(e.container_id, this.seq);
       this.log('info', 'agent container exited', { job_id: e.job_id, exit_code: e.exit_code });
     }
-    if (snap.docker.reachable) void this.warm.sync(snap.containers);
+    if (snap.docker.reachable) void this.warm.sync(snap.containers, listedAt);
     if (!this.send('host.status', { resources: snap.resources, docker: snap.docker, containers: this.unreported(snap.containers) })) return;
     // Remove only what control confirmed. A container Docker can't remove now is retried with the next status.
     await this.exits.removeConfirmed(
@@ -775,15 +778,29 @@ export class Supervisor {
         await this.o.docker.remove(name); // a leftover with the same name (retry of the same job)
         this.warmNetwork = network;
         const launch = { agent_token: a.agent_token, agent_name: a.agent_name, control_url: this.spec().controlUrl, env: a.env };
-        const got = await this.warm.start({ image: p.image, env: a.env }, a.job_id, launch, async () => {
+        // A job may wait for a booting warm container, but control hears back before its start deadline.
+        const deadline = this.o.startDeadlineMs ?? START_DEADLINE_MS;
+        const left = deadline - (Date.now() - received) - Math.min(WARM_WAIT_MARGIN_MS, deadline / 5);
+        const cold = async () => {
           id = await this.o.docker.create(name, agentSpec(this.spec(network), p.image, a));
           await this.o.docker.start(id);
           return id;
-        });
+        };
+        const got = await this.warm.start({ image: p.image, env: a.env }, a.job_id, launch, cold, Math.min(left, this.warm.readyTimeoutMs));
         id = got.id;
         this.watchExit(id, a.job_id);
         results.push({ job_id: a.job_id, container_id: id, error: null });
-        this.log('info', 'agent container started', { job_id: a.job_id, container_id: id.slice(0, 12), warm: got.warm });
+        const stats = this.warm.stats();
+        this.log('info', 'agent container started', {
+          job_id: a.job_id,
+          container_id: id.slice(0, 12),
+          warm: got.warm,
+          hit: got.hit,
+          claim_ms: got.claim_ms,
+          warm_hit_rate: stats.warm_hit_rate,
+          booting_rate: stats.booting_rate,
+          claim_p95_ms: stats.claim_ms?.p95 ?? null,
+        });
       } catch (e) {
         if (id) await this.o.docker.remove(id).catch(() => {});
         const p = dockerProblem(e);

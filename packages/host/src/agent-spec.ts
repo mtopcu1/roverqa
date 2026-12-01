@@ -1,7 +1,7 @@
 // The container specs the supervisor creates: a job's agent container, and a warm one (warm.ts) that waits for a job.
 import { type AgentLaunch, HOST_CONTAINER_LABELS } from '@roverqa/shared';
 import type { CreateContainer } from './docker.js';
-import { LAUNCH_FILE, WARM_LABEL, type WarmProfile } from './warm.js';
+import { LAUNCH_FILE, WARM_LABEL, WARM_READY_FILE, type WarmProfile } from './warm.js';
 
 export interface SpecContext {
   hostId: string;
@@ -45,7 +45,8 @@ export function agentSpec(c: SpecContext, image: string, a: AgentLaunch): Create
 
 /**
  * A warm container: the project's env, no job and no token yet. `roverqa-agent warm` waits for the launch file a job
- * writes into it. ROVERQA_AGENT_TOKEN is a placeholder so the entrypoint doesn't wait for a token file.
+ * writes into it, and writes ROVERQA_WARM_READY_FILE once it waits (the pool's readiness check). ROVERQA_AGENT_TOKEN is
+ * a placeholder so the entrypoint doesn't wait for a token file.
  */
 export function warmSpec(c: SpecContext, p: WarmProfile, key: string): CreateContainer {
   return {
@@ -56,6 +57,7 @@ export function warmSpec(c: SpecContext, p: WarmProfile, key: string): CreateCon
       `ROVERQA_CONTROL_URL=${c.controlUrl}`,
       'ROVERQA_AGENT_TOKEN=warm-waiting-for-launch',
       `ROVERQA_LAUNCH_FILE=${LAUNCH_FILE}`,
+      `ROVERQA_WARM_READY_FILE=${WARM_READY_FILE}`,
     ],
     Labels: { ...labels(c), [WARM_LABEL]: key },
     HostConfig: agentHostConfig(c.shmMb, c.network),

@@ -125,6 +125,7 @@ flowchart LR
 - **Single use.** A job takes the oldest one. Once the job ends, the container goes like any job container: reported, then removed. It is never handed to a second job.
 - **Free slots only.** Warm containers count against the host's max agents. A job that needs the slot of a warm container gets it: the warm container of the project used longest ago is removed. While a host drains, its warm containers are removed.
 - **Listed.** **Settings → Agents & hosts** shows warm containers among the host's containers, without a job.
+- **Ready only.** A job takes a warm container only once its app answered and its agent waits. While one is still booting, the job waits for it; with none booting, it starts cold.
 - **Cold when there is none.** A job with no warm container of its project, or whose warm container no longer runs, starts cold as before.
 
 What "warm" means depends on where the app runs:
@@ -163,6 +164,8 @@ What "warm" means depends on where the app runs:
 | Problem | Fix |
 |---|---|
 | The supervisor logs `warm containers keep failing for this project` | Three warm containers of the project ended before a job took them. Check that the app starts in the image: `docker logs` of the last `roverqa-warm-…` container. An agent image older than the supervisor doesn't know `warm` yet: update the image, or set `ROVERQA_WARM_APPS=0`. Jobs of that project start cold until the supervisor restarts |
+| The supervisor logs `"hit":"booting"` for most jobs | Jobs come before their warm container is ready, so they wait for its boot. Raise `ROVERQA_WARM_APPS`, or free slots for warm containers |
+| A warm container is removed with `it was not ready within 180 s` | Its agent never wrote its ready file or logged `warm: waiting for a job`. Check the app starts (`docker logs` of the container). With `ROVERQA_LOG_LEVEL=warn` in the project's env, update the agent image |
 | No warm container appears | Warm containers only take free slots: with every slot used by jobs there is none. They also come only after the first job of a project on this host |
 | A verification attempt ends `app_unavailable` | The app has no reset, and the container used its own app already. Set a reset URL or command for the app ([fresh start](#fresh-start)) |
 
