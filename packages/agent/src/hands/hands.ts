@@ -150,7 +150,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   }
 
   private performer(): (a: ReplayAction) => Promise<void> {
-    const port = this.d.port as CredentialHands<P> & Partial<Pick<ReplayDriver, 'perform'>>;
+    const port: BrowserPort & Partial<Pick<ReplayDriver, 'perform'>> = this.d.port;
     if (typeof port.perform !== 'function') throw new Error('these hands cannot replay recorded actions (no browser page)');
     return port.perform.bind(port);
   }
