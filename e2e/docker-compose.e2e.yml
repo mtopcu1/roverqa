@@ -1,6 +1,8 @@
 # E2E override for deploy/docker-compose.yml: no network, no model, no Claude.
 # - control uses the deterministic hash embedder (no model download),
 # - a mock vision endpoint answers from e2e/scenario.json,
+# - a fake GitHub (e2e/fake-github/server.mjs) takes the issues control files; its port is published so the test can
+#   read them (GET /__issues). Control reaches it through ROVERQA_GITHUB_API_URL,
 # - the agent's brain is e2e/fake-brain/claude.mjs (a scripted MCP caller),
 # - the test starts the run itself (after subscribing to the live feed),
 # - two agents (deploy/two-agents.yml), each with its own TaskBoard; the mock vision keeps one script state per agent.
@@ -13,6 +15,10 @@ services:
   control:
     environment:
       ROVERQA_EMBEDDER: hash
+      ROVERQA_GITHUB_API_URL: http://fake-github:8700
+    depends_on:
+      fake-github:
+        condition: service_healthy
 
   taskboard:
     image: ${ROVERQA_IMAGE_PREFIX:?run e2e/run.sh}/taskboard-sample:dev
@@ -33,6 +39,21 @@ services:
       - ../e2e:/e2e:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  fake-github:
+    image: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    command: ["node", "/e2e/fake-github/server.mjs", "8700"]
+    environment:
+      FAKE_GITHUB_LOG: "1"
+    ports:
+      - "127.0.0.1:${FAKE_GITHUB_PORT:-18070}:8700"
+    volumes:
+      - ../e2e:/e2e:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8700/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 2s
       timeout: 3s
       retries: 15
