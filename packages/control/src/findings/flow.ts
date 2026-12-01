@@ -29,7 +29,7 @@ import type { EventBus } from '../events.js';
 import { CREATE_ISSUE_BUTTON, GITHUB_SETTINGS } from '../github/errors.js';
 import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
-import type { Memory } from '../memory/memory.js';
+import type { MapLookups } from '../map/provider.js';
 import type { JobQueue } from '../runs/job-queue.js';
 import { findingFromRow } from '../store/findings.js';
 import type { RawStore } from '../store/raw.js';
@@ -41,7 +41,7 @@ import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { replayVerdict } from './replay-verdict.js';
-import { backfillSelection, type ReproLayers } from './repro-layers.js';
+import { backfillSelection, type ReproLayers, type ReproMap } from './repro-layers.js';
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 import { confirmNeed } from './timing.js';
 import { LayeredVerification, layeredVerification, type VerificationEngine, type VerificationEngineFactory } from './verification.js';
@@ -60,7 +60,8 @@ export interface FlowDeps {
   bus: EventBus;
   store: RawStore;
   findings: Findings;
-  memory: Pick<Memory, 'route'>;
+  /** The map: routes for repro paths, and the screens dedupe, issues and the repro analysis name. */
+  map: ReproMap & Pick<MapLookups, 'screensWithKey'>;
   embedder: Embedder;
   policy: () => FindingsPolicy;
   filer: IssueFiler;
@@ -118,14 +119,14 @@ export class FindingsPipeline implements FindingsFlow {
   private handlingErrors = new Map<string, string>();
 
   constructor(private readonly d: FlowDeps) {
-    this.dedupe = new Dedupe(d.db, d.embedder);
+    this.dedupe = new Dedupe(d.db, d.map, d.embedder);
     this.engine = (d.engine ?? layeredVerification)({
       db: d.db,
       clock: d.clock,
       bus: d.bus,
       store: d.store,
       findings: d.findings,
-      memory: d.memory,
+      map: d.map,
       policy: d.policy,
       jobs: d.jobs,
       ...(d.log ? { log: d.log } : {}),
@@ -319,7 +320,7 @@ export class FindingsPipeline implements FindingsFlow {
     this.watch(finding.project_id);
     let f = finding;
     if (f.repro_path.length === 0) {
-      let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.memory, phashLookup(this.d.db));
+      let path = buildReproPath(sessionSteps(this.d.db, f.reported_session_id, f.reported_step_id), this.d.map, phashLookup(this.d.map));
       if (path.length === 0)
         path = [
           {
@@ -566,7 +567,10 @@ export class FindingsPipeline implements FindingsFlow {
     const project: ProjectConfig = this.d.store.project(f.project_id);
     // The filer shows the engine's report: the verified short path when there is one, else only the steps that
     // changed something (F16), and the round that confirmed the finding.
-    const link = await this.d.filer.file(project, f, note, { ...issueContext(this.d.db, project, f), report: this.engine.report(f) });
+    const link = await this.d.filer.file(project, f, note, {
+      ...issueContext(this.d.db, this.d.map, project, f),
+      report: this.engine.report(f),
+    });
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
   }
@@ -577,7 +581,10 @@ export class FindingsPipeline implements FindingsFlow {
     if (f.status !== 'filed' || !f.issue) return;
     const project = this.d.store.project(f.project_id);
     if (!project.github) return;
-    const link = await this.d.filer.updateRepro(project, f, { ...issueContext(this.d.db, project, f), report: this.engine.report(f) });
+    const link = await this.d.filer.updateRepro(project, f, {
+      ...issueContext(this.d.db, this.d.map, project, f),
+      report: this.engine.report(f),
+    });
     if (link) this.f.patch(id, { issue: link });
   }
 

@@ -15,6 +15,7 @@ import {
 
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
+import type { MapLookups } from '../map/provider.js';
 import { findingFromRow } from '../store/findings.js';
 import { json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -75,6 +76,8 @@ export class Findings {
     private db: Db,
     private clock: Clock,
     private bus: EventBus,
+    /** The map: the identity key of a suspect's screen (its dedupe key). */
+    private map: Pick<MapLookups, 'screensById'>,
     public flow: FindingsFlow = noopFindingsFlow,
   ) {}
 
@@ -91,14 +94,7 @@ export class Findings {
   /** Store a suspect (idempotent by finding id). */
   async storeSuspect(s: SuspectReport): Promise<Finding> {
     if (one(this.db, 'SELECT 1 FROM findings WHERE id = ?', s.finding_id)) return this.get(s.finding_id);
-    const screen = s.screen_id
-      ? one<Pick<RowOf<'screens'>, 'key_area' | 'key_kind' | 'key_overlay'>>(
-          this.db,
-          'SELECT key_area, key_kind, key_overlay FROM screens WHERE id = ?',
-          s.screen_id,
-        )
-      : undefined;
-    const key = screen ? { area: screen.key_area, kind: screen.key_kind, overlay: screen.key_overlay } : null;
+    const key = s.screen_id ? (this.map.screensById([s.screen_id]).get(s.screen_id)?.identity_key ?? null) : null;
     // Suspect gate (spec §22): only a verified act plus a passed symptom check makes a suspect.
     const gate = evaluateGate(s.gate);
     const status: FindingStatus = gate.passed ? 'suspect' : 'rejected_at_gate';

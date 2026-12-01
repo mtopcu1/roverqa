@@ -25,7 +25,7 @@ import { assignmentRefs } from '../credentials/outbox.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
-import type { Memory } from '../memory/memory.js';
+import type { MapProvider } from '../map/provider.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
 import { agentFromRow, all, jobFromRow, one, type RowOf } from '../store/rows.js';
@@ -112,7 +112,8 @@ export class Runs {
     private store: RawStore,
     private settings: SettingsStore,
     private secrets: SecretStore,
-    private memory: Memory,
+    /** The map: area claims, the session briefing (recall, steering brief), run coverage. */
+    private map: Pick<MapProvider, 'releaseJobClaims' | 'recall' | 'brief' | 'sessionCoverage'>,
     /** Records a dispatch pass that throws; null: the throw escapes (unit tests). */
     periodic: Pick<PeriodicTasks, 'wrap'> | null = null,
   ) {
@@ -158,7 +159,7 @@ export class Runs {
     })();
     this.emitJob(ended);
     this.placer?.release(job.id);
-    this.memory.releaseJobClaims(job.id);
+    this.map.releaseJobClaims(job.id);
     if (job.agent_id) this.emitAgent(job.agent_id);
     if (job.run_id) this.finishRunIfDone(job.run_id);
     return ended;
@@ -611,7 +612,7 @@ export class Runs {
   /** Session briefing snapshot from memory (spec §6.2a). Steering refinements are W2. */
   briefing(job: Job, persona: Persona): SessionBriefing {
     const project = this.store.project(job.project_id);
-    const recall = this.memory.recall({ job_id: job.id });
+    const recall = this.map.recall({ job_id: job.id });
     const mode = job.mode as Mode | null;
     return {
       project_name: project.name,
@@ -627,7 +628,7 @@ export class Runs {
       vocabulary: recall.vocabulary,
       credential_refs: this.secrets.list(job.project_id).map((c) => `{{cred:${c.name}}}`),
       // Steering brief (spec §21.10): known areas, gaps, open suspects, other agents' targets.
-      ...this.memory.steering.brief(job.id),
+      ...this.map.brief(job.id),
     };
   }
 
@@ -820,25 +821,7 @@ export class Runs {
       runId,
     ).map((r) => r.id);
     const inSessions = `(${sessions.map(() => '?').join(',') || "''"})`;
-    const visited = one<{ n: number }>(
-      this.db,
-      `SELECT COUNT(DISTINCT m.screen_id) AS n FROM observations o JOIN screen_members m ON m.observation_id = o.id WHERE o.session_id IN ${inSessions}`,
-      ...sessions,
-    )!.n;
-    const discovered = one<{ n: number }>(
-      this.db,
-      `SELECT COUNT(*) AS n FROM screens s JOIN observations o ON o.id = s.canonical_observation_id WHERE o.session_id IN ${inSessions}`,
-      ...sessions,
-    )!.n;
-    // Flows of the run's project that name one of its sessions.
-    const flows = one<{ n: number }>(
-      this.db,
-      `SELECT COUNT(*) AS n FROM flows f
-        WHERE f.project_id = (SELECT project_id FROM runs WHERE id = ?)
-          AND EXISTS (SELECT 1 FROM json_each(f.session_ids_json) s WHERE s.value IN ${inSessions})`,
-      runId,
-      ...sessions,
-    )!.n;
+    const { visited, discovered, flows } = this.map.sessionCoverage(this.store.run(runId).project_id, sessions);
     const steps = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM steps WHERE run_id = ?', runId)!.n;
     const findings = one<{ n: number }>(
       this.db,
