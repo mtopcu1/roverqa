@@ -117,3 +117,66 @@ describe('one job per app', () => {
     expect(s.ctl.store.job(waiting.id)).toMatchObject({ status: 'assigned', app_instance: { id: 'app-1' } });
   });
 });
+
+describe('verification bursts', () => {
+  /** Two free agents, a slot kept for verification, a discovery job and `n` queued repro jobs. */
+  function burst(verification_burst: number, n = 6) {
+    const s = setup();
+    appPerAgent(s.ctl);
+    s.ctl.store.putProject({ ...s.ctl.store.project(P), reserve_verification_slots: 1, verification_burst });
+    s.ctl.runs.reproAssignment = () => ({ repro: null, repro_analysis: null, verify: null }) as never;
+    s.agent('agt_a');
+    s.agent('agt_b');
+    for (let i = 1; i <= n; i++)
+      s.ctl.store.putJob({
+        id: `job_repro${String(i).padStart(4, '0')}`,
+        project_id: P,
+        run_id: null,
+        kind: 'repro',
+        persona_id: 'per_explorer',
+        mode: null,
+        finding_id: null,
+        agent_id: null,
+        status: 'queued',
+        created_at: s.clock.now().toISOString(),
+        started_at: null,
+        ended_at: null,
+        outcome_summary: null,
+      });
+    // Starting the run runs the dispatcher: the queued verification takes both slots first.
+    const run = s.start({ kind: 'discovery', end: { kind: 'manual' } });
+    const discovery = s.ctl.store.jobsOfRun(run.id)[0]!;
+    /** Ends the job an agent holds, then runs the dispatcher; returns the agent's next job. */
+    const finish = (agentId: string) => {
+      s.ctl.runs.onJobStatus(agentId, s.ctl.store.agent(agentId)!.current_job_id!, 'completed', null);
+      s.ctl.runs.tick();
+      return s.ctl.store.job(s.ctl.store.agent(agentId)!.current_job_id!);
+    };
+    return { s, discovery, finish };
+  }
+
+  it('after verification_burst verification jobs in a row, a waiting discovery job takes the next free slot, reserved or not', () => {
+    const { s, discovery, finish } = burst(3);
+    s.ctl.runs.tick();
+    // Verification goes first: both slots, and the discovery job waits (the last free slot is kept anyway).
+    expect(s.ctl.store.job(discovery.id).status).toBe('queued');
+    expect(finish('agt_a').kind).toBe('repro');
+    // The third verification job in a row: the burst is used up.
+    expect(s.ctl.store.job(discovery.id).status).toBe('queued');
+    expect(finish('agt_b')).toMatchObject({ id: discovery.id, status: 'assigned' });
+    // The streak starts again: verification goes first once more.
+    expect(finish('agt_a').kind).toBe('repro');
+  });
+
+  it('verification_burst 0: verification always goes first', () => {
+    const { s, discovery, finish } = burst(0);
+    s.ctl.runs.tick();
+    for (let i = 0; i < 4; i++) expect(finish(i % 2 ? 'agt_b' : 'agt_a').kind).toBe('repro');
+    expect(s.ctl.store.job(discovery.id).status).toBe('queued');
+  });
+
+  it('defaults to 3', () => {
+    const s = setup();
+    expect(s.ctl.store.project(P).verification_burst).toBe(3);
+  });
+});

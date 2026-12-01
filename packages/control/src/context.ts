@@ -291,7 +291,7 @@ export class Control {
     this.runs.onRunEnded = (id) => this.snapshotRunMetrics(id);
     this.usage.onChange = (what) => this.onUsage(what);
     this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
-    this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log);
+    this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log, this.store);
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
