@@ -1,0 +1,254 @@
+// Control's engine client: hello and version negotiation (again after the engine forgets it), the bearer token from
+// token_ref read per call, timeouts, retries with backoff on network errors / 429 / 5xx only, the circuit breaker,
+// and answers checked against the contract. A fake engine served through fetch; no sockets.
+import type { EngineSettings } from '@roverqa/shared';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { EngineCallError, EngineClient, type EngineClientOptions } from '../src/engine/client.js';
+import { ManualClock } from '../src/util/clock.js';
+import { FakeEngine, sampleFact } from './helpers/fake-engine.js';
+
+let engine: FakeEngine;
+let clock: ManualClock;
+let sleeps: number[];
+let settings: EngineSettings;
+let tokens: Record<string, string>;
+let logs: string[];
+
+function client(o: Partial<EngineClientOptions> = {}) {
+  return new EngineClient({
+    settings: () => settings,
+    resolveToken: (ref) => tokens[ref] ?? null,
+    fetch: engine.fetch,
+    clock,
+    controlVersion: '9.9.9-test',
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock.advance(ms);
+    },
+    log: (_l, msg) => logs.push(msg),
+    ...o,
+  });
+}
+
+beforeEach(() => {
+  engine = new FakeEngine();
+  clock = new ManualClock('2026-12-01T10:00:00.000Z');
+  sleeps = [];
+  logs = [];
+  settings = { enabled: true, url: engine.baseUrl, token_ref: 'env:ROVERQA_ENGINE_TOKEN' };
+  tokens = { 'env:ROVERQA_ENGINE_TOKEN': engine.token };
+});
+
+const err = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    return e as EngineCallError;
+  }
+  throw new Error('expected a rejection');
+};
+
+describe('engine client: hello and versions', () => {
+  it('says hello once, then sends the agreed version and the bearer token on every call, under the base path', async () => {
+    const c = client();
+    await c.ingestFacts([sampleFact()]);
+    await c.leads('prj_taskboard', null);
+    expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
+    const [hello, facts] = engine.requests;
+    expect(hello!.body).toEqual({ contract_version: 1, supported_versions: [1], control_version: '9.9.9-test' });
+    expect(hello!.headers['x-roverqa-engine-contract']).toBeUndefined();
+    expect(facts!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '1' });
+    // Capabilities a newer engine lists are dropped; known ones kept.
+    expect(c.agreed).toEqual({
+      contract_version: 1,
+      engine_version: 'fake-1.0.0',
+      capabilities: ['action_facts', 'leads', 'verify_plans', 'verify_reports'],
+    });
+    expect(logs).toContain('engine contract agreed');
+  });
+
+  it('concurrent first calls share one hello', async () => {
+    const c = client();
+    await Promise.all([c.leads('prj_a', null), c.leads('prj_b', null), c.leads('prj_c', null)]);
+    expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
+  });
+
+  it('agrees again, once, when the engine has forgotten the version (it restarted)', async () => {
+    const c = client();
+    await c.leads('prj_a', null);
+    engine.restart();
+    await c.leads('prj_a', 'x');
+    expect(engine.paths()).toEqual([
+      'POST /hello',
+      'GET /leads?project_id=prj_a&limit=100',
+      expect.stringMatching(/^GET \/leads/),
+      'POST /hello',
+      expect.stringMatching(/^GET \/leads/),
+    ]);
+  });
+
+  it('no common version: no_common_version, and nothing else is sent', async () => {
+    engine.versions = [2, 3];
+    const e = await err(client().ingestFacts([sampleFact()]));
+    expect(e.code).toBe('no_common_version');
+    expect(e.transient).toBe(false);
+    expect(engine.paths()).toEqual(['POST /hello']);
+  });
+});
+
+describe('engine client: token and settings', () => {
+  it('disabled or without a token: nothing is sent', async () => {
+    tokens = {};
+    expect((await err(client().leads('prj_a', null))).code).toBe('no_token');
+    settings = { enabled: false, url: null, token_ref: null };
+    expect((await err(client().leads('prj_a', null))).code).toBe('disabled');
+    expect(engine.requests).toEqual([]);
+  });
+
+  it('reads the token on every call: a rotated secret applies without a restart', async () => {
+    const c = client();
+    await c.leads('prj_a', null);
+    engine.token = 'engine-token-2';
+    tokens['env:ROVERQA_ENGINE_TOKEN'] = 'engine-token-2';
+    await c.leads('prj_a', null);
+    expect(engine.requests.at(-1)!.headers.authorization).toBe('Bearer engine-token-2');
+  });
+
+  it('a wrong token is unauthorized, not retried, and never in the error text', async () => {
+    tokens['env:ROVERQA_ENGINE_TOKEN'] = 'wrong-token-zzz';
+    const e = await err(client().leads('prj_a', null));
+    expect(e.code).toBe('unauthorized');
+    expect(e.message).not.toContain('wrong-token-zzz');
+    expect(engine.requests).toHaveLength(1);
+  });
+});
+
+describe('engine client: timeouts and retries', () => {
+  it('retries a network error, a 503 and a 429 with doubling backoff, honouring Retry-After', async () => {
+    const c = client();
+    await c.hello();
+    engine.failOn = /^\/leads/;
+    engine.failures = ['network', { status: 503, code: 'unavailable' }];
+    await c.leads('prj_a', null);
+    expect(sleeps).toEqual([250, 500]);
+    engine.failures = [{ status: 429, code: 'unavailable', retryAfter: 4 }];
+    await c.leads('prj_a', null);
+    expect(sleeps).toEqual([250, 500, 4000]);
+  });
+
+  it('gives up after its attempts with the last error', async () => {
+    const c = client();
+    await c.hello();
+    engine.failOn = /^\/facts/;
+    engine.failures = [{ status: 500 }, { status: 502 }, { status: 500, code: 'internal' }, { status: 500 }];
+    const e = await err(c.ingestFacts([sampleFact()]));
+    expect(e).toMatchObject({ code: 'internal', status: 500 });
+    expect(engine.paths().filter((p) => p === 'POST /facts')).toHaveLength(3);
+  });
+
+  it('a 4xx (other than a forgotten version) is not retried', async () => {
+    const c = client();
+    await c.hello();
+    engine.failOn = /^\/plans/;
+    engine.failures = [{ status: 409, code: 'conflict' }];
+    expect((await err(c.report('plan-1'))).code).toBe('conflict');
+    expect(sleeps).toEqual([]);
+  });
+
+  it('a request with no answer is cut off after the timeout', async () => {
+    const c = client({ timeoutMs: 20, attempts: 1 });
+    await c.hello();
+    engine.failOn = /^\/leads/;
+    engine.failures = ['hang'];
+    const e = await err(c.leads('prj_a', null));
+    expect(e.code).toBe('timeout');
+    expect(e.transient).toBe(true);
+  });
+
+  it('an answer that is not the contract is bad_response, not trusted', async () => {
+    const c = client();
+    await c.hello();
+    engine.failOn = /^\/leads/;
+    engine.failures = ['garbage'];
+    expect((await err(c.leads('prj_a', null))).code).toBe('bad_response');
+  });
+
+  it('refuses more than one batch of facts in a call', async () => {
+    const facts = Array.from({ length: 501 }, (_, i) => sampleFact({ id: `afc_bulk${String(i).padStart(5, '0')}` }));
+    expect(() => client().ingestFacts(facts)).toThrow(RangeError);
+  });
+});
+
+describe('engine client: circuit breaker', () => {
+  it('opens after repeated failed calls, sends nothing while open, tries once after the cool-down, closes on success', async () => {
+    const c = client({ attempts: 1, breakerThreshold: 3, breakerCooldownMs: 30_000 });
+    await c.hello();
+    engine.failOn = /^\/leads/;
+    engine.failures = ['network', 'network', 'network'];
+    for (let i = 0; i < 3; i++) await err(c.leads('prj_a', null));
+    expect(c.breaker()).toBe('open');
+    expect(logs).toContain('engine circuit open');
+    const sent = engine.requests.length;
+    const open = await err(c.leads('prj_a', null));
+    expect(open.code).toBe('circuit_open');
+    expect(engine.requests.length).toBe(sent);
+
+    clock.advance(30_000);
+    expect(c.breaker()).toBe('half_open');
+    engine.failures = ['network'];
+    await err(c.leads('prj_a', null));
+    expect(c.breaker()).toBe('open');
+
+    clock.advance(30_000);
+    await c.leads('prj_a', null);
+    expect(c.breaker()).toBe('closed');
+    expect(logs).toContain('engine answers again: circuit closed');
+  });
+
+  it('a 4xx answer does not count towards the breaker', async () => {
+    const c = client({ attempts: 1, breakerThreshold: 2 });
+    await c.hello();
+    engine.failOn = /^\/plans/;
+    engine.failures = [
+      { status: 404, code: 'not_found' },
+      { status: 404, code: 'not_found' },
+      { status: 404, code: 'not_found' },
+    ];
+    for (let i = 0; i < 3; i++) await err(c.report('plan-x'));
+    expect(c.breaker()).toBe('closed');
+  });
+});
+
+describe('engine client: check (the health probe)', () => {
+  it('hello, then /health: reachable, its status and the agreed version', async () => {
+    engine.status = 'degraded';
+    const p = await client().check();
+    expect(p).toMatchObject({ enabled: true, reachable: true, health: 'degraded', contract_version: 1, engine_version: 'fake-1.0.0' });
+    expect(engine.paths()).toEqual(['POST /hello', 'GET /health']);
+  });
+
+  it('never throws: unreachable, or no common version', async () => {
+    engine.failures = ['network'];
+    expect(await client().check()).toMatchObject({ enabled: true, reachable: false, health: null });
+    engine.versions = [7];
+    expect(await client().check()).toMatchObject({ reachable: true, health: null, contract_version: null });
+  });
+
+  it('goes past an open breaker, and an answer closes it', async () => {
+    const c = client({ attempts: 1, breakerThreshold: 1 });
+    await c.hello();
+    engine.failOn = /^\/leads/;
+    engine.failures = ['network'];
+    await err(c.leads('prj_a', null));
+    expect(c.breaker()).toBe('open');
+    expect((await c.check()).reachable).toBe(true);
+    expect(c.breaker()).toBe('closed');
+  });
+});
+
+it('EngineCallError.transient: no answer, 429 and 5xx only', () => {
+  expect(new EngineCallError('network', '').transient).toBe(true);
+  expect(new EngineCallError('unavailable', '', 503).transient).toBe(true);
+  expect(new EngineCallError('bad_request', '', 400).transient).toBe(false);
+  expect(new EngineCallError('version_unsupported', '', 400).transient).toBe(false);
+});

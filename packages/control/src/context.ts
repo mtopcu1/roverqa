@@ -23,6 +23,7 @@ import { SecretStore } from './credentials/store.js';
 import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
+import { EngineClient } from './engine/client.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
@@ -92,7 +93,7 @@ export interface ControlOptions {
   /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
   supervisorImage?: string;
   log?: Logger;
-  /** HTTP client for health checks (tests inject a fake; no network in CI). */
+  /** HTTP client for health checks and the engine (tests inject a fake; no network in CI). */
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
   validateClaudeToken?: ClaudeTokenValidator;
@@ -167,6 +168,8 @@ export class Control {
   readonly healthDeps: HealthDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
   readonly periodic: PeriodicTasks;
+  /** The optional engine (ControlConfig.engine); every call fails with `disabled` while it is off. */
+  readonly engine: EngineClient;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
@@ -274,13 +277,7 @@ export class Control {
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
     this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store, this.mapProvider);
-    this.runs.onRunEnded = (id) => {
-      try {
-        this.runMetrics.snapshot(id, true);
-      } catch (e) {
-        this.log('warn', 'run metrics snapshot failed', { run_id: id, error: String(e) });
-      }
-    };
+    this.runs.onRunEnded = (id) => this.snapshotRunMetrics(id);
     // New usage → re-check caps and act now, not on the next tick.
     // A limit sample (rare) can trip or clear the account caps: tick now. Usage records (about two per agent step)
     // can only trip a vision-call cap: caps check that at once, and dispatch runs at most once per 250 ms.
@@ -337,6 +334,7 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
+    this.engine = this.engineClient(opts.fetch);
     this.healthDeps = {
       db: this.db,
       clock: this.clock,
@@ -355,8 +353,8 @@ export class Control {
       validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin, env),
       githubTokens: this.githubTokens,
       engine: () => this.config.engine,
+      engineCheck: () => this.engine.check(),
     };
-    this.warnEnginePending();
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
@@ -364,16 +362,31 @@ export class Control {
     this.dirLock?.ready();
   }
 
+  /** The engine client over control's config and secrets (calls fail with `disabled` while the engine is off). */
+  private engineClient(fetchFn: FetchFn | undefined): EngineClient {
+    return new EngineClient({
+      settings: () => this.config.engine,
+      resolveToken: (ref) => this.secrets.resolve(ref),
+      fetch: fetchFn ?? ((url, init) => fetch(url, init)),
+      clock: this.clock,
+      controlVersion: controlVersion(),
+      log: this.log,
+    });
+  }
+
+  /** A run's final metrics (its Runs row); a failure is logged, never fatal to ending the run. */
+  private snapshotRunMetrics(id: string): void {
+    try {
+      this.runMetrics.snapshot(id, true);
+    } catch (e) {
+      this.log('warn', 'run metrics snapshot failed', { run_id: id, error: String(e) });
+    }
+  }
+
   /** Online, not draining hosts and their free slots (the Hosts health row). */
   private hostSlots(): { hosts: number; free: number } {
     const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
     return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };
-  }
-
-  /** The engine's transport isn't built yet: an enabled engine shows on the health page and here, and gets nothing. */
-  private warnEnginePending(): void {
-    const url = this.config.engine.enabled ? this.config.engine.url : null;
-    if (url) this.log('warn', 'engine configured, transport pending: control sends it nothing yet', { url: new URL(url).origin });
   }
 
   /** Files and updates issues: GitHub App installation token when one is connected, else the project's PAT (github/token.ts). */
