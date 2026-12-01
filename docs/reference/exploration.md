@@ -275,9 +275,19 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 | A typed value that did not stick | Reported on the act that typed it (`typedMismatches`). A planned act fails; a replay goes on, and a replay that saw no symptom is inconclusive. | `SharedHands.act`, `takeTypedMismatches` |
 | Same screen | dHash distance ≤ 12 (`SAME_SCREEN_PHASH_DISTANCE`): navigation in a plan, a replaced screen, the replay's screen checks. | `hands/screen.ts` |
 | Settle | After the first change, look every 250 ms until the screen is still for 500 ms (`SETTLE_QUIET_MS`): `settled`. Still changing at the end of the grace period: `not_settled`. No change: `no_reaction`. Runs after the grace logic and changes none of its numbers. | `SharedHands.settle`, `ActRun.settle` |
-| Action fact | One `action.fact` per act, after its `step` ([engine contract](engine-contract.md#action-fact)): the action by content description, before and settled frames, input moment, first reaction, settle. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
+| Action fact | One `action.fact` per act (discovery: after its `step`; replay: per replayed step) ([engine contract](engine-contract.md#action-fact)): the action by content description, before and settled frames, input moment, first reaction, settle. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
 
-The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page. It doesn't send action facts yet: a repro job has no session. The engine's replay (RAVE plans) sends them with `source: replay`.
+The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page.
+
+The replayer sends action facts too, with `source: replay` and the same frame as discovery:
+
+- One fact per replayed step that makes an input: located actions, or an AI step. A setup action, a scroll step, the sign-in before a brain-guided attempt and the brain's own acts send none.
+- A repro job has no session, so each fresh browser (an attempt, or its redo with AI-located steps) gets its own session id, and `seq` starts at 1 there. `step_id` and `plan_id` are null.
+- The settle wait starts after the step's own screen wait, so the replay's waits and measurements stay as they were. Cost: about 500 ms per step that changed the screen (longer while it keeps changing, up to the grace period).
+- A measured trigger's first reaction is the measured response. Its fact is sent before any second click.
+- A step that couldn't run sends a fact with `act_status: failed` and no after frame.
+
+A fact's `environment.app_version` is the run's `build_id` (`POST /api/v1/runs`), for discovery and replay alike. Without one it is null.
 
 > [!NOTE]
 > The old paths under `agent/src/runtime/` and `agent/src/repro/replay.ts` re-export from `hands/`, so existing tests import them unchanged. New code imports `hands/index.js`.
