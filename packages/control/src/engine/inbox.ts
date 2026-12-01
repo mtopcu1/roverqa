@@ -29,8 +29,8 @@ const VERIFYING: ReadonlySet<FindingStatus> = new Set([
   'reproduced',
 ]);
 /**
- * Finding statuses where verification confirmed the bug. A duplicate counts: verification matched it to a bug found
- * before, so the lead was right.
+ * Finding statuses where verification confirmed the bug. A duplicate counts: it matched a bug found before, so the lead
+ * was right. (A duplicate whose head is known takes the head's status: see findingStatuses.)
  */
 const CONFIRMED: ReadonlySet<FindingStatus> = new Set(['confirmed', 'filed', 'finished', 'duplicate']);
 /** Open findings, as the sidebar counts them: being verified or confirmed, not filed yet. */
@@ -100,9 +100,12 @@ function findingStatuses(db: Db, stored: readonly StoredLead[]): Map<string, Fin
   // SQLite allows 999 bound values per statement by default: ask in chunks.
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
+    // A sighting's finding is a duplicate of its group's finding: the lead is where that one is.
     const rows = all<{ id: string; status: FindingStatus }>(
       db,
-      `SELECT id, status FROM findings WHERE id IN (${chunk.map(() => '?').join(', ')})`,
+      `SELECT f.id, COALESCE(CASE WHEN f.status = 'duplicate' THEN h.status END, f.status) AS status
+         FROM findings f LEFT JOIN findings h ON h.id = f.duplicate_of
+         WHERE f.id IN (${chunk.map(() => '?').join(', ')})`,
       ...chunk,
     );
     for (const r of rows) out.set(r.id, r.status);

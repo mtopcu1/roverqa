@@ -132,6 +132,20 @@ describe('Leads inbox API', () => {
     expect(VERIFIED).toContain(back.body.items[0].status);
   });
 
+  it('a sighting (the same rule on the same screen again) joins its group’s row, where the group’s finding is', async () => {
+    const { engine, t } = await setup();
+    engine.raise(rulesetLead('led_rule0002', 'afc_lead000001', { raised_at: '2026-12-01T09:30:00.000Z', severity: 'S1' }));
+    await t.ctl.engineLeads.poll();
+    const sighting = t.ctl.db
+      .prepare('SELECT status, duplicate_of FROM findings WHERE id = ?')
+      .get(leadFindingId({ id: 'led_rule0002', project_id: PROJECT }));
+    expect(sighting).toMatchObject({ status: 'duplicate', duplicate_of: leadFindingId({ id: 'led_rule0001', project_id: PROJECT }) });
+    const at = await t.call('GET', `${base}?status=at_verification&layer=ruleset`);
+    expect(keys(at.body)).toEqual([['led_rule0002', 'led_rule0001']]);
+    expect(at.body.groups[0].items[0]).toMatchObject({ status: 'at_verification', finding_status: 'repro_queued' });
+    expect(at.body.counts.status.confirmed).toBe(0);
+  });
+
   it('nav counts: new lead groups across layers, and findings being verified or confirmed', async () => {
     const { t } = await setup();
     const r = await t.call('GET', `/api/v1/projects/${PROJECT}/nav-counts`);

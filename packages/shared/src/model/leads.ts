@@ -155,13 +155,24 @@ export const EngineCost = named(
 );
 export type EngineCost = z.infer<typeof EngineCost>;
 
-/** What a lead is about, whatever the run: its layer, oracle basis (rule, question or metric), screen and element. */
-export function leadSubject(l: Lead): string {
-  const o = l.oracle;
-  const basis = o.layer === 'ruleset' ? o.rule_id : o.layer === 'intuition' ? o.question : l.observed.measurement.metric;
-  const screen = l.before.screen_id ?? l.before.state_id ?? l.before.screen_name ?? '';
-  const element = l.action.element?.element_id ?? l.action.target ?? '';
-  return [o.layer, basis, screen, element].join('\u0000');
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * A lead's group: the screen it is about, the rule (or question) that judged it and what it measured, plus, for a
+ * change, the element acted on. The engine raises the same lead again from every fact that shows it; one group is one
+ * bug, so the leads after the first are sightings of its finding (control), and one row of the Leads inbox.
+ */
+export function leadGroupKey(lead: Lead): string {
+  const b = lead.before;
+  const screen = b.screen_id ?? b.state_id ?? `name:${words(b.screen_name ?? '')}`;
+  const o = lead.oracle;
+  const rule = o.layer === 'ruleset' ? `rule:${o.rule_id}` : o.layer === 'intuition' ? `intuition:${words(o.question)}` : o.layer;
+  const element = lead.evidence.after ? (lead.action.element?.element_id ?? words(lead.action.target ?? '')) : '';
+  return [screen, b.overlay ?? '', rule, lead.observed.measurement.metric, element].join('|');
 }
 
 /** A short stable hash (FNV-1a, 2 x 32 bits) for group keys; not for anything secret. */
@@ -183,7 +194,7 @@ export function groupLeads(items: readonly LeadItem[]): LeadGroup[] {
   const newer = (a: LeadItem, b: LeadItem) => b.lead.raised_at.localeCompare(a.lead.raised_at) || a.lead_id.localeCompare(b.lead_id);
   const byKey = new Map<string, { newest: LeadItem; oldest: LeadItem; items: LeadItem[] }>();
   for (const it of items) {
-    const key = `${it.lead.oracle.layer}:${shortHash(`${leadSubject(it.lead)}\u0000${it.status}`)}`;
+    const key = `${it.lead.oracle.layer}:${shortHash(`${leadGroupKey(it.lead)}\u0000${it.status}`)}`;
     const g = byKey.get(key);
     if (!g) {
       byKey.set(key, { newest: it, oldest: it, items: [it] });
