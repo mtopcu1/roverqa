@@ -586,7 +586,8 @@ export class AgentHub implements AgentLink {
         this.d.facts?.take(msg.payload.fact);
         return;
       case 'verify.attempt':
-        // Accepted (listed in welcome) and acked; nothing in control consumes it yet.
+        // An engine replay's attempt: kept for the engine, stored on the finding (engine/verification.ts).
+        await findings.flow.onVerifyAttempt?.(msg.payload.attempt);
         return;
     }
   }

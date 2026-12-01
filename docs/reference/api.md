@@ -102,6 +102,8 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/projects/{project_id}/runs` | session or API token | `startRun` | Start a run with a fleet |
 | `GET` | `/api/v1/projects/{project_id}/uncertain-pairs` | session or API token | `listUncertainPairs` | Review list of uncertain screen matches |
 | `GET` | `/api/v1/projects/{project_id}/usage/records` | session or API token | `listUsageRecords` | Raw usage records |
+| `GET` | `/api/v1/projects/{project_id}/warnings` | session or API token | `listWarnings` | Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard |
+| `POST` | `/api/v1/projects/{project_id}/warnings/{lead_id}/actions` | session or API token | `warningAction` | File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it |
 | `GET` | `/api/v1/runs/{run_id}` | session or API token | `getRun` | Run with its jobs and sessions |
 | `GET` | `/api/v1/runs/{run_id}/metrics` | session or API token | `getRunMetrics` | Stored metrics of a run (latest snapshot; computed and stored now if there is none yet) |
 | `POST` | `/api/v1/runs/{run_id}/stop` | session or API token | `stopRun` | Graceful stop of all jobs in the run |

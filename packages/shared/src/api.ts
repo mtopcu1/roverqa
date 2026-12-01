@@ -27,6 +27,7 @@ import {
 } from './config.js';
 import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
+import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { Derivation, Flow, MapCorrection, Screen, ScreenMember, ScreenObservation, Transition, UncertainPair } from './model/map.js';
 import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
@@ -42,6 +43,7 @@ import {
   VisionHealth,
 } from './model/settings.js';
 import { Claim, UsageRecord, UsageSummary } from './model/usage.js';
+import { Warning, WarningActionRequest, WarningList, WarningStatus } from './model/warnings.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';
@@ -289,6 +291,7 @@ export interface RouteDef {
 
 const P = {
   project: z.object({ project_id: id('project') }),
+  warning: z.object({ project_id: id('project'), lead_id: z.string().min(1).max(128) }),
   run: z.object({ run_id: id('run') }),
   job: z.object({ job_id: id('job') }),
   session: z.object({ session_id: id('session') }),
@@ -308,81 +311,6 @@ export const MIN_ADMIN_PASSWORD_LENGTH = 12;
 // --- Connect GitHub (docs/github.md). These routes keep their /api/github paths (GitHub's app settings point at
 // them); the two browser redirects from github.com (callback, setup) are served outside this table.
 const GITHUB_PREFIX = '/api/github';
-
-export const GitHubAppManifestRequest = named(
-  'GitHubAppManifestRequest',
-  z.object({
-    /** The dashboard's origin (window.location.origin), so callbacks reach this control the way the browser does. */
-    origin: z.url().refine((u) => URL.canParse(u) && /^https?:$/.test(new URL(u).protocol), 'origin must be http(s)'),
-    name: z.string().trim().min(1).max(34).optional(),
-    /** Organization login to create the app under; omitted or empty = the user's own account. */
-    org: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
-      .optional()
-      .or(z.literal('').transform(() => undefined)),
-    project_id: z.string().optional(),
-  }),
-);
-export type GitHubAppManifestRequest = z.input<typeof GitHubAppManifestRequest>;
-
-export const GitHubAppManifest = named(
-  'GitHubAppManifest',
-  z.object({
-    /** github.com URL the dashboard POSTs the manifest to, as a form (GitHub's manifest flow requires it). */
-    action_url: z.string(),
-    manifest: z.record(z.string(), z.unknown()),
-    state: z.string(),
-  }),
-);
-export type GitHubAppManifest = z.infer<typeof GitHubAppManifest>;
-
-export const GitHubAppStatus = named(
-  'GitHubAppStatus',
-  z.object({
-    mode: z.enum(['app', 'pat', 'none']),
-    app: z
-      .object({
-        slug: z.string(),
-        bot: z.string(),
-        installation_id: z.string().nullable(),
-        settings_url: z.string(),
-        install_url: z.string(),
-      })
-      .nullable(),
-    project: z.object({ id: z.string(), name: z.string(), repo: z.string().nullable(), token_ref: z.string().nullable() }).nullable(),
-    token: z
-      .object({
-        ok: z.boolean(),
-        kind: z.enum(['app', 'pat']).nullable(),
-        expires_at: z.string().nullable(),
-        detail: z.string(),
-        note: z.string().nullable(),
-      })
-      .nullable(),
-  }),
-);
-export type GitHubAppStatus = z.infer<typeof GitHubAppStatus>;
-
-export const GitHubAppDisconnect = named(
-  'GitHubAppDisconnect',
-  z.object({
-    ok: z.literal(true),
-    /** Names of the secrets control deleted. */
-    deleted: z.array(z.string()),
-    /** Where to uninstall (and delete) the app on GitHub; control only forgets it. */
-    uninstall_url: z.string().nullable(),
-    apps_settings_url: z.string(),
-  }),
-);
-export type GitHubAppDisconnect = z.infer<typeof GitHubAppDisconnect>;
-
-export const GitHubTestIssue = named(
-  'GitHubTestIssue',
-  z.object({ url: z.string(), number: z.number().int(), via: z.enum(['app', 'pat']) }),
-);
-export type GitHubTestIssue = z.infer<typeof GitHubTestIssue>;
 
 export const API_ROUTES = [
   // --- health & auth
@@ -1081,6 +1009,28 @@ export const API_ROUTES = [
         errors: z.array(z.object({ finding_id: id('finding'), message: z.string() })),
       }),
     ),
+  },
+
+  // --- warnings
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/warnings'),
+    operationId: 'listWarnings',
+    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+    tag: 'findings',
+    params: P.project,
+    query: z.object({ status: WarningStatus.default('open') }),
+    response: WarningList,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/warnings/{lead_id}/actions'),
+    operationId: 'warningAction',
+    summary: 'File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it',
+    tag: 'findings',
+    params: P.warning,
+    body: WarningActionRequest,
+    response: Warning,
   },
 
   // --- usage

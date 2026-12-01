@@ -135,11 +135,13 @@ Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts
 
 Control verifies a lead through one `VerificationEngine` (`packages/control/src/findings/verification.ts`). Control keeps the finding's status, triage, dedupe and filing. The engine decides what to replay, what the verdict is and what every view shows. It queues its jobs only through a `JobQueue` (`packages/control/src/runs/job-queue.ts`).
 
+The default is `EngineVerification` (`packages/control/src/engine/verification.ts`). While an [engine](engine-contract.md#verification) is enabled, it verifies through the engine's plans. Everything else goes to its `fallback`, `LayeredVerification`.
+
 ```mermaid
 flowchart LR
   A["Agent WS:<br/>suspect"] --> S[Findings.storeSuspect]
   S --> P["FindingsPipeline<br/>(status, dedupe, filing)"]
-  P -- "verify / plan / stop" --> E["VerificationEngine<br/>(default: LayeredVerification<br/>over ReproLayers)"]
+  P -- "verify / plan / stop" --> E["VerificationEngine<br/>(default: EngineVerification,<br/>else LayeredVerification<br/>over ReproLayers)"]
   E -- "enqueue / cancel / schedule" --> Q[JobQueue]
   Q --> R["RunsJobQueue:<br/>jobs table + Runs dispatcher"]
   R -- "onReproJob" --> P
@@ -153,7 +155,9 @@ flowchart LR
 | `minimise(findingId, force?)` | Shorten the path of a confirmed or filed finding | Confirmation, `analyze_repro`, backfill |
 | `owns(jobId)` | The engine's job and its kind (`replay` needs an app, `analysis` asks the brain only) | Scheduler (`needsApp`, `failOnReject`) |
 | `plan(job)` / `analysisRequest(job)` | The `JobAssignment` of a replay or analysis job | `Runs` when it assigns a job |
+| `verifyAssignment(job)` | Optional. An engine replay job's `verify: { plan, strategy }` | `Runs` when it assigns a job |
 | `onJob(job)` / `onAnalysis(r)` | A job changed; the brain answered | Pipeline, on `job.updated` and `repro.analysis` |
+| `onAttempt(attempt)` | Optional. An engine replay's `verify.attempt`; returns the repro attempt control stores | Pipeline, on `verify.attempt` |
 | `verdict(findingId)` / `clearVerdict(findingId)` | The verdict not applied yet; applied | Pipeline (`applyVerdict`, one transaction with the status move) |
 | `stop(findingId, why)` | Cancel open jobs, end the analysis | A user rejects it; reconcile finds it lost |
 | `unhandledJobs()` | Jobs that ended while nobody handled them | Reconcile |
@@ -182,7 +186,7 @@ flowchart LR
 
 Registration only: no loader, no setting.
 
-1. Implement `VerificationEngine`. Queue jobs only through `deps.jobs`, and read the map only through `deps.map`. Calls are synchronous (control makes them inside a transaction), so an engine in another process keeps its verification state locally and syncs it in the background.
+1. Implement `VerificationEngine`. Queue jobs only through `deps.jobs`, and read the map only through `deps.map`. Calls are synchronous (control makes them inside a transaction), so an engine in another process keeps its verification state locally and syncs it in the background. A verdict it reaches in the background goes through `deps.onVerdict(findingId)`.
 
    ```ts
    import type { VerificationEngine, VerificationEngineDeps } from './findings/verification.js';

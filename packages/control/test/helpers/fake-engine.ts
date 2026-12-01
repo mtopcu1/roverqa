@@ -1,6 +1,7 @@
 // An engine in memory, served through a fetch function, or over HTTP on 127.0.0.1 (`listen`): it speaks the engine
 // contract (packages/shared/src/engine/routes.ts), checks the bearer token and the contract header, keeps the facts it
 // got and serves leads a test puts in. Tests script failures with `fail` (status codes, network errors, hangs).
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import {
@@ -8,11 +9,20 @@ import {
   CreatePlanRequest,
   ENGINE_API_PREFIX,
   ENGINE_CONTRACT_HEADER,
+  EngineFindScreenRequest,
   type EngineHealthState,
   EngineHello,
+  EngineIdentifyRequest,
+  type EngineMapState,
+  type EngineSteerItem,
+  EngineSteeringRequest,
   IngestFactsRequest,
   Lead,
+  leadKind,
+  PromoteLeadRequest,
   RoundEndedRequest,
+  RouteEdgeBroken,
+  type Screen,
   VerifyAttempt,
   type VerifyPlan,
   type VerifyReport,
@@ -74,6 +84,17 @@ export class FakeEngine {
   reports = new Map<string, VerifyReport>();
   /** Facts the engine refuses as invalid (the whole batch gets bad_request). */
   refuseFact: (f: ActionFact) => boolean = () => false;
+  /**
+   * The map per project. POST /map/observations adds a screen per identity key (id: a hash of project and key, as an
+   * engine's own ids are) and counts visits; tests add transitions and flows and set `start_screen_id`.
+   */
+  maps = new Map<string, EngineMapState>();
+  /** Observation id -> screen id, as identified. */
+  identified = new Map<string, string>();
+  /** The steering feed per project, in the order it is served. */
+  steer = new Map<string, EngineSteerItem[]>();
+  /** Broken edges by id. */
+  broken = new Map<string, RouteEdgeBroken>();
 
   constructor(public baseUrl = 'http://engine.test:8700/base') {}
 
@@ -119,6 +140,26 @@ export class FakeEngine {
 
   raise(lead: Lead): void {
     this.leads.set(lead.project_id, [...(this.leads.get(lead.project_id) ?? []), lead]);
+  }
+
+  /** The project's map, made empty on first use. */
+  map(projectId: string): EngineMapState {
+    let m = this.maps.get(projectId);
+    if (!m) {
+      m = {
+        project_id: projectId,
+        map_version: 0,
+        derivation: null,
+        screens: [],
+        transitions: [],
+        flows: [],
+        open_uncertain_pairs: 0,
+        active_claims: [],
+        start_screen_id: null,
+      };
+      this.maps.set(projectId, m);
+    }
+    return m;
   }
 
   paths(): string[] {
@@ -224,7 +265,104 @@ export class FakeEngine {
       const rep = this.reports.get(p.plan.id);
       return rep ? json(200, rep) : json(404, { error: { code: 'not_found', message: 'no report yet' } });
     }
-    return json(404, { error: { code: 'not_found', message: `no route ${path}` } });
+    return this.mapRoute(init.method ?? 'GET', path, u, body) ?? json(404, { error: { code: 'not_found', message: `no route ${path}` } });
+  };
+
+  private mapRoute(method: string, path: string, u: URL, body: unknown): Response | null {
+    if (path === '/map/snapshot') return json(200, this.map(u.searchParams.get('project_id')!));
+    if (path === '/map/observations' && method === 'POST') {
+      const { observation: o } = EngineIdentifyRequest.parse(body);
+      const m = this.map(o.project_id);
+      const key = o.identity_key;
+      const id = `scr_${createHash('sha256')
+        .update(`${o.project_id}|${key.area}|${key.kind}|${key.overlay ?? ''}`)
+        .digest('hex')
+        .slice(0, 32)}`;
+      let screen = m.screens.find((s) => s.id === id);
+      const known = !!screen;
+      if (!screen) {
+        screen = newScreen(id, o.project_id, o.id, key, o.captured_at);
+        m.screens.push(screen);
+        m.start_screen_id ??= id;
+      }
+      if (!this.identified.has(o.id)) {
+        screen.visit_count++;
+        screen.observation_count++;
+        screen.last_seen_at = o.captured_at;
+        m.map_version++;
+      }
+      this.identified.set(o.id, id);
+      return json(200, {
+        outcome: known ? 'matched' : 'new',
+        screen: { screen_id: id, name: screen.name, visits: screen.visit_count },
+        similarity: known ? 1 : null,
+        candidates: [],
+        unexpected: false,
+      });
+    }
+    if (path === '/map/steering' && method === 'POST') {
+      const req = EngineSteeringRequest.parse(body);
+      return json(200, { items: (this.steer.get(req.project_id) ?? []).slice(0, req.limit) });
+    }
+    if (path === '/map/find-screen' && method === 'POST') {
+      const req = EngineFindScreenRequest.parse(body);
+      const q = req.query.toLowerCase();
+      const matches = this.map(req.project_id)
+        .screens.filter((s) => s.name.toLowerCase().includes(q))
+        .slice(0, req.limit)
+        .map((s) => ({
+          screen_id: s.id,
+          name: s.name,
+          area: s.identity_key.area,
+          kind: s.identity_key.kind,
+          visits: s.visit_count,
+          last_seen_at: s.last_seen_at,
+          has_unseen_scroll: false,
+          claimed_by_other: false,
+          score: 1,
+        }));
+      return json(200, { matches });
+    }
+    if (path === '/map/broken-edges' && method === 'POST') {
+      const e = RouteEdgeBroken.parse(body);
+      this.broken.set(e.id, e);
+      return json(200, { recorded: true });
+    }
+    const promote = /^\/leads\/([^/]+)\/promote$/.exec(path);
+    if (promote && method === 'POST') {
+      const req = PromoteLeadRequest.parse(body);
+      const id = decodeURIComponent(promote[1]!);
+      const feed = this.leads.get(req.project_id) ?? [];
+      const lead = [...feed].reverse().find((l) => l.id === id);
+      if (!lead) return json(404, { error: { code: 'not_found', message: `no lead ${id}` } });
+      if (leadKind(lead) !== 'warning') return json(400, { error: { code: 'bad_request', message: 'only a warning is promoted' } });
+      const promoted = Lead.parse({ ...lead, status: 'promoted', promoted_at: new Date(0).toISOString() });
+      this.raise(promoted);
+      return json(200, promoted);
+    }
+    return null;
+  }
+}
+
+function newScreen(id: string, projectId: string, observationId: string, key: Screen['identity_key'], at: string): Screen {
+  return {
+    id,
+    project_id: projectId,
+    name: [key.area, key.kind, key.overlay].filter(Boolean).join(' › '),
+    name_source: 'auto',
+    identity_key: key,
+    canonical_observation_id: observationId,
+    canonical_text: `${key.area} ${key.kind}`,
+    thumbnail: null,
+    visit_count: 0,
+    observation_count: 0,
+    first_seen_at: at,
+    last_seen_at: at,
+    regions_seen: [],
+    has_unseen_scroll: false,
+    seed_only: false,
+    changed_in_build: null,
+    derivation_id: 'drv_engine1',
   };
 }
 
