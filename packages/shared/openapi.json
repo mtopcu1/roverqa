@@ -4289,6 +4289,234 @@
           }
         }
       }
+    },
+    "/api/v1/sessions/{session_id}/effects": {
+      "get": {
+        "operationId": "listSessionEffects",
+        "summary": "What the session's acts did on the screen, from the engine (empty, not available, without one)",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the session's acts did on the screen, from the engine (empty, not available, without one)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEffects"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/screens/{screen_id}/elements": {
+      "get": {
+        "operationId": "listScreenElements",
+        "summary": "The elements the engine knows on a screen (empty, not available, unless the engine serves the map and elements)",
+        "tags": [
+          "map"
+        ],
+        "parameters": [
+          {
+            "name": "screen_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The elements the engine knows on a screen (empty, not available, unless the engine serves the map and elements)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenElements"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/elements/{element_id}": {
+      "get": {
+        "operationId": "getElement",
+        "summary": "One element: identity and where each part comes from, uses, similar elements, learned patterns, deviations",
+        "tags": [
+          "map"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "element_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One element: identity and where each part comes from, uses, similar elements, learned patterns, deviations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ElementDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/screens/{screen_id}/revisits": {
+      "get": {
+        "operationId": "listScreenRevisits",
+        "summary": "A screen's revisits, newest first (empty, not available, unless the engine serves the map and revisits)",
+        "tags": [
+          "map"
+        ],
+        "parameters": [
+          {
+            "name": "screen_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A screen's revisits, newest first (empty, not available, unless the engine serves the map and revisits)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenRevisits"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/screens/{screen_id}/revisits/{revisit_id}": {
+      "get": {
+        "operationId": "getScreenRevisit",
+        "summary": "One revisit: the last visit and this one side by side, with what changed and the earlier act that explains it",
+        "tags": [
+          "map"
+        ],
+        "parameters": [
+          {
+            "name": "screen_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "revisit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One revisit: the last visit and this one side by side, with what changed and the earlier act that explains it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revisit"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -21045,6 +21273,29 @@
         ],
         "additionalProperties": false
       },
+      "ScreenElements": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable": {
+            "$ref": "#/components/schemas/ViewUnavailable"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ElementSummary"
+            }
+          }
+        },
+        "required": [
+          "available",
+          "unavailable",
+          "items"
+        ],
+        "additionalProperties": false
+      },
       "ScreenKind": {
         "type": "string",
         "enum": [
@@ -21213,6 +21464,29 @@
           "embedding",
           "scroll",
           "build_id"
+        ],
+        "additionalProperties": false
+      },
+      "ScreenRevisits": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable": {
+            "$ref": "#/components/schemas/ViewUnavailable"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RevisitSummary"
+            }
+          }
+        },
+        "required": [
+          "available",
+          "unavailable",
+          "items"
         ],
         "additionalProperties": false
       },
@@ -21606,6 +21880,29 @@
           "known_limits",
           "vocabulary",
           "credential_refs"
+        ],
+        "additionalProperties": false
+      },
+      "SessionEffects": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "unavailable": {
+            "$ref": "#/components/schemas/ViewUnavailable"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActEffect"
+            }
+          }
+        },
+        "required": [
+          "available",
+          "unavailable",
+          "items"
         ],
         "additionalProperties": false
       },
@@ -26062,6 +26359,20 @@
           }
         },
         "additionalProperties": false
+      },
+      "ViewUnavailable": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "not_offered"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "VisionCheck": {
         "type": "object",

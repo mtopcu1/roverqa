@@ -14,8 +14,11 @@
 //   call tries it again.
 // An answer that doesn't match the contract is an error, never trusted.
 import {
+  ActEffectList,
   type ActionFact,
   type CreatePlanRequest,
+  ElementDetail,
+  ElementList,
   ENGINE_API_PREFIX,
   ENGINE_CONTRACT_HEADER,
   ENGINE_CONTRACT_VERSION,
@@ -42,6 +45,8 @@ import {
   type Logger,
   negotiateEngineContract,
   PlanNextStep,
+  Revisit,
+  RevisitList,
   type RoundEndedRequest,
   type RouteEdgeBroken,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
@@ -288,6 +293,42 @@ export class EngineClient {
   /** A user dismissed a warning: the engine marks the lead dismissed, so it is never verified. Safe to repeat. */
   dismissLead(leadId: string, projectId: string): Promise<Lead> {
     return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/dismiss`, body: { project_id: projectId }, response: Lead });
+  }
+
+  // Read views for the dashboard (docs/reference/engine-contract.md#view-routes).
+
+  /** What a session's acts did, in seq order (GET /sessions/{session_id}/effects). */
+  sessionEffects(projectId: string, sessionId: string): Promise<ActEffectList> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({ method: 'GET', path: `/sessions/${enc(sessionId)}/effects?${q}`, response: ActEffectList });
+  }
+
+  /** The elements the engine knows on one of its screens. */
+  screenElements(projectId: string, screenId: string): Promise<ElementList> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({ method: 'GET', path: `/map/screens/${enc(screenId)}/elements?${q}`, response: ElementList });
+  }
+
+  /** One element: identity, uses, similar elements, patterns, deviations. */
+  element(projectId: string, elementId: string): Promise<ElementDetail> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({ method: 'GET', path: `/map/elements/${enc(elementId)}?${q}`, response: ElementDetail });
+  }
+
+  /** A screen's revisits, newest first. */
+  screenRevisits(projectId: string, screenId: string): Promise<RevisitList> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({ method: 'GET', path: `/map/screens/${enc(screenId)}/revisits?${q}`, response: RevisitList });
+  }
+
+  /** One revisit: the last visit and this one, with what changed and why. */
+  screenRevisit(projectId: string, screenId: string, revisitId: string): Promise<Revisit> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({
+      method: 'GET',
+      path: `/map/screens/${enc(screenId)}/revisits/${enc(revisitId)}?${q}`,
+      response: Revisit,
+    });
   }
 
   /**
