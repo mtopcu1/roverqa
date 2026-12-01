@@ -13,6 +13,7 @@ import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
 import { FileIssueDialog, type FileIssueResult } from '../components/findings/FileIssueDialog.js';
 import { FullPath } from '../components/repro/FullPath.js';
+import { FindingReason, PlainReason } from '../components/repro/PlainReason.js';
 import { ReproBadge } from '../components/repro/ReproBadge.js';
 import { ReproLog } from '../components/repro/ReproLog.js';
 import {
@@ -37,7 +38,6 @@ import {
   type FindingGroupKey,
   findingActions,
   findingGroup,
-  findingReason,
   kindBadge,
   lifecycle,
   matchesRepro,
@@ -305,7 +305,6 @@ function FindingDetail({
   const run = runs.data?.items.find((r) => r.id === job.data?.run_id);
   const runLabel = run && runs.data ? `run ${runTag(run, runs.data.items, runs.data.page.total)}`.trim() : null;
   const allowed = findingActions(f.status);
-  const reason = findingReason(f);
   const attempts = f.repro_attempts.length;
   const reproduced = f.repro_attempts.filter((a) => a.outcome === 'reproduced').length;
   const vision = [...f.repro_attempts].reverse().find((a) => a.vision_check)?.vision_check ?? null;
@@ -443,7 +442,7 @@ function FindingDetail({
             <>
               "{vision.question}" → {vision.answer}
               <div className="meta" style={{ marginTop: 4 }}>
-                {vision.explanation}
+                <PlainReason raw={vision.explanation} />
               </div>
             </>
           ) : (
@@ -515,11 +514,7 @@ function FindingDetail({
       </div>
       <ErrorNote error={action.error} />
       {/* Only actions the current status allows; otherwise the reason, as text. */}
-      {reason && (
-        <p className="meta finding-reason" data-testid="finding-reason">
-          {reason}
-        </p>
-      )}
+      <FindingReason finding={f} />
       <div className="row" style={{ marginTop: 12 }}>
         {f.issue ? (
           <a className="btn primary" href={f.issue.url} target="_blank" rel="noreferrer" data-testid="open-issue">
