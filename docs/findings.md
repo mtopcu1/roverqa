@@ -301,6 +301,8 @@ The finding keeps its priority: its later jobs (the next layer, a retry) queue a
 ### Watch a repro live
 
 1. **Open Queue** and click **Watch live** on a running finding (running explore and discovery jobs have it too). The **Live feed** opens on its agent.
+
+   Once the job's session is over, or its agent is no longer connected, the button says **Watch replay** and opens the session in the player on **Runs**. A finding's page has the same button. With no job running, it replays the session the finding was reported in.
 2. **Read the header** above the screenshots:
 
    | Row | Shows |

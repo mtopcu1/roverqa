@@ -14,6 +14,7 @@ export * from './engine/service.js';
 export * from './engine/settings.js';
 export * from './engine/verify-plan.js';
 export * from './engine/verify-report.js';
+export * from './engine/view-routes.js';
 export * from './envelope.js';
 export * from './evidence-steps.js';
 export * from './fixtures.js';

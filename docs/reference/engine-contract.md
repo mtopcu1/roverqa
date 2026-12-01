@@ -271,6 +271,9 @@ Control uses a feature only when the engine lists its capability:
 | `steering` | Serves the steering feed (`POST /map/steering`). Only read along with `map`. |
 | `warning_dismiss` | Takes dismissed warnings (`POST /leads/{lead_id}/dismiss`) |
 | `plan_deadline` | Sets a plan's `limits.deadline_at` itself when `CreatePlanRequest` leaves it out |
+| `effects` | Serves what a session's acts did (`GET /sessions/{session_id}/effects`) |
+| `elements` | Serves a screen's elements and one element ([View routes](#view-routes)). Only read along with `map`. |
+| `revisits` | Serves a screen's revisits ([View routes](#view-routes)). Only read along with `map`. |
 | `usage` | Reports what it spent on a project (`GET /usage`): the CPU time of its perception |
 
 `EngineHealth.status` is `ok`, `degraded` or `down`. `EngineHealth.components` (optional) lists the engine's parts, each with its own `name`, `status`, `detail` and `metric`: control shows `perception` as a health row of its own. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
@@ -310,6 +313,22 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 
 > [!NOTE]
 > Control answers its own map reads from the snapshot it pulls, never with one call per read. The other routes are called when an agent or a user asks.
+
+### View routes
+
+Reads for the dashboard (`ENGINE_VIEW_ROUTES` in `packages/shared/src/engine/view-routes.ts`). Control calls them only when a user opens the view, and only while the engine lists the capability. Every one takes `project_id` as a query parameter.
+
+| Method | Path | Capability | Answer |
+|---|---|---|---|
+| GET | `/engine/v1/sessions/{session_id}/effects` | `effects` | `ActEffectList`: per act, in `seq` order, a one-line `summary`, `confidence`, the `lead_ids` raised from it, the `before` and `after` frames with `regions` to outline (`removed`, `changed`, `new`, `clicked`), the effect `records`, the `timings` and the `elements` involved |
+| GET | `/engine/v1/map/screens/{screen_id}/elements` | `elements` | `ElementList`: the elements the engine knows on the screen |
+| GET | `/engine/v1/map/elements/{element_id}` | `elements` | `ElementDetail`: each `identity` part with its source (`ocr`, `agent_description`, `fingerprint`, `nesting`), every use with its effect, `similar` elements, learned `patterns` ("removes its row", 12 of 12) and `deviations` (the leads raised on it) |
+| GET | `/engine/v1/map/screens/{screen_id}/revisits` | `revisits` | `RevisitList`: later visits to the screen, newest first, with counts of new, vanished, changed and unexplained elements |
+| GET | `/engine/v1/map/screens/{screen_id}/revisits/{revisit_id}` | `revisits` | `Revisit`: the last visit and this visit side by side, each change outlined on its frame(s) with the earlier act that explains it (`explained_by`) |
+
+A change no earlier act explains has `explained_by: null` and a low `confidence`. The dashboard lists it for review only; it never becomes a lead on its own.
+
+`screen_id` is the engine's own, from its map: control calls the `elements` and `revisits` routes only while the engine serves the map.
 
 ## Settings
 
