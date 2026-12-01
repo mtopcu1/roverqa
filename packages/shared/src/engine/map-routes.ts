@@ -7,8 +7,8 @@
 // read. Kept in their own list, apart from ENGINE_ROUTES: an engine serves them alongside the core routes, and both
 // lists go into engine-openapi.json.
 import { z } from 'zod';
-import { MapSnapshot } from '../api.js';
 import { id, named } from '../common.js';
+import { MapSnapshot } from '../model/map.js';
 import { RouteEdgeBroken, ShortlistTarget } from '../model/steering.js';
 import { RPC_METHODS } from '../protocol.js';
 import { Lead } from './lead.js';
