@@ -76,6 +76,7 @@ One act and what the screen did after it (`ActionFact`, id `afc_…`). Sent as t
 | `located` | Where the target was found (center, rect), or null |
 | `act_status` | `ok`, `not_located` or `failed`. `ok` needs an `after` frame and an `outcome`. |
 | `before` / `after` | Frames as image refs |
+| `baseline` | Optional. An earlier frame of the same screen (`image`), taken `delay_ms` before `before` with nothing done in between. Regions that differ between the two move on their own (clocks, spinners, banners), not because of the act. Sent only for the first act on a newly reached screen; missing when none was taken. |
 | `timestamps` | `acted_at`, `first_reaction_at`, `settled_at`, in that order |
 | `settle` | `settled`, `not_settled` or `no_reaction` (then `first_reaction_at` is null) |
 | `outcome` | `exit`, `local`, `inert`, `hover_feedback`, `no_hover_feedback` |
