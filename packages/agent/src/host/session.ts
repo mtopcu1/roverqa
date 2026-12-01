@@ -553,7 +553,7 @@ export class SessionHost {
     const prevObs = this.observer.last;
     const draft = this.beginStep();
     if (admitted.loginCheck) this.steps.usage(draft, 'symptom_check', admitted.loginCheck.tokens, admitted.loginCheck.ms);
-    const before = await this.capture();
+    const before = await this.actPipeline.before();
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
     const r = await this.actPipeline.run(draft, { instruction, browser, replay: run.replay ?? null }, before);
     this.steps.saw(r.after);

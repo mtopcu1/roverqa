@@ -14,6 +14,7 @@ import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { imageRefFor } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { hostLoad } from '../util/load.js';
+import { Baseline } from './baseline.js';
 import { actionFact, type FactInput, type FactSink } from './fact.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
 import { inputMoment, SETTLE_QUIET_MS, waitForQuiet, watchForChange } from './probe.js';
@@ -76,6 +77,8 @@ export interface SharedHandsDeps<P extends BrowserPort = BrowserPort> {
   isStopped?: () => boolean;
   /** Where the action facts go (C2 `action.fact`); without it none are built. */
   facts?: FactSink;
+  /** The baseline frame's wait in ms (hands/baseline.ts); 0 or unset = none. Only with `facts`. */
+  baselineMs?: number;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -91,7 +94,24 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   private factSeq = 0;
   /** Typed values that did not stick, as the acts reported them (takeTypedMismatches). */
   private readonly typed: string[] = [];
-  constructor(private readonly d: SharedHandsDeps<P>) {}
+  private readonly baseline: Baseline;
+  constructor(private readonly d: SharedHandsDeps<P>) {
+    this.baseline = new Baseline({
+      ms: d.facts ? (d.baselineMs ?? 0) : 0,
+      now: () => this.now(),
+      sleep: (ms) => this.sleep(ms),
+      stopped: () => this.stopped(),
+    });
+  }
+
+  /**
+   * The before frame of an act, from `take` (which stores its frames or not, `stored`; `first`: one it already took).
+   * On a newly reached screen a second one a moment later, and the first goes to the act's fact as its baseline
+   * (hands/baseline.ts).
+   */
+  async before<S extends Shot>(take: () => Promise<S>, stored: boolean, first?: S): Promise<S> {
+    return this.baseline.before(first ?? (await take()), take, stored);
+  }
 
   get viewport(): { width: number; height: number } {
     return this.d.port.viewport;
@@ -410,10 +430,12 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const sink = this.d.facts;
     if (!sink) return null;
     const ok = f.status === 'ok';
+    const base = this.baseline.take(f.before.sha256);
     let fact: ActionFact;
     try {
       fact = actionFact(sink, this.factSeq + 1, {
         ...f,
+        baseline: base ? { image: base.shot.ref, delay_ms: base.delayMs } : null,
         after: ok ? f.settle.frame.ref : null,
         viewport: this.viewport,
         hostLoad: this.load(),
@@ -423,6 +445,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
       return null;
     }
     if (ok) this.store(f.settle.frame);
+    if (base?.store) this.store(base.shot);
     this.factSeq++;
     sink.send(fact);
     return fact;

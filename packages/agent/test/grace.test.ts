@@ -2,7 +2,7 @@
 // given time after the click, a fake clock that the session's sleep advances, and a mocked vision endpoint.
 
 import { ActionFact, type JobAssignment, ReproAttempt, type ReproStep, type SubStep, type SuspectReport } from '@roverqa/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { imageRefFor, perceptualHash } from '../src/image/png.js';
 import type { ReplayDriver } from '../src/repro/replay.js';
@@ -20,6 +20,9 @@ import { VisionClient } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
 import { areaName, CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
+
+// Timings here are exact on a fake clock: no baseline frame wait before acts (test/baseline.test.ts covers it).
+vi.stubEnv('ROVERQA_BASELINE_MS', '0');
 
 let vision: MockVision;
 let area = 0;
