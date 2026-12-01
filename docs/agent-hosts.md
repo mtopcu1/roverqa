@@ -222,6 +222,18 @@ flowchart LR
 - Only applies when the hosts that count have 2 or more slots together. With 1 slot, agents use it.
 - `0` turns it off: launches can use every slot.
 
+## Hosts on macOS or Windows
+
+A Mac or a Windows PC with Docker Desktop can be an agent host. Set Docker Desktop up as in the [quickstart](quickstart.md#set-up-docker-first) first.
+
+| Topic | What differs |
+|---|---|
+| Commands | The bash commands on this page run unchanged in zsh. In PowerShell, put the step 3 command on one line (PowerShell doesn't continue lines with `\`). The one-command join needs bash and `jq`: on Windows, use **+ Add host** in the dashboard instead |
+| Docker socket | `-v /var/run/docker.sock:/var/run/docker.sock` works as is, on Windows too: Docker Desktop answers that path |
+| Apple Silicon | Agent containers run arm64 images. Release images have arm64 builds; an image you build on the Mac is arm64. An image built for amd64 only fails with `no matching manifest for linux/arm64` |
+| Memory | Docker Desktop's memory limit is shared by every agent on the host: fit **max agents** to it |
+| Sleep | A sleeping laptop stops its agents and shows **offline**. Keep it awake while it takes jobs |
+
 ## Other ways to run agents
 
 | Way | When | How |
@@ -245,7 +257,7 @@ flowchart LR
 | `this host was revoked in the dashboard` | Remove the container and volume, then add the host again. |
 | `control does not know this host credential` | The host was removed in the dashboard. `docker volume rm roverqa-host` and enroll again. |
 | **degraded**: `Docker is not reachable: connect ENOENT <SOCKET>` | The socket isn't in the supervisor container. Mount it (`-v /var/run/docker.sock:<SOCKET>`); check `docker version` on the host. The supervisor logs `Docker is not reachable` with the same fix. |
-| **degraded**: `Docker is not reachable: connect EACCES <SOCKET>` | The supervisor may not use the socket. Run it as root, or add it to the socket's group (`--group-add $(stat -c %g /var/run/docker.sock)`); with rootless Docker, mount that user's socket. |
+| **degraded**: `Docker is not reachable: connect EACCES <SOCKET>` | The supervisor may not use the socket. Run it as root, or add it to the socket's group (`--group-add $(ls -nL /var/run/docker.sock \| awk '{print $4}')`); with rootless Docker, mount that user's socket. |
 | **degraded**: `agent doctor: network <NAME> not found`, or jobs fail with it | `ROVERQA_AGENT_NETWORK` names a network that doesn't exist on this host. Set it to one from `docker network ls`, or to `self` for the supervisor's own network. |
 | **degraded**: "no agent image is set" | [Set the agent image](#set-the-agent-image). |
 | **degraded**: "agent: Claude CLI installed: claude not found" | The agent image has no `claude`: Rover's agent image does not include it. Build your image with it ([Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image)), then [set it](#set-the-agent-image) as the agent image. |
