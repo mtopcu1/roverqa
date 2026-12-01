@@ -327,26 +327,40 @@ Check it works: the API answers with what you see in **Queue** (bash):
 curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/pipeline" -H "authorization: Bearer <API_TOKEN>" | jq '.findings[] | {title, state, position, stage: .stage.kind}'
 ```
 
-## Unusual behaviour
+## Leads
 
-With an engine enabled, Rover also learns what your app usually does after an action. When the same action from a matching state does something else, the engine raises a **warning**. A warning is not verified on its own: you decide.
+With an engine enabled, Rover gets **leads**: things the engine noticed that may be bugs. **Leads** in the sidebar (right above **Findings**) is one inbox for all of them. Its count is the number of new leads; the **Findings** count is the open findings.
 
-| Shown on a warning | Meaning |
+A lead is not a finding. Only a lead sent to verification becomes one, and from then on **Findings** shows it. Suspect leads go to verification on their own, up to the project's cap per screen and run. The rest wait in **New** for you, with every **App vs itself** lead.
+
+| Layer | The engine noticed |
 |---|---|
-| **Expected** | What the app did before, with the history: `Seen 9 times before; it did this 9 of 9 times` and how close the match was |
-| **Observed** | What it did this time, and the value that shows it (for example `counter value: 12`) |
-| **Before** and **After** | The frames right before and after the action |
+| **Ruleset** | A written rule was broken, for example text contrast below 4.5:1 |
+| **App vs itself** | The app did something other than it usually does after the same action |
+| **Intuition** | Something looks wrong, with no rule and no history: a judgement |
 
-1. Open **Unusual behaviour** in the sidebar. It lists the project's open warnings, oldest first.
-2. Read **Expected** against **Observed**, and compare the frames.
-3. Click **File it** to verify it like any suspect: the engine marks it promoted, and it shows up in **Findings** and **Queue**. Or click **Dismiss** to hide it.
+| Status | Meaning |
+|---|---|
+| **New** | Waiting for you |
+| **At verification** | Sent to verification: a finding that is being reproduced |
+| **Confirmed** / **Not confirmed** | What verification found |
+| **Dismissed** | You dismissed it |
+
+1. Open **Leads** in the sidebar. Pick a layer and a status with the chips, and sort by **Newest first** or **Most severe first**.
+2. Click a row. Leads about the same thing are one row, with the number of observations.
+3. Read the detail: the status path and the measured value against the rule's limit. Contrast leads show a gauge and the two colours. Below are **Expected** against **Observed**, the evidence frames, confidence, layer and element.
+4. Click **Send to verification** to verify the newest observation like any suspect, or **Dismiss** to dismiss every observation in the row.
 
 > [!NOTE]
-> A dismissed warning stays dismissed when the engine sends it again. You can still file it from the **Dismissed** tab.
+> Old **Unusual behaviour** links (`/warnings`) open **Leads** on the **App vs itself** layer.
 
-Rover also tells the engine about a dismissal, so the engine never verifies that warning. In the **Dismissed** tab, each card says how that went:
+**Disable this rule for the project** shows on ruleset leads, switched off: it needs a ruleset setting that control doesn't have yet, and the switch says so.
 
-| Card shows | Meaning |
+### Dismissals and the engine
+
+Rover tells the engine about a dismissed **App vs itself** lead, so the engine never verifies it. A dismissed lead shows how that went:
+
+| Shows | Meaning |
 |---|---|
 | `The engine has the dismissal` | Done. |
 | `Dismissed here, not sent to the engine yet: …` | The engine doesn't take dismissals yet (an older engine), or is off. Rover sends it once the engine can take it. |
@@ -355,11 +369,13 @@ Rover also tells the engine about a dismissal, so the engine never verifies that
 Check it works:
 
 ```bash
-curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/warnings" -H "authorization: Bearer <API_TOKEN>" | jq '.items[] | {lead_id, status}'
-curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/warnings/<LEAD_ID>/actions" -H "authorization: Bearer <API_TOKEN>" -H "content-type: application/json" -d '{"action":"file"}' | jq '{status, finding_id}'
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads?status=new" -H "authorization: Bearer <API_TOKEN>" | jq '.groups[] | {layer, title, observations}'
+curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads/actions" -H "authorization: Bearer <API_TOKEN>" -H "content-type: application/json" -d '{"action":"promote","lead_ids":["<LEAD_ID>"]}' | jq '.items[] | {status, finding_id}'
 ```
 
-The first call lists the open warnings. The second answers `"status": "promoted"` and the finding it became.
+- `<LEAD_ID>`: a `lead_id` from the first call's `.groups[].items[]`.
+
+The first call lists the new leads. The second answers `"status": "at_verification"` and the finding it became.
 
 ## Not a bug? Mark it intended
 
@@ -399,11 +415,11 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Finding stays `reproduced`, history says "confirmation step failed: …" | A step after the verification failed (often the embedder). Nothing is lost: the sweep runs it again every 10 minutes. Fix the cause the message names. |
 | Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Re-run repro** now. |
 | Finding is `inconclusive`: "verification failed: handling the end of repro job … failed: …" | Control hit an error while handling the job's result; the error is in the note and in control's log. It is retried like any `inconclusive` finding. If it repeats, report it with that log line. |
-| **Unusual behaviour** stays empty | No engine is enabled, or it has seen too little of the app to know what it usually does. **Settings → Health** shows the engine row. |
-| `503 the engine could not promote the warning: …` on **File it** | The engine is unreachable; the message names the cause. The warning stays open: fix the engine and click **File it** again. |
-| A dismissed warning keeps saying `the engine didn't take it` | Check the **Engine** health row, then click **Try again now**. Until the engine has it, the dismissal still holds in Rover. |
+| **Leads** stays empty | No engine is enabled, or it has seen too little of the app to know what it usually does. **Settings → Health** shows the engine row. |
+| `503 the engine could not promote the warning: …` on **Send to verification** | The engine is unreachable; the message names the cause. The lead stays new: fix the engine and click **Send to verification** again. |
+| A dismissed lead keeps saying `the engine didn't take it` | Check the **Engine** health row, then click **Try again now**. Until the engine has it, the dismissal still holds in Rover. |
 | Control's log says `engine leads capped for a screen in a run` | The engine raised more leads on one screen in one run than the project verifies (**Settings → Agents & hosts → Engine leads verified per run and screen**, default 5). The rest are kept, not verified. Raise the number if you want them verified. |
-| A filed warning shows **unmapped** | Rover can't place it in a session yet (the note says why). It tries again every 10 s for 7 days. |
+| A lead sent to verification shows **unmapped** | Rover can't place it in a session yet (the note says why). It tries again every 10 s for 7 days. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
 | Analysis error `the brain did not answer within <N> s` | The agent's Claude CLI hung or was too slow. The agent stops it, and kills it 5 s later if it is still running. Check the CLI's login on that agent, then click **Find shortest path** again. |

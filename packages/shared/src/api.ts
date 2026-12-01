@@ -29,6 +29,7 @@ import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from 
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
+import { LEAD_ROUTES } from './model/leads.js';
 import {
   Derivation,
   Flow,
@@ -57,6 +58,7 @@ import { Warning, WarningActionRequest, WarningList, WarningStatus } from './mod
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';
+import type { RouteDef } from './route-def.js';
 
 export const API_PREFIX = '/api/v1';
 
@@ -249,40 +251,7 @@ export type AppInstanceCheck = z.infer<typeof AppInstanceCheck>;
 
 // ----------------------------------------------- route table ---------------------------------------------------
 
-export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
-
-export interface RouteDef {
-  method: HttpMethod;
-  /** OpenAPI-style path, e.g. /api/v1/runs/{run_id}. */
-  path: string;
-  operationId: string;
-  summary: string;
-  tag:
-    | 'auth'
-    | 'projects'
-    | 'settings'
-    | 'runs'
-    | 'agents'
-    | 'map'
-    | 'findings'
-    | 'usage'
-    | 'blobs'
-    | 'events'
-    | 'hosts'
-    | 'agent-transport'
-    | 'host-transport';
-  params?: z.ZodObject;
-  query?: z.ZodObject;
-  body?: z.ZodType;
-  /** Non-JSON request body (blob upload). */
-  bodyContentType?: string;
-  response: z.ZodType | null;
-  /** Non-JSON response (images, SSE, websocket upgrade). */
-  responseContentType?: string;
-  status?: number;
-  /** Route is open without auth. */
-  public?: boolean;
-}
+export type { HttpMethod, RouteDef } from './route-def.js';
 
 const P = {
   project: z.object({ project_id: id('project') }),
@@ -1011,7 +980,8 @@ export const API_ROUTES = [
     method: 'get',
     path: v1('/projects/{project_id}/warnings'),
     operationId: 'listWarnings',
-    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+    summary:
+      'Unusual-behaviour warnings from the engine, oldest first (default: the open ones); the App vs itself layer of Leads in the dashboard',
     tag: 'findings',
     params: P.project,
     query: z.object({ status: WarningStatus.default('open') }),
@@ -1027,6 +997,8 @@ export const API_ROUTES = [
     body: WarningActionRequest,
     response: Warning,
   },
+
+  ...LEAD_ROUTES,
 
   // --- usage
   {
