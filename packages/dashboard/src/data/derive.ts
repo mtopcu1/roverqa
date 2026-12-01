@@ -27,6 +27,7 @@ import { FINDING_STATUS_VIEW, type FindingGroup, statusesInGroup } from './findi
 export { type FindingActions, findingActions } from './finding-status.js';
 
 import { capitalize, toMs } from './format.js';
+import { plainWording } from './verification-wording.js';
 
 export type Tone = 'accent' | 'info' | 'warn' | 'danger' | 'violet' | 'neutral';
 
@@ -270,8 +271,8 @@ export function findingReason(
     case 'rejected_at_gate':
       return `Rejected at the gate: ${f.gate?.reason ?? note ?? 'no reason recorded'}`;
     case 'inconclusive':
-      // No attempt reached the trigger: a warning, not a verdict. The reason says what got in the way.
-      return `Inconclusive: ${f.inconclusive_reason?.trim() || note || 'no attempt reached the trigger'}`;
+      // No attempt reached the trigger: a warning, not a verdict. The reason says what got in the way, in plain words.
+      return `Inconclusive: ${plainWording(f.inconclusive_reason?.trim() || note || 'no attempt reached the trigger')}`;
     case 'confirmed':
       // Why it wasn't filed automatically: skipped ("auto-file skipped: …"), or the last attempt failed ("issue filing failed …").
       if (note?.startsWith('auto-file skipped')) return `Not filed: ${note.replace(/^auto-file /, '')}`;
