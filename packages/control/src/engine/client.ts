@@ -270,6 +270,11 @@ export class EngineClient {
     return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/promote`, body: { project_id: projectId }, response: Lead });
   }
 
+  /** A user dismissed a warning: the engine marks the lead dismissed, so it is never verified. Safe to repeat. */
+  dismissLead(leadId: string, projectId: string): Promise<Lead> {
+    return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/dismiss`, body: { project_id: projectId }, response: Lead });
+  }
+
   /**
    * The health row's probe: hello when not agreed yet, then GET /health, once each, past the breaker (a probe that
    * gets an answer closes it). Never throws.
