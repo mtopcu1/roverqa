@@ -1,14 +1,20 @@
 // The whole stack, for real: control + dashboard, two agents (fake brain, mock vision), each with its own sample app.
 // connect → job → scripted steps on the sample app → map → steps and blobs via the API → SSE → dashboard pages,
 // then two jobs at once: each on its own app instance, each session on a freshly reset app.
+// Then each finding to its verdict: a measured replay on the verification app confirms the dead Watch button and
+// files it to a fake GitHub; scripted suspects (a mission script, programmed symptom answers) end confirmed at 2 of
+// 3, not reproduced, and inconclusive when their path breaks; the dashboard shows each verdict.
 import { readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, request as pwRequest, test } from '@playwright/test';
-import { FindingSummary, LiveEvent, MapSnapshot, Run, RunDetail, Step } from '@roverqa/shared';
+import { Finding, FindingSummary, LiveEvent, MapSnapshot, Run, RunDetail, Step } from '@roverqa/shared';
 import { z } from 'zod';
 
 const BASE = process.env.CONTROL_URL ?? 'http://localhost:18640';
 const PASSWORD = process.env.ROVERQA_ADMIN_PASSWORD ?? 'e2e-admin-password';
 const MOCK_VISION = `http://127.0.0.1:${process.env.MOCK_VISION_PORT ?? 18000}`;
+/** The fake GitHub control files issues to (e2e/fake-github/server.mjs): GET /__issues lists them. */
+const FAKE_GITHUB = `http://127.0.0.1:${process.env.FAKE_GITHUB_PORT ?? 18070}`;
+const GITHUB_REPO = 'e2e-owner/sample-app';
 /** The agents' TaskBoards, published on the host (deploy/docker-compose.yml, deploy/two-agents.yml). */
 const TASKBOARDS: Record<string, string> = {
   taskboard: `http://127.0.0.1:${process.env.TASKBOARD_PORT ?? 18080}`,
@@ -20,6 +26,7 @@ const scenario = JSON.parse(readFileSync(new URL('../scenario.json', import.meta
   viewport: { width: number; height: number };
   steps: { tool: string }[];
   screens: Record<string, unknown>;
+  missions: { goal: string; steps: { tool: string; args?: { title?: string; symptom_check?: string } }[] }[];
 };
 type ProjectRow = { id: string; personas: { id: string; viewport: { width: number; height: number } }[] };
 /** The script's click boxes are measured at scenario.viewport: run a persona with exactly that window size. */
@@ -148,6 +155,22 @@ test('both agents connect to control', async () => {
 test('bootstrap stored the Claude token in Secrets, not in the agent env', async () => {
   const secrets = (await (await api.get('/api/v1/settings/secrets')).json()) as { name: string }[];
   expect(secrets.map((x) => x.name)).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+});
+
+test('GitHub is connected: confirmed findings are filed to the fake GitHub', async () => {
+  expect((await fetch(`${FAKE_GITHUB}/__reset`, { method: 'POST' })).status).toBe(200);
+  const projects = (await (await api.get('/api/v1/projects')).json()) as ProjectRow[];
+  projectId = projects[0]!.id;
+  const secret = await api.put('/api/v1/settings/secrets/E2E_GITHUB_TOKEN', { data: { value: 'e2e-fake-github-token' } });
+  expect(secret.status()).toBe(200);
+  const github = { repo: GITHUB_REPO, token_ref: 'secret:E2E_GITHUB_TOKEN', auto_file: true };
+  const res = await api.patch(`/api/v1/projects/${projectId}`, { data: { github } });
+  expect(res.status()).toBe(200);
+  expect(((await res.json()) as { github: unknown }).github).toMatchObject(github);
+  // Slow-response and no-reaction replays are measured: on a busy CI host the default load limit (1 per CPU) would
+  // make them "host busy" (inconclusive). This test measures the sample app's planted delays, not the host.
+  const policy = await api.patch('/api/v1/settings', { data: { findings: { timing_max_host_load: 1000 } } });
+  expect(policy.status()).toBe(200);
 });
 
 test("two jobs at once: each holds its own TaskBoard, and one agent's edit is not in the other's app", async () => {
@@ -345,4 +368,176 @@ test('stopping the run stops the job gracefully', async () => {
   const detail = await get(RunDetail, `/runs/${runId}`);
   expect(detail.jobs[0]!.status).toMatch(/^(completed|cancelled)$/);
   expect(detail.sessions[0]!.ended_at).not.toBeNull();
+});
+
+type FindingRow = z.infer<typeof Finding>;
+type FakeIssue = {
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  labels: { name: string }[];
+  comments: string[];
+  evidence_files: Record<string, number>;
+};
+const findingsList = async () =>
+  (await get(z.object({ items: z.array(FindingSummary) }), `/projects/${projectId}/findings?limit=200`)).items;
+/** The finding a suspect with this title started (the original: later sightings are merged into it). */
+async function original(title: string): Promise<FindingRow | null> {
+  const hit = (await findingsList()).find((f) => f.title === title && !f.duplicate_of);
+  return hit ? get(Finding, `/findings/${hit.id}`) : null;
+}
+const fakeIssues = async () => (await (await fetch(`${FAKE_GITHUB}/__issues`)).json()) as FakeIssue[];
+/** The issue filed for a finding: its body names the finding id. */
+const issueOf = async (f: FindingRow) => (await fakeIssues()).find((i) => i.body.includes(f.id)) ?? null;
+const labels = (i: FakeIssue) => i.labels.map((l) => l.name);
+
+test('the dead Watch button: a measured replay on a fresh app confirms it, and it is filed with steps and evidence', async () => {
+  test.setTimeout(420_000);
+  // Verified on the verification app since the two-job run reported it: the direct path (sign-in, the map's route to
+  // the task, the Watch click) replayed with located targets, each attempt measured on a freshly reset app.
+  await expect
+    .poll(async () => (await original('Watch does nothing'))?.status, { timeout: 400_000, message: 'Watch does nothing is filed' })
+    .toBe('filed');
+  const f = (await original('Watch does nothing'))!;
+  expect(f.kind).toBe('no_reaction');
+  expect(f.history.map((h) => h.to)).toEqual(expect.arrayContaining(['repro_running', 'reproduced', 'confirmed', 'filed']));
+  const reproduced = f.repro_attempts.filter((a) => a.outcome === 'reproduced');
+  expect(reproduced.length).toBeGreaterThanOrEqual(2);
+  for (const a of reproduced) {
+    expect(a.mode).toBe('replay');
+    // Proof it clicked the real element on the right screen, and the measurement: no reaction within the grace period.
+    expect(a.response?.proof).toEqual({ screen: true, located: true });
+    expect(a.response?.response_ms ?? null).toBeNull();
+  }
+  expect(f.repro_analysis).toMatchObject({ status: 'done', layer: 'direct' });
+  expect(f.issue?.number).toBeGreaterThan(0);
+
+  const issue = (await issueOf(f))!;
+  expect(issue, 'issue in the fake GitHub').not.toBeNull();
+  expect(issue.repo).toBe(GITHUB_REPO);
+  expect(issue.number).toBe(f.issue!.number);
+  expect(issue.title).toMatch(/^\[S3\] .+: watch does nothing$/i);
+  expect(labels(issue)).toEqual(expect.arrayContaining(['rover', 'severity:S3', 'rover:no-reaction', 'rover:repro-direct']));
+  expect(issue.body).toContain('### Steps to reproduce');
+  expect(issue.body).toContain('Click Watch on this task');
+  expect(issue.body).toContain('### Expected');
+  // The evidence is committed to the evidence branch: the screenshots the body links to.
+  const shots = Object.entries(issue.evidence_files).filter(([path]) => path.startsWith(`rover/${f.id}/`) && path.endsWith('.png'));
+  expect(shots.map(([path]) => path)).toContain(`rover/${f.id}/symptom.png`);
+  for (const [path, size] of shots) {
+    expect(issue.body).toContain(`/${path})`);
+    expect(size, path).toBeGreaterThan(1000);
+  }
+});
+
+const MISSION = scenario.missions[0]!;
+/** The mission's scripted suspects: title and symptom question, by the letter of their check (A, B, C). */
+const SCRIPTED = Object.fromEntries(
+  MISSION.steps
+    .filter((s) => s.tool === 'report_suspect')
+    .map((s) => [/E2E check (\w):/.exec(s.args!.symptom_check!)![1]!, { title: s.args!.title!, question: s.args!.symptom_check! }]),
+) as Record<'A' | 'B' | 'C', { title: string; question: string }>;
+
+test('scripted suspects reach their verdicts: confirmed at 2 of 3, not reproduced, inconclusive when the path breaks', async () => {
+  test.setTimeout(900_000);
+  expect((await fetch(`${MOCK_VISION}/__reset`, { method: 'POST' })).status).toBe(200);
+  // Programmed before the run starts, so nothing races it. Each question is asked once by the suspect gate (one
+  // before|after call, answered "yes" so the suspect is recorded), then once per verification attempt.
+  // A: reproduced on attempts 1 and 3 of 3. B: the trigger is reached, the symptom never shows. C: the Reports link
+  // is found once (discovery) and never again, so every replay breaks before the trigger; its symptom answer would be
+  // "no", yet a path that never reached the trigger is inconclusive, never "not reproduced".
+  const program = await fetch(`${MOCK_VISION}/__program`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      symptoms: {
+        [SCRIPTED.A.question]: ['yes', 'yes', 'no', 'yes'],
+        [SCRIPTED.B.question]: ['yes', 'no'],
+        [SCRIPTED.C.question]: ['yes', 'no'],
+      },
+      break_after: { 'Reports in the sidebar': 1 },
+    }),
+  });
+  expect(program.status).toBe(200);
+  const projects = (await (await api.get('/api/v1/projects')).json()) as ProjectRow[];
+  const res = await api.post(`/api/v1/projects/${projectId}/runs`, {
+    data: { fleet: [{ persona_id: scriptPersona(projects[0]!), mode: { kind: 'mission', goal: MISSION.goal }, count: 1 }] },
+  });
+  expect(res.status()).toBe(201);
+  const run = Run.parse(await res.json()).id;
+  await expect
+    .poll(async () => Promise.all(Object.values(SCRIPTED).map(async (s) => (await original(s.title))?.status ?? null)), {
+      timeout: 300_000,
+      message: 'the three scripted suspects are recorded',
+    })
+    .not.toContain(null);
+  await api.post(`/api/v1/runs/${run}/stop`, { data: { reason: 'e2e: suspects recorded' } });
+
+  const verdicts = async () => Promise.all(Object.values(SCRIPTED).map(async (s) => (await original(s.title))!.status));
+  await expect
+    .poll(verdicts, { timeout: 840_000, intervals: [5_000], message: 'every scripted suspect reaches its verdict' })
+    .toEqual(['filed', 'not_reproduced', 'inconclusive']);
+
+  // A: confirmed at 2 of 3, then filed. The layer that decides depends on the path the map infers (the direct path or
+  // the full recorded one); either way one job's three attempts reached the trigger and saw the symptom twice.
+  const a = (await original(SCRIPTED.A.title))!;
+  const judged = a.repro_attempts.filter((x) => x.outcome !== 'inconclusive');
+  expect(judged.map((x) => x.outcome)).toEqual(['reproduced', 'not_reproduced', 'reproduced']);
+  expect(new Set(judged.map((x) => x.job_id)).size).toBe(1);
+  expect(a.history.map((h) => h.to)).toEqual(expect.arrayContaining(['reproduced', 'confirmed', 'filed']));
+  expect(a.repro_analysis).toMatchObject({ status: 'done', flaky: true });
+  const asked = ((await (await fetch(`${MOCK_VISION}/__stats`)).json()) as { asked: Record<string, string[]> }).asked;
+  expect(asked[SCRIPTED.A.question], 'A: the gate, then one answer per attempt that reached the trigger').toEqual([
+    'yes',
+    'yes',
+    'no',
+    'yes',
+  ]);
+  const issue = (await issueOf(a))!;
+  expect(issue, 'issue of the 2-of-3 finding').not.toBeNull();
+  expect(issue.title).toMatch(new RegExp(`^\\[S3\\] Projects\\b[^:]*: ${SCRIPTED.A.title}$`));
+  expect(labels(issue)).toEqual(expect.arrayContaining(['rover', 'severity:S3', 'area:projects', 'rover:flaky']));
+  expect(labels(issue).some((l) => l.startsWith('rover:repro-'))).toBe(true);
+  expect(issue.body).toContain('Open Projects in the sidebar');
+
+  // B: every attempt that reached the trigger saw no symptom; none reproduced.
+  const b = (await original(SCRIPTED.B.title))!;
+  const bOutcomes = b.repro_attempts.map((x) => x.outcome);
+  expect(bOutcomes.filter((o) => o === 'not_reproduced').length).toBeGreaterThanOrEqual(3);
+  expect(bOutcomes).not.toContain('reproduced');
+  expect(b.issue).toBeNull();
+
+  // C: no attempt got to the trigger; none counts as "not reproduced" although the symptom answer was "no".
+  const c = (await original(SCRIPTED.C.title))!;
+  expect(c.repro_attempts.length).toBeGreaterThanOrEqual(3);
+  expect(new Set(c.repro_attempts.map((x) => x.outcome))).toEqual(new Set(['inconclusive']));
+  expect(c.history.map((h) => h.to)).not.toContain('not_reproduced');
+  expect(c.inconclusive_reason).toBeTruthy();
+  expect(c.issue).toBeNull();
+  expect(asked[SCRIPTED.C.question], 'C: asked by the gate only').toEqual(['yes']);
+  expect((await fakeIssues()).filter((i) => i.body.includes(b.id) || i.body.includes(c.id))).toEqual([]);
+});
+
+test('dashboard: the findings list shows each verdict and the filed issue', async ({ page }) => {
+  await signIn(page);
+  const errors = watchErrors(page);
+  await page.goto('/findings');
+  const list = page.getByTestId('finding-list');
+  const row = (title: string) => list.locator('.finding-row-wrap').filter({ has: page.getByText(title, { exact: true }) });
+  const cases: [string, string, string][] = [
+    ['Watch does nothing', 'filed', 'Filed'],
+    [SCRIPTED.A.title, 'filed', 'Filed'],
+    [SCRIPTED.B.title, 'not_reproduced', 'Not reproduced'],
+    [SCRIPTED.C.title, 'inconclusive', 'Inconclusive'],
+  ];
+  for (const [title, status, label] of cases) {
+    const r = row(title).filter({ has: page.locator(`.finding-row[data-status="${status}"]`) });
+    await expect(r, `${title}: ${label}`).toHaveCount(1);
+    await expect(r.locator('.row-badges')).toContainText(label);
+  }
+  const a = (await original(SCRIPTED.A.title))!;
+  await expect(row(SCRIPTED.A.title).getByTestId('row-issue-link')).toHaveText(`Open issue #${a.issue!.number} ↗`);
+  await page.screenshot({ path: 'test-results/dashboard-verdicts.png' });
+  expect(errors).toEqual([]);
 });

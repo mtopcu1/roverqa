@@ -4,6 +4,10 @@
 // e2e/scenario.json `steps`, a few per part (like a headless session ending its turn). Progress survives
 // `--resume`. Once the script is done it holds the job open for FAKE_BRAIN_HOLD_S (polling recall()), then makes
 // no more tool calls, so the agent ends the job as idle.
+// Which script: a mission whose goal names one of scenario.missions[].goal runs that mission's steps; a brain-guided
+// repro attempt ("Reproduce this reported bug") gives up at once (done: gave_up), so a path that breaks stays
+// inconclusive; anything else runs scenario.steps. A repro cause analysis (no MCP servers: one question, no tools)
+// answers {"candidates": []}: the brain finds no shorter path.
 // No network, no model: deterministic.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -24,7 +28,18 @@ const STEPS_PER_PART = Number(process.env.FAKE_BRAIN_STEPS_PER_PART ?? 4);
 const model = flag('--model') ?? 'fake';
 const sessionId = flag('--resume') ?? randomUUID();
 const progressFile = path.join(process.cwd(), `.fake-brain-${sessionId}.json`);
-const progress = existsSync(progressFile) ? JSON.parse(readFileSync(progressFile, 'utf8')) : { next: 0 };
+const progress = existsSync(progressFile) ? JSON.parse(readFileSync(progressFile, 'utf8')) : { next: 0, script: null };
+const GIVE_UP = [{ tool: 'done', args: { outcome: 'gave_up', summary: 'The e2e fake brain does not reproduce bugs.' } }];
+
+/** The steps for this session, chosen from the first prompt and kept across --resume (a resumed prompt is shorter). */
+function pickScript(prompt) {
+  if (progress.script === null) {
+    if (prompt.includes('Reproduce this reported bug')) progress.script = 'give_up';
+    else progress.script = (scenario.missions ?? []).find((m) => prompt.includes(m.goal))?.goal ?? 'default';
+  }
+  if (progress.script === 'give_up') return GIVE_UP;
+  return (scenario.missions ?? []).find((m) => m.goal === progress.script)?.steps ?? scenario.steps;
+}
 
 const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const log = (m) => process.stderr.write(`fake-brain: ${m}\n`);
@@ -61,9 +76,13 @@ function mcpClient(cfg) {
 
 async function main() {
   // The prompt arrives on stdin; read it so the agent's pipe closes cleanly.
-  for await (const _ of process.stdin);
+  let prompt = '';
+  for await (const chunk of process.stdin) prompt += chunk;
   const cfg = JSON.parse(readFileSync(flag('--mcp-config'), 'utf8'));
-  const [serverName, serverCfg] = Object.entries(cfg.mcpServers)[0];
+  const server = Object.entries(cfg.mcpServers ?? {})[0];
+  if (!server) return answerOnce();
+  const [serverName, serverCfg] = server;
+  const steps = pickScript(prompt);
   const mcp = mcpClient(serverCfg);
   const init = await mcp.request('initialize', {
     protocolVersion: '2025-06-18',
@@ -83,8 +102,8 @@ async function main() {
 
   const t0 = Date.now();
   let calls = 0;
-  while (calls < STEPS_PER_PART && progress.next < scenario.steps.length) {
-    const s = scenario.steps[progress.next];
+  while (calls < STEPS_PER_PART && progress.next < steps.length) {
+    const s = steps[progress.next];
     const msgId = `msg_fake_${progress.next}`;
     const usage = {
       input_tokens: 1000 + progress.next * 100,
@@ -119,7 +138,7 @@ async function main() {
   }
   // Hold the job open (so a test can watch it live), polling recall() until a tool refuses because the job stops.
   const holdMs = Number(process.env.FAKE_BRAIN_HOLD_S ?? 0) * 1000;
-  if (progress.next >= scenario.steps.length && holdMs > 0) {
+  if (progress.next >= steps.length && steps.at(-1)?.tool !== 'done' && holdMs > 0) {
     const until = Date.now() + holdMs;
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 2000));
@@ -149,6 +168,28 @@ async function main() {
     modelUsage: { [model]: {} },
   });
   mcp.close();
+}
+
+/** A question without tools (repro cause analysis): one answer, no candidates. */
+function answerOnce() {
+  emit({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: [], mcp_servers: [] });
+  const text = '{"candidates": []}';
+  emit({
+    type: 'assistant',
+    session_id: sessionId,
+    message: { id: `msg_fake_answer_${Date.now()}`, model, content: [{ type: 'text', text }] },
+  });
+  emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    session_id: sessionId,
+    duration_ms: 0,
+    total_cost_usd: 0,
+    result: text,
+    usage: { input_tokens: 1000, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    modelUsage: { [model]: {} },
+  });
 }
 
 main().then(
