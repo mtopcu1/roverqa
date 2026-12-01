@@ -2,6 +2,7 @@
 // snapshot per run. Snapshots are taken every few minutes while a run is active and once at its end (final).
 import { computeRunMetrics, type FindingStatus, type PickKind, type ReproAnalysis, type RunMetrics } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
+import type { MapReads } from '../map/provider.js';
 import type { RawStore } from '../store/raw.js';
 import { all, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -20,6 +21,8 @@ export class RunMetricsStore {
     private readonly db: Db,
     private readonly clock: Clock,
     private readonly store: RawStore,
+    /** The map: the project's screens (their areas, how many are known). */
+    private readonly map: Pick<MapReads, 'screens'>,
   ) {}
 
   /** Compute from raw rows (no write). */
@@ -30,11 +33,8 @@ export class RunMetricsStore {
       'SELECT tool, result_status, result_json, screen_at_capture_json FROM steps WHERE run_id = ?',
       runId,
     );
-    const areas = new Map(
-      all<Pick<RowOf<'screens'>, 'id' | 'key_area'>>(this.db, 'SELECT id, key_area FROM screens WHERE project_id = ?', run.project_id).map(
-        (r) => [r.id as string, r.key_area as string],
-      ),
-    );
+    const screens = this.map.screens(run.project_id);
+    const areas = new Map(screens.map((s) => [s.id, s.identity_key.area]));
     const visited = new Set<string>();
     const area_steps = new Map<string, number>();
     const stepFacts = steps.map((s) => {
@@ -55,8 +55,7 @@ export class RunMetricsStore {
         counters: result.counters ?? null,
       };
     });
-    const screens_known =
-      one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0', run.project_id)?.n ?? 0;
+    const screens_known = screens.filter((s) => !s.seed_only).length;
     const picks = all<{ kind: PickKind }>(this.db, 'SELECT kind FROM picks WHERE run_id = ?', runId);
     const findings = all<{ id: string; status: FindingStatus; duplicate_of: string | null; repro_analysis_json: string | null }>(
       this.db,

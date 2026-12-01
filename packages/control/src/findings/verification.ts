@@ -3,6 +3,11 @@
 // how a lead is replayed, how its path is shortened and what the verdict is. It queues its jobs only through the
 // JobQueue it is given (runs/job-queue.ts). Control takes the engine as a factory (ControlOptions.verificationEngine);
 // LayeredVerification, over ReproLayers, is the default.
+//
+// The calls stay synchronous: control calls them inside the transaction that moves the finding (better-sqlite3 can't
+// hold one across an await). An engine in another process keeps a local record of its verifications here (state and
+// verdict, as ReproLayers does in repro_layer_jobs) and syncs it in the background; it reads the map only through
+// the `map` it is given (map/provider.ts).
 import type { Finding, FindingsPolicy, Job, JobAssignment, ReproAnalysisRequest, ReproAnalysisResult } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -55,7 +60,7 @@ export interface VerificationEngineDeps {
   bus: EventBus;
   store: RawStore;
   findings: Findings;
-  memory: ReproLayersDeps['memory'];
+  map: ReproLayersDeps['map'];
   policy: () => FindingsPolicy;
   /** The only way to queue, cancel and place repro jobs. */
   jobs: JobQueue;
@@ -114,7 +119,7 @@ export class LayeredVerification implements VerificationEngine {
       purpose: 'confirm',
       hypothesis_id: null,
       // Sign-in after every reset, before AI-located steps or a brain-guided attempt (never start logged out).
-      setup: setupPath(this.layers.sourceSteps(f), phashLookup(this.d.db)),
+      setup: setupPath(this.layers.sourceSteps(f), phashLookup(this.d.map)),
       response_check: responseCheck(f, policy.timing_max_host_load),
     };
     // A repro job the layers don't know (queued before they were the repro) replays the recorded path.
