@@ -37,7 +37,7 @@ export function Overview() {
       : null,
   );
   const { rows, agents, query: agentsQ } = useAgentSessions();
-  // Ephemeral agents leave offline records behind; only recent ones get a row, the rest sit behind "+N offline".
+  // Only recent agents get a row; older offline and finished single-use ones sit behind "+N offline", out of the total.
   const [showOffline, setShowOffline] = useState(false);
   const { shown, offline } = splitAgents(agents, now);
   const listed = showOffline ? [...shown, ...offline] : shown;

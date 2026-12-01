@@ -77,6 +77,7 @@ export const agentFromRow = (r: RowOf<'agents'>): Agent => ({
   current_job_id: r.current_job_id,
   last_heartbeat_at: r.last_heartbeat_at,
   created_at: r.created_at,
+  finished_at: r.finished_at,
 });
 
 export const runFromRow = (r: RowOf<'runs'>): Run => ({

@@ -313,7 +313,8 @@ export function runKindLabel(run: Pick<Run, 'fleet'>): string {
   return kinds.has('mission') ? 'Mission run' : 'Discovery run';
 }
 
-export function agentBadge(agent: Pick<Agent, 'status'>, job: Pick<Job, 'kind'> | null): { label: string; tone: Tone } {
+export function agentBadge(agent: Pick<Agent, 'status' | 'finished_at'>, job: Pick<Job, 'kind'> | null): { label: string; tone: Tone } {
+  if (agent.finished_at) return { label: 'Finished', tone: 'neutral' };
   switch (agent.status) {
     case 'busy':
       return job?.kind === 'repro' ? { label: 'Repro', tone: 'violet' } : { label: 'Running', tone: 'accent' };
@@ -332,10 +333,11 @@ const RECENT_AGENT_MS = 10 * 60_000;
 /**
  * Split agents into the ones worth a row (online, busy, paused, holding a job, or heard from in the
  * last 10 minutes) and the offline rest. Ephemeral agents leave an offline record behind after every
- * run; the rest go behind a "+N offline" toggle instead of filling the list. `keep` always stays shown
- * (the agent the page is looking at). Nothing is deleted.
+ * run; the rest go behind a "+N offline" toggle instead of filling the list. A finished single-use
+ * agent (its container is gone, `finished_at`) never comes back: it is history at once, not one of the
+ * fleet's agents. `keep` always stays shown (the agent the page is looking at). Nothing is deleted.
  */
-export function splitAgents<A extends Pick<Agent, 'id' | 'status' | 'current_job_id' | 'last_heartbeat_at'>>(
+export function splitAgents<A extends Pick<Agent, 'id' | 'status' | 'current_job_id' | 'last_heartbeat_at' | 'finished_at'>>(
   agents: readonly A[],
   now: number,
   keep?: string | null,
@@ -344,7 +346,8 @@ export function splitAgents<A extends Pick<Agent, 'id' | 'status' | 'current_job
   const offline: A[] = [];
   for (const a of agents) {
     const seen = a.last_heartbeat_at ? Date.parse(a.last_heartbeat_at) : Number.NEGATIVE_INFINITY;
-    const recent = a.status !== 'offline' || a.current_job_id != null || now - seen <= RECENT_AGENT_MS || a.id === keep;
+    const live = !a.finished_at && (a.status !== 'offline' || a.current_job_id != null || now - seen <= RECENT_AGENT_MS);
+    const recent = live || a.id === keep;
     (recent ? shown : offline).push(a);
   }
   return { shown, offline };
