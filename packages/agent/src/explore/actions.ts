@@ -51,6 +51,7 @@ type ActionStep = Pick<SubStep, 'kind' | 'action_type' | 'typed_text' | 'key_nam
 /** Kinds of action an act exercised, from its instruction and the atomic actions Midscene performed. */
 export function actionKindsOf(instruction: string, substeps: readonly ActionStep[], browser: BrowserAction | null = null): Set<ActionKind> {
   const kinds = new Set<ActionKind>();
+  // nosemgrep: regex_dos -- constant keyword alternations without nested quantifiers: linear
   const text = instruction.toLowerCase();
   if (browser === 'back') kinds.add('back');
   if (browser === 'resize_narrow') kinds.add('resize');

@@ -1,6 +1,7 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 
 const EMAIL = 'alex@taskboard.test';
+// nosemgrep: node_password -- the sample app's public demo login, also in its seed data
 const PASSWORD = 'demo1234';
 
 async function reset(request: APIRequestContext) {

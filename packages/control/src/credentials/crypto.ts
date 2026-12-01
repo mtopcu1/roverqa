@@ -73,7 +73,8 @@ export function decrypt(key: Buffer, blob: Buffer, aad: string): string {
   if (blob.length < 1 + NONCE + TAG || blob[0] !== VERSION) throw new Error('unknown secret format');
   const nonce = blob.subarray(1, 1 + NONCE);
   const tag = blob.subarray(blob.length - TAG);
-  const d = createDecipheriv('aes-256-gcm', key, nonce);
+  // authTagLength pins the tag at 16 bytes, so a truncated (easier to forge) tag is refused, not checked.
+  const d = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: TAG });
   d.setAAD(Buffer.from(aad, 'utf8'));
   d.setAuthTag(tag);
   return Buffer.concat([d.update(blob.subarray(1 + NONCE, blob.length - TAG)), d.final()]).toString('utf8');

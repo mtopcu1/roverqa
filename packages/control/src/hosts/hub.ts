@@ -65,6 +65,7 @@ export class HostHub implements HostLink {
   }
 
   private sendTo(c: Conn, type: string, payload: unknown): boolean {
+    // nosemgrep: node_logic_bypass -- readyState is the socket state from the ws library, not user data
     if (c.closed || c.ws.readyState !== c.ws.OPEN) return false;
     c.ws.send(this.frame(type, payload));
     return true;

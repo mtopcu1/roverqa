@@ -28,6 +28,7 @@ function fenced(): { where: string; line: string }[] {
     read(f)
       .split('\n')
       .forEach((line, i) => {
+        // nosemgrep: regex_dos -- constant, anchored, single quantifier: linear
         if (/^\s*```/.test(line)) inside = !inside;
         else if (inside) out.push({ where: `${f}:${i + 1}`, line });
       });
