@@ -17,6 +17,7 @@ From the help text each command prints. `control …` runs as `pnpm --filter @ro
 | `roverqa-agent doctor` | `--config` `--json` | `roverqa-agent doctor [--config <file>] [--json]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `roverqa-agent mcp` | — | `roverqa-agent mcp` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `roverqa-agent run` | `--config` `--once` `--max-minutes` | `roverqa-agent run [--config <file>] [--once] [--max-minutes <n>]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
+| `roverqa-agent warm` | `--config` `--max-minutes` | `roverqa-agent warm [--config <file>] [--max-minutes <n>]` | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `roverqa-host version` | — | `roverqa-host version` | [host/src/cli.ts](../../packages/host/src/cli.ts) |
 | `roverqa-host` | — | `roverqa-host [run]` | [host/src/cli.ts](../../packages/host/src/cli.ts) |
 
@@ -41,10 +42,10 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `PATHEXT` | agent | [agent/src/brain/find-cli.ts](../../packages/agent/src/brain/find-cli.ts) |
 | `ROVERQA_ADMIN_PASSWORD` | control | [control/src/cli/seed.ts](../../packages/control/src/cli/seed.ts)<br>[control/src/cli/start.ts](../../packages/control/src/cli/start.ts) |
 | `ROVERQA_AGENT_CONTROL_URL` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
-| `ROVERQA_AGENT_NAME` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
+| `ROVERQA_AGENT_NAME` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts)<br>[agent/src/host/launch.ts](../../packages/agent/src/host/launch.ts) |
 | `ROVERQA_AGENT_NETWORK` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_AGENT_SHM_MB` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
-| `ROVERQA_AGENT_TOKEN` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |
+| `ROVERQA_AGENT_TOKEN` | agent, shared (default ref) | [agent/src/host/launch.ts](../../packages/agent/src/host/launch.ts)<br>[shared/src/config.ts](../../packages/shared/src/config.ts) |
 | `ROVERQA_APP_START` | agent | [agent/src/verify/index.ts](../../packages/agent/src/verify/index.ts) |
 | `ROVERQA_APP_URL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_BASELINE_MS` | agent | [agent/src/hands/baseline.ts](../../packages/agent/src/hands/baseline.ts) |
@@ -55,7 +56,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_BUFFER_DIR` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_CLAUDE_BIN` | agent, control | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/config.ts](../../packages/agent/src/config.ts)<br>[control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_CONFIG` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
-| `ROVERQA_CONTROL_URL` | agent, host | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/config.ts](../../packages/agent/src/config.ts)<br>[host/src/env.ts](../../packages/host/src/env.ts) |
+| `ROVERQA_CONTROL_URL` | agent, host | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/config.ts](../../packages/agent/src/config.ts)<br>[agent/src/host/launch.ts](../../packages/agent/src/host/launch.ts)<br>[host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_DASHBOARD_DIR` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_DATA_DIR` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_DOCKER_SOCKET` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
@@ -74,6 +75,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_HOST_IMAGE` | control | [control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_JOIN_TOKEN` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_JOIN_TOKEN_FILE` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
+| `ROVERQA_LAUNCH_FILE` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/host/launch.ts](../../packages/agent/src/host/launch.ts) |
 | `ROVERQA_LOG_LEVEL` | shared (logger) | [shared/src/log.ts](../../packages/shared/src/log.ts) |
 | `ROVERQA_MAP_STARTUP_MAINTENANCE` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_MIDSCENE_DIR` | agent | [agent/src/hands/browser.ts](../../packages/agent/src/hands/browser.ts) |
@@ -91,6 +93,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_VISION_FAMILY` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_VISION_KEY` | control | [control/src/seed.ts](../../packages/control/src/seed.ts) |
 | `ROVERQA_VISION_MODEL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
+| `ROVERQA_WARM_APPS` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVER_SECRET_KEY` | control | [control/src/credentials/crypto.ts](../../packages/control/src/credentials/crypto.ts) |
 | `ROVER_SECRET_KEY_FILE` | control | [control/src/credentials/crypto.ts](../../packages/control/src/credentials/crypto.ts) |
 
