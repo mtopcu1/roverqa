@@ -590,15 +590,13 @@ export const ReproAttempt = named(
     started_at: Timestamp,
     ended_at: Timestamp.nullable(),
     /**
-     * `reproduced`: the attempt reached the trigger and the symptom check said yes. `not_reproduced`: it reached the
-     * trigger and the check said no. `inconclusive`: it never got there (ended on the sign-in or start screen, never
-     * reached the finding's screen, or the replay broke before the trigger); `reason` says why. Only `reproduced` and
-     * `not_reproduced` count for the verdict. `path_failed` is the pre-inconclusive name of a broken replay (stored
-     * data). `error`: crash or stop. `infra_error`: a model service refused (`infra_error` says which); like
-     * `inconclusive` it never counts for the verdict, and it is never read as a broken path.
+     * `reproduced`: the attempt reached the trigger and the symptom check said yes. `not_reproduced`: it reached the trigger and
+     * the check said no. `inconclusive`: it never got there (ended on the sign-in or start screen, never reached the finding's
+     * screen, or the replay broke before the trigger); `reason` says why. Only `reproduced` and `not_reproduced` count for the
+     * verdict. `path_failed` is the pre-inconclusive name of a broken replay (stored data). `error`: crash or stop.
+     * `infra_error`: a model service refused (see `infra_error`); never counts for the verdict, never read as a broken path.
      */
     outcome: z.enum(['reproduced', 'not_reproduced', 'inconclusive', 'path_failed', 'error', 'infra_error']).nullable(),
-    /** Outcome `infra_error`: the refusal. Missing otherwise. */
     infra_error: InfraError.nullable().optional(),
     /** Why the attempt was inconclusive, e.g. "couldn't get past sign-in", "replay broke at step 4: no stored action". */
     reason: z.string().nullable().optional(),
@@ -761,10 +759,7 @@ export const Finding = named(
      * sighting after an inconclusive round). Missing or null = this finding.
      */
     path_source: id('finding').nullable().optional(),
-    /**
-     * Clusters a user took this finding out of (the `unmerge` action): dedupe never clusters it with these again.
-     * Missing = never unmerged.
-     */
+    /** Clusters a user took this finding out of (`unmerge`): dedupe never clusters it with these again. Missing = never unmerged. */
     unmerged_from: z.array(id('finding')).optional(),
     /** The suspect gate's verdict; missing/null for findings stored before the gate existed. */
     gate: GateResult.nullable().optional(),
