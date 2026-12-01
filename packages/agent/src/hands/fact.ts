@@ -18,7 +18,17 @@ import type { Settled } from './types.js';
 
 /** Who the facts belong to, and the sink: discovery sends them on its control link. */
 export interface FactSink {
-  context: { project_id: string; job_id: string; session_id: string; source: 'discovery' | 'replay'; plan_id?: string | null };
+  context: {
+    project_id: string;
+    job_id: string;
+    /** null only for a replay: its facts are keyed by job and `attempt` instead. */
+    session_id: string | null;
+    attempt?: number | null;
+    source: 'discovery' | 'replay';
+    plan_id?: string | null;
+  };
+  /** The app's version or build when known (the run's build id); null = unknown. */
+  appVersion?: string | null;
   send(fact: ActionFact): void;
   /** A fact that broke the contract was dropped (logged; the act itself goes on). */
   dropped?(error: string): void;
@@ -84,7 +94,7 @@ export function factAction(instruction: string | null, browser: BrowserAction | 
   };
 }
 
-/** Build and check one fact (`seq` 1-based per session). Throws when it breaks the contract: a bug here, not data. */
+/** Build and check one fact (`seq` 1-based per session, or per replay attempt). Throws when it breaks the contract: a bug here, not data. */
 export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFact {
   const iso = (ms: number) => new Date(ms).toISOString();
   const s = f.settle;
@@ -108,7 +118,7 @@ export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFac
     settle: s.result,
     outcome: ok ? f.outcome : null,
     measure: f.measure,
-    environment: { viewport: Viewport.parse(f.viewport), app_version: null, host_load: f.hostLoad },
+    environment: { viewport: Viewport.parse(f.viewport), app_version: sink.appVersion ?? null, host_load: f.hostLoad },
     before_observation_id: f.beforeObservationId ?? null,
     after_observation_id: f.afterObservationId ?? null,
   });
