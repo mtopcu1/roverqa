@@ -3305,6 +3305,125 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/warnings": {
+      "get": {
+        "operationId": "listWarnings",
+        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "type": "string",
+              "enum": [
+                "open",
+                "promoted",
+                "dismissed",
+                "unmapped"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarningList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/warnings/{lead_id}/actions": {
+      "post": {
+        "operationId": "warningAction",
+        "summary": "File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warning"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WarningActionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/usage/records": {
       "get": {
         "operationId": "listUsageRecords",
@@ -25290,6 +25409,94 @@
           "detail"
         ],
         "additionalProperties": false
+      },
+      "Warning": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WarningStatus"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pulled_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "lead": {
+            "$ref": "#/components/schemas/Lead"
+          }
+        },
+        "required": [
+          "lead_id",
+          "project_id",
+          "status",
+          "finding_id",
+          "note",
+          "pulled_at",
+          "lead"
+        ],
+        "additionalProperties": false
+      },
+      "WarningActionRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "file",
+              "dismiss"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "WarningList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Warning"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "WarningStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "promoted",
+          "dismissed",
+          "unmapped"
+        ]
       }
     },
     "securitySchemes": {
