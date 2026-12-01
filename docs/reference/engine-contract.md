@@ -110,7 +110,7 @@ A possible bug an engine found in action facts (`Lead`, id an `EngineId`). It ri
 | `promoted_at` | When a user promoted the warning |
 | `severity` | `S1`–`S4`, or null when not judged |
 | `before` | The state before the act, below |
-| `expected` / `observed` | The effect expected, the effect seen, and one measurement (`metric`, `value`, `unit`) |
+| `expected` / `observed` | The effect expected, the effect seen, and one measurement (`metric`, `value`, `unit`; for a contrast measurement also `colors`: the `foreground` and `background` measured, `#rrggbb`) |
 | `evidence` | Before and after frames, extra frames, the act's `timings` |
 | `confidence` | `score` 0–1 and a `reason_code` (a code, optionally with a value: `identity_match:0.82`) |
 | `oracle` | Which layer raised it, below |
@@ -271,8 +271,9 @@ Control uses a feature only when the engine lists its capability:
 | `steering` | Serves the steering feed (`POST /map/steering`). Only read along with `map`. |
 | `warning_dismiss` | Takes dismissed warnings (`POST /leads/{lead_id}/dismiss`) |
 | `plan_deadline` | Sets a plan's `limits.deadline_at` itself when `CreatePlanRequest` leaves it out |
+| `usage` | Reports what it spent on a project (`GET /usage`): the CPU time of its perception |
 
-`EngineHealth.status` is `ok`, `degraded` or `down`. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
+`EngineHealth.status` is `ok`, `degraded` or `down`. `EngineHealth.components` (optional) lists the engine's parts, each with its own `name`, `status`, `detail` and `metric`: control shows `perception` as a health row of its own. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
 ## Routes
 
@@ -286,6 +287,7 @@ Control uses a feature only when the engine lists its capability:
 | POST | `/engine/v1/plans/{plan_id}/attempts` | `VerifyAttempt` → `{ ok: true }` |
 | POST | `/engine/v1/plans/{plan_id}/rounds` | `RoundEndedRequest` → `PlanNextStep`: run another strategy, or done with the report |
 | GET | `/engine/v1/plans/{plan_id}/report` | → `VerifyReport` |
+| GET | `/engine/v1/usage` | `project_id`, `from`, `to` → `EngineUsage`: perception CPU time and frames read in the window (`usage` capability) |
 
 A job that vanished ends its round with `job_end: lost`, which never counts as "not reproduced".
 

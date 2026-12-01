@@ -28,6 +28,7 @@ export * from './metrics.js';
 export * from './model/findings.js';
 export * from './model/github-app.js';
 export * from './model/hosts.js';
+export * from './model/leads.js';
 export * from './model/map.js';
 export * from './model/runs.js';
 export * from './model/settings.js';

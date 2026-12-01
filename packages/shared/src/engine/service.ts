@@ -4,7 +4,7 @@
 // `reject` with `supported_versions`) and on the control API's error body (ApiError).
 import { z } from 'zod';
 import { named, Timestamp } from '../common.js';
-import { isKnown } from './open.js';
+import { Code, isKnown } from './open.js';
 
 /** The engine contract version this build speaks. Bumped only for a change an older peer can't ignore. */
 export const ENGINE_CONTRACT_VERSION = 1;
@@ -33,6 +33,7 @@ const Version = z.number().int().positive();
  * - `steering`: serves the steering feed (POST /map/steering). Only read along with `map`.
  * - `warning_dismiss`: takes dismissed warnings (POST /leads/{lead_id}/dismiss).
  * - `plan_deadline`: sets a plan's `limits.deadline_at` itself when CreatePlanRequest leaves it out.
+ * - `usage`: reports what it spent per project (GET /usage): the CPU time of its perception.
  */
 export const ENGINE_CAPABILITIES = [
   'action_facts',
@@ -43,6 +44,7 @@ export const ENGINE_CAPABILITIES = [
   'steering',
   'warning_dismiss',
   'plan_deadline',
+  'usage',
 ] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;
@@ -91,6 +93,26 @@ export const ENGINE_HEALTH_STATES = ['ok', 'degraded', 'down'] as const;
 export const EngineHealthState = named('EngineHealthState', z.enum(ENGINE_HEALTH_STATES));
 export type EngineHealthState = z.infer<typeof EngineHealthState>;
 
+/**
+ * One part of the engine and how it is, e.g. `perception` (what it reads from frames, on the engine's CPU). Control
+ * shows the parts it knows as rows of their own; others are listed on the engine row.
+ */
+export const EngineHealthComponent = named(
+  'EngineHealthComponent',
+  z.object({
+    name: Code,
+    status: EngineHealthState,
+    /** One line: what was found. */
+    detail: z.string(),
+    /** Short numbers, e.g. `120 ms per frame · 4 workers`; null = none. */
+    metric: z.string().max(200).nullable().optional(),
+  }),
+);
+export type EngineHealthComponent = z.infer<typeof EngineHealthComponent>;
+
+/** Parts the dashboard shows as rows of their own. */
+export const KNOWN_ENGINE_COMPONENTS = ['perception'] as const;
+
 export const EngineHealth = named(
   'EngineHealth',
   z.object({
@@ -100,6 +122,8 @@ export const EngineHealth = named(
     /** One line: what was found. */
     detail: z.string(),
     checked_at: Timestamp,
+    /** Its parts, each with its own status. Missing = the engine reports none. */
+    components: z.array(EngineHealthComponent).max(50).optional(),
   }),
 );
 export type EngineHealth = z.infer<typeof EngineHealth>;
