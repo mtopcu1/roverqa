@@ -345,10 +345,9 @@ export class Control {
       engine: () => this.config.engine,
     };
     // The engine's transport isn't built yet: an enabled engine shows on the health page and here, and gets nothing.
-    if (this.config.engine.enabled)
-      this.log('warn', 'engine configured, transport pending: control sends it nothing yet', {
-        url: new URL(this.config.engine.url!).origin,
-      });
+    const engineUrl = this.config.engine.enabled ? this.config.engine.url : null;
+    if (engineUrl)
+      this.log('warn', 'engine configured, transport pending: control sends it nothing yet', { url: new URL(engineUrl).origin });
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);

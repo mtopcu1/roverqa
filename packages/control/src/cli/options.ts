@@ -87,9 +87,9 @@ export function engineFromEnv(env: NodeJS.ProcessEnv): EngineSettings | null {
   if (!url) return null;
   const r = EngineSettings.safeParse({ enabled: true, url, token_ref: env.ROVERQA_ENGINE_TOKEN_REF?.trim() || 'env:ROVERQA_ENGINE_TOKEN' });
   if (!r.success) {
-    const i = r.error.issues[0]!;
-    const what =
-      i.path[0] === 'token_ref' ? `ROVERQA_ENGINE_TOKEN_REF must be env:NAME or secret:NAME` : `ROVERQA_ENGINE_URL is not a URL: "${url}"`;
+    const what = r.error.issues.some((i) => i.path[0] === 'token_ref')
+      ? `ROVERQA_ENGINE_TOKEN_REF must be env:NAME or secret:NAME`
+      : `ROVERQA_ENGINE_URL is not a URL: "${url}"`;
     throw new StartupError(`${what}. Unset ROVERQA_ENGINE_URL to run without an engine.`);
   }
   return r.data;
