@@ -17,7 +17,7 @@ import {
   checkVision,
   VISION_CALL_MAX_TOKENS,
 } from '../src/health/checks.js';
-import { visionProbeKey } from '../src/health/service.js';
+import { usageLimitResetAt, visionProbeKey } from '../src/health/service.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl, VISION } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -742,6 +742,23 @@ describe('Claude token row fed by jobs', () => {
     t.ctl.secrets.deleteSecret('CLAUDE_CODE_OAUTH_TOKEN', true);
     await t.ctl.health.run('brain');
     expect(brainRow().status).toBe('warn');
+  });
+});
+
+describe('usageLimitResetAt', () => {
+  it('reads the reset time an agent writes, and nothing else', () => {
+    expect(usageLimitResetAt('Claude usage limit reached (resets 2026-11-25T14:00:00.000Z): the job stopped')).toBe(
+      Date.parse('2026-11-25T14:00:00.000Z'),
+    );
+    expect(usageLimitResetAt('Claude usage limit reached: the job stopped')).toBeNaN();
+    expect(usageLimitResetAt('Claude usage limit reached (resets soon)')).toBeNaN();
+  });
+
+  it('runs in linear time on a long detail without a closing parenthesis', () => {
+    const hostile = `Claude usage limit reached ${'(resets ('.repeat(50_000)}`;
+    const t0 = performance.now();
+    expect(usageLimitResetAt(hostile)).toBeNaN();
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });
 

@@ -25,10 +25,13 @@ const waitFor = (s: number | null) => (s === null ? 'wait a few minutes' : `wait
  * their own fix; otherwise the credential lacks permissions, worded for the app or the token that was used.
  */
 export function forbiddenAdvice(said: string, repo: string, auth: GitHubAuthKind | null): string {
+  // nosemgrep: regex_dos -- constant literal, linear
   if (/suspended/i.test(said))
     return `the GitHub App's installation is suspended: unsuspend it on GitHub (account or organization Settings → GitHub Apps → Configure), then retry`;
+  // nosemgrep: regex_dos -- constant literal alternation, linear
   if (/SAML|single sign-on/i.test(said))
     return `the organization enforces SAML single sign-on: authorize the token for the organization on GitHub (Settings → Developer settings → Personal access tokens → Configure SSO), or connect GitHub in ${GITHUB_SETTINGS}`;
+  // nosemgrep: regex_dos -- constant literal, linear
   if (/IP allow list/i.test(said))
     return `the organization's IP allow list blocks control: add control's outgoing IP address to the allow list (organization Settings → Authentication security)`;
   if (auth === 'app')
