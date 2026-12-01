@@ -103,18 +103,14 @@ export function MapPage() {
           `${cardCount} screens · ${screens.length - cardCount} overlays · ${transitions.length} transitions · ${openPairs.length} pair${openPairs.length === 1 ? '' : 's'} need${openPairs.length === 1 ? 's' : ''} your review`
         }
         actions={
-          // Matching and export need screens: none before the first run.
+          // Matching and export need screens: none before the first run. Matching is control's: while the engine
+          // derives the map, control can't re-run it.
           projectId &&
           screens.length > 0 && (
             <>
-              <button
-                type="button"
-                className="btn"
-                disabled={recompute.isPending}
-                onClick={() => recompute.mutate({ params: { project_id: projectId } })}
-              >
-                {recompute.isPending ? 'Matching…' : 'Re-run matching'}
-              </button>
+              {map.data?.derived_by !== 'engine' && (
+                <RerunMatching pending={recompute.isPending} onClick={() => recompute.mutate({ params: { project_id: projectId } })} />
+              )}
               <button type="button" className="btn" onClick={exportMap}>
                 Export
               </button>
@@ -216,6 +212,14 @@ export function MapPage() {
       </QueryState>
       {review && <PairReview pairs={review.pairs} screens={screens} start={review.start} onClose={() => setReview(null)} />}
     </>
+  );
+}
+
+function RerunMatching({ pending, onClick }: { pending: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="btn" disabled={pending} onClick={onClick}>
+      {pending ? 'Matching…' : 'Re-run matching'}
+    </button>
   );
 }
 

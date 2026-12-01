@@ -31,6 +31,8 @@ export class EngineMapViews {
       // The engine keeps no grey zone: nothing waits for a review.
       open_uncertain_pairs: 0,
       active_claims: activeClaims,
+      // The engine derives it: control can't rebuild or edit it, so the dashboard hides those actions.
+      derived_by: 'engine',
     };
   }
 
