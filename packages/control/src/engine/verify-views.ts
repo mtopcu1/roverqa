@@ -139,7 +139,8 @@ const sameSteps = (x: readonly ReproStep[], y: readonly ReproStep[]) =>
 
 /**
  * What every view shows of a finding the engine verified: the attempts of the round that decided, and the shortest
- * steps that reproduce (the full recorded path for reference). Without shortest steps, the finding's own reading.
+ * steps that reproduce (the full recorded path for reference). Without shortest steps, or with a verified analysis
+ * that is no longer, the finding's own reading.
  */
 export function engineReport(f: Finding, r: VerifyReport): VerificationReport {
   const base = verificationReport(f);
@@ -147,11 +148,13 @@ export function engineReport(f: Finding, r: VerifyReport): VerificationReport {
   const attempts = jobs.size ? f.repro_attempts.filter((a) => jobs.has(a.job_id) && a.outcome !== null) : base.attempts;
   const shortest = r.shortest_steps;
   const full = r.full_path?.map((s) => s.step) ?? [];
+  // A verified analysis (a user asked to minimise it) wins when it is no longer than the engine's shortest steps.
+  const analysed = base.short && (!shortest.length || base.path.length <= shortest.length);
   return {
     ...base,
     attempts,
     reproduced: attempts.filter((a) => a.outcome === 'reproduced').length,
-    ...(shortest.length
+    ...(shortest.length && !analysed
       ? {
           path: shortest,
           short: true,

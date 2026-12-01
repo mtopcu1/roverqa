@@ -102,8 +102,10 @@ export class EngineVerification implements VerificationEngine {
   }
 
   minimise(findingId: string, force = false): void {
-    // The engine's report already has the shortest steps that reproduce: nothing is left to shorten.
-    if (this.row(findingId)) return;
+    // The engine's report already has the shortest steps that reproduce, like a finding the layers verified already
+    // has its analysis: nothing to do after confirmation. A user's (or a backfill's) request runs the analysis anyway,
+    // the same as for any other finding; its path shows once it is no longer than the engine's (engineReport).
+    if (!force && this.row(findingId)) return;
     this.fallback.minimise(findingId, force);
   }
 
