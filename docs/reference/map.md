@@ -29,7 +29,7 @@ flowchart LR
 
 | Part | Methods | Today | Consumers |
 |---|---|---|---|
-| `MapIdentity` | `identify`, `resolveGreyZone`, `onStep` | `MapEngine` | agent hub, `screen.identify`, `screen.resolve_grey_zone` |
+| `MapIdentity` | `identify`, `resolveGreyZone`, `onStep`, `sameArea`, `screenName` | `MapEngine`, shared identity rule | agent hub, `screen.identify`, `screen.resolve_grey_zone`, claims, recall, steering brake |
 | `MapReads` | `version`, `derivation`, `screens`, `snapshot`, `screen`, `observations` | `MapEngine`, `MapViews` | HTTP map routes, live stream |
 | `MapEditing` | `corrections`, `createCorrection`, `undoCorrection`, `uncertainPairs`, `resolvePair`, `reopenPair`, `rebuild` | `MapEngine`, `MapViews` | HTTP map routes |
 | `MapRoutes` | `route`, `startScreen`, `recordEdgeBroken` | `Memory`, `Steering` | `memory.route`, repro paths, `route.edge_broken` |
@@ -37,6 +37,15 @@ flowchart LR
 | `MapRecall` | `recall`, `findScreen`, `activeClaims`, `acquireClaim`, `renewClaim`, `releaseClaim`, `releaseJobClaims` | `Memory`, `Steering` | `memory.*`, `claim.*`, session briefing, job end |
 | `MapCoverage` | `runMetrics` | `Steering` | run report |
 | `MapMaintenance` | `startupMaintenance`, `mergeDuplicates`, `close` | `MapEngine` | `control start`, `rebuild-map`, shutdown |
+
+## One identity rule
+
+Every area comparison uses `sameArea` and every screen name comes from `screenName` (both in `shared/src/identity.ts`, see [screen-identity.md](screen-identity.md#normalised-names)). Control's claims, recall, `find_screen`, the steering brake and mission areas use them, and so does the agent: its "move on" check and the name it shows while control is offline. The name format `Area › Kind [› overlay]` is fixed, because agent steering reads the area back from it.
+
+| Test | Fails when |
+|---|---|
+| `control/test/area-rule.test.ts` | control or the agent compares areas or builds names its own way |
+| `agent/test/identity-parity.test.ts` | the agent's offline name or brake area differs from the map's |
 
 > [!NOTE]
 > `DefaultMapProvider` only delegates. A change in map behaviour belongs in the engine, memory or steering, not in the provider.

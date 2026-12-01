@@ -2,12 +2,21 @@
 // the agent sends the description as described (control re-derives from the stored text). Decision M2, identity v3.
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import type { ControlLink } from '../src/host/link.js';
+import { Observer } from '../src/host/observer.js';
+import { SteeringLoop } from '../src/host/steering.js';
+import { StepRecorder } from '../src/host/steps.js';
+import { imageRefFor } from '../src/image/png.js';
+import type { VisionCaller } from '../src/vision/client.js';
 import { canonicalText, identityKey, parseDescription, projectKeyContext } from '../src/vision/describe.js';
+import { FakeLink, SCREENS, sessionContext } from './helpers/fixtures.js';
+import { CANNED_DESCRIPTION } from './helpers/mock-vision.js';
 
 /** Control's identity functions. Loaded by path: the agent package does not depend on control. */
 interface ControlIdentity {
   deriveIdentityKey(d: ScreenDescription, ctx: { appNames: readonly string[] }): IdentityKey;
   deriveCanonicalText(d: ScreenDescription, key: IdentityKey): string;
+  screenName(key: IdentityKey): string;
 }
 const control = (await import(new URL('../../control/src/memory/identity.ts', import.meta.url).href)) as ControlIdentity;
 
@@ -63,5 +72,48 @@ describe('screen identity: agent and control agree', () => {
 
   it('keeps the overlay as described, so control can re-derive it later', () => {
     expect(raw({ overlay: 'Edit task: Write launch copy' }).overlay).toBe('Edit task: Write launch copy');
+  });
+});
+
+describe('screen names: agent and control agree', () => {
+  /** A describer that answers one raw description. */
+  const describer = (d: ScreenDescription): VisionCaller => ({
+    endpoint: { id: null, name: 'test' } as unknown as VisionCaller['endpoint'],
+    call: async () => ({ text: JSON.stringify(d), reasoning: null, usage: { input: 1, output: 1 }, ms: 1, model: 'm' }),
+  });
+
+  it.each<[string, Partial<ScreenDescription>]>([
+    ['a page', {}],
+    ['plural kind with a theme word in the area', { app_area: 'Tasks (dark mode)', screen_kind: 'empty-state' }],
+    ['an overlay with an id', { overlay: 'Edit WEB-1 dialog' }],
+    ['the app name as the area', { app_area: 'Sample project', nav_selected: 'Settings', title: 'Sample project' }],
+  ])('with control offline, the agent names %s the way the map would', async (_name, patch) => {
+    const d = { ...CANNED_DESCRIPTION, ...patch } as ScreenDescription;
+    const ctx = sessionContext();
+    const steps = new StepRecorder(ctx);
+    const observer = new Observer({ ctx, vision: describer(d), link: new FakeLink(), steps, controlFailed: () => 'offline' });
+    const png = SCREENS.list;
+    const seen = await observer.observe(steps.begin(null), { png, ref: imageRefFor(png, { masked: false }) }, 'look', null);
+    expect(seen.location.screen_id).toBeNull();
+    expect(seen.location.name).toBe(control.screenName(control.deriveIdentityKey(d, { appNames: [ctx.projectName] })));
+  });
+});
+
+describe('areas: agent steering and the map agree', () => {
+  it('the diversity brake holds in every area the map counts as the braked one', async () => {
+    const link = {
+      rpc: async () => ({
+        shortlist_id: 's1',
+        targets: [],
+        brake: { area: 'sign in', share: 0.5 },
+        free_exploration: { offered: false, reason: null },
+      }),
+    } as unknown as Pick<ControlLink, 'rpc'>;
+    const loop = new SteeringLoop('job_1', link, () => {});
+    await loop.shortlist(null);
+    const here = (area: string) => ({ screenId: 'x', screenName: control.screenName({ area, kind: 'form', overlay: null }) });
+    expect(loop.inBrakedArea(here('login'))).toBe(true);
+    expect(loop.inBrakedArea(here('Sign-in'))).toBe(true);
+    expect(loop.inBrakedArea(here('sign up'))).toBe(false);
   });
 });

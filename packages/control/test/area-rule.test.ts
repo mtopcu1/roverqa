@@ -23,7 +23,7 @@ function files(dir: string): string[] {
 describe('one area rule and one name builder', () => {
   it('no package keeps its own area rule or name builder', () => {
     const own = /replace\(\/s\$\/, ''\)|function autoName\b|localName\(|areaKey\b/;
-    const offenders = ['control/src']
+    const offenders = ['control/src', 'agent/src']
       .flatMap((d) => files(join(PACKAGES, d)))
       .flatMap((p) =>
         readFileSync(p, 'utf8')

@@ -1,7 +1,14 @@
 // The observer: describe and identify screenshots (SPEC §6.3), applying the vision cost rules, and remember where the
 // agent is. It owns the last observation, the screen a route check confirmed, the map's screen names and describe
 // vocabulary, and the recently described screenshots that describe reuse draws on.
-import type { McpToolOutput, ScreenDescription, ScreenObservation, Step, VisionCostPolicy } from '@roverqa/shared';
+import {
+  type McpToolOutput,
+  type ScreenDescription,
+  type ScreenObservation,
+  type Step,
+  screenName,
+  type VisionCostPolicy,
+} from '@roverqa/shared';
 import { RecentShots } from '../explore/reuse.js';
 import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
 import { maskDescription, type NamedValue } from '../masking/credentials.js';
@@ -279,8 +286,9 @@ export class Observer {
     return vocab;
   }
 
-  private localName(d: ScreenDescription): string {
-    return `${d.app_area} › ${d.screen_kind}${d.overlay ? ` + ${d.overlay}` : ''}`;
+  /** The screen's name while control can't name it: the map's own rule (`screenName` of the identity key). */
+  private nameOffline(d: ScreenDescription): string {
+    return screenName(identityKey(d, projectKeyContext(this.d.ctx.projectName)));
   }
 
   private async identify(
@@ -297,7 +305,7 @@ export class Observer {
       // is `control_error` (logged).
       const method = this.d.controlFailed('screen.identify', e) === 'offline' ? 'offline' : 'control_error';
       return {
-        location: { screen_id: null, name: this.localName(observation.description), status: 'unknown', visits: 0, expected_screen: null },
+        location: { screen_id: null, name: this.nameOffline(observation.description), status: 'unknown', visits: 0, expected_screen: null },
         atCapture: { screen_id: null, name: null, is_new: false, method, similarity: null },
       };
     }
@@ -310,7 +318,7 @@ export class Observer {
       return {
         location: {
           screen_id: null,
-          name: this.localName(observation.description),
+          name: this.nameOffline(observation.description),
           status: 'uncertain',
           visits: 0,
           expected_screen: expected,
