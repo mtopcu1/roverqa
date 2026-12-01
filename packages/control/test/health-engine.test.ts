@@ -93,7 +93,7 @@ describe('engine health row', () => {
       e.versions = [9];
     });
     expect(old).toMatchObject({ status: 'fail' });
-    expect(old!.detail).toContain('no common contract version');
+    expect(old!.detail).toBe('engine at https://engine.example.net:8443: version mismatch: the engine speaks contract 9; control speaks 1');
     expect(old!.fix).toContain('share a contract version');
   });
 
