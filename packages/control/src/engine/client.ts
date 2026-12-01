@@ -25,6 +25,7 @@ import {
   EngineHelloResponse,
   type EngineProbe,
   type EngineSettings,
+  errorMessage,
   IngestFactsResponse,
   LeadPage,
   type Logger,
@@ -328,7 +329,7 @@ export class EngineClient {
       });
     } catch (e) {
       if (ctl.signal.aborted) throw new EngineCallError('timeout', `${c.method} ${c.path}: no answer within ${this.timeoutMs} ms`);
-      throw new EngineCallError('network', `${c.method} ${c.path}: ${(e as Error).message ?? String(e)}`);
+      throw new EngineCallError('network', `${c.method} ${c.path}: ${errorMessage(e)}`);
     } finally {
       clearTimeout(timer);
     }
@@ -378,7 +379,9 @@ const enc = encodeURIComponent;
 
 /** The base URL may carry a path (`https://host/base`); routes go under it. */
 function joinUrl(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}${ENGINE_API_PREFIX}${path}`;
+  let end = base.length;
+  while (end > 0 && base[end - 1] === '/') end--;
+  return `${base.slice(0, end)}${ENGINE_API_PREFIX}${path}`;
 }
 
 /** Answers above this are cut off: an engine answer is a page of leads at most. */
@@ -396,7 +399,7 @@ async function readText(res: Response, ctl: AbortController): Promise<string> {
     return t;
   } catch (e) {
     if (e instanceof EngineCallError) throw e;
-    throw new EngineCallError('network', `the answer was cut off: ${(e as Error).message}`, res.status);
+    throw new EngineCallError('network', `the answer was cut off: ${errorMessage(e)}`, res.status);
   }
 }
 
@@ -425,7 +428,7 @@ function codeOfStatus(status: number): EngineCallErrorCode {
 }
 
 function asCallError(e: unknown): EngineCallError {
-  return e instanceof EngineCallError ? e : new EngineCallError('internal', (e as Error)?.message ?? String(e));
+  return e instanceof EngineCallError ? e : new EngineCallError('internal', errorMessage(e));
 }
 
 const noCommonVersion = (msg: string) => new EngineCallError('no_common_version', `no common contract version: ${msg}`);

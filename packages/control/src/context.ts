@@ -33,8 +33,8 @@ import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
-import type { CheckDeps, ClaudeTokenValidator, FetchFn } from './health/checks.js';
-import { HealthService } from './health/service.js';
+import type { ClaudeTokenValidator, FetchFn } from './health/checks.js';
+import { type HealthDeps, HealthService } from './health/service.js';
 import { cliTokenValidator } from './health/token-validator.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
@@ -157,7 +157,7 @@ export class Control {
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
   /** What the health checks read and call (the injected fetch, secrets, clock): the checks' one seam. */
-  readonly healthDeps: CheckDeps;
+  readonly healthDeps: HealthDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
   readonly periodic: PeriodicTasks;
   /** The optional engine (ControlConfig.engine); every call fails with `disabled` while it is off. */
@@ -325,14 +325,7 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
-    this.engine = new EngineClient({
-      settings: () => this.config.engine,
-      resolveToken: (ref) => this.secrets.resolve(ref),
-      fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
-      clock: this.clock,
-      controlVersion: controlVersion(),
-      log: this.log,
-    });
+    this.engine = this.engineClient(opts.fetch);
     this.healthDeps = {
       db: this.db,
       clock: this.clock,
@@ -361,6 +354,18 @@ export class Control {
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
     this.assertWired();
     this.dirLock?.ready();
+  }
+
+  /** The engine client over control's config and secrets (calls fail with `disabled` while the engine is off). */
+  private engineClient(fetchFn: FetchFn | undefined): EngineClient {
+    return new EngineClient({
+      settings: () => this.config.engine,
+      resolveToken: (ref) => this.secrets.resolve(ref),
+      fetch: fetchFn ?? ((url, init) => fetch(url, init)),
+      clock: this.clock,
+      controlVersion: controlVersion(),
+      log: this.log,
+    });
   }
 
   /** Files and updates issues: GitHub App installation token when one is connected, else the project's PAT (github/token.ts). */

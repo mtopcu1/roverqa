@@ -17,7 +17,6 @@ import {
   checkBrainToken,
   checkControl,
   checkEmbedder,
-  checkEngine,
   checkGitHub,
   checkHosts,
   checkTarget,
@@ -27,6 +26,10 @@ import {
   type VisionFacts,
   type VisionPaidProbe,
 } from './checks.js';
+import { checkEngine, type EngineCheckDeps } from './checks-engine.js';
+
+/** What the health checks read: every check's deps, the engine row's included. */
+export type HealthDeps = CheckDeps & EngineCheckDeps;
 
 /**
  * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
@@ -108,7 +111,7 @@ export class HealthService {
   private visionPaid = new Map<string, { config: string; keyRef: string; probe: VisionPaidProbe }>();
 
   constructor(
-    private d: CheckDeps,
+    private d: HealthDeps,
     private store: RawStore,
     private bus: EventBus,
     private log: Logger = () => {},
