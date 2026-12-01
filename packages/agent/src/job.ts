@@ -19,12 +19,12 @@ import { compactBrief, LEADS_PROMPT, ResetPolicy } from './brain/reset.js';
 import { BrainRunner, type BrainRunResult, brainErrorKind } from './brain/runner.js';
 import type { StreamEvent } from './brain/stream.js';
 import { BrainUsageMeter } from './brain/usage.js';
+import { type BrowserPort, closeWithin } from './hands/port.js';
 import { type ControlLink, fencedLink } from './host/link.js';
 import { brainSwitches, type SessionContext, SessionHost } from './host/session.js';
 import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
 import { runReproJob } from './repro/index.js';
-import { closeWithin, type Hands } from './runtime/hands.js';
 import { graceElapsed } from './timeouts.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
@@ -43,7 +43,7 @@ export interface JobRunnerDeps {
   /** How claude starts `roverqa-agent mcp`. */
   mcpCommand: { command: string; args: string[] };
   /** Opens the browser; `vision` is the job's guarded vision caller, for the browser's own calls (deep-locate). */
-  makeHands: (vision: VisionCaller) => Promise<Hands>;
+  makeHands: (vision: VisionCaller) => Promise<BrowserPort>;
   vision: VisionCaller;
   env?: NodeJS.ProcessEnv;
   workDir?: string;
@@ -240,7 +240,7 @@ export class JobRunner {
     }
     const { work, brainCwd, mcpConfigPath, bridge } = setup;
 
-    let hands: Hands | null = null;
+    let hands: BrowserPort | null = null;
     let sessions = 0;
     let brainResult: BrainRunResult | null = null;
     let steps = 0;
@@ -349,7 +349,7 @@ export class JobRunner {
 
   private async runSession(
     index: number,
-    hands: Hands,
+    hands: BrowserPort,
     handover: string | null,
     deadline: Date | null,
     mcpConfigPath: string,
