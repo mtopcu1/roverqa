@@ -28,5 +28,5 @@ export function openEnum<const T extends readonly [string, ...string[]]>(values:
 
 /** True when `value` is one of the known `values` (narrows the type). */
 export function isKnown<const T extends readonly string[]>(values: T, value: string | null | undefined): value is T[number] {
-  return value != null && (values as readonly string[]).includes(value);
+  return value != null && values.some((v) => v === value);
 }
