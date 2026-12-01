@@ -138,6 +138,12 @@ async function until(pred: () => boolean): Promise<void> {
   if (!pred()) throw new Error('condition never became true');
 }
 
+/** Like until, on real timers (the warm pool's readiness checks run on them). */
+async function eventually(pred: () => boolean, ms = 5_000): Promise<void> {
+  for (const end = Date.now() + ms; !pred() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+  if (!pred()) throw new Error('condition never became true');
+}
+
 /** A heartbeat control answers: each pong confirms every frame sent before its ping, so confirmed exits are removed. */
 async function answered(sup: Supervisor, ws: FakeSocket): Promise<void> {
   sup.heartbeat();
@@ -1483,6 +1489,7 @@ describe('warm containers', () => {
       'ROVERQA_CONTROL_URL=http://control.example:8640',
       'ROVERQA_AGENT_TOKEN=warm-waiting-for-launch',
       'ROVERQA_LAUNCH_FILE=/run/roverqa-launch/launch.json',
+      'ROVERQA_WARM_READY_FILE=/home/node/.roverqa-warm-ready',
     ]);
     expect(w!.Labels[L.job]).toBeUndefined();
     expect(w!.Labels[L.kind]).toBe('agent');
@@ -1612,6 +1619,40 @@ describe('warm containers', () => {
     await sup.idle();
     expect(docker.containers.has(w!.Id)).toBe(false);
     expect(docker.byJob(JOB_A)?.State).toBe('running');
+  });
+
+  it('a job never takes a booting warm container before it is ready: it waits for it, and the log reports how it got it', async () => {
+    const { docker, connect, sup, logs } = setup({ warmApps: 1, startDeadlineMs: 5_000 });
+    const { ws } = await connect();
+    docker.warmBoots = 'booting';
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    expect(sup.warm.stats().pool).toEqual({ ready: 0, booting: 1 });
+    // The job comes while the app still boots: it waits, and the container gets its launch file only once ready.
+    ws.deliver('agents.start', { request_id: 'r2', image: IMAGE, agents: [launch(JOB_B, 'rqa_tokenB')] });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(w!.Archives ?? []).toEqual([]);
+    expect(ws.of('agents.started').filter((m) => m.payload.request_id === 'r2')).toEqual([]);
+    docker.ready(w!.Id);
+    await eventually(() => ws.of('agents.started').some((m) => m.payload.request_id === 'r2'));
+    const [b] = ws.of('agents.started').find((m) => m.payload.request_id === 'r2')!.payload.results;
+    expect(b).toEqual({ job_id: JOB_B, container_id: w!.Id, error: null });
+    expect(w!.Archives).toHaveLength(1);
+    expect(logs.join('\n')).toMatch(/agent container started.*"hit":"booting"/);
+    expect(sup.warm.stats().claims).toEqual({ ready: 0, booting: 1, cold: 1 });
+  });
+
+  it('a job whose booting warm container is not ready before its start deadline starts cold', async () => {
+    const { docker, connect, sup } = setup({ warmApps: 1, startDeadlineMs: 1_000, config: { max_agents: 3 } });
+    const { ws } = await connect();
+    docker.warmBoots = 'booting';
+    await start(sup, ws, 'r1', launch(JOB_A, 'rqa_tokenA'));
+    const [w] = warmOnes(docker);
+    ws.deliver('agents.start', { request_id: 'r2', image: IMAGE, agents: [launch(JOB_B, 'rqa_tokenB')] });
+    await eventually(() => ws.of('agents.started').some((m) => m.payload.request_id === 'r2'));
+    expect(docker.byJob(JOB_B)!.Labels[L.job]).toBe(JOB_B); // started cold
+    expect(w!.Archives ?? []).toEqual([]);
+    expect(sup.warm.has(w!.Id)).toBe(true); // still booting, for the next job
   });
 
   it('another refill method can stand in for the cold boot (the checkpoint/restore extension point)', async () => {

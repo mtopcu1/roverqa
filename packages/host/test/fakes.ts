@@ -20,6 +20,8 @@ export interface FakeContainer {
   Output?: string;
   /** Tar archives put into the container (`PUT /containers/{id}/archive`), with the path they were unpacked at. */
   Archives?: { path: string; tar: Buffer }[];
+  /** A warm container's agent wrote its ready file (decided on the first check, from `FakeDocker.warmBoots`). */
+  Ready?: boolean;
 }
 
 const json = (status: number, body: unknown): DockerResponse => ({ status, body: Buffer.from(JSON.stringify(body)) });
@@ -63,6 +65,8 @@ export class FakeDocker {
   createError: string | null = null;
   /** `PUT /containers/{id}/archive` fails with this daemon error. */
   archiveError: string | null = null;
+  /** Whether a new warm container is ready when first checked, or keeps booting until `ready(id)`. */
+  warmBoots: 'ready' | 'booting' = 'ready';
   /** Images whose pull hangs until the promise resolves (`repo:tag`). */
   slowImages = new Map<string, Promise<void>>();
   /** Jobs whose container's `docker stop` never returns (a hung daemon call). */
@@ -96,6 +100,13 @@ export class FakeDocker {
     c.ExitCode = code;
     c.OOMKilled = oom;
     this.release(c.Id, code);
+  }
+
+  /** A booting warm container's agent wrote its ready file. */
+  ready(id: string): void {
+    const c = this.find(id);
+    if (!c) throw new Error(`no container ${id}`);
+    c.Ready = true;
   }
 
   /** Number of agent containers someone waits on. */
@@ -257,6 +268,12 @@ export class FakeDocker {
         const tail = Number(query.get('tail'));
         const lines = c.Output.split('\n');
         return { status: 200, body: muxed((tail > 0 ? lines.slice(-tail) : lines).join('\n')) };
+      }
+      if (method === 'HEAD' && action === '/archive') {
+        c.Ready ??= this.warmBoots === 'ready';
+        const want = (c.Env ?? []).find((e) => e.startsWith('ROVERQA_WARM_READY_FILE='))?.split('=')[1];
+        const there = c.State === 'running' && c.Ready && (want === undefined || want === query.get('path'));
+        return { status: there ? 200 : 404, body: Buffer.alloc(0) };
       }
       if (method === 'PUT' && action === '/archive') {
         if (this.archiveError) return json(500, { message: this.archiveError });

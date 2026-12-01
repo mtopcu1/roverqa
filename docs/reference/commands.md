@@ -94,6 +94,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_VISION_KEY` | control | [control/src/seed.ts](../../packages/control/src/seed.ts) |
 | `ROVERQA_VISION_MODEL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_WARM_APPS` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
+| `ROVERQA_WARM_READY_FILE` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts)<br>[agent/src/host/launch.ts](../../packages/agent/src/host/launch.ts) |
 | `ROVER_SECRET_KEY` | control | [control/src/credentials/crypto.ts](../../packages/control/src/credentials/crypto.ts) |
 | `ROVER_SECRET_KEY_FILE` | control | [control/src/credentials/crypto.ts](../../packages/control/src/credentials/crypto.ts) |
 

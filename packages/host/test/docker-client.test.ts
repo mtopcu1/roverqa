@@ -32,4 +32,12 @@ describe('Docker client requests', () => {
     await expect(docker.stop('gone', 1_000)).resolves.toBeUndefined();
     await expect(docker.remove('gone')).resolves.toBeUndefined();
   });
+
+  it('exists asks for a path in a container without reading it: 200 yes, 404 no (or the container is gone)', async () => {
+    const yes = recording(200);
+    expect(await yes.docker.exists('c0ffee', '/home/node/.roverqa-warm-ready')).toBe(true);
+    expect(yes.calls).toEqual(['HEAD /containers/c0ffee/archive?path=%2Fhome%2Fnode%2F.roverqa-warm-ready']);
+    expect(await recording(404).docker.exists('c0ffee', '/missing')).toBe(false);
+    await expect(recording(500).docker.exists('c0ffee', '/x')).rejects.toThrow(/HEAD \/containers\/c0ffee\/archive: 500/);
+  });
 });

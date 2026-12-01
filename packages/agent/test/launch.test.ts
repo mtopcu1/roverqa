@@ -1,9 +1,9 @@
 // `roverqa-agent warm`: the agent of a warm container waits for its job's launch file, reads it once and deletes it.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyLaunch, waitForLaunch } from '../src/host/launch.js';
+import { applyLaunch, markReady, waitForLaunch } from '../src/host/launch.js';
 
 const launch = {
   agent_token: 'rqa_token',
@@ -49,6 +49,7 @@ describe('warm launch file', () => {
     const env: NodeJS.ProcessEnv = {
       ROVERQA_AGENT_TOKEN: 'warm-waiting-for-launch',
       ROVERQA_LAUNCH_FILE: '/run/roverqa-launch/launch.json',
+      ROVERQA_WARM_READY_FILE: '/home/node/.roverqa-warm-ready',
       // The launch's env never replaces the token.
     };
     applyLaunch({ ...launch, env: { ...launch.env, ROVERQA_AGENT_TOKEN: 'from-env' } }, env);
@@ -58,5 +59,15 @@ describe('warm launch file', () => {
       ROVERQA_CONTROL_URL: 'http://control.example:8640',
       ROVERQA_APP_URL: 'http://localhost:3000',
     });
+  });
+
+  it('marks the container ready for the host (the ready file), and a file it cannot write is no error', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'roverqa-launch-'));
+    const file = join(dir, '.roverqa-warm-ready');
+    await markReady(file, () => new Date('2026-12-01T10:00:00.000Z'));
+    expect(readFileSync(file, 'utf8')).toBe('2026-12-01T10:00:00.000Z\n');
+    expect(statSync(file).mode & 0o777).toBe(0o644);
+    await expect(markReady(join(dir, 'missing', 'ready'))).resolves.toBeUndefined();
+    await expect(markReady(undefined)).resolves.toBeUndefined();
   });
 });
