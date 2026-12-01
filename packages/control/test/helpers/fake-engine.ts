@@ -365,8 +365,8 @@ export class FakeEngine {
       const id = decodeURIComponent(dismiss[1]!);
       const lead = [...(this.leads.get(req.project_id) ?? [])].reverse().find((l) => l.id === id);
       if (!lead) return json(404, { error: { code: 'not_found', message: `no lead ${id}` } });
-      if (leadKind(lead) !== 'warning' || lead.status === 'promoted')
-        return json(400, { error: { code: 'bad_request', message: 'only an open warning is dismissed' } });
+      if (leadKind(lead) !== 'warning') return json(400, { error: { code: 'bad_request', message: 'only a warning is dismissed' } });
+      if (lead.status === 'promoted') return json(409, { error: { code: 'conflict', message: 'the warning is promoted' } });
       if (lead.status === 'dismissed') return json(200, lead);
       const dismissed = Lead.parse({ ...lead, status: 'dismissed' });
       this.raise(dismissed);
