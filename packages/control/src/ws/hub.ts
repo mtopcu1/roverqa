@@ -8,6 +8,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
+  type ActionFact,
   AGENT_MESSAGE_TYPES,
   AGENT_WS_PATH,
   AgentMessage,
@@ -70,6 +71,8 @@ export interface HubDeps {
   /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
   reproProgress?: (p: ReproProgress) => void;
   log?: Logger;
+  /** Where action facts go: stored for the engine while it is enabled (engine/facts.ts). Missing: dropped. */
+  facts?: { take(fact: ActionFact): void };
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -577,8 +580,11 @@ export class AgentHub implements AgentLink {
         map.recordEdgeBroken(msg.payload.edge);
         return;
       case 'action.fact':
+        // Stored for the engine before the ack (engine/facts.ts); dropped while no engine is enabled.
+        this.d.facts?.take(msg.payload.fact);
+        return;
       case 'verify.attempt':
-        // Accepted (listed in welcome) and acked; nothing in control consumes them yet.
+        // Accepted (listed in welcome) and acked; nothing in control consumes it yet.
         return;
     }
   }
