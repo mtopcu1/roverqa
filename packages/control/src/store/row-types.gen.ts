@@ -137,6 +137,16 @@ export interface TableRows {
     confidence_after: string | null;
     at: string;
   };
+  engine_fact_outbox: {
+    fact_id: string;
+    project_id: string;
+    stream: string;
+    seq: number;
+    fact_json: string;
+    received_at: string;
+    failures: number;
+    last_error: string | null;
+  };
   finding_events: {
     id: number;
     finding_id: string;
