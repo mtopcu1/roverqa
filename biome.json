@@ -12,6 +12,7 @@
       "!**/node_modules",
       "!packages/shared/fixtures",
       "!packages/shared/openapi.json",
+      "!packages/shared/engine-openapi.json",
       "!scripts/ci/baselines",
       "!**/*.md"
     ]
