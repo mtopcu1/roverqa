@@ -1,0 +1,383 @@
+# platform-smoke: docs/quickstart.md works on Linux (amd64 and arm64), macOS and Windows.
+# - linux (amd64, arm64): follows the quickstart literally (settings file, documented key commands, both compose
+#   stacks built from this checkout) without a Claude token or vision key, and checks control, the dashboard, the
+#   sample app, the host supervisor and a job container. arm64 is what Docker Desktop runs on Apple Silicon.
+# - macos: no Docker on hosted macOS runners. Runs every documented macOS command with `docker` replaced by a stub
+#   (zsh `read`, openssl, BSD grep/xargs), and shellchecks the scripts.
+# - windows: no Linux containers on hosted Windows runners. Runs every documented PowerShell command with `docker`
+#   stubbed, and checks that a `git clone` with Windows line endings still gives working scripts and Dockerfiles.
+# - macos-docker: best effort, never blocks a merge. Docker inside Colima (QEMU) on an Intel macOS runner.
+# What only a real Mac or Windows machine with Docker Desktop shows: docs/reference/platform-checks.md.
+name: platform-smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - deploy/**
+      - scripts/**
+      - docs/quickstart.md
+      - .gitattributes
+      - .github/workflows/platform-smoke.yml
+  schedule:
+    # Weekly, Monday 04:23 UTC: base images and runner images change under us.
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      # Quickstart step 6 reads the token from the prompt; here the answer is empty (no token).
+      CLAUDE_CODE_OAUTH_TOKEN: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk (GitHub-hosted only)
+        run: bash scripts/ci/free-disk.sh start
+      - name: Machine
+        run: uname -m && docker version --format '{{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}' && docker compose version
+      - name: "Quickstart step 3: create the settings file"
+        run: cp deploy/.env.example deploy/.env
+      - name: "Quickstart step 4: fill in deploy/.env with the documented commands"
+        run: |
+          # Step 4 says these lines are already in the file: change them in place, exactly once each.
+          set_env() {
+            n=$(grep -c "^$1=" deploy/.env || true)
+            if [ "$n" != 1 ]; then echo "::error::deploy/.env.example has $n lines for $1, the quickstart says one"; exit 1; fi
+            KEY="$1" VAL="$2" perl -pi -e 's/^\Q$ENV{KEY}\E=.*/$ENV{KEY}=$ENV{VAL}/' deploy/.env
+          }
+          set_env ROVERQA_ADMIN_PASSWORD "$(openssl rand -base64 24)"
+          set_env ROVERQA_ENCRYPTION_KEY "$(openssl rand -hex 32)"
+          set_env ROVER_VISION_BASE_URL https://openrouter.ai/api/v1
+          set_env ROVER_VISION_MODEL qwen/qwen3-vl-235b-a22b-instruct
+          set_env ROVERQA_VISION_API_KEY none
+          set_env ROVERQA_START_RUN_MINUTES 15
+          # The step's "check it works" command, as documented.
+          check=$(grep -m1 -F "grep -oE '^(ROVERQA_ADMIN_PASSWORD|" docs/quickstart.md | sed 's/^ *//')
+          names=$(bash -c "$check")
+          echo "$names"
+          [ "$(echo "$names" | sort -u | wc -l)" = 4 ] && [ "$(echo "$names" | wc -l)" = 4 ]
+      - name: Wait for the disk cleanup
+        run: bash scripts/ci/free-disk.sh wait
+      - name: "Quickstart step 6: build and start (empty token)"
+        run: |
+          line=$(grep -m1 -F "read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/docker-compose.yml up -d --build" docs/quickstart.md | sed 's/^ *//')
+          [ -n "$line" ] || { echo "::error::step 6 command not found in docs/quickstart.md"; exit 1; }
+          echo "+ $line"
+          printf '\n' | bash -c "$line"
+      - name: Control health, dashboard and sample app answer
+        run: |
+          curl -fsS http://127.0.0.1:8640/api/v1/health && echo
+          curl -fsS http://127.0.0.1:8640/ | grep -F '<title>Rover QA</title>' >/dev/null
+          echo "dashboard: served"
+          curl -fsS http://127.0.0.1:8080/healthz && echo
+          curl -fsS -o /dev/null -w 'sample app /: %{http_code}\n' http://127.0.0.1:8080/
+      - name: Bootstrap starts no run and says why; the agent connects
+        run: |
+          c="docker compose -f deploy/docker-compose.yml"
+          for _ in $(seq 1 90); do $c logs agent 2>/dev/null | grep -F 'connected to control' >/dev/null && break; sleep 2; done
+          $c logs bootstrap
+          $c logs bootstrap | grep -F 'not starting a run: the brain has no Claude token yet'
+          if $c logs bootstrap | grep -F 'started discovery run'; then echo "::error::bootstrap started a run without a token"; exit 1; fi
+          [ "$(docker inspect -f '{{.State.ExitCode}}' "$($c ps -aq bootstrap)")" = 0 ]
+          $c logs agent | grep -F 'connected to control'
+      - name: Quickstart "Check it works"
+        run: |
+          line=$(grep -m1 -F 'docker compose -f deploy/docker-compose.yml ps -a && docker compose -f deploy/docker-compose.yml logs bootstrap agent' docs/quickstart.md)
+          bash -c "$line"
+          for s in control taskboard taskboard-verify agent; do
+            state=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose -f deploy/docker-compose.yml ps -q "$s")")
+            echo "$s: $state"
+            for _ in $(seq 1 30); do [ "$state" = healthy ] && break; sleep 2; state=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose -f deploy/docker-compose.yml ps -q "$s")"); done
+            [ "$state" = healthy ] || { echo "::error::$s is $state"; exit 1; }
+          done
+      - name: Logs of the quickstart stack
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml logs --no-color --timestamps | tail -n 400
+      - name: "A fresh app for every job, step 1: stop the quickstart stack"
+        run: docker compose -f deploy/docker-compose.yml down
+      - name: "A fresh app for every job, step 3: start it (empty token)"
+        run: |
+          line=$(grep -m1 -F "read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && docker compose -f deploy/app-inside-agent.yml up -d --build" docs/quickstart.md | sed 's/^ *//')
+          [ -n "$line" ] || { echo "::error::app-inside-agent start command not found in docs/quickstart.md"; exit 1; }
+          echo "+ $line"
+          printf '\n' | bash -c "$line"
+      - name: Control answers and the host supervisor joins
+        run: |
+          curl -fsS http://127.0.0.1:8640/api/v1/health && echo
+          curl -fsS http://127.0.0.1:8640/ | grep -F '<title>Rover QA</title>' >/dev/null
+          c="docker compose -f deploy/app-inside-agent.yml"
+          for _ in $(seq 1 60); do $c logs host 2>/dev/null | grep -F 'joined control' >/dev/null && break; sleep 2; done
+          line=$(grep -m1 -F 'docker compose -f deploy/app-inside-agent.yml logs bootstrap host | grep -E "app inside|joined control"' docs/quickstart.md)
+          out=$(bash -c "$line")
+          echo "$out"
+          echo "$out" | grep -F 'app inside the agent at http://localhost:8080: every job gets its own fresh copy'
+          echo "$out" | grep -F 'joined control'
+          $c logs bootstrap | grep -F 'not starting a run: the brain has no Claude token yet'
+      - name: A job container starts (TaskBoard inside, Chromium launches)
+        run: |
+          img=roverqa/agent-taskboard:dev
+          docker image inspect -f '{{.Os}}/{{.Architecture}}' "$img"
+          # The image's own entrypoint: start TaskBoard on localhost, wait until it answers, then the agent CLI.
+          out=$(docker run --rm -e ROVERQA_AGENT_TOKEN=dummy "$img" help 2>&1) || { echo "$out"; exit 1; }
+          echo "$out" | tail -n 5
+          echo "$out" | grep -F 'roverqa-app: app is up on http://localhost:8080/healthz'
+          docker run --rm --entrypoint node -w /app/packages/agent "$img" -e \
+            "require('playwright').chromium.launch().then(async b=>{console.log('chromium '+b.version()+' on '+process.arch);await b.close()})"
+      - name: Logs of the App inside the agent stack
+        if: failure()
+        run: docker compose -f deploy/app-inside-agent.yml logs --no-color --timestamps | tail -n 400
+      - name: Uninstall, as documented
+        run: |
+          line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent |' docs/quickstart.md)
+          [ -n "$line" ] || { echo "::error::uninstall command not found in docs/quickstart.md"; exit 1; }
+          parent=$(dirname "$PWD")
+          echo "+ $line"
+          bash -c "$line"
+          [ -z "$(docker ps -aq --filter label=io.roverqa.kind=agent)" ]
+          [ ! -e "$parent/roverqa" ] && echo "repo removed"
+
+  macos:
+    name: macos (zsh, BSD tools)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sw_vers; zsh --version; /bin/bash --version | head -1; openssl version
+          brew install shellcheck
+          # A docker stub: records its arguments and the token it sees, prints two fake container ids for `ps -aq`.
+          mkdir -p "$RUNNER_TEMP/stub"
+          cat > "$RUNNER_TEMP/stub/docker" <<'EOF'
+          #!/bin/sh
+          echo "docker $* | token=${CLAUDE_CODE_OAUTH_TOKEN:-<none>}" >> "$DOCKER_STUB_LOG"
+          case "$*" in "ps -aq"*) [ -n "${DOCKER_STUB_IDS:-}" ] && printf '%s\n' $DOCKER_STUB_IDS ;; esac
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/stub/docker"
+          echo "DOCKER_STUB_LOG=$RUNNER_TEMP/docker.log" >> "$GITHUB_ENV"
+      - name: "Step 3: copy settings (zsh)"
+        shell: zsh {0}
+        run: cp deploy/.env.example deploy/.env && test -s deploy/.env
+      - name: "Step 4: documented key commands and the check (zsh, LibreSSL, BSD grep)"
+        shell: zsh {0}
+        run: |
+          set -e
+          key=$(openssl rand -hex 32); pw=$(openssl rand -base64 24)
+          [[ $key =~ '^[0-9a-f]{64}$' ]] || { echo "::error::openssl rand -hex 32 gave '$key'"; exit 1; }
+          (( ${#pw} == 32 )) || { echo "::error::openssl rand -base64 24 gave ${#pw} characters"; exit 1; }
+          for kv in "ROVERQA_ADMIN_PASSWORD=$pw" "ROVERQA_ENCRYPTION_KEY=$key" ROVER_VISION_BASE_URL=http://host.docker.internal:8000/v1 ROVER_VISION_MODEL=m; do
+            KEY=${kv%%=*} VAL=${kv#*=} perl -pi -e 's/^\Q$ENV{KEY}\E=.*/$ENV{KEY}=$ENV{VAL}/' deploy/.env
+          done
+          check=$(grep -m1 -F "grep -oE '^(ROVERQA_ADMIN_PASSWORD|" docs/quickstart.md | sed 's/^ *//')
+          names=$(eval "$check")
+          print -r -- "$names"
+          [[ $(print -r -- "$names" | sort -u | wc -l | tr -d ' ') == 4 ]]
+      - name: "Step 6: the zsh token line (docker stubbed)"
+        shell: zsh {0}
+        run: |
+          set -e
+          export PATH="$RUNNER_TEMP/stub:$PATH"
+          line=$(grep -m1 -F "read -rs 'CLAUDE_CODE_OAUTH_TOKEN?Claude token: '" docs/quickstart.md)
+          [[ -n $line ]] || { echo "::error::zsh step 6 line not found"; exit 1; }
+          print -r -- "+ $line"
+          print 'dummy-token' | zsh -c "$line"
+          # The same command with the App inside the agent stack, as the section says.
+          print 'dummy-token' | zsh -c "${line//docker-compose.yml/app-inside-agent.yml}"
+          cat "$DOCKER_STUB_LOG"
+          grep -qx 'docker compose -f deploy/docker-compose.yml up -d --build | token=dummy-token' "$DOCKER_STUB_LOG"
+          grep -qx 'docker compose -f deploy/app-inside-agent.yml up -d --build | token=dummy-token' "$DOCKER_STUB_LOG"
+      - name: "Step 6: the bash token line under macOS's bash 3.2 (docker stubbed)"
+        run: |
+          export PATH="$RUNNER_TEMP/stub:$PATH"
+          : > "$DOCKER_STUB_LOG"
+          line=$(grep -m1 -F "read -rsp 'Claude token: ' CLAUDE_CODE_OAUTH_TOKEN && export" docs/quickstart.md | sed 's/^ *//')
+          printf 'dummy-token\n' | /bin/bash -c "$line"
+          grep -qx 'docker compose -f deploy/docker-compose.yml up -d --build | token=dummy-token' "$DOCKER_STUB_LOG"
+      - name: "Uninstall (zsh, BSD xargs, docker stubbed) in a throwaway copy"
+        shell: zsh {0}
+        run: |
+          set -e
+          export PATH="$RUNNER_TEMP/stub:$PATH" DOCKER_STUB_IDS="aaa111 bbb222"
+          : > "$DOCKER_STUB_LOG"
+          line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent |' docs/quickstart.md)
+          mkdir -p "$RUNNER_TEMP/u" && rsync -a --exclude .git ./ "$RUNNER_TEMP/u/roverqa/"
+          cd "$RUNNER_TEMP/u/roverqa"
+          print -r -- "+ $line"
+          zsh -c "$line"
+          cat "$DOCKER_STUB_LOG"
+          grep -q '^docker rm -f aaa111' "$DOCKER_STUB_LOG"
+          grep -q 'down -v --rmi all' "$DOCKER_STUB_LOG"
+          [[ ! -e $RUNNER_TEMP/u/roverqa ]]
+          # No agent containers: nothing to remove, and the rest still runs.
+          unset DOCKER_STUB_IDS; : > "$DOCKER_STUB_LOG"
+          rsync -a --exclude .git "$GITHUB_WORKSPACE/" "$RUNNER_TEMP/u/roverqa/" && cd "$RUNNER_TEMP/u/roverqa"
+          zsh -c "$line"
+          cat "$DOCKER_STUB_LOG"
+          if grep -q '^docker rm' "$DOCKER_STUB_LOG"; then echo '::error::docker rm ran with no containers'; exit 1; fi
+          grep -q 'down -v --rmi all' "$DOCKER_STUB_LOG"
+      - name: No GNU-only flags in documented commands and scripts
+        run: |
+          # sed -i without a suffix, xargs -r, date -d, grep -P, readlink -f, stat -c, df -B, base64 -w.
+          pattern='sed -i( |$)|xargs -r|date -d|grep -[a-zA-Z]*P|readlink -f|stat -c|df -B|base64 -w'
+          # scripts/ci/* run on Linux CI runners only.
+          files=$(git ls-files 'docs/*.md' 'deploy/*.md' README.md CONTRIBUTING.md 'scripts/*.sh' | grep -v '^scripts/ci/')
+          if grep -nE "$pattern" $files; then echo "::error::GNU-only flags above don't work on macOS"; exit 1; fi
+          echo "none found"
+      - name: Scripts run under macOS's bash 3.2 and BSD tools
+        run: |
+          printf 'docs/a.md\nREADME.md\n' | /bin/bash scripts/ci/docs-only.sh --classify
+          if printf 'docs/a.md\ndeploy/x.yml\n' | /bin/bash scripts/ci/docs-only.sh --classify; then exit 1; fi
+          # make-demos.sh with nothing recorded: argument handling, loops, globs.
+          mkdir -p "$RUNNER_TEMP/demos/stills"
+          ENCODE_ONLY=1 WORK="$RUNNER_TEMP/demos" OUT="$RUNNER_TEMP/demos/out" /bin/bash scripts/make-demos.sh
+          ENCODE_ONLY=1 WORK="$RUNNER_TEMP/demos" OUT="$RUNNER_TEMP/demos/out" /bin/bash scripts/make-demos.sh live
+      - name: shellcheck
+        run: git ls-files '*.sh' | xargs shellcheck
+
+  windows:
+    name: windows (PowerShell 7, line endings)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A git clone as a Windows user gets it (core.autocrlf=true, Git for Windows' default)
+        run: |
+          $PSVersionTable.PSVersion.ToString(); git --version
+          $dest = Join-Path $env:RUNNER_TEMP 'clone\roverqa'
+          git -c core.autocrlf=true clone --quiet --no-local $env:GITHUB_WORKSPACE $dest
+          if ($LASTEXITCODE) { exit 1 }
+          "CLONE=$dest" | Out-File -Append $env:GITHUB_ENV
+      - name: Files that end up in Linux containers have LF line endings
+        run: |
+          Set-Location $env:CLONE
+          # Scripts, Dockerfiles, compose files, the settings template and the mounted bootstrap script.
+          $files = git ls-files | Where-Object { $_ -match '(\.sh|Dockerfile|\.dockerignore|\.ya?ml|\.env\.example|^deploy/.*\.mjs)$' -and $_ -notmatch '^\.github/' }
+          $bad = $files | Where-Object { ([IO.File]::ReadAllBytes((Join-Path $env:CLONE $_))) -contains 13 }
+          "checked $($files.Count) files"
+          if ($bad) { $bad | ForEach-Object { "::error file=$_::CRLF line endings after a Windows clone: breaks in a Linux container" }; exit 1 }
+      - name: Scripts from the Windows clone run (Git Bash)
+        run: |
+          Set-Location $env:CLONE
+          $out = "docs/a.md`nREADME.md`n" | bash scripts/ci/docs-only.sh --classify 2>&1
+          $out
+          if ($LASTEXITCODE -or -not ($out -match 'Docs-only')) { "::error::scripts/ci/docs-only.sh does not run from a Windows clone"; exit 1 }
+          # The agent entrypoint (its shebang is /bin/sh): gets as far as starting the agent CLI, which isn't here.
+          $env:ROVERQA_AGENT_TOKEN = 'dummy'
+          $out = sh deploy/agent-entrypoint.sh help 2>&1 | Out-String
+          $out
+          if ($out -notmatch 'roverqa-agent.*not found') { "::error::deploy/agent-entrypoint.sh fails before it starts the agent"; exit 1 }
+      - name: "Step 3: copy settings"
+        run: |
+          Set-Location $env:CLONE
+          $line = (Select-String -Path docs/quickstart.md -SimpleMatch 'Copy-Item deploy/.env.example deploy/.env' | Select-Object -First 1)
+          if (-not $line) { "::error::Copy-Item line not found"; exit 1 }
+          Copy-Item deploy/.env.example deploy/.env
+          if (-not (Test-Path deploy/.env)) { exit 1 }
+      - name: "Step 4: the documented key command"
+        run: |
+          $cmd = '[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))'
+          if (-not (Select-String -Path docs/quickstart.md -SimpleMatch $cmd)) { "::error::key command not found in docs"; exit 1 }
+          $key = Invoke-Expression $cmd
+          if ($key -notmatch '^[0-9A-F]{64}$') { "::error::key command gave '$key'"; exit 1 }
+          "key: 64 hex characters"
+      - name: "Step 6: the token line (dummy token, docker stubbed)"
+        run: |
+          $line = ((Select-String -Path docs/quickstart.md -SimpleMatch '$env:CLAUDE_CODE_OAUTH_TOKEN = Read-Host' | Select-Object -First 1).Line).Trim()
+          if (-not $line) { "::error::token line not found"; exit 1 }
+          if (-not (Get-Command Read-Host -CommandType Cmdlet).Parameters.ContainsKey('MaskInput')) { "::error::Read-Host has no -MaskInput here"; exit 1 }
+          # Stand-ins: Read-Host returns a dummy token (CI has no console), docker records what it was called with.
+          $global:calls = @()
+          function Read-Host { param([Parameter(Position = 0)] $Prompt, [switch] $MaskInput) 'dummy-token' }
+          function docker { $global:calls += "docker $($args -join ' ') | token=$env:CLAUDE_CODE_OAUTH_TOKEN" }
+          "+ $line"
+          Invoke-Expression $line
+          Invoke-Expression ($line -replace 'docker-compose\.yml', 'app-inside-agent.yml')
+          $calls
+          if ($calls[0] -ne 'docker compose -f deploy/docker-compose.yml up -d --build | token=dummy-token') { exit 1 }
+          if ($calls[1] -ne 'docker compose -f deploy/app-inside-agent.yml up -d --build | token=dummy-token') { exit 1 }
+          if (Test-Path Env:CLAUDE_CODE_OAUTH_TOKEN) { "::error::the token is still in the environment"; exit 1 }
+          "token removed from the environment afterwards"
+
+  # Best effort: Docker in Colima (QEMU) on an Intel macOS runner. Apple Silicon runners can't run a VM inside the
+  # VM, so the linux arm64 job stays the proof for Apple Silicon. Never blocks a merge.
+  macos-docker:
+    name: macos docker (best effort, Intel + Colima)
+    runs-on: macos-15-intel
+    continue-on-error: true
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start Colima
+        id: colima
+        continue-on-error: true
+        run: |
+          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string; sysctl kern.hv_support || true
+          brew install colima docker docker-compose qemu
+          mkdir -p ~/.docker/cli-plugins && ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          colima start --vm-type qemu --cpu 3 --memory 8 --disk 60 2>&1 | tail -n 40
+          docker version --format '{{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}'
+          docker compose version
+      - name: Quickstart steps 3, 4 and 6 (control, sample app, bootstrap)
+        id: smoke
+        if: steps.colima.outcome == 'success'
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ""
+        run: |
+          cp deploy/.env.example deploy/.env
+          for kv in "ROVERQA_ADMIN_PASSWORD=$(openssl rand -base64 24)" "ROVERQA_ENCRYPTION_KEY=$(openssl rand -hex 32)" \
+            ROVER_VISION_BASE_URL=http://host.docker.internal:8000/v1 ROVER_VISION_MODEL=m ROVERQA_START_RUN_MINUTES=15; do
+            KEY=${kv%%=*} VAL=${kv#*=} perl -pi -e 's/^\Q$ENV{KEY}\E=.*/$ENV{KEY}=$ENV{VAL}/' deploy/.env
+          done
+          # Without emulated hardware acceleration the agent image (Chromium) would take hours to build: control,
+          # the sample app and bootstrap only.
+          docker compose -f deploy/docker-compose.yml up -d --build control taskboard bootstrap
+          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:8640/api/v1/health && break; sleep 5; done; echo
+          curl -fsS http://127.0.0.1:8640/ | grep -F '<title>Rover QA</title>' >/dev/null && echo "dashboard: served"
+          curl -fsS http://127.0.0.1:8080/healthz && echo
+          docker compose -f deploy/docker-compose.yml logs bootstrap | grep -F 'not starting a run: the brain has no Claude token yet'
+      - name: Logs
+        if: steps.smoke.outcome == 'failure'
+        run: docker compose -f deploy/docker-compose.yml logs --no-color | tail -n 300
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### macOS Docker (best effort, Intel runner + Colima/QEMU)"
+            echo ""
+            echo "| Part | Result |"
+            echo "|---|---|"
+            echo "| Colima starts | ${{ steps.colima.outcome }} |"
+            echo "| Control health, dashboard, sample app, bootstrap without token | ${{ steps.smoke.outcome }} |"
+            echo ""
+            echo "Best effort only: this job never blocks a merge. Docker Desktop itself is checked on a real Mac with docs/reference/platform-checks.md."
+          } >> "$GITHUB_STEP_SUMMARY"
