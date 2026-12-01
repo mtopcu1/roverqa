@@ -8,6 +8,7 @@ import { ApiProvider, LiveBridge } from './data/hooks.js';
 import { createQueryClient } from './data/query-client.js';
 import { AuthGate } from './pages/AuthGate.js';
 import { FindingsPage } from './pages/Findings.js';
+import { LeadsPage, WarningsRedirect } from './pages/Leads.js';
 import { LiveFeed } from './pages/LiveFeed.js';
 import { MapPage } from './pages/MapPage.js';
 import { Overview } from './pages/Overview.js';
@@ -17,7 +18,6 @@ import { Runs } from './pages/Runs.js';
 import { Setup } from './pages/Setup.js';
 import { SettingsRoute } from './pages/settings/index.js';
 import { Usage } from './pages/Usage.js';
-import { WarningsPage } from './pages/Warnings.js';
 
 /** The app's routes. A page that throws while rendering shows `RouteError` instead of a blank window. */
 export const routes: RouteObject[] = [
@@ -39,7 +39,9 @@ export const routes: RouteObject[] = [
       { path: 'queue', element: <Queue /> },
       { path: 'findings', element: <FindingsPage /> },
       { path: 'findings/:findingId', element: <FindingsPage /> },
-      { path: 'warnings', element: <WarningsPage /> },
+      { path: 'leads', element: <LeadsPage /> },
+      // Unusual behaviour is Leads now: old links land on its app-vs-itself layer.
+      { path: 'warnings', element: <WarningsRedirect /> },
       { path: 'runs', element: <Runs /> },
       { path: 'runs/:runId', element: <Runs /> },
       { path: 'personas', element: <Personas /> },
