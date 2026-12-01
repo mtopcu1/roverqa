@@ -33,9 +33,10 @@ function control(opts: Parameters<typeof testControl>[0] = {}) {
 }
 
 describe('MapProvider', () => {
-  // The default provider's parts (engine, memory, steering), the demo seed and the wiring may use each other; nothing
-  // else may.
-  const inside = (rel: string) => /^(map|memory|steering|db)\//.test(rel) || rel === 'seed.ts' || rel === 'context.ts';
+  // The default provider's parts (engine, memory, steering), the engine's map provider (engine/map*.ts: it keeps raw
+  // observations in control's tables), the demo seed and the wiring may use each other; nothing else may.
+  const inside = (rel: string) =>
+    /^(map|memory|steering|db)\//.test(rel) || /^engine\/map[-.]/.test(rel) || rel === 'seed.ts' || rel === 'context.ts';
   const lines = (match: RegExp) =>
     files(SRC)
       .map((p) => relative(SRC, p))

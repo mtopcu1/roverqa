@@ -2,8 +2,8 @@
 // read. Observations and element outcomes are raw and append-only, so a read only parses the rows added since the
 // previous one. Screen memberships are derived: when the map rewrites them (a rebuild, an invalidation), its
 // membership epoch moves and the project's cache starts over from the raw rows.
+import type { Screen } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import type { MapEngine } from '../map/engine.js';
 import { all, type RowOf } from '../store/rows.js';
 import { type Confidence, type ElementStatus, elementKey, elsewhereOutcomes, type FrontierElement } from './frontier.js';
 
@@ -45,13 +45,37 @@ type OutcomeRow = RowOf<'element_outcomes'> & { rowid: number };
 
 const LOOKUP_CHUNK = 500;
 
+/**
+ * The map steering reads: control's own (MapEngine), or the engine's while it serves the map (engine/map.ts).
+ * `tables` names where screen memberships and screens live, so the same SQL runs over either.
+ */
+export interface SteeringMap {
+  screens(projectId: string): Screen[];
+  /** Moves when memberships are rewritten: cached reads start over. */
+  membershipEpoch(): number;
+  ids: { resolve(id: string | null | undefined): string | null; resolveTarget(targetId: string, screenId: string): string };
+  tables?: MapTables;
+}
+
+/** Where memberships (`observation_id`, `screen_id`) and screens (`id`, `name`, `key_area`, `seed_only`) live. */
+export interface MapTables {
+  members: 'screen_members' | 'engine_screen_ids';
+  screens: 'screens' | 'engine_screens';
+}
+
+export const OWN_MAP_TABLES: MapTables = { members: 'screen_members', screens: 'screens' };
+
 export class CandidateCache {
   private readonly byProject = new Map<string, ProjectCandidates>();
 
   constructor(
     private db: Db,
-    private map: MapEngine,
+    private map: SteeringMap,
   ) {}
+
+  private get t(): MapTables {
+    return this.map.tables ?? OWN_MAP_TABLES;
+  }
 
   private empty(epoch: number): ProjectCandidates {
     return {
@@ -79,7 +103,7 @@ export class CandidateCache {
     for (const r of all<{ rowid: number; id: string; build_id: string | null; description_json: string; screen_id: string | null }>(
       this.db,
       `SELECT o.rowid AS rowid, o.id, o.build_id, o.description_json, m.screen_id FROM observations o
-         LEFT JOIN screen_members m ON m.observation_id = o.id
+         LEFT JOIN ${this.t.members} m ON m.observation_id = o.id
         WHERE o.rowid > ? AND +o.project_id = ? ORDER BY o.rowid`,
       c.obsRowid,
       projectId,
@@ -98,7 +122,7 @@ export class CandidateCache {
         const chunk = ids.slice(i, i + LOOKUP_CHUNK);
         for (const m of all<{ observation_id: string; screen_id: string }>(
           this.db,
-          `SELECT observation_id, screen_id FROM screen_members WHERE observation_id IN (${chunk.map(() => '?').join(',')})`,
+          `SELECT observation_id, screen_id FROM ${this.t.members} WHERE observation_id IN (${chunk.map(() => '?').join(',')})`,
           ...chunk,
         )) {
           this.add(c, m.observation_id, m.screen_id, c.pending.get(m.observation_id)!);
@@ -183,7 +207,7 @@ export class CandidateCache {
       const to = c.screenOf.get(o.to_observation_id);
       if (!to) continue;
       names ??= new Map(
-        all<{ id: string; name: string }>(this.db, 'SELECT id, name FROM screens WHERE project_id = ?', projectId).map((s) => [
+        all<{ id: string; name: string }>(this.db, `SELECT id, name FROM ${this.t.screens} WHERE project_id = ?`, projectId).map((s) => [
           s.id,
           s.name,
         ]),

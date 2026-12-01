@@ -18,6 +18,7 @@ const NAV = [
   ['/map', 'Map'],
   ['/queue', 'Queue'],
   ['/findings', 'Findings'],
+  ['/warnings', 'Unusual behaviour'],
   ['/runs', 'Runs'],
   ['/personas', 'Personas'],
   ['/usage', 'Usage'],

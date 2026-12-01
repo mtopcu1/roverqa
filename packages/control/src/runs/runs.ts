@@ -84,10 +84,8 @@ export class Runs {
   /** Called once when a run ends (final metrics snapshot). */
   onRunEnded?: (runId: string) => void;
   link: AgentLink | null = null;
-  /** Repro plan for repro jobs (findings flow). */
-  reproPlan: ((job: Job) => JobAssignment['repro']) | null = null;
-  /** Repro cause analysis request of a layer-2/3 analysis job (findings/repro-layers.ts). */
-  reproAnalysis: ((job: Job) => JobAssignment['repro_analysis']) | null = null;
+  /** A repro job's share of its JobAssignment (findings flow): the plan, the analysis request, the engine's plan. */
+  reproAssignment: ((job: Job) => Pick<JobAssignment, 'repro' | 'repro_analysis' | 'verify'>) | null = null;
   /**
    * Jobs that fail instead of going back to the queue when an agent rejects them. Repro cause analysis jobs: an
    * agent without the analysis rejects them, and requeueing would offer them to every agent (and host) in turn.
@@ -603,8 +601,7 @@ export class Runs {
       briefing: this.briefing(job, persona),
       credentials: this.secrets.values(job.project_id),
       pinning: { frozen_clock: project.pinning.frozen_clock, data_seed: project.pinning.data_seed, build_id: run?.build_id ?? null },
-      repro: job.kind === 'repro' ? wired(this.reproPlan, 'runs.reproPlan')(job) : null,
-      repro_analysis: job.kind === 'repro' ? wired(this.reproAnalysis, 'runs.reproAnalysis')(job) : null,
+      ...(job.kind === 'repro' ? wired(this.reproAssignment, 'runs.reproAssignment')(job) : { repro: null, repro_analysis: null }),
       ...(this.instances ? { app: this.instances.assignmentApp(job) } : {}),
     };
   }

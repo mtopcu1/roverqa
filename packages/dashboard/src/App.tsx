@@ -17,6 +17,7 @@ import { Runs } from './pages/Runs.js';
 import { Setup } from './pages/Setup.js';
 import { SettingsRoute } from './pages/settings/index.js';
 import { Usage } from './pages/Usage.js';
+import { WarningsPage } from './pages/Warnings.js';
 
 /** The app's routes. A page that throws while rendering shows `RouteError` instead of a blank window. */
 export const routes: RouteObject[] = [
@@ -38,6 +39,7 @@ export const routes: RouteObject[] = [
       { path: 'queue', element: <Queue /> },
       { path: 'findings', element: <FindingsPage /> },
       { path: 'findings/:findingId', element: <FindingsPage /> },
+      { path: 'warnings', element: <WarningsPage /> },
       { path: 'runs', element: <Runs /> },
       { path: 'runs/:runId', element: <Runs /> },
       { path: 'personas', element: <Personas /> },

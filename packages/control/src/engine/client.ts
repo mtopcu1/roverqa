@@ -20,18 +20,28 @@ import {
   ENGINE_MAX_FACTS_PER_BATCH,
   type EngineCapability,
   EngineError,
+  type EngineFindScreenRequest,
+  EngineFindScreenResponse,
   EngineHealth,
   type EngineHello,
   EngineHelloResponse,
+  type EngineIdentifyRequest,
+  EngineIdentifyResponse,
+  EngineMapState,
   type EngineProbe,
+  EngineRecorded,
   type EngineSettings,
+  EngineSteering,
+  type EngineSteeringRequest,
   errorMessage,
   IngestFactsResponse,
+  Lead,
   LeadPage,
   type Logger,
   negotiateEngineContract,
   PlanNextStep,
   type RoundEndedRequest,
+  type RouteEdgeBroken,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   type VerifyAttempt,
   VerifyPlan,
@@ -213,6 +223,39 @@ export class EngineClient {
 
   report(planId: string): Promise<VerifyReport> {
     return this.call({ method: 'GET', path: `/plans/${enc(planId)}/report`, response: VerifyReport });
+  }
+
+  // The map, while the engine serves it (docs/reference/engine-contract.md#map-routes).
+
+  /** A project's map: screens, transitions, flows and the start screen (GET /map/snapshot). */
+  mapSnapshot(projectId: string): Promise<EngineMapState> {
+    const q = new URLSearchParams({ project_id: projectId });
+    return this.call({ method: 'GET', path: `/map/snapshot?${q}`, response: EngineMapState });
+  }
+
+  /** Which screen an observation shows. Safe to retry: the engine answers a known observation id the same way. */
+  identify(req: EngineIdentifyRequest): Promise<EngineIdentifyResponse> {
+    return this.call({ method: 'POST', path: '/map/observations', body: req, response: EngineIdentifyResponse });
+  }
+
+  /** Known screens by name or description (POST /map/find-screen). */
+  findScreen(req: EngineFindScreenRequest): Promise<EngineFindScreenResponse> {
+    return this.call({ method: 'POST', path: '/map/find-screen', body: req, response: EngineFindScreenResponse });
+  }
+
+  /** What to try next in a project, ranked (POST /map/steering). */
+  steering(req: EngineSteeringRequest): Promise<EngineSteering> {
+    return this.call({ method: 'POST', path: '/map/steering', body: req, response: EngineSteering });
+  }
+
+  /** A route edge broke on replay. Safe to retry: idempotent by the break's id. */
+  edgeBroken(e: RouteEdgeBroken): Promise<void> {
+    return this.call({ method: 'POST', path: '/map/broken-edges', body: e, response: EngineRecorded }).then(() => {});
+  }
+
+  /** A user filed a warning: the engine marks the lead promoted and returns it. */
+  promoteLead(leadId: string, projectId: string): Promise<Lead> {
+    return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/promote`, body: { project_id: projectId }, response: Lead });
   }
 
   /**
