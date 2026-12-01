@@ -397,6 +397,7 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | **Unusual behaviour** stays empty | No engine is enabled, or it has seen too little of the app to know what it usually does. **Settings → Health** shows the engine row. |
 | `503 the engine could not promote the warning: …` on **File it** | The engine is unreachable; the message names the cause. The warning stays open: fix the engine and click **File it** again. |
 | A dismissed warning keeps saying `the engine didn't take it` | Check the **Engine** health row, then click **Try again now**. Until the engine has it, the dismissal still holds in Rover. |
+| Control's log says `engine leads capped for a screen in a run` | The engine raised more leads on one screen in one run than the project verifies (**Settings → Agents & hosts → Engine leads verified per run and screen**, default 5). The rest are kept, not verified. Raise the number if you want them verified. |
 | A filed warning shows **unmapped** | Rover can't place it in a session yet (the note says why). It tries again every 10 s for 7 days. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |

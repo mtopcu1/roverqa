@@ -14,6 +14,7 @@ const engineConfig = { engine: { enabled: true, url: ENGINE_URL, token_ref: 'env
 const PROJECT = 'prj_taskboard';
 
 let t: ReturnType<typeof testControl> | null = null;
+let logs: string[] = [];
 afterEach(() => {
   t?.close();
   t = null;
@@ -21,7 +22,9 @@ afterEach(() => {
 
 async function setup(o: { enabled?: boolean } = {}) {
   const engine = new FakeEngine(ENGINE_URL);
+  logs = [];
   t = testControl({
+    log: (_level, msg) => logs.push(msg),
     clock: new ManualClock('2026-12-01T10:00:00.000Z'),
     config: o.enabled === false ? undefined : engineConfig,
     env: { ROVERQA_ENGINE_TOKEN: engine.token },
@@ -182,5 +185,49 @@ describe('engine leads: the suspect a lead makes', () => {
       noStep,
     );
     expect(r.ok && r.report.symptom_check).toBe(q);
+  });
+});
+
+describe('engine leads: the cap per run and screen', () => {
+  const onScreen = (id: string, screen: string) =>
+    rulesetLead(id, 'afc_lead000001', { before: { ...sampleLead().before, screen_id: screen, state_id: null } });
+
+  it('past Project.engine_lead_suspects_per_screen a lead is kept as capped, not verified; another screen has its own', async () => {
+    const { ctl, engine } = await setup();
+    ctl.store.putProject({ ...ctl.store.project(PROJECT), engine_lead_suspects_per_screen: 2 });
+    for (let i = 1; i <= 4; i++) engine.raise(onScreen(`led_cap000${i}`, 'scr_tasks'));
+    engine.raise(onScreen('led_other001', 'scr_board'));
+    const r = await ctl.engineLeads.poll();
+    expect(r).toMatchObject({ read: 5, suspects: 3, capped: 2, stopped: null });
+    expect(ctl.engineLeads.get('led_cap0001')?.status).toBe('suspect');
+    expect(ctl.engineLeads.get('led_cap0002')?.status).toBe('suspect');
+    expect(ctl.engineLeads.get('led_cap0003')).toMatchObject({ status: 'capped', finding_id: null });
+    expect(ctl.engineLeads.get('led_cap0003')?.note).toContain('2 engine leads on this screen in this run');
+    expect(ctl.engineLeads.get('led_other001')?.status).toBe('suspect');
+    // No finding for a capped lead, so nothing to verify.
+    expect(() => ctl.findings.get(leadFindingId(onScreen('led_cap0003', 'scr_tasks')))).toThrow();
+    expect(logs.filter((l) => l.startsWith('engine leads capped'))).toHaveLength(1);
+    // Served again, a capped lead stays capped, and the suspects stay as they were.
+    engine.raise(onScreen('led_cap0004', 'scr_tasks'));
+    expect(await ctl.engineLeads.poll()).toMatchObject({ read: 1, suspects: 0, capped: 1 });
+    expect(ctl.engineLeads.get('led_cap0004')?.status).toBe('capped');
+  });
+
+  it('defaults to 5 per run and screen', async () => {
+    const { ctl, engine } = await setup();
+    expect(ctl.store.project(PROJECT).engine_lead_suspects_per_screen).toBe(5);
+    for (let i = 1; i <= 7; i++) engine.raise(onScreen(`led_dflt000${i}`, 'scr_tasks'));
+    expect(await ctl.engineLeads.poll()).toMatchObject({ suspects: 5, capped: 2 });
+  });
+
+  it('a warning a user files is verified past the cap', async () => {
+    const { ctl, engine } = await setup();
+    ctl.store.putProject({ ...ctl.store.project(PROJECT), engine_lead_suspects_per_screen: 0 });
+    engine.raise(onScreen('led_cap0001', 'scr_tasks'));
+    engine.raise(sampleLead({ id: 'led_warn0001', fact_id: 'afc_lead000001' }));
+    expect(await ctl.engineLeads.poll()).toMatchObject({ capped: 1, warnings: 1 });
+    const filed = await ctl.engineLeads.promote(PROJECT, 'led_warn0001');
+    expect(filed.status).toBe('suspect');
+    expect(filed.finding_id).not.toBeNull();
   });
 });

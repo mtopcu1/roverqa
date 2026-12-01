@@ -8,6 +8,8 @@ const VIEW_STATUS: Record<StoredLeadStatus, WarningStatus> = {
   suspect: 'promoted',
   dismissed: 'dismissed',
   unmapped: 'unmapped',
+  // Never a warning's: an open warning isn't verified, and a filed one is never capped.
+  capped: 'open',
 };
 const STORED_STATUS: Record<WarningStatus, StoredLeadStatus> = {
   open: 'warning',
