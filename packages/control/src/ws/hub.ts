@@ -144,6 +144,7 @@ export class AgentHub implements AgentLink {
   }
 
   private send(c: Conn, type: string, payload: unknown): void {
+    // nosemgrep: node_logic_bypass -- readyState is the socket state from the ws library, not user data
     if (!c.closed && c.ws.readyState === c.ws.OPEN) c.ws.send(this.frame(type, payload));
   }
 
@@ -169,6 +170,7 @@ export class AgentHub implements AgentLink {
     this.all.add(c);
     ws.on('close', () => this.onClose(c));
     ws.on('error', () => {});
+    // nosemgrep: node_secret -- the bearer token read from the request, not a hardcoded value
     const v = secret ? this.d.auth.verifyToken(secret, 'agent') : { status: 'unknown' as const };
     if (v.status !== 'ok') {
       if (v.status === 'revoked') this.reject(c, 'revoked', 'agent token was revoked', CloseCode.revoked);

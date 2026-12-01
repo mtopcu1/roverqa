@@ -83,6 +83,7 @@ export function forwardsToControl(line: string): boolean {
  * many steps the job made: after real progress, a brain that kept failing stopped; it did not fail to start.
  */
 export function brainErrorDetail(error: string, steps = 0): string {
+  // nosemgrep: regex_dos -- constant, bounded \d{9,11}, input sliced to 300 chars
   const said = error.trim().slice(0, 300);
   const kind = brainErrorKind(said);
   if (kind === 'usage_limit') {

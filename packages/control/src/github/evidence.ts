@@ -377,6 +377,14 @@ export function codeSpan(s: string): string {
 // Paired quotes only: an apostrophe inside a word (O'Neil, don't) is not a quote.
 const QUOTED = /"([^"\n]{1,60})"|“([^”\n]{1,60})”|‘([^’\n]{1,60})’|(?<![\p{L}\p{N}])'([^'\n]{1,60})'(?![\p{L}\p{N}])/gu;
 const TYPING = /\b(?:type|typed|types|typing|enter|entered|enters|input|fill(?:\s+in)?|paste|write|search\s+for)\s+$/i;
+/**
+ * How much text before a quote TYPING looks at. Testing the whole prefix for every quote is quadratic in the
+ * instruction's length. The longest verb ("search for") plus its spaces fits in far less, so the result only changes
+ * when more than 36 whitespace characters separate the verb from the quote.
+ */
+const TYPING_LOOKBACK = 48;
+// nosemgrep: regex_dos -- runs on a bounded 48-char tail (the quadratic whole-prefix test is fixed)
+const typedBefore = (text: string, at: number) => TYPING.test(text.slice(Math.max(0, at - TYPING_LOOKBACK), at));
 
 /**
  * An instruction as safe Markdown. Quoted labels become bold (`click "Save"` → `click **Save**`); typed values (a
@@ -410,7 +418,7 @@ function markdownInstruction(text: string, typed: readonly string[]): string {
   for (const m of text.matchAll(QUOTED)) {
     const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? '';
     out += mdEscape(text.slice(last, m.index));
-    if (TYPING.test(text.slice(0, m.index))) out += codeSpan(value);
+    if (typedBefore(text, m.index)) out += codeSpan(value);
     else out += value.trim() ? `**${mdEscape(value.trim())}**` : mdEscape(m[0]);
     last = m.index + m[0].length;
   }

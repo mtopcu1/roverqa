@@ -4,6 +4,7 @@ import type { Comment, Label, Member, Preferences, Priority, Project, Status, Ta
 export const TODAY = '2026-11-20';
 
 export const DEMO_EMAIL = 'alex@taskboard.test';
+// nosemgrep: node_password -- the sample app's public demo login, shown on its sign-in page
 export const DEMO_PASSWORD = 'demo1234';
 
 export interface Seed {
