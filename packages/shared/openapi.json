@@ -10329,6 +10329,13 @@
               }
             ]
           },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+            }
+          },
           "passed": {
             "type": "boolean"
           },
@@ -13050,6 +13057,285 @@
           "cancelled"
         ]
       },
+      "Lead": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^led_[0-9A-Za-z]{4,40}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "fact_id": {
+            "type": "string",
+            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          },
+          "action": {
+            "$ref": "#/components/schemas/FactAction"
+          },
+          "before": {
+            "type": "object",
+            "properties": {
+              "screen_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "screen_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "conditions": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "screen_id",
+              "screen_name",
+              "conditions"
+            ],
+            "additionalProperties": false
+          },
+          "expected": {
+            "type": "object",
+            "properties": {
+              "effect": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "effect"
+            ],
+            "additionalProperties": false
+          },
+          "observed": {
+            "type": "object",
+            "properties": {
+              "effect": {
+                "type": "string",
+                "minLength": 1
+              },
+              "measurement": {
+                "type": "object",
+                "properties": {
+                  "metric": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "string",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "metric",
+                  "value",
+                  "unit"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "effect",
+              "measurement"
+            ],
+            "additionalProperties": false
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "$ref": "#/components/schemas/ImageRef"
+              },
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImageRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frames": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ImageRef"
+                }
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "frames"
+            ],
+            "additionalProperties": false
+          },
+          "confidence": {
+            "type": "object",
+            "properties": {
+              "score": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "reason_code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              }
+            },
+            "required": [
+              "score",
+              "reason_code"
+            ],
+            "additionalProperties": false
+          },
+          "oracle": {
+            "$ref": "#/components/schemas/LeadOracle"
+          },
+          "raised_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "fact_id",
+          "action",
+          "before",
+          "expected",
+          "observed",
+          "evidence",
+          "confidence",
+          "oracle",
+          "raised_at"
+        ],
+        "additionalProperties": false
+      },
+      "LeadOracle": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "layer": {
+                "type": "string",
+                "const": "ruleset"
+              },
+              "rule_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+              },
+              "limit": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "number"
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "unit"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "layer",
+              "rule_id",
+              "limit"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "layer": {
+                "type": "string",
+                "const": "app_vs_itself"
+              },
+              "match_level": {
+                "$ref": "#/components/schemas/MatchLevel"
+              },
+              "history": {
+                "type": "object",
+                "properties": {
+                  "seen": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "agreeing": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "seen",
+                  "agreeing"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "layer",
+              "match_level",
+              "history"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "layer": {
+                "type": "string",
+                "const": "intuition"
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "layer",
+              "question"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "LiveEvent": {
         "oneOf": [
           {
@@ -13574,6 +13860,14 @@
         ],
         "additionalProperties": false
       },
+      "MatchLevel": {
+        "type": "string",
+        "enum": [
+          "same_state",
+          "same_screen",
+          "same_area"
+        ]
+      },
       "Me": {
         "type": "object",
         "properties": {
@@ -13745,6 +14039,14 @@
           "ok"
         ],
         "additionalProperties": false
+      },
+      "OracleLayer": {
+        "type": "string",
+        "enum": [
+          "ruleset",
+          "app_vs_itself",
+          "intuition"
+        ]
       },
       "OutcomeClass": {
         "type": "string",
@@ -19763,6 +20065,13 @@
                 "type": "null"
               }
             ]
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+            }
           }
         },
         "required": [
@@ -19854,6 +20163,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SuspectGate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Lead"
               },
               {
                 "type": "null"

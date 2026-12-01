@@ -6,6 +6,7 @@ export * from './common.js';
 export * from './config.js';
 export * from './credential-refs.js';
 export * from './engine/action-fact.js';
+export * from './engine/lead.js';
 export * from './envelope.js';
 export * from './evidence-steps.js';
 export * from './fixtures.js';

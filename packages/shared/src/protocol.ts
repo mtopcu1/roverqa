@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { ActionFact } from './engine/action-fact.js';
+import { Lead } from './engine/lead.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
@@ -194,6 +195,8 @@ export const SuspectReport = named(
     reported_at: Timestamp,
     /** What the agent verified before reporting (spec §22). Missing or failed → control stores rejected_at_gate. */
     gate: SuspectGate.nullable().optional(),
+    /** Set when an engine raised it (docs/reference/engine-contract.md#lead): the facts behind the suspect. */
+    lead: Lead.nullable().optional(),
   }),
 );
 export type SuspectReport = z.infer<typeof SuspectReport>;

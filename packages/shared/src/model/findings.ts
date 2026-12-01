@@ -642,6 +642,11 @@ export const SuspectGate = named(
     /** The last act before the report; null when no act was involved (e.g. a visual defect seen with look()). */
     act: z.object({ step_id: id('step'), verification: ActVerification }).nullable(),
     symptom: VisionCheck.nullable(),
+    /**
+     * Engine leads: the action facts that showed the effect, standing in for a live `act` (the engine judged recorded
+     * acts, it didn't act). Missing on agent-raised suspects.
+     */
+    facts: z.array(id('actionFact')).optional(),
   }),
 );
 export type SuspectGate = z.infer<typeof SuspectGate>;
