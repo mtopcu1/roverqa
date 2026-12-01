@@ -43,15 +43,24 @@ export function HostsSection() {
 }
 
 /**
- * Slots kept free for verification (project setting): discovery and missions never take the last N free slots, so
- * replays and cause analysis start without waiting. Off below 2 slots in total. docs/agent-hosts.md#reserved-slots
+ * How verification shares the agents (project settings): free slots discovery and missions leave alone, how many
+ * verification jobs start in a row before a waiting discovery job, and how many engine leads per run and screen are
+ * verified. docs/agent-hosts.md#reserved-slots
  */
 function ReserveSlots() {
   const projectId = useProjectId();
   const project = useQ('getProject', projectId ? { params: { project_id: projectId } } : null);
   const update = useM('updateProject');
-  const [n, setN, dirty] = useDraft<number>(project.data?.reserve_verification_slots);
-  if (!project.data || n === undefined) return null;
+  const p = project.data;
+  const [v, setV, dirty] = useDraft(
+    p && {
+      reserve_verification_slots: p.reserve_verification_slots,
+      verification_burst: p.verification_burst,
+      engine_lead_suspects_per_screen: p.engine_lead_suspects_per_screen,
+    },
+  );
+  if (!p || v === undefined) return null;
+  const clamp = (n: number | null | undefined, max: number) => Math.max(0, Math.min(max, n ?? 0));
   return (
     <Section title="Slots kept for verification" testId="reserve-form">
       <FieldScope error={update.error}>
@@ -60,10 +69,31 @@ function ReserveSlots() {
             label="Free slots discovery and missions leave alone"
             path="reserve_verification_slots"
             name="Slots kept for verification"
-            value={n}
+            value={v.reserve_verification_slots}
             min={0}
-            onChange={(v) => setN(Math.max(0, Math.min(16, v ?? 0)))}
+            max={16}
+            onChange={(n) => setV({ ...v, reserve_verification_slots: clamp(n, 16) })}
             hint="Replays and cause analysis take them first. 0 = off; no reserve below 2 slots in total. Also in Launch › More options."
+          />
+          <NumField
+            label="Verification jobs in a row before waiting discovery"
+            path="verification_burst"
+            name="Verification jobs in a row"
+            value={v.verification_burst}
+            min={0}
+            max={100}
+            onChange={(n) => setV({ ...v, verification_burst: clamp(n, 100) })}
+            hint="After that many, a waiting discovery or mission job takes the next free slot, kept or not. 0 = verification always first."
+          />
+          <NumField
+            label="Engine leads verified per run and screen"
+            path="engine_lead_suspects_per_screen"
+            name="Engine leads per run and screen"
+            value={v.engine_lead_suspects_per_screen}
+            min={0}
+            max={1000}
+            onChange={(n) => setV({ ...v, engine_lead_suspects_per_screen: clamp(n, 1000) })}
+            hint="Leads past it are kept, not verified. A warning you file is always verified."
           />
         </div>
         <SaveRow
@@ -71,7 +101,7 @@ function ReserveSlots() {
           pending={update.isPending}
           saved={update.isSuccess}
           error={update.error}
-          onSave={() => update.mutate({ params: { project_id: project.data!.id }, body: { reserve_verification_slots: n } })}
+          onSave={() => update.mutate({ params: { project_id: p.id }, body: v })}
         />
       </FieldScope>
     </Section>

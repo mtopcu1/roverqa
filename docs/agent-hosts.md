@@ -206,9 +206,13 @@ Each host can run as many agents at once as its **max agents**: one slot per age
 
 A suspect needs verification jobs (replays and cause analysis). Control always starts queued verification jobs before new agents, but it never stops a running job to make room. To keep a repro from waiting until an agent finishes, control keeps slots free for verification.
 
+A burst of verification jobs could still hold discovery back for a long time. So after `verification_burst` verification jobs start in a row while a discovery or mission job waits, that job takes the next free slot, reserved or not.
+
 ```mermaid
 flowchart LR
-  F[A slot is free] --> V{Verification job queued?}
+  F[A slot is free] --> B{"verification_burst verification jobs<br/>in a row while a new agent waits?"}
+  B -- yes --> RB[Start the waiting agent]
+  B -- no --> V{Verification job queued?}
   V -- yes --> RV[Start it]
   V -- no --> R{Free slots > reserved?}
   R -- yes --> RD[Start the next new agent]
@@ -218,9 +222,13 @@ flowchart LR
 | Setting | Default | Where |
 |---|---|---|
 | `reserve_verification_slots` | `1` | **Settings → Agents & hosts → Slots kept for verification**, or **Launch → More options → Keep 1 slot for verification** |
+| `verification_burst` | `3` | **Settings → Agents & hosts → Slots kept for verification → Verification jobs in a row before waiting discovery** |
+| `engine_lead_suspects_per_screen` | `5` | **Settings → Agents & hosts → Slots kept for verification → Engine leads verified per run and screen**. With an [engine](reference/engine-contract.md#leads), at most this many of its leads per run and screen go to verification |
 
-- Only applies when the hosts that count have 2 or more slots together. With 1 slot, agents use it.
-- `0` turns it off: launches can use every slot.
+- The reserve only applies when the hosts that count have 2 or more slots together. With 1 slot, agents use it.
+- `reserve_verification_slots: 0` turns the reserve off: launches can use every slot.
+- `verification_burst: 0` lets verification always go first.
+- The count of verification jobs in a row restarts when a discovery or mission job starts, and when control restarts.
 
 ## Hosts on macOS or Windows
 

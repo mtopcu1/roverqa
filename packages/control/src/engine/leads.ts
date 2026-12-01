@@ -7,12 +7,16 @@
 //   and the engine is told (POST /leads/{lead_id}/dismiss, `warning_dismiss`): a dismissal it doesn't have yet is
 //   tried again on every poll, backing off, and shown with its last error until it is sent;
 // - a warning a user files (`promote`) is promoted in the engine and handled again: it goes to verification;
+// - a lead that would go to verification past the project's cap (Project.engine_lead_suspects_per_screen: so many per
+//   run and screen) is kept as `capped` and not verified, so one noisy screen can't flood verification; a warning a
+//   user files is never capped;
 // - a lead no finding can be made from yet (about a fact control has no record of) is kept as `unmapped` and tried
 //   again on every poll while its fact could still arrive.
 // Every lead is stored by the engine's id, and the finding id is derived from it, so reading a lead twice (a page read
 // again after a crash, or a lead the engine serves again with a new status) changes nothing it shouldn't. The cursor
 // moves only after a whole page is handled.
 import {
+  DEFAULT_ENGINE_LEAD_SUSPECTS_PER_SCREEN,
   type EvidenceItem,
   errorMessage,
   Lead,
@@ -25,6 +29,7 @@ import {
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Findings } from '../findings/findings.js';
+import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, conflict, notFound } from '../util/errors.js';
@@ -43,7 +48,7 @@ export const DISMISS_RETRY_MAX_MS = 60 * 60_000;
 export const LEAD_DEFAULT_SEVERITY = 'S3';
 
 /** What control did with a lead. */
-export type StoredLeadStatus = 'suspect' | 'warning' | 'dismissed' | 'unmapped';
+export type StoredLeadStatus = 'suspect' | 'warning' | 'dismissed' | 'unmapped' | 'capped';
 
 export interface StoredLead {
   lead: Lead;
@@ -63,6 +68,8 @@ export interface LeadPollResult {
   dismissed: number;
   /** Leads no finding could be made from (e.g. about a fact control doesn't know); read again later. */
   unmapped: number;
+  /** Leads past the cap of suspects per run and screen: kept, not verified. */
+  capped: number;
   /** Why polling stopped early, when it did. */
   stopped: string | null;
   /** Users' dismissals the engine took on this poll. */
@@ -86,6 +93,8 @@ export class EngineLeads {
     private readonly findings: Pick<Findings, 'storeSuspect'>,
     private readonly clock: Clock,
     private readonly log: Logger = () => {},
+    /** Where Project.engine_lead_suspects_per_screen is read; without it, the default. */
+    private readonly projects: Pick<RawStore, 'project'> | null = null,
   ) {}
 
   /** Reads every project's new leads. One poll at a time. */
@@ -174,7 +183,16 @@ export class EngineLeads {
   }
 
   private async doPoll(): Promise<LeadPollResult> {
-    const r: LeadPollResult = { read: 0, suspects: 0, warnings: 0, dismissed: 0, unmapped: 0, stopped: null, dismissals_sent: 0 };
+    const r: LeadPollResult = {
+      read: 0,
+      suspects: 0,
+      warnings: 0,
+      dismissed: 0,
+      unmapped: 0,
+      capped: 0,
+      stopped: null,
+      dismissals_sent: 0,
+    };
     if (!this.engine.enabled) return r;
     try {
       const agreed = this.engine.agreed ?? (await this.engine.hello());
@@ -323,15 +341,66 @@ export class EngineLeads {
       if (prev?.note !== made.reason) this.log('warn', 'a lead could not become a suspect', { lead_id: lead.id, reason: made.reason });
       return this.save(lead, 'unmapped', null, made.reason);
     }
+    const at = { run_id: this.runOf(made.report.job_id), screen_id: lead.before.screen_id ?? lead.before.state_id ?? null };
+    // A warning a user filed is always verified; the engine's own leads only up to the cap per run and screen.
+    if (lead.status !== 'promoted') {
+      const limit = this.projects?.project(lead.project_id).engine_lead_suspects_per_screen ?? DEFAULT_ENGINE_LEAD_SUSPECTS_PER_SCREEN;
+      if (this.suspectsAt(lead.project_id, at) >= limit) {
+        const note = `${limit} engine lead${limit === 1 ? '' : 's'} on this screen in this run went to verification already (Project.engine_lead_suspects_per_screen)`;
+        if (prev?.status !== 'capped' && !this.cappedAt(lead.project_id, at))
+          this.log('info', 'engine leads capped for a screen in a run; the rest are kept, not verified', { ...at, limit });
+        return this.save(lead, 'capped', null, note, at);
+      }
+    }
     // The lead first (verification asks the engine with it), then the finding, then the link: a crash in between only
     // leaves the lead unmapped, and it is handled again, idempotently, on the next poll.
-    if (prev?.status !== 'unmapped') this.save(lead, 'unmapped', null, 'being stored as a finding');
+    if (prev?.status !== 'unmapped') this.save(lead, 'unmapped', null, 'being stored as a finding', at);
     await this.findings.storeSuspect(made.report);
-    return this.save(lead, 'suspect', made.report.finding_id, null);
+    return this.save(lead, 'suspect', made.report.finding_id, null, at);
   }
 
-  private save(lead: Lead, status: StoredLeadStatus, findingId: string | null, note: string | null): StoredLeadStatus {
+  /** The run a job is part of; the job's own id for a job outside a run. */
+  private runOf(jobId: string): string {
+    return one<{ run_id: string | null }>(this.db, 'SELECT run_id FROM jobs WHERE id = ?', jobId)?.run_id ?? jobId;
+  }
+
+  /** Leads that became suspects on a screen in a run. */
+  private suspectsAt(projectId: string, at: LeadPlace): number {
+    return (
+      one<{ n: number }>(
+        this.db,
+        "SELECT COUNT(*) AS n FROM engine_leads WHERE project_id = ? AND run_id = ? AND screen_id IS ? AND status = 'suspect'",
+        projectId,
+        at.run_id,
+        at.screen_id,
+      )?.n ?? 0
+    );
+  }
+
+  private cappedAt(projectId: string, at: LeadPlace): boolean {
+    return !!one(
+      this.db,
+      "SELECT 1 FROM engine_leads WHERE project_id = ? AND run_id = ? AND screen_id IS ? AND status = 'capped' LIMIT 1",
+      projectId,
+      at.run_id,
+      at.screen_id,
+    );
+  }
+
+  private save(lead: Lead, status: StoredLeadStatus, findingId: string | null, note: string | null, at?: LeadPlace): StoredLeadStatus {
     const now = this.now();
+    if (at) {
+      this.db
+        .prepare(
+          `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at, note, run_id, screen_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (lead_id) DO UPDATE SET status = excluded.status, finding_id = excluded.finding_id,
+             lead_json = excluded.lead_json, updated_at = excluded.updated_at, note = excluded.note,
+             run_id = excluded.run_id, screen_id = excluded.screen_id, ${NO_DISMISSAL}`,
+        )
+        .run(lead.id, lead.project_id, status, findingId, JSON.stringify(lead), lead.raised_at, now, now, note, at.run_id, at.screen_id);
+      return status;
+    }
     this.db
       .prepare(
         `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at, note)
@@ -358,7 +427,13 @@ export class EngineLeads {
   }
 }
 
-const statusCount = { suspect: 'suspects', warning: 'warnings', dismissed: 'dismissed', unmapped: 'unmapped' } as const;
+const statusCount = { suspect: 'suspects', warning: 'warnings', dismissed: 'dismissed', unmapped: 'unmapped', capped: 'capped' } as const;
+
+/** Where a lead counts toward the cap: the run and the screen. */
+interface LeadPlace {
+  run_id: string;
+  screen_id: string | null;
+}
 
 function storedLead(r: RowOf<'engine_leads'>): StoredLead {
   return {
@@ -381,7 +456,7 @@ function dismissal(r: RowOf<'engine_leads'>): WarningDismissal | null {
 }
 
 function parseStatus(s: string): StoredLeadStatus {
-  return s === 'suspect' || s === 'warning' || s === 'dismissed' ? s : 'unmapped';
+  return s === 'suspect' || s === 'warning' || s === 'dismissed' || s === 'capped' ? s : 'unmapped';
 }
 
 /** The finding id of a lead's suspect: the same lead always makes the same finding. */

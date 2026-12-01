@@ -34,6 +34,7 @@ import { badRequest, ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { PeriodicTasks } from '../util/periodic.js';
 import { wired } from '../util/wired.js';
+import { reserveLookup, VerificationBursts } from './dispatch-order.js';
 import { Dispatcher } from './dispatcher.js';
 
 type JobStatus = z.infer<typeof JobStatusSchema>;
@@ -343,6 +344,7 @@ export class Runs {
 
   /** Why each queued job is still queued, from the last queue pass (rebuilt every tick). */
   private waits = new Map<string, WaitReason>();
+  private readonly bursts = new VerificationBursts((id) => this.store.project(id));
   /** Set when the last pass stopped early because nothing could start: every job it didn't reach waits for an agent. */
   private fullReason: WaitReason | null = null;
 
@@ -380,19 +382,8 @@ export class Runs {
     // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
     const queued = all<RowOf<'jobs'>>(this.db, `SELECT * FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map(jobFromRow);
     if (!queued.length) return;
-    const reserves = new Map<string, number>();
-    const reserveOf = (projectId: string) => {
-      if (!reserves.has(projectId)) {
-        let n = 0;
-        try {
-          n = this.store.project(projectId).reserve_verification_slots;
-        } catch {
-          // A removed project: no reserve (its jobs fail on assignment anyway).
-        }
-        reserves.set(projectId, n);
-      }
-      return reserves.get(projectId)!;
-    };
+    const reserveOf = reserveLookup((id) => this.store.project(id));
+    const { favoured, started } = this.bursts.favour(queued);
     const wait = (job: Job, code: WaitReason['code'], detail: string) => this.waits.set(job.id, { code, detail });
     const load = this.visionLoad();
     for (const job of queued) {
@@ -405,7 +396,7 @@ export class Runs {
         continue;
       }
       // Discovery and missions leave the last free slots to verification (Project.reserve_verification_slots).
-      if (slots && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) {
+      if (slots && job !== favoured && !mayTakeSlot(job.kind, slots.free, slots.total, reserveOf(job.project_id))) {
         const n = reserveOf(job.project_id);
         if (slots.free <= 0) this.waits.set(job.id, this.noAgentReason());
         else
@@ -445,6 +436,7 @@ export class Runs {
         try {
           take();
           this.assign(job, agentId, instance);
+          started(job);
           if (slots) slots.free--;
         } catch (e) {
           this.failUnassignable(job, e);
@@ -463,6 +455,7 @@ export class Runs {
       try {
         take();
         this.assign(job, placed, instance);
+        started(job);
       } catch (e) {
         this.placer!.release(job.id);
         this.failUnassignable(job, e);
