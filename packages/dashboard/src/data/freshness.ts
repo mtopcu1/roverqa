@@ -9,7 +9,16 @@ import type { QueryClient } from '@tanstack/react-query';
 export type WriteOp = Extract<ApiRoute, { method: 'post' | 'put' | 'patch' | 'delete' }>['operationId'];
 
 // A finding's status moves its lead in the Leads inbox, and the sidebar counts open findings and new leads.
-const FINDINGS = ['listFindings', 'listFindingPaths', 'getFinding', 'getProject', 'getPipeline', 'listLeads', 'getNavCounts'] as const;
+const FINDINGS = [
+  'listFindings',
+  'listFindingPaths',
+  'getFinding',
+  'getFindingVerification',
+  'getProject',
+  'getPipeline',
+  'listLeads',
+  'getNavCounts',
+] as const;
 const HEALTH = ['getHealthSummary', 'getHealthChecks'] as const;
 const HOSTS = ['listHosts', 'getHost', 'listAgents', ...HEALTH] as const;
 // Observations come back with their current screen assignment, which a correction or a recompute changes.

@@ -28,7 +28,7 @@ export interface WordingOptions {
 
 /** Every strategy of the shared enum, in words. */
 export const STRATEGY_WORDS: Record<(typeof VERIFY_STRATEGIES)[number], string> = {
-  shortened_full_path: 'Shortened recorded path',
+  shortened_full_path: 'Shortened path from what Rover learned',
   shortest_visible_path: 'Shortest visible path',
   brain_hypothesis: 'Path from a cause hypothesis',
   full_path: 'Full recorded path',

@@ -86,7 +86,7 @@ describe('strategy names', () => {
   it('every strategy of the shared enum has words', () => {
     expect(Object.keys(STRATEGY_WORDS).sort()).toEqual([...VERIFY_STRATEGIES].sort());
     expect(VERIFY_STRATEGIES.map(strategyName)).toEqual([
-      'Shortened recorded path',
+      'Shortened path from what Rover learned',
       'Shortest visible path',
       'Path from a cause hypothesis',
       'Full recorded path',
