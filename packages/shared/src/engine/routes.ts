@@ -38,7 +38,11 @@ export const CreatePlanRequest = named(
     suspect: SuspectReport,
     /** The app to replay on (control knows the instances and the reset). */
     target: VerifyPlan.shape.target,
-    limits: VerifyPlan.shape.limits,
+    /**
+     * Missing `deadline_at`: the engine sets it (an engine with the `plan_deadline` capability); the plan it answers
+     * always carries one.
+     */
+    limits: VerifyPlan.shape.limits.extend({ deadline_at: VerifyPlan.shape.limits.shape.deadline_at.optional() }),
   }),
 );
 export type CreatePlanRequest = z.infer<typeof CreatePlanRequest>;

@@ -8795,7 +8795,6 @@
               }
             },
             "required": [
-              "deadline_at",
               "max_host_load"
             ],
             "additionalProperties": false
@@ -9185,6 +9184,19 @@
         ],
         "additionalProperties": false
       },
+      "DismissLeadRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
       "DoctorCheck": {
         "type": "object",
         "properties": {
@@ -9523,7 +9535,11 @@
           "action_facts",
           "leads",
           "verify_plans",
-          "verify_reports"
+          "verify_reports",
+          "map",
+          "steering",
+          "warning_dismiss",
+          "plan_deadline"
         ]
       },
       "EngineCoverage": {
@@ -9801,7 +9817,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports. Others are ignored."
+            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline. Others are ignored."
           }
         },
         "required": [
@@ -25443,6 +25459,16 @@
           "pulled_at": {
             "$ref": "#/components/schemas/Timestamp"
           },
+          "dismissal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WarningDismissal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lead": {
             "$ref": "#/components/schemas/Lead"
           }
@@ -25471,6 +25497,47 @@
         },
         "required": [
           "action"
+        ],
+        "additionalProperties": false
+      },
+      "WarningDismissal": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "failed",
+              "sent"
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_tried_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "attempts",
+          "error",
+          "last_tried_at"
         ],
         "additionalProperties": false
       },
